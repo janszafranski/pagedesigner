@@ -8,6 +8,7 @@
 #include "doc/ObjectStyle.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
+#include "pic/ImageStore.h"
 #include "pic/Texture.h"
 #include "ui/Filters.h"
 #include "ui/Paint.h"
@@ -100,6 +101,9 @@ private Q_SLOTS:
     void theThreeDSurfaceIsLitRatherThanFlat();
     void aPhotoBorderIsDrawnRoundTheObject();
     void aLineEndingIsDrawnAtTheEndOfTheLine();
+
+    void instantThreeDWorksOnArtisticTextToo();
+    void aBorderFromTheUsersOwnPictureKeepsItsColours();
 
     // --- what the phase was set ---
     void aCmykDocumentWithTwoSpotsSeparatesWithNoDrift();
@@ -1869,6 +1873,120 @@ void TestColour::aLineEndingIsDrawnAtTheEndOfTheLine()
     none.line.endEnding = Ink::Ending::None;
     p->updateObject(none);
     QCOMPARE(inked(render(p.data(), QSize(160, 100))), 0);
+}
+
+void TestColour::instantThreeDWorksOnArtisticTextToo()
+{
+    // Parity H: "Instant 3D: bevel and lathe profiles on shapes **and
+    // artistic text**". The effects work on the object's own coverage, so
+    // text is lit exactly as a shape is — which is the whole reason the
+    // renderer draws the object into a layer and hands the layer over.
+    QScopedPointer<Doc::Publication> p(blank());
+    const QString id = p->addTextFrame(QRectF(0, 0, 260, 140),
+                                       Doc::ObjectType::ArtisticText);
+    QVERIFY(!id.isEmpty());
+    {
+        const QString storyId = p->storyIdForFrame(id);
+        Text::Story story = Text::Story::fromPlainText(storyId, QStringLiteral("Ink"));
+        // The frame has to be in the story's chain, or the flow has nowhere
+        // to put the words and the object draws nothing.
+        story.addFrame(id);
+        Text::CharFormat format;
+        format.size = 48.0;
+        format.bold = true;
+        format.colour = Colour::cmykPercent(0, 40, 80, 0);
+        story.applyCharFormat(Text::Range(Text::Caret{0, 0}, Text::Caret{0, 3}), format);
+        p->setStory(story);
+    }
+
+    // The words really are laid out in the frame: artistic text that
+    // overflowed would draw nothing and the rest of the test would be
+    // asserting that two blank images differ.
+    QVERIFY(p->layoutFor(p->object(id)->storyId).lineCount > 0);
+    const QImage flat = renderObject(p.data(), id, 1.0, 6);
+    QVERIFY(inked(flat) > 50);
+
+    Doc::PageObject lit = *p->object(id);
+    lit.effects.threeD.instant = true;
+    lit.effects.threeD.bevel = Doc::Bevel::Round;
+    lit.effects.threeD.depth = 6;
+    lit.effects.threeD.blur = 0;
+    p->updateObject(lit);
+
+    const QImage bevelled = renderObject(p.data(), id, 1.0, 6);
+    QVERIFY(inked(bevelled) > 50);
+    // The letters are no longer one flat colour: they are lit, which is what
+    // Instant 3D on type means.
+    QSet<QRgb> before;
+    QSet<QRgb> after;
+    for (int y = 0; y < flat.height(); ++y) {
+        for (int x = 0; x < flat.width(); ++x) {
+            if (flat.pixelColor(x, y) != QColor(Qt::white))
+                before.insert(flat.pixel(x, y));
+            if (bevelled.pixelColor(x, y) != QColor(Qt::white))
+                after.insert(bevelled.pixel(x, y));
+        }
+    }
+    QVERIFY2(after.size() > before.size(),
+             qPrintable(QStringLiteral("%1 colours flat, %2 lit")
+                            .arg(before.size())
+                            .arg(after.size())));
+}
+
+void TestColour::aBorderFromTheUsersOwnPictureKeepsItsColours()
+{
+    // `X5` p. 196's Save Border: a border made from one of the user's own
+    // pictures. It is embedded in the publication and it keeps its own
+    // colours, which is what a border with no colour of its own means.
+    QScopedPointer<Doc::Publication> p(blank());
+
+    QImage art(16, 8, QImage::Format_ARGB32);
+    art.fill(QColor(200, 40, 40));
+    const QString key = p->addAsset(Pic::toDataUri(art));
+    QVERIFY(!key.isEmpty());
+
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(40, 40, 120, 60);
+    o.fill = Ink::Fill::solid(Colour::rgb(1, 1, 1));
+    o.border.name = QStringLiteral("asset:%1").arg(key);
+    o.border.width = 10;
+    o.border.colour = Colour::none();
+    const QString id = p->addObject(o);
+
+    const QImage image = renderObject(p.data(), id, 1.0, 14);
+    // The border is drawn, and it is the picture's red rather than black —
+    // which is the difference between a photographic border and a recoloured
+    // one.
+    bool red = false;
+    for (int y = 0; y < image.height() && !red; ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor c = image.pixelColor(x, y);
+            if (c.red() > 150 && c.green() < 100 && c.blue() < 100) {
+                red = true;
+                break;
+            }
+        }
+    }
+    QVERIFY(red);
+
+    // With a colour it is recoloured instead, which is what the library's own
+    // designs are for.
+    Doc::PageObject inked = *p->object(id);
+    inked.border.colour = Colour::cmykPercent(100, 60, 0, 0);
+    p->updateObject(inked);
+    const QImage blue = renderObject(p.data(), id, 1.0, 14);
+    bool anyBlue = false;
+    for (int y = 0; y < blue.height() && !anyBlue; ++y) {
+        for (int x = 0; x < blue.width(); ++x) {
+            const QColor c = blue.pixelColor(x, y);
+            if (c.blue() > 120 && c.red() < 120) {
+                anyBlue = true;
+                break;
+            }
+        }
+    }
+    QVERIFY(anyBlue);
 }
 
 // -------------------------------------------------- what the phase was set

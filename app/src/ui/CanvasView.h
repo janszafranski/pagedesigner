@@ -693,6 +693,14 @@ private:
     /** The fill path's handles and the shadow's, drawn over the selection
      *  while one of the three tools is active. */
     void paintColourTools(QPainter &p);
+public:
+    /** Which key colour the Fill tool has in hand: the index of the handle
+     *  that was last grabbed, or -1. §9.26's Key Colour control applies to
+     *  this one, which is what makes it "the selected gradient stop" rather
+     *  than a second name for the start colour. */
+    int selectedFillStop() const { return m_colourHandle; }
+
+private:
     /** True while the Fill or the Transparency tool is the active one — both
      *  edit the same kind of path, which is why they are one code path. */
     bool isFillTool() const;

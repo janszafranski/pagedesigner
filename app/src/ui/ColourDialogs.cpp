@@ -2,6 +2,7 @@
 
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
+#include "../pic/ImageStore.h"
 #include "../pic/Texture.h"
 #include "Paint.h"
 #include "Render.h"
@@ -12,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -1142,6 +1144,35 @@ bool lineAndBorder(QWidget *parent, Publication *publication, Doc::UndoStack *un
     borderForm->addRow(behind);
     QObject::connect(behind, &QCheckBox::toggled, &dialog, [&](bool on) {
         border.behindContents = on;
+        refresh();
+    });
+
+    // `X5` p. 196's Save Border: a border made from one of the user's own
+    // pictures, kept in the publication so it travels with it. The picture is
+    // embedded rather than linked, because a border is a few kilobytes of
+    // edge and a missing one would leave a frame with a hole in it.
+    auto *saveBorder = new QPushButton(QStringLiteral("Border from a picture…"),
+                                       borderPage);
+    saveBorder->setObjectName(QStringLiteral("borderFromPicture"));
+    borderForm->addRow(saveBorder);
+    QObject::connect(saveBorder, &QPushButton::clicked, &dialog, [&] {
+        const QString path = QFileDialog::getOpenFileName(
+            &dialog, QStringLiteral("Border from a Picture"), QString(),
+            QStringLiteral("Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)"));
+        if (path.isEmpty())
+            return;
+        const Pic::Bits bits = Pic::read(path);
+        if (bits.image.isNull())
+            return;
+        const QString key = publication->addAsset(Pic::toDataUri(bits.image));
+        border.name = QStringLiteral("asset:%1").arg(key);
+        if (!border.colour.isSet()) {
+            // A photographic border keeps its own colours, which is what
+            // `None` means here.
+            border.colour = Ink::Colour::none();
+        }
+        borderStyle->addItem(QFileInfo(path).fileName(), border.name);
+        borderStyle->setCurrentIndex(borderStyle->count() - 1);
         refresh();
     });
 

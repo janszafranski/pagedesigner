@@ -338,7 +338,9 @@ bool CanvasView::colourRelease(QMouseEvent *event, const QPointF &page)
     }
 
     m_colourObject.clear();
-    m_colourHandle = -1;
+    // The handle stays selected after the drag: §9.26's Key Colour acts on
+    // "the selected gradient stop", and letting go of a handle is how one is
+    // selected.
     viewport()->update();
     return true;
 }

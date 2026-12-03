@@ -563,22 +563,34 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
             if (!button)
                 return false;
             const bool end = label == QLatin1String("End Colour");
+            // Key Colour is the stop the Fill tool has in hand — §9.26 marks
+            // it `sub`, "the selected gradient stop" — and -1 when none is,
+            // which falls back to the start colour.
+            const bool key = label == QLatin1String("Key Colour");
             button->setIcon(QIcon());
-            return onClick([this, end, editFill, label] {
+            return onClick([this, end, key, editFill, label] {
                 const QStringList targets = colourTargets();
                 if (targets.isEmpty())
                     return;
                 const PageObject *o = m_publication->object(targets.first());
-                const Ink::Colour was = o ? (end ? o->fill.endColour() : o->fill.colour())
-                                          : Ink::Colour::none();
+                const int stop = key && m_canvas ? m_canvas->selectedFillStop() : -1;
+                Ink::Colour was = Ink::Colour::none();
+                if (o) {
+                    if (stop >= 0 && stop < o->fill.stops.size())
+                        was = o->fill.stops.at(stop).colour;
+                    else
+                        was = end ? o->fill.endColour() : o->fill.colour();
+                }
                 bool ok = false;
                 const Ink::Colour chosen =
                     ColourDialogs::selectColour(this, was, m_publication, label, &ok);
                 if (!ok)
                     return;
-                editFill(label, [end, chosen](Ink::Fill &fill) {
+                editFill(label, [end, stop, chosen](Ink::Fill &fill) {
                     if (fill.isNone())
                         fill = Ink::Fill::solid(chosen);
+                    else if (stop >= 0 && stop < fill.stops.size())
+                        fill.stops[stop].colour = chosen;
                     else if (end)
                         fill.setEndColour(chosen);
                     else

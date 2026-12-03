@@ -797,9 +797,12 @@ void paintBorder(QPainter &p, const Ink::Border &border, const QRectF &box, doub
     const double width = std::max(1.0, border.width * scale);
     const QRectF outer = borderBounds(border, box, scale);
 
-    QColor colour = Ink::display(border.colour, ink);
-    if (!colour.isValid())
-        colour = QColor(Qt::black);
+    // A border with a colour is recoloured; one with no colour keeps its own,
+    // which is what a border made from a photograph has to do (`X5` p. 196's
+    // Save Border). The library's own designs are drawn in black with alpha
+    // precisely so that one tile serves every colour.
+    const QColor colour = Ink::display(border.colour, ink);
+    const bool recolour = colour.isValid();
 
     // One tile, drawn as the top edge, rotated for the other three. The tile
     // is black with alpha, so recolouring it is one composition.
@@ -825,8 +828,10 @@ void paintBorder(QPainter &p, const Ink::Border &border, const QRectF &box, doub
         {
             QPainter ip(&inked);
             ip.drawImage(0, 0, art);
-            ip.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            ip.fillRect(inked.rect(), colour);
+            if (recolour) {
+                ip.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                ip.fillRect(inked.rect(), colour);
+            }
         }
 
         p.save();
