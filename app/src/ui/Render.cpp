@@ -1,6 +1,7 @@
 #include "Render.h"
 
 #include "../Tokens.h"
+#include "../pic/Mask.h"
 
 #include <QPainter>
 #include <QTextOption>
@@ -500,11 +501,22 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
         if (img.isNull()) {
             // An empty frame says so, rather than being a blank rectangle with
             // nothing to explain it. Preflight (section J) will flag it too.
+            // It is drawn in its own shape, because the whole point of §9.16's
+            // fourteen frame shapes is choosing one before there is a picture
+            // to put in it.
+            const bool shaped = !o.shapeId.isEmpty() || !o.clip.isEmpty();
             p.setBrush(token("surface-sunken", QColor("#eef1f4")));
-            p.drawRect(v);
+            if (shaped)
+                p.drawPath(shapePath());
+            else
+                p.drawRect(v);
             p.setPen(token("text-muted", QColor("#5a646f")));
+            if (shaped)
+                p.setClipPath(shapePath());
             p.drawLine(v.topLeft(), v.bottomRight());
             p.drawLine(v.topRight(), v.bottomLeft());
+            if (shaped)
+                p.setClipping(false);
         } else {
             // Where the picture goes is Pic::contentRect()'s answer and not
             // this function's: the scaling mode, the alignment, the pan, the
@@ -518,16 +530,74 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
             const QRectF destination(options.map(o.box.normalized().topLeft() + local.topLeft()),
                                      QSizeF(local.width() * scale, local.height() * scale));
 
-            p.save();
-            if (!o.clip.isEmpty() || o.mesh.isOn() || !o.shapeId.isEmpty())
-                p.setClipPath(shapePath());
-            else
-                p.setClipRect(v);
-            if (o.mesh.isOn() && o.mesh.warpFills)
-                drawWarpedImage(p, img, QRectF(0, 0, img.width(), img.height()), v, o);
-            else
-                p.drawImage(destination, img, QRectF(0, 0, img.width(), img.height()));
-            p.restore();
+            const double feather = o.picture.cropFeather * scale;
+            if (feather >= 1.0) {
+                // §9.18's and §9.19's Feather: the crop's edge softened rather
+                // than cut. Done by compositing the picture through a blurred
+                // mask of its own outline, which is the only way to get a soft
+                // edge — a clip path is a yes-or-no answer per pixel, however
+                // antialiased it is.
+                const QRect bounds = v.toAlignedRect().adjusted(
+                    -int(feather) - 2, -int(feather) - 2, int(feather) + 2, int(feather) + 2);
+                QImage layer(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+                if (!layer.isNull()) {
+                    layer.fill(Qt::transparent);
+                    QPainter lp(&layer);
+                    lp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    lp.translate(-bounds.topLeft());
+                    lp.drawImage(destination, img, QRectF(0, 0, img.width(), img.height()));
+                    lp.end();
+
+                    QImage mask(bounds.size(), QImage::Format_Grayscale8);
+                    mask.fill(0);
+                    {
+                        QImage shape(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+                        shape.fill(Qt::transparent);
+                        QPainter sp(&shape);
+                        sp.setRenderHint(QPainter::Antialiasing, true);
+                        sp.translate(-bounds.topLeft());
+                        sp.setPen(Qt::NoPen);
+                        sp.setBrush(Qt::white);
+                        sp.drawPath(shapePath());
+                        sp.end();
+                        for (int y = 0; y < bounds.height(); ++y) {
+                            const QRgb *in =
+                                reinterpret_cast<const QRgb *>(shape.constScanLine(y));
+                            uchar *out = mask.scanLine(y);
+                            for (int x = 0; x < bounds.width(); ++x)
+                                out[x] = uchar(qAlpha(in[x]));
+                        }
+                    }
+                    Pic::featherMask(mask, int(qRound(feather)));
+
+                    for (int y = 0; y < bounds.height(); ++y) {
+                        QRgb *line = reinterpret_cast<QRgb *>(layer.scanLine(y));
+                        const uchar *m = mask.constScanLine(y);
+                        for (int x = 0; x < bounds.width(); ++x) {
+                            const int a = m[x];
+                            if (a == 255)
+                                continue;
+                            // Premultiplied, so every channel scales with the
+                            // alpha.
+                            line[x] = qRgba(qRed(line[x]) * a / 255, qGreen(line[x]) * a / 255,
+                                            qBlue(line[x]) * a / 255,
+                                            qAlpha(line[x]) * a / 255);
+                        }
+                    }
+                    p.drawImage(bounds.topLeft(), layer);
+                }
+            } else {
+                p.save();
+                if (!o.clip.isEmpty() || o.mesh.isOn() || !o.shapeId.isEmpty())
+                    p.setClipPath(shapePath());
+                else
+                    p.setClipRect(v);
+                if (o.mesh.isOn() && o.mesh.warpFills)
+                    drawWarpedImage(p, img, QRectF(0, 0, img.width(), img.height()), v, o);
+                else
+                    p.drawImage(destination, img, QRectF(0, 0, img.width(), img.height()));
+                p.restore();
+            }
             if (pen.style() != Qt::NoPen) {
                 p.setBrush(Qt::NoBrush);
                 if (!o.shapeId.isEmpty())

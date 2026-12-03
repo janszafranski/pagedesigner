@@ -12,6 +12,7 @@
 #include <QRectF>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 
 class TextEditor;
@@ -115,6 +116,69 @@ public:
     /** Put the mesh back to a regular grid, keeping its size. */
     bool resetWarpMesh();
     bool removeWarp();
+
+    // --- pictures (§9.16–§9.19, parity G) --------------------------------
+    /** The picture the Picture tool puts into the next frame it draws, or
+     *  empty. The window arms it: the file dialog belongs to the window and
+     *  the gesture belongs to the canvas, so this is where they meet. */
+    QString pendingPicture() const { return m_pendingPicture; }
+    void setPendingPicture(const QString &path);
+    /** Whether the picture the tool places is embedded or linked. */
+    void setPendingPictureEmbedded(bool embed) { m_pendingEmbed = embed; }
+    /** Which of §9.16's fourteen frame shapes the Picture Frame tool draws.
+     *  A Smart Shape id, because the fourteen are the shape table's. */
+    void setFrameShape(const QString &shapeId);
+    QString frameShape() const { return m_frameShape; }
+    /** Give @a object the outline frame shape @a frameId names, by either
+     *  vocabulary. Static and public because §9.16's gallery reshapes a frame
+     *  that already exists and the tool shapes one as it is drawn, and both
+     *  have to mean exactly the same thing. */
+    static void applyFrameShape(Doc::PageObject *object, const QString &frameId);
+
+    /** §9.17's Pan Within Frame. While it is on, dragging inside a picture
+     *  moves the picture in its frame rather than moving the object — the one
+     *  gesture that has to be armed rather than guessed, because dragging a
+     *  picture is already how a picture is moved. */
+    bool panWithinFrame() const { return m_panWithinFrame; }
+    void setPanWithinFrame(bool on);
+
+    /** The selected picture, or empty when the selection is not one picture.
+     *  What every control on §9.16–§9.19 acts on. */
+    QString pictureTarget() const;
+    /** Apply @a change to the selected picture as one undo entry named
+     *  @a name. The one way §9.16's and §9.17's controls reach the document,
+     *  so none of them can forget to push an entry or to clamp the pan. */
+    bool editPicture(const std::function<void(Pic::Settings &)> &change, const QString &name);
+    /** The effective resolution of the selected picture, for §9.17's
+     *  Resolution label. Zero when there is nothing to say. */
+    double pictureDpi() const;
+
+    /** §9.18's two crop modes: drag the frame, or drag the content. */
+    enum class CropMode {
+        Frame,
+        Content,
+    };
+    CropMode cropMode() const { return m_cropMode; }
+    void setCropMode(CropMode mode);
+    /** The aspect a Crop Frame drag is held to — width over height, or zero
+     *  for free. */
+    double cropAspect() const { return m_cropAspect; }
+    void setCropAspect(double aspect) { m_cropAspect = aspect; }
+    /** How much is cropped off one edge of the selected picture, in points,
+     *  and setting it — §9.18's four spin boxes. */
+    double cropAmount(Qt::Edge edge) const;
+    bool setCropAmount(Qt::Edge edge, double points);
+    /** Take the crop off: the outline, the insets and the feather together. */
+    bool removeCrop();
+    /** §9.19's Outline Preset: give the selected picture a crop outline in the
+     *  shape of Smart Shape @a shapeId, or trace the picture's own cutout when
+     *  @a shapeId is "trace". */
+    bool setCropOutline(const QString &shapeId);
+    /** Put the crop outline back to the whole frame, keeping the mode. */
+    bool resetCropOutline();
+    /** §9.19's Copy to Wrap Outline — the one operation that deliberately
+     *  links the crop outline and the wrap outline. */
+    bool copyCropToWrapOutline();
 
     // --- groups ----------------------------------------------------------
     /** Step inside the selected group, so a click picks one member rather
@@ -373,6 +437,14 @@ private:
         Pivot,
         /** The Lasso's freehand marquee. */
         Lasso,
+        // --- the `P5` drags ---
+        /** A handle of the Square Crop tool. */
+        CropHandle,
+        /** A node of an irregular crop outline. */
+        CropNode,
+        /** The picture being moved inside its frame — the Crop tool's drag,
+         *  and §9.17's Pan Within Frame. */
+        PanPicture,
     };
 
     /** The eight resize handles, in the order they are drawn. */
@@ -564,6 +636,40 @@ private:
      *  rotations the objects had then. */
     double m_dragAngle = 0;
     QPolygonF m_lasso;
+
+    // --- `P5`: the picture tools ------------------------------------------
+    // The implementation of this section is in CanvasPictures.cpp. It is the
+    // same class, split where the subject changes, as CanvasTools.cpp is.
+
+    /** The picture tools' share of a press, a drag and a release: placing a
+     *  picture, the two crop tools, and panning a picture inside its frame.
+     *  Each returns true when it took the event. */
+    bool picturePress(QMouseEvent *event, const QPointF &page);
+    bool pictureMove(QMouseEvent *event, const QPointF &page);
+    bool pictureRelease(QMouseEvent *event, const QPointF &page);
+    /** The crop handles and the crop outline's nodes, drawn over the picture
+     *  while a crop tool is active. */
+    void paintPictureTools(QPainter &p);
+    /** Fill in a picture or a QR code the Create drag has just made. Returns
+     *  the name the undo entry should take. */
+    QString finishPictureCreate(const QString &id);
+    /** The crop outline of @a object as a curve, making one from the frame
+     *  when it has none — so the Irregular Crop tool always has nodes to
+     *  show. */
+    static Doc::Curve cropOutlineOf(const Doc::PageObject &object);
+
+    QString m_pendingPicture;
+    bool m_pendingEmbed = false;
+    QString m_frameShape;
+    bool m_panWithinFrame = false;
+    CropMode m_cropMode = CropMode::Frame;
+    double m_cropAspect = 0.0;
+    /** The crop node under the pointer, and the outline being dragged. */
+    int m_cropNode = -1;
+    Doc::Curve m_cropNodes;
+    /** The picture's settings and box when a crop or pan drag started. */
+    Pic::Settings m_cropStart;
+    QRectF m_cropStartBox;
 
     /** The group the canvas has stepped inside, or empty. */
     QString m_groupContext;

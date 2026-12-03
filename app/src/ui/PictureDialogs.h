@@ -1,0 +1,58 @@
+#pragma once
+
+#include "../pic/QrCode.h"
+
+#include <QString>
+
+class QWidget;
+
+namespace Doc {
+class Publication;
+class UndoStack;
+}
+
+// The four modal windows §14 lists that belong to a picture: Picture Frame
+// Properties (§14.7), Cutout (§14.15), Photo Filters (§14.16) and QR Code
+// Content (§14.17).
+//
+// They live together for the same reason Dialogs.cpp's six do: each is a form
+// over one object, and a dialog written inside MainWindow is a dialog nobody
+// can find. Each pushes exactly one undo entry when it changes something, and
+// returns true when it did.
+//
+// All three of the picture ones work on **the object's settings, not on its
+// pixels**. Cutout and Photo Filters in the current Python PAGEdesigner write
+// a new asset and point the picture at it, which cannot be unwound by moving a
+// slider back and which doubles the file's size; here they edit the
+// non-destructive model and the renderer does the rest. That is also what lets
+// the preview be live: it is the same code path the page uses, at thumbnail
+// size.
+namespace PictureDialogs {
+
+/** §14.7 Picture Frame Properties: the scaling mode, the horizontal and
+ *  vertical alignment within the frame, the pan and the zoom. */
+bool frameProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                     const QString &objectId);
+
+/** §14.15 Cutout: the keep and discard brushes, uniform-background removal,
+ *  feather, matte and the background colour (`X9` p. 85). */
+bool cutout(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+            const QString &objectId);
+
+/** §14.16 Photo Filters: the filter stack, the Adjustments and Effects
+ *  categories, brush masking and savable favourites (`X9` p. 86). */
+bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                  const QString &objectId);
+
+/** §14.17 QR Code Content: the seven code types, each with its own fields.
+ *  @a objectId empty means "a code that has not been made yet": the settings
+ *  are edited into @a settings and nothing is written to the publication, which
+ *  is what Insert ▸ QR Code needs. */
+bool qrContent(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+               const QString &objectId, Pic::QrSettings *settings = nullptr);
+
+/** The shared `just a...` picture library picker — Insert ▸ Picture ▸ From
+ *  Library (docs/CARRY-OVER.md §1). Returns the chosen path, or empty. */
+QString pickFromLibrary(QWidget *parent);
+
+} // namespace PictureDialogs

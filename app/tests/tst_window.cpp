@@ -6,7 +6,12 @@
 #include "doc/UndoStack.h"
 #include "ui/CanvasView.h"
 #include "ui/MainWindow.h"
+#include "ui/ImagesPanel.h"
+#include "ui/PictureDialogs.h"
+#include "ui/Render.h"
 #include "ui/Ruler.h"
+#include "pic/ImageStore.h"
+#include "pic/QrCode.h"
 #include "ui/TextEditor.h"
 #include "text/FindReplace.h"
 #include "text/Placeholder.h"
@@ -37,6 +42,11 @@
 #include <QTimer>
 #include <QUndoView>
 #include <QTemporaryDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QSlider>
 #include <QSet>
 #include <QTest>
 #include <QTextEdit>
@@ -156,7 +166,24 @@ private Q_SLOTS:
     void everyCanvasGestureIsOneUndoEntry();
     void theModalObjectDialogsAreOneUndoEntryEach();
 
+    // --- pictures (parity G) ---
+    void theToolsRailOffersThePictureTools();
+    void theContextToolbarSwapsToThePictureBars();
+    void aPictureFrameIsDrawnAndThenFilled();
+    void theSquareCropToolCropsTheFrameAndThenTheContent();
+    void panWithinFrameMovesThePictureAndNotTheFrame();
+    void theIrregularCropTakesAShapeAndItsNodesDrag();
+    void aQrCodeDrawsItsOwnModulesOnThePage();
+    void theImagesPanelAndItsReportSayWhatWillGoWrong();
+    void theFourPictureDialogsAreOneUndoEntryEach();
+    void sectionGRendersItsOwnPage();
+
 private:
+    /** A picture file in the test's own temporary directory: @a width ×
+     *  @a height, four flat quadrants, so that anything that moves or crops it
+     *  can be checked by reading one pixel. */
+    QString testPicture(const QString &name, int width = 400, int height = 200) const;
+
     /** The rail button for a tool id, as the user would click. */
     QToolButton *railButton(MainWindow *w, const QString &id) const;
     /** Choose a tool the way a person does: the rail button when the tool has
@@ -191,6 +218,25 @@ void TestWindow::initTestCase()
 void TestWindow::init()
 {
     QSettings().clear();
+    // Two tests must not share a decoded picture: one of them replaces the
+    // file under the other's feet on purpose.
+    Pic::Store::instance().clear();
+}
+
+QString TestWindow::testPicture(const QString &name, int width, int height) const
+{
+    const QString path = m_dir.filePath(name);
+    if (QFileInfo::exists(path))
+        return path;
+    QImage image(width, height, QImage::Format_ARGB32);
+    QPainter p(&image);
+    p.fillRect(0, 0, width / 2, height / 2, QColor(255, 0, 0));
+    p.fillRect(width / 2, 0, width - width / 2, height / 2, QColor(0, 255, 0));
+    p.fillRect(0, height / 2, width / 2, height - height / 2, QColor(0, 0, 255));
+    p.fillRect(width / 2, height / 2, width - width / 2, height - height / 2,
+               QColor(255, 255, 0));
+    p.end();
+    return image.save(path) ? path : QString();
 }
 
 QToolButton *TestWindow::railButton(MainWindow *w, const QString &id) const
@@ -2861,6 +2907,22 @@ struct Scene
         o.fill = QColor(QStringLiteral("#e4edfb"));
         return w->publication()->addObject(o);
     }
+    /** A picture object linked to @a path. */
+    QString picture(const QString &path, const QRectF &box)
+    {
+        return w->publication()->placePicture(box, path, false);
+    }
+    QString pictureFrame(const QRectF &box, const QString &shapeId = {})
+    {
+        return w->publication()->addPictureFrame(box, shapeId);
+    }
+    QString qrCode(const QRectF &box, const QString &address)
+    {
+        Pic::QrSettings settings;
+        settings.content.type = Pic::QrType::InternetPage;
+        settings.content.fields.insert(QStringLiteral("Address"), address);
+        return w->publication()->addQrCode(box, settings);
+    }
     QString curve(const QRectF &box)
     {
         PageObject o;
@@ -4202,6 +4264,686 @@ void TestWindow::theModalObjectDialogsAreOneUndoEntryEach()
         QVERIFY2(w.publication()->toJson() == after,
                  qPrintable(QStringLiteral("redoing %1 did not reapply it").arg(action)));
     }
+}
+
+
+// ------------------------------------------------- pictures (parity G, `P5`)
+
+void TestWindow::theToolsRailOffersThePictureTools()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The four slots §7.1 lists between the Table and the Pencil.
+    for (const QString &id : {QStringLiteral("picture-frame"), QStringLiteral("picture"),
+                              QStringLiteral("square-crop"), QStringLiteral("qr-code")}) {
+        QToolButton *b = railButton(&w, id);
+        QVERIFY2(b, qPrintable(id));
+        QVERIFY2(b->isEnabled(), qPrintable(id));
+    }
+
+    // All fourteen frame shapes are live, because they are one tool drawing a
+    // different outline — the same arrangement the 24 Smart Shapes have.
+    const UiSpec::ToolSlot *slot = UiSpec::slotForTool(QStringLiteral("picture-frame"));
+    QVERIFY(slot);
+    QCOMPARE(slot->members.size(), 14);
+    for (const UiSpec::ToolMember &member : slot->members) {
+        QVERIFY2(Pic::frameShape(member.id), qPrintable(member.id));
+        chooseTool(&w, member.id);
+        QCOMPARE(w.canvas()->tool(), QStringLiteral("picture-frame"));
+        QCOMPARE(w.canvas()->frameShape(), member.id);
+    }
+
+    // And the two crop tools, which share a slot.
+    chooseTool(&w, QStringLiteral("irregular-crop"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("irregular-crop"));
+    chooseTool(&w, QStringLiteral("square-crop"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("square-crop"));
+}
+
+void TestWindow::theContextToolbarSwapsToThePictureBars()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString path = testPicture(QStringLiteral("bar.png"));
+    QVERIFY(!path.isEmpty());
+
+    const auto barTitle = [&w] {
+        for (QToolBar *bar : w.findChildren<QToolBar *>())
+            if (bar->objectName() == QLatin1String("contextToolbar"))
+                return bar->windowTitle();
+        return QString();
+    };
+
+    // An empty frame is §9.16's bar and a filled one is §9.17's. That is X9's
+    // own behaviour and the reason an empty frame does not need a type of its
+    // own in the model.
+    const QString frame = scene.pictureFrame(QRectF(60, 60, 200, 140));
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Picture Frame"));
+
+    const QString filled = scene.picture(path, QRectF(60, 300, 200, 100));
+    QVERIFY(!filled.isEmpty());
+    w.canvas()->setSelection({filled});
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Picture"));
+
+    const QString code = scene.qrCode(QRectF(300, 60, 96, 96),
+                                      QStringLiteral("https://example.com"));
+    w.canvas()->setSelection({code});
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("QR Code"));
+
+    // A modal tool wins over the selection (§8.1's first rule).
+    w.canvas()->setSelection({filled});
+    chooseTool(&w, QStringLiteral("square-crop"));
+    QCOMPARE(barTitle(), QStringLiteral("Square Crop"));
+    chooseTool(&w, QStringLiteral("irregular-crop"));
+    QCOMPARE(barTitle(), QStringLiteral("Irregular Crop"));
+
+    // And every control on the five bars is either wired or honestly disabled.
+    for (const QString &row : {QStringLiteral("picture-frame"), QStringLiteral("picture"),
+                               QStringLiteral("square-crop"),
+                               QStringLiteral("irregular-crop"), QStringLiteral("qr-code")}) {
+        const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(row);
+        QVERIFY2(spec, qPrintable(row));
+        QVERIFY2(!spec->controls.isEmpty(), qPrintable(row));
+    }
+}
+
+void TestWindow::aPictureFrameIsDrawnAndThenFilled()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("drawn.png"), 400, 200);
+    QVERIFY(!path.isEmpty());
+
+    // Drawn with the Picture Frame tool, in the diamond shape, as a drag on
+    // the canvas.
+    chooseTool(&w, QStringLiteral("diamond-frame"));
+    dragOnCanvas(w.canvas(), QPointF(80, 80), QPointF(280, 230));
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject frame = w.publication()->objects().first();
+    QCOMPARE(frame.type, ObjectType::Picture);
+    QVERIFY(frame.isEmptyPictureFrame());
+    QCOMPARE(frame.shapeId, QStringLiteral("diamond"));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Draw Picture Frame"));
+    // The tool went back to the Pointer, as every creation tool does.
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+
+    // Now the picture goes in, through the same operation §9.16's Insert
+    // Picture button and a drop both use.
+    const QRectF box = frame.box;
+    w.undoStack()->clear();
+    QString error;
+    w.undoStack()->begin();
+    QVERIFY2(w.publication()->setPictureSource(frame.id, path, false, &error),
+             qPrintable(error));
+    w.undoStack()->commit(QStringLiteral("Place Picture"));
+
+    const PageObject *filled = w.publication()->object(frame.id);
+    QVERIFY(filled);
+    QVERIFY(!filled->isEmptyPictureFrame());
+    // The frame kept its size and its shape: dropping a picture into a frame
+    // does not reshape the frame.
+    QCOMPARE(filled->box, box);
+    QCOMPARE(filled->shapeId, QStringLiteral("diamond"));
+    QCOMPARE(filled->picture.pixelWidth, 400);
+    QVERIFY(!Doc::pictureImage(w.publication(), *filled).isNull());
+
+    // And the diamond really clips it: the middle of the frame is picture and
+    // the top-left corner is not.
+    const QPainterPath outline = filled->outline();
+    QVERIFY(outline.contains(box.center()));
+    QVERIFY(!outline.contains(box.topLeft() + QPointF(3, 3)));
+
+    // The resolution readout is the number that decides whether it will print:
+    // 400 pixels over 200 points is 144 dpi, which §9.17 calls low.
+    w.canvas()->setSelection({frame.id});
+    // The picture is 400 × 200 pixels and declares 96 dpi, so it is 300 × 150
+    // points at its own size; filling a 200 × 150 frame scales it to 300 × 150
+    // again, which is 96 dpi — exactly the threshold §9.17 calls a problem
+    // rather than a warning.
+    QCOMPARE(qRound(w.canvas()->pictureDpi()), 96);
+}
+
+void TestWindow::theSquareCropToolCropsTheFrameAndThenTheContent()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("crop.png"), 400, 400);
+    QVERIFY(!path.isEmpty());
+
+    // A square picture in a wide frame, filling it: 100 points of it falls
+    // off the top and the bottom before anything is cropped by hand.
+    const QString id = scene.picture(path, QRectF(100, 100, 400, 200));
+    QVERIFY(!id.isEmpty());
+    PageObject wide = *w.publication()->object(id);
+    wide.box = QRectF(100, 100, 400, 200);
+    w.publication()->updateObject(wide);
+    w.canvas()->setSelection({id});
+
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::TopEdge)), 100);
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::LeftEdge)), 0);
+
+    // --- Crop Frame: the frame's edge comes in and the picture stays where it
+    //     is on the page. That compensation is the whole difference between
+    //     cropping and resizing.
+    chooseTool(&w, QStringLiteral("square-crop"));
+    w.canvas()->setCropMode(CanvasView::CropMode::Frame);
+    const QRectF contentBefore = w.publication()->object(id)->contentRect(
+        Doc::pictureNaturalSize(w.publication(), *w.publication()->object(id)));
+    w.undoStack()->clear();
+    // The left-hand middle handle, dragged 60 points to the right.
+    dragOnCanvas(w.canvas(), QPointF(100, 200), QPointF(160, 200));
+    QApplication::processEvents();
+
+    const PageObject *cropped = w.publication()->object(id);
+    QVERIFY(cropped);
+    QCOMPARE(qRound(cropped->box.left()), 160);
+    QCOMPARE(qRound(cropped->box.width()), 340);
+    const QRectF contentAfter =
+        cropped->contentRect(Doc::pictureNaturalSize(w.publication(), *cropped));
+    QVERIFY2(qAbs(contentAfter.left() - contentBefore.left()) < 1.5,
+             "Crop Frame has to leave the picture where it was on the page");
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::LeftEdge)), 60);
+    QVERIFY(w.undoStack()->count() >= 1);
+
+    // --- the four Crop boxes are a view of the same numbers, not a second
+    //     copy of them.
+    QVERIFY(w.canvas()->setCropAmount(Qt::TopEdge, 140));
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::TopEdge)), 140);
+
+    // --- Crop Content: the frame stays and the content is scaled inside it.
+    const QRectF frameBefore = w.publication()->object(id)->box;  // by value
+    const double zoomBefore = w.publication()->object(id)->picture.zoom;
+    w.canvas()->setCropMode(CanvasView::CropMode::Content);
+    dragOnCanvas(w.canvas(), frameBefore.bottomRight(),
+                 frameBefore.bottomRight() + QPointF(70, 40));
+    QApplication::processEvents();
+    const PageObject *zoomed = w.publication()->object(id);
+    QCOMPARE(zoomed->box, frameBefore);
+    QVERIFY2(zoomed->picture.zoom > zoomBefore,
+             "Crop Content has to change the content and not the frame");
+
+    // --- and Remove Crop puts it all back.
+    QVERIFY(w.canvas()->removeCrop());
+    const PageObject *plain = w.publication()->object(id);
+    QCOMPARE(plain->picture.zoom, 1.0);
+    QCOMPARE(plain->picture.pan, QPointF(0, 0));
+    QVERIFY(plain->clip.isEmpty());
+}
+
+void TestWindow::panWithinFrameMovesThePictureAndNotTheFrame()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("pan.png"), 400, 400);
+    const QString id = scene.picture(path, QRectF(100, 100, 300, 150));
+    QVERIFY(!id.isEmpty());
+    PageObject wide = *w.publication()->object(id);
+    wide.box = QRectF(100, 100, 300, 150);
+    w.publication()->updateObject(wide);
+    w.canvas()->setSelection({id});
+
+    // With Pan Within Frame off, a drag inside the picture moves the object —
+    // which is the behaviour that makes the toggle necessary rather than
+    // optional.
+    QVERIFY(!w.canvas()->panWithinFrame());
+    dragOnCanvas(w.canvas(), QPointF(200, 170), QPointF(230, 170));
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.publication()->object(id)->box.left()), 130);
+
+    // With it on, the same drag moves the picture inside the frame instead.
+    w.canvas()->setPanWithinFrame(true);
+    const QRectF box = w.publication()->object(id)->box;
+    w.undoStack()->clear();
+    dragOnCanvas(w.canvas(), QPointF(230, 170), QPointF(230, 140));
+    QApplication::processEvents();
+
+    const PageObject *panned = w.publication()->object(id);
+    QCOMPARE(panned->box, box);
+    QVERIFY2(!panned->picture.pan.isNull(), "Pan Within Frame has to pan the picture");
+    QVERIFY(w.undoStack()->count() >= 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Pan Picture"));
+
+    // And it cannot be panned off its own frame: a filling picture has slack
+    // and no more.
+    QVERIFY(w.canvas()->editPicture([](Pic::Settings &s) { s.pan = QPointF(0, -5000); },
+                                    QStringLiteral("Pan Picture")));
+    const QSizeF natural =
+        Doc::pictureNaturalSize(w.publication(), *w.publication()->object(id));
+    const QRectF content = w.publication()->object(id)->contentRect(natural);
+    QVERIFY2(content.bottom() >= box.bottom() - 1.0,
+             "a filling picture must not be draggable off its frame");
+}
+
+void TestWindow::theIrregularCropTakesAShapeAndItsNodesDrag()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("irregular.png"), 400, 400);
+    const QString id = scene.picture(path, QRectF(100, 100, 200, 200));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    chooseTool(&w, QStringLiteral("irregular-crop"));
+
+    // §9.19's Outline Preset: the crop outline takes a Smart Shape.
+    QVERIFY(w.canvas()->setCropOutline(QStringLiteral("ellipse")));
+    const PageObject *cropped = w.publication()->object(id);
+    QVERIFY(!cropped->clip.isEmpty());
+    const QPainterPath outline = cropped->outline();
+    QVERIFY(outline.contains(cropped->box.center()));
+    QVERIFY2(!outline.contains(cropped->box.topLeft() + QPointF(4, 4)),
+             "an ellipse crop has to cut the corners off");
+
+    // A node of it drags, which is what makes it irregular rather than a
+    // second gallery of shapes.
+    const int nodes = cropped->clip.nodeCount();
+    QVERIFY(nodes >= 4);
+    // By value, not through the pointer: updateObject() may move the page's
+    // object vector, and a pointer into it does not survive the drag.
+    const QPointF was = cropped->clip.node(0)->point;
+    const QPointF node = cropped->box.topLeft() + was;
+    w.undoStack()->clear();
+    dragOnCanvas(w.canvas(), node, node + QPointF(-25, -25));
+    QApplication::processEvents();
+    const PageObject *dragged = w.publication()->object(id);
+    QCOMPARE(dragged->clip.nodeCount(), nodes);
+    QVERIFY2(dragged->clip.node(0)->point != was, "dragging a crop node has to move it");
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Crop Outline"));
+
+    // Copy to Wrap Outline is the one operation that deliberately links the
+    // crop outline and the wrap outline — which are otherwise separate things
+    // (parity E).
+    QVERIFY(dragged->wrap.outline.isEmpty());
+    QVERIFY(w.canvas()->copyCropToWrapOutline());
+    const PageObject *wrapped = w.publication()->object(id);
+    QVERIFY(!wrapped->wrap.outline.isEmpty());
+    QVERIFY(wrapped->wrap.isOn());
+    // Still two separate curves afterwards: changing one does not change the
+    // other.
+    QVERIFY(w.canvas()->setCropOutline(QStringLiteral("rectangle")));
+    QVERIFY(!w.publication()->object(id)->wrap.outline.isEmpty());
+}
+
+void TestWindow::aQrCodeDrawsItsOwnModulesOnThePage()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString id = scene.qrCode(QRectF(100, 100, 120, 120),
+                                    QStringLiteral("https://example.com/pagedesigner"));
+    const PageObject *code = w.publication()->object(id);
+    QVERIFY(code);
+    QCOMPARE(code->type, ObjectType::QrCode);
+    const Pic::QrCode encoded = code->qr.code();
+    QVERIFY(encoded.isValid());
+
+    // Drawn, not placed: the modules come out of the content, so the object is
+    // as editable as a paragraph and as sharp as the page.
+    QImage image(240, 240, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    QPainter p(&image);
+    Render::Options options;
+    options.scale = 2.0;
+    options.origin = -code->box.topLeft() * 2.0;
+    options.frameEdges = false;
+    Render::paintObject(p, w.publication(), *code, options);
+    p.end();
+
+    int dark = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (qGray(image.pixel(x, y)) < 100)
+                ++dark;
+    // Somewhere between a fifth and three fifths of a QR code is dark; a
+    // blank square and a solid one both fail this.
+    QVERIFY2(dark > image.width() * image.height() / 5, qPrintable(QString::number(dark)));
+    QVERIFY2(dark < image.width() * image.height() * 3 / 5, qPrintable(QString::number(dark)));
+
+    // Changing what it says changes the symbol.
+    Pic::QrSettings other = code->qr;
+    other.content.fields.insert(QStringLiteral("Address"), QStringLiteral("example.org"));
+    QString error;
+    QVERIFY2(w.publication()->setQrSettings(id, other, &error), qPrintable(error));
+    const Pic::QrCode again = w.publication()->object(id)->qr.code();
+    QVERIFY(again.isValid());
+    QVERIFY(again.modules != encoded.modules || again.size != encoded.size);
+
+    // And a code that cannot be encoded is refused rather than drawn blank.
+    Pic::QrSettings huge = other;
+    huge.content.type = Pic::QrType::PlainText;
+    huge.content.fields.insert(QStringLiteral("Text"), QString(4000, QLatin1Char('x')));
+    QVERIFY(!w.publication()->setQrSettings(id, huge, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+void TestWindow::theImagesPanelAndItsReportSayWhatWillGoWrong()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *panel = w.findChild<ImagesPanel *>(QStringLiteral("imagesPanel"));
+    QVERIFY2(panel, "§11.3's Images panel has to be in the Studio");
+
+    const QString good = testPicture(QStringLiteral("good.png"), 600, 600);
+    const QString doomed = m_dir.filePath(QStringLiteral("doomed-panel.png"));
+    QVERIFY(QImage(good).save(doomed));
+
+    QVERIFY(!scene.picture(good, QRectF(60, 60, 144, 144)).isEmpty());
+    const QString gone = scene.picture(doomed, QRectF(60, 240, 144, 144));
+    QVERIFY(!gone.isEmpty());
+    const QString embedded = w.publication()->placePicture(QRectF(60, 420, 144, 144), good,
+                                                           true);
+    QVERIFY(!embedded.isEmpty());
+    scene.pictureFrame(QRectF(260, 60, 120, 120));
+    QVERIFY(QFile::remove(doomed));
+
+    panel->refresh();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 4);
+
+    // The Show segment narrows it, which is the point of having one.
+    auto *linked = panel->findChild<QToolButton *>(QStringLiteral("imagesShowLinked"));
+    QVERIFY(linked);
+    linked->click();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 2); // the embedded one and the empty frame drop out
+    auto *all = panel->findChild<QToolButton *>(QStringLiteral("imagesShowAll"));
+    QVERIFY(all);
+    all->click();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 4);
+
+    // And the filter, which is the other half of finding one picture in a
+    // hundred-page job.
+    auto *filter = panel->findChild<QLineEdit *>(QStringLiteral("imagesFilter"));
+    QVERIFY(filter);
+    filter->setText(QStringLiteral("good"));
+    panel->refresh();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 1);
+    filter->clear();
+    panel->refresh();
+
+    // The report is parity G's "embedded/linked report", and it is a list of
+    // the things that will go wrong at the printer rather than a list of
+    // pictures.
+    const QString report = panel->report();
+    QVERIFY2(report.contains(QStringLiteral("4 pictures")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("1 embedded")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("1 empty frame")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("missing")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("doomed-panel.png")), qPrintable(report));
+    // 600 pixels over 144 points is 300 dpi, so nothing is flagged as coarse.
+    QVERIFY2(report.contains(QStringLiteral("300 dpi placed")), qPrintable(report));
+
+    // Go to Picture turns to the page and selects it.
+    QSignalSpy spy(panel, &ImagesPanel::goToObject);
+    w.goToObject(gone, 0);
+    QCOMPARE(w.canvas()->selection(), QStringList{gone});
+}
+
+void TestWindow::theFourPictureDialogsAreOneUndoEntryEach()
+{
+    // The same bar as every other operation, for the four modal windows §14
+    // gives a picture: one named undo entry, an undo that restores the
+    // publication byte for byte, and a redo that reapplies it. Driven from a
+    // timer, the way theModalObjectDialogsAreOneUndoEntryEach drives its two,
+    // because a window waiting on exec() never returns to the test.
+    struct Dialog
+    {
+        const char *action;
+        const char *name;
+        const char *entry;
+        std::function<void(QDialog *)> fill;
+    };
+    const Dialog dialogs[] = {
+        {"edit.edit-in-cutout", "cutoutDialog", "Cutout",
+         [](QDialog *d) {
+             auto *mode = d->findChild<QComboBox *>(QStringLiteral("cutoutMode"));
+             auto *tolerance = d->findChild<QSlider *>(QStringLiteral("cutoutTolerance"));
+             QVERIFY(mode && tolerance);
+             mode->setCurrentIndex(0); // a uniform background
+             tolerance->setValue(40);
+         }},
+        {"edit.edit-in-photo-filters", "photoFiltersDialog", "Photo Filters",
+         [](QDialog *d) {
+             auto *catalogue = d->findChild<QListWidget *>(QStringLiteral("filterCatalogue"));
+             auto *add = d->findChild<QPushButton *>(QStringLiteral("filterAdd"));
+             QVERIFY(catalogue && add);
+             QVERIFY(catalogue->count() > 0);
+             catalogue->setCurrentRow(0); // Brightness, the first Adjustment
+             add->click();
+             auto *value = d->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"));
+             QVERIFY2(value, "the parameter form is built from the filter table");
+             value->setValue(0.4);
+         }},
+    };
+
+    const QString path = testPicture(QStringLiteral("dialogs.png"), 200, 200);
+    QVERIFY(!path.isEmpty());
+
+    for (const Dialog &one : dialogs) {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString action = QLatin1String(one.action);
+        QVERIFY2(w.action(action), one.action);
+        QVERIFY2(w.isImplemented(action), one.action);
+
+        const QString id = scene.picture(path, QRectF(100, 100, 144, 144));
+        QVERIFY(!id.isEmpty());
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QLatin1String(one.name));
+            QVERIFY(dialog);
+            one.fill(dialog);
+            opened = true;
+            dialog->accept();
+        });
+        w.action(action)->trigger();
+        QApplication::processEvents();
+
+        QVERIFY2(opened, qPrintable(QStringLiteral("%1 never opened its dialog").arg(action)));
+        const QJsonObject after = w.publication()->toJson();
+        QVERIFY2(after != before, qPrintable(QStringLiteral("%1 changed nothing").arg(action)));
+        QVERIFY2(w.undoStack()->count() == 1,
+                 qPrintable(QStringLiteral("%1 pushed %2 undo entries, not one")
+                                .arg(action)
+                                .arg(w.undoStack()->count())));
+        QCOMPARE(w.undoStack()->undoText(), QLatin1String(one.entry));
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+        w.undoStack()->redo();
+        QVERIFY(w.publication()->toJson() == after);
+    }
+
+    // §14.7 and §14.17 are driven the same way, from the controls that open
+    // them rather than from a menu item — §14.7 from the Picture Frame bar's
+    // Frame Properties button and §14.17 from the QR Code bar's Edit Content.
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString id = scene.picture(path, QRectF(100, 100, 200, 120));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog =
+                w.findChild<QDialog *>(QStringLiteral("pictureFramePropertiesDialog"));
+            QVERIFY(dialog);
+            auto *scaling = dialog->findChild<QComboBox *>(QStringLiteral("frameScaling"));
+            auto *zoom = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("frameZoom"));
+            auto *resolution = dialog->findChild<QLabel *>(QStringLiteral("frameResolution"));
+            QVERIFY(scaling && zoom && resolution);
+            QVERIFY2(resolution->text().contains(QStringLiteral("dpi")),
+                     "the one number a person cannot work out for themselves");
+            scaling->setCurrentIndex(0); // Scale to Minimum
+            zoom->setValue(150);
+            opened = true;
+            dialog->accept();
+        });
+        QVERIFY(PictureDialogs::frameProperties(&w, w.publication(), w.undoStack(), id)
+                || !opened);
+        QApplication::processEvents();
+        QVERIFY(opened);
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Picture Frame Properties"));
+        const PageObject *object = w.publication()->object(id);
+        QCOMPARE(object->picture.fit, Pic::Fit::ScaleToMinimum);
+        QCOMPARE(object->picture.zoom, 1.5);
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+    }
+
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString id = scene.qrCode(QRectF(100, 100, 96, 96), QStringLiteral("example.com"));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("qrCodeContentDialog"));
+            QVERIFY(dialog);
+            auto *type = dialog->findChild<QComboBox *>(QStringLiteral("qrType"));
+            auto *status = dialog->findChild<QLabel *>(QStringLiteral("qrStatus"));
+            QVERIFY(type && status);
+            QVERIFY2(status->text().contains(QStringLiteral("Version")), qPrintable(status->text()));
+            // Switch to Email, which has three fields rather than one — so the
+            // form has to be rebuilt from QrContent's own field list.
+            type->setCurrentIndex(type->findData(int(Pic::QrType::Email)));
+            QApplication::processEvents();
+            auto *address = dialog->findChild<QLineEdit *>(QStringLiteral("qrField0"));
+            auto *subject = dialog->findChild<QLineEdit *>(QStringLiteral("qrField1"));
+            QVERIFY2(address && subject, "Email has an address, a subject and a message");
+            address->setText(QStringLiteral("jan@example.com"));
+            subject->setText(QStringLiteral("Hello"));
+            opened = true;
+            dialog->accept();
+        });
+        PictureDialogs::qrContent(&w, w.publication(), w.undoStack(), id);
+        QApplication::processEvents();
+        QVERIFY(opened);
+        const PageObject *code = w.publication()->object(id);
+        QCOMPARE(code->qr.content.type, Pic::QrType::Email);
+        QVERIFY(code->qr.content.encoded().startsWith(QStringLiteral("mailto:jan@example.com")));
+        QVERIFY(code->qr.code().isValid());
+        QVERIFY(w.publication()->toJson() != before);
+    }
+}
+
+void TestWindow::sectionGRendersItsOwnPage()
+{
+    // The phase, on one page, written out as a picture — the way
+    // sectionIRendersItsOwnPage and the booklet view already do. It asserts
+    // what it drew rather than only that it saved.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString path = testPicture(QStringLiteral("page.png"), 600, 400);
+    QVERIFY(!path.isEmpty());
+
+    // A plain placed picture, a shaped frame, a cropped one, a filtered one,
+    // an empty frame and a QR code.
+    const QString plain = scene.picture(path, QRectF(40, 40, 200, 133));
+    QVERIFY(!plain.isEmpty());
+
+    const QString heart = scene.picture(path, QRectF(260, 40, 150, 150));
+    PageObject shaped = *w.publication()->object(heart);
+    shaped.shapeId = QStringLiteral("heart");
+    shaped.shapeParameters = Doc::Shapes::defaults(shaped.shapeId);
+    w.publication()->updateObject(shaped);
+
+    const QString feathered = scene.picture(path, QRectF(40, 210, 200, 140));
+    PageObject soft = *w.publication()->object(feathered);
+    soft.picture.cropFeather = 10;
+    soft.clip = Doc::Curve::fromPath([&soft] {
+        QPainterPath ellipse;
+        ellipse.addEllipse(QRectF(QPointF(0, 0), soft.box.size()));
+        return ellipse;
+    }());
+    w.publication()->updateObject(soft);
+
+    const QString greyed = scene.picture(path, QRectF(260, 210, 150, 140));
+    PageObject grey = *w.publication()->object(greyed);
+    grey.picture.filters.filters << Pic::Filter::make(Pic::FilterKind::Greyscale);
+    Pic::Filter bright = Pic::Filter::make(Pic::FilterKind::Brightness);
+    bright.setValue(0, 0.25);
+    grey.picture.filters.filters << bright;
+    w.publication()->updateObject(grey);
+
+    scene.pictureFrame(QRectF(40, 380, 160, 110), QStringLiteral("diamond"));
+    const QString code = scene.qrCode(QRectF(240, 380, 110, 110),
+                                      QStringLiteral("https://example.com/pagedesigner"));
+    QVERIFY(!code.isEmpty());
+
+    w.canvas()->setSelection({plain});
+    QApplication::processEvents();
+
+    const QImage shot = Render::thumbnail(w.publication(), 0, QSize(620, 876));
+    QVERIFY(!shot.isNull());
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/pictures-and-codes.png");
+    QVERIFY(shot.save(out));
+
+    // What it drew, asserted. The grey picture really is grey, the plain one
+    // really is not, and the QR code really is there.
+    const PageObject *greyObject = w.publication()->object(greyed);
+    const QImage greyImage = Doc::pictureImage(w.publication(), *greyObject, QSize(64, 64));
+    QVERIFY(!greyImage.isNull());
+    const QRgb middle = greyImage.pixel(greyImage.width() / 4, greyImage.height() / 4);
+    QCOMPARE(qRed(middle), qGreen(middle));
+    QCOMPARE(qGreen(middle), qBlue(middle));
+
+    const PageObject *plainObject = w.publication()->object(plain);
+    const QImage plainImage = Doc::pictureImage(w.publication(), *plainObject, QSize(64, 64));
+    const QRgb corner = plainImage.pixel(plainImage.width() / 4, plainImage.height() / 4);
+    QVERIFY2(qRed(corner) != qBlue(corner), "the unfiltered picture is still in colour");
+
+    // The feathered crop's outline really is the ellipse and not the box.
+    const PageObject *softObject = w.publication()->object(feathered);
+    QVERIFY(!softObject->clip.isEmpty());
+    QVERIFY(!softObject->outline().contains(softObject->box.topLeft() + QPointF(3, 3)));
+
+    // And the page is more than chrome: several colours, not one.
+    QSet<QRgb> colours;
+    for (int y = 0; y < shot.height(); y += 7)
+        for (int x = 0; x < shot.width(); x += 7)
+            colours.insert(shot.pixel(x, y));
+    QVERIFY2(colours.size() > 20, qPrintable(QString::number(colours.size())));
 }
 
 QTEST_MAIN(TestWindow)

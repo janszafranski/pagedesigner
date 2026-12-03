@@ -1,0 +1,1075 @@
+#include "MainWindow.h"
+
+#include "../Tokens.h"
+#include "../pic/ImageStore.h"
+#include "../pic/PictureLibrary.h"
+#include "CanvasView.h"
+#include "ImagesPanel.h"
+#include "PictureDialogs.h"
+#include "Render.h"
+
+#include <QAction>
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPainter>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QToolButton>
+
+// The window's half of section G: the menu items that place, replace, adjust
+// and export a picture, the Images panel, and the five context toolbars
+// §9.16–§9.20.
+//
+// A member of MainWindow, defined here rather than in MainWindow.cpp for the
+// same reason MainWindowObjects.cpp exists: a menu's worth of commands is its
+// own subject, and MainWindow.cpp is four thousand lines already.
+//
+// One rule runs through the whole file. **Every control reaches the document
+// through CanvasView::editPicture() or through a Publication method, and never
+// writes a PageObject itself.** That is what keeps the undo entries honest —
+// one named entry per gesture — and what makes §9.16's Scaling dropdown,
+// §9.17's sliders, §9.18's four crop boxes and §14.7's form four views of the
+// same four numbers rather than four chances to disagree about them.
+using Doc::ObjectType;
+using Doc::PageObject;
+
+namespace {
+
+/** The suffix a picture should be saved with, defaulting to PNG. */
+QString pictureSuffix(const QString &path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return suffix.isEmpty() ? QStringLiteral("png") : suffix;
+}
+
+} // namespace
+
+QString MainWindow::pictureTarget() const
+{
+    return m_canvas ? m_canvas->pictureTarget() : QString();
+}
+
+// ----------------------------------------------------------- the menu items
+
+void MainWindow::connectPictureActions()
+{
+    const auto wire = [this](const QString &id, auto &&handler) {
+        if (QAction *a = m_actions.value(id)) {
+            connect(a, &QAction::triggered, this, handler);
+            m_implemented.insert(id);
+        }
+    };
+
+    wire(QStringLiteral("insert.picture.from-library"), [this] { insertPictureFromLibrary(); });
+    wire(QStringLiteral("insert.picture.empty-picture-frame"),
+         [this] { insertEmptyPictureFrame(); });
+    wire(QStringLiteral("insert.picture.from-scanner"), [this] { insertPictureFromScanner(); });
+    wire(QStringLiteral("insert.qr-code"), [this] { insertQrCode(); });
+    wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
+    wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
+    wire(QStringLiteral("file.export.picture"), [this] { exportAsPicture(); });
+    wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
+
+    connect(m_canvas, &CanvasView::selectionChanged, this,
+            &MainWindow::refreshPictureActions);
+    refreshPictureActions();
+}
+
+void MainWindow::refreshPictureActions()
+{
+    const bool picture = !pictureTarget().isEmpty();
+    const bool anything = m_canvas && !m_canvas->selection().isEmpty();
+    const auto enable = [this](const QString &id, bool on) {
+        if (QAction *a = m_actions.value(id))
+            if (m_implemented.contains(id))
+                a->setEnabled(on);
+    };
+    enable(QStringLiteral("edit.edit-in-cutout"), picture);
+    enable(QStringLiteral("edit.edit-in-photo-filters"), picture);
+    enable(QStringLiteral("tools.convert-to.picture"), anything);
+}
+
+void MainWindow::insertPictureFromLibrary()
+{
+    const QString path = PictureDialogs::pickFromLibrary(this);
+    if (path.isEmpty())
+        return;
+    // begin() takes the "before" snapshot, so it has to come first: the undo
+    // stack compares documents rather than recording operations.
+    QString error;
+    m_undo->begin();
+    // Linked, not embedded: a library picture is read where it lives, so a
+    // 6 MB original stays one file however many publications place it
+    // (docs/CARRY-OVER.md §1).
+    const QString id = m_publication->placePicture(QRectF(), path, false, &error);
+    if (id.isEmpty()) {
+        m_undo->abandon();
+        QMessageBox::warning(this, QStringLiteral("Picture from Library"), error);
+        return;
+    }
+    m_undo->commit(QStringLiteral("Insert Picture"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+    showHint(QStringLiteral("Placed %1 from the library.").arg(QFileInfo(path).fileName()));
+}
+
+void MainWindow::insertEmptyPictureFrame()
+{
+    m_undo->begin();
+    const QString id = m_publication->addPictureFrame(QRectF());
+    m_undo->commit(QStringLiteral("Insert Picture Frame"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+    showHint(QStringLiteral("An empty frame. Drop a picture into it, or use AutoFlow "
+                            "Pictures to fill several at once."));
+}
+
+void MainWindow::insertPictureFromScanner()
+{
+    // Scanning is `scanimage`, from SANE. Like Hunspell it is a system
+    // facility rather than something to vendor: a machine with a scanner set
+    // up has it, and a machine without one is told so plainly instead of
+    // being shown a dialog that cannot work.
+    const QString scanimage = QStandardPaths::findExecutable(QStringLiteral("scanimage"));
+    if (scanimage.isEmpty()) {
+        QMessageBox::information(
+            this, QStringLiteral("From Scanner"),
+            QStringLiteral("Scanning needs SANE's <code>scanimage</code>, which is not "
+                           "installed.<br><br>Arch/CachyOS: <code>sudo pacman -S sane</code>"
+                           "<br>Debian/Ubuntu: <code>sudo apt install sane-utils</code>"));
+        return;
+    }
+
+    QTemporaryDir directory;
+    if (!directory.isValid())
+        return;
+    const QString path = directory.filePath(QStringLiteral("scan.png"));
+    QProcess process;
+    process.start(scanimage, {QStringLiteral("--format=png"), QStringLiteral("--output-file"),
+                              path});
+    if (!process.waitForFinished(120000) || process.exitCode() != 0
+        || !QFileInfo::exists(path)) {
+        QMessageBox::warning(this, QStringLiteral("From Scanner"),
+                             QStringLiteral("The scanner did not produce a picture.\n\n%1")
+                                 .arg(QString::fromUtf8(process.readAllStandardError())
+                                          .left(600)));
+        return;
+    }
+
+    // Embedded, because the file is in a temporary directory that is about to
+    // go away. A scan has nowhere else to live until somebody saves it.
+    QString error;
+    m_undo->begin();
+    const QString id = m_publication->placePicture(QRectF(), path, true, &error);
+    if (id.isEmpty()) {
+        m_undo->abandon();
+        QMessageBox::warning(this, QStringLiteral("From Scanner"), error);
+        return;
+    }
+    m_undo->commit(QStringLiteral("Insert Scanned Picture"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+}
+
+void MainWindow::insertQrCode()
+{
+    Pic::QrSettings settings;
+    settings.content.type = Pic::QrType::InternetPage;
+    // The content dialog opens on insert, as §9.20 specifies — a QR code with
+    // nothing in it is not worth placing.
+    if (!PictureDialogs::qrContent(this, m_publication, m_undo, QString(), &settings))
+        return;
+    if (settings.content.encoded().isEmpty())
+        return;
+    m_undo->begin();
+    const QString id = m_publication->addQrCode(QRectF(), settings);
+    m_undo->commit(QStringLiteral("Insert QR Code"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+}
+
+void MainWindow::autoFlowPictures()
+{
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("AutoFlow pictures into the empty frames"),
+        Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::openFilter());
+    if (paths.isEmpty())
+        return;
+
+    QStringList unplaced;
+    m_undo->begin();
+    const int placed = m_publication->autoFlowPictures(paths, &unplaced);
+    if (placed > 0)
+        m_undo->commit(QStringLiteral("AutoFlow Pictures"));
+    else
+        m_undo->abandon();
+    m_undo->breakMerge();
+
+    if (placed == 0) {
+        showHint(QStringLiteral("There are no empty picture frames to flow into. Draw some "
+                                "with the Picture Frame tool first."));
+        return;
+    }
+    // The leftovers are said rather than lost, which is the difference between
+    // a command and a surprise.
+    showHint(unplaced.isEmpty()
+                 ? QStringLiteral("Filled %1 frame%2.")
+                       .arg(placed)
+                       .arg(placed == 1 ? QString() : QStringLiteral("s"))
+                 : QStringLiteral("Filled %1 frame%2; %3 picture%4 had nowhere to go.")
+                       .arg(placed)
+                       .arg(placed == 1 ? QString() : QStringLiteral("s"))
+                       .arg(unplaced.size())
+                       .arg(unplaced.size() == 1 ? QString() : QStringLiteral("s")));
+}
+
+void MainWindow::updateChangedPictures()
+{
+    m_undo->begin();
+    const int changed = m_publication->updateChangedPictures();
+    if (changed > 0)
+        m_undo->commit(QStringLiteral("Update Pictures"));
+    else
+        m_undo->abandon();
+    m_undo->breakMerge();
+    showHint(changed == 0
+                 ? QStringLiteral("Every linked picture is the one that was placed.")
+                 : QStringLiteral("Re-read %1 picture%2 that had changed on disk.")
+                       .arg(changed)
+                       .arg(changed == 1 ? QString() : QStringLiteral("s")));
+    if (m_imagesPanel)
+        m_imagesPanel->refresh();
+}
+
+void MainWindow::editInCutout()
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty())
+        return;
+    PictureDialogs::cutout(this, m_publication, m_undo, id);
+}
+
+void MainWindow::editInPhotoFilters()
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty())
+        return;
+    PictureDialogs::photoFilters(this, m_publication, m_undo, id);
+}
+
+void MainWindow::goToObject(const QString &objectId, int page)
+{
+    if (!m_publication || !m_canvas)
+        return;
+    if (page >= 0 && page < m_publication->pageCount()) {
+        m_publication->setEditingMaster(QString());
+        m_publication->setCurrentPageIndex(page);
+    }
+    m_canvas->setSelection({objectId});
+    const PageObject *object = m_publication->object(objectId);
+    if (object)
+        m_canvas->centreOn(object->box.center());
+}
+
+// --------------------------------------------------- rendering objects out
+
+void MainWindow::exportAsPicture()
+{
+    if (!m_publication || !m_canvas)
+        return;
+    const QStringList selection = m_canvas->selection();
+    const QString path = QFileDialog::getSaveFileName(
+        this, selection.isEmpty() ? QStringLiteral("Export the page as a picture")
+                                  : QStringLiteral("Export the selection as a picture"),
+        Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::saveFilter());
+    if (path.isEmpty())
+        return;
+
+    // 300 dpi, which is what a picture exported from a page-layout application
+    // is for. Points to pixels is 300/72.
+    const double scale = 300.0 / 72.0;
+    QRectF area = selection.isEmpty() ? QRectF(QPointF(0, 0), m_publication->setup().size())
+                                      : m_publication->boundsOf(selection);
+    if (area.isEmpty())
+        return;
+
+    QImage image(QSize(qMax(1, int(qRound(area.width() * scale))),
+                       qMax(1, int(qRound(area.height() * scale)))),
+                 QImage::Format_ARGB32);
+    // Transparent for a selection and white for a whole page: exporting one
+    // object is for putting it somewhere else, and exporting a page is for
+    // looking at the page.
+    image.fill(selection.isEmpty() ? Qt::white : Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    Render::Options options;
+    options.scale = scale;
+    options.origin = -area.topLeft() * scale;
+    // None of the screen furniture: a frame edge is a guide and never ink.
+    options.frameEdges = false;
+    options.flowIndicators = false;
+    options.formattingMarks = false;
+    options.pageIndex = m_publication->currentPageIndex();
+    if (selection.isEmpty()) {
+        Render::paintPage(p, m_publication, m_publication->currentPageIndex(), options);
+    } else {
+        for (const PageObject &object : m_publication->objectsInPaintOrder(
+                 m_publication->currentPageIndex()))
+            if (selection.contains(object.id))
+                Render::paintObject(p, m_publication, object, options);
+    }
+    p.end();
+
+    if (!image.save(path, pictureSuffix(path).toUpper().toLatin1().constData())) {
+        QMessageBox::warning(this, QStringLiteral("Export as Picture"),
+                             QStringLiteral("Could not write %1.").arg(path));
+        return;
+    }
+    showHint(QStringLiteral("Exported %1 × %2 pixels at 300 dpi to %3.")
+                 .arg(image.width())
+                 .arg(image.height())
+                 .arg(QFileInfo(path).fileName()));
+}
+
+void MainWindow::convertToPicture()
+{
+    if (!m_publication || !m_canvas || !m_undo)
+        return;
+    const QStringList selection = m_canvas->selection();
+    if (selection.isEmpty())
+        return;
+    const QRectF area = m_publication->boundsOf(selection);
+    if (area.isEmpty())
+        return;
+
+    // Rasterised at 300 dpi and embedded. Destructive by nature — that is what
+    // "convert to a picture" means — so the undo entry is the only way back
+    // and it is one entry.
+    const double scale = 300.0 / 72.0;
+    QImage image(QSize(qMax(1, int(qRound(area.width() * scale))),
+                       qMax(1, int(qRound(area.height() * scale)))),
+                 QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    Render::Options options;
+    options.scale = scale;
+    options.origin = -area.topLeft() * scale;
+    options.frameEdges = false;
+    options.flowIndicators = false;
+    options.pageIndex = m_publication->currentPageIndex();
+    for (const PageObject &object :
+         m_publication->objectsInPaintOrder(m_publication->currentPageIndex()))
+        if (selection.contains(object.id))
+            Render::paintObject(p, m_publication, object, options);
+    p.end();
+
+    const QString uri = Pic::toDataUri(image);
+    if (uri.isEmpty())
+        return;
+
+    m_undo->begin();
+    m_publication->beginBulk();
+    for (const QString &id : selection)
+        m_publication->removeObject(id);
+    PageObject picture;
+    picture.type = ObjectType::Picture;
+    picture.box = area;
+    picture.source = QStringLiteral("asset:") + m_publication->addAsset(uri);
+    picture.picture.link = Pic::Link::Embedded;
+    picture.picture.pixelWidth = image.width();
+    picture.picture.pixelHeight = image.height();
+    const QString id = m_publication->addObject(picture);
+    m_publication->endBulk();
+    m_undo->commit(QStringLiteral("Convert to Picture"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+    showHint(QStringLiteral("Converted %1 object%2 to one embedded picture at 300 dpi. "
+                            "Undo brings the objects back.")
+                 .arg(selection.size())
+                 .arg(selection.size() == 1 ? QString() : QStringLiteral("s")));
+}
+
+// ------------------------------------------------- §9.16–§9.20, the bars
+
+bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, QWidget *widget)
+{
+    if (!m_publication || !m_undo || !m_canvas)
+        return false;
+
+    const auto asButton = [widget] { return qobject_cast<QToolButton *>(widget); };
+    const auto asCombo = [widget] { return qobject_cast<QComboBox *>(widget); };
+    const auto asSpin = [widget] { return qobject_cast<QDoubleSpinBox *>(widget); };
+    const auto asLabel = [widget] { return qobject_cast<QLabel *>(widget); };
+    const auto asList = [widget] { return qobject_cast<QListWidget *>(widget); };
+    const auto asText = [widget] { return qobject_cast<QLineEdit *>(widget); };
+
+    const auto button = [&](auto &&handler) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        connect(b, &QToolButton::clicked, this, handler);
+        return true;
+    };
+    /** A slider or spin box over one of the picture's own numbers. */
+    const auto pictureSpin = [&](double value, double minimum, double maximum,
+                                 const QString &suffix,
+                                 const std::function<void(Pic::Settings &, double)> &set,
+                                 const QString &name) {
+        QDoubleSpinBox *s = asSpin();
+        if (!s)
+            return false;
+        s->setRange(minimum, maximum);
+        s->setSuffix(suffix);
+        s->setValue(value);
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, set, name](double v) {
+            m_canvas->editPicture([set, v](Pic::Settings &settings) { set(settings, v); }, name);
+        });
+        return true;
+    };
+    /** A toggle over one of the filter stack's switches. */
+    const auto filterToggle = [&](Pic::FilterKind kind, const QString &name) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        const QString id = pictureTarget();
+        const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+        bool on = false;
+        if (object)
+            for (const Pic::Filter &filter : object->picture.filters.filters)
+                if (filter.kind == kind && filter.enabled)
+                    on = true;
+        b->setCheckable(true);
+        b->setChecked(on);
+        connect(b, &QToolButton::toggled, this, [this, kind, name](bool want) {
+            m_canvas->editPicture(
+                [kind, want](Pic::Settings &settings) {
+                    for (int i = settings.filters.filters.size() - 1; i >= 0; --i)
+                        if (settings.filters.filters.at(i).kind == kind)
+                            settings.filters.filters.removeAt(i);
+                    if (want)
+                        settings.filters.filters.append(Pic::Filter::make(kind));
+                },
+                name);
+        });
+        return true;
+    };
+    /** A slider over one filter's one parameter, added to the stack when it is
+     *  first moved and taken out again when it goes back to nothing. That is
+     *  what makes §9.17's Brightness and Contrast sliders the same filters
+     *  §14.16 lists rather than a second, parallel adjustment — parity G's
+     *  "image adjustments on the context toolbar for the common cases". */
+    const auto filterSlider = [&](Pic::FilterKind kind, const QString &name) {
+        QDoubleSpinBox *s = asSpin();
+        if (!s)
+            return false;
+        const Pic::FilterDefinition *d = Pic::filterDefinition(kind);
+        if (!d || d->parameters.isEmpty())
+            return false;
+        const Pic::FilterParameter &parameter = d->parameters.first();
+        s->setRange(parameter.minimum * 100, parameter.maximum * 100);
+        s->setSuffix(parameter.unit.isEmpty() ? QString()
+                                              : QStringLiteral(" ") + parameter.unit);
+        const QString id = pictureTarget();
+        const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+        double current = parameter.initial;
+        if (object)
+            for (const Pic::Filter &filter : object->picture.filters.filters)
+                if (filter.kind == kind)
+                    current = filter.value(0);
+        s->setValue(current * 100);
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, kind, name](double v) {
+            m_canvas->editPicture(
+                [kind, v](Pic::Settings &settings) {
+                    const double value = v / 100.0;
+                    for (int i = settings.filters.filters.size() - 1; i >= 0; --i)
+                        if (settings.filters.filters.at(i).kind == kind)
+                            settings.filters.filters.removeAt(i);
+                    if (!qFuzzyIsNull(value)) {
+                        Pic::Filter filter = Pic::Filter::make(kind);
+                        filter.setValue(0, value);
+                        settings.filters.filters.append(filter);
+                    }
+                },
+                name);
+        });
+        return true;
+    };
+    /** One of §9.18's four Crop spin boxes. */
+    const auto cropSpin = [&](Qt::Edge edge) {
+        QDoubleSpinBox *s = asSpin();
+        if (!s)
+            return false;
+        const Units::Unit unit = m_publication->unit();
+        s->setRange(-100000, 100000);
+        s->setDecimals(Units::decimals(unit) + 1);
+        s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+        s->setValue(Units::fromPoints(m_canvas->cropAmount(edge), unit));
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, edge, unit](double v) {
+            m_canvas->setCropAmount(edge, Units::pointsFrom(v, unit));
+        });
+        return true;
+    };
+    /** A gallery of the Smart Shape set, for a frame shape or a crop
+     *  outline. */
+    const auto shapeGallery = [&](const std::function<void(const QString &)> &chose,
+                                  bool withTrace) {
+        QListWidget *list = asList();
+        if (!list)
+            return false;
+        list->setViewMode(QListView::IconMode);
+        if (withTrace) {
+            auto *item = new QListWidgetItem(QStringLiteral("Trace"), list);
+            item->setData(Qt::UserRole, QStringLiteral("trace"));
+        }
+        for (const Doc::Shapes::Definition &d : Doc::Shapes::all()) {
+            auto *item = new QListWidgetItem(d.name, list);
+            item->setData(Qt::UserRole, d.id);
+        }
+        connect(list, &QListWidget::itemActivated, this,
+                [chose](QListWidgetItem *item) { chose(item->data(Qt::UserRole).toString()); });
+        connect(list, &QListWidget::itemClicked, this,
+                [chose](QListWidgetItem *item) { chose(item->data(Qt::UserRole).toString()); });
+        return true;
+    };
+
+    const QString target = pictureTarget();
+    const PageObject *picture = target.isEmpty() ? nullptr : m_publication->object(target);
+
+    // --- §9.16, the Picture Frame bar ---
+    if (rowId == QLatin1String("picture-frame")) {
+        if (label == QLatin1String("Frame Shape"))
+            return shapeGallery(
+                [this](const QString &id) {
+                    m_canvas->setFrameShape(id);
+                    const QString target = pictureTarget();
+                    if (target.isEmpty())
+                        return;
+                    // With a frame selected the gallery reshapes it, which is
+                    // what a gallery on a selection-driven bar has to do.
+                    const PageObject *object = m_publication->object(target);
+                    if (!object)
+                        return;
+                    PageObject edited = *object;
+                    edited.shapeId = id == QLatin1String("rectangle") ? QString() : id;
+                    edited.shapeParameters =
+                        edited.shapeId.isEmpty() ? QVector<double>()
+                                                 : Doc::Shapes::defaults(edited.shapeId);
+                    m_undo->begin();
+                    m_publication->updateObject(edited);
+                    m_undo->commit(QStringLiteral("Frame Shape"));
+                    m_undo->breakMerge();
+                },
+                false);
+        if (label == QLatin1String("Frame Properties"))
+            return button([this] {
+                PictureDialogs::frameProperties(this, m_publication, m_undo, pictureTarget());
+            });
+        if (label == QLatin1String("Scaling")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->setEditable(false);
+            for (Pic::Fit fit : {Pic::Fit::ScaleToMinimum, Pic::Fit::ScaleToMaximum,
+                                 Pic::Fit::StretchToFit, Pic::Fit::NoScale})
+                c->addItem(Pic::fitName(fit), int(fit));
+            c->setCurrentIndex(c->findData(int(picture ? picture->picture.fit
+                                                       : Pic::Fit::ScaleToMaximum)));
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                const Pic::Fit fit = Pic::Fit(c->itemData(index).toInt());
+                m_canvas->editPicture([fit](Pic::Settings &s) { s.fit = fit; },
+                                      QStringLiteral("Picture Scaling"));
+            });
+            return true;
+        }
+        if (label == QLatin1String("Horizontal Alignment")
+            || label == QLatin1String("Vertical Alignment")) {
+            // Each of the two is three radio buttons in the specification, and
+            // the vocabulary gives them one widget each; cycling through the
+            // three on click is the honest single-button reading.
+            const bool horizontal = label.startsWith(QLatin1String("Horizontal"));
+            return button([this, horizontal] {
+                m_canvas->editPicture(
+                    [horizontal](Pic::Settings &s) {
+                        if (horizontal) {
+                            const Qt::Alignment vertical =
+                                s.alignment & Qt::AlignVertical_Mask;
+                            Qt::Alignment next = Qt::AlignHCenter;
+                            if (s.alignment & Qt::AlignHCenter)
+                                next = Qt::AlignRight;
+                            else if (s.alignment & Qt::AlignRight)
+                                next = Qt::AlignLeft;
+                            s.alignment = next | vertical;
+                        } else {
+                            const Qt::Alignment across =
+                                s.alignment & Qt::AlignHorizontal_Mask;
+                            Qt::Alignment next = Qt::AlignVCenter;
+                            if (s.alignment & Qt::AlignVCenter)
+                                next = Qt::AlignBottom;
+                            else if (s.alignment & Qt::AlignBottom)
+                                next = Qt::AlignTop;
+                            s.alignment = across | next;
+                        }
+                    },
+                    QStringLiteral("Picture Alignment"));
+            });
+        }
+        if (label == QLatin1String("Insert Picture"))
+            return button([this] { insertPicture(); });
+        if (label == QLatin1String("Picture from Library"))
+            return button([this] { insertPictureFromLibrary(); });
+        if (label == QLatin1String("AutoFlow Pictures"))
+            return button([this] { autoFlowPictures(); });
+        return false;
+    }
+
+    // --- §9.17, the Picture bar ---
+    if (rowId == QLatin1String("picture")) {
+        if (label == QLatin1String("Link State")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(picture && picture->picture.isEmbedded());
+            b->setToolTip(QStringLiteral("Embedded, or linked"));
+            connect(b, &QToolButton::toggled, this, [this](bool embed) {
+                const QString id = pictureTarget();
+                if (id.isEmpty())
+                    return;
+                m_undo->begin();
+                bool changed = false;
+                if (embed) {
+                    changed = m_publication->embedPicture(id);
+                } else {
+                    // Going the other way needs somewhere to put the file,
+                    // which is a question rather than a toggle — so the
+                    // Extract dialog is what unlinks.
+                    const QString path = QFileDialog::getSaveFileName(
+                        this, QStringLiteral("Write the picture out and link to it"),
+                        Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::saveFilter());
+                    if (!path.isEmpty())
+                        changed = m_publication->extractPicture(id, path);
+                }
+                if (changed)
+                    m_undo->commit(embed ? QStringLiteral("Embed Picture")
+                                         : QStringLiteral("Extract Picture"));
+                else
+                    m_undo->abandon();
+                m_undo->breakMerge();
+                refreshContextToolbar();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Resolution")) {
+            QLabel *l = asLabel();
+            if (!l)
+                return false;
+            const double dpi = m_canvas->pictureDpi();
+            if (dpi <= 0) {
+                l->setText(QStringLiteral("—"));
+                return true;
+            }
+            l->setText(QStringLiteral("%1 dpi").arg(qRound(dpi)));
+            // The specification's own thresholds: a warning below 150 and a
+            // problem below 96 (§9.17).
+            const QColor colour = dpi < 96 ? Tokens::colour(QStringLiteral("danger"))
+                                           : (dpi < 150 ? Tokens::colour(QStringLiteral("warn"))
+                                                        : QColor());
+            if (colour.isValid())
+                l->setStyleSheet(QStringLiteral("color: %1").arg(colour.name()));
+            l->setToolTip(dpi < 96
+                              ? QStringLiteral("Too coarse to print at this size")
+                              : (dpi < 150 ? QStringLiteral("Low for print at this size")
+                                           : QStringLiteral("Fine for print at this size")));
+            return true;
+        }
+        if (label == QLatin1String("Brightness"))
+            return filterSlider(Pic::FilterKind::Brightness, QStringLiteral("Brightness"));
+        if (label == QLatin1String("Contrast"))
+            return filterSlider(Pic::FilterKind::Contrast, QStringLiteral("Contrast"));
+        if (label == QLatin1String("Greyscale"))
+            return filterToggle(Pic::FilterKind::Greyscale, QStringLiteral("Greyscale"));
+        if (label == QLatin1String("Opacity")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(0, 100);
+            s->setSuffix(QStringLiteral("%"));
+            s->setValue((picture ? picture->opacity : 1.0) * 100.0);
+            connect(s, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+                // Opacity is the object's, not the picture's: every object has
+                // one and it belongs to section H.
+                const QString id = pictureTarget();
+                const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+                if (!object)
+                    return;
+                PageObject edited = *object;
+                edited.opacity = qBound(0.0, v / 100.0, 1.0);
+                m_undo->begin();
+                m_publication->updateObject(edited);
+                m_undo->commit(QStringLiteral("Picture Opacity"),
+                               QStringLiteral("opacity:") + id);
+            });
+            return true;
+        }
+        if (label == QLatin1String("Pan Within Frame")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_canvas->panWithinFrame());
+            connect(b, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setPanWithinFrame(on); });
+            return true;
+        }
+        if (label == QLatin1String("Zoom Within Frame"))
+            return pictureSpin(
+                (picture ? picture->picture.zoom : 1.0) * 100.0, 100, 800,
+                QStringLiteral("%"),
+                [](Pic::Settings &s, double v) { s.zoom = qBound(1.0, v / 100.0, 8.0); },
+                QStringLiteral("Zoom Within Frame"));
+        if (label == QLatin1String("Replace Picture"))
+            return button([this] { insertPicture(); });
+        if (label == QLatin1String("Relink")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setEnabled(picture && !picture->picture.isEmbedded());
+            connect(b, &QToolButton::clicked, this, [this] {
+                const QString id = pictureTarget();
+                const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+                if (!object)
+                    return;
+                const QString path = QFileDialog::getOpenFileName(
+                    this, QStringLiteral("Relink this picture"),
+                    QFileInfo(object->source).absolutePath(), Pic::openFilter());
+                if (path.isEmpty())
+                    return;
+                QString error;
+                m_undo->begin();
+                if (m_publication->relinkPicture(id, path, &error))
+                    m_undo->commit(QStringLiteral("Relink Picture"));
+                else {
+                    m_undo->abandon();
+                    QMessageBox::warning(this, QStringLiteral("Relink"), error);
+                }
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Square Crop"))
+            return button([this] { setTool(QStringLiteral("square-crop")); });
+        if (label == QLatin1String("Irregular Crop"))
+            return button([this] { setTool(QStringLiteral("irregular-crop")); });
+        if (label == QLatin1String("Crop to Shape")) {
+            // The Arrange menu's Crop to Shape is the boolean operation on two
+            // objects; this is the picture's own crop outline taking a shape,
+            // which is the same words meaning a different thing — so it is
+            // §9.19's outline rather than arrange.crop-to-shape.
+            return button([this] { m_canvas->setCropOutline(QStringLiteral("ellipse")); });
+        }
+        if (label == QLatin1String("Remove Crop"))
+            return button([this] { m_canvas->removeCrop(); });
+        if (label == QLatin1String("Straighten"))
+            return pictureSpin(
+                picture ? picture->picture.straighten : 0.0, -45, 45, QStringLiteral("°"),
+                [](Pic::Settings &s, double v) { s.straighten = qBound(-45.0, v, 45.0); },
+                QStringLiteral("Straighten"));
+        if (label == QLatin1String("Red-eye"))
+            return filterToggle(Pic::FilterKind::RedEye, QStringLiteral("Red-eye"));
+        if (label == QLatin1String("Spot Repair")) {
+            // Spot repair is a brushed blur: the blemish is replaced by what
+            // is around it. Armed here and painted in Photo Filters, which is
+            // where the brush lives — rather than a second brush on the canvas
+            // that would have to be told about masks all over again.
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            const QString id = pictureTarget();
+            const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+            bool armed = false;
+            if (object)
+                for (const Pic::Filter &filter : object->picture.filters.filters)
+                    if (filter.kind == Pic::FilterKind::Blur && !filter.mask.isWholePicture())
+                        armed = true;
+            b->setChecked(armed);
+            connect(b, &QToolButton::toggled, this, [this](bool on) {
+                if (!on) {
+                    m_canvas->editPicture(
+                        [](Pic::Settings &s) {
+                            for (int i = s.filters.filters.size() - 1; i >= 0; --i)
+                                if (s.filters.filters.at(i).kind == Pic::FilterKind::Blur
+                                    && !s.filters.filters.at(i).mask.isWholePicture())
+                                    s.filters.filters.removeAt(i);
+                        },
+                        QStringLiteral("Spot Repair"));
+                    return;
+                }
+                m_canvas->editPicture(
+                    [](Pic::Settings &s) {
+                        Pic::Filter repair = Pic::Filter::make(Pic::FilterKind::Blur);
+                        repair.setValue(0, 8);
+                        // An empty mask with "empty means nowhere" is a filter
+                        // waiting to be painted: it changes nothing until a
+                        // spot is brushed.
+                        repair.mask.emptyIsEverywhere = false;
+                        s.filters.filters.append(repair);
+                    },
+                    QStringLiteral("Spot Repair"));
+                editInPhotoFilters();
+                refreshContextToolbar();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Cutout"))
+            return button([this] { editInCutout(); });
+        if (label == QLatin1String("Photo Filters"))
+            return button([this] { editInPhotoFilters(); });
+        if (label == QLatin1String("Export as Picture"))
+            return button([this] { exportAsPicture(); });
+        return false;
+    }
+
+    // --- §9.18, the Square Crop bar ---
+    if (rowId == QLatin1String("square-crop")) {
+        if (label == QLatin1String("Crop Mode")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_canvas->cropMode() == CanvasView::CropMode::Content);
+            b->setToolTip(QStringLiteral("Crop the frame, or crop the content"));
+            connect(b, &QToolButton::toggled, this, [this](bool content) {
+                m_canvas->setCropMode(content ? CanvasView::CropMode::Content
+                                              : CanvasView::CropMode::Frame);
+            });
+            return true;
+        }
+        if (label == QLatin1String("Aspect")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->setEditable(false);
+            c->addItem(QStringLiteral("Free"), 0.0);
+            c->addItem(QStringLiteral("Square"), 1.0);
+            c->addItem(QStringLiteral("4:3"), 4.0 / 3.0);
+            c->addItem(QStringLiteral("3:2"), 3.0 / 2.0);
+            c->addItem(QStringLiteral("16:9"), 16.0 / 9.0);
+            // Original is the picture's own aspect, which is the one value
+            // that depends on what is selected.
+            double original = 0.0;
+            if (picture && picture->picture.pixelHeight > 0)
+                original = double(picture->picture.pixelWidth)
+                    / double(picture->picture.pixelHeight);
+            c->addItem(QStringLiteral("Original"), original);
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                m_canvas->setCropAspect(c->itemData(index).toDouble());
+            });
+            return true;
+        }
+        if (label == QLatin1String("Feather"))
+            return pictureSpin(
+                picture ? picture->picture.cropFeather : 0.0, 0, 100, QStringLiteral(" pt"),
+                [](Pic::Settings &s, double v) { s.cropFeather = qBound(0.0, v, 100.0); },
+                QStringLiteral("Crop Feather"));
+        if (label == QLatin1String("Crop Left"))
+            return cropSpin(Qt::LeftEdge);
+        if (label == QLatin1String("Crop Right"))
+            return cropSpin(Qt::RightEdge);
+        if (label == QLatin1String("Crop Top"))
+            return cropSpin(Qt::TopEdge);
+        if (label == QLatin1String("Crop Bottom"))
+            return cropSpin(Qt::BottomEdge);
+        if (label == QLatin1String("Irregular Crop"))
+            return button([this] { setTool(QStringLiteral("irregular-crop")); });
+        if (label == QLatin1String("Remove Crop"))
+            return button([this] { m_canvas->removeCrop(); });
+        if (label == QLatin1String("Edit Wrap Outline"))
+            return button([this] {
+                const QString id = pictureTarget();
+                if (!id.isEmpty())
+                    m_canvas->beginWrapOutlineEdit(id);
+            });
+        return false;
+    }
+
+    // --- §9.19, the Irregular Crop bar ---
+    if (rowId == QLatin1String("irregular-crop")) {
+        if (label == QLatin1String("Outline Preset"))
+            return shapeGallery([this](const QString &id) { m_canvas->setCropOutline(id); },
+                                true);
+        if (label == QLatin1String("Feather"))
+            return pictureSpin(
+                picture ? picture->picture.cropFeather : 0.0, 0, 100, QStringLiteral(" pt"),
+                [](Pic::Settings &s, double v) { s.cropFeather = qBound(0.0, v, 100.0); },
+                QStringLiteral("Crop Feather"));
+        if (label == QLatin1String("Reset Outline"))
+            return button([this] { m_canvas->resetCropOutline(); });
+        if (label == QLatin1String("Remove Crop"))
+            return button([this] { m_canvas->removeCrop(); });
+        if (label == QLatin1String("Copy to Wrap Outline"))
+            return button([this] { m_canvas->copyCropToWrapOutline(); });
+        return false;
+    }
+
+    // --- §9.20, the QR Code bar ---
+    if (rowId == QLatin1String("qr-code")) {
+        const QStringList selection = m_canvas->selection();
+        const PageObject *code = selection.size() == 1 ? m_publication->object(selection.first())
+                                                       : nullptr;
+        if (code && code->type != ObjectType::QrCode)
+            code = nullptr;
+        const QString codeId = code ? code->id : QString();
+
+        /** Change the selected code's settings as one undo entry. */
+        const auto editCode = [this, codeId](const std::function<void(Pic::QrSettings &)> &change,
+                                             const QString &name) {
+            if (codeId.isEmpty())
+                return;
+            const PageObject *object = m_publication->object(codeId);
+            if (!object)
+                return;
+            Pic::QrSettings settings = object->qr;
+            change(settings);
+            QString error;
+            m_undo->begin();
+            if (m_publication->setQrSettings(codeId, settings, &error))
+                m_undo->commit(name);
+            else {
+                m_undo->abandon();
+                showHint(error);
+            }
+            m_undo->breakMerge();
+        };
+
+        if (label == QLatin1String("Code Type")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->setEditable(false);
+            for (Pic::QrType kind : Pic::qrTypes())
+                c->addItem(Pic::qrTypeName(kind), int(kind));
+            c->setCurrentIndex(c->findData(int(code ? code->qr.content.type
+                                                    : Pic::QrType::InternetPage)));
+            connect(c, &QComboBox::activated, this, [editCode, c](int index) {
+                const Pic::QrType kind = Pic::QrType(c->itemData(index).toInt());
+                editCode([kind](Pic::QrSettings &s) { s.content.type = kind; },
+                         QStringLiteral("QR Code Type"));
+            });
+            return true;
+        }
+        if (label == QLatin1String("Content")) {
+            QLineEdit *e = asText();
+            if (!e)
+                return false;
+            const bool single = code && Pic::QrContent::isSingleField(code->qr.content.type);
+            e->setEnabled(single);
+            if (code) {
+                const QStringList names = Pic::QrContent::fieldsFor(code->qr.content.type);
+                e->setPlaceholderText(names.value(0));
+                if (single)
+                    e->setText(code->qr.content.fields.value(names.value(0)));
+                else
+                    e->setPlaceholderText(QStringLiteral("Several fields — use Edit Content"));
+            }
+            connect(e, &QLineEdit::editingFinished, this, [this, editCode, e, codeId] {
+                if (codeId.isEmpty())
+                    return;
+                const PageObject *object = m_publication->object(codeId);
+                if (!object)
+                    return;
+                const QStringList names = Pic::QrContent::fieldsFor(object->qr.content.type);
+                if (names.size() != 1)
+                    return;
+                const QString field = names.first();
+                const QString value = e->text();
+                editCode([field, value](Pic::QrSettings &s) {
+                    s.content.fields.insert(field, value);
+                }, QStringLiteral("QR Code Content"));
+            });
+            return true;
+        }
+        if (label == QLatin1String("Edit Content"))
+            return button([this, codeId] {
+                if (codeId.isEmpty())
+                    return;
+                PictureDialogs::qrContent(this, m_publication, m_undo, codeId);
+                refreshContextToolbar();
+            });
+        if (label == QLatin1String("Error Correction")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->setEditable(false);
+            for (Pic::QrEcc level :
+                 {Pic::QrEcc::Low, Pic::QrEcc::Medium, Pic::QrEcc::Quartile, Pic::QrEcc::High})
+                c->addItem(Pic::qrEccName(level), int(level));
+            c->setCurrentIndex(c->findData(int(code ? code->qr.ecc : Pic::QrEcc::Medium)));
+            connect(c, &QComboBox::activated, this, [editCode, c](int index) {
+                const Pic::QrEcc level = Pic::QrEcc(c->itemData(index).toInt());
+                editCode([level](Pic::QrSettings &s) { s.ecc = level; },
+                         QStringLiteral("QR Error Correction"));
+            });
+            return true;
+        }
+        if (label == QLatin1String("Quiet Zone")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(0, 8);
+            s->setDecimals(0);
+            s->setValue(code ? code->qr.quietZone : 4);
+            connect(s, &QDoubleSpinBox::valueChanged, this, [editCode](double v) {
+                const int modules = qBound(0, int(qRound(v)), 8);
+                editCode([modules](Pic::QrSettings &s) { s.quietZone = modules; },
+                         QStringLiteral("QR Quiet Zone"));
+            });
+            return true;
+        }
+        if (label == QLatin1String("Foreground") || label == QLatin1String("Background")) {
+            const bool foreground = label == QLatin1String("Foreground");
+            return button([this, editCode, foreground] {
+                const QColor chosen = QColorDialog::getColor(
+                    foreground ? Qt::black : Qt::white, this,
+                    foreground ? QStringLiteral("Foreground") : QStringLiteral("Background"));
+                if (!chosen.isValid())
+                    return;
+                editCode([foreground, chosen](Pic::QrSettings &s) {
+                    if (foreground)
+                        s.foreground = chosen;
+                    else
+                        s.background = chosen;
+                }, QStringLiteral("QR Code Colour"));
+            });
+        }
+        if (label == QLatin1String("Lock Square")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(code ? code->qr.lockSquare : true);
+            connect(b, &QToolButton::toggled, this, [editCode](bool on) {
+                editCode([on](Pic::QrSettings &s) { s.lockSquare = on; },
+                         QStringLiteral("QR Lock Square"));
+            });
+            return true;
+        }
+        return false;
+    }
+
+    return false;
+}

@@ -99,15 +99,19 @@ set(APP_SOURCES
     src/text/TextLayout.h
     src/text/TextStyles.cpp
     src/text/TextStyles.h
+    src/ui/CanvasPictures.cpp
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h
     src/ui/Dialogs.cpp
     src/ui/Dialogs.h
+    src/ui/ImagesPanel.cpp
+    src/ui/ImagesPanel.h
     src/ui/LayersPanel.cpp
     src/ui/LayersPanel.h
     src/ui/MainWindow.cpp
     src/ui/MainWindowObjects.cpp
+    src/ui/MainWindowPictures.cpp
     src/ui/MainWindow.h
     src/ui/ObjectPanels.cpp
     src/ui/ObjectPanels.h
@@ -119,6 +123,8 @@ set(APP_SOURCES
     src/ui/TextPanels.h
     src/ui/TextEditor.cpp
     src/ui/TextEditor.h
+    src/ui/PictureDialogs.cpp
+    src/ui/PictureDialogs.h
     src/ui/Render.cpp
     src/ui/Render.h
     src/ui/Ruler.cpp

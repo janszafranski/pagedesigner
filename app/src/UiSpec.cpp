@@ -19,6 +19,7 @@ QVector<ToolSlot> g_rail;
 QVector<ContextToolbar> g_context;
 QVector<Panel> g_panels;
 QVector<DockGroup> g_dockGroups;
+QVector<DockGroup> g_bottomDockGroups;
 QVector<StatusSegment> g_status;
 QVector<ToolHint> g_hints;
 
@@ -186,6 +187,18 @@ bool load(QString *error)
         g_dockGroups.append(g);
     }
 
+    g_bottomDockGroups.clear();
+    for (const QJsonValue &v : dock.value(QStringLiteral("bottom")).toArray()) {
+        const QJsonObject o = v.toObject();
+        DockGroup g;
+        // The bottom dock's groups are named by the publication mode they
+        // belong to rather than "Group 1", which is the only difference.
+        g.group = o.value(QStringLiteral("mode")).toString();
+        for (const QJsonValue &t : o.value(QStringLiteral("tabs")).toArray())
+            g.tabs.append(t.toString());
+        g_bottomDockGroups.append(g);
+    }
+
     g_status.clear();
     for (const QJsonValue &v : root.value(QStringLiteral("statusBar")).toArray()) {
         const QJsonObject o = v.toObject();
@@ -310,6 +323,11 @@ const Panel *panel(const QString &id)
             return &p;
     }
     return nullptr;
+}
+
+const QVector<DockGroup> &bottomDockGroups()
+{
+    return g_bottomDockGroups;
 }
 
 const QVector<DockGroup> &dockGroups()

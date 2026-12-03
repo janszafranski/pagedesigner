@@ -1256,5 +1256,6 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
         return false;
     }
 
-    return false;
+    // §9.16–§9.20: the picture, crop and QR-code bars (MainWindowPictures.cpp).
+    return wirePictureControl(rowId, label, widget);
 }

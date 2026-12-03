@@ -1,0 +1,695 @@
+#include "CanvasView.h"
+
+#include "../Tokens.h"
+#include "Render.h"
+
+#include <QMouseEvent>
+#include <QPainter>
+#include <QtMath>
+
+// The canvas's picture tools: placing a picture, the two crop tools, panning a
+// picture inside its frame, and the overlay all three draw.
+//
+// These are members of CanvasView, defined here rather than in CanvasView.cpp
+// for the same reason CanvasTools.cpp exists.
+//
+// One idea runs through the whole file. **A picture's frame and its content
+// are two rectangles, and a crop is a statement about the relationship between
+// them.** Crop Frame moves the frame and leaves the content where it is on the
+// page; Crop Content leaves the frame and moves the content inside it; Pan
+// Within Frame is Crop Content without the handles. All three change nothing
+// but `Pic::Settings::pan`, `zoom` and the box, and all three read back out
+// through `Pic::cropAmounts()` — so §9.18's four Crop spin boxes are a view of
+// the same three numbers the handles drag, and cannot disagree with them.
+using Doc::ObjectType;
+using Doc::PageObject;
+
+namespace {
+
+QColor token(const char *name, const QColor &fallback)
+{
+    const QColor c = Tokens::colour(QLatin1String(name));
+    return c.isValid() ? c : fallback;
+}
+
+/** The crop tools, by their rail id. */
+bool isCropTool(const QString &tool)
+{
+    return tool == QLatin1String("square-crop") || tool == QLatin1String("irregular-crop");
+}
+
+} // namespace
+
+void CanvasView::setPendingPicture(const QString &path)
+{
+    m_pendingPicture = path;
+}
+
+void CanvasView::setFrameShape(const QString &shapeId)
+{
+    // Either of the two vocabularies: the rail's frame id ("diamond-frame")
+    // or a bare Smart Shape id ("diamond"), because §9.16's gallery speaks
+    // the first and the shape table speaks the second.
+    if (Pic::frameShape(shapeId) || Doc::Shapes::find(shapeId)
+        || shapeId == QLatin1String("rectangle") || shapeId.isEmpty())
+        m_frameShape = shapeId;
+}
+
+void CanvasView::applyFrameShape(Doc::PageObject *object, const QString &frameId)
+{
+    if (!object)
+        return;
+    object->shapeId.clear();
+    object->shapeParameters.clear();
+    object->clip = Doc::Curve();
+    if (frameId.isEmpty() || frameId == QLatin1String("rectangle")
+        || frameId == QLatin1String("rectangle-frame"))
+        return;
+
+    if (const Pic::FrameShape *frame = Pic::frameShape(frameId)) {
+        if (!frame->shapeId.isEmpty()) {
+            object->shapeId = frame->shapeId;
+            object->shapeParameters = Doc::Shapes::defaults(frame->shapeId);
+            for (int i = 0; i < frame->parameters.size() && i < object->shapeParameters.size();
+                 ++i)
+                object->shapeParameters[i] = frame->parameters.at(i);
+            return;
+        }
+        // The arch and the bevel: their own path, carried as a crop outline so
+        // that everything downstream — the renderer, the hit test, the
+        // handles — sees one outline and not a special case.
+        const QPainterPath path =
+            Pic::frameShapePath(frameId, object->box.normalized().size());
+        if (!path.isEmpty())
+            object->clip = Doc::Curve::fromPath(path);
+        return;
+    }
+    if (Doc::Shapes::find(frameId)) {
+        object->shapeId = frameId;
+        object->shapeParameters = Doc::Shapes::defaults(frameId);
+    }
+}
+
+void CanvasView::setPanWithinFrame(bool on)
+{
+    m_panWithinFrame = on;
+    applyCursor();
+}
+
+void CanvasView::setCropMode(CropMode mode)
+{
+    m_cropMode = mode;
+    viewport()->update();
+}
+
+QString CanvasView::pictureTarget() const
+{
+    if (!m_publication || m_selection.size() != 1)
+        return QString();
+    const PageObject *object = m_publication->object(m_selection.first());
+    if (!object || object->locked)
+        return QString();
+    if (object->type != ObjectType::Picture && object->type != ObjectType::Pdf)
+        return QString();
+    return object->id;
+}
+
+bool CanvasView::editPicture(const std::function<void(Pic::Settings &)> &change,
+                             const QString &name)
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication || !m_undo)
+        return false;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return false;
+
+    PageObject edited = *object;
+    change(edited.picture);
+    // The pan is clamped here and nowhere else, so no caller can produce a
+    // filling picture dragged off its own frame.
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, edited);
+    edited.picture.pan =
+        Pic::clampPan(QRectF(QPointF(0, 0), edited.box.normalized().size()), natural,
+                      edited.picture);
+    if (edited.picture.toJson() == object->picture.toJson())
+        return false;
+
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(name, QStringLiteral("picture:%1:%2").arg(name, id));
+    viewport()->update();
+    return true;
+}
+
+double CanvasView::pictureDpi() const
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication)
+        return 0.0;
+    const PageObject *object = m_publication->object(id);
+    if (!object || object->source.isEmpty())
+        return 0.0;
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, *object);
+    return Pic::effectiveDpi(QRectF(QPointF(0, 0), object->box.normalized().size()), natural,
+                             object->picture);
+}
+
+// ------------------------------------------------------------------- cropping
+
+double CanvasView::cropAmount(Qt::Edge edge) const
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication)
+        return 0.0;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return 0.0;
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, *object);
+    double left = 0, right = 0, top = 0, bottom = 0;
+    Pic::cropAmounts(QRectF(QPointF(0, 0), object->box.normalized().size()), natural,
+                     object->picture, &left, &right, &top, &bottom);
+    switch (edge) {
+    case Qt::LeftEdge:
+        return left;
+    case Qt::RightEdge:
+        return right;
+    case Qt::TopEdge:
+        return top;
+    case Qt::BottomEdge:
+        return bottom;
+    }
+    return 0.0;
+}
+
+bool CanvasView::setCropAmount(Qt::Edge edge, double points)
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication)
+        return false;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return false;
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, *object);
+    const QRectF frame(QPointF(0, 0), object->box.normalized().size());
+    return editPicture(
+        [&frame, &natural, edge, points](Pic::Settings &settings) {
+            settings.pan = Pic::panForCrop(frame, natural, settings, edge, points);
+        },
+        QStringLiteral("Crop Picture"));
+}
+
+Doc::Curve CanvasView::cropOutlineOf(const PageObject &object)
+{
+    if (!object.clip.isEmpty())
+        return object.clip;
+    // No outline yet: the frame itself, as four nodes, so that the Irregular
+    // Crop tool always has something to drag rather than needing a preset
+    // chosen first.
+    const QSizeF size = object.box.normalized().size();
+    QPolygonF polygon;
+    polygon << QPointF(0, 0) << QPointF(size.width(), 0)
+            << QPointF(size.width(), size.height()) << QPointF(0, size.height());
+    return Doc::Curve::polygon(polygon);
+}
+
+bool CanvasView::removeCrop()
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication || !m_undo)
+        return false;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return false;
+    if (object->clip.isEmpty() && qFuzzyIsNull(object->picture.cropFeather)
+        && object->picture.pan.isNull() && qFuzzyCompare(object->picture.zoom, 1.0))
+        return false;
+
+    PageObject edited = *object;
+    edited.clip = Doc::Curve();
+    edited.picture.cropFeather = 0;
+    edited.picture.pan = QPointF();
+    edited.picture.zoom = 1.0;
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Remove Crop"));
+    m_undo->breakMerge();
+    m_cropNodes = Doc::Curve();
+    m_cropNode = -1;
+    viewport()->update();
+    return true;
+}
+
+bool CanvasView::setCropOutline(const QString &shapeId)
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication || !m_undo)
+        return false;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return false;
+    const QSizeF size = object->box.normalized().size();
+    if (size.isEmpty())
+        return false;
+
+    QPainterPath path;
+    if (shapeId == QLatin1String("trace")) {
+        // Trace Picture: the outline the cutout already knows, turned into a
+        // crop. The two are different things — a cutout changes the picture's
+        // alpha and a crop changes its shape — so this traces rather than
+        // shares, and the result is a curve a person can then edit.
+        const QImage image = Doc::pictureImage(m_publication, *object, QSize(512, 512));
+        if (image.isNull())
+            return false;
+        Pic::Cutout trace = object->picture.cutout;
+        if (!trace.isOn())
+            trace.mode = Pic::CutoutMode::ConnectedToEdge;
+        const QImage alpha = trace.alpha(image);
+        if (alpha.isNull())
+            return false;
+        // The alpha's own outline, at a coarse step: a crop outline a person
+        // is going to drag wants tens of nodes, not thousands.
+        QPainterPath region;
+        const int step = qMax(2, qMin(alpha.width(), alpha.height()) / 48);
+        for (int y = 0; y < alpha.height(); y += step) {
+            for (int x = 0; x < alpha.width(); x += step) {
+                if (alpha.constScanLine(y)[x] > 128)
+                    region.addRect(x, y, step, step);
+            }
+        }
+        region = region.simplified();
+        if (region.isEmpty())
+            return false;
+        QTransform t;
+        t.scale(size.width() / alpha.width(), size.height() / alpha.height());
+        path = t.map(region);
+    } else if (shapeId.isEmpty() || shapeId == QLatin1String("rectangle")) {
+        path.addRect(QRectF(QPointF(0, 0), size));
+    } else {
+        if (!Doc::Shapes::find(shapeId))
+            return false;
+        path = Doc::Shapes::path(shapeId, size, Doc::Shapes::defaults(shapeId));
+    }
+
+    PageObject edited = *object;
+    edited.clip = Doc::Curve::fromPath(path);
+    if (edited.clip.isEmpty())
+        return false;
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Crop Outline"));
+    m_undo->breakMerge();
+    m_cropNodes = edited.clip;
+    m_cropNode = -1;
+    viewport()->update();
+    return true;
+}
+
+bool CanvasView::resetCropOutline()
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty())
+        return false;
+    return setCropOutline(QStringLiteral("rectangle"));
+}
+
+bool CanvasView::copyCropToWrapOutline()
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty() || !m_publication || !m_undo)
+        return false;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return false;
+    const Doc::Curve outline = cropOutlineOf(*object);
+    if (outline.isEmpty())
+        return false;
+
+    PageObject edited = *object;
+    edited.wrap.outline = outline.path();
+    if (!edited.wrap.isOn())
+        edited.wrap.mode = Text::WrapMode::Tight;
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Copy Crop to Wrap Outline"));
+    m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
+// -------------------------------------------------------------- the gestures
+
+QString CanvasView::finishPictureCreate(const QString &id)
+{
+    if (!m_publication)
+        return QString();
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return QString();
+
+    if (object->type == ObjectType::QrCode) {
+        // Square, whatever was dragged: §9.20's Lock Square is on by default
+        // and a stretched code is one a scanner has to work at.
+        PageObject edited = *object;
+        const double side = qMax(24.0, qMin(edited.box.width(), edited.box.height()));
+        edited.box.setSize(QSizeF(side, side));
+        m_publication->updateObject(edited);
+        return QStringLiteral("Insert QR Code");
+    }
+
+    if (object->type != ObjectType::Picture)
+        return QString();
+
+    if (object->type == ObjectType::Picture && m_tool == QLatin1String("picture-frame")
+        && !m_frameShape.isEmpty()) {
+        // The frame shape is applied here rather than in newObjectFor()
+        // because the arch and the bevel need the box's final size to build
+        // their outline, and a click-rather-than-drag only settles that size
+        // once the object exists.
+        PageObject edited = *object;
+        applyFrameShape(&edited, m_frameShape);
+        m_publication->updateObject(edited);
+        object = m_publication->object(id);
+        if (!object)
+            return QStringLiteral("Draw Picture Frame");
+    }
+
+    if (m_pendingPicture.isEmpty()) {
+        // The Picture Frame tool, or the Picture tool with nothing armed: an
+        // empty frame, which is a real thing to draw (`X9` p. 82).
+        return QStringLiteral("Draw Picture Frame");
+    }
+
+    QString error;
+    if (!m_publication->setPictureSource(id, m_pendingPicture, m_pendingEmbed, &error)) {
+        Q_EMIT hint(error);
+        return QStringLiteral("Draw Picture Frame");
+    }
+    // Armed once, used once: the tool does not keep placing the same
+    // photograph every time it is dragged.
+    m_pendingPicture.clear();
+    return QStringLiteral("Place Picture");
+}
+
+bool CanvasView::picturePress(QMouseEvent *event, const QPointF &page)
+{
+    if (!m_publication || !m_undo)
+        return false;
+
+    const QString id = pictureTarget();
+
+    if (isCropTool(m_tool)) {
+        if (id.isEmpty()) {
+            // The crop tools act on a selected picture. Clicking one selects
+            // it, which is what makes "choose Crop, click the photograph" work
+            // without a trip back to the Pointer.
+            const QString hit = objectAt(page);
+            const PageObject *over = hit.isEmpty() ? nullptr : m_publication->object(hit);
+            if (over && (over->type == ObjectType::Picture || over->type == ObjectType::Pdf)) {
+                setSelection({hit});
+                m_cropNodes = cropOutlineOf(*over);
+                viewport()->update();
+                return true;
+            }
+            Q_EMIT hint(QStringLiteral("Select a picture, then drag its handles to crop it."));
+            return true;
+        }
+
+        const PageObject *object = m_publication->object(id);
+        if (!object)
+            return true;
+
+        if (m_tool == QLatin1String("irregular-crop")) {
+            if (m_cropNodes.isEmpty())
+                m_cropNodes = cropOutlineOf(*object);
+            const double tolerance =
+                Tokens::px(QStringLiteral("handle-hit"), 11) / qMax(0.01, scale());
+            const QPointF local = page - object->box.normalized().topLeft();
+            const int node = m_cropNodes.nodeAt(local, tolerance);
+            if (node >= 0) {
+                m_drag = Drag::CropNode;
+                m_cropNode = node;
+                m_dragMoved = false;
+                return true;
+            }
+            // A click on the outline adds a node there, which is the only way
+            // a four-node rectangle becomes a shape round a figure.
+            const int added = m_cropNodes.addNodeNear(local, tolerance);
+            if (added >= 0) {
+                m_drag = Drag::CropNode;
+                m_cropNode = added;
+                m_dragMoved = false;
+                return true;
+            }
+        }
+
+        const Handle handle = handleAt(event->position().toPoint());
+        if (handle != NoHandle) {
+            m_drag = Drag::CropHandle;
+            m_handle = handle;
+            m_cropStart = object->picture;
+            m_cropStartBox = object->box.normalized();
+            m_dragMoved = false;
+            return true;
+        }
+        if (object->contains(page)) {
+            // Dragging inside the frame with a crop tool moves the picture in
+            // it. The natural gesture, and the one X9 uses.
+            m_drag = Drag::PanPicture;
+            m_cropStart = object->picture;
+            m_cropStartBox = object->box.normalized();
+            m_dragStartPage = page;
+            m_dragMoved = false;
+            return true;
+        }
+        return true;
+    }
+
+    // §9.17's Pan Within Frame, under the Pointer: armed rather than guessed,
+    // because dragging a picture is already how a picture is moved.
+    if (m_panWithinFrame && m_tool == QLatin1String("pointer") && !id.isEmpty()) {
+        const PageObject *object = m_publication->object(id);
+        if (object && object->contains(page) && handleAt(event->position().toPoint()) == NoHandle) {
+            m_drag = Drag::PanPicture;
+            m_cropStart = object->picture;
+            m_cropStartBox = object->box.normalized();
+            m_dragStartPage = page;
+            m_dragMoved = false;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool CanvasView::pictureMove(QMouseEvent *event, const QPointF &page)
+{
+    if (m_drag != Drag::CropHandle && m_drag != Drag::CropNode && m_drag != Drag::PanPicture)
+        return false;
+    if (!m_publication || !m_undo)
+        return false;
+    const QString id = pictureTarget();
+    if (id.isEmpty())
+        return true;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return true;
+    m_dragMoved = true;
+
+    PageObject edited = *object;
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, edited);
+
+    switch (m_drag) {
+    case Drag::PanPicture: {
+        const QPointF delta = page - m_dragStartPage;
+        edited.picture = m_cropStart;
+        edited.picture.pan = m_cropStart.pan + delta;
+        edited.picture.pan = Pic::clampPan(QRectF(QPointF(0, 0), edited.box.normalized().size()),
+                                           natural, edited.picture);
+        setFeedback(QStringLiteral("%1, %2")
+                        .arg(Units::format(edited.picture.pan.x(), m_publication->unit(), false),
+                             Units::format(edited.picture.pan.y(), m_publication->unit())));
+        break;
+    }
+
+    case Drag::CropHandle: {
+        if (m_cropMode == CropMode::Content) {
+            // Crop Content: the frame stays and the content is scaled about
+            // the frame's centre, so dragging a corner outwards shows more of
+            // the photograph.
+            const QPointF centre = m_cropStartBox.center();
+            const double was = QLineF(centre, m_dragStartPage).length();
+            const double now = QLineF(centre, page).length();
+            if (was > 1) {
+                edited.picture = m_cropStart;
+                edited.picture.zoom = qBound(0.1, m_cropStart.zoom * now / was, 8.0);
+                edited.picture.pan =
+                    Pic::clampPan(QRectF(QPointF(0, 0), edited.box.normalized().size()), natural,
+                                  edited.picture);
+                setFeedback(QStringLiteral("%1%").arg(qRound(edited.picture.zoom * 100)));
+            }
+            break;
+        }
+
+        // Crop Frame: the frame's edge moves to the pointer and the pan
+        // compensates, so the picture does not move on the page while the
+        // frame closes in on it. That compensation is the whole difference
+        // between cropping and resizing.
+        QRectF box = m_cropStartBox;
+        const QPointF at = snapPoint(page);
+        switch (m_handle) {
+        case TopLeft:
+            box.setTopLeft(at);
+            break;
+        case Top:
+            box.setTop(at.y());
+            break;
+        case TopRight:
+            box.setTopRight(at);
+            break;
+        case Right:
+            box.setRight(at.x());
+            break;
+        case BottomRight:
+            box.setBottomRight(at);
+            break;
+        case Bottom:
+            box.setBottom(at.y());
+            break;
+        case BottomLeft:
+            box.setBottomLeft(at);
+            break;
+        case Left:
+            box.setLeft(at.x());
+            break;
+        default:
+            break;
+        }
+        // A crop may not grow past the frame it started from: that would be a
+        // resize, and the Pointer already does resizes.
+        box = box.intersected(m_cropStartBox).normalized();
+        if (m_cropAspect > 0) {
+            const double height = box.width() / m_cropAspect;
+            if (height <= m_cropStartBox.height())
+                box.setHeight(height);
+            else
+                box.setWidth(box.height() * m_cropAspect);
+        }
+        if (box.width() < 4 || box.height() < 4)
+            break;
+        edited.box = box;
+        edited.picture = m_cropStart;
+        // The content stayed where it was on the page, so the pan has to move
+        // by however far the frame's top left did.
+        edited.picture.pan = m_cropStart.pan + (m_cropStartBox.topLeft() - box.topLeft());
+        // Scaling the geometry would scale the pan again, so the crop outline
+        // is scaled on its own.
+        if (!edited.clip.isEmpty() && !m_cropStartBox.size().isEmpty())
+            edited.clip.scale(box.width() / m_cropStartBox.width(),
+                              box.height() / m_cropStartBox.height());
+        setFeedback(QStringLiteral("%1 × %2")
+                        .arg(Units::format(box.width(), m_publication->unit(), false),
+                             Units::format(box.height(), m_publication->unit())));
+        break;
+    }
+
+    case Drag::CropNode: {
+        if (m_cropNode < 0 || !m_cropNodes.node(m_cropNode))
+            break;
+        const QPointF local = snapPoint(page) - edited.box.normalized().topLeft();
+        m_cropNodes.moveNode(m_cropNode, local);
+        edited.clip = m_cropNodes;
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(m_drag == Drag::CropNode ? QStringLiteral("Crop Outline")
+                                            : (m_drag == Drag::PanPicture
+                                                   ? QStringLiteral("Pan Picture")
+                                                   : QStringLiteral("Crop Picture")),
+                   QStringLiteral("crop:%1").arg(id));
+    viewport()->update();
+    Q_UNUSED(event);
+    return true;
+}
+
+bool CanvasView::pictureRelease(QMouseEvent *event, const QPointF &page)
+{
+    Q_UNUSED(event);
+    Q_UNUSED(page);
+    if (m_drag != Drag::CropHandle && m_drag != Drag::CropNode && m_drag != Drag::PanPicture)
+        return false;
+    m_drag = Drag::None;
+    m_handle = NoHandle;
+    m_cropNode = -1;
+    setFeedback(QString());
+    m_snappedX = m_snappedY = false;
+    if (m_undo)
+        m_undo->breakMerge();
+    applyCursor();
+    viewport()->update();
+    return true;
+}
+
+// --------------------------------------------------------------- the overlay
+
+void CanvasView::paintPictureTools(QPainter &p)
+{
+    if (!m_publication)
+        return;
+    const QString id = pictureTarget();
+    if (id.isEmpty())
+        return;
+    const PageObject *object = m_publication->object(id);
+    if (!object)
+        return;
+
+    const QColor accent = token("accent", QColor("#2f6fd0"));
+
+    if (m_tool == QLatin1String("square-crop")) {
+        // The content's edges, so that what is being cropped away can be seen
+        // rather than guessed at. Without this a Crop Frame drag looks exactly
+        // like a resize.
+        const QSizeF natural = Doc::pictureNaturalSize(m_publication, *object);
+        const QRectF content =
+            Pic::contentRect(QRectF(QPointF(0, 0), object->box.normalized().size()), natural,
+                             object->picture)
+                .translated(object->box.normalized().topLeft());
+        QPen pen(accent);
+        pen.setStyle(Qt::DashLine);
+        pen.setWidth(1);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(toViewport(content));
+    }
+
+    if (m_tool == QLatin1String("irregular-crop")) {
+        const Doc::Curve outline = m_cropNodes.isEmpty() ? cropOutlineOf(*object) : m_cropNodes;
+        const QPointF origin = object->box.normalized().topLeft();
+        // The outline is in the object's own coordinates, so it is placed and
+        // zoomed in one transform rather than translated twice.
+        QTransform t;
+        const QPointF viewOrigin = toViewport(origin);
+        t.translate(viewOrigin.x(), viewOrigin.y());
+        t.scale(scale(), scale());
+        QPen pen(accent);
+        pen.setWidth(1);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(t.map(outline.path()));
+        const double handle = Tokens::px(QStringLiteral("handle"), 7);
+        p.setBrush(token("surface", QColor("#ffffff")));
+        for (int i = 0; i < outline.nodeCount(); ++i) {
+            const Doc::CurveNode *node = outline.node(i);
+            if (!node)
+                continue;
+            const QPointF at = toViewport(origin + node->point);
+            p.drawRect(QRectF(at.x() - handle / 2, at.y() - handle / 2, handle, handle));
+        }
+    }
+}

@@ -1035,10 +1035,13 @@ void CanvasView::handleRects(const QRectF &pageBounds, QRectF *out) const
 
 CanvasView::Handle CanvasView::handleAt(const QPoint &viewportPoint) const
 {
-    // The Rotate tool has handles too — its side ones shear (§9.5) — so it
-    // asks the same question the Pointer does.
+    // The Rotate tool has handles too — its side ones shear (§9.5) — and so
+    // does the Square Crop tool, whose eight handles crop rather than resize
+    // (§9.18). All three ask the same question the Pointer does; what differs
+    // is what the drag then means.
     if (m_selection.isEmpty()
-        || (m_tool != QLatin1String("pointer") && m_tool != QLatin1String("rotate")))
+        || (m_tool != QLatin1String("pointer") && m_tool != QLatin1String("rotate")
+            && m_tool != QLatin1String("square-crop")))
         return NoHandle;
     const QRectF bounds = selectionBounds();
     if (bounds.isNull())
@@ -1150,6 +1153,13 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         }
         return;
     }
+
+    // The `P5` picture tools: the two crop tools, and panning a picture
+    // inside its frame (CanvasPictures.cpp). They come before the `P4` tools
+    // because a crop tool's press on a resize handle is a crop and not a
+    // resize, and before the Pointer's own press for the same reason.
+    if (picturePress(event, page))
+        return;
 
     // The `P4` tools: the Pencil, the Pen, the Straight Line, the Lasso, the
     // Rotate tool and the Mesh Warp tool (CanvasTools.cpp).
@@ -1286,6 +1296,9 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
+
+    if (pictureMove(event, page))
+        return;
 
     if (toolMove(event, page))
         return;
@@ -1579,6 +1592,15 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.type = ObjectType::Picture;
         o.line = token("frame-edge", QColor("#9aa4af"));
         o.lineWidth = 0.5;
+        // §9.16's fourteen frame shapes are the Smart Shape table's, so a
+        // shaped frame is a picture frame with a `shapeId` (`P5`, parity G).
+        if (m_tool == QLatin1String("picture-frame") && !m_frameShape.isEmpty()) {
+            o.shapeId = m_frameShape;
+            o.shapeParameters = Doc::Shapes::defaults(m_frameShape);
+        }
+    } else if (m_tool == QLatin1String("qr-code")) {
+        o.type = ObjectType::QrCode;
+        o.qr.content.type = Pic::QrType::InternetPage;
     } else {
         // A Smart Shape stays a shape: its id and its parameters are what it
         // is, so a rectangle's corner radius is a number to go back and
@@ -1595,6 +1617,10 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (pictureRelease(event, toPage(event->position()))) {
+        return;
+    }
+
     if (toolRelease(event, toPage(event->position()))) {
         applyCursor();
         return;
@@ -1706,7 +1732,13 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         } else {
             id = m_publication->addObject(o);
         }
-        m_undo->commit(QStringLiteral("Draw %1").arg(Doc::typeName(o.type)));
+        // A picture frame may arrive with a picture already in it, and a QR
+        // code arrives square: both are the created object being finished
+        // rather than a second operation, so they happen inside the one undo
+        // entry and name it (CanvasPictures.cpp).
+        const QString named = finishPictureCreate(id);
+        m_undo->commit(named.isEmpty() ? QStringLiteral("Draw %1").arg(Doc::typeName(o.type))
+                                       : named);
         m_undo->breakMerge();
         m_marquee = QRectF();
         m_snappedX = m_snappedY = false;
@@ -2257,6 +2289,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     paintSelection(p);
     paintWrapOutline(p);
     paintTools(p);
+    paintPictureTools(p);
     paintSnapFeedback(p);
 
     if (!m_marquee.isNull() && (m_drag == Drag::Marquee || m_drag == Drag::ZoomMarquee

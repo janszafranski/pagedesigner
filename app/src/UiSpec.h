@@ -126,6 +126,10 @@ const ContextToolbar *contextToolbarFor(const QString &toolId);
 const QVector<Panel> &panels();
 const Panel *panel(const QString &id);
 const QVector<DockGroup> &dockGroups();
+/** The bottom dock's groups — §12's "bottom dock", one per publication mode.
+ *  Separate from `dockGroups()` because they dock along the bottom and start
+ *  collapsed, not beside the canvas. */
+const QVector<DockGroup> &bottomDockGroups();
 const QVector<StatusSegment> &statusBar();
 const QVector<ToolHint> &toolHints();
 /** The hint bar's line for tool @a id, or an empty string. */

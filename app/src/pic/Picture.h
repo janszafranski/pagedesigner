@@ -4,6 +4,7 @@
 #include "PhotoFilter.h"
 
 #include <QJsonObject>
+#include <QPainterPath>
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
@@ -85,6 +86,14 @@ struct Settings
      *  the frame, which is what makes it straightening rather than rotating:
      *  the frame stays square to the page and the horizon comes level. */
     double straighten = 0.0;
+    /** Soften the crop's edge, in points — §9.18's and §9.19's Feather, which
+     *  `X5` p. 80 describes as applied outside the crop outline.
+     *
+     *  Not part of `fingerprint()` and not part of `isUntouched()`, because it
+     *  is applied when the picture is drawn into its frame rather than to the
+     *  picture's own pixels: the same decoded photograph serves a feather of
+     *  nought and a feather of twelve. */
+    double cropFeather = 0.0;
 
     /** The filter stack and the cutout, both non-destructive. */
     Stack filters;
@@ -115,6 +124,35 @@ struct Settings
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &o);
 };
+
+/** One of §9.16's fourteen picture-frame shapes, by the Tools rail's own id —
+ *  "rectangle-frame", "arch-frame", and so on.
+ *
+ *  Twelve of the fourteen are Smart Shapes and so cost nothing: the frame is a
+ *  picture with a `shapeId`, and the shape table draws it. The arch and the
+ *  bevel are not in that table — the 24 Smart Shapes are Jan's own list and
+ *  section B's count, and adding two to it to serve a picture frame would be
+ *  the wrong tail wagging the wrong dog — so those two carry a path of their
+ *  own, and a frame made from one gets it as a crop outline. Either way the
+ *  outline goes through `PageObject::localPath()` and nothing downstream
+ *  knows the difference. */
+struct FrameShape
+{
+    /** The rail's id. */
+    QString id;
+    QString label;
+    /** The Smart Shape that draws it, or empty when `path()` does. */
+    QString shapeId;
+    /** Parameter overrides for that shape — a rounded frame is the rectangle
+     *  shape with its corner radius turned up. */
+    QVector<double> parameters;
+};
+
+const QVector<FrameShape> &frameShapes();
+const FrameShape *frameShape(const QString &id);
+/** The outline of a frame shape that is not a Smart Shape, in a box of
+ *  @a size with its top left at the origin. Empty for the twelve that are. */
+QPainterPath frameShapePath(const QString &id, const QSizeF &size);
 
 /** Where the picture's pixels land inside @a frame.
  *

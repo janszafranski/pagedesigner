@@ -11,20 +11,35 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-**P4 is done: it draws, and it arranges.** On top of P3's typesetting
-application there is now a drawing and object-handling layer. You can pull a
-freehand line with the Pencil, place a Bézier by hand with the Pen, drag a
-Smart Shape's slider handle, turn and shear a selection, bulge a picture
-through a mesh warp, align and distribute a row of objects against six
-references, combine two outlines into one, group them, step inside the group,
-cut them and paste them back — and take every one of those off the page again
-in one undo.
+**P5 is done: pictures go in, sit where you put them, and are fixed without
+leaving the app.** Place a photograph or draw an empty frame in any of fourteen
+shapes and drop one in later; pan and zoom it inside its frame; crop it square
+by its handles or irregularly by dragging the nodes of an outline; take the
+background out; run a stack of filters over it, or over only the part you
+brushed; straighten it, fix the red eyes, repair a spot; link it or embed it,
+relink it when it moves and re-read it when it changes; and put a QR code on
+the page that holds a web address, an email, a phone number, an SMS, a contact
+card or a calendar event.
 
-The thing that makes the rest of it possible: **a rectangle, an ellipse, a
-Smart Shape and a hand-drawn curve differ only in the path they produce.** One
-`localPath()` and one `transform()` are what the bounds, the hit test, the
-renderer and the handles all agree about, so an operation written once works on
-every kind of object.
+The thing that makes the picture half of it hold together: **a picture's frame
+and its content are two rectangles, and everything that moves a picture is a
+statement about the relationship between them.** The scaling mode, the
+alignment, the pan, the zoom, both square-crop modes, the four crop readouts
+and the effective-dpi warning all go through one `Pic::contentRect()`, so they
+cannot disagree about where the picture is.
+
+**P4 draws, and it arranges.** You can pull a freehand line with the Pencil,
+place a Bézier by hand with the Pen, drag a Smart Shape's slider handle, turn
+and shear a selection, bulge a picture through a mesh warp, align and
+distribute a row of objects against six references, combine two outlines into
+one, group them, step inside the group, cut them and paste them back — and take
+every one of those off the page again in one undo.
+
+What makes that possible: **a rectangle, an ellipse, a Smart Shape and a
+hand-drawn curve differ only in the path they produce.** One `localPath()` and
+one `transform()` are what the bounds, the hit test, the renderer and the
+handles all agree about, so an operation written once works on every kind of
+object.
 
 P3's foundation holds under it: **the story is held apart from the frames that
 show it.** A text frame holds a story id and nothing else about the text.
@@ -36,7 +51,8 @@ What works, in one list:
 - the window **built from `spec/ui-spec.json`** — all 11 menus and 293 items,
   the Standard, Attributes and Arrange toolbars, the context toolbar swapping
   per tool and per selection, the 19-slot Tools rail with its flyouts, the
-  three Studio dock groups and their 21 panels, the status bar and the hint bar;
+  three Studio dock groups, the bottom dock, their 21 panels, the status bar
+  and the hint bar;
 - the **publication model**: pages, masters, spreads with facing pages,
   objects, the five measurement units, and a snapshot undo stack that coalesces
   a drag into one entry;
@@ -124,15 +140,52 @@ What works, in one list:
   story, a copied shape the group it was in, two frames of one linked story
   paste as two frames of *one* story, and everything arrives with a fresh id;
 - **Edit ▸ Undo History**, a view over the real stack rather than a second
-  copy of it that could drift.
+  copy of it that could drift;
+- **pictures**: placed at their own size or drawn to a frame, in any of
+  **fourteen frame shapes**, with the four scaling modes, six alignments, and
+  pan and zoom within the frame; **AutoFlow** a folder of photographs into the
+  empty frames; **embed or link**, relink a file that has moved, and re-read
+  one that has changed — with the **Images panel** and its report saying which
+  are missing, which have moved on and which are too coarse to print;
+- **ten picture formats** — PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, PDF,
+  Photoshop and the camera-RAW family — as a table and a probe rather than ten
+  decoders, so the application knows what it can actually read on the machine
+  it is running on and names the package that brings the rest;
+- **cropping**: square by the handles in both of X9's modes, irregular by
+  dragging the nodes of an editable outline, to any Smart Shape, or traced
+  round the subject — with a feathered edge, and the crop outline kept a
+  separate thing from the wrap outline;
+- **Cutout**: a uniform background, the background connected to the edges, or
+  keep-and-discard brushes — with feather and a matte, and all of it
+  **non-destructive**, so it can be reopened a week later and the brush eased
+  off;
+- **Photo Filters**: nineteen filters in a stack whose order matters, each
+  brushable onto part of the picture, with savable favourite combinations —
+  also non-destructive, so a brightness of +20 is a number to go back and
+  change rather than a second copy of the photograph;
+- **retouching**: straighten inside the frame, red-eye, and spot repair;
+- **QR codes** that hold what they say rather than a picture of it: plain
+  text, a web address, an email, a telephone number, an SMS, a vCard or an
+  iCalendar event, at any of the four error-correction levels, encoded to
+  ISO/IEC 18004 and checked against an independent decoder;
+- the shared **`just a...` picture library**, read where it lives and shared
+  with the other apps in the collection;
+- **Export as Picture** at 300 dpi — the selection, or the whole page — and
+  **Tools ▸ Convert to ▸ Picture**.
 
 A command the specification names but this phase does not implement is present
 and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
-Parity sections A, B, C, D, E and I — the ones P1 through P4 own — are complete
-apart from individual lines that honestly belong to a later phase and name it
-in place. Sections F, G, H, J and K are P5 through P9, still to come.
+Parity sections A, B, C, D, E, G and I — the ones P1 through P5 own — are
+complete apart from individual lines that honestly belong to a later phase and
+name it in place. Sections F, H, J and K are P6 through P9, still to come.
+
+One section G line is owed and says why in place: **placing a GRAPHICartist
+`.jai` design** needs that application to be able to export a picture from a
+document, which its current build cannot do. The placement, linking and
+update machinery is the same for a `.jai` as for a photograph the moment
+something can render one.
 
 The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
 [JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167), P2 is
@@ -238,6 +291,9 @@ just-a-pagedesigner/
 │   │   │                 Imposition, Snapping                      (P2)
 │   │   │                 TextFlow — the publication's half of the text (P3)
 │   │   │                 Curve, SmartShape, MeshWarp, Arrange      (P4)
+│   │   │                 Pictures — placing, linking, the report   (P5)
+│   │   ├── pic/          ImageStore, Picture, PhotoFilter, Cutout,
+│   │   │                 Mask, QrCode, PictureLibrary              (P5)
 │   │   ├── text/         Story, TextFormat, TextStyles, TextLayout,
 │   │   │                 Hyphenator, SpellChecker, FindReplace,
 │   │   │                 PathText, Placeholder, FontCatalogue      (P3)
@@ -246,9 +302,11 @@ just-a-pagedesigner/
 │   │   │                 TextEditor, TextPanels, TextDialogs       (P3)
 │   │   │                 CanvasTools, ObjectPanels,
 │   │   │                 MainWindowObjects                         (P4)
+│   │   │                 CanvasPictures, PictureDialogs,
+│   │   │                 ImagesPanel, MainWindowPictures           (P5)
 │   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
 │   └── tests/            units, model, imposition, format, text, objects,
-│                         the window
+│                         pictures, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)

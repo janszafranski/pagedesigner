@@ -23,7 +23,11 @@ typography, the styles, the wrap, the lists, spelling and hyphenation — and
 the lines in **A**, **B** and **L** that depended on it. `P4` (JAN-170)
 landed section **I** — every operation on an object, the curve engine under
 the drawing tools, the Smart Shapes, the mesh warp, the Transform and Align
-panels and the undo census — and section **B**'s `P4` tools. Every tick is
+panels and the undo census — and section **B**'s `P4` tools. `P5` (JAN-171)
+landed section **G** — picture frames and the four scaling modes, both crop
+tools, the cutout, the photo-filter stack, the retouching, QR codes, the
+shared picture library and the Images panel — and the lines in **A**, **B**
+and **L** that depended on it. Every tick is
 held up by a test in `app/tests/` that drives the running window or the
 running model — `ctest` fails if one stops being true.
 
@@ -59,13 +63,13 @@ been through them:
 - [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
       <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. `P3` added **Find** and made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. Print and Publish PDF are `P8`; every control that is not live is disabled and says which phase brings it.
 - [ ] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
-      <br>`P1`: present, in the specified order, and every control disabled — fill, line and effects are section H (`P6`) and the crop tools section G (`P5`).
+      <br>`P1`: present, in the specified order, and every control disabled. `P5` landed the crop tools themselves — they are on the Tools rail and on §9.17's Picture bar; the Attributes bar's own crop split button still waits with fill, line and effects for section H (`P6`), because those four share one row and are wired together.
 - [x] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
       <br>`P4`: every one of its thirteen controls is live and shares the Arrange menu's actions, so the bar and the menu cannot disagree.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P2`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts** and — since `P4` — **Transform** and **Align** are real panels; the other thirteen are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
+      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts**, **Transform**, **Align** and — since `P5` — **Images** are real panels; the rest are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
 - [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
@@ -100,6 +104,7 @@ of their own.
 | Fonts | P3 | installed fonts, recent, favourites, in-situ preview on hover |
 | Character / Paragraph | P3 | full text property control |
 | Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles |
+| Images | P5 | every picture in the publication: relink, embed, extract, report |
 | Gallery | P9 | ready-made logos, flashes, picture frames |
 | How To | P9 | task-oriented help feed |
 
@@ -139,14 +144,15 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 | QR Code | P5 | X9 new feature |
 
 `P1` landed Pointer, Pan and Zoom; `P2` the Guide tool; `P3` Artistic Text,
-Frame Text and Text on a Path. **`P4` landed the Rotate tool, the Lasso, the
+Frame Text and Text on a Path. `P4` landed the Rotate tool, the Lasso, the
 Pencil, the Pen, the Straight Line, the 24 Smart Shapes, node and curve
-editing and Mesh Warp** — fourteen of the twenty-six rows above have now
-landed, and the twelve that have not are on the rail, disabled, each saying
-the phase that brings it. A tool's own context toolbar landed with it. The
-twelve still owed are Table, Chart, Calendar and Connector (`P7`), Picture
-Frame, Picture, the crop row and QR Code (`P5`), Fill, Transparency and
-Shadow (`P6`), and Hyperlink (`P8`).
+editing and Mesh Warp. **`P5` landed Picture Frame with all fourteen of its
+shapes, Picture, Square Crop, Irregular Crop and QR Code** — eighteen of the
+twenty-six rows above have now landed, and the eight that have not are on the
+rail, disabled, each saying the phase that brings it. A tool's own context
+toolbar landed with it. The eight still owed are Table, Chart, Calendar and
+Connector (`P7`), Fill, Transparency and Shadow (`P6`), and Hyperlink
+(`P8`).
 
 Rows and rail slots are not the same count: the rail is 19 slots because
 eight of them are flyouts, and Smart Shapes alone holds 24 members. Text on a
@@ -281,18 +287,32 @@ pages, saves, reopens, and compares every line's start and baseline.
 
 ## G. Pictures `P5`
 
-- [ ] **Picture frames**: place an empty frame, drop a picture in, pan/zoom/scale within the frame
-- [ ] AutoFlow pictures into a sequence of frames
-- [ ] Import: PNG, JPEG, TIFF, BMP, GIF, **WebP** (import *and* export — X9 new feature), SVG, PDF, PSD, camera RAW
-- [ ] Embed or link a placed picture; relink, update and the embedded/linked report
-- [ ] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`
-- [ ] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline
-- [ ] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
-- [ ] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
-- [ ] Retouching: straighten, crop, red-eye, spot repair
-- [ ] Image adjustments on the context toolbar for the common cases
-- [ ] **QR codes**: text, URL, email, telephone, SMS, VCard, VEvent (X9 new feature)
-- [ ] Export any object or selection as a picture
+Landed by JAN-171. The model is **`app/src/pic/`** — `ImageStore.{h,cpp}` is
+the format table, the reader and the decoded-picture cache, `Picture.{h,cpp}`
+is where a picture sits in its frame, `PhotoFilter.{h,cpp}` the filter stack,
+`Cutout.{h,cpp}` the background removal, `Mask.{h,cpp}` the brush both of them
+use, `QrCode.{h,cpp}` the encoder and the seven content types, and
+`PictureLibrary.{h,cpp}` the shared `just a...` folders. `doc/Pictures.cpp` is
+Publication's third half: placing, embedding, relinking, updating, the report
+and AutoFlow. The surfaces are **`app/src/ui/CanvasPictures.cpp`** (the two
+crop tools and panning within a frame), **`PictureDialogs.cpp`** (§14.7,
+§14.15, §14.16, §14.17 and the library picker), **`ImagesPanel.cpp`** and
+**`MainWindowPictures.cpp`** (the menu items and §9.16–§9.20).
+`app/tests/tst_pictures.cpp` drives the model and `tst_window.cpp` the running
+window.
+
+- [x] **Picture frames**: place an empty frame, drop a picture in, pan/zoom/scale within the frame
+- [x] AutoFlow pictures into a sequence of frames
+- [x] Import: PNG, JPEG, TIFF, BMP, GIF, **WebP** (import *and* export — X9 new feature), SVG, PDF, PSD, camera RAW
+- [x] Embed or link a placed picture; relink, update and the embedded/linked report
+- [ ] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *Blocked on GRAPHICartist: `.jai` is a ZIP of that application's own document model, and drawing one here would mean a second copy of its renderer. The honest route is a document-export command in GRAPHICartist — `--export page.png` — called as a helper process, the way `tools/ppp-read.py` is. That build does not have one yet (it has `--screenshot`, which renders its window). Raised separately; the placement, linking and update machinery in `doc/Pictures.cpp` is the same for a `.jai` as for a photograph once something can render it.*
+- [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline
+- [x] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
+- [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
+- [x] Retouching: straighten, crop, red-eye, spot repair
+- [x] Image adjustments on the context toolbar for the common cases
+- [x] **QR codes**: text, URL, email, telephone, SMS, VCard, VEvent (X9 new feature)
+- [x] Export any object or selection as a picture
 
 ## H. Colour, fills, transparency and effects `P6`
 
@@ -398,9 +418,9 @@ each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 - [ ] Place a PDF `P1`
 - [ ] Import **from Canva** (PowerPoint / PDF / image) `P8`
 - [ ] Export **for Canva** (PowerPoint / PDF / images) `P8`
-- [ ] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
+- [x] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
 - [x] Fill with placeholder text (F5) `P3`
-- [ ] Insert → Chart, QR Code, Calendar, Mail Merge, Table of Contents, Asset `P7`
+- [ ] Insert → Chart, Calendar, Mail Merge, Table of Contents, Asset `P7` — QR Code landed with `P5`
 - [ ] Launch a sibling `just a...` app, or explain how to install it `P9`
 - [x] Crosshair cursor, baseline grid and baseline-set, booklet view `P2`
 - [x] Move Repeated Objects to Master Page… `P2`

@@ -6,6 +6,8 @@
 #include "../doc/PppImport.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
+#include "../pic/ImageStore.h"
+#include "../pic/PictureLibrary.h"
 #include "Dialogs.h"
 #include <QColorDialog>
 #include "../text/FontCatalogue.h"
@@ -14,6 +16,7 @@
 #include "TextPanels.h"
 #include "../text/Placeholder.h"
 #include "../text/SpellChecker.h"
+#include "ImagesPanel.h"
 #include "LayersPanel.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
@@ -462,6 +465,12 @@ void MainWindow::refreshContextToolbar()
     m_contextBar->clear();
 
     QString id = m_tool;
+    // The fourteen picture-frame members and the 24 Smart Shapes are one tool
+    // each, so the rail's member id resolves to the slot's bar rather than to
+    // a row that does not exist.
+    if (Pic::frameShape(id))
+        id = QStringLiteral("picture-frame");
+
     // §8's rule: a sub-selection wins over the tool. A caret in a story is a
     // sub-selection, so the Text bar replaces whatever the tool would have
     // shown — including the Artistic Text bar, which §9.9 says the Text bar
@@ -487,7 +496,21 @@ void MainWindow::refreshContextToolbar()
             // §9.33 replaces §9.2 when the selection *is* a group.
             id = QStringLiteral("group");
         } else if (selected == 1) {
-            id = QStringLiteral("pointer-one-object-selected");
+            // §8.1's fourth rule: the bar for the selected object's own type.
+            // A picture frame with nothing in it is §9.16's bar and one with a
+            // picture in it is §9.17's — which is X9's own behaviour, and the
+            // reason an empty frame does not need a type of its own.
+            const Doc::PageObject *one = m_publication->object(m_canvas->selection().first());
+            if (one && one->type == Doc::ObjectType::QrCode)
+                id = QStringLiteral("qr-code");
+            else if (one && one->isEmptyPictureFrame())
+                id = QStringLiteral("picture-frame");
+            else if (one
+                     && (one->type == Doc::ObjectType::Picture
+                         || one->type == Doc::ObjectType::Pdf))
+                id = QStringLiteral("picture");
+            else
+                id = QStringLiteral("pointer-one-object-selected");
         } else {
             id = QStringLiteral("pointer-several-objects-selected");
         }
@@ -1460,8 +1483,14 @@ void MainWindow::buildToolsRail()
         QStringLiteral("pen"),           QStringLiteral("straight-line"),
         QStringLiteral("lasso"),         QStringLiteral("rotate"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
-        QStringLiteral("rectangle-frame"),
+        QStringLiteral("picture"),       QStringLiteral("square-crop"),
+        QStringLiteral("irregular-crop"), QStringLiteral("qr-code"),
     };
+    // §9.16's fourteen frame shapes are all live, because they are one tool
+    // drawing a different outline — so the list comes from the frame table
+    // rather than being written out again here (`P5`, parity G).
+    for (const Pic::FrameShape &frame : Pic::frameShapes())
+        implemented.insert(frame.id);
     // The Smart Shapes flyout's 24 members are all live, because they are one
     // tool drawing a different shape — so the list comes from the shape table
     // rather than being written out again here.
@@ -1537,6 +1566,7 @@ void MainWindow::setTool(const QString &id)
     m_tool = id;
     QString canvasTool = id;
     QString shapeId;
+    QString frameShape;
 
     // The Smart Shapes slot's 24 flyout members are all the same canvas tool
     // drawing a different shape, which is why the rail's id and the shape's id
@@ -1544,14 +1574,19 @@ void MainWindow::setTool(const QString &id)
     if (Doc::Shapes::find(id) || id == QLatin1String("smart-shapes")) {
         canvasTool = QStringLiteral("smart-shapes");
         shapeId = id == QLatin1String("smart-shapes") ? QStringLiteral("rectangle") : id;
-    } else if (id == QLatin1String("picture-frame")
-               || id == QLatin1String("rectangle-frame")) {
+    } else if (Pic::frameShape(id) || id == QLatin1String("picture-frame")) {
+        // The fourteen frame members are one canvas tool drawing a different
+        // outline, exactly as the 24 Smart Shapes are.
         canvasTool = QStringLiteral("picture-frame");
+        frameShape = id == QLatin1String("picture-frame") ? QStringLiteral("rectangle-frame")
+                                                          : id;
     }
 
     if (m_canvas) {
         if (!shapeId.isEmpty())
             m_canvas->setShapeId(shapeId);
+        if (!frameShape.isEmpty())
+            m_canvas->setFrameShape(frameShape);
         m_canvas->setTool(canvasTool);
     }
 
@@ -1602,6 +1637,7 @@ void MainWindow::buildStudio()
             } else if (name == QLatin1String("Layers")) {
                 m_layersPanel = new LayersPanel(tabs);
                 built = m_layersPanel;
+
             } else if (name == QLatin1String("Character")) {
                 m_characterPanel = new CharacterPanel(tabs);
                 built = m_characterPanel;
@@ -1687,6 +1723,73 @@ void MainWindow::buildStudio()
         addDockWidget(Qt::RightDockWidgetArea, dock);
         if (group.defaultHeight > 0)
             dock->resize(Tokens::px(QStringLiteral("region-studio"), 272), group.defaultHeight);
+    }
+
+    buildBottomDock();
+}
+
+void MainWindow::buildBottomDock()
+{
+    // §12's bottom dock: one group per publication mode, collapsed by
+    // default. Built here rather than in buildStudio()'s loop because it docks
+    // along the bottom and because its panels are the data ones — Chart Data,
+    // Charts and Images — which belong to a different part of the window than
+    // the Studio's three columns.
+    for (const UiSpec::DockGroup &group : UiSpec::bottomDockGroups()) {
+        auto *dock = new QDockWidget(group.group, this);
+        dock->setObjectName(QStringLiteral("bottomDock:%1").arg(group.group));
+        dock->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea);
+        dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
+                          | QDockWidget::DockWidgetClosable);
+
+        auto *tabs = new QTabWidget(dock);
+        tabs->setTabPosition(QTabWidget::North);
+        tabs->setDocumentMode(true);
+
+        for (const QString &name : group.tabs) {
+            const UiSpec::Panel *panel = UiSpec::panel(name);
+            QWidget *built = nullptr;
+            if (name == QLatin1String("Images")) {
+                m_imagesPanel = new ImagesPanel(tabs);
+                connect(m_imagesPanel, &ImagesPanel::goToObject, this, &MainWindow::goToObject);
+                connect(m_imagesPanel, &ImagesPanel::updateRequested, this,
+                        &MainWindow::updateChangedPictures);
+                built = m_imagesPanel;
+            }
+            if (!built) {
+                // Chart Data and Charts are `P7`'s: the specified controls,
+                // built and disabled, which is the rule the whole window
+                // follows.
+                auto *page = new QWidget(tabs);
+                auto *layout = new QVBoxLayout(page);
+                const int pad = Tokens::px(QStringLiteral("space-4"), 8);
+                layout->setContentsMargins(pad, pad, pad, pad);
+                if (panel) {
+                    for (const UiSpec::Control &c : panel->controls) {
+                        QWidget *w = widgetForControl(c, page);
+                        w->setObjectName(
+                            QStringLiteral("panel:%1:%2").arg(panel->id, c.label));
+                        w->setEnabled(false);
+                        layout->addWidget(w);
+                    }
+                }
+                layout->addStretch(1);
+                built = page;
+            }
+            const int index = tabs->addTab(built, name);
+            if (panel && !panel->tabIcon.isEmpty()) {
+                const QIcon icon = Icons::icon(panel->tabIcon);
+                if (!icon.isNull())
+                    tabs->setTabIcon(index, icon);
+            }
+            m_panels.insert(panel ? panel->id : name.toLower(), built);
+        }
+
+        dock->setWidget(tabs);
+        addDockWidget(Qt::BottomDockWidgetArea, dock);
+        // "default: collapsed" — present, tabbed and out of the way until
+        // somebody wants it.
+        dock->hide();
     }
 }
 
@@ -2513,6 +2616,7 @@ void MainWindow::connectActions()
 
     connectTextActions();
     connectObjectActions();
+    connectPictureActions();
 
     refreshEditActions();
     if (m_undo) {
@@ -3586,6 +3690,10 @@ void MainWindow::adopt(Doc::Publication *publication)
         m_layersPanel->setCanvas(m_canvas);
         m_layersPanel->setPublication(m_publication, m_undo);
     }
+    if (m_imagesPanel) {
+        m_imagesPanel->setCanvas(m_canvas);
+        m_imagesPanel->setPublication(m_publication, m_undo);
+    }
     for (TextPanel *panel : {static_cast<TextPanel *>(m_characterPanel),
                              static_cast<TextPanel *>(m_paragraphPanel),
                              static_cast<TextPanel *>(m_textStylesPanel),
@@ -3892,38 +4000,64 @@ void MainWindow::insertPicture()
         return;
     const QString path = QFileDialog::getOpenFileName(
         this, QStringLiteral("Insert a Picture"),
-        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-        QStringLiteral("Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)"));
+        Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::openFilter());
     if (path.isEmpty())
         return;
 
-    QImage img(path);
-    if (img.isNull()) {
-        QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"),
-                             QStringLiteral("%1 could not be read as a picture.")
-                                 .arg(QFileInfo(path).fileName()));
+    // Either a new picture or a replacement for the selected frame's: §9.17's
+    // Replace Picture and Insert ▸ Picture ▸ From File are the same operation
+    // with and without a frame to put it in, which is also why §9.16's Insert
+    // Picture button comes here.
+    const QString frame = pictureTarget();
+
+    QSize pixels;
+    QSizeF natural;
+    if (!Pic::probe(path, &pixels, &natural)) {
+        const Pic::Format *format = Pic::formatFor(path);
+        QMessageBox::warning(
+            this, QStringLiteral("just a... PAGEdesigner"),
+            format && !format->canRead
+                ? QStringLiteral("%1 is a %2 picture, which this installation cannot read. "
+                                 "Install %3.")
+                      .arg(QFileInfo(path).fileName(), format->name, format->how)
+                : QStringLiteral("%1 could not be read as a picture.")
+                      .arg(QFileInfo(path).fileName()));
         return;
     }
 
-    PageObject o;
-    o.type = ObjectType::Picture;
-    o.source = path;
-    o.name = QFileInfo(path).fileName();
-    // Placed at 300 dpi, the resolution a press wants, and shrunk to the
-    // margins if that makes it bigger than the page.
-    QSizeF box(img.width() * 72.0 / 300.0, img.height() * 72.0 / 300.0);
-    const QRectF margins = m_publication->setup().marginRect();
-    if (box.width() > margins.width() || box.height() > margins.height()) {
-        const double fit = qMin(margins.width() / box.width(), margins.height() / box.height());
-        box *= fit;
-    }
-    o.box = QRectF(margins.topLeft(), box);
-
+    QString error;
+    QString id;
     m_undo->begin();
-    const QString id = m_publication->addObject(o);
-    m_undo->commit(QStringLiteral("Insert Picture"));
+    if (!frame.isEmpty()) {
+        if (m_publication->setPictureSource(frame, path, false, &error))
+            id = frame;
+    } else {
+        // Placed at 300 dpi, the resolution a press wants, and shrunk to the
+        // margins if that makes it bigger than the page.
+        QSizeF box(pixels.width() * 72.0 / 300.0, pixels.height() * 72.0 / 300.0);
+        const QRectF margins = m_publication->setup().marginRect();
+        if (box.width() > margins.width() || box.height() > margins.height()) {
+            const double fit =
+                qMin(margins.width() / box.width(), margins.height() / box.height());
+            box *= fit;
+        }
+        id = m_publication->placePicture(QRectF(margins.topLeft(), box), path, false, &error);
+    }
+    if (id.isEmpty()) {
+        m_undo->abandon();
+        QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), error);
+        return;
+    }
+    m_undo->commit(frame.isEmpty() ? QStringLiteral("Insert Picture")
+                                   : QStringLiteral("Replace Picture"));
     m_undo->breakMerge();
     m_canvas->setSelection({id});
+
+    const double dpi = m_canvas->pictureDpi();
+    if (dpi > 0 && dpi < 150)
+        showHint(QStringLiteral("%1 dpi at this size — low for print. Make the frame smaller, "
+                                "or use a bigger picture.")
+                     .arg(qRound(dpi)));
 }
 
 void MainWindow::publicationSetupDialog()

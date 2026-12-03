@@ -138,6 +138,8 @@ QJsonObject Settings::toJson() const
         o[QStringLiteral("zoom")] = zoom;
     if (!qFuzzyIsNull(straighten))
         o[QStringLiteral("straighten")] = straighten;
+    if (!qFuzzyIsNull(cropFeather))
+        o[QStringLiteral("cropFeather")] = cropFeather;
     const QJsonObject filtersJson = filters.toJson();
     if (!filtersJson.isEmpty())
         o[QStringLiteral("filters")] = filtersJson;
@@ -168,6 +170,7 @@ Settings Settings::fromJson(const QJsonObject &o)
                            o.value(QStringLiteral("panY")).toDouble(0));
     settings.zoom = o.value(QStringLiteral("zoom")).toDouble(1.0);
     settings.straighten = o.value(QStringLiteral("straighten")).toDouble(0);
+    settings.cropFeather = o.value(QStringLiteral("cropFeather")).toDouble(0);
     settings.filters = Stack::fromJson(o.value(QStringLiteral("filters")).toObject());
     settings.cutout = Cutout::fromJson(o.value(QStringLiteral("cutout")).toObject());
     settings.fileSize = qint64(o.value(QStringLiteral("fileSize")).toDouble(0));
@@ -175,6 +178,86 @@ Settings Settings::fromJson(const QJsonObject &o)
     settings.pixelWidth = o.value(QStringLiteral("pixelWidth")).toInt(0);
     settings.pixelHeight = o.value(QStringLiteral("pixelHeight")).toInt(0);
     return settings;
+}
+
+const QVector<FrameShape> &frameShapes()
+{
+    // §9.16's list, in its order. The twelve with a `shapeId` are Smart
+    // Shapes; the arch and the bevel draw themselves in frameShapePath().
+    static const QVector<FrameShape> table = {
+        {QStringLiteral("rectangle-frame"), QStringLiteral("Rectangle"), QString(), {}},
+        // A rounded frame is the rectangle shape with its corner radius turned
+        // up, which is exactly what a Smart Shape parameter is for.
+        {QStringLiteral("rounded-frame"), QStringLiteral("Rounded"),
+         QStringLiteral("rectangle"), {0.35}},
+        {QStringLiteral("ellipse-frame"), QStringLiteral("Ellipse"),
+         QStringLiteral("ellipse"), {}},
+        {QStringLiteral("diamond-frame"), QStringLiteral("Diamond"),
+         QStringLiteral("diamond"), {}},
+        {QStringLiteral("hexagon-frame"), QStringLiteral("Hexagon"),
+         QStringLiteral("hexagon"), {}},
+        {QStringLiteral("star-5-frame"), QStringLiteral("Star 5"),
+         QStringLiteral("star-5"), {}},
+        {QStringLiteral("heart-frame"), QStringLiteral("Heart"), QStringLiteral("heart"), {}},
+        {QStringLiteral("arch-frame"), QStringLiteral("Arch"), QString(), {}},
+        {QStringLiteral("bevel-frame"), QStringLiteral("Bevel"), QString(), {}},
+        {QStringLiteral("chevron-frame"), QStringLiteral("Chevron"),
+         QStringLiteral("chevron"), {}},
+        {QStringLiteral("cloud-frame"), QStringLiteral("Cloud"), QStringLiteral("cloud"), {}},
+        {QStringLiteral("pennant-frame"), QStringLiteral("Pennant"),
+         QStringLiteral("pennant"), {}},
+        {QStringLiteral("seal-frame"), QStringLiteral("Seal"), QStringLiteral("seal"), {}},
+        {QStringLiteral("speech-bubble-frame"), QStringLiteral("Speech Bubble"),
+         QStringLiteral("speech-bubble"), {}},
+    };
+    return table;
+}
+
+const FrameShape *frameShape(const QString &id)
+{
+    for (const FrameShape &shape : frameShapes())
+        if (shape.id == id)
+            return &shape;
+    return nullptr;
+}
+
+QPainterPath frameShapePath(const QString &id, const QSizeF &size)
+{
+    QPainterPath path;
+    if (size.isEmpty())
+        return path;
+    const double w = size.width();
+    const double h = size.height();
+
+    if (id == QLatin1String("arch-frame")) {
+        // A semicircular head on straight sides — a window, which is what a
+        // photograph in an arch frame is meant to read as. The head is half
+        // the width tall, or the whole height when the frame is wider than it
+        // is tall and there would be no sides left.
+        const double head = qMin(w / 2.0, h);
+        path.moveTo(0, h);
+        path.lineTo(0, head);
+        path.arcTo(QRectF(0, 0, w, head * 2.0), 180, -180);
+        path.lineTo(w, h);
+        path.closeSubpath();
+        return path;
+    }
+    if (id == QLatin1String("bevel-frame")) {
+        // A rectangle with its corners cut off: an octagon whose cut is an
+        // eighth of the shorter side.
+        const double cut = qMin(w, h) / 8.0;
+        path.moveTo(cut, 0);
+        path.lineTo(w - cut, 0);
+        path.lineTo(w, cut);
+        path.lineTo(w, h - cut);
+        path.lineTo(w - cut, h);
+        path.lineTo(cut, h);
+        path.lineTo(0, h - cut);
+        path.lineTo(0, cut);
+        path.closeSubpath();
+        return path;
+    }
+    return path;
 }
 
 QRectF contentRect(const QRectF &frame, const QSizeF &natural, const Settings &settings)

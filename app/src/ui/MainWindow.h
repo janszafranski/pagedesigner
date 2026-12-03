@@ -14,6 +14,7 @@ class AlignPanel;
 class CanvasView;
 class CharacterPanel;
 class FontsPanel;
+class ImagesPanel;
 class LayersPanel;
 class PagesPanel;
 class ParagraphPanel;
@@ -71,6 +72,12 @@ public:
      *  imports onto a new publication. Returns false having told the user why. */
     bool openFile(const QString &path);
 
+    /** Turn to @a page and select @a objectId — the Images panel's Go to
+     *  Picture, and what a preflight issue clicks through to in `P8`. Public
+     *  because it is a way *into* the window from a panel rather than a
+     *  command on it. */
+    void goToObject(const QString &objectId, int page);
+
     /** Choose a tool by its id in the Tools rail. The rail buttons and the
      *  keyboard shortcuts both go through this, and so do the tests. */
     void setTool(const QString &id);
@@ -115,6 +122,9 @@ private:
     void buildToolbars();
     void buildToolsRail();
     void buildStudio();
+    /** §12's bottom dock — Chart Data, Charts and Images — collapsed by
+     *  default. */
+    void buildBottomDock();
     void buildStatusBar();
     void buildCanvasArea();
     void buildContextToolbar();
@@ -141,6 +151,38 @@ private:
     bool wireObjectControl(const QString &rowId, const QString &label, QWidget *widget);
     /** The objects the Arrange commands act on — the canvas's selection. */
     QStringList objectTargets() const;
+
+    // --- pictures (section G, `P5`; MainWindowPictures.cpp) ---------------
+    /** The Insert, Edit, File and Tools menu items that act on a picture or a
+     *  QR code, and the Images panel. Its own method for the same reason the
+     *  text and object ones are. */
+    void connectPictureActions();
+    /** Enable or disable them for what is selected. */
+    void refreshPictureActions();
+    /** The §9.16–§9.20 context-toolbar controls: the picture-frame, picture,
+     *  square-crop, irregular-crop and QR-code bars. */
+    bool wirePictureControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** The selected picture, or empty. What every picture command acts on. */
+    QString pictureTarget() const;
+
+    void insertPictureFromLibrary();
+    void insertEmptyPictureFrame();
+    void insertPictureFromScanner();
+    void insertQrCode();
+    /** §9.16's AutoFlow Pictures: choose several files and fill the empty
+     *  frames with them. */
+    void autoFlowPictures();
+    /** File ▸ Export ▸ Picture, and §9.17's Export as Picture: render the
+     *  selection — or the page, when nothing is selected — to a picture file. */
+    void exportAsPicture();
+    /** Tools ▸ Convert to ▸ Picture: replace the selection with an embedded
+     *  picture of it. */
+    void convertToPicture();
+    void editInCutout();
+    void editInPhotoFilters();
+    /** Re-read every linked picture whose file has changed. */
+    void updateChangedPictures();
+
     /** Put the selection on the clipboard, in our own MIME type, and take it
      *  off the page when @a cut. */
     void copyObjects(bool cut);
@@ -246,6 +288,7 @@ private:
     QHash<QString, QWidget *> m_panels;
     PagesPanel *m_pagesPanel = nullptr;
     LayersPanel *m_layersPanel = nullptr;
+    ImagesPanel *m_imagesPanel = nullptr;
     CharacterPanel *m_characterPanel = nullptr;
     ParagraphPanel *m_paragraphPanel = nullptr;
     TextStylesPanel *m_textStylesPanel = nullptr;
