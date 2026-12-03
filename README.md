@@ -11,24 +11,47 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-**P1 is done: there is an application.** It opens a window built from the P0
-specification, lays out a page, saves it, and opens it again. You can draw a
-text frame, type in it, move and resize it with handles, save to `.pagc`, quit,
-reopen and see the same page — and it installs, with a `.desktop` entry, a MIME
-type and an icon.
+**P2 is done: it is a page-layout application.** It opens a window built from
+the P0 specification, lays out a page, saves it, and opens it again — and now
+it has pages, master pages, layers, guides, snapping, page numbering and an
+imposed booklet preview. You can set up a 32-page A5 booklet, see the eight
+sheets it prints as in the right order, pull guides off the rulers, snap
+objects to them, put a page-number field on a master and watch every page
+number itself.
 
 What works, in one list:
 
-- the window **built from `spec/ui-spec.json`** — all 11 menus and 291 items,
+- the window **built from `spec/ui-spec.json`** — all 11 menus and 293 items,
   the Standard, Attributes and Arrange toolbars, the context toolbar swapping
   per tool and per selection, the 19-slot Tools rail with its flyouts, the
   three Studio dock groups and their 21 panels, the status bar and the hint bar;
 - the **publication model**: pages, masters, spreads with facing pages,
   objects, the five measurement units, and a snapshot undo stack that coalesces
   a drag into one entry;
-- the **canvas**: page and pasteboard, rulers with a movable origin, fit page /
-  fit width / 1:1 / marquee / wheel zoom, pan, and the Pointer tool with eight
-  resize handles;
+- **pages**: add, remove, duplicate, reorder and bulk-manage them, with a real
+  **Pages panel** of live thumbnails, drag-to-reorder and bulk master
+  assignment;
+- **master pages**: several per publication, named, assignable to many pages at
+  once, swapped out or added under the ones a page already has, with a per-page
+  override — and **Move Repeated Objects to Master Page**, carried over from the
+  Python app;
+- **layers**, per page: create, duplicate, reorder, merge, lock, hide, keep off
+  the press, and move objects between them;
+- **guides**: dragged off the rulers, selected and moved with the **Guide
+  tool**, duplicated, copied to another page, spaced evenly, locked, and
+  **sticky** so the objects snapped to them follow;
+- **snapping** over five independent targets — grid, guides, margins, objects
+  and dynamic guides — at a tolerance measured in screen pixels, with the dot
+  grid and the baseline grid;
+- **page numbering**: fields on a master, sections, restarts, Arabic, Roman and
+  alphabetic formats with a prefix, and a headers-and-footers dialog;
+- **auto-imposition**: booklets and books, N-up and step-and-repeat for cards
+  and labels, tiling for posters and banners, panels for folded leaflets — over
+  a stock table of paper sizes, Avery label codes and card types — and a
+  **booklet view** that shows the sheets as they print;
+- the **canvas**: page, spread and booklet layouts, pasteboard, rulers with a
+  movable origin, fit page / fit spread / fit width / 1:1 / marquee / wheel
+  zoom, pan, and the Pointer tool with eight resize handles;
 - **`.pagc`**, versioned, schema in [`docs/FORMATS.md`](docs/FORMATS.md) — and
   it opens the files the Python PAGEdesigner wrote, converting 96-dpi pixels to
   points and saying what it could not place;
@@ -40,7 +63,8 @@ and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
 The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
-[JAN-166](/JAN/issues/JAN-166) and P1 is [JAN-167](/JAN/issues/JAN-167).
+[JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167) and P2 is
+[JAN-168](/JAN/issues/JAN-168).
 
 Read, in this order:
 
@@ -137,10 +161,12 @@ just-a-pagedesigner/
 ├── app/                  the application: C++17, Qt 6 Widgets      (P1)
 │   ├── app.qss           the stylesheet, written in design tokens
 │   ├── src/
-│   │   ├── doc/          Units, Publication, UndoStack, PagcFile, PppImport
-│   │   ├── ui/           MainWindow, CanvasView, Ruler
+│   │   ├── doc/          Units, Publication, UndoStack, PagcFile, PppImport,
+│   │   │                 Imposition, Snapping                      (P2)
+│   │   ├── ui/           MainWindow, CanvasView, Ruler, Render,
+│   │   │                 PagesPanel, LayersPanel, Dialogs          (P2)
 │   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
-│   └── tests/            units, model, format, and the running window
+│   └── tests/            units, model, imposition, format, the running window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)

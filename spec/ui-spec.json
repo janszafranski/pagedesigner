@@ -958,6 +958,12 @@
           "shortcut": null
         },
         {
+          "kind": "item",
+          "label": "Headers and Footers…",
+          "id": "headers-and-footers",
+          "shortcut": null
+        },
+        {
           "kind": "sep"
         },
         {
@@ -1472,6 +1478,15 @@
           "kind": "item",
           "label": "Replace Colour…",
           "id": "replace-colour",
+          "shortcut": null
+        },
+        {
+          "kind": "sep"
+        },
+        {
+          "kind": "item",
+          "label": "Page Number Format…",
+          "id": "page-number-format",
           "shortcut": null
         }
       ]
@@ -12869,10 +12884,31 @@
       "openedFrom": "Tools menu",
       "phase": "P9",
       "shape": "units, autosave interval, colour management, appearance, accessibility, snapping tolerance"
+    },
+    {
+      "section": "14.28",
+      "window": "Headers and Footers",
+      "openedFrom": "Insert menu",
+      "phase": "P2",
+      "shape": "a header and a footer, with a page-number field, put on a master page rather than on the page (`x5` p. 58)"
+    },
+    {
+      "section": "14.29",
+      "window": "Page Number Format",
+      "openedFrom": "Format menu",
+      "phase": "P2",
+      "shape": "the section this page starts, where its numbering begins, its style and its prefix (`x5` p. 59)"
+    },
+    {
+      "section": "14.30",
+      "window": "Page Manager",
+      "openedFrom": "Pages panel",
+      "phase": "P2",
+      "shape": "insert or delete several pages in one operation"
     }
   ],
   "counts": {
-    "menuItems": 291,
+    "menuItems": 293,
     "contextToolbars": 35,
     "contextControls": 429,
     "toolsRailSlots": 19,

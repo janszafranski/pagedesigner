@@ -1,0 +1,46 @@
+#pragma once
+
+#include <QString>
+
+class QWidget;
+
+namespace Doc {
+class Publication;
+class UndoStack;
+}
+
+// The modal windows §14 lists that belong to the page: publication setup,
+// layout guides, the page manager, page-number format, headers and footers,
+// and the promotion of repeated objects to a master.
+//
+// They live together because each is a form over the publication and nothing
+// else, and because a dialog written inside MainWindow is a dialog nobody can
+// find. Each returns true when it changed the publication — as one undo entry,
+// which it pushes itself.
+namespace Dialogs {
+
+/** §14.2 Publication Setup: the publication type, the stock size, orientation,
+ *  facing and dual master pages, bleed, and the margins. */
+bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** §14.3 Layout Guides: the margin, row and column guides, and the two grids
+ *  they are measured against. */
+bool layoutGuides(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** The Pages panel's Page Manager: insert or delete several pages at once. */
+bool pageManager(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** Page Number Format (`X5` p. 59): the section this page starts, where its
+ *  numbering begins and how the numbers are written. */
+bool pageNumberFormat(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** Insert ▸ Headers and Footers (`X5` p. 58): puts them on the master, not on
+ *  the page. */
+bool headersAndFooters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** Arrange ▸ Move Repeated Objects to Master Page (docs/CARRY-OVER.md §1):
+ *  finds the objects that repeat across pages and offers to promote them. */
+bool moveRepeatedObjectsToMaster(QWidget *parent, Doc::Publication *publication,
+                                 Doc::UndoStack *undo);
+
+} // namespace Dialogs

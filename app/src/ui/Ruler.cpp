@@ -215,28 +215,93 @@ void Ruler::paintEvent(QPaintEvent *)
         p.drawLine(width() - 1, 0, width() - 1, height());
 }
 
+double Ruler::guidePositionFor(const QPointF &localPosition) const
+{
+    // The guide sits across the ruler, so its position is on the other axis —
+    // and that axis belongs to the canvas, not to this widget. The two are
+    // siblings rather than parent and child, so the mapping goes through the
+    // screen: mapFrom() only works down a parent chain.
+    const QPoint onScreen = const_cast<Ruler *>(this)->mapToGlobal(localPosition.toPoint());
+    const QPoint inViewport = m_canvas->viewport()->mapFromGlobal(onScreen);
+    const QPointF page = m_canvas->toPage(QPointF(inViewport));
+    return m_orientation == Qt::Horizontal ? page.y() : page.x();
+}
+
 void Ruler::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton)
-        m_dragging = true;
+    if (event->button() != Qt::LeftButton) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    // Dragging off a ruler makes a ruler guide (§13.1). Qt grabs the mouse on
+    // the press, so the rest of the drag arrives here even once the pointer is
+    // over the canvas — which is where the guide actually goes.
+    m_draggingGuide = true;
+    Q_EMIT guideStarted(m_orientation, guidePositionFor(event->position()));
 }
 
 void Ruler::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_draggingGuide) {
+        Q_EMIT guideDragged(guidePositionFor(event->position()));
+        return;
+    }
     const int pixel = m_orientation == Qt::Horizontal ? event->position().toPoint().x()
                                                       : event->position().toPoint().y();
-    if (m_dragging)
-        Q_EMIT originMoved(m_orientation, pageAt(pixel));
-    else
-        setPointerPosition(pageAt(pixel));
+    setPointerPosition(pageAt(pixel));
 }
 
-void Ruler::mouseReleaseEvent(QMouseEvent *)
+void Ruler::mouseReleaseEvent(QMouseEvent *event)
 {
-    m_dragging = false;
+    if (!m_draggingGuide)
+        return;
+    m_draggingGuide = false;
+    // Dropped back on the ruler: that is how a guide is thrown away.
+    Q_EMIT guideDropped(rect().contains(event->position().toPoint()));
 }
 
 void Ruler::mouseDoubleClickEvent(QMouseEvent *)
 {
     Q_EMIT originReset();
+}
+
+// ------------------------------------------------------------- ruler corner
+
+RulerCorner::RulerCorner(CanvasView *canvas, QWidget *parent)
+    : QToolButton(parent)
+    , m_canvas(canvas)
+{
+    setCursor(Qt::SizeAllCursor);
+}
+
+void RulerCorner::mousePressEvent(QMouseEvent *event)
+{
+    m_pressed = event->position().toPoint();
+    m_dragging = false;
+    QToolButton::mousePressEvent(event);
+}
+
+void RulerCorner::mouseMoveEvent(QMouseEvent *event)
+{
+    if ((event->position().toPoint() - m_pressed).manhattanLength() > 3)
+        m_dragging = true;
+    if (m_dragging) {
+        const QPoint inViewport = m_canvas->viewport()->mapFromGlobal(
+            mapToGlobal(event->position().toPoint()));
+        Q_EMIT originDragged(m_canvas->toPage(QPointF(inViewport)));
+    }
+    QToolButton::mouseMoveEvent(event);
+}
+
+void RulerCorner::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_dragging) {
+        // A drag is not a click: releasing after one must not also reset the
+        // origin that the drag just set.
+        m_dragging = false;
+        setDown(false);
+        event->accept();
+        return;
+    }
+    QToolButton::mouseReleaseEvent(event);
 }

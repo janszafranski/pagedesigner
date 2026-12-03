@@ -2,22 +2,23 @@
 
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "Render.h"
 
 #include <QApplication>
-#include <QByteArray>
-#include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPdfDocument>
 #include <QScrollBar>
 #include <QTextEdit>
 #include <QTextOption>
 #include <QWheelEvent>
 #include <QtMath>
 
+#include <algorithm>
+
 using Doc::ObjectType;
 using Doc::PageObject;
+using Doc::Snap::Source;
 
 namespace {
 
@@ -28,23 +29,34 @@ const double kZoomStops[] = {0.05,  0.1,  0.125, 0.25, 0.333, 0.5,  0.667,
 constexpr double kZoomMin = 0.05;
 constexpr double kZoomMax = 32.0;
 
-/** The picture an `asset:` source names, decoded from its data URI. */
-QImage decodeAsset(const QString &dataUri)
-{
-    const int comma = dataUri.indexOf(QLatin1Char(','));
-    if (comma < 0 || !dataUri.left(comma).contains(QLatin1String("base64")))
-        return {};
-    const QByteArray payload =
-        QByteArray::fromBase64(dataUri.mid(comma + 1).toLatin1());
-    QImage img;
-    img.loadFromData(payload);
-    return img;
-}
+/** How far apart the sheets are in booklet view, in points. */
+constexpr double kSheetGap = 36.0;
 
 QColor token(const char *name, const QColor &fallback)
 {
     const QColor c = Tokens::colour(QLatin1String(name));
     return c.isValid() ? c : fallback;
+}
+
+/** The colour §13.3 gives each kind of guide. */
+QColor colourFor(Source source)
+{
+    switch (source) {
+    case Source::Grid:
+        return token("grid-dot", QColor("#c8ced6"));
+    case Source::Margin:
+        return token("guide-margin", QColor("#9fd0e8"));
+    case Source::RowColumn:
+        return token("guide-rowcol", QColor("#bfa8e0"));
+    case Source::Object:
+    case Source::Dynamic:
+        return token("guide-dynamic", QColor("#e05fa0"));
+    case Source::Page:
+        return token("border-strong", QColor("#b4bcc5"));
+    case Source::Guide:
+        break;
+    }
+    return token("guide", QColor("#3bb4a0"));
 }
 
 } // namespace
@@ -58,6 +70,15 @@ CanvasView::CanvasView(QWidget *parent)
                    Tokens::px(QStringLiteral("region-canvas-min-h"), 240));
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+
+    // §13.3's defaults: the four kinds of layout guide on, the two grids off,
+    // snapping on over all five targets.
+    for (const QString &name : viewOptionNames()) {
+        const bool off = name == QLatin1String("dot-grid")
+            || name == QLatin1String("baseline-grid")
+            || name == QLatin1String("crosshair");
+        m_viewOptions.insert(name, !off);
+    }
 }
 
 void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *undo)
@@ -68,6 +89,8 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
     m_publication = publication;
     m_undo = undo;
     m_selection.clear();
+    m_guideSelection.clear();
+    invalidateLayout();
     endTextEdit();
 
     if (m_publication) {
@@ -85,6 +108,38 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
             viewport()->update();
         });
         connect(m_publication, &Doc::Publication::structureChanged, this, [this] {
+            invalidateLayout();
+            updateScrollBars();
+            viewport()->update();
+            Q_EMIT viewChanged();
+        });
+        connect(m_publication, &Doc::Publication::guidesChanged, this, [this] {
+            QStringList live;
+            for (const QString &id : m_guideSelection) {
+                if (m_publication->guide(id))
+                    live.append(id);
+            }
+            if (live != m_guideSelection) {
+                m_guideSelection = live;
+                Q_EMIT guideSelectionChanged();
+            }
+            viewport()->update();
+        });
+        connect(m_publication, &Doc::Publication::editingMasterChanged, this, [this] {
+            // A master has no layers and no page number; the selection on the
+            // page it came from means nothing here.
+            invalidateLayout();
+            m_selection.clear();
+            m_guideSelection.clear();
+            endTextEdit();
+            Q_EMIT selectionChanged();
+            Q_EMIT guideSelectionChanged();
+            viewport()->update();
+        });
+        connect(m_publication, &Doc::Publication::currentPageChanged, this, [this] {
+            invalidateLayout();
+            m_guideSelection.clear();
+            Q_EMIT guideSelectionChanged();
             updateScrollBars();
             viewport()->update();
             Q_EMIT viewChanged();
@@ -95,6 +150,218 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
     viewport()->update();
     Q_EMIT selectionChanged();
     Q_EMIT viewChanged();
+}
+
+// --------------------------------------------------------------- view options
+
+QStringList CanvasView::viewOptionNames()
+{
+    // The names are the View menu's own ids, so the window wires a menu item
+    // to a canvas option without a translation table in between.
+    return {QStringLiteral("ruler-guides"),        QStringLiteral("margin-guides"),
+            QStringLiteral("row-and-column-guides"), QStringLiteral("bleed-guides"),
+            QStringLiteral("dot-grid"),            QStringLiteral("baseline-grid"),
+            QStringLiteral("crosshair"),           QStringLiteral("frame-edges"),
+            QStringLiteral("master-page-objects"), QStringLiteral("snapping"),
+            QStringLiteral("snap-grid"),           QStringLiteral("snap-guides"),
+            QStringLiteral("snap-margins"),        QStringLiteral("snap-objects"),
+            QStringLiteral("snap-dynamic-guides")};
+}
+
+bool CanvasView::viewOption(const QString &name) const
+{
+    return m_viewOptions.value(name, false);
+}
+
+void CanvasView::setViewOption(const QString &name, bool on)
+{
+    if (!m_viewOptions.contains(name) || m_viewOptions.value(name) == on)
+        return;
+    m_viewOptions.insert(name, on);
+    applyCursor();
+    viewport()->update();
+}
+
+void CanvasView::setSnapTolerance(int pixels)
+{
+    m_snapTolerance = qBound(0, pixels, 64);
+}
+
+// ---------------------------------------------------------------- the layout
+
+QString CanvasView::viewModeName(ViewMode mode)
+{
+    switch (mode) {
+    case ViewMode::Spread:
+        return QStringLiteral("Spread");
+    case ViewMode::Booklet:
+        return QStringLiteral("Booklet");
+    case ViewMode::Page:
+        break;
+    }
+    return QStringLiteral("Page");
+}
+
+void CanvasView::setViewMode(ViewMode mode)
+{
+    if (m_viewMode == mode)
+        return;
+    m_viewMode = mode;
+    invalidateLayout();
+    endTextEdit();
+    if (mode == ViewMode::Booklet) {
+        // Booklet view is the imposed page order — a view of how the thing
+        // prints, not a place to edit it (`X5` p. 251's preview modes).
+        m_selection.clear();
+        m_guideSelection.clear();
+        Q_EMIT selectionChanged();
+        Q_EMIT guideSelectionChanged();
+    }
+    updateScrollBars();
+    if (mode == ViewMode::Booklet) {
+        // Fit the first sheet of paper, both sides of it, rather than the
+        // whole run: sixteen printed sides at once is a diagram, not a
+        // preview. The rest is a scroll away.
+        const QVector<QRectF> sheets = sheetRects();
+        if (sheets.size() >= 2)
+            zoomToRect(sheets.at(0).united(sheets.at(1)).adjusted(-24, -24, 24, 24));
+        else
+            zoomToFitSpread();
+    }
+    viewport()->update();
+    Q_EMIT viewChanged();
+}
+
+const QVector<CanvasView::Placement> &CanvasView::placements() const
+{
+    if (m_layoutDirty)
+        rebuildLayout();
+    return m_placements;
+}
+
+const QVector<QRectF> &CanvasView::sheetRects() const
+{
+    if (m_layoutDirty)
+        rebuildLayout();
+    return m_sheets;
+}
+
+QPointF CanvasView::sheetOrigin(const Doc::Impose::Sheet &sheet) const
+{
+    // One row per sheet of paper, its front on the left and its back on the
+    // right — which is how a duplex job is actually collated, and what makes
+    // the preview answer "what comes out of the printer" rather than "what
+    // order are the sides in".
+    const double width = sheet.size.width() + kSheetGap;
+    const double height = sheet.size.height() + kSheetGap;
+    return QPointF(sheet.front ? 0 : width, sheet.paper * height);
+}
+
+CanvasView::Placement CanvasView::placementAt(const QPointF &scenePoint) const
+{
+    const QVector<Placement> &places = placements();
+    // Topmost first: a later placement is drawn over an earlier one.
+    for (int i = places.size() - 1; i >= 0; --i) {
+        if (places.at(i).rect().contains(scenePoint))
+            return places.at(i);
+    }
+    return {};
+}
+
+QPointF CanvasView::currentPageOrigin() const
+{
+    if (m_layoutDirty)
+        rebuildLayout();
+    return m_currentOrigin;
+}
+
+void CanvasView::invalidateLayout()
+{
+    m_layoutDirty = true;
+}
+
+void CanvasView::rebuildLayout() const
+{
+    m_layoutDirty = false;
+    m_placements.clear();
+    m_sheets.clear();
+    m_layoutRect = QRectF();
+    m_currentOrigin = QPointF();
+    if (!m_publication)
+        return;
+
+    const Doc::PageSetup setup = m_publication->setup();
+    const QSizeF size = setup.size();
+    if (size.isEmpty())
+        return;
+
+    if (m_publication->isEditingMaster()) {
+        // A master is edited as a single page, whatever the view mode: it is
+        // not a page of the publication and has no place in a spread or on a
+        // printed sheet.
+        Placement one;
+        one.page = -1;
+        one.size = size;
+        m_placements.append(one);
+    } else if (m_viewMode == ViewMode::Page) {
+        Placement one;
+        one.page = m_publication->currentPageIndex();
+        one.size = size;
+        m_placements.append(one);
+    } else if (m_viewMode == ViewMode::Spread) {
+        const QVector<int> pages =
+            m_publication->spreadFor(m_publication->currentPageIndex());
+        for (int i = 0; i < pages.size(); ++i) {
+            Placement place;
+            place.page = pages.at(i);
+            place.size = size;
+            // The first page of a publication with facing pages stands alone
+            // on the *right* of its spread, which is how a bound book opens.
+            const bool loneRight =
+                pages.size() == 1 && pages.first() == 0 && setup.facingPages;
+            place.origin = QPointF((loneRight ? 1 : i) * size.width(), 0);
+            m_placements.append(place);
+        }
+    } else {
+        const Doc::Impose::Result imposed = m_publication->imposition();
+        for (const Doc::Impose::Sheet &sheet : imposed.sheets) {
+            const QPointF corner = sheetOrigin(sheet);
+            m_sheets.append(QRectF(corner, sheet.size));
+            for (const Doc::Impose::Place &place : sheet.places) {
+                if (place.page < 0)
+                    continue;
+                Placement p;
+                p.page = place.page;
+                p.origin = place.rect.topLeft() + corner;
+                p.size = place.rect.size();
+                p.rotation = place.rotation;
+                m_placements.append(p);
+            }
+        }
+    }
+
+    for (const QRectF &sheet : m_sheets)
+        m_layoutRect = m_layoutRect.isNull() ? sheet : m_layoutRect.united(sheet);
+    for (const Placement &place : m_placements) {
+        m_layoutRect =
+            m_layoutRect.isNull() ? place.rect() : m_layoutRect.united(place.rect());
+    }
+    if (m_layoutRect.isNull()) {
+        m_layoutRect = QRectF(QPointF(0, 0), size);
+    } else {
+        // The bleed hangs outside the trim and has to be reachable.
+        m_layoutRect = m_layoutRect.adjusted(-setup.bleed, -setup.bleed, setup.bleed,
+                                             setup.bleed);
+    }
+
+    const int current =
+        m_publication->isEditingMaster() ? -1 : m_publication->currentPageIndex();
+    for (const Placement &place : m_placements) {
+        if (place.page == current) {
+            m_currentOrigin = place.origin;
+            break;
+        }
+    }
 }
 
 // ---------------------------------------------------------------- geometry
@@ -116,15 +383,23 @@ QRectF CanvasView::pageRect() const
     return QRectF(0, 0, s.width, s.height);
 }
 
+QRectF CanvasView::layoutRect() const
+{
+    if (m_layoutDirty)
+        rebuildLayout();
+    return m_layoutRect;
+}
+
 QRectF CanvasView::sceneRect() const
 {
-    const QRectF page = pageRect();
-    if (page.isEmpty())
+    const QRectF layout = layoutRect();
+    if (layout.isEmpty())
         return QRectF(0, 0, 1, 1);
     // The pasteboard margin is a token in logical pixels; on the scene it is a
     // measurement, so it is converted once at the current zoom.
-    const double margin = Tokens::px(QStringLiteral("pasteboard-margin"), 48) / (scale() > 0 ? scale() : 1.0);
-    return page.adjusted(-margin, -margin, margin, margin);
+    const double margin = Tokens::px(QStringLiteral("pasteboard-margin"), 48)
+        / (scale() > 0 ? scale() : 1.0);
+    return layout.adjusted(-margin, -margin, margin, margin);
 }
 
 QPointF CanvasView::toViewport(const QPointF &pagePoint) const
@@ -140,8 +415,9 @@ QPointF CanvasView::toViewport(const QPointF &pagePoint) const
     const double cy = content.height() < viewport()->height()
         ? (viewport()->height() - content.height()) / 2.0
         : -verticalScrollBar()->value();
-    return QPointF((pagePoint.x() - scene.left()) * s + cx,
-                   (pagePoint.y() - scene.top()) * s + cy);
+    const QPointF scenePoint = pagePoint + currentPageOrigin();
+    return QPointF((scenePoint.x() - scene.left()) * s + cx,
+                   (scenePoint.y() - scene.top()) * s + cy);
 }
 
 QPointF CanvasView::toPage(const QPointF &viewportPoint) const
@@ -235,6 +511,24 @@ void CanvasView::zoomToFitPage()
     Q_EMIT viewChanged();
 }
 
+void CanvasView::zoomToFitSpread()
+{
+    const QRectF layout = layoutRect();
+    if (layout.isEmpty())
+        return;
+    const double dpi = logicalDpiX() > 0 ? logicalDpiX() : 96.0;
+    const double pad = 24.0;
+    const double zx = (viewport()->width() - pad) / (layout.width() * dpi / 72.0);
+    const double zy = (viewport()->height() - pad) / (layout.height() * dpi / 72.0);
+    m_zoom = qBound(kZoomMin, qMin(zx, zy), kZoomMax);
+    updateScrollBars();
+    // The layout is in scene coordinates and centreOn() takes page ones, so
+    // the current page's offset comes back off first.
+    centreOn(layout.center() - currentPageOrigin());
+    viewport()->update();
+    Q_EMIT viewChanged();
+}
+
 void CanvasView::centreOn(const QPointF &pagePoint)
 {
     const QPointF at = toViewport(pagePoint);
@@ -319,6 +613,10 @@ void CanvasView::setTool(const QString &id)
     endTextEdit();
     m_tool = id;
     m_drag = Drag::None;
+    if (id != QLatin1String("guide") && !m_guideSelection.isEmpty()) {
+        m_guideSelection.clear();
+        Q_EMIT guideSelectionChanged();
+    }
     applyCursor();
     viewport()->update();
 }
@@ -339,7 +637,10 @@ void CanvasView::applyCursor()
         return;
     }
     if (m_tool == QLatin1String("pointer")) {
-        viewport()->setCursor(Qt::ArrowCursor);
+        // The crosshair cursor is the current PAGEdesigner's own option
+        // (docs/CARRY-OVER.md §1) and it is a help when placing by eye.
+        viewport()->setCursor(viewOption(QStringLiteral("crosshair")) ? Qt::CrossCursor
+                                                                      : Qt::ArrowCursor);
         return;
     }
     viewport()->setCursor(Qt::CrossCursor);
@@ -367,7 +668,7 @@ void CanvasView::selectAll()
         return;
     QStringList ids;
     for (const PageObject &o : m_publication->objects()) {
-        if (!o.hidden)
+        if (!o.hidden && m_publication->isSelectable(o))
             ids.append(o.id);
     }
     setSelection(ids);
@@ -422,11 +723,273 @@ QString CanvasView::objectAt(const QPointF &pagePoint) const
     // Topmost first: the last in the list is drawn last and so is on top.
     for (int i = objs.size() - 1; i >= 0; --i) {
         const PageObject &o = objs.at(i);
-        if (!o.hidden && o.contains(pagePoint))
+        if (o.hidden || !m_publication->isSelectable(o))
+            continue;
+        if (o.contains(pagePoint))
             return o.id;
     }
     return {};
 }
+
+// ------------------------------------------------------------------- guides
+
+void CanvasView::setGuideSelection(const QStringList &ids)
+{
+    QStringList live;
+    for (const QString &id : ids) {
+        if (m_publication && m_publication->guide(id) && !live.contains(id))
+            live.append(id);
+    }
+    if (live == m_guideSelection)
+        return;
+    m_guideSelection = live;
+    viewport()->update();
+    Q_EMIT guideSelectionChanged();
+}
+
+QString CanvasView::guideAt(const QPointF &pagePoint) const
+{
+    if (!m_publication || !viewOption(QStringLiteral("ruler-guides")))
+        return {};
+    // The hit area is in screen pixels, so a guide is as easy to grab at Fit
+    // Page as it is at 400%.
+    const double tolerance = 4.0 / qMax(0.01, scale());
+    for (const Doc::Guide &g : m_publication->guides()) {
+        const double at = g.orientation == Qt::Vertical ? pagePoint.x() : pagePoint.y();
+        if (qAbs(at - g.position) <= tolerance)
+            return g.id;
+    }
+    return {};
+}
+
+QString CanvasView::newGuide(Qt::Orientation orientation)
+{
+    if (!m_publication || !m_undo)
+        return {};
+    const Doc::PageSetup s = m_publication->setup();
+    m_undo->begin();
+    const QString id = m_publication->addGuide(
+        orientation, orientation == Qt::Vertical ? s.width / 2.0 : s.height / 2.0);
+    m_undo->commit(QStringLiteral("New Guide"));
+    m_undo->breakMerge();
+    if (!id.isEmpty())
+        setGuideSelection({id});
+    return id;
+}
+
+void CanvasView::duplicateSelectedGuides()
+{
+    if (!m_publication || !m_undo || m_guideSelection.isEmpty())
+        return;
+    QStringList made;
+    m_undo->begin();
+    for (const QString &id : m_guideSelection) {
+        const Doc::Guide *g = m_publication->guide(id);
+        if (!g)
+            continue;
+        // Far enough off the original to be grabbed separately.
+        const QString copy = m_publication->addGuide(g->orientation, g->position + 10);
+        if (!copy.isEmpty())
+            made.append(copy);
+    }
+    m_undo->commit(QStringLiteral("Duplicate Guide"));
+    m_undo->breakMerge();
+    setGuideSelection(made);
+}
+
+void CanvasView::deleteSelectedGuides()
+{
+    if (!m_publication || !m_undo || m_guideSelection.isEmpty())
+        return;
+    m_undo->begin();
+    for (const QString &id : m_guideSelection)
+        m_publication->removeGuide(id);
+    m_undo->commit(m_guideSelection.size() == 1 ? QStringLiteral("Delete Guide")
+                                                : QStringLiteral("Delete Guides"));
+    m_undo->breakMerge();
+    setGuideSelection({});
+}
+
+void CanvasView::beginRulerGuide(Qt::Orientation orientation, double position)
+{
+    if (!m_publication || !m_undo || m_publication->guidesLocked())
+        return;
+    m_undo->begin();
+    m_rulerGuide = m_publication->addGuide(orientation, position);
+    // The whole gesture is one undo entry: making the guide and dragging it
+    // into place carry the same merge key, so one Undo takes the guide away
+    // rather than leaving it at the top of the page.
+    m_undo->commit(QStringLiteral("New Guide"), QStringLiteral("guide:") + m_rulerGuide);
+    setGuideSelection({m_rulerGuide});
+    Q_EMIT hint(QStringLiteral("Drop the guide on the page. Drop it back on the ruler to "
+                               "throw it away."));
+}
+
+void CanvasView::updateRulerGuide(double position)
+{
+    if (m_rulerGuide.isEmpty() || !m_publication || !m_undo)
+        return;
+    const Doc::Guide *g = m_publication->guide(m_rulerGuide);
+    if (!g)
+        return;
+    m_undo->begin();
+    m_publication->moveGuide(m_rulerGuide, snapGuide(g->orientation, position));
+    m_undo->commit(QStringLiteral("New Guide"), QStringLiteral("guide:") + m_rulerGuide);
+    viewport()->update();
+}
+
+void CanvasView::finishRulerGuide(bool discard)
+{
+    if (m_rulerGuide.isEmpty())
+        return;
+    if (discard && m_publication && m_undo) {
+        m_undo->begin();
+        m_publication->removeGuide(m_rulerGuide);
+        m_undo->commit(QStringLiteral("New Guide"), QStringLiteral("guide:") + m_rulerGuide);
+        setGuideSelection({});
+    }
+    if (m_undo)
+        m_undo->breakMerge();
+    m_rulerGuide.clear();
+    m_snappedX = m_snappedY = false;
+    viewport()->update();
+}
+
+// ------------------------------------------------------------------ snapping
+
+QPointF CanvasView::snapDelta(const QRectF &rect, const QStringList &ignore)
+{
+    m_snappedX = m_snappedY = false;
+    if (!m_publication || !viewOption(QStringLiteral("snapping")))
+        return {};
+
+    const double tolerance = m_snapTolerance / qMax(0.01, scale());
+    const Doc::PageSetup setup = m_publication->setup();
+
+    Doc::Snap::Request request;
+    request.rect = rect;
+    request.tolerance = tolerance;
+
+    const auto add = [](QVector<Doc::Snap::Line> &into, double at, Source source) {
+        Doc::Snap::Line line;
+        line.at = at;
+        line.source = source;
+        into.append(line);
+    };
+
+    // The order is the priority order: a guide the user put there beats a
+    // margin, and the grid — which is everywhere — comes last.
+    if (viewOption(QStringLiteral("snap-guides"))) {
+        for (const Doc::Guide &g : m_publication->guides()) {
+            if (g.orientation == Qt::Vertical)
+                add(request.vertical, g.position, Source::Guide);
+            else
+                add(request.horizontal, g.position, Source::Guide);
+        }
+    }
+    if (viewOption(QStringLiteral("snap-margins"))) {
+        const QRectF m = setup.marginRect();
+        add(request.vertical, m.left(), Source::Margin);
+        add(request.vertical, m.right(), Source::Margin);
+        add(request.horizontal, m.top(), Source::Margin);
+        add(request.horizontal, m.bottom(), Source::Margin);
+        // The page edges too: an object flush with the trim is a real target.
+        add(request.vertical, 0, Source::Page);
+        add(request.vertical, setup.width, Source::Page);
+        add(request.horizontal, 0, Source::Page);
+        add(request.horizontal, setup.height, Source::Page);
+        for (double x : setup.columnGuides())
+            add(request.vertical, x, Source::RowColumn);
+        for (double y : setup.rowGuides())
+            add(request.horizontal, y, Source::RowColumn);
+    }
+    const bool objects = viewOption(QStringLiteral("snap-objects"));
+    const bool dynamic = viewOption(QStringLiteral("snap-dynamic-guides"));
+    if (objects || dynamic) {
+        for (const PageObject &o : m_publication->objects()) {
+            if (o.hidden || ignore.contains(o.id))
+                continue;
+            const QRectF b = o.bounds();
+            if (objects) {
+                add(request.vertical, b.left(), Source::Object);
+                add(request.vertical, b.right(), Source::Object);
+                add(request.horizontal, b.top(), Source::Object);
+                add(request.horizontal, b.bottom(), Source::Object);
+            }
+            if (dynamic) {
+                // A dynamic guide is the alignment itself: centres and
+                // middles, shown only while the drag is happening (§13.3).
+                add(request.vertical, b.center().x(), Source::Dynamic);
+                add(request.horizontal, b.center().y(), Source::Dynamic);
+            }
+        }
+    }
+    // Only a grid that is on screen is snapped to. Snapping to an invisible
+    // grid moves things for no reason the user can see, so View ▸ Dot Grid
+    // gates it — which is also why §13.3 defaults the grid off and the snap on.
+    if (viewOption(QStringLiteral("snap-grid")) && viewOption(QStringLiteral("dot-grid"))
+        && setup.gridSpacing > 0) {
+        request.vertical += Doc::Snap::gridLines(setup.gridSpacing, rect.left() - tolerance,
+                                                 rect.right() + tolerance);
+        request.horizontal += Doc::Snap::gridLines(setup.gridSpacing, rect.top() - tolerance,
+                                                   rect.bottom() + tolerance);
+    }
+
+    const Doc::Snap::Outcome outcome = Doc::Snap::snap(request);
+    m_snappedX = outcome.snappedX;
+    m_snappedY = outcome.snappedY;
+    m_snapLineX = outcome.lineX;
+    m_snapLineY = outcome.lineY;
+    return outcome.delta;
+}
+
+double CanvasView::snapGuide(Qt::Orientation orientation, double position)
+{
+    if (!m_publication || !viewOption(QStringLiteral("snapping")))
+        return position;
+    // A guide snaps to the same things an object does, but only on its own
+    // axis — and only to its own edge, not to a centre it does not have.
+    QRectF rect = orientation == Qt::Vertical ? QRectF(position, 0, 0, 0)
+                                              : QRectF(0, position, 0, 0);
+    const QPointF delta = snapDelta(rect, {});
+    return position + (orientation == Qt::Vertical ? delta.x() : delta.y());
+}
+
+void CanvasView::updateStickiness(const QStringList &ids)
+{
+    if (!m_publication)
+        return;
+    const QVector<Doc::Guide> guides = m_publication->guides();
+    if (guides.isEmpty())
+        return;
+    // "Snapped to" is a position, not a history: an object whose edge sits on a
+    // guide is stuck to it, and one that has been dragged off is not. That is
+    // what makes a sticky guide predictable (`X5` p. 55).
+    const double tolerance = 0.5;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o)
+            continue;
+        PageObject edited = *o;
+        QStringList stuck;
+        const QRectF b = edited.bounds();
+        for (const Doc::Guide &g : guides) {
+            const bool vertical = g.orientation == Qt::Vertical;
+            const double a = vertical ? b.left() : b.top();
+            const double c = vertical ? b.center().x() : b.center().y();
+            const double d = vertical ? b.right() : b.bottom();
+            if (qAbs(a - g.position) < tolerance || qAbs(c - g.position) < tolerance
+                || qAbs(d - g.position) < tolerance)
+                stuck.append(g.id);
+        }
+        if (stuck == edited.stuckTo)
+            continue;
+        edited.stuckTo = stuck;
+        m_publication->updateObject(edited);
+    }
+}
+
+// ------------------------------------------------------------------- handles
 
 void CanvasView::handleRects(const QRectF &pageBounds, QRectF *out) const
 {
@@ -523,6 +1086,44 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // Booklet view is a preview of the printed order: it is not edited.
+    if (m_viewMode == ViewMode::Booklet) {
+        Q_EMIT hint(QStringLiteral("Booklet view shows the printed page order. Switch to "
+                                   "Page or Spread to edit."));
+        return;
+    }
+
+    if (m_tool == QLatin1String("guide")) {
+        const QString hit = guideAt(page);
+        const bool additive = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
+        if (hit.isEmpty()) {
+            if (!additive)
+                setGuideSelection({});
+            return;
+        }
+        if (additive) {
+            QStringList next = m_guideSelection;
+            if (next.contains(hit))
+                next.removeAll(hit);
+            else
+                next.append(hit);
+            setGuideSelection(next);
+        } else if (!m_guideSelection.contains(hit)) {
+            setGuideSelection({hit});
+        }
+        if (m_publication->guidesLocked()) {
+            Q_EMIT hint(QStringLiteral("The guides are locked. Unlock them to move one."));
+            return;
+        }
+        m_drag = Drag::MoveGuide;
+        m_guideOriginals.clear();
+        for (const QString &id : m_guideSelection) {
+            if (const Doc::Guide *g = m_publication->guide(id))
+                m_guideOriginals.insert(id, g->position);
+        }
+        return;
+    }
+
     if (m_tool != QLatin1String("pointer")) {
         m_drag = Drag::Create;
         m_marquee = QRectF(page, page);
@@ -545,13 +1146,26 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
-    const QString hit = objectAt(page);
+    // A spread shows two pages; clicking the other one makes it current, which
+    // is what PagePlus does and what makes a spread editable at all.
+    if (m_viewMode == ViewMode::Spread && !m_publication->isEditingMaster()) {
+        const Placement under = placementAt(page + currentPageOrigin());
+        if (under.page >= 0 && under.page != m_publication->currentPageIndex()) {
+            m_publication->setCurrentPageIndex(under.page);
+            clearSelection();
+            // The page under the pointer moved, so the page coordinate did too.
+            m_dragStartPage = toPage(QPointF(vp));
+        }
+    }
+
+    const QPointF at = toPage(QPointF(vp));
+    const QString hit = objectAt(at);
     const bool additive = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
     if (hit.isEmpty()) {
         if (!additive)
             clearSelection();
         m_drag = Drag::Marquee;
-        m_marquee = QRectF(page, page);
+        m_marquee = QRectF(at, at);
         return;
     }
 
@@ -584,10 +1198,22 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     if (m_drag == Drag::None) {
         if (m_tool == QLatin1String("pointer")) {
             const Handle h = handleAt(vp);
-            viewport()->setCursor(h == NoHandle
-                                      ? (objectAt(page).isEmpty() ? Qt::ArrowCursor
-                                                                  : Qt::SizeAllCursor)
-                                      : cursorForHandle(h));
+            viewport()->setCursor(
+                h == NoHandle
+                    ? (objectAt(page).isEmpty()
+                           ? (viewOption(QStringLiteral("crosshair")) ? Qt::CrossCursor
+                                                                      : Qt::ArrowCursor)
+                           : Qt::SizeAllCursor)
+                    : cursorForHandle(h));
+        } else if (m_tool == QLatin1String("guide")) {
+            const QString over = guideAt(page);
+            viewport()->setCursor(
+                over.isEmpty()
+                    ? Qt::CrossCursor
+                    : (m_publication && m_publication->guide(over)
+                               && m_publication->guide(over)->orientation == Qt::Vertical
+                           ? Qt::SplitHCursor
+                           : Qt::SplitVCursor));
         }
         return;
     }
@@ -605,25 +1231,51 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     }
     case Drag::Marquee:
     case Drag::ZoomMarquee:
-    case Drag::Create:
-        m_marquee = QRectF(m_dragStartPage, page).normalized();
+    case Drag::Create: {
+        QPointF corner = page;
+        if (m_drag == Drag::Create) {
+            // A new object snaps as it is drawn, or every frame has to be
+            // nudged onto the margin afterwards. Only the corner under the
+            // pointer snaps: the one the drag started from is already placed.
+            corner += snapDelta(QRectF(corner, QSizeF(0, 0)), {});
+        }
+        m_marquee = QRectF(m_dragStartPage, corner).normalized();
         if (m_drag == Drag::Create && (event->modifiers() & Qt::ShiftModifier)) {
             // Shift draws a square or a circle.
             const double side = qMax(m_marquee.width(), m_marquee.height());
             m_marquee.setSize(QSizeF(side, side));
-            if (page.x() < m_dragStartPage.x())
+            if (corner.x() < m_dragStartPage.x())
                 m_marquee.moveRight(m_dragStartPage.x());
-            if (page.y() < m_dragStartPage.y())
+            if (corner.y() < m_dragStartPage.y())
                 m_marquee.moveBottom(m_dragStartPage.y());
         }
         viewport()->update();
         break;
+    }
     case Drag::Move:
         applyMove(page, event->modifiers() & Qt::ShiftModifier);
         break;
     case Drag::Resize:
         applyResize(page, event->modifiers() & Qt::ShiftModifier);
         break;
+    case Drag::MoveGuide: {
+        if (!m_publication || !m_undo)
+            break;
+        const QPointF delta = page - m_dragStartPage;
+        m_undo->begin();
+        for (auto it = m_guideOriginals.cbegin(); it != m_guideOriginals.cend(); ++it) {
+            const Doc::Guide *g = m_publication->guide(it.key());
+            if (!g)
+                continue;
+            const bool vertical = g->orientation == Qt::Vertical;
+            const double want = it.value() + (vertical ? delta.x() : delta.y());
+            m_publication->moveGuide(it.key(), snapGuide(g->orientation, want));
+        }
+        m_undo->commit(QStringLiteral("Move Guide"),
+                       QStringLiteral("guide:") + m_guideSelection.join(QLatin1Char(',')));
+        viewport()->update();
+        break;
+    }
     case Drag::None:
         break;
     }
@@ -640,17 +1292,21 @@ void CanvasView::applyMove(const QPointF &pagePoint, bool constrainAxis)
         else
             delta.setX(0);
     }
+    delta += snapDelta(m_dragOriginalBounds.translated(delta), m_selection);
 
     // One undo entry for the whole drag: every move during it carries the same
     // merge key, so it coalesces (UndoStack's own doc comment explains why).
     m_undo->begin();
+    QStringList moved;
     for (const PageObject &original : m_dragOriginals) {
         if (original.locked)
             continue;
-        PageObject moved = original;
-        moved.box.translate(delta);
-        m_publication->updateObject(moved);
+        PageObject object = original;
+        object.box.translate(delta);
+        m_publication->updateObject(object);
+        moved.append(object.id);
     }
+    updateStickiness(moved);
     m_undo->commit(QStringLiteral("Move Object"),
                    QStringLiteral("move:") + m_selection.join(QLatin1Char(',')));
     viewport()->update();
@@ -662,31 +1318,39 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
         || m_dragOriginalBounds.isEmpty())
         return;
 
+    QPointF corner = pagePoint;
+    {
+        // The handle being dragged is what snaps: a resize lands the edge on
+        // the guide, not the whole box.
+        const QPointF delta = snapDelta(QRectF(corner, QSizeF(0, 0)), m_selection);
+        corner += delta;
+    }
+
     QRectF want = m_dragOriginalBounds;
     switch (m_handle) {
     case TopLeft:
-        want.setTopLeft(pagePoint);
+        want.setTopLeft(corner);
         break;
     case Top:
-        want.setTop(pagePoint.y());
+        want.setTop(corner.y());
         break;
     case TopRight:
-        want.setTopRight(pagePoint);
+        want.setTopRight(corner);
         break;
     case Right:
-        want.setRight(pagePoint.x());
+        want.setRight(corner.x());
         break;
     case BottomRight:
-        want.setBottomRight(pagePoint);
+        want.setBottomRight(corner);
         break;
     case Bottom:
-        want.setBottom(pagePoint.y());
+        want.setBottom(corner.y());
         break;
     case BottomLeft:
-        want.setBottomLeft(pagePoint);
+        want.setBottomLeft(corner);
         break;
     case Left:
-        want.setLeft(pagePoint.x());
+        want.setLeft(corner.x());
         break;
     default:
         return;
@@ -716,6 +1380,7 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
     const double sy = want.height() / m_dragOriginalBounds.height();
 
     m_undo->begin();
+    QStringList sizedIds;
     for (const PageObject &original : m_dragOriginals) {
         if (original.locked)
             continue;
@@ -733,7 +1398,9 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
             sized.style.size = original.style.size * qMin(sx, sy);
         }
         m_publication->updateObject(sized);
+        sizedIds.append(sized.id);
     }
+    updateStickiness(sizedIds);
     m_undo->commit(QStringLiteral("Resize Object"),
                    QStringLiteral("resize:") + m_selection.join(QLatin1Char(',')));
     viewport()->update();
@@ -795,7 +1462,8 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         if (m_publication && m_dragMoved) {
             QStringList hit;
             for (const PageObject &o : m_publication->objects()) {
-                if (!o.hidden && m_marquee.intersects(o.bounds()))
+                if (!o.hidden && m_publication->isSelectable(o)
+                    && m_marquee.intersects(o.bounds()))
                     hit.append(o.id);
             }
             if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))
@@ -825,6 +1493,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         m_undo->commit(QStringLiteral("Draw %1").arg(Doc::typeName(o.type)));
         m_undo->breakMerge();
         m_marquee = QRectF();
+        m_snappedX = m_snappedY = false;
         setSelection({id});
         // The tool goes back to Pointer *before* the editor opens: setTool()
         // closes any open editor, so opening it first would close it again and
@@ -835,12 +1504,48 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         break;
     }
 
+    case Drag::MoveGuide: {
+        // Dragged off the page: that is how a guide is thrown away (`X5` p. 55).
+        if (m_publication && m_undo && m_dragMoved) {
+            const QRectF page = pageRect().adjusted(-12, -12, 12, 12);
+            QStringList gone;
+            for (const QString &id : m_guideSelection) {
+                const Doc::Guide *g = m_publication->guide(id);
+                if (!g)
+                    continue;
+                const bool vertical = g->orientation == Qt::Vertical;
+                const double at = g->position;
+                if (vertical ? (at < page.left() || at > page.right())
+                             : (at < page.top() || at > page.bottom()))
+                    gone.append(id);
+            }
+            if (!gone.isEmpty()) {
+                m_undo->begin();
+                for (const QString &id : gone)
+                    m_publication->removeGuide(id);
+                m_undo->commit(QStringLiteral("Delete Guide"));
+                QStringList left = m_guideSelection;
+                for (const QString &id : gone)
+                    left.removeAll(id);
+                setGuideSelection(left);
+            }
+        }
+        m_guideOriginals.clear();
+        m_snappedX = m_snappedY = false;
+        if (m_undo)
+            m_undo->breakMerge();
+        viewport()->update();
+        break;
+    }
+
     case Drag::Move:
     case Drag::Resize:
         // The drag is over, so the next one is its own undo entry even though
         // it carries the same merge key.
+        m_snappedX = m_snappedY = false;
         if (m_undo)
             m_undo->breakMerge();
+        viewport()->update();
         break;
 
     case Drag::Pan:
@@ -856,9 +1561,32 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
         QAbstractScrollArea::mouseDoubleClickEvent(event);
         return;
     }
-    const QString hit = objectAt(toPage(event->position()));
-    if (hit.isEmpty())
+    const QPointF at = toPage(event->position());
+    const QString hit = objectAt(at);
+    if (hit.isEmpty()) {
+        // Nothing of the page's own here: a double-click on a master object is
+        // the gesture that takes an editable copy of it onto this page, which
+        // is how PagePlus lets a page differ from its master.
+        if (m_publication->isEditingMaster() || !m_undo)
+            return;
+        for (const PageObject &o : m_publication->masterObjectsForPage(
+                 m_publication->currentPageIndex())) {
+            if (!o.contains(at))
+                continue;
+            m_undo->begin();
+            const QString copy = m_publication->overrideMasterObject(
+                m_publication->currentPageIndex(), o.id);
+            m_undo->commit(QStringLiteral("Edit Master Object on This Page"));
+            m_undo->breakMerge();
+            if (!copy.isEmpty()) {
+                setSelection({copy});
+                Q_EMIT hint(QStringLiteral("This page now has its own copy of that master "
+                                           "object. The master is unchanged."));
+            }
+            return;
+        }
         return;
+    }
     const PageObject *o = m_publication->object(hit);
     if (o && Doc::isTextual(o->type)) {
         setSelection({hit});
@@ -887,12 +1615,17 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
     switch (event->key()) {
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
-        deleteSelection();
+        if (m_tool == QLatin1String("guide") && !m_guideSelection.isEmpty())
+            deleteSelectedGuides();
+        else
+            deleteSelection();
         event->accept();
         return;
     case Qt::Key_Escape:
         if (isEditingText())
             endTextEdit();
+        else if (m_tool == QLatin1String("guide"))
+            setGuideSelection({});
         else
             clearSelection();
         event->accept();
@@ -909,7 +1642,7 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Right:
     case Qt::Key_Up:
     case Qt::Key_Down: {
-        if (m_selection.isEmpty() || !m_publication || !m_undo)
+        if (!m_publication || !m_undo)
             break;
         // One point a press, ten with Shift — a nudge and a bigger nudge.
         const double step = (event->modifiers() & Qt::ShiftModifier) ? 10.0 : 1.0;
@@ -923,15 +1656,39 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         else
             delta.setY(step);
 
+        if (m_tool == QLatin1String("guide") && !m_guideSelection.isEmpty()) {
+            m_undo->begin();
+            for (const QString &id : m_guideSelection) {
+                const Doc::Guide *g = m_publication->guide(id);
+                if (!g)
+                    continue;
+                const double move = g->orientation == Qt::Vertical ? delta.x() : delta.y();
+                if (qFuzzyIsNull(move))
+                    continue;
+                m_publication->moveGuide(id, g->position + move);
+            }
+            m_undo->commit(QStringLiteral("Nudge Guide"),
+                           QStringLiteral("nudge-guide:")
+                               + m_guideSelection.join(QLatin1Char(',')));
+            viewport()->update();
+            event->accept();
+            return;
+        }
+
+        if (m_selection.isEmpty())
+            break;
         m_undo->begin();
+        QStringList moved;
         for (const QString &id : m_selection) {
             const PageObject *o = m_publication->object(id);
             if (!o || o->locked)
                 continue;
-            PageObject moved = *o;
-            moved.box.translate(delta);
-            m_publication->updateObject(moved);
+            PageObject object = *o;
+            object.box.translate(delta);
+            m_publication->updateObject(object);
+            moved.append(id);
         }
+        updateStickiness(moved);
         m_undo->commit(QStringLiteral("Nudge Object"),
                        QStringLiteral("nudge:") + m_selection.join(QLatin1Char(',')));
         viewport()->update();
@@ -975,6 +1732,11 @@ void CanvasView::beginTextEdit(const QString &id)
     const PageObject *o = m_publication->object(id);
     if (!o || !Doc::isTextual(o->type) || o->locked)
         return;
+    if (o->field != Doc::Field::None) {
+        Q_EMIT hint(QStringLiteral("That is a page-number field. It is filled in from the "
+                                   "publication, not typed."));
+        return;
+    }
     if (m_editingId == id && m_editor)
         return;
     endTextEdit();
@@ -986,7 +1748,7 @@ void CanvasView::beginTextEdit(const QString &id)
     m_editor->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_editor->setAcceptRichText(false);
     m_editor->setPlainText(o->text);
-    m_editor->setFont(fontFor(*o));
+    m_editor->setFont(Render::fontFor(*o, scale()));
     m_editor->setAlignment(o->style.align);
     m_editor->setWordWrapMode(o->type == ObjectType::TextFrame ? QTextOption::WordWrap
                                                                : QTextOption::NoWrap);
@@ -995,7 +1757,7 @@ void CanvasView::beginTextEdit(const QString &id)
     pal.setColor(QPalette::Base, Qt::transparent);
     m_editor->setPalette(pal);
 
-    const QRectF r = toViewport(textRect(*o));
+    const QRectF r = toViewport(Render::textRect(*o));
     m_editor->setGeometry(r.toRect());
     m_editor->show();
     m_editor->setFocus(Qt::OtherFocusReason);
@@ -1038,25 +1800,6 @@ void CanvasView::endTextEdit()
 
 // ---------------------------------------------------------------- painting
 
-QFont CanvasView::fontFor(const PageObject &o) const
-{
-    QFont f(o.style.family);
-    // Qt sizes fonts in points and scales them by the painter, so the font is
-    // asked for at its real point size and the painter's transform does the
-    // zoom. setPointSizeF would re-apply the screen DPI on top of our own.
-    f.setPixelSize(qMax(1, int(qRound(o.style.size * scale()))));
-    f.setBold(o.style.bold);
-    f.setItalic(o.style.italic);
-    f.setUnderline(o.style.underline);
-    return f;
-}
-
-QRectF CanvasView::textRect(const PageObject &o) const
-{
-    const double inset = qMax(0.0, o.style.inset);
-    return o.box.normalized().adjusted(inset, inset, -inset, -inset);
-}
-
 void CanvasView::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
@@ -1069,25 +1812,58 @@ void CanvasView::paintEvent(QPaintEvent *event)
     if (!m_publication)
         return;
 
-    const QRectF page = pageRect();
-    paintPage(p, page);
+    paintSheets(p);
 
-    // The master's objects first, then the page's own on top of them.
-    if (const Doc::Master *m = m_publication->masterForPage(m_publication->currentPageIndex())) {
-        for (const PageObject &o : m->objects) {
-            if (!o.hidden)
-                paintObject(p, o);
+    const QPointF currentOrigin = currentPageOrigin();
+    const bool onMaster = m_publication->isEditingMaster();
+
+    for (const Placement &place : placements()) {
+        // Every placement is drawn in the current page's coordinates, offset by
+        // the difference between the two origins — which is zero in page view
+        // and is the whole trick in a spread and in booklet view.
+        const QPointF offset = place.origin - currentOrigin;
+        const QRectF v = toViewport(QRectF(offset, place.size));
+
+        p.save();
+        if (!qFuzzyIsNull(place.rotation)) {
+            p.translate(v.center());
+            p.rotate(place.rotation);
+            p.translate(-v.center());
         }
-    }
-    for (const PageObject &o : m_publication->objects()) {
-        if (o.hidden)
-            continue;
-        if (o.id == m_editingId)
-            continue; // the editor is drawing it
-        paintObject(p, o);
+
+        Placement shifted = place;
+        shifted.origin = offset;
+        paintPageFurniture(p, shifted);
+        paintGrid(p, shifted);
+
+        Render::Options options;
+        options.scale = scale();
+        options.origin = toViewport(offset);
+        options.frameEdges =
+            viewOption(QStringLiteral("frame-edges")) && m_viewMode != ViewMode::Booklet;
+        options.showMaster = viewOption(QStringLiteral("master-page-objects"));
+        options.pageIndex = place.page;
+        if (!m_editingId.isEmpty())
+            options.skip.insert(m_editingId); // the editor is drawing it
+
+        p.save();
+        p.setClipRect(v.adjusted(-1, -1, 1, 1));
+        if (onMaster) {
+            Render::paintMasterObjects(p, m_publication, m_publication->editingMaster(),
+                                       options);
+        } else {
+            options.masterTint = true;
+            Render::paintPage(p, m_publication, place.page, options);
+        }
+        p.restore();
+
+        if (m_viewMode != ViewMode::Booklet)
+            paintGuides(p, shifted);
+        p.restore();
     }
 
     paintSelection(p);
+    paintSnapFeedback(p);
 
     if (!m_marquee.isNull() && (m_drag == Drag::Marquee || m_drag == Drag::ZoomMarquee
                                 || m_drag == Drag::Create)) {
@@ -1101,13 +1877,51 @@ void CanvasView::paintEvent(QPaintEvent *event)
     }
 }
 
-void CanvasView::paintPage(QPainter &p, const QRectF &page)
+void CanvasView::paintSheets(QPainter &p)
 {
-    const QRectF v = toViewport(page);
+    const QVector<QRectF> &sheets = sheetRects();
+    if (sheets.isEmpty())
+        return;
+    const QPointF currentOrigin = currentPageOrigin();
+    const Doc::Impose::Result imposed = m_publication->imposition();
+
+    QFont label = p.font();
+    label.setPixelSize(10);
+
+    for (int i = 0; i < sheets.size(); ++i) {
+        const QRectF v = toViewport(sheets.at(i).translated(-currentOrigin));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 40));
+        p.drawRect(v.translated(3, 3));
+        p.setBrush(token("page-inactive", QColor("#f3f5f7")));
+        p.drawRect(v);
+        p.setPen(QPen(token("border-strong", QColor("#b4bcc5")), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(v);
+
+        if (i < imposed.sheets.size()) {
+            const Doc::Impose::Sheet &sheet = imposed.sheets.at(i);
+            p.setPen(token("text-faint", QColor("#8d97a1")));
+            p.setFont(label);
+            p.drawText(QRectF(v.left(), v.top() - 16, v.width(), 14),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       QStringLiteral("Sheet %1, %2")
+                           .arg(sheet.paper + 1)
+                           .arg(sheet.front ? QStringLiteral("front")
+                                            : QStringLiteral("back")));
+        }
+    }
+}
+
+void CanvasView::paintPageFurniture(QPainter &p, const Placement &placement)
+{
     const Doc::PageSetup setup = m_publication->setup();
+    const QRectF page(placement.origin, placement.size);
+    const QRectF v = toViewport(page);
 
     // The bleed, outside the trim, then the sheet, then the margins.
-    if (setup.bleed > 0) {
+    if (setup.bleed > 0 && viewOption(QStringLiteral("bleed-guides"))
+        && m_viewMode != ViewMode::Booklet) {
         const QRectF bleed = toViewport(page.adjusted(-setup.bleed, -setup.bleed,
                                                       setup.bleed, setup.bleed));
         QPen pen(token("guide-bleed", QColor("#c0773a")));
@@ -1119,18 +1933,50 @@ void CanvasView::paintPage(QPainter &p, const QRectF &page)
     }
 
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0, 0, 0, 40));
-    p.drawRect(v.translated(3, 3));
-    p.setBrush(token("page", QColor("#ffffff")));
+    if (m_viewMode != ViewMode::Booklet) {
+        p.setBrush(QColor(0, 0, 0, 40));
+        p.drawRect(v.translated(3, 3));
+    }
+    // The non-current page of a spread is drawn in `--page-inactive` (§13.2),
+    // so it is clear which page an object would be added to. In booklet view
+    // no page is current — nothing there is being edited — so every one of
+    // them is paper.
+    const bool current = m_publication->isEditingMaster()
+        || m_viewMode == ViewMode::Booklet
+        || placement.page == m_publication->currentPageIndex();
+    p.setBrush(current ? token("page", QColor("#ffffff"))
+                       : token("page-inactive", QColor("#f3f5f7")));
     p.drawRect(v);
 
-    const QRectF margins = toViewport(setup.marginRect());
-    if (margins.isValid() && margins.width() > 2 && margins.height() > 2) {
-        QPen pen(token("guide-margin", QColor("#9fd0e8")));
+    if (m_viewMode == ViewMode::Booklet)
+        return;
+
+    if (viewOption(QStringLiteral("margin-guides"))) {
+        const QRectF margins = toViewport(setup.marginRect().translated(placement.origin));
+        if (margins.isValid() && margins.width() > 2 && margins.height() > 2) {
+            QPen pen(colourFor(Source::Margin));
+            pen.setWidth(1);
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(margins);
+        }
+    }
+
+    if (viewOption(QStringLiteral("row-and-column-guides"))) {
+        QPen pen(colourFor(Source::RowColumn));
         pen.setWidth(1);
         p.setPen(pen);
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(margins);
+        const QRectF m = setup.marginRect().translated(placement.origin);
+        for (double x : setup.columnGuides()) {
+            const QPointF a = toViewport(QPointF(x + placement.origin.x(), m.top()));
+            const QPointF b = toViewport(QPointF(x + placement.origin.x(), m.bottom()));
+            p.drawLine(a, b);
+        }
+        for (double y : setup.rowGuides()) {
+            const QPointF a = toViewport(QPointF(m.left(), y + placement.origin.y()));
+            const QPointF b = toViewport(QPointF(m.right(), y + placement.origin.y()));
+            p.drawLine(a, b);
+        }
     }
 
     QPen edge(token("border-strong", QColor("#b4bcc5")));
@@ -1140,137 +1986,120 @@ void CanvasView::paintPage(QPainter &p, const QRectF &page)
     p.drawRect(v);
 }
 
-void CanvasView::paintObject(QPainter &p, const PageObject &o)
+void CanvasView::paintGrid(QPainter &p, const Placement &placement)
 {
-    const QRectF v = toViewport(o.box.normalized());
-    if (!v.intersects(QRectF(viewport()->rect()).adjusted(-64, -64, 64, 64)))
+    // The grids are editing furniture, and booklet view is a preview of the
+    // printed sheets rather than a place to edit.
+    if (m_viewMode == ViewMode::Booklet)
         return;
+    const Doc::PageSetup setup = m_publication->setup();
+    const QRectF page(placement.origin, placement.size);
 
-    p.save();
-    if (o.opacity < 1.0)
-        p.setOpacity(qBound(0.0, o.opacity, 1.0));
-    if (!qFuzzyIsNull(o.rotation)) {
-        p.translate(v.center());
-        p.rotate(o.rotation);
-        p.translate(-v.center());
-    }
-
-    QPen pen = Qt::NoPen;
-    if (o.line.isValid() && o.lineWidth > 0) {
-        pen = QPen(o.line);
-        // A line width is a measurement, so it zooms with everything else —
-        // but it never disappears, or a hairline rule vanishes at Fit Page.
-        pen.setWidthF(qMax(1.0, o.lineWidth * scale()));
-        pen.setJoinStyle(Qt::MiterJoin);
-    }
-    p.setPen(pen);
-    p.setBrush(o.fill.isValid() ? QBrush(o.fill) : Qt::NoBrush);
-
-    switch (o.type) {
-    case ObjectType::Rectangle:
-        if (o.cornerRadius > 0) {
-            const double r = o.cornerRadius * scale();
-            p.drawRoundedRect(v, r, r);
-        } else {
-            p.drawRect(v);
-        }
-        break;
-    case ObjectType::Ellipse:
-        p.drawEllipse(v);
-        break;
-    case ObjectType::Line:
-        if (pen.style() == Qt::NoPen) {
-            QPen fallback(o.line.isValid() ? o.line : token("fill-path", QColor("#1b2026")));
-            fallback.setWidthF(qMax(1.0, o.lineWidth * scale()));
-            p.setPen(fallback);
-        }
-        p.drawLine(v.topLeft(), v.bottomRight());
-        break;
-
-    case ObjectType::Picture:
-    case ObjectType::Pdf: {
-        QImage img;
-        if (o.source.startsWith(QLatin1String("asset:"))) {
-            img = decodeAsset(m_publication->asset(o.source.mid(6)));
-        } else if (!o.source.isEmpty() && o.type == ObjectType::Picture) {
-            img.load(o.source);
-        } else if (!o.source.isEmpty() && o.type == ObjectType::Pdf) {
-            QPdfDocument pdf;
-            if (pdf.load(o.source) == QPdfDocument::Error::None) {
-                const int index = qBound(0, o.sourcePage - 1, qMax(0, pdf.pageCount() - 1));
-                img = pdf.render(index, v.size().toSize());
+    if (viewOption(QStringLiteral("dot-grid")) && setup.gridSpacing > 0) {
+        // A dot every division, every fifth one in `--grid-major` (§13.3). The
+        // dots are skipped altogether when they would be closer than three
+        // pixels: a grey page is not a grid.
+        const double step = setup.gridSpacing * scale();
+        if (step >= 3.0) {
+            const QColor minor = token("grid-dot", QColor("#c8ced6"));
+            const QColor major = token("grid-major", QColor("#9aa4af"));
+            // Only the dots on screen. The page can be a two-metre banner at
+            // 3200%, and the grid covers all of it: walking the whole page is
+            // tens of millions of dots and a frozen window.
+            const QRectF visible =
+                QRectF(toPage(QPointF(0, 0)),
+                       toPage(QPointF(viewport()->width(), viewport()->height())))
+                    .normalized()
+                    .intersected(page);
+            if (!visible.isEmpty()) {
+                const int firstX = int(qFloor((visible.left() - page.left())
+                                              / setup.gridSpacing));
+                const int lastX = int(qCeil((visible.right() - page.left())
+                                            / setup.gridSpacing));
+                const int firstY = int(qFloor((visible.top() - page.top())
+                                              / setup.gridSpacing));
+                const int lastY = int(qCeil((visible.bottom() - page.top())
+                                            / setup.gridSpacing));
+                for (int cx = qMax(0, firstX); cx <= lastX; ++cx) {
+                    for (int cy = qMax(0, firstY); cy <= lastY; ++cy) {
+                        const QPointF at = toViewport(
+                            QPointF(page.left() + cx * setup.gridSpacing,
+                                    page.top() + cy * setup.gridSpacing));
+                        const bool isMajor = cx % 5 == 0 && cy % 5 == 0;
+                        p.setPen(QPen(isMajor ? major : minor, isMajor ? 1.6 : 1.0));
+                        p.drawPoint(at);
+                    }
+                }
             }
         }
-
-        if (img.isNull()) {
-            // An empty frame says so, rather than being a blank rectangle with
-            // nothing to explain it. Preflight (section J) will flag it too.
-            p.setBrush(token("surface-sunken", QColor("#eef1f4")));
-            p.drawRect(v);
-            p.setPen(token("text-muted", QColor("#5a646f")));
-            p.drawLine(v.topLeft(), v.bottomRight());
-            p.drawLine(v.topRight(), v.bottomLeft());
-        } else {
-            // Fill the frame and crop, which is what "cover" means and what a
-            // picture frame does in every DTP application.
-            const QSizeF target = v.size();
-            QSizeF scaled = QSizeF(img.size());
-            scaled.scale(target, Qt::KeepAspectRatioByExpanding);
-            QRectF source(0, 0, img.width(), img.height());
-            source.setWidth(img.width() * target.width() / scaled.width());
-            source.setHeight(img.height() * target.height() / scaled.height());
-            source.moveCenter(QPointF(img.width() / 2.0, img.height() / 2.0));
-            p.save();
-            p.setClipRect(v);
-            p.drawImage(v, img, source);
-            p.restore();
-            if (pen.style() != Qt::NoPen) {
-                p.setBrush(Qt::NoBrush);
-                p.drawRect(v);
-            }
-        }
-        break;
     }
 
-    case ObjectType::TextFrame:
-    case ObjectType::ArtisticText: {
-        if (o.fill.isValid()) {
-            p.setPen(Qt::NoPen);
-            p.drawRect(v);
+    if (viewOption(QStringLiteral("baseline-grid")) && setup.baselineSpacing > 0) {
+        const double step = setup.baselineSpacing * scale();
+        if (step >= 3.0) {
+            p.setPen(QPen(token("baseline", QColor("#d9c7a8")), 1));
+            const QRectF m = setup.marginRect().translated(placement.origin);
+            for (double y = setup.baselineStart; y <= placement.size.height();
+                 y += setup.baselineSpacing) {
+                const QPointF a = toViewport(QPointF(m.left(), page.top() + y));
+                const QPointF b = toViewport(QPointF(m.right(), page.top() + y));
+                p.drawLine(a, b);
+            }
         }
-        if (o.type == ObjectType::TextFrame) {
-            // The frame itself is a guide, not ink: visible on screen, never
-            // on the press. The same convention as a margin.
-            QPen frame(token("frame-edge", QColor("#9aa4af")));
-            frame.setWidth(1);
-            frame.setStyle(Qt::DotLine);
-            p.setPen(frame);
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(v);
-        }
-        if (pen.style() != Qt::NoPen) {
+    }
+}
+
+void CanvasView::paintGuides(QPainter &p, const Placement &placement)
+{
+    if (!viewOption(QStringLiteral("ruler-guides")))
+        return;
+    const QRectF page(placement.origin, placement.size);
+    const double bleed = m_publication->setup().bleed;
+
+    // The page's own guides, and the ones its masters carry — a guide on a
+    // master is on every page that uses it, which is half of why masters are
+    // useful for a grid.
+    QVector<Doc::Guide> guides;
+    const bool onMaster = m_publication->isEditingMaster();
+    if (onMaster) {
+        if (const Doc::Master *m = m_publication->master(m_publication->editingMaster()))
+            guides = m->guides;
+    } else {
+        guides = m_publication->page(placement.page).guides;
+    }
+    QVector<Doc::Guide> inherited;
+    if (!onMaster) {
+        for (const Doc::Master *m : m_publication->mastersForPage(placement.page))
+            inherited += m->guides;
+    }
+
+    const auto draw = [&](const QVector<Doc::Guide> &list, bool own) {
+        for (const Doc::Guide &g : list) {
+            const bool selected = own && m_guideSelection.contains(g.id);
+            QColor colour = g.sticky ? token("guide-sticky", QColor("#e0a63b"))
+                                     : colourFor(Source::Guide);
+            if (selected)
+                colour = token("guide-selected", QColor("#1f8f7a"));
+            QPen pen(colour);
+            // A selected guide thickens to 2px (§13.4); an inherited one is
+            // dashed, because it cannot be moved from here.
+            pen.setWidthF(selected ? 2.0 : 1.0);
+            if (!own)
+                pen.setStyle(Qt::DashLine);
             p.setPen(pen);
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(v);
+            if (g.orientation == Qt::Vertical) {
+                const double x = page.left() + g.position;
+                p.drawLine(toViewport(QPointF(x, page.top() - bleed)),
+                           toViewport(QPointF(x, page.bottom() + bleed)));
+            } else {
+                const double y = page.top() + g.position;
+                p.drawLine(toViewport(QPointF(page.left() - bleed, y)),
+                           toViewport(QPointF(page.right() + bleed, y)));
+            }
         }
-
-        if (!o.text.isEmpty()) {
-            p.setPen(o.style.colour);
-            p.setFont(fontFor(o));
-            QTextOption option(o.style.align | Qt::AlignTop);
-            option.setWrapMode(o.type == ObjectType::TextFrame
-                                   ? QTextOption::WordWrap
-                                   : QTextOption::NoWrap);
-            const QRectF r = toViewport(textRect(o));
-            p.save();
-            p.setClipRect(v);
-            p.drawText(r, o.text, option);
-            p.restore();
-        }
-        break;
-    }
-    }
-    p.restore();
+    };
+    draw(inherited, false);
+    draw(guides, true);
 }
 
 void CanvasView::paintSelection(QPainter &p)
@@ -1305,4 +2134,30 @@ void CanvasView::paintSelection(QPainter &p)
     p.setBrush(fill);
     for (int i = 0; i < HandleCount; ++i)
         p.drawRect(rects[i]);
+}
+
+void CanvasView::paintSnapFeedback(QPainter &p)
+{
+    if (m_drag == Drag::None && m_rulerGuide.isEmpty())
+        return;
+    if (!m_snappedX && !m_snappedY)
+        return;
+    const QRectF scene = sceneRect().translated(-currentPageOrigin());
+
+    const auto line = [&](const Doc::Snap::Line &at, bool vertical) {
+        QPen pen(colourFor(at.source));
+        pen.setWidth(1);
+        pen.setStyle(Qt::DashLine);
+        p.setPen(pen);
+        if (vertical)
+            p.drawLine(toViewport(QPointF(at.at, scene.top())),
+                       toViewport(QPointF(at.at, scene.bottom())));
+        else
+            p.drawLine(toViewport(QPointF(scene.left(), at.at)),
+                       toViewport(QPointF(scene.right(), at.at)));
+    };
+    if (m_snappedX)
+        line(m_snapLineX, true);
+    if (m_snappedY)
+        line(m_snapLineY, false);
 }

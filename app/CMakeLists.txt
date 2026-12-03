@@ -42,20 +42,32 @@ set(APP_SOURCES
     src/Tokens.h
     src/UiSpec.cpp
     src/UiSpec.h
+    src/doc/Imposition.cpp
+    src/doc/Imposition.h
     src/doc/PagcFile.cpp
     src/doc/PagcFile.h
     src/doc/PppImport.cpp
     src/doc/PppImport.h
     src/doc/Publication.cpp
     src/doc/Publication.h
+    src/doc/Snapping.cpp
+    src/doc/Snapping.h
     src/doc/UndoStack.cpp
     src/doc/UndoStack.h
     src/doc/Units.cpp
     src/doc/Units.h
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h
+    src/ui/Dialogs.cpp
+    src/ui/Dialogs.h
+    src/ui/LayersPanel.cpp
+    src/ui/LayersPanel.h
     src/ui/MainWindow.cpp
     src/ui/MainWindow.h
+    src/ui/PagesPanel.cpp
+    src/ui/PagesPanel.h
+    src/ui/Render.cpp
+    src/ui/Render.h
     src/ui/Ruler.cpp
     src/ui/Ruler.h)
 

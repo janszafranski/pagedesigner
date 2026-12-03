@@ -6,6 +6,9 @@
 #include "../doc/PppImport.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
+#include "Dialogs.h"
+#include "LayersPanel.h"
+#include "PagesPanel.h"
 #include "Ruler.h"
 
 #include <QAction>
@@ -445,14 +448,18 @@ void MainWindow::refreshContextToolbar()
     QString id = m_tool;
     if (m_tool == QLatin1String("pointer")) {
         // §9's pointer rows are per selection state: nothing selected is the
-        // publication's own bar, one object and several have their own.
+        // publication's own bar, one object and several have their own. On a
+        // master page the nothing-selected bar is §9.35's instead.
         const int selected = m_canvas ? m_canvas->selection().size() : 0;
-        if (selected == 0)
-            id = QStringLiteral("pages-nothing-selected");
-        else if (selected == 1)
+        if (selected == 0) {
+            id = m_publication && m_publication->isEditingMaster()
+                ? QStringLiteral("master-page-nothing-selected-editing-a-master")
+                : QStringLiteral("pages-nothing-selected");
+        } else if (selected == 1) {
             id = QStringLiteral("pointer-one-object-selected");
-        else
+        } else {
             id = QStringLiteral("pointer-several-objects-selected");
+        }
     }
 
     const UiSpec::ContextToolbar *row = UiSpec::contextToolbarFor(id);
@@ -468,10 +475,449 @@ void MainWindow::refreshContextToolbar()
         }
         QWidget *w = widgetForControl(c, m_contextBar);
         w->setObjectName(QStringLiteral("context:%1").arg(c.label));
-        w->setEnabled(false); // wired per phase, as each section is built
+        // Wired per phase, as each section is built: a control with nothing
+        // behind it is shown and disabled rather than present and inert.
+        if (!wireContextControl(row->id, c.label, w))
+            w->setEnabled(false);
         m_contextBar->addWidget(w);
     }
     m_contextBar->setWindowTitle(row->title);
+}
+
+bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
+                                    QWidget *widget)
+{
+    if (!m_publication || !m_undo || !m_canvas)
+        return false;
+
+    const auto asButton = [widget] { return qobject_cast<QToolButton *>(widget); };
+    const auto asCombo = [widget] { return qobject_cast<QComboBox *>(widget); };
+    const auto asSpin = [widget] { return qobject_cast<QDoubleSpinBox *>(widget); };
+
+    // A plain button: one click, one command.
+    const auto button = [&](auto &&handler) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        connect(b, &QToolButton::clicked, this, handler);
+        return true;
+    };
+    // A toggle bound to one of the canvas's view options.
+    const auto optionToggle = [&](const QString &option) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        b->setCheckable(true);
+        b->setChecked(m_canvas->viewOption(option));
+        connect(b, &QToolButton::toggled, this, [this, option](bool on) {
+            m_canvas->setViewOption(option, on);
+            refreshViewActions();
+        });
+        return true;
+    };
+
+    // --- §9.1, the publication's own bar ---
+    if (rowId == QLatin1String("pages-nothing-selected")) {
+        if (label == QLatin1String("Publication Setup"))
+            return button([this] { publicationSetupDialog(); });
+        if (label == QLatin1String("Layout Guides")) {
+            return button([this] {
+                if (Dialogs::layoutGuides(this, m_publication, m_undo))
+                    refreshStatusBar();
+            });
+        }
+        if (label == QLatin1String("Dot Grid"))
+            return optionToggle(QStringLiteral("dot-grid"));
+        if (label == QLatin1String("Baseline Grid"))
+            return optionToggle(QStringLiteral("baseline-grid"));
+        if (label == QLatin1String("Snapping"))
+            return optionToggle(QStringLiteral("snapping"));
+        if (label == QLatin1String("Master Pages")) {
+            return button([this] { showPanel(m_panels.value(QStringLiteral("pages"))); });
+        }
+        if (label == QLatin1String("Paper Size")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->addItem(QStringLiteral("Custom"), QString());
+            for (const Doc::Impose::Stock &s : Doc::Impose::paperSizes())
+                c->addItem(s.name, s.id);
+            c->setCurrentIndex(qMax(0, c->findData(m_publication->setup().stockId)));
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                const Doc::Impose::Stock *s =
+                    Doc::Impose::stock(c->itemData(index).toString());
+                if (!s)
+                    return;
+                Doc::PageSetup setup = m_publication->setup();
+                const bool landscape = setup.isLandscape();
+                setup.applyStock(*s, landscape);
+                m_undo->begin();
+                m_publication->setSetup(setup);
+                m_undo->commit(QStringLiteral("Paper Size"));
+                m_undo->breakMerge();
+                m_canvas->zoomToFitPage();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Publication Orientation")
+            || label == QLatin1String("Page Orientation")) {
+            // One button that turns the page, which is what the split control
+            // amounts to until the flyout arrives with its phase.
+            return button([this] {
+                Doc::PageSetup setup = m_publication->setup();
+                setup.setLandscape(!setup.isLandscape());
+                m_undo->begin();
+                m_publication->setSetup(setup);
+                m_undo->commit(QStringLiteral("Page Orientation"));
+                m_undo->breakMerge();
+                m_canvas->zoomToFitPage();
+            });
+        }
+        if (label == QLatin1String("Measurement Unit")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (Units::Unit u : Units::all())
+                c->addItem(Units::name(u), int(u));
+            c->setCurrentIndex(c->findData(int(m_publication->unit())));
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                m_undo->begin();
+                m_publication->setUnit(Units::Unit(c->itemData(index).toInt()));
+                m_undo->commit(QStringLiteral("Change Measurement Unit"));
+                m_undo->breakMerge();
+                m_hRuler->update();
+                m_vRuler->update();
+                refreshStatusBar();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Edit Master Page")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (const Doc::Master &m : m_publication->masters())
+                c->addItem(m.name, m.id);
+            const Doc::Master *current =
+                m_publication->masterForPage(m_publication->currentPageIndex());
+            if (current)
+                c->setCurrentIndex(c->findData(current->id));
+            connect(c, &QComboBox::activated, this,
+                    [this, c](int index) { editMaster(c->itemData(index).toString()); });
+            return true;
+        }
+        if (label == QLatin1String("Assign Master")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->addItem(QStringLiteral("None"), QString());
+            for (const Doc::Master &m : m_publication->masters())
+                c->addItem(m.name, m.id);
+            const Doc::Master *current =
+                m_publication->masterForPage(m_publication->currentPageIndex());
+            c->setCurrentIndex(c->findData(current ? current->id : QString()));
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                // The current spread, so assigning on a facing-pages layout
+                // does both pages — which is what §9.1 control 13 specifies.
+                QVector<int> pages = m_publication->spreadFor(
+                    m_publication->currentPageIndex());
+                if (pages.isEmpty())
+                    pages.append(m_publication->currentPageIndex());
+                m_undo->begin();
+                m_publication->assignMaster(pages, c->itemData(index).toString());
+                m_undo->commit(QStringLiteral("Assign Master"));
+                m_undo->breakMerge();
+                refreshStatusBar();
+            });
+            return true;
+        }
+        return false;
+    }
+
+    // --- §9.8, the Guide tool ---
+    if (rowId == QLatin1String("guide")) {
+        const QStringList selected = m_canvas->guideSelection();
+        const Doc::Guide *one =
+            selected.size() == 1 ? m_publication->guide(selected.first()) : nullptr;
+
+        if (label == QLatin1String("Guides")) {
+            if (auto *l = qobject_cast<QLabel *>(widget)) {
+                l->setText(selected.isEmpty()
+                               ? QStringLiteral("No guide selected")
+                               : QStringLiteral("%1 guide%2 selected")
+                                     .arg(selected.size())
+                                     .arg(selected.size() == 1 ? QString()
+                                                               : QStringLiteral("s")));
+                return true;
+            }
+            return false;
+        }
+        if (label == QLatin1String("Position")) {
+            QDoubleSpinBox *spin = asSpin();
+            if (!spin)
+                return false;
+            const Units::Unit unit = m_publication->unit();
+            spin->setDecimals(Units::decimals(unit) + 1);
+            spin->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+            spin->setRange(-100000, 100000);
+            if (!one)
+                return false;
+            spin->setValue(Units::fromPoints(one->position, unit));
+            const QString id = one->id;
+            connect(spin, &QDoubleSpinBox::editingFinished, this, [this, spin, id, unit] {
+                m_undo->begin();
+                m_publication->moveGuide(id, Units::pointsFrom(spin->value(), unit));
+                m_undo->commit(QStringLiteral("Move Guide"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("New Horizontal Guide"))
+            return button([this] { m_canvas->newGuide(Qt::Horizontal); });
+        if (label == QLatin1String("New Vertical Guide"))
+            return button([this] { m_canvas->newGuide(Qt::Vertical); });
+        if (label == QLatin1String("Duplicate Guide")) {
+            if (selected.isEmpty())
+                return false;
+            return button([this] { m_canvas->duplicateSelectedGuides(); });
+        }
+        if (label == QLatin1String("Delete Guide")) {
+            if (selected.isEmpty())
+                return false;
+            return button([this] { m_canvas->deleteSelectedGuides(); });
+        }
+        if (label == QLatin1String("Space Evenly")) {
+            if (selected.size() < 3)
+                return false;
+            return button([this, selected] {
+                m_undo->begin();
+                m_publication->distributeGuides(selected);
+                m_undo->commit(QStringLiteral("Space Guides Evenly"));
+                m_undo->breakMerge();
+            });
+        }
+        if (label == QLatin1String("Sticky")) {
+            if (!one)
+                return false;
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(one->sticky);
+            const QString id = one->id;
+            connect(b, &QToolButton::toggled, this, [this, id](bool on) {
+                m_undo->begin();
+                m_publication->setGuideSticky(id, on);
+                m_undo->commit(QStringLiteral("Sticky Guide"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Lock Guides")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_publication->guidesLocked());
+            connect(b, &QToolButton::toggled, this, [this](bool on) {
+                m_publication->setGuidesLocked(on);
+                refreshViewActions();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Copy to Page")) {
+            if (selected.isEmpty())
+                return false;
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->addItem(QStringLiteral("Copy to…"), QVariant());
+            for (int i = 0; i < m_publication->pageCount(); ++i) {
+                c->addItem(QStringLiteral("Page %1").arg(m_publication->pageNumberText(i)),
+                           i);
+            }
+            for (const Doc::Master &m : m_publication->masters())
+                c->addItem(m.name, m.id);
+            connect(c, &QComboBox::activated, this, [this, c, selected](int index) {
+                const QVariant data = c->itemData(index);
+                if (!data.isValid())
+                    return;
+                m_undo->begin();
+                if (data.typeId() == QMetaType::Int)
+                    m_publication->copyGuidesTo(selected, data.toInt());
+                else
+                    m_publication->copyGuidesTo(selected, -1, data.toString());
+                m_undo->commit(QStringLiteral("Copy Guides to Page"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Show Ruler Guides"))
+            return optionToggle(QStringLiteral("ruler-guides"));
+        if (label == QLatin1String("Show Margin Guides"))
+            return optionToggle(QStringLiteral("margin-guides"));
+        if (label == QLatin1String("Show Row and Column Guides"))
+            return optionToggle(QStringLiteral("row-and-column-guides"));
+        if (label == QLatin1String("Show Bleed Guides"))
+            return optionToggle(QStringLiteral("bleed-guides"));
+        if (label == QLatin1String("Layout Guides")) {
+            return button([this] {
+                if (Dialogs::layoutGuides(this, m_publication, m_undo))
+                    refreshStatusBar();
+            });
+        }
+        return false;
+    }
+
+    // --- §9.35, a master page being edited ---
+    if (rowId == QLatin1String("master-page-nothing-selected-editing-a-master")) {
+        const QString editing = m_publication->editingMaster();
+        if (label == QLatin1String("Master")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (const Doc::Master &m : m_publication->masters())
+                c->addItem(m.name, m.id);
+            c->setCurrentIndex(c->findData(editing));
+            // Editable: this is where a master is renamed (§9.35 control 1).
+            connect(c, &QComboBox::activated, this,
+                    [this, c](int index) { editMaster(c->itemData(index).toString()); });
+            connect(c->lineEdit(), &QLineEdit::editingFinished, this, [this, c, editing] {
+                if (c->currentText().isEmpty())
+                    return;
+                m_undo->begin();
+                m_publication->setMasterName(editing, c->currentText());
+                m_undo->commit(QStringLiteral("Rename Master Page"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Dual Master")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            const Doc::Master *m = m_publication->master(editing);
+            b->setCheckable(true);
+            b->setChecked(m && m->dual);
+            connect(b, &QToolButton::toggled, this, [this, editing](bool on) {
+                m_undo->begin();
+                m_publication->setMasterDual(editing, on);
+                m_undo->commit(QStringLiteral("Dual Master Page"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("New Master")) {
+            return button([this] {
+                m_undo->begin();
+                const QString id = m_publication->addMaster();
+                m_undo->commit(QStringLiteral("New Master Page"));
+                m_undo->breakMerge();
+                editMaster(id);
+            });
+        }
+        if (label == QLatin1String("Duplicate Master")) {
+            return button([this, editing] {
+                m_undo->begin();
+                const QString id = m_publication->duplicateMaster(editing);
+                m_undo->commit(QStringLiteral("Duplicate Master Page"));
+                m_undo->breakMerge();
+                editMaster(id);
+            });
+        }
+        if (label == QLatin1String("Delete Master")) {
+            if (m_publication->masters().size() <= 1)
+                return false;
+            return button([this, editing] {
+                m_undo->begin();
+                m_publication->removeMaster(editing);
+                m_undo->commit(QStringLiteral("Delete Master Page"));
+                m_undo->breakMerge();
+                editMaster(QString());
+            });
+        }
+        if (label == QLatin1String("Assign to Pages")) {
+            return button([this, editing] {
+                // Every page the Pages panel has selected, in one operation —
+                // X9's bulk assignment (`X9` p. 10).
+                QVector<int> pages;
+                if (m_pagesPanel)
+                    pages = m_pagesPanel->selectedPages();
+                if (pages.isEmpty())
+                    pages.append(m_publication->currentPageIndex());
+                m_undo->begin();
+                m_publication->assignMaster(pages, editing);
+                m_undo->commit(QStringLiteral("Assign Master to Pages"));
+                m_undo->breakMerge();
+                showHint(QStringLiteral("Assigned to %1 page%2.")
+                             .arg(pages.size())
+                             .arg(pages.size() == 1 ? QString() : QStringLiteral("s")));
+            });
+        }
+        if (label == QLatin1String("Swap Out Master")) {
+            QComboBox *c = asCombo();
+            if (c) {
+                c->addItem(QStringLiteral("Replace with…"), QString());
+                for (const Doc::Master &m : m_publication->masters()) {
+                    if (m.id != editing)
+                        c->addItem(m.name, m.id);
+                }
+                connect(c, &QComboBox::activated, this, [this, c, editing](int index) {
+                    const QString with = c->itemData(index).toString();
+                    if (with.isEmpty())
+                        return;
+                    m_undo->begin();
+                    const int changed = m_publication->swapMaster(editing, with);
+                    m_undo->commit(QStringLiteral("Swap Out Master Page"));
+                    m_undo->breakMerge();
+                    showHint(QStringLiteral("Replaced on %1 page%2.")
+                                 .arg(changed)
+                                 .arg(changed == 1 ? QString() : QStringLiteral("s")));
+                    editMaster(with);
+                });
+                return true;
+            }
+            return button([this, editing] {
+                // Nowhere to choose from: swap for the next master along,
+                // which is the only unambiguous reading of one button.
+                const QVector<Doc::Master> &masters = m_publication->masters();
+                if (masters.size() < 2)
+                    return;
+                const int at = m_publication->indexOfMaster(editing);
+                const QString with = masters.at((at + 1) % masters.size()).id;
+                m_undo->begin();
+                m_publication->swapMaster(editing, with);
+                m_undo->commit(QStringLiteral("Swap Out Master Page"));
+                m_undo->breakMerge();
+                editMaster(with);
+            });
+        }
+        if (label == QLatin1String("Add Additional Master")) {
+            return button([this, editing] {
+                QVector<int> pages;
+                if (m_pagesPanel)
+                    pages = m_pagesPanel->selectedPages();
+                if (pages.isEmpty())
+                    pages.append(m_publication->currentPageIndex());
+                m_undo->begin();
+                m_publication->addMasterToPages(pages, editing);
+                m_undo->commit(QStringLiteral("Add Additional Master Page"));
+                m_undo->breakMerge();
+                showHint(QStringLiteral("Added under the masters %1 page%2 already had.")
+                             .arg(pages.size())
+                             .arg(pages.size() == 1 ? QString() : QStringLiteral("s")));
+            });
+        }
+        if (label == QLatin1String("Layout Guides")) {
+            return button([this] { Dialogs::layoutGuides(this, m_publication, m_undo); });
+        }
+        if (label == QLatin1String("Pages Panel"))
+            return button([this] { showPanel(m_panels.value(QStringLiteral("pages"))); });
+        if (label == QLatin1String("Return to Page"))
+            return button([this] { editMaster(QString()); });
+        return false;
+    }
+
+    return false;
 }
 
 // ---------------------------------------------------------------- tools rail
@@ -490,7 +936,8 @@ void MainWindow::buildToolsRail()
     // the specified rail — but disabled with the phase that brings them.
     static const QSet<QString> implemented = {
         QStringLiteral("pointer"),       QStringLiteral("pan"),
-        QStringLiteral("zoom"),          QStringLiteral("frame-text"),
+        QStringLiteral("zoom"),          QStringLiteral("guide"),
+        QStringLiteral("frame-text"),
         QStringLiteral("artistic-text"), QStringLiteral("smart-shapes"),
         QStringLiteral("rectangle"),     QStringLiteral("ellipse"),
         QStringLiteral("pencil"),        QStringLiteral("straight-line"),
@@ -613,6 +1060,36 @@ void MainWindow::buildStudio()
 
         for (const QString &name : group.tabs) {
             const UiSpec::Panel *panel = UiSpec::panel(name);
+
+            // The panels this phase owns are real widgets rather than the
+            // specification's controls built and disabled. Everything else in
+            // the Studio is still the specified panel, inert until its phase.
+            QWidget *built = nullptr;
+            if (name == QLatin1String("Pages")) {
+                m_pagesPanel = new PagesPanel(tabs);
+                connect(m_pagesPanel, &PagesPanel::publicationSetupRequested, this,
+                        [this] { publicationSetupDialog(); });
+                connect(m_pagesPanel, &PagesPanel::pageManagerRequested, this, [this] {
+                    Dialogs::pageManager(this, m_publication, m_undo);
+                });
+                connect(m_pagesPanel, &PagesPanel::masterEditRequested, this,
+                        [this](const QString &id) { editMaster(id); });
+                built = m_pagesPanel;
+            } else if (name == QLatin1String("Layers")) {
+                m_layersPanel = new LayersPanel(tabs);
+                built = m_layersPanel;
+            }
+            if (built) {
+                const int index = tabs->addTab(built, name);
+                if (panel && !panel->tabIcon.isEmpty()) {
+                    const QIcon icon = Icons::icon(panel->tabIcon);
+                    if (!icon.isNull())
+                        tabs->setTabIcon(index, icon);
+                }
+                m_panels.insert(panel ? panel->id : name.toLower(), built);
+                continue;
+            }
+
             auto *page = new QWidget(tabs);
             auto *layout = new QVBoxLayout(page);
             const int pad = Tokens::px(QStringLiteral("space-4"), 8);
@@ -669,13 +1146,17 @@ void MainWindow::buildCanvasArea()
     m_hRuler = new Ruler(Qt::Horizontal, m_canvas, this);
     m_vRuler = new Ruler(Qt::Vertical, m_canvas, this);
 
-    // The corner between the two rulers: clicking it puts the origin back.
-    auto *corner = new QToolButton(this);
+    // The corner between the two rulers: dragging it sets a new zero point and
+    // clicking it puts the zero back (§13.1).
+    auto *corner = new RulerCorner(m_canvas, this);
     corner->setObjectName(QStringLiteral("rulerCorner"));
-    corner->setToolTip(QStringLiteral("Put the ruler origin back on the page corner"));
+    corner->setToolTip(QStringLiteral("Drag to set a new zero point; click to put it back "
+                                      "on the page corner"));
     corner->setFixedSize(m_vRuler->width(), m_hRuler->height());
     connect(corner, &QToolButton::clicked, this,
             [this] { m_canvas->setRulerOrigin(QPointF()); });
+    connect(corner, &RulerCorner::originDragged, this,
+            [this](const QPointF &at) { m_canvas->setRulerOrigin(at); });
 
     m_canvasArea = new QWidget(this);
     auto *grid = new QGridLayout(m_canvasArea);
@@ -708,6 +1189,11 @@ void MainWindow::buildCanvasArea()
     connect(m_canvas, &CanvasView::toolFinished, this,
             [this] { setTool(QStringLiteral("pointer")); });
 
+    connect(m_canvas, &CanvasView::guideSelectionChanged, this, [this] {
+        refreshContextToolbar();
+        refreshStatusBar();
+    });
+
     connect(m_hRuler, &Ruler::originMoved, this, [this](Qt::Orientation, double at) {
         m_canvas->setRulerOrigin(QPointF(at, m_canvas->rulerOrigin().y()));
     });
@@ -716,6 +1202,19 @@ void MainWindow::buildCanvasArea()
     });
     connect(m_hRuler, &Ruler::originReset, this, [this] { m_canvas->setRulerOrigin(QPointF()); });
     connect(m_vRuler, &Ruler::originReset, this, [this] { m_canvas->setRulerOrigin(QPointF()); });
+
+    // Dragging off a ruler makes a ruler guide (§13.1). The ruler knows where
+    // the pointer is; the canvas owns the guide.
+    for (Ruler *ruler : {m_hRuler, m_vRuler}) {
+        connect(ruler, &Ruler::guideStarted, this,
+                [this](Qt::Orientation orientation, double at) {
+                    m_canvas->beginRulerGuide(orientation, at);
+                });
+        connect(ruler, &Ruler::guideDragged, this,
+                [this](double at) { m_canvas->updateRulerGuide(at); });
+        connect(ruler, &Ruler::guideDropped, this,
+                [this](bool onRuler) { m_canvas->finishRulerGuide(onRuler); });
+    }
 }
 
 // ------------------------------------------------------------- status + hint
@@ -746,12 +1245,128 @@ void MainWindow::buildStatusBar()
         } else if (s.segment == QLatin1String("Selection size")) {
             m_statusSelection = label(s.segment, s.width);
             bar->addWidget(m_statusSelection);
-        } else if (s.segment == QLatin1String("Current layer")) {
-            m_statusLayer = label(s.segment, s.width);
-            bar->addWidget(m_statusLayer);
-        } else if (s.segment == QLatin1String("Current master")) {
-            m_statusMaster = label(s.segment, s.width);
-            bar->addWidget(m_statusMaster);
+        } else if (s.segment == QLatin1String("Current layer")
+                   || s.segment == QLatin1String("Current master")) {
+            // §13.5: both of these are clicked through to — the layer to the
+            // Layers panel, the master to editing it.
+            auto *b = new QToolButton(bar);
+            b->setObjectName(QStringLiteral("status:%1").arg(s.segment));
+            b->setAutoRaise(true);
+            b->setMinimumWidth(s.width);
+            b->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+            m_statusSegments.insert(s.segment, b);
+            if (s.segment == QLatin1String("Current layer")) {
+                m_statusLayer = b;
+                b->setToolTip(QStringLiteral("The layer new objects go onto — click for the "
+                                             "Layers panel"));
+                connect(b, &QToolButton::clicked, this, [this] {
+                    if (QWidget *panel = m_panels.value(QStringLiteral("layers")))
+                        showPanel(panel);
+                });
+            } else {
+                m_statusMaster = b;
+                b->setToolTip(QStringLiteral("The master page under this page — click to "
+                                             "edit it"));
+                connect(b, &QToolButton::clicked, this, [this] {
+                    if (!m_publication)
+                        return;
+                    if (m_publication->isEditingMaster()) {
+                        editMaster(QString());
+                        return;
+                    }
+                    const Doc::Master *m =
+                        m_publication->masterForPage(m_publication->currentPageIndex());
+                    if (m)
+                        editMaster(m->id);
+                });
+            }
+            bar->addWidget(b);
+        } else if (s.segment == QLatin1String("View mode")) {
+            // Page / Spread / Booklet, as a radio run (§13.5).
+            auto *host = new QWidget(bar);
+            host->setObjectName(QStringLiteral("status:%1").arg(s.segment));
+            auto *layout = new QHBoxLayout(host);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(1);
+            struct ModeRow
+            {
+                const char *name;
+                CanvasView::ViewMode mode;
+                const char *icon;
+            };
+            static const ModeRow modes[] = {
+                {"Page", CanvasView::ViewMode::Page, "page-return-to-page"},
+                {"Spread", CanvasView::ViewMode::Spread, "view-multi-page-view"},
+                {"Booklet", CanvasView::ViewMode::Booklet, "std-preview"},
+            };
+            for (const ModeRow &row : modes) {
+                auto *b = new QToolButton(host);
+                const QString name = QLatin1String(row.name);
+                b->setObjectName(QStringLiteral("statusViewMode:%1").arg(name));
+                b->setCheckable(true);
+                b->setAutoRaise(true);
+                b->setToolTip(name);
+                const QIcon icon = Icons::icon(QLatin1String(row.icon));
+                if (icon.isNull())
+                    b->setText(name.left(1));
+                else
+                    b->setIcon(icon);
+                b->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+                const CanvasView::ViewMode mode = row.mode;
+                connect(b, &QToolButton::clicked, this, [this, mode] {
+                    m_canvas->setViewMode(mode);
+                    refreshViewActions();
+                    refreshStatusBar();
+                });
+                m_statusViewMode.insert(name, b);
+                layout->addWidget(b);
+            }
+            m_statusSegments.insert(s.segment, host);
+            bar->addWidget(host);
+        } else if (s.segment == QLatin1String("Snapping")) {
+            auto *host = new QWidget(bar);
+            host->setObjectName(QStringLiteral("status:%1").arg(s.segment));
+            auto *layout = new QHBoxLayout(host);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(1);
+            struct ToggleRow
+            {
+                const char *name;
+                const char *label;
+                const char *icon;
+            };
+            static const ToggleRow toggles[] = {
+                {"snap", "Snapping", "page-snapping"},
+                {"dynamic", "Dynamic guides", "guide-horizontal"},
+                {"lock", "Lock guides", "guide-lock-guides"},
+            };
+            for (const ToggleRow &row : toggles) {
+                auto *b = new QToolButton(host);
+                const QString name = QLatin1String(row.name);
+                b->setObjectName(QStringLiteral("statusSnap:%1").arg(name));
+                b->setCheckable(true);
+                b->setAutoRaise(true);
+                b->setToolTip(QLatin1String(row.label));
+                const QIcon icon = Icons::icon(QLatin1String(row.icon));
+                if (icon.isNull())
+                    b->setText(QString(QLatin1String(row.label)).left(1));
+                else
+                    b->setIcon(icon);
+                b->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+                connect(b, &QToolButton::toggled, this, [this, name](bool on) {
+                    if (name == QLatin1String("snap"))
+                        m_canvas->setViewOption(QStringLiteral("snapping"), on);
+                    else if (name == QLatin1String("dynamic"))
+                        m_canvas->setViewOption(QStringLiteral("snap-dynamic-guides"), on);
+                    else if (m_publication)
+                        m_publication->setGuidesLocked(on);
+                    refreshViewActions();
+                });
+                m_statusSnap.insert(name, b);
+                layout->addWidget(b);
+            }
+            m_statusSegments.insert(s.segment, host);
+            bar->addWidget(host);
         } else if (s.segment == QLatin1String("Page navigation")) {
             auto *host = new QWidget(bar);
             host->setObjectName(QStringLiteral("status:%1").arg(s.segment));
@@ -907,13 +1522,53 @@ QString MainWindow::hintText() const
     return m_hintBar ? m_hintBar->text() : QString();
 }
 
+void MainWindow::showPanel(QWidget *panel)
+{
+    if (!panel)
+        return;
+    for (QWidget *w = panel->parentWidget(); w; w = w->parentWidget()) {
+        if (auto *tabs = qobject_cast<QTabWidget *>(w)) {
+            tabs->setCurrentWidget(panel->parentWidget() == tabs
+                                       ? panel
+                                       : panel->parentWidget());
+            // The widget may be inside the scroll area a specified panel is
+            // wrapped in, so the tab to raise is whichever ancestor the tab
+            // widget actually holds.
+            for (int i = 0; i < tabs->count(); ++i) {
+                if (tabs->widget(i)->isAncestorOf(panel) || tabs->widget(i) == panel) {
+                    tabs->setCurrentIndex(i);
+                    break;
+                }
+            }
+        }
+        if (auto *dock = qobject_cast<QDockWidget *>(w)) {
+            dock->show();
+            dock->raise();
+            break;
+        }
+    }
+    if (QAction *studio = m_actions.value(QStringLiteral("view.studio"))) {
+        if (!studio->isChecked())
+            studio->setChecked(true);
+    }
+}
+
 QString MainWindow::statusText(const QString &segment) const
 {
     QWidget *w = m_statusSegments.value(segment);
     if (auto *l = qobject_cast<QLabel *>(w))
         return l->text();
+    if (auto *b = qobject_cast<QToolButton *>(w))
+        return b->text();
     if (auto *c = qobject_cast<QComboBox *>(w))
         return c->currentText();
+    if (segment == QLatin1String("View mode")) {
+        for (auto it = m_statusViewMode.cbegin(); it != m_statusViewMode.cend(); ++it) {
+            if (it.value()->isChecked())
+                return it.key();
+        }
+        return {};
+    }
     if (segment == QLatin1String("Page navigation") && m_statusPage)
         return QStringLiteral("%1%2").arg(m_statusPage->value()).arg(m_statusPageOf->text());
     if (segment == QLatin1String("Zoom") && m_statusZoom)
@@ -957,12 +1612,22 @@ void MainWindow::refreshStatusBar()
         }
     }
 
-    if (m_statusLayer)
-        m_statusLayer->setText(QStringLiteral("Layer 1"));
+    if (m_statusLayer) {
+        const Doc::Layer *l = m_publication->layer(m_publication->currentLayer());
+        m_statusLayer->setText(l ? l->name : QStringLiteral("—"));
+        m_statusLayer->setEnabled(!m_publication->isEditingMaster());
+    }
     if (m_statusMaster) {
-        const Doc::Master *m =
-            m_publication->masterForPage(m_publication->currentPageIndex());
-        m_statusMaster->setText(m ? m->name : QString());
+        if (m_publication->isEditingMaster()) {
+            const Doc::Master *m = m_publication->master(m_publication->editingMaster());
+            // Editing the master: the segment says so, and clicking it goes
+            // back to the page.
+            m_statusMaster->setText(m ? QStringLiteral("◂ %1").arg(m->name) : QString());
+        } else {
+            const Doc::Master *m =
+                m_publication->masterForPage(m_publication->currentPageIndex());
+            m_statusMaster->setText(m ? m->name : QString());
+        }
     }
 
     if (m_statusPage) {
@@ -981,6 +1646,76 @@ void MainWindow::refreshStatusBar()
         const QSignalBlocker block(m_statusZoom);
         m_statusZoom->setCurrentText(QStringLiteral("%1%")
                                          .arg(qRound(m_canvas->zoom() * 100.0)));
+    }
+
+    const QString mode = CanvasView::viewModeName(m_canvas->viewMode());
+    for (auto it = m_statusViewMode.cbegin(); it != m_statusViewMode.cend(); ++it) {
+        const QSignalBlocker block(it.value());
+        it.value()->setChecked(it.key() == mode);
+        // Spread view needs facing pages to be worth having; it still works
+        // without them, showing one page, so it is allowed rather than hidden.
+        it.value()->setEnabled(!m_publication->isEditingMaster()
+                               || it.key() == QLatin1String("Page"));
+    }
+}
+
+void MainWindow::refreshViewActions()
+{
+    if (!m_canvas)
+        return;
+    // The View menu, the status bar and the context toolbar are three views of
+    // the same switches; this is where they are put back in step.
+    for (const QString &name : CanvasView::viewOptionNames()) {
+        QAction *a = m_actions.value(QStringLiteral("view.%1").arg(name));
+        if (!a && name.startsWith(QLatin1String("snap-"))) {
+            a = m_actions.value(
+                QStringLiteral("view.snap-to.%1").arg(name.mid(5)));
+        }
+        if (!a)
+            continue;
+        const QSignalBlocker block(a);
+        a->setChecked(m_canvas->viewOption(name));
+    }
+    if (QAction *booklet = m_actions.value(QStringLiteral("view.booklet-view"))) {
+        const QSignalBlocker block(booklet);
+        booklet->setChecked(m_canvas->viewMode() == CanvasView::ViewMode::Booklet);
+    }
+    if (QToolButton *b = m_statusSnap.value(QStringLiteral("snap"))) {
+        const QSignalBlocker block(b);
+        b->setChecked(m_canvas->viewOption(QStringLiteral("snapping")));
+    }
+    if (QToolButton *b = m_statusSnap.value(QStringLiteral("dynamic"))) {
+        const QSignalBlocker block(b);
+        b->setChecked(m_canvas->viewOption(QStringLiteral("snap-dynamic-guides")));
+    }
+    if (QToolButton *b = m_statusSnap.value(QStringLiteral("lock"))) {
+        const QSignalBlocker block(b);
+        b->setChecked(m_publication && m_publication->guidesLocked());
+    }
+}
+
+void MainWindow::connectViewOptions()
+{
+    // Every canvas option is a View menu item of the same name, which is why
+    // CanvasView::viewOptionNames() uses the menu's own ids: the wiring is a
+    // loop rather than fifteen connections written out.
+    for (const QString &name : CanvasView::viewOptionNames()) {
+        QString id = QStringLiteral("view.%1").arg(name);
+        if (!m_actions.contains(id) && name.startsWith(QLatin1String("snap-")))
+            id = QStringLiteral("view.snap-to.%1").arg(name.mid(5));
+        QAction *a = m_actions.value(id);
+        if (!a) {
+            qWarning("no View menu item for the canvas option \"%s\"", qPrintable(name));
+            continue;
+        }
+        a->setCheckable(true);
+        a->setChecked(m_canvas->viewOption(name));
+        connect(a, &QAction::toggled, this, [this, name](bool on) {
+            m_canvas->setViewOption(name, on);
+            refreshViewActions();
+            refreshContextToolbar();
+        });
+        m_implemented.insert(id);
     }
 }
 
@@ -1011,6 +1746,10 @@ void MainWindow::connectActions()
     wire(QStringLiteral("file.import.picture"), [this] { insertPicture(); });
     wire(QStringLiteral("file.import.pdf"), [this] { placePdf(); });
     wire(QStringLiteral("file.publication-setup"), [this] { publicationSetupDialog(); });
+    wire(QStringLiteral("file.layout-guides"), [this] {
+        if (Dialogs::layoutGuides(this, m_publication, m_undo))
+            refreshStatusBar();
+    });
     wire(QStringLiteral("file.exit"), [this] { close(); });
 
     // --- Edit ---
@@ -1060,6 +1799,30 @@ void MainWindow::connectActions()
         if (!b.isNull())
             m_canvas->zoomToRect(b.adjusted(-8, -8, 8, 8));
     });
+    wire(QStringLiteral("view.fit-spread"), [this] { m_canvas->zoomToFitSpread(); });
+
+    connectViewOptions();
+
+    QAction *bookletView = m_actions.value(QStringLiteral("view.booklet-view"));
+    if (bookletView) {
+        bookletView->setCheckable(true);
+        connect(bookletView, &QAction::toggled, this, [this](bool on) {
+            m_canvas->setViewMode(on ? CanvasView::ViewMode::Booklet
+                                     : CanvasView::ViewMode::Page);
+            refreshStatusBar();
+            if (on) {
+                const Doc::Impose::Result r = m_publication->imposition();
+                showHint(r.ok()
+                             ? QStringLiteral("Booklet view: %1 sheet%2 of paper, in the "
+                                              "order they print.")
+                                   .arg(r.paperCount())
+                                   .arg(r.paperCount() == 1 ? QString()
+                                                            : QStringLiteral("s"))
+                             : r.error);
+            }
+        });
+        m_implemented.insert(QStringLiteral("view.booklet-view"));
+    }
 
     QAction *rulers = m_actions.value(QStringLiteral("view.rulers"));
     if (rulers) {
@@ -1140,10 +1903,38 @@ void MainWindow::connectActions()
         m_undo->breakMerge();
         m_publication->setCurrentPageIndex(at);
     });
+    wire(QStringLiteral("insert.master-page"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        m_undo->begin();
+        const QString id = m_publication->addMaster();
+        m_undo->commit(QStringLiteral("New Master Page"));
+        m_undo->breakMerge();
+        editMaster(id);
+    });
+    wire(QStringLiteral("insert.headers-and-footers"), [this] {
+        if (!Dialogs::headersAndFooters(this, m_publication, m_undo))
+            return;
+        showHint(QStringLiteral("Added to the master page. Every page that uses it shows "
+                                "them."));
+    });
+    wire(QStringLiteral("insert.page-number"), [this] { insertField(Doc::Field::PageNumber); });
+    wire(QStringLiteral("insert.page-count"), [this] { insertField(Doc::Field::PageCount); });
     wire(QStringLiteral("insert.place-pdf"), [this] { placePdf(); });
     wire(QStringLiteral("insert.picture.from-file"), [this] { insertPicture(); });
     wire(QStringLiteral("insert.picture.empty-picture-frame"), [this] {
         setTool(QStringLiteral("picture-frame"));
+    });
+
+    // --- Format, and the one Arrange item this phase owns ---
+    wire(QStringLiteral("format.page-number-format"), [this] {
+        if (Dialogs::pageNumberFormat(this, m_publication, m_undo))
+            refreshStatusBar();
+    });
+    wire(QStringLiteral("arrange.move-repeated-objects-to-master-page"), [this] {
+        if (Dialogs::moveRepeatedObjectsToMaster(this, m_publication, m_undo))
+            showHint(QStringLiteral("Moved onto the master page. There is one of each now, "
+                                    "not one per page."));
     });
 
     // --- Window ---
@@ -1229,12 +2020,30 @@ void MainWindow::adopt(Doc::Publication *publication)
         refreshTitle();
         refreshEditActions();
     });
-    connect(m_publication, &Doc::Publication::currentPageChanged, this,
+    connect(m_publication, &Doc::Publication::currentPageChanged, this, [this] {
+        refreshStatusBar();
+        refreshContextToolbar();
+    });
+    connect(m_publication, &Doc::Publication::structureChanged, this,
             [this] { refreshStatusBar(); });
+    connect(m_publication, &Doc::Publication::layersChanged, this,
+            [this] { refreshStatusBar(); });
+    connect(m_publication, &Doc::Publication::guidesChanged, this,
+            [this] { refreshViewActions(); });
+    connect(m_publication, &Doc::Publication::editingMasterChanged, this, [this] {
+        refreshContextToolbar();
+        refreshStatusBar();
+    });
     connect(m_undo, &Doc::UndoStack::stateChanged, this, &MainWindow::refreshEditActions);
 
     m_canvas->setPublication(m_publication, m_undo);
     m_canvas->zoomToFitPage();
+    if (m_pagesPanel)
+        m_pagesPanel->setPublication(m_publication, m_undo);
+    if (m_layersPanel) {
+        m_layersPanel->setCanvas(m_canvas);
+        m_layersPanel->setPublication(m_publication, m_undo);
+    }
 
     if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {
         const QSignalBlocker block(facing);
@@ -1244,6 +2053,8 @@ void MainWindow::adopt(Doc::Publication *publication)
     refreshTitle();
     refreshStatusBar();
     refreshEditActions();
+    refreshViewActions();
+    refreshContextToolbar();
     m_hRuler->update();
     m_vRuler->update();
 
@@ -1552,71 +2363,84 @@ void MainWindow::insertPicture()
 
 void MainWindow::publicationSetupDialog()
 {
-    if (!m_publication || !m_undo)
+    if (!Dialogs::publicationSetup(this, m_publication, m_undo))
         return;
-
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Publication Setup"));
-    auto *form = new QFormLayout(&dialog);
-
-    const Units::Unit unit = m_publication->unit();
-    Doc::PageSetup s = m_publication->setup();
-
-    const auto field = [&](double points) {
-        auto *spin = new QDoubleSpinBox(&dialog);
-        spin->setDecimals(Units::decimals(unit) + 1);
-        spin->setRange(0, 100000);
-        spin->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
-        spin->setValue(Units::fromPoints(points, unit));
-        return spin;
-    };
-
-    auto *name = new QLineEdit(m_publication->name(), &dialog);
-    auto *width = field(s.width);
-    auto *height = field(s.height);
-    auto *left = field(s.marginLeft);
-    auto *right = field(s.marginRight);
-    auto *top = field(s.marginTop);
-    auto *bottom = field(s.marginBottom);
-    auto *bleed = field(s.bleed);
-    auto *facing = new QCheckBox(QStringLiteral("Facing pages"), &dialog);
-    facing->setChecked(s.facingPages);
-
-    form->addRow(QStringLiteral("Name"), name);
-    form->addRow(QStringLiteral("Page width"), width);
-    form->addRow(QStringLiteral("Page height"), height);
-    form->addRow(QStringLiteral("Left margin"), left);
-    form->addRow(QStringLiteral("Right margin"), right);
-    form->addRow(QStringLiteral("Top margin"), top);
-    form->addRow(QStringLiteral("Bottom margin"), bottom);
-    form->addRow(QStringLiteral("Bleed"), bleed);
-    form->addRow(QString(), facing);
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
-                                         &dialog);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
-
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-
-    s.width = Units::pointsFrom(width->value(), unit);
-    s.height = Units::pointsFrom(height->value(), unit);
-    s.marginLeft = Units::pointsFrom(left->value(), unit);
-    s.marginRight = Units::pointsFrom(right->value(), unit);
-    s.marginTop = Units::pointsFrom(top->value(), unit);
-    s.marginBottom = Units::pointsFrom(bottom->value(), unit);
-    s.bleed = Units::pointsFrom(bleed->value(), unit);
-    s.facingPages = facing->isChecked();
-
-    m_undo->begin();
-    m_publication->setName(name->text());
-    m_publication->setSetup(s);
-    m_undo->commit(QStringLiteral("Publication Setup"));
-    m_undo->breakMerge();
     m_canvas->zoomToFitPage();
     refreshTitle();
+    refreshStatusBar();
+    if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {
+        const QSignalBlocker block(facing);
+        facing->setChecked(m_publication->setup().facingPages);
+    }
+    const Doc::Impose::Result imposed = m_publication->imposition();
+    if (!imposed.ok())
+        showHint(imposed.error);
+    else if (m_publication->setup().imposition != Doc::Impose::Mode::None)
+        showHint(QStringLiteral("%1 — %2 sheet%3 of paper. View \u25B8 Booklet View shows "
+                                "the printed order.")
+                     .arg(Doc::Impose::modeName(m_publication->setup().imposition))
+                     .arg(imposed.paperCount())
+                     .arg(imposed.paperCount() == 1 ? QString() : QStringLiteral("s")));
+}
+
+// ------------------------------------------------------- masters and fields
+
+void MainWindow::editMaster(const QString &masterId)
+{
+    if (!m_publication)
+        return;
+    m_publication->setEditingMaster(masterId);
+    // Moving between a page and a master is not an edit, so it is not an undo
+    // entry — but every readout and the whole context toolbar change.
+    setTool(QStringLiteral("pointer"));
+    refreshContextToolbar();
+    refreshStatusBar();
+    refreshViewActions();
+    if (masterId.isEmpty()) {
+        showHint(QStringLiteral("Back on page %1.")
+                     .arg(m_publication->pageNumberText(m_publication->currentPageIndex())));
+        return;
+    }
+    const Doc::Master *m = m_publication->master(masterId);
+    showHint(QStringLiteral("Editing %1. What you put here shows on every page that uses "
+                            "it.")
+                 .arg(m ? m->name : QStringLiteral("a master page")));
+}
+
+QString MainWindow::insertField(Doc::Field field)
+{
+    if (!m_publication || !m_undo)
+        return {};
+
+    Doc::PageObject o;
+    o.type = ObjectType::ArtisticText;
+    o.field = field;
+    o.name = field == Doc::Field::PageNumber ? QStringLiteral("Page number")
+                                             : QStringLiteral("Page count");
+    o.style.size = 10.0;
+    o.style.inset = 0.0;
+    // Just inside the bottom margin, where a folio goes — and the middle of
+    // the page if the margins leave no room for one.
+    const QRectF margins = m_publication->setup().marginRect();
+    const QSizeF box(60, 16);
+    QPointF at(margins.center().x() - box.width() / 2.0, margins.bottom() + 4);
+    if (at.y() + box.height() > m_publication->setup().height)
+        at.setY(margins.bottom() - box.height());
+    o.box = QRectF(at, box);
+    o.style.align = Qt::AlignHCenter;
+
+    m_undo->begin();
+    const QString id = m_publication->addObject(o);
+    m_undo->commit(field == Doc::Field::PageNumber ? QStringLiteral("Insert Page Number")
+                                                   : QStringLiteral("Insert Page Count"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+    showHint(m_publication->isEditingMaster()
+                 ? QStringLiteral("A page-number field on a master shows # here and the "
+                                  "real number on every page that uses it.")
+                 : QStringLiteral("A page-number field. Put one on a master page and it "
+                                  "appears on every page."));
+    return id;
 }
 
 // ------------------------------------------------------------------ recents

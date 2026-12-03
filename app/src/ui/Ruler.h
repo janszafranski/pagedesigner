@@ -2,6 +2,7 @@
 
 #include "../doc/Units.h"
 
+#include <QToolButton>
 #include <QWidget>
 
 class CanvasView;
@@ -39,6 +40,15 @@ Q_SIGNALS:
     /** The user double-clicked, asking for the origin back at the page corner. */
     void originReset();
 
+    /** A drag off the ruler began: make a guide parallel to it. A horizontal
+     *  ruler makes a horizontal guide, whose position is a `y` (`X5` p. 55). */
+    void guideStarted(Qt::Orientation guideOrientation, double pagePoints);
+    /** The drag moved: the guide is now here. */
+    void guideDragged(double pagePoints);
+    /** The drag finished. @a onRuler is true when it was dropped back on the
+     *  ruler, which is how a guide is thrown away. */
+    void guideDropped(bool onRuler);
+
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -53,10 +63,43 @@ private:
     int minorDivisions() const;
     /** The distance between this widget's origin and the canvas viewport's. */
     double viewportOffset() const;
+    /** Where a guide dragged from this ruler would sit, given a mouse event on
+     *  it: the page coordinate on the axis *across* the ruler, read through the
+     *  canvas so the two cannot disagree. */
+    double guidePositionFor(const QPointF &localPosition) const;
 
     Qt::Orientation m_orientation;
     CanvasView *m_canvas;
     double m_pointer = 0;
     bool m_hasPointer = false;
+    /** True between press and release while a guide is being dragged off. */
+    bool m_draggingGuide = false;
+};
+
+/** The square where the two rulers meet.
+ *
+ *  Dragging it sets a new zero point and clicking it puts the zero back on the
+ *  page's top left corner — the two gestures §13.1 describes. It is a button
+ *  as well as a drag handle because the click is the common case.
+ */
+class RulerCorner : public QToolButton
+{
+    Q_OBJECT
+
+public:
+    RulerCorner(CanvasView *canvas, QWidget *parent = nullptr);
+
+Q_SIGNALS:
+    /** The zero point was dragged to @a pagePoint. */
+    void originDragged(const QPointF &pagePoint);
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+
+private:
+    CanvasView *m_canvas;
     bool m_dragging = false;
+    QPoint m_pressed;
 };

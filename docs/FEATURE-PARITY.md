@@ -15,9 +15,11 @@ belongs to the phase named in its section heading.
 test — not when the code exists.** Commit the tick with the code.
 
 `P1` (JAN-167) landed the window, the publication model, the canvas, `.pagc`
-and the `.ppp` import. The ticks in **A** and **C** below are its, and every
-one is held up by a test in `app/tests/` that drives the running window —
-`ctest` fails if one stops being true.
+and the `.ppp` import. `P2` (JAN-168) landed section **D** — pages, masters,
+layers, guides, snapping, page numbering and the imposed booklet view — and
+the lines in **A**, **C** and **L** that depended on it. Every tick is held up
+by a test in `app/tests/` that drives the running window or the running model
+— `ctest` fails if one stops being true.
 
 ---
 
@@ -35,12 +37,13 @@ one is held up by a test in `app/tests/` that drives the running window —
 > A box below is ticked only where the behaviour works in the running window,
 > driven by a test.
 
-**What this section's unticked lines still owe**, now that `P1` has been
-through them:
+**What this section's unticked lines still owe**, now that `P1` and `P2` have
+been through them:
 
-- *Rulers … pasteboard*: the rulers, their movable origin and the pasteboard
-  work. Ruler guides, dynamic guides, the dot grid and snapping are `P2`, and
-  the line is ticked when all of it does.
+- *Status bar*: eleven of its twelve live controls work — the tool, the cursor
+  position, the selection size, the current layer, the current master, page
+  navigation, the view mode, the three snapping toggles, the unit picker and
+  the zoom. The preflight dot is `P8`, and the line is ticked when it lights.
 - *Tool feedback*: resizing and moving work, but neither reports live values
   on the object as it changes.
 - *Workspace layouts, High-DPI, restore last session*: not started. Icons do
@@ -56,14 +59,14 @@ through them:
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P1`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. The panels' own controls are built from the specification and disabled until the phase that owns each panel. Remembering a layout is `P9`.
+      <br>`P2`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. **Pages** and **Layers** are real panels now; the other nineteen are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
 - [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
-      <br>`P1`: the tool name, the cursor position, the selection size, the current master, page navigation, the unit picker and the zoom controls are live. View mode, the snapping toggles and the preflight dot are `P2` and `P8`.
+      <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
 - [ ] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
 - [ ] Measurement units and publication scale, per publication
       <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Publication scale is in the model and in the file but has no control yet.
-- [ ] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
+- [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
 - [ ] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
 - [ ] Restore last session on launch
 - [ ] Full keyboard shortcut parity `P9`
@@ -128,10 +131,19 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 ## C. Getting started and the publication `P1`
 
 - [ ] New publication from a page setup: paper size, orientation, margins, bleed, facing pages / spreads
-      <br>`P1`: File ▸ Publication Setup sets size, margins, bleed and facing pages,
-      and the model has spreads. Owed: the paper-size presets, orientation as a
-      control of its own, and a setup step on File ▸ New rather than only after it.
+      <br>`P2`: Publication Setup now has the publication type, the stock sizes
+      for each, orientation, facing and dual master pages, the margins and the
+      bleed — and the page-size and orientation controls are on the Pages
+      context toolbar too. Owed: a setup step on File ▸ **New** rather than only
+      after it, which arrives with the Startup Assistant (`P9`).
 - [ ] **Auto-imposition** setups (`X5` p. 33): small publications (business cards, labels), folded (booklets, greetings cards), large (banners, posters) — with the imposition honoured at print time
+      <br>`P2`: the setups are there and the imposition is computed and previewed
+      — booklets and books (side and top fold), N-up and step-and-repeat for
+      cards and labels, tiling for banners and posters, and panels for folded
+      leaflets, over a stock table of paper sizes, Avery label codes, card and
+      leaflet types. A 32-page booklet imposes to 8 sheets in the right order
+      (`app/tests/tst_imposition.cpp`) and View ▸ Booklet View shows it.
+      **Honouring it at print time is `P8`**, which is why this is not ticked.
 - [x] Open, save, Save As; recent file history
 - [ ] **Save a publication as a template**
 - [ ] Updating and saving defaults — object defaults set from a selected object (`X9` p. 20)
@@ -147,18 +159,22 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 
 ## D. Pages `P2`
 
-- [ ] Setting up a publication: size, orientation, margins, bleed, row/column guides
-- [ ] Adding, removing, duplicating and rearranging pages; drag-to-reorder in the Pages panel
-- [ ] **Master pages**: multiple masters per publication, assign to one page or to many at once
-- [ ] **Named** master pages, and swap-out / add-additional master across several pages in one operation (X9 new feature)
-- [ ] Master page objects editable only on the master; promote repeated page objects to a master
-- [ ] **Layers** per page: create, reorder, lock, hide, move objects between layers
-- [ ] Guides: ruler guides, sticky guides (snapped objects follow the guide), dynamic guides
-- [ ] Ruler guides viewable independently of margin, row/column and bleed guides (X9 new feature)
-- [ ] Dot grid; snap to grid, guides, margins and objects
-- [ ] **Page numbering**: fields, sections, restart numbering, formats; headers and footers
-- [ ] Navigating pages: first/previous/next/last, go-to-page, page/spread view, facing pages
-- [ ] Booklet / imposed preview of the page order
+Landed by JAN-168. `app/src/doc/Imposition.{h,cpp}` is the page-order
+arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
+`app/src/ui/{PagesPanel,LayersPanel,Dialogs,Render}.cpp` the surfaces.
+
+- [x] Setting up a publication: size, orientation, margins, bleed, row/column guides
+- [x] Adding, removing, duplicating and rearranging pages; drag-to-reorder in the Pages panel
+- [x] **Master pages**: multiple masters per publication, assign to one page or to many at once
+- [x] **Named** master pages, and swap-out / add-additional master across several pages in one operation (X9 new feature)
+- [x] Master page objects editable only on the master; promote repeated page objects to a master
+- [x] **Layers** per page: create, reorder, lock, hide, move objects between layers
+- [x] Guides: ruler guides, sticky guides (snapped objects follow the guide), dynamic guides
+- [x] Ruler guides viewable independently of margin, row/column and bleed guides (X9 new feature)
+- [x] Dot grid; snap to grid, guides, margins and objects
+- [x] **Page numbering**: fields, sections, restart numbering, formats; headers and footers
+- [x] Navigating pages: first/previous/next/last, go-to-page, page/spread view, facing pages
+- [x] Booklet / imposed preview of the page order
 
 ## E. Text `P3`
 
@@ -294,8 +310,8 @@ each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 - [ ] Fill with placeholder text (F5) `P3`
 - [ ] Insert → Chart, QR Code, Calendar, Mail Merge, Table of Contents, Asset `P7`
 - [ ] Launch a sibling `just a...` app, or explain how to install it `P9`
-- [ ] Crosshair cursor, baseline grid and baseline-set, booklet view `P2`
-- [ ] Move Repeated Objects to Master Page… `P2`
+- [x] Crosshair cursor, baseline grid and baseline-set, booklet view `P2`
+- [x] Move Repeated Objects to Master Page… `P2`
 - [ ] Text style presets and the Lists/Bullets submenu `P3`
 - [ ] Replace Colour, Picture Fill, Transparency Gradient dialogs `P6`
 - [ ] Spell check (F7) `P3`

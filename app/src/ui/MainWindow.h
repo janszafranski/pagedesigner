@@ -11,8 +11,12 @@
 #include <QSet>
 
 class CanvasView;
+class LayersPanel;
+class PagesPanel;
 class Ruler;
+class RulerCorner;
 class QAction;
+class QActionGroup;
 class QComboBox;
 class QLabel;
 class QSpinBox;
@@ -71,6 +75,13 @@ public:
     /** The status bar segment named in the specification, as text. */
     QString statusText(const QString &segment) const;
 
+    /** Put the canvas on a master page, or back on the page when @a masterId
+     *  is empty (§9.35). */
+    void editMaster(const QString &masterId);
+    /** Insert a page-number or page-count field as a small text object on the
+     *  current page or master (`X5` p. 59). Returns the object's id. */
+    QString insertField(Doc::Field field);
+
 protected:
     void closeEvent(QCloseEvent *event) override;
 
@@ -92,10 +103,21 @@ private:
     void markUnimplemented();
 
     void refreshContextToolbar();
+    /** Give a context-toolbar control the behaviour its row specifies, and say
+     *  whether it got one. Everything else stays disabled with the phase that
+     *  brings it, which is the rule the menus follow too. */
+    bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
     void refreshStatusBar();
     void refreshTitle();
     void refreshEditActions();
+    /** Put the View menu's toggles back in step with the canvas. */
+    void refreshViewActions();
     void showHint(const QString &text);
+    /** Bring a Studio panel to the front of its group, and its dock back if it
+     *  was hidden — what clicking through to a panel has to do. */
+    void showPanel(QWidget *panel);
+    /** Connect the View menu's toggles to the canvas's view options. */
+    void connectViewOptions();
 
     void newPublication();
     void openDialog();
@@ -141,12 +163,18 @@ private:
     QLabel *m_statusTool = nullptr;
     QLabel *m_statusPointer = nullptr;
     QLabel *m_statusSelection = nullptr;
-    QLabel *m_statusLayer = nullptr;
-    QLabel *m_statusMaster = nullptr;
+    QToolButton *m_statusLayer = nullptr;
+    QToolButton *m_statusMaster = nullptr;
     QSpinBox *m_statusPage = nullptr;
     QLabel *m_statusPageOf = nullptr;
     QComboBox *m_statusUnits = nullptr;
     QComboBox *m_statusZoom = nullptr;
+    /** The View mode run — Page, Spread, Booklet — keyed by its name. */
+    QHash<QString, QToolButton *> m_statusViewMode;
+    /** The three snapping toggles: snap, dynamic guides, lock guides. */
+    QHash<QString, QToolButton *> m_statusSnap;
 
     QHash<QString, QWidget *> m_panels;
+    PagesPanel *m_pagesPanel = nullptr;
+    LayersPanel *m_layersPanel = nullptr;
 };

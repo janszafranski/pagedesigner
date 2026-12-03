@@ -22,6 +22,7 @@ private Q_SLOTS:
     void init();
     void writtenFileSaysWhatItIs();
     void aPublicationSurvivesTheRoundTrip();
+    void aPageMasterGuideAndLayerSurviveTheFile();
     void theWriteIsAtomic();
     void aLegacyFileOpens();
     void aLegacyFileConvertsPixelsToPoints();
@@ -349,6 +350,86 @@ void TestPagc::aNewerFormatIsRefusedRatherThanGuessedAt()
     // Half-reading a file from a newer version loses the half it did not
     // understand on the next save, so it is refused instead.
     QVERIFY(r.error.contains(QStringLiteral("newer")));
+}
+
+void TestPagc::aPageMasterGuideAndLayerSurviveTheFile()
+{
+    // The round trip through the *file*, not just through the JSON: a page's
+    // guides, its layers, the master it is on, the section it starts and the
+    // imposition the publication is set up for all have to be on disk.
+    Publication p;
+    PageSetup setup = p.setup();
+    const Impose::Stock *card = Impose::stock(QStringLiteral("card-a5-side"));
+    QVERIFY(card);
+    setup.applyStock(*card);
+    setup.columns = 3;
+    setup.columnGutter = 12;
+    p.setSetup(setup);
+    p.addPages(3);
+
+    const QString opener = p.addMaster(QStringLiteral("Opener"));
+    p.assignMaster({1}, opener);
+    p.setEditingMaster(opener);
+    PageObject folio;
+    folio.type = ObjectType::ArtisticText;
+    folio.field = Field::PageNumber;
+    folio.box = QRectF(40, 700, 60, 16);
+    p.addObject(folio);
+    p.addGuide(Qt::Horizontal, 690);
+    p.setEditingMaster(QString());
+
+    p.setCurrentPageIndex(2);
+    const QString layer = p.addLayer(QStringLiteral("Notes"));
+    p.setLayerVisible(layer, false);
+    const QString guide = p.addGuide(Qt::Vertical, 72);
+    p.setGuideSticky(guide, true);
+    PageObject note;
+    note.type = ObjectType::Rectangle;
+    note.box = QRectF(72, 100, 40, 40);
+    note.stuckTo = {guide};
+    const QString noteId = p.addObject(note);
+
+    Section section;
+    section.start = true;
+    section.continueNumbering = false;
+    section.startNumber = 1;
+    section.style = NumberStyle::RomanLower;
+    p.setPageSection(2, section);
+
+    const QString file = path(QStringLiteral("pages.pagc"));
+    QString error;
+    QVERIFY2(PagcFile::write(file, &p, &error), qPrintable(error));
+
+    Publication reopened;
+    const PagcFile::ReadResult r = PagcFile::read(file, &reopened);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QCOMPARE(r.version, PagcFile::currentVersion());
+    QVERIFY(!r.converted);
+
+    QCOMPARE(reopened.pageCount(), 4);
+    QCOMPARE(reopened.setup().stockId, QStringLiteral("card-a5-side"));
+    QCOMPARE(reopened.setup().imposition, Impose::Mode::SideFoldBooklet);
+    QCOMPARE(reopened.setup().columns, 3);
+    QCOMPARE(reopened.setup().columnGutter, 12.0);
+
+    QCOMPARE(reopened.masters().size(), 2);
+    QCOMPARE(reopened.master(opener)->name, QStringLiteral("Opener"));
+    QCOMPARE(reopened.master(opener)->objects.size(), 1);
+    QCOMPARE(reopened.master(opener)->objects.first().field, Field::PageNumber);
+    QCOMPARE(reopened.master(opener)->guides.size(), 1);
+    QCOMPARE(reopened.masterForPage(1)->id, opener);
+
+    reopened.setCurrentPageIndex(2);
+    QCOMPARE(reopened.layers().size(), 2);
+    QVERIFY(reopened.layer(layer) != nullptr);
+    QVERIFY(!reopened.layer(layer)->visible);
+    QCOMPARE(reopened.guides().size(), 1);
+    QVERIFY(reopened.guides().first().sticky);
+    QCOMPARE(reopened.object(noteId)->stuckTo.size(), 1);
+    QCOMPARE(reopened.pageNumberText(2), QStringLiteral("i"));
+
+    // And the imposition the reopened publication produces is the same one.
+    QCOMPARE(reopened.imposition().sheets.at(0).pages(), QVector<int>({3, 0}));
 }
 
 QTEST_APPLESS_MAIN(TestPagc)

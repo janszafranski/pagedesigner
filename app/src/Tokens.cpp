@@ -25,13 +25,36 @@ QString strip(const QString &name)
     return name.startsWith(QLatin1String("--")) ? name.mid(2) : name;
 }
 
+/** `rgba(47,111,208,.07)`, which QColor does not understand but the design
+ *  tokens use for the washes — a master-page tint, a page shadow. Returns an
+ *  invalid colour for anything else, so the caller can fall through to
+ *  QColor's own parsing. */
+QColor parseRgba(const QString &text)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^rgba?\\(\\s*([0-9]+)\\s*,\\s*([0-9]+)\\s*,\\s*([0-9]+)"
+                       "(?:\\s*,\\s*([0-9]*\\.?[0-9]+))?\\s*\\)$"));
+    const QRegularExpressionMatch m = pattern.match(text.trimmed());
+    if (!m.hasMatch())
+        return {};
+    const int r = m.captured(1).toInt();
+    const int g = m.captured(2).toInt();
+    const int b = m.captured(3).toInt();
+    const double a = m.captured(4).isEmpty() ? 1.0 : m.captured(4).toDouble();
+    if (r > 255 || g > 255 || b > 255 || a < 0 || a > 1)
+        return {};
+    return QColor(r, g, b, int(qRound(a * 255.0)));
+}
+
 void readColours(const QJsonObject &o, QHash<QString, QColor> *into)
 {
     for (auto it = o.constBegin(); it != o.constEnd(); ++it) {
         // Each entry is {value, resolved}; `resolved` has already followed any
         // `--other-token` indirection, so it is the one to read.
-        const QString hex = it.value().toObject().value(QStringLiteral("resolved")).toString();
-        const QColor c(hex);
+        const QString text = it.value().toObject().value(QStringLiteral("resolved")).toString();
+        QColor c = parseRgba(text);
+        if (!c.isValid())
+            c = QColor(text);
         if (c.isValid())
             into->insert(strip(it.key()), c);
     }

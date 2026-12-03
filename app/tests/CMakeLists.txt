@@ -10,6 +10,7 @@ qt_standard_project_setup()
 set(APP_TESTS
     tst_units      # the unit system
     tst_model      # pages, spreads, objects, undo with coalescing
+    tst_imposition # auto-imposition: booklets, cards, labels, posters, folds
     tst_pagc       # our format, and the Python app's files
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_ppp)       # Serif .ppp, read-only

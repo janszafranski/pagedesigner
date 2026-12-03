@@ -1,8 +1,10 @@
 #pragma once
 
 #include "../doc/Publication.h"
+#include "../doc/Snapping.h"
 
 #include <QAbstractScrollArea>
+#include <QHash>
 #include <QPointer>
 #include <QRectF>
 #include <QStringList>
@@ -16,9 +18,15 @@ class UndoStack;
 /** The canvas: the page, the pasteboard around it, and everything on them.
  *
  *  Geometry is kept in points and converted at the moment of painting, so zoom
- *  is one number and nothing in the document is ever stored in pixels. The
- *  conversion is `scale()` viewport pixels per point; `toViewport()` and
- *  `toPage()` are the only two places that know about it.
+ *  is one number and nothing in the document is ever stored in pixels.
+ *
+ *  There are two coordinate systems and one conversion between them. **Page**
+ *  coordinates are a single page's own, from its top left corner. **Scene**
+ *  coordinates are the canvas's, and in page view the two are the same thing —
+ *  but a spread puts two pages side by side and booklet view puts several on a
+ *  printed sheet, so in general a page sits at an offset in the scene. A
+ *  Placement is a page and that offset; `toViewport()` and `toScene()` are the
+ *  only two places that know about the zoom.
  */
 class CanvasView : public QAbstractScrollArea
 {
@@ -32,12 +40,51 @@ public:
 
     // --- tools -----------------------------------------------------------
     /** The active tool, by its id in the Tools rail: "pointer", "pan",
-     *  "zoom", "frame-text", "artistic-text", "smart-shapes". */
+     *  "zoom", "guide", "frame-text", "artistic-text", "smart-shapes". */
     QString tool() const { return m_tool; }
     void setTool(const QString &id);
     /** For the shape tools: which shape the next drag draws. */
     void setShapeKind(Doc::ObjectType type);
     Doc::ObjectType shapeKind() const { return m_shapeKind; }
+
+    // --- what is on screen -----------------------------------------------
+    /** How the canvas lays the pages out: one page, a spread of facing pages,
+     *  or the imposed sheets a booklet prints as. */
+    enum class ViewMode {
+        Page,
+        Spread,
+        Booklet,
+    };
+    ViewMode viewMode() const { return m_viewMode; }
+    void setViewMode(ViewMode mode);
+    static QString viewModeName(ViewMode mode);
+
+    /** One page on screen: which page, where its top left corner is in scene
+     *  coordinates, and how it is turned. */
+    struct Placement
+    {
+        int page = -1;
+        QPointF origin;
+        double rotation = 0;
+        QSizeF size;
+
+        /** The page's rectangle in scene coordinates. */
+        QRectF rect() const { return QRectF(origin, size); }
+    };
+    /** The pages on screen, in paint order. Page view has one; a spread has
+     *  two; booklet view has every page of every sheet.
+     *
+     *  Cached: `toViewport()` needs the current page's offset and is called
+     *  once per point painted, so working the layout out each time would
+     *  impose a 32-page booklet thousands of times per frame. */
+    const QVector<Placement> &placements() const;
+    /** The sheets of paper on screen, in scene coordinates. Page and spread
+     *  view have none — the page *is* the sheet. */
+    const QVector<QRectF> &sheetRects() const;
+    /** The placement @a scenePoint falls in, or one with page == -1. */
+    Placement placementAt(const QPointF &scenePoint) const;
+    /** Where a sheet's top left corner sits in the booklet-view layout. */
+    QPointF sheetOrigin(const Doc::Impose::Sheet &sheet) const;
 
     // --- zoom and view ---------------------------------------------------
     /** Viewport pixels per point. */
@@ -50,6 +97,8 @@ public:
     void setZoom(double zoom, const QPoint &anchor = QPoint(-1, -1));
     void zoomToFitPage();
     void zoomToFitWidth();
+    /** Fit the whole layout — the spread, or the sheet in booklet view. */
+    void zoomToFitSpread();
     void zoomActualSize();
     /** Zoom so that @a pageRect fills the viewport — the Zoom tool's marquee. */
     void zoomToRect(const QRectF &pageRect);
@@ -66,11 +115,29 @@ public:
     QPointF rulerOrigin() const { return m_rulerOrigin; }
     void setRulerOrigin(const QPointF &pagePoint);
 
-    /** The whole scrollable area in page points: the page, plus the pasteboard
-     *  margin all round it. */
+    /** The whole scrollable area in scene points: everything on screen, plus
+     *  the pasteboard margin all round it. */
     QRectF sceneRect() const;
-    /** The page rectangle in page points — always at the origin. */
+    /** The current page's rectangle in scene points. */
     QRectF pageRect() const;
+    /** Everything on screen: the page, the spread, or the sheets. */
+    QRectF layoutRect() const;
+
+    // --- what is drawn, and what things snap to --------------------------
+    /** The view toggles, by the name View menu uses: "ruler-guides",
+     *  "margin-guides", "row-and-column-guides", "bleed-guides", "dot-grid",
+     *  "baseline-grid", "crosshair", "frame-edges", "master-page-objects",
+     *  "snapping", "snap-grid", "snap-guides", "snap-margins", "snap-objects",
+     *  "snap-dynamic-guides". §13.3's defaults are the defaults here. */
+    bool viewOption(const QString &name) const;
+    void setViewOption(const QString &name, bool on);
+    /** Every option name, for the window that wires them to the menu. */
+    static QStringList viewOptionNames();
+
+    /** How near, in screen pixels, a snap takes effect. Pixels and not points
+     *  so the feel does not change with zoom (§13.3). */
+    int snapTolerance() const { return m_snapTolerance; }
+    void setSnapTolerance(int pixels);
 
     // --- selection -------------------------------------------------------
     QStringList selection() const { return m_selection; }
@@ -83,6 +150,23 @@ public:
     /** Delete the selected objects, as one undo entry. */
     void deleteSelection();
 
+    // --- guides ----------------------------------------------------------
+    /** The guides the Guide tool has selected. */
+    QStringList guideSelection() const { return m_guideSelection; }
+    void setGuideSelection(const QStringList &ids);
+    /** Make a guide across the middle of the page, as §9.8's two buttons do,
+     *  and select it. */
+    QString newGuide(Qt::Orientation orientation);
+    /** Copy the selected guides, offset a little so the copy can be seen. */
+    void duplicateSelectedGuides();
+    void deleteSelectedGuides();
+
+    /** A guide being dragged off a ruler: create it, follow the drag, and
+     *  either keep it or throw it away. The Ruler drives these. */
+    void beginRulerGuide(Qt::Orientation orientation, double position);
+    void updateRulerGuide(double position);
+    void finishRulerGuide(bool discard);
+
     /** Begin editing the text of @a id, as the Text tool and a double-click
      *  both do. Does nothing for an object that holds no text. */
     void beginTextEdit(const QString &id);
@@ -92,6 +176,8 @@ public:
 
 Q_SIGNALS:
     void selectionChanged();
+    /** The Guide tool's selection changed. */
+    void guideSelectionChanged();
     /** The pointer moved to @a pagePoint — the status bar's cursor readout. */
     void pointerMoved(const QPointF &pagePoint);
     void pointerLeft();
@@ -125,6 +211,7 @@ private:
         Pan,
         ZoomMarquee,
         Create,
+        MoveGuide,
     };
 
     /** The eight resize handles, in the order they are drawn. */
@@ -141,16 +228,26 @@ private:
         HandleCount,
     };
 
-    void updateScrollBars();
-    void paintPage(QPainter &p, const QRectF &page);
-    void paintObject(QPainter &p, const Doc::PageObject &o);
-    void paintSelection(QPainter &p);
-    QFont fontFor(const Doc::PageObject &o) const;
-    /** The text rectangle inside a text object, after its inset. */
-    QRectF textRect(const Doc::PageObject &o) const;
+    /** The layout — the placements, the sheets and the rectangle round them —
+     *  has to be worked out again. */
+    void invalidateLayout();
+    void rebuildLayout() const;
 
-    /** The topmost object at @a pagePoint, or an empty string. */
+    void updateScrollBars();
+    void paintSheets(QPainter &p);
+    void paintPageFurniture(QPainter &p, const Placement &placement);
+    void paintGrid(QPainter &p, const Placement &placement);
+    void paintGuides(QPainter &p, const Placement &placement);
+    void paintSelection(QPainter &p);
+    void paintSnapFeedback(QPainter &p);
+    /** The offset of the current page in the scene — zero in page view. */
+    QPointF currentPageOrigin() const;
+
+    /** The topmost object at @a pagePoint on the current page, or an empty
+     *  string. Honours the layers' visible, locked and current state. */
     QString objectAt(const QPointF &pagePoint) const;
+    /** The guide within a few pixels of @a pagePoint, or an empty string. */
+    QString guideAt(const QPointF &pagePoint) const;
     /** Which handle of the selection @a viewportPoint is on. */
     Handle handleAt(const QPoint &viewportPoint) const;
     /** The handle rectangles for @a pageBounds, in viewport coordinates. */
@@ -162,6 +259,16 @@ private:
     void applyMove(const QPointF &pagePoint, bool constrainAxis);
     Doc::PageObject newObjectFor(const QRectF &pageRect) const;
 
+    /** Snap @a rect, which is where the drag would put the selection. @a ignore
+     *  names objects not to snap to — the ones being dragged. Fills in the
+     *  feedback the canvas draws. */
+    QPointF snapDelta(const QRectF &rect, const QStringList &ignore);
+    /** Snap one coordinate on one axis — a guide being dragged. */
+    double snapGuide(Qt::Orientation orientation, double position);
+    /** Record which objects are stuck to which guides after a move, so a
+     *  sticky guide can take them with it later. */
+    void updateStickiness(const QStringList &ids);
+
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
 
@@ -169,8 +276,17 @@ private:
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
     QPointF m_rulerOrigin;
+    ViewMode m_viewMode = ViewMode::Page;
+    mutable bool m_layoutDirty = true;
+    mutable QVector<Placement> m_placements;
+    mutable QVector<QRectF> m_sheets;
+    mutable QRectF m_layoutRect;
+    mutable QPointF m_currentOrigin;
+    QHash<QString, bool> m_viewOptions;
+    int m_snapTolerance = 6;
 
     QStringList m_selection;
+    QStringList m_guideSelection;
 
     Drag m_drag = Drag::None;
     Handle m_handle = NoHandle;
@@ -180,6 +296,17 @@ private:
     QVector<Doc::PageObject> m_dragOriginals;
     QRectF m_dragOriginalBounds;
     bool m_dragMoved = false;
+    /** The guides being dragged, and where each started. */
+    QHash<QString, double> m_guideOriginals;
+    /** The guide a ruler drag made, so the drag can move it and the release
+     *  can keep or discard it. */
+    QString m_rulerGuide;
+
+    /** What the last snap landed on, for the lines drawn while dragging. */
+    bool m_snappedX = false;
+    bool m_snappedY = false;
+    Doc::Snap::Line m_snapLineX;
+    Doc::Snap::Line m_snapLineY;
 
     QTextEdit *m_editor = nullptr;
     QString m_editingId;

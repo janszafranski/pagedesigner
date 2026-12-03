@@ -51,11 +51,21 @@ leaves the previous publication intact rather than half a new one.
       "width": 595.276, "height": 841.89,
       "facingPages": false,
       "margins": { "left": 42.52, "right": 42.52, "top": 42.52, "bottom": 42.52 },
-      "bleed": 8.504
+      "bleed": 8.504,
+      "layoutGuides": { "rows": 0, "columns": 3,
+                        "rowGutter": 0, "columnGutter": 14.17 },
+      "gridSpacing": 14.17,
+      "baselineSpacing": 16.8,
+      "baselineStart": 42.52,
+      "imposition": { "kind": "booklet", "mode": "side-fold-booklet",
+                      "stock": "a5" }
     },
-    "masters": [ { "id": "7f3a1c20", "name": "Master A", "objects": [] } ],
+    "masters": [ { "id": "7f3a1c20", "name": "Master A",
+                   "objects": [], "guides": [ … ] } ],
     "pages":   [ { "id": "0b9d44e1", "title": "Page 1",
-                   "master": "7f3a1c20", "objects": [ … ] } ],
+                   "master": "7f3a1c20", "objects": [ … ],
+                   "layers": [ { "id": "4c11e907", "name": "Layer 1" } ],
+                   "guides": [ … ] } ],
     "assets":  { "0123456789ab": "data:image/png;base64,…" }
   }
 }
@@ -95,7 +105,8 @@ apart from any other JSON a file manager meets.
 ```
 
 `type` is one of `rect`, `ellipse`, `line`, `text`, `artistic`, `picture`,
-`pdf`. A key at its default is **left out**, which keeps a file readable and
+`pdf`. `layer`, `stuckTo` and `field` are the `P2` additions and are written
+only when they are set. A key at its default is **left out**, which keeps a file readable and
 makes a diff of two saves show only what changed.
 
 `fill` and `line` are absent when there is none. That is a deliberate
@@ -110,10 +121,40 @@ SHA-1 of their content, so embedding the same picture twice stores it once.
 
 ### 2.2 What is written where
 
-Objects live on a page or on a master. A page names its master by id; master
-objects are drawn under the page's own. There is no layer in the file yet —
-layers are `P2`, and they will arrive as a list inside a page rather than as a
-change to the object.
+Objects live on a page or on a master. Master objects are drawn under the
+page's own.
+
+**Masters.** `master` names the first master a page is on and `masters` the
+whole list, because X9 can put a second master under a page without replacing
+the first. Both are written: a reader that only knows `master` — and version 2
+as first published was one — still reads the right one rather than none. A
+master with `"dual": true` carries a second set of objects in `rightObjects`,
+used on the right-hand page of a spread. A page's `overrides` lists the ids of
+the master objects it has taken an editable copy of; those are not drawn from
+the master on that page.
+
+**Layers** are a list inside a page, in paint order from the bottom up, and an
+object names its layer in `layer`. An object with no `layer`, or one naming a
+layer the file does not have, is put on the bottom layer — which is what every
+file written before layers existed gets.
+
+**Guides** are a list on a page and on a master: `axis` is `h` or `v`, `at` is
+the position in points, and `sticky` says whether the objects snapped to it
+follow when it moves. An object's `stuckTo` names the guides it is snapped to.
+
+**Sections.** A page that starts one carries `section`: `start`, `name`,
+`continue`, `startNumber`, `style` (`arabic`, `roman-upper`, `roman-lower`,
+`alpha-upper`, `alpha-lower`) and `prefix`. A page-number or page-count field
+is an object with `"field": "page-number"` or `"page-count"`; its `text` is
+ignored and the string comes from the publication.
+
+**Imposition.** `page.imposition` is the auto-imposition setup: `kind` is one
+of `regular`, `booklet`, `small`, `large`, `folded`; `mode` is how the pages
+lay onto the sheet (`none`, `side-fold-booklet`, `side-fold-book`,
+`top-fold-booklet`, `top-fold-book`, `n-up`, `step-and-repeat`, `tiled`,
+`folded`); `stock` names the entry in the stock table the size came from, and
+is absent for a custom size. `sheetWidth`/`sheetHeight`, `across`/`down`,
+`gapX`/`gapY` and `panels` are written only when they are not the defaults.
 
 `assets` is sorted by key when written, so two saves of the same publication
 are the same bytes.

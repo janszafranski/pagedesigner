@@ -1,0 +1,75 @@
+#pragma once
+
+#include "../doc/Publication.h"
+
+#include <QFont>
+#include <QImage>
+#include <QPointF>
+#include <QSet>
+#include <QSize>
+
+class QPainter;
+
+// Drawing a page's objects, in one place.
+//
+// The canvas draws a page at a zoom, the Pages panel draws the same page into
+// a 64px thumbnail, and booklet view draws it into a slot on a sheet. All
+// three are the same operation at a different scale and offset, so it lives
+// here rather than inside the canvas: a thumbnail that was its own drawing
+// code would be a second renderer to keep in step with the first, and it
+// would drift.
+namespace Render {
+
+/** Where and how big. A page point maps to `origin + point * scale` in the
+ *  painter's own coordinates. */
+struct Options
+{
+    double scale = 1.0;
+    QPointF origin;
+    /** Draw the dotted edge of a text frame and the like — screen furniture
+     *  that is never ink. Off for a thumbnail and for print. */
+    bool frameEdges = true;
+    /** Wash the objects in `--master-tint`: they belong to the master, not to
+     *  the page, and they are not selectable from it (UI spec §13.4). */
+    bool masterTint = false;
+    /** Which page's numbers a field object shows. Negative means a master is
+     *  being drawn, where a page-number field shows its `#` placeholder. */
+    int pageIndex = 0;
+    /** Draw the master objects that show through the page. Off is View ▸
+     *  Master Page Objects switched off. */
+    bool showMaster = true;
+    /** Objects not to draw — the one the text editor is drawing itself. */
+    QSet<QString> skip;
+
+    QPointF map(const QPointF &pagePoint) const;
+    QRectF map(const QRectF &pageRect) const;
+};
+
+/** The font @a o's text is set in, at @a scale. */
+QFont fontFor(const Doc::PageObject &o, double scale);
+/** The rectangle text sits in inside @a o, after its inset. */
+QRectF textRect(const Doc::PageObject &o);
+
+/** One object. */
+void paintObject(QPainter &p, const Doc::Publication *publication, const Doc::PageObject &o,
+                 const Options &options);
+
+/** Page @a pageIndex's own objects, in layer order, and the master objects
+ *  that show through beneath them. */
+void paintPage(QPainter &p, const Doc::Publication *publication, int pageIndex,
+               const Options &options);
+
+/** A master's own objects, as the canvas draws them while the master is being
+ *  edited: no tint, and no page to take a page number from. */
+void paintMasterObjects(QPainter &p, const Doc::Publication *publication,
+                        const QString &masterId, const Options &options);
+
+/** Page @a pageIndex drawn to fit @a size, paper and all — the Pages panel's
+ *  thumbnail. */
+QImage thumbnail(const Doc::Publication *publication, int pageIndex, const QSize &size);
+
+/** Master @a masterId drawn to fit @a size. */
+QImage masterThumbnail(const Doc::Publication *publication, const QString &masterId,
+                       const QSize &size);
+
+} // namespace Render

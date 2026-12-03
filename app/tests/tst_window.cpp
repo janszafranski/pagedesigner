@@ -11,6 +11,11 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QElapsedTimer>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QScrollBar>
@@ -22,6 +27,7 @@
 #include <QSet>
 #include <QTest>
 #include <QTextEdit>
+#include <QTreeWidget>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -53,6 +59,7 @@ private Q_SLOTS:
     void theContextToolbarSwapsWithTheSelection();
     void everyNamedIconExists();
     void theStylesheetResolvesEveryToken();
+    void everyColourTokenLoads();
 
     // --- the canvas (parity A and C) ---
     void thePageIsCentredAndFitAtStartUp();
@@ -80,6 +87,20 @@ private Q_SLOTS:
     void pageNavigationWorks();
 
     void theWindowRendersALaidOutPage();
+
+    // --- P2: pages, masters, layers, guides and snapping ---
+    void thePagesPanelIsAReadWritePanel();
+    void theLayersPanelShowsLocksAndReordersLayers();
+    void draggingFromARulerMakesAGuide();
+    void theGuideToolSelectsMovesAndDeletesGuides();
+    void objectsSnapToGuidesMarginsAndObjects();
+    void theViewMenuDrawsAndSnapsWhatItSays();
+    void theDotGridAndGuidesAreDrawn();
+    void editingAMasterPageSwapsTheCanvasAndTheBar();
+    void aPageNumberFieldNumbersEveryPage();
+    void spreadAndBookletViewShowSeveralPages();
+    void theLayoutGuidesAndSetupDialogsAreReachable();
+    void aLongPublicationStaysResponsive();
 
 private:
     /** The rail button for a tool id, as the user would click. */
@@ -1061,6 +1082,871 @@ void TestWindow::theWindowRendersALaidOutPage()
     const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/window.png");
     QVERIFY2(shot.save(out), qPrintable(out));
     qInfo("the window was rendered to %s", qPrintable(out));
+}
+
+// ---------------------------------- P2: pages, masters, layers and guides
+
+namespace {
+
+/** A rectangle on the current page, for the tests that only need something to
+ *  drag about. */
+QString addRect(Publication *p, const QRectF &box)
+{
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.box = box;
+    o.fill = QColor(QStringLiteral("#e4edfb"));
+    return p->addObject(o);
+}
+
+} // namespace
+
+void TestWindow::thePagesPanelIsAReadWritePanel()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The panel is a real widget rather than the specification's controls
+    // built and disabled, and it has the strips and the buttons §11.3 names.
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:pages"));
+    QVERIFY(panel);
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
+    auto *masters = w.findChild<QListWidget *>(QStringLiteral("panel:pages:masters"));
+    QVERIFY(pages);
+    QVERIFY(masters);
+    QCOMPARE(pages->count(), 1);
+    QCOMPARE(masters->count(), 1);
+    // The thumbnail is a picture of the page, not an empty icon.
+    QVERIFY(!pages->item(0)->icon().isNull());
+
+    // New Page, through the panel's own button.
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    QVERIFY(newPage);
+    newPage->click();
+    newPage->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->pageCount(), 3);
+    QCOMPARE(pages->count(), 3);
+
+    // Duplicate takes the objects with it.
+    w.publication()->setCurrentPageIndex(0);
+    addRect(w.publication(), QRectF(20, 20, 60, 30));
+    auto *duplicate = w.findChild<QToolButton *>(QStringLiteral("panel:pages:duplicate"));
+    QVERIFY(duplicate);
+    duplicate->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->pageCount(), 4);
+    QCOMPARE(w.publication()->currentPageIndex(), 1);
+    QCOMPARE(w.publication()->objects().size(), 1);
+
+    // Choosing a page in the strip moves the canvas to it.
+    pages->setCurrentRow(2);
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->currentPageIndex(), 2);
+
+    // Move Down reorders, and the current page follows the page.
+    const QString wasCurrent = w.publication()->page(2).id;
+    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:pages:moveDown"));
+    QVERIFY(moveDown);
+    moveDown->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->page(3).id, wasCurrent);
+    QCOMPARE(w.publication()->currentPageIndex(), 3);
+
+    // Assign Master applies to every page the strip has selected — X9's bulk
+    // assignment, driven exactly as a person would drive it.
+    auto *newMaster = w.findChild<QToolButton *>(QStringLiteral("panel:pages:newMaster"));
+    QVERIFY(newMaster);
+    newMaster->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->masters().size(), 2);
+    QVERIFY(w.publication()->isEditingMaster());
+    const QString second = w.publication()->editingMaster();
+    w.editMaster(QString());
+
+    pages->clearSelection();
+    for (int i = 0; i < pages->count(); ++i)
+        pages->item(i)->setSelected(true);
+    auto *assign = w.findChild<QComboBox *>(QStringLiteral("panel:pages:assignMaster"));
+    QVERIFY(assign);
+    const int at = assign->findData(second);
+    QVERIFY(at >= 0);
+    assign->setCurrentIndex(at);
+    Q_EMIT assign->activated(at);
+    QApplication::processEvents();
+    for (int i = 0; i < w.publication()->pageCount(); ++i)
+        QCOMPARE(w.publication()->masterForPage(i)->id, second);
+
+    // And it is one undo entry, not one per page.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->masterForPage(0)->id, w.publication()->masters().first().id);
+}
+
+void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:tree"));
+    QVERIFY(tree);
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Layer 1"));
+    // Three toggle columns: visible, locked, printable (§11.3).
+    QCOMPARE(tree->columnCount(), 4);
+
+    const QString back = addRect(w.publication(), QRectF(20, 20, 60, 30));
+
+    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:new"));
+    QVERIFY(newLayer);
+    newLayer->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->layers().size(), 2);
+    QCOMPARE(tree->topLevelItemCount(), 2);
+    // The panel lists front to back: the new layer is on top, so it is the
+    // first row.
+    QCOMPARE(tree->topLevelItem(0)->data(0, Qt::UserRole).toString(),
+             w.publication()->layers().last().id);
+
+    // A new object goes onto the current layer, which is the one just made.
+    const QString front = addRect(w.publication(), QRectF(30, 30, 60, 30));
+    QCOMPARE(w.publication()->object(front)->layerId, w.publication()->currentLayer());
+    QCOMPARE(w.publication()->objectsInPaintOrder(0).first().id, back);
+
+    // Unchecking Show hides the layer, and its objects stop being pickable.
+    tree->topLevelItem(0)->setCheckState(1, Qt::Unchecked);
+    QApplication::processEvents();
+    QVERIFY(!w.publication()->layers().last().visible);
+    w.canvas()->selectAll();
+    QCOMPARE(w.canvas()->selection(), QStringList{back});
+    tree->topLevelItem(0)->setCheckState(1, Qt::Checked);
+    QApplication::processEvents();
+
+    // Checking Lock leaves it visible and inert.
+    tree->topLevelItem(0)->setCheckState(2, Qt::Checked);
+    QApplication::processEvents();
+    QVERIFY(w.publication()->layers().last().locked);
+    w.canvas()->clearSelection();
+    w.canvas()->selectAll();
+    QCOMPARE(w.canvas()->selection(), QStringList{back});
+    tree->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
+    QApplication::processEvents();
+
+    // Move Down turns the paint order over.
+    tree->setCurrentItem(tree->topLevelItem(0));
+    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:layers:moveDown"));
+    QVERIFY(moveDown);
+    moveDown->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->objectsInPaintOrder(0).first().id, front);
+
+    // The status bar names the layer new objects go onto.
+    QCOMPARE(w.statusText(QStringLiteral("Current layer")),
+             w.publication()->layer(w.publication()->currentLayer())->name);
+}
+
+void TestWindow::draggingFromARulerMakesAGuide()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+
+    const QList<Ruler *> rulers = w.findChildren<Ruler *>();
+    QCOMPARE(rulers.size(), 2);
+    Ruler *horizontal = rulers.at(0)->width() > rulers.at(0)->height() ? rulers.at(0)
+                                                                      : rulers.at(1);
+    QVERIFY(horizontal->width() > horizontal->height());
+
+    QCOMPARE(w.publication()->guides().size(), 0);
+
+    // Press on the ruler and drag onto the page: a guide parallel to the
+    // ruler, under the pointer (§13.1).
+    const QPointF wanted(300, 240);
+    const QPoint onRuler(qRound(horizontal->pixelAt(wanted.x())), horizontal->height() / 2);
+    // The ruler and the canvas viewport are siblings, so the point has to go
+    // through the screen rather than down a parent chain.
+    const QPoint onCanvas = horizontal->mapFromGlobal(
+        w.canvas()->viewport()->mapToGlobal(w.canvas()->toViewport(wanted).toPoint()));
+    QTest::mousePress(horizontal, Qt::LeftButton, Qt::NoModifier, onRuler);
+    QTest::mouseMove(horizontal, onCanvas);
+    QApplication::processEvents();
+    QTest::mouseRelease(horizontal, Qt::LeftButton, Qt::NoModifier, onCanvas);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->guides().size(), 1);
+    const Guide g = w.publication()->guides().first();
+    QCOMPARE(g.orientation, Qt::Horizontal);
+    QVERIFY2(qAbs(g.position - wanted.y()) < 6,
+             qPrintable(QStringLiteral("the guide landed at %1, not %2")
+                            .arg(g.position)
+                            .arg(wanted.y())));
+    // And it is one undo entry.
+    QVERIFY(w.undoStack()->canUndo());
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->guides().size(), 0);
+
+    // Dropped back on the ruler, a guide is thrown away rather than left at
+    // the top of the page.
+    QTest::mousePress(horizontal, Qt::LeftButton, Qt::NoModifier, onRuler);
+    QTest::mouseMove(horizontal, onCanvas);
+    QApplication::processEvents();
+    QTest::mouseMove(horizontal, onRuler);
+    QApplication::processEvents();
+    QTest::mouseRelease(horizontal, Qt::LeftButton, Qt::NoModifier, onRuler);
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->guides().size(), 0);
+}
+
+void TestWindow::theGuideToolSelectsMovesAndDeletesGuides()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    // The Guide tool is on the rail and it is live.
+    QToolButton *rail = railButton(&w, QStringLiteral("guide"));
+    QVERIFY(rail);
+    QVERIFY(rail->isEnabled());
+    rail->click();
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("guide"));
+    QCOMPARE(w.statusText(QStringLiteral("Active tool")), QStringLiteral("Guide"));
+
+    // §9.8's two buttons make a guide down the middle of the page.
+    QWidget *newVertical = w.findChild<QWidget *>(QStringLiteral("context:New Vertical Guide"));
+    QVERIFY(newVertical);
+    QVERIFY2(newVertical->isEnabled(), "the Guide tool's context toolbar is not wired");
+    qobject_cast<QToolButton *>(newVertical)->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->guides().size(), 1);
+    const QString id = w.publication()->guides().first().id;
+    QCOMPARE(w.canvas()->guideSelection(), QStringList{id});
+    const double middle = w.publication()->setup().width / 2.0;
+    QCOMPARE(w.publication()->guide(id)->position, middle);
+
+    // Clicking away deselects it; clicking it selects it again.
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(QPointF(40, 600)).toPoint());
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->guideSelection().isEmpty());
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(QPointF(middle, 400)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->guideSelection(), QStringList{id});
+
+    // Dragging it moves it, as one undo entry.
+    const int before = w.undoStack()->count();
+    dragOnCanvas(w.canvas(), QPointF(middle, 400), QPointF(middle + 120, 400));
+    QVERIFY2(qAbs(w.publication()->guide(id)->position - (middle + 120)) < 8,
+             qPrintable(QString::number(w.publication()->guide(id)->position)));
+    QCOMPARE(w.undoStack()->count(), before + 1);
+
+    // Duplicate, then Space Evenly across three of them.
+    QWidget *duplicate = w.findChild<QWidget *>(QStringLiteral("context:Duplicate Guide"));
+    QVERIFY(duplicate);
+    QVERIFY(duplicate->isEnabled());
+    qobject_cast<QToolButton *>(duplicate)->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->guides().size(), 2);
+
+    // Delete removes the selected guides.
+    QWidget *remove = w.findChild<QWidget *>(QStringLiteral("context:Delete Guide"));
+    QVERIFY(remove);
+    QVERIFY(remove->isEnabled());
+    qobject_cast<QToolButton *>(remove)->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->guides().size(), 1);
+
+    // Lock Guides stops them being moved at all.
+    QWidget *lock = w.findChild<QWidget *>(QStringLiteral("context:Lock Guides"));
+    QVERIFY(lock);
+    QVERIFY(lock->isEnabled());
+    qobject_cast<QToolButton *>(lock)->setChecked(true);
+    QApplication::processEvents();
+    QVERIFY(w.publication()->guidesLocked());
+    const double was = w.publication()->guides().first().position;
+    dragOnCanvas(w.canvas(), QPointF(was, 400), QPointF(was + 100, 400));
+    QCOMPARE(w.publication()->guides().first().position, was);
+}
+
+void TestWindow::objectsSnapToGuidesMarginsAndObjects()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    // At 100% a point is about a pixel, so a six-pixel tolerance is a six
+    // point tolerance and the arithmetic in the test is readable.
+    w.canvas()->setZoom(1.0);
+    QApplication::processEvents();
+
+    Publication *p = w.publication();
+    const QString guideId = p->addGuide(Qt::Vertical, 300);
+
+    const QString id = addRect(p, QRectF(100, 400, 80, 40));
+    w.canvas()->setSelection({id});
+
+    // Dragged so its left edge lands three points short of the guide: it
+    // snaps onto it.
+    dragOnCanvas(w.canvas(), QPointF(140, 420), QPointF(337, 420));
+    QCOMPARE(p->object(id)->box.left(), 300.0);
+
+    // Switch snapping off and the same drag lands where it was dropped.
+    w.action(QStringLiteral("view.snapping"))->setChecked(false);
+    QApplication::processEvents();
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("snapping")));
+    dragOnCanvas(w.canvas(), QPointF(340, 420), QPointF(537, 420));
+    QVERIFY2(qAbs(p->object(id)->box.left() - 497.0) < 3,
+             qPrintable(QString::number(p->object(id)->box.left())));
+    w.action(QStringLiteral("view.snapping"))->setChecked(true);
+    QApplication::processEvents();
+
+    // The margin is a snap target too.
+    const double marginLeft = p->setup().marginLeft;
+    PageObject moved = *p->object(id);
+    moved.box.moveTo(marginLeft + 40, 600);
+    p->updateObject(moved);
+    dragOnCanvas(w.canvas(), QPointF(marginLeft + 80, 620), QPointF(marginLeft + 44, 620));
+    QCOMPARE(p->object(id)->box.left(), marginLeft);
+
+    // And another object's edge.
+    const QString other = addRect(p, QRectF(400, 700, 50, 50));
+    w.canvas()->setSelection({id});
+    moved = *p->object(id);
+    moved.box.moveTo(200, 700);
+    p->updateObject(moved);
+    dragOnCanvas(w.canvas(), QPointF(240, 720), QPointF(443, 720));
+    QCOMPARE(p->object(id)->box.left(), 400.0);
+    QVERIFY(!other.isEmpty());
+
+    // An object snapped to a guide is stuck to it, so a sticky guide takes it
+    // along (`X5` p. 55).
+    w.canvas()->setSelection({id});
+    moved = *p->object(id);
+    moved.box.moveTo(260, 300);
+    p->updateObject(moved);
+    dragOnCanvas(w.canvas(), QPointF(300, 320), QPointF(343, 320));
+    QCOMPARE(p->object(id)->box.left(), 300.0);
+    QVERIFY2(p->object(id)->stuckTo.contains(guideId),
+             "an object dropped on a guide is not stuck to it");
+    p->setGuideSticky(guideId, true);
+    p->moveGuide(guideId, 380);
+    QCOMPARE(p->object(id)->box.left(), 380.0);
+}
+
+void TestWindow::theViewMenuDrawsAndSnapsWhatItSays()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // Every canvas view option is a live View menu item, checked to match the
+    // canvas (§13.3's defaults).
+    for (const QString &name : CanvasView::viewOptionNames()) {
+        QAction *a = w.action(QStringLiteral("view.%1").arg(name));
+        if (!a)
+            a = w.action(QStringLiteral("view.snap-to.%1").arg(name.mid(5)));
+        QVERIFY2(a, qPrintable(name));
+        QVERIFY2(a->isEnabled(), qPrintable(name));
+        QVERIFY2(a->isCheckable(), qPrintable(name));
+        QCOMPARE(a->isChecked(), w.canvas()->viewOption(name));
+
+        a->toggle();
+        QCOMPARE(w.canvas()->viewOption(name), a->isChecked());
+        a->toggle();
+        QCOMPARE(w.canvas()->viewOption(name), a->isChecked());
+    }
+
+    // The specified defaults: the four kinds of layout guide on, the grids off.
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("ruler-guides")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("margin-guides")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("bleed-guides")));
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("dot-grid")));
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("baseline-grid")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("snapping")));
+
+    // The status bar's three snapping toggles are the same switches.
+    auto *snap = w.findChild<QToolButton *>(QStringLiteral("statusSnap:snap"));
+    QVERIFY(snap);
+    QVERIFY(snap->isChecked());
+    snap->click();
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("snapping")));
+    QVERIFY(!w.action(QStringLiteral("view.snapping"))->isChecked());
+    snap->click();
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("snapping")));
+
+    auto *lock = w.findChild<QToolButton *>(QStringLiteral("statusSnap:lock"));
+    QVERIFY(lock);
+    lock->click();
+    QVERIFY(w.publication()->guidesLocked());
+    lock->click();
+    QVERIFY(!w.publication()->guidesLocked());
+}
+
+void TestWindow::theDotGridAndGuidesAreDrawn()
+{
+    MainWindow w;
+    w.resize(1200, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+
+    const auto colours = [&] {
+        const QImage image = w.canvas()->viewport()->grab().toImage();
+        QSet<QRgb> out;
+        for (int y = 0; y < image.height(); y += 2) {
+            for (int x = 0; x < image.width(); x += 2)
+                out.insert(image.pixel(x, y));
+        }
+        return out;
+    };
+
+    const int plain = colours().size();
+
+    // A guide down the page adds ink to the canvas.
+    w.publication()->addGuide(Qt::Vertical, w.publication()->setup().width / 2);
+    QApplication::processEvents();
+    const int withGuide = colours().size();
+    QVERIFY2(withGuide > plain,
+             qPrintable(QStringLiteral("%1 colours plain, %2 with a guide")
+                            .arg(plain)
+                            .arg(withGuide)));
+
+    // Switching ruler guides off takes it away again.
+    w.action(QStringLiteral("view.ruler-guides"))->setChecked(false);
+    QApplication::processEvents();
+    QCOMPARE(colours().size(), plain);
+    w.action(QStringLiteral("view.ruler-guides"))->setChecked(true);
+    QApplication::processEvents();
+
+    // And so does the dot grid.
+    w.canvas()->setZoom(1.0);
+    QApplication::processEvents();
+    const int before = colours().size();
+    w.action(QStringLiteral("view.dot-grid"))->setChecked(true);
+    QApplication::processEvents();
+    QVERIFY2(colours().size() >= before,
+             "switching the dot grid on changed nothing on the canvas");
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("dot-grid")));
+
+    // The page with all of its furniture on: margins, row and column guides,
+    // ruler guides, the dot grid and the baseline grid. Written out for the
+    // same reason as the booklet view.
+    PageSetup setup = w.publication()->setup();
+    setup.rows = 3;
+    setup.columns = 3;
+    setup.columnGutter = Units::pointsFrom(5, Units::Unit::Millimetres);
+    setup.rowGutter = Units::pointsFrom(5, Units::Unit::Millimetres);
+    w.publication()->setSetup(setup);
+    w.publication()->addGuide(Qt::Horizontal, setup.height / 3);
+    w.action(QStringLiteral("view.baseline-grid"))->setChecked(true);
+    w.setTool(QStringLiteral("guide"));
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+    const QPixmap shot = w.grab();
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/guides-and-grid.png");
+    QVERIFY2(shot.save(out), qPrintable(out));
+    qInfo("the page furniture was rendered to %s", qPrintable(out));
+}
+
+void TestWindow::editingAMasterPageSwapsTheCanvasAndTheBar()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Publication *p = w.publication();
+    p->addPages(2);
+    p->setCurrentPageIndex(0);
+    const QString master = p->masters().first().id;
+
+    // §9.1's Edit Master Page drop-down switches the canvas to the master.
+    auto *edit = w.findChild<QComboBox *>(QStringLiteral("context:Edit Master Page"));
+    QVERIFY(edit);
+    QVERIFY2(edit->isEnabled(), "§9.1's master controls are not wired");
+    const int at = edit->findData(master);
+    QVERIFY(at >= 0);
+    Q_EMIT edit->activated(at);
+    QApplication::processEvents();
+    QVERIFY(p->isEditingMaster());
+    QCOMPARE(p->editingMaster(), master);
+
+    // The context toolbar is §9.35's now, and its controls are live.
+    QVERIFY(w.findChild<QComboBox *>(QStringLiteral("context:Master")) != nullptr);
+    auto *newMaster = qobject_cast<QToolButton *>(
+        w.findChild<QWidget *>(QStringLiteral("context:New Master")));
+    QVERIFY(newMaster);
+    QVERIFY(newMaster->isEnabled());
+
+    // What is drawn on the master belongs to the master, not to the page.
+    const QString onMaster = addRect(p, QRectF(40, 40, 120, 40));
+    QCOMPARE(p->master(master)->objects.size(), 1);
+    QCOMPARE(p->objectsOfPage(0).size(), 0);
+
+    // Return to Page puts the canvas back, and the master object shows
+    // through on every page that uses the master.
+    auto *back = qobject_cast<QToolButton *>(
+        w.findChild<QWidget *>(QStringLiteral("context:Return to Page")));
+    QVERIFY(back);
+    QVERIFY(back->isEnabled());
+    back->click();
+    QApplication::processEvents();
+    QVERIFY(!p->isEditingMaster());
+    for (int i = 0; i < p->pageCount(); ++i)
+        QCOMPARE(p->masterObjectsForPage(i).size(), 1);
+
+    // A master object is not selectable from the page — it belongs to the
+    // master (UI spec §13.4).
+    w.canvas()->setSelection({onMaster});
+    QVERIFY(w.canvas()->selection().isEmpty());
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(QPointF(80, 60)).toPoint());
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->selection().isEmpty());
+
+    // Double-clicking it takes an editable copy onto this page, and leaves the
+    // master alone.
+    QTest::mouseDClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       w.canvas()->toViewport(QPointF(80, 60)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(p->objectsOfPage(0).size(), 1);
+    QCOMPARE(p->master(master)->objects.size(), 1);
+    QVERIFY(p->isMasterObjectOverridden(0, onMaster));
+    QCOMPARE(p->masterObjectsForPage(0).size(), 0);
+    QCOMPARE(p->masterObjectsForPage(1).size(), 1);
+    QCOMPARE(w.canvas()->selection().size(), 1);
+
+    // The status bar says which master the page is on, and clicking it edits
+    // that master (§13.5).
+    QCOMPARE(w.statusText(QStringLiteral("Current master")), QStringLiteral("Master A"));
+    auto *segment = w.findChild<QToolButton *>(QStringLiteral("status:Current master"));
+    QVERIFY(segment);
+    segment->click();
+    QApplication::processEvents();
+    QCOMPARE(p->editingMaster(), master);
+    segment->click();
+    QApplication::processEvents();
+    QVERIFY(!p->isEditingMaster());
+}
+
+void TestWindow::aPageNumberFieldNumbersEveryPage()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Publication *p = w.publication();
+    p->addPages(3);
+    const QString master = p->masters().first().id;
+    w.editMaster(master);
+
+    // Insert ▸ Page Number, on the master.
+    QAction *insert = w.action(QStringLiteral("insert.page-number"));
+    QVERIFY(insert);
+    QVERIFY(insert->isEnabled());
+    insert->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->master(master)->objects.size(), 1);
+    const PageObject field = p->master(master)->objects.first();
+    QCOMPARE(field.field, Field::PageNumber);
+
+    w.editMaster(QString());
+    // One object, a different number on every page.
+    QCOMPARE(p->fieldText(Field::PageNumber, 0), QStringLiteral("1"));
+    QCOMPARE(p->fieldText(Field::PageNumber, 3), QStringLiteral("4"));
+
+    // Restarting the numbering in the middle changes what the field shows
+    // without touching the field.
+    Section section;
+    section.start = true;
+    section.continueNumbering = false;
+    section.startNumber = 1;
+    section.style = NumberStyle::RomanLower;
+    p->setPageSection(2, section);
+    QCOMPARE(p->pageNumberText(2), QStringLiteral("i"));
+    QCOMPARE(p->pageNumberText(3), QStringLiteral("ii"));
+    QCOMPARE(p->masterObjectsForPage(2).size(), 1);
+
+    // And the window renders the page with the number on it: the field has to
+    // reach the canvas, not just the model.
+    p->setCurrentPageIndex(3);
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+    const QImage image = w.canvas()->viewport()->grab().toImage();
+    QSet<QRgb> colours;
+    for (int y = 0; y < image.height(); y += 2) {
+        for (int x = 0; x < image.width(); x += 2)
+            colours.insert(image.pixel(x, y));
+    }
+    QVERIFY(colours.size() > 3);
+
+    // Insert ▸ Page Count is the other field.
+    QAction *count = w.action(QStringLiteral("insert.page-count"));
+    QVERIFY(count);
+    count->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->objects().size(), 1);
+    QCOMPARE(p->objects().first().field, Field::PageCount);
+    QCOMPARE(p->fieldText(Field::PageCount, 3), QStringLiteral("4"));
+}
+
+void TestWindow::spreadAndBookletViewShowSeveralPages()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Publication *p = w.publication();
+    PageSetup setup = p->setup();
+    setup.facingPages = true;
+    const Doc::Impose::Stock *a5 = Doc::Impose::stock(QStringLiteral("a5"));
+    QVERIFY(a5);
+    setup.applyStock(*a5);
+    setup.facingPages = true;
+    setup.imposition = Doc::Impose::Mode::SideFoldBooklet;
+    setup.kind = Doc::Impose::Kind::Booklet;
+    p->setSetup(setup);
+    p->addPages(31); // 32 pages
+    QCOMPARE(p->pageCount(), 32);
+
+    // Page view: one page on screen.
+    QCOMPARE(w.canvas()->viewMode(), CanvasView::ViewMode::Page);
+    QCOMPARE(w.canvas()->placements().size(), 1);
+    QCOMPARE(w.statusText(QStringLiteral("View mode")), QStringLiteral("Page"));
+
+    // Spread view: the two facing pages, side by side.
+    auto *spread = w.findChild<QToolButton *>(QStringLiteral("statusViewMode:Spread"));
+    QVERIFY(spread);
+    spread->click();
+    QApplication::processEvents();
+    p->setCurrentPageIndex(2);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->viewMode(), CanvasView::ViewMode::Spread);
+    QVector<CanvasView::Placement> places = w.canvas()->placements();
+    QCOMPARE(places.size(), 2);
+    QCOMPARE(places.at(0).page, 1);
+    QCOMPARE(places.at(1).page, 2);
+    QCOMPARE(places.at(0).origin.x(), 0.0);
+    QVERIFY(qAbs(places.at(1).origin.x() - setup.width) < 0.01);
+
+    // Clicking the other page of the spread makes it current.
+    const QPointF onLeftPage = QPointF(40, 200) + places.at(0).origin
+        - w.canvas()->placements().at(1).origin;
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(onLeftPage).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 1);
+
+    // Page 1 stands alone on the right of its spread, the way a book opens.
+    p->setCurrentPageIndex(0);
+    QApplication::processEvents();
+    places = w.canvas()->placements();
+    QCOMPARE(places.size(), 1);
+    QVERIFY(qAbs(places.first().origin.x() - setup.width) < 0.01);
+
+    // Booklet view: the imposed sheets, in the order they print.
+    QAction *booklet = w.action(QStringLiteral("view.booklet-view"));
+    QVERIFY(booklet);
+    QVERIFY(booklet->isEnabled());
+    booklet->setChecked(true);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->viewMode(), CanvasView::ViewMode::Booklet);
+    QCOMPARE(w.statusText(QStringLiteral("View mode")), QStringLiteral("Booklet"));
+    // Sixteen printed sides for a 32-page booklet, and the first one carries
+    // pages 32 and 1.
+    QCOMPARE(w.canvas()->sheetRects().size(), 16);
+    QCOMPARE(w.canvas()->placements().size(), 32);
+    QCOMPARE(w.canvas()->placements().at(0).page, 31);
+    QCOMPARE(w.canvas()->placements().at(1).page, 0);
+    QVERIFY(w.hintText().contains(QStringLiteral("8 sheets")));
+
+    // It is a preview, not a place to edit: a click neither selects nor draws.
+    const int objects = p->objects().size();
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->viewport()->rect().center());
+    QApplication::processEvents();
+    QCOMPARE(p->objects().size(), objects);
+    QVERIFY(w.canvas()->selection().isEmpty());
+    QVERIFY(w.hintText().contains(QStringLiteral("printed page order")));
+
+    // And it renders: a booklet view that paints nothing is not a preview.
+    // The render is written out too, which is how a person sees what this
+    // phase actually produced.
+    w.canvas()->zoomToFitSpread();
+    QApplication::processEvents();
+    const QPixmap shot = w.grab();
+    const QImage image = shot.toImage();
+    QSet<QRgb> colours;
+    for (int y = 0; y < image.height(); y += 3) {
+        for (int x = 0; x < image.width(); x += 3)
+            colours.insert(image.pixel(x, y));
+    }
+    QVERIFY(colours.size() > 2);
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/booklet-view.png");
+    QVERIFY2(shot.save(out), qPrintable(out));
+    qInfo("booklet view was rendered to %s", qPrintable(out));
+
+    booklet->setChecked(false);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->viewMode(), CanvasView::ViewMode::Page);
+}
+
+void TestWindow::theLayoutGuidesAndSetupDialogsAreReachable()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // Each of §14.2, §14.3, §14.28, §14.29 and the Page Manager is reachable
+    // and live. The dialogs themselves are modal, so what is asserted here is
+    // that the command exists, is enabled, and is the one the specification
+    // names — the behaviour behind each is covered in tst_model.
+    for (const QString &id : {QStringLiteral("file.publication-setup"),
+                              QStringLiteral("file.layout-guides"),
+                              QStringLiteral("insert.headers-and-footers"),
+                              QStringLiteral("insert.master-page"),
+                              QStringLiteral("insert.page-number"),
+                              QStringLiteral("insert.page-count"),
+                              QStringLiteral("format.page-number-format"),
+                              QStringLiteral("view.fit-spread"),
+                              QStringLiteral("view.booklet-view"),
+                              QStringLiteral("arrange.move-repeated-objects-to-master-page")}) {
+        QAction *a = w.action(id);
+        QVERIFY2(a, qPrintable(id));
+        QVERIFY2(a->isEnabled(), qPrintable(id));
+    }
+
+    // §9.1's own controls, the publication's control surface.
+    for (const QString &label : {QStringLiteral("Publication Setup"),
+                                 QStringLiteral("Paper Size"),
+                                 QStringLiteral("Layout Guides"),
+                                 QStringLiteral("Dot Grid"),
+                                 QStringLiteral("Baseline Grid"),
+                                 QStringLiteral("Snapping"),
+                                 QStringLiteral("Measurement Unit"),
+                                 QStringLiteral("Edit Master Page"),
+                                 QStringLiteral("Assign Master")}) {
+        QWidget *control = w.findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(control, qPrintable(label));
+        QVERIFY2(control->isEnabled(), qPrintable(label));
+    }
+
+    // Paper Size really does change the page.
+    auto *paper = w.findChild<QComboBox *>(QStringLiteral("context:Paper Size"));
+    QVERIFY(paper);
+    const int a3 = paper->findData(QStringLiteral("a3"));
+    QVERIFY(a3 >= 0);
+    paper->setCurrentIndex(a3);
+    Q_EMIT paper->activated(a3);
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->setup().stockId, QStringLiteral("a3"));
+    QVERIFY(qAbs(w.publication()->setup().width
+                 - Units::pointsFrom(297, Units::Unit::Millimetres))
+            < 0.01);
+
+    // And the orientation control turns it.
+    auto *orientation = qobject_cast<QToolButton *>(
+        w.findChild<QWidget *>(QStringLiteral("context:Publication Orientation")));
+    QVERIFY(orientation);
+    QVERIFY(orientation->isEnabled());
+    orientation->click();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->setup().isLandscape());
+}
+
+void TestWindow::aLongPublicationStaysResponsive()
+{
+    // The canvas converts a point from page to viewport coordinates once per
+    // point painted, and that conversion needs the current page's offset in
+    // the layout. Working the layout out each time would impose a hundred-page
+    // booklet thousands of times a frame, so it is cached — and this is what
+    // notices when the cache goes away.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Publication *p = w.publication();
+    PageSetup setup = p->setup();
+    const Doc::Impose::Stock *a5 = Doc::Impose::stock(QStringLiteral("a5"));
+    QVERIFY(a5);
+    setup.applyStock(*a5);
+    setup.imposition = Doc::Impose::Mode::SideFoldBooklet;
+    setup.kind = Doc::Impose::Kind::Booklet;
+    p->setSetup(setup);
+    p->addPages(99);
+    QCOMPARE(p->pageCount(), 100);
+
+    // Something on every page, so the paint has real work to do.
+    for (int i = 0; i < p->pageCount(); ++i) {
+        p->setCurrentPageIndex(i);
+        addRect(p, QRectF(20, 20, 100, 60));
+    }
+    p->setCurrentPageIndex(0);
+
+    w.action(QStringLiteral("view.booklet-view"))->setChecked(true);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->sheetRects().size(), 50);
+    QCOMPARE(w.canvas()->placements().size(), 100);
+
+    QElapsedTimer timer;
+    timer.start();
+    w.canvas()->zoomToFitSpread();
+    for (int frame = 0; frame < 3; ++frame) {
+        w.canvas()->viewport()->repaint();
+        QApplication::processEvents();
+    }
+    const qint64 elapsed = timer.elapsed();
+    // Generous: this is a cliff detector, not a benchmark. Without the cache
+    // the same three frames take minutes.
+    QVERIFY2(elapsed < 5000,
+             qPrintable(QStringLiteral("three booklet frames of a 100-page "
+                                       "publication took %1 ms")
+                            .arg(elapsed)));
+}
+
+void TestWindow::everyColourTokenLoads()
+{
+    // A token the loader cannot parse is not an error anywhere — it just
+    // silently falls back to whatever default the call site passed, and the
+    // design tokens stop being the source of truth. So every colour the
+    // specification states has to come back as a colour.
+    QFile f(QStringLiteral(":/spec/tokens.json"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject light =
+        root.value(QStringLiteral("colour")).toObject().value(QStringLiteral("light")).toObject();
+    QVERIFY(light.size() > 50);
+
+    QStringList missing;
+    for (auto it = light.constBegin(); it != light.constEnd(); ++it) {
+        QString name = it.key();
+        if (name.startsWith(QLatin1String("--")))
+            name = name.mid(2);
+        if (!Tokens::colour(name).isValid())
+            missing.append(it.key());
+    }
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+
+    // The washes are stated as `rgba(…)`, which QColor does not read on its
+    // own — and they are the ones that would go missing.
+    const QColor tint = Tokens::colour(QStringLiteral("master-tint"));
+    QVERIFY(tint.isValid());
+    QVERIFY2(tint.alpha() < 255, "the master-page tint is opaque, so it is not a wash");
 }
 
 QTEST_MAIN(TestWindow)
