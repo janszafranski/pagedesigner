@@ -341,6 +341,67 @@ void paintFlowIndicator(QPainter &p, const Doc::Publication *publication, const 
     }
 }
 
+/** A picture under a mesh warp, cell by cell.
+ *
+ *  Warping pixels properly means resampling the whole image through the mesh,
+ *  which is a filter and not a draw. One affine map per mesh cell is what a
+ *  drawing application actually does: with a 4 × 4 mesh that is sixteen
+ *  quadrilaterals, each exactly right at its corners and linear in between,
+ *  and the seams fall where the mesh's own facets do. */
+void drawWarpedImage(QPainter &p, const QImage &img, const QRectF &source, const QRectF &v,
+                     const PageObject &o)
+{
+    const Doc::Mesh &mesh = o.mesh;
+    const QSizeF local = o.box.normalized().size();
+    if (local.isEmpty() || mesh.columns <= 0 || mesh.rows <= 0)
+        return;
+    const double sx = v.width() / local.width();
+    const double sy = v.height() / local.height();
+
+    for (int r = 0; r < mesh.rows; ++r) {
+        for (int c = 0; c < mesh.columns; ++c) {
+            const double u0 = double(c) / mesh.columns;
+            const double u1 = double(c + 1) / mesh.columns;
+            const double v0 = double(r) / mesh.rows;
+            const double v1 = double(r + 1) / mesh.rows;
+
+            QPolygonF destination;
+            const QPointF corners[4] = {
+                QPointF(u0 * local.width(), v0 * local.height()),
+                QPointF(u1 * local.width(), v0 * local.height()),
+                QPointF(u1 * local.width(), v1 * local.height()),
+                QPointF(u0 * local.width(), v1 * local.height()),
+            };
+            for (const QPointF &corner : corners) {
+                const QPointF warped = Doc::warpPoint(mesh, local, corner);
+                destination << QPointF(v.left() + warped.x() * sx, v.top() + warped.y() * sy);
+            }
+
+            QPolygonF from;
+            from << QPointF(source.left() + source.width() * u0,
+                            source.top() + source.height() * v0)
+                 << QPointF(source.left() + source.width() * u1,
+                            source.top() + source.height() * v0)
+                 << QPointF(source.left() + source.width() * u1,
+                            source.top() + source.height() * v1)
+                 << QPointF(source.left() + source.width() * u0,
+                            source.top() + source.height() * v1);
+
+            QTransform map;
+            if (!QTransform::quadToQuad(from, destination, map))
+                continue;
+            QPainterPath cell;
+            cell.addPolygon(destination);
+            cell.closeSubpath();
+            p.save();
+            p.setClipPath(cell, Qt::IntersectClip);
+            p.setWorldTransform(map, true);
+            p.drawImage(QPointF(0, 0), img);
+            p.restore();
+        }
+    }
+}
+
 } // namespace
 
 void paintObject(QPainter &p, const Doc::Publication *publication, const PageObject &o,
@@ -352,10 +413,25 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
     p.save();
     if (o.opacity < 1.0)
         p.setOpacity(qBound(0.0, o.opacity, 1.0));
-    if (!qFuzzyIsNull(o.rotation)) {
-        p.translate(v.center());
-        p.rotate(o.rotation);
-        p.translate(-v.center());
+    // Rotation, shear and the two flips, about the object's centre. They are
+    // put on the painter rather than baked into each shape so that text and
+    // pictures turn with the outline rather than needing their own arithmetic
+    // (the object's own PageObject::transform() is the same thing in page
+    // coordinates, and the hit test uses that one).
+    {
+        const bool turned = !qFuzzyIsNull(o.rotation);
+        const bool sheared = !qFuzzyIsNull(o.shearX) || !qFuzzyIsNull(o.shearY);
+        if (turned || sheared || o.flipH || o.flipV) {
+            p.translate(v.center());
+            if (turned)
+                p.rotate(o.rotation);
+            if (sheared)
+                p.shear(qTan(qDegreesToRadians(qBound(-89.0, o.shearX, 89.0))),
+                        qTan(qDegreesToRadians(qBound(-89.0, o.shearY, 89.0))));
+            if (o.flipH || o.flipV)
+                p.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
+            p.translate(-v.center());
+        }
     }
 
     QPen pen = Qt::NoPen;
@@ -369,25 +445,60 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
     p.setPen(pen);
     p.setBrush(o.fill.isValid() ? QBrush(o.fill) : Qt::NoBrush);
 
+    // The shape of a shape, in one place: its own outline scaled into the
+    // painter's coordinates. A rectangle, an ellipse, a Smart Shape and a
+    // curve differ only in the path they produce, and the crop outline and the
+    // mesh warp are already in it (PageObject::localPath()).
+    const auto shapePath = [&o, &v, scale] {
+        QPainterPath path = o.localPath();
+        QTransform t;
+        t.translate(v.left(), v.top());
+        t.scale(scale, scale);
+        return t.map(path);
+    };
+
     switch (o.type) {
     case ObjectType::Rectangle:
-        if (o.cornerRadius > 0) {
-            const double r = o.cornerRadius * scale;
-            p.drawRoundedRect(v, r, r);
-        } else {
+        if (o.cornerRadius > 0 || o.mesh.isOn() || !o.clip.isEmpty())
+            p.drawPath(shapePath());
+        else
             p.drawRect(v);
-        }
         break;
     case ObjectType::Ellipse:
-        p.drawEllipse(v);
+        if (o.mesh.isOn() || !o.clip.isEmpty())
+            p.drawPath(shapePath());
+        else
+            p.drawEllipse(v);
         break;
+    case ObjectType::SmartShape:
+        p.drawPath(shapePath());
+        break;
+    case ObjectType::Curves: {
+        // A curve's line is drawn with the cap and join a drawn line wants,
+        // and an open curve with a fill is filled as though it were closed —
+        // which is what every drawing application does and what makes a
+        // half-drawn shape usable before it is finished.
+        QPen linePen = pen;
+        if (linePen.style() == Qt::NoPen && !o.fill.isValid()) {
+            linePen = QPen(o.line.isValid() ? o.line : token("fill-path", QColor("#1b2026")));
+            linePen.setWidthF(qMax(1.0, o.lineWidth * scale));
+        }
+        linePen.setJoinStyle(Qt::RoundJoin);
+        linePen.setCapStyle(Qt::RoundCap);
+        p.setPen(linePen);
+        p.drawPath(shapePath());
+        break;
+    }
     case ObjectType::Line:
         if (pen.style() == Qt::NoPen) {
             QPen fallback(o.line.isValid() ? o.line : token("fill-path", QColor("#1b2026")));
             fallback.setWidthF(qMax(1.0, o.lineWidth * scale));
             p.setPen(fallback);
         }
-        p.drawLine(v.topLeft(), v.bottomRight());
+        if (o.mesh.isOn())
+            p.drawPath(shapePath());
+        else
+            p.drawLine(v.topLeft(), v.bottomRight());
         break;
 
     case ObjectType::Picture:
@@ -424,8 +535,14 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
             source.setHeight(img.height() * target.height() / scaled.height());
             source.moveCenter(QPointF(img.width() / 2.0, img.height() / 2.0));
             p.save();
-            p.setClipRect(v);
-            p.drawImage(v, img, source);
+            if (!o.clip.isEmpty() || o.mesh.isOn())
+                p.setClipPath(shapePath());
+            else
+                p.setClipRect(v);
+            if (o.mesh.isOn() && o.mesh.warpFills)
+                drawWarpedImage(p, img, source, v, o);
+            else
+                p.drawImage(v, img, source);
             p.restore();
             if (pen.style() != Qt::NoPen) {
                 p.setBrush(Qt::NoBrush);

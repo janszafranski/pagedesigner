@@ -44,6 +44,8 @@ const TypeRow kTypes[] = {
     {ObjectType::ArtisticText, "artistic", "Artistic text"},
     {ObjectType::Picture, "picture", "Picture"},
     {ObjectType::Pdf, "pdf", "Placed PDF"},
+    {ObjectType::SmartShape, "shape", "Smart shape"},
+    {ObjectType::Curves, "curve", "Curve"},
 };
 
 QString colourToJson(const QColor &c)
@@ -357,21 +359,128 @@ bool TextStyle::operator==(const TextStyle &o) const
 
 // ---------------------------------------------------------------- PageObject
 
+QTransform PageObject::transform() const
+{
+    QTransform t;
+    const bool turned = !qFuzzyIsNull(rotation);
+    const bool sheared = !qFuzzyIsNull(shearX) || !qFuzzyIsNull(shearY);
+    if (!turned && !sheared && !flipH && !flipV)
+        return t;
+
+    const QPointF centre = box.normalized().center();
+    t.translate(centre.x(), centre.y());
+    if (turned)
+        t.rotate(rotation);
+    if (sheared) {
+        // Shear is specified in degrees, as the Rotate tool and the Transform
+        // panel both show it, and a shear of 89° is a very long way — which is
+        // why the specification stops there.
+        const double sx = qTan(qDegreesToRadians(qBound(-89.0, shearX, 89.0)));
+        const double sy = qTan(qDegreesToRadians(qBound(-89.0, shearY, 89.0)));
+        t.shear(sx, sy);
+    }
+    if (flipH || flipV)
+        t.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+    t.translate(-centre.x(), -centre.y());
+    return t;
+}
+
+QPainterPath PageObject::localPath() const
+{
+    const QRectF b = box.normalized();
+    const QSizeF size = b.size();
+    QPainterPath path;
+
+    switch (type) {
+    case ObjectType::SmartShape:
+        path = Shapes::path(shapeId, size, shapeParameters);
+        break;
+    case ObjectType::Curves:
+        path = curve.path();
+        break;
+    case ObjectType::Ellipse:
+        path.addEllipse(QRectF(QPointF(0, 0), size));
+        break;
+    case ObjectType::Line:
+        path.moveTo(0, 0);
+        path.lineTo(size.width(), size.height());
+        break;
+    case ObjectType::Rectangle:
+        if (cornerRadius > 0)
+            path.addRoundedRect(QRectF(QPointF(0, 0), size), cornerRadius, cornerRadius);
+        else
+            path.addRect(QRectF(QPointF(0, 0), size));
+        break;
+    default:
+        path.addRect(QRectF(QPointF(0, 0), size));
+        break;
+    }
+
+    if (!clip.isEmpty())
+        path = path.intersected(clip.path());
+    if (mesh.isOn())
+        path = warpPath(mesh, size, path);
+    return path;
+}
+
+QPainterPath PageObject::outline() const
+{
+    const QRectF b = box.normalized();
+    QPainterPath path = localPath();
+    path.translate(b.topLeft());
+    const QTransform t = transform();
+    return t.isIdentity() ? path : t.map(path);
+}
+
 QRectF PageObject::bounds() const
 {
-    if (qFuzzyIsNull(rotation))
-        return box.normalized();
-    QTransform t;
-    t.translate(box.center().x(), box.center().y());
-    t.rotate(rotation);
-    t.translate(-box.center().x(), -box.center().y());
-    return t.mapRect(box.normalized());
+    const QRectF b = box.normalized();
+    const QTransform t = transform();
+    // A warped object leaves its box: a bulge pushes its edges out and an arch
+    // lifts its top, and a selection rectangle that still showed the box
+    // would not contain what it is selecting.
+    if (mesh.isOn() || type == ObjectType::Curves || type == ObjectType::SmartShape) {
+        const QRectF shape = outline().boundingRect();
+        if (!shape.isNull())
+            return shape.united(t.isIdentity() ? b : t.mapRect(b));
+    }
+    if (t.isIdentity())
+        return b;
+    return t.mapRect(b);
 }
 
 bool PageObject::contains(const QPointF &point) const
 {
     const QRectF b = box.normalized();
-    if (qFuzzyIsNull(rotation)) {
+    const QTransform t = transform();
+    if (!t.isIdentity()) {
+        // Put the point back in the object's own frame and test there, which
+        // is one inversion rather than a transformed test per shape.
+        bool invertible = false;
+        const QTransform back = t.inverted(&invertible);
+        if (!invertible)
+            return false;
+        PageObject plain = *this;
+        plain.rotation = 0;
+        plain.shearX = plain.shearY = 0;
+        plain.flipH = plain.flipV = false;
+        return plain.contains(back.map(point));
+    }
+
+    if (type == ObjectType::Curves || type == ObjectType::SmartShape || mesh.isOn()
+        || !clip.isEmpty()) {
+        QPainterPath path = localPath();
+        path.translate(b.topLeft());
+        if (fill.isValid() && path.contains(point))
+            return true;
+        // An unfilled curve is its line and nothing else: clicking the hole in
+        // the middle of an outlined ring must not select it.
+        QPainterPathStroker stroker;
+        stroker.setWidth(qMax(4.0, lineWidth + 3.0));
+        return stroker.createStroke(path).contains(point);
+    }
+
+    {
         if (type == ObjectType::Line) {
             // A line has no area, so a hit is "within a few points of it".
             const QLineF l(b.topLeft(), b.bottomRight());
@@ -397,15 +506,6 @@ bool PageObject::contains(const QPointF &point) const
         }
         return b.contains(point);
     }
-
-    // Rotate the point back into the object's own frame and test there.
-    QTransform t;
-    t.translate(b.center().x(), b.center().y());
-    t.rotate(-rotation);
-    t.translate(-b.center().x(), -b.center().y());
-    PageObject unrotated = *this;
-    unrotated.rotation = 0;
-    return unrotated.contains(t.map(point));
 }
 
 QJsonObject PageObject::toJson() const
@@ -421,6 +521,14 @@ QJsonObject PageObject::toJson() const
     o[QStringLiteral("h")] = box.height();
     if (!qFuzzyIsNull(rotation))
         o[QStringLiteral("rotation")] = rotation;
+    if (!qFuzzyIsNull(shearX))
+        o[QStringLiteral("shearX")] = shearX;
+    if (!qFuzzyIsNull(shearY))
+        o[QStringLiteral("shearY")] = shearY;
+    if (flipH)
+        o[QStringLiteral("flipH")] = true;
+    if (flipV)
+        o[QStringLiteral("flipV")] = true;
     if (!qFuzzyCompare(opacity, 1.0))
         o[QStringLiteral("opacity")] = opacity;
     if (locked)
@@ -462,6 +570,25 @@ QJsonObject PageObject::toJson() const
     if (anchor.isAnchored())
         o[QStringLiteral("anchor")] = anchor.toJson();
 
+    // The `P4` additions (docs/FORMATS.md §2.3).
+    if (!curve.isEmpty())
+        o[QStringLiteral("curve")] = curve.toJson();
+    if (!shapeId.isEmpty()) {
+        o[QStringLiteral("shape")] = shapeId;
+        if (!shapeParameters.isEmpty()) {
+            QJsonArray parameters;
+            for (double v : shapeParameters)
+                parameters.append(v);
+            o[QStringLiteral("shapeParameters")] = parameters;
+        }
+    }
+    if (mesh.isSet())
+        o[QStringLiteral("mesh")] = mesh.toJson();
+    if (!groupId.isEmpty())
+        o[QStringLiteral("group")] = groupId;
+    if (!clip.isEmpty())
+        o[QStringLiteral("clip")] = clip.toJson();
+
     if (isTextual(type) || !text.isEmpty()) {
         QJsonObject s;
         s[QStringLiteral("family")] = style.family;
@@ -498,6 +625,10 @@ PageObject PageObject::fromJson(const QJsonObject &o)
                      o.value(QStringLiteral("w")).toDouble(),
                      o.value(QStringLiteral("h")).toDouble());
     obj.rotation = o.value(QStringLiteral("rotation")).toDouble(0.0);
+    obj.shearX = o.value(QStringLiteral("shearX")).toDouble(0.0);
+    obj.shearY = o.value(QStringLiteral("shearY")).toDouble(0.0);
+    obj.flipH = o.value(QStringLiteral("flipH")).toBool(false);
+    obj.flipV = o.value(QStringLiteral("flipV")).toBool(false);
     obj.opacity = o.value(QStringLiteral("opacity")).toDouble(1.0);
     obj.locked = o.value(QStringLiteral("locked")).toBool(false);
     obj.hidden = o.value(QStringLiteral("hidden")).toBool(false);
@@ -516,6 +647,22 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.wrap = TextWrap::fromJson(o.value(QStringLiteral("wrap")).toObject());
     obj.path = PathSettings::fromJson(o.value(QStringLiteral("path")).toObject());
     obj.anchor = Anchor::fromJson(o.value(QStringLiteral("anchor")).toObject());
+
+    obj.curve = Curve::fromJson(o.value(QStringLiteral("curve")).toObject());
+    obj.shapeId = o.value(QStringLiteral("shape")).toString();
+    for (const QJsonValue &v : o.value(QStringLiteral("shapeParameters")).toArray())
+        obj.shapeParameters.append(qBound(0.0, v.toDouble(), 1.0));
+    // A Smart Shape whose parameters are missing — a file from before one was
+    // added, or a hand edit — takes the shape's own defaults rather than zero,
+    // which would square off every rounded corner in the publication.
+    if (obj.type == ObjectType::SmartShape) {
+        const QVector<double> fallback = Shapes::defaults(obj.shapeId);
+        while (obj.shapeParameters.size() < fallback.size())
+            obj.shapeParameters.append(fallback.at(obj.shapeParameters.size()));
+    }
+    obj.mesh = Mesh::fromJson(o.value(QStringLiteral("mesh")).toObject());
+    obj.groupId = o.value(QStringLiteral("group")).toString();
+    obj.clip = Curve::fromJson(o.value(QStringLiteral("clip")).toObject());
 
     const QJsonObject s = o.value(QStringLiteral("style")).toObject();
     if (!s.isEmpty()) {
@@ -2175,6 +2322,13 @@ QJsonObject Publication::toJson() const
         return a;
     };
 
+    const auto groupArray = [](const QVector<Group> &groups) {
+        QJsonArray a;
+        for (const Group &g : groups)
+            a.append(g.toJson());
+        return a;
+    };
+
     QJsonArray masters;
     for (const Master &m : m_masters) {
         QJsonObject o;
@@ -2187,6 +2341,8 @@ QJsonObject Publication::toJson() const
         }
         if (!m.guides.isEmpty())
             o[QStringLiteral("guides")] = guideArray(m.guides);
+        if (!m.groups.isEmpty())
+            o[QStringLiteral("groups")] = groupArray(m.groups);
         masters.append(o);
     }
     root[QStringLiteral("masters")] = masters;
@@ -2214,6 +2370,8 @@ QJsonObject Publication::toJson() const
                 a.append(l.toJson());
             o[QStringLiteral("layers")] = a;
         }
+        if (!p.groups.isEmpty())
+            o[QStringLiteral("groups")] = groupArray(p.groups);
         if (p.section.start)
             o[QStringLiteral("section")] = p.section.toJson();
         pages.append(o);
@@ -2281,6 +2439,17 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
         return out;
     };
 
+    const auto readGroups = [](const QJsonArray &a) {
+        QVector<Group> out;
+        out.reserve(a.size());
+        for (const QJsonValue &v : a) {
+            const Group g = Group::fromJson(v.toObject());
+            if (!g.id.isEmpty())
+                out.append(g);
+        }
+        return out;
+    };
+
     m_masters.clear();
     for (const QJsonValue &v : root.value(QStringLiteral("masters")).toArray()) {
         const QJsonObject o = v.toObject();
@@ -2293,6 +2462,8 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
         m.dual = o.value(QStringLiteral("dual")).toBool(false);
         m.rightObjects = readObjects(o.value(QStringLiteral("rightObjects")).toArray());
         m.guides = readGuides(o.value(QStringLiteral("guides")).toArray());
+        m.groups = readGroups(o.value(QStringLiteral("groups")).toArray());
+        pruneGroups(m.groups, m.objects);
         m_masters.append(m);
     }
     if (m_masters.isEmpty()) {
@@ -2328,6 +2499,8 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
         p.guides = readGuides(o.value(QStringLiteral("guides")).toArray());
         for (const QJsonValue &lv : o.value(QStringLiteral("layers")).toArray())
             p.layers.append(Layer::fromJson(lv.toObject()));
+        p.groups = readGroups(o.value(QStringLiteral("groups")).toArray());
+        pruneGroups(p.groups, p.objects);
         p.section = Section::fromJson(o.value(QStringLiteral("section")).toObject());
         ensureLayers(p);
         // An object naming a layer the file does not have would be invisible,

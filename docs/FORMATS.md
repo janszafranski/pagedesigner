@@ -109,10 +109,12 @@ apart from any other JSON a file manager meets.
 ```
 
 `type` is one of `rect`, `ellipse`, `line`, `text`, `artistic`, `picture`,
-`pdf`. `layer`, `stuckTo` and `field` are the `P2` additions; `story`,
-`balanceColumns`, `wrap`, `path` and `anchor` are `P3`'s. All are written only
-when they are set. A key at its default is **left out**, which keeps a file
-readable and makes a diff of two saves show only what changed.
+`pdf`, `shape` and `curve`. `layer`, `stuckTo` and `field` are the `P2`
+additions; `story`, `balanceColumns`, `wrap`, `path` and `anchor` are `P3`'s;
+`shearX`, `shearY`, `flipH`, `flipV`, `curve`, `shape`, `shapeParameters`,
+`mesh`, `group` and `clip` are `P4`'s (§2.4). All are written only when they
+are set. A key at its default is **left out**, which keeps a file readable and
+makes a diff of two saves show only what changed.
 
 `fill` and `line` are absent when there is none. That is a deliberate
 difference from version 1, which wrote `""` for "no fill" and used a zero
@@ -201,6 +203,69 @@ property at its own default.
 `basedOn` is the inheritance chain and `next` is the style the paragraph after
 this one takes. A `builtIn` style is one the application ships: it can be
 edited and renamed but not deleted, and `Normal` is the root of every chain.
+
+### 2.4 The `P4` geometry: curves, Smart Shapes, warps and groups
+
+```json
+{
+  "id": "7c20ab41", "type": "curve",
+  "x": 60, "y": 90, "w": 120, "h": 80,
+  "shearX": 0, "shearY": 0, "flipH": false, "flipV": false,
+  "curve": {
+    "fillRule": "even-odd",
+    "subpaths": [
+      { "closed": true,
+        "nodes": [
+          { "p": [0, 0], "o": [20, 0], "t": "smooth" },
+          { "p": [120, 80], "i": [-20, 0], "t": "symmetric" }
+        ] }
+    ]
+  }
+}
+```
+
+**A curve** is a list of subpaths, each a list of nodes. `p` is the node, `i`
+and `o` are its two control handles **as offsets from it**, and `t` is
+`sharp` (the default, left out), `smooth` or `symmetric`. A handle at the
+origin is left out, and a node with neither handle is a corner with straight
+segments either side. `fillRule` is `even-odd` or absent for winding — Combine
+Curves sets even-odd, which is what makes two overlapping outlines a ring
+rather than a disc. There are several subpaths because that operation exists:
+a doughnut is one object with two outlines.
+
+Node coordinates are in the **object's own** space, with the box's top left at
+the origin, and the box is the curve's bounding box. So moving an object moves
+nothing but its `x`/`y`, and resizing one scales its nodes.
+
+**A Smart Shape** is `"type": "shape"` with `shape` naming one of the 24
+(`rectangle`, `star-5`, `speech-bubble`, …) and `shapeParameters` an array of
+numbers in 0…1, in the shape's own order. Parameters are normalised on purpose:
+one slider, one on-canvas handle and one JSON field then serve all 24, and the
+meaning of each number belongs to the shape rather than to the format. A file
+missing a parameter the shape has reads it at the shape's default, so a
+rectangle written before the corner radius existed is not a sharp-cornered
+rectangle by accident.
+
+**A mesh warp** is `mesh`: `columns` and `rows` are **cells**, and `points` is
+a flat array of `(rows + 1) × (columns + 1)` x, y pairs, row by row, in the
+object's own coordinates. `preset` names the gallery entry it came from, or
+`custom`. `enabled`, `warpFills` and `smooth` default to true and are written
+only when false. A mesh whose point count does not match its grid is dropped
+on load: the object is then exactly what it was before it was warped, which is
+the right way for that to fail.
+
+**A group** is a row in a page's or master's `groups` list — `id`, `name`,
+`parent` for a nested group, and `scaleLineWidths` / `scaleText` — and an
+object names the group it is in with `group`. A group is a *name for a set of
+objects*, not a container of them: the objects stay in the page's one flat list
+in paint order. That is what makes grouping four things leave the page looking
+exactly as it did, and what stops a group from having a z-order of its own that
+its members could contradict. A `group` naming a row that is not there, a
+`parent` chain that loops, and a group nothing is in are all dropped on load.
+
+**A crop** is `clip`, a curve in the object's own coordinates. It is kept apart
+from `wrap.outline` deliberately: one is what you see and the other is where
+the text goes (parity E).
 
 ### 2.2 What is written where
 

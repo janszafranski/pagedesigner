@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Curve.h"
 #include "Imposition.h"
+#include "MeshWarp.h"
+#include "SmartShape.h"
 #include "Units.h"
 #include "../text/PathText.h"
 #include "../text/Story.h"
@@ -15,6 +18,7 @@
 #include <QRectF>
 #include <QString>
 #include <QStringList>
+#include <QTransform>
 #include <QVector>
 
 #include <memory>
@@ -33,6 +37,12 @@ enum class ObjectType {
     ArtisticText,
     Picture,
     Pdf,
+    /** A Smart Shape: a shape that is still a shape, with its parameters in
+     *  `shapeId` and `shapeParameters` (`P4`, parity B). */
+    SmartShape,
+    /** Nodes and segments — what the Pencil, the Pen and Convert to Curves
+     *  make (`P4`, parity I). */
+    Curves,
 };
 
 QString typeToken(ObjectType type);
@@ -162,6 +172,15 @@ struct PageObject
     ObjectType type = ObjectType::Rectangle;
     QRectF box;             // points, page coordinates
     double rotation = 0.0;  // degrees clockwise about the box centre
+    /** Shear, in degrees, about the box centre — the Rotate tool's second
+     *  gesture and the Transform panel's Shear X and Shear Y (`X5` p. 76). */
+    double shearX = 0.0;
+    double shearY = 0.0;
+    /** Mirrored left to right, or top to bottom. A flip is not a rotation and
+     *  not a negative size: it is its own property, so that flipping twice
+     *  gives back exactly what there was. */
+    bool flipH = false;
+    bool flipV = false;
     double opacity = 1.0;
     bool locked = false;
     bool hidden = false;
@@ -210,6 +229,39 @@ struct PageObject
     QString source;
     int sourcePage = 1; // which page of a placed PDF
 
+    // --- the `P4` geometry (parity B and I) -------------------------------
+    /** The nodes, for ObjectType::Curves. In the object's own coordinates
+     *  with the box's top left at the origin, so the box is the curve's
+     *  bounding box and moving the object moves nothing but the box. */
+    Curve curve;
+    /** Which Smart Shape, for ObjectType::SmartShape, and its parameters —
+     *  always 0…1, always in the shape's own order (see SmartShape.h). */
+    QString shapeId;
+    QVector<double> shapeParameters;
+    /** The warp envelope over the object, or an unset mesh for none. */
+    Mesh mesh;
+    /** The group the object is in, or empty. Groups are listed on the page
+     *  (see Group), and a group inside a group is expressed by the inner
+     *  group's `parentId` rather than by nesting the objects — which is what
+     *  keeps a page's objects one flat list in paint order. */
+    QString groupId;
+    /** Crop to Shape's outline, in the object's own coordinates. Empty for an
+     *  uncropped object. Kept apart from `wrap.outline` on purpose: one is
+     *  what you see and the other is where the text goes (parity E). */
+    Curve clip;
+
+    /** The transform the object's own geometry sits under: its rotation, its
+     *  shear and its flips, about the box's centre. Everything that has to
+     *  agree about where an object is — the bounds, the hit test, the
+     *  renderer, the handles — goes through this one function. */
+    QTransform transform() const;
+    /** The object's outline in its own coordinates, box top left at the
+     *  origin: the shape for a shape, the nodes for a curve, the box for
+     *  everything else. Includes the mesh warp when one is on. */
+    QPainterPath localPath() const;
+    /** `localPath()` placed on the page: translated to the box and put under
+     *  `transform()`. */
+    QPainterPath outline() const;
     /** The box after rotation — what a marquee and a bounding box have to use. */
     QRectF bounds() const;
     /** True when @a point (page coordinates) is inside the object. */
@@ -217,6 +269,29 @@ struct PageObject
 
     QJsonObject toJson() const;
     static PageObject fromJson(const QJsonObject &o);
+};
+
+/** A group of objects (parity I, "Group / ungroup; enter a group to edit one
+ *  member").
+ *
+ *  A group is a name for a set of objects and not a container of them: the
+ *  objects stay in the page's one flat list, in paint order, and each carries
+ *  the id of the group it is in. That is what makes "group these four things"
+ *  leave the page looking exactly as it did, and what stops a group from
+ *  having a z-order of its own that its members could contradict. */
+struct Group
+{
+    QString id;
+    QString name;
+    /** The group this one is inside, for nested groups. */
+    QString parentId;
+    /** Whether resizing the group scales its members' line widths and type
+     *  (UI spec §9.33). */
+    bool scaleLineWidths = true;
+    bool scaleText = true;
+
+    QJsonObject toJson() const;
+    static Group fromJson(const QJsonObject &o);
 };
 
 struct PageSetup
@@ -360,6 +435,7 @@ struct Master
     QString name;
     QVector<PageObject> objects;
     QVector<Guide> guides;
+    QVector<Group> groups;
     /** A dual master has a left and a right component; its left-hand objects
      *  are the ones in `objects` and the right-hand ones are here. */
     QVector<PageObject> rightObjects;
@@ -381,6 +457,7 @@ struct Page
     QVector<PageObject> objects;
     QVector<Guide> guides;
     QVector<Layer> layers;
+    QVector<Group> groups;
     Section section;
 
     /** The first master, which is "the" master in every place that needs one
@@ -716,6 +793,127 @@ public:
     /** Move @a id to position @a to in the current page's z-order. */
     void reorderObject(const QString &id, int to);
 
+    // --- objects: order, alignment, groups and transforms (parity I) ------
+    // The implementation of this section is in Arrange.cpp. It is the same
+    // class; Publication.cpp is long enough already.
+
+    /** Which end of the z-order, for the four Arrange menu commands. */
+    enum class Order {
+        Front,
+        Forward,
+        Backward,
+        Back,
+    };
+    /** Reorder @a ids, keeping their order relative to one another — which is
+     *  what makes "bring these three to the front" leave the three looking as
+     *  they did. Returns true when anything moved. */
+    bool reorderObjects(const QStringList &ids, Order order);
+
+    /** The edge or centre an alignment lines up. */
+    enum class AlignEdge {
+        Left,
+        HorizontalCentre,
+        Right,
+        Top,
+        VerticalCentre,
+        Bottom,
+    };
+    /** What the alignment is measured against (UI spec §9.3's Relative To). */
+    enum class AlignTo {
+        Selection,
+        Page,
+        Spread,
+        Margins,
+        FirstObject,
+        LastObject,
+    };
+    /** Align @a ids. Returns how many objects moved. */
+    int alignObjects(const QStringList &ids, AlignEdge edge, AlignTo relativeTo);
+    /** Space @a ids evenly along @a axis. A @a spacing of less than zero
+     *  divides the space they already occupy; zero or more sets an explicit
+     *  gap between them, which is the Align panel's Spacing field. Returns how
+     *  many moved. */
+    int distributeObjects(const QStringList &ids, Qt::Orientation axis, AlignTo relativeTo,
+                          double spacing = -1.0);
+    /** The rectangle @a relativeTo names, for the current page. */
+    QRectF alignmentRect(const QStringList &ids, AlignTo relativeTo) const;
+    /** The bounding box of @a ids on the current page. */
+    QRectF boundsOf(const QStringList &ids) const;
+
+    /** The groups of the current page or master. */
+    const QVector<Group> &groups() const;
+    const Group *group(const QString &id) const;
+    /** Group @a ids. A member that is already in a group brings its whole
+     *  group in, nested, so grouping does not tear an existing group apart.
+     *  Returns the new group's id, or empty for fewer than two things. */
+    QString groupObjects(const QStringList &ids);
+    /** Dissolve @a groupId, putting its members back where they were — into
+     *  its own parent group when it had one. Returns the ids freed. */
+    QStringList ungroup(const QString &groupId);
+    /** Every object in @a groupId, including the members of groups inside it,
+     *  in the page's paint order. */
+    QStringList objectsInGroup(const QString &groupId) const;
+    /** The outermost group @a objectId is in, or empty. This is what a click
+     *  selects: clicking one member of a group selects the group. */
+    QString outermostGroup(const QString &objectId) const;
+    /** The group @a objectId is in that sits directly inside @a within, or
+     *  empty — how Enter Group descends one level at a time. */
+    QString groupWithin(const QString &objectId, const QString &within) const;
+    void setGroupProperties(const QString &groupId, bool scaleLineWidths, bool scaleText);
+
+    void setObjectsLocked(const QStringList &ids, bool locked);
+    /** Unlock every locked object on the current page. Returns how many. */
+    int unlockAll();
+
+    /** Rotate @a ids by @a degrees about @a centre, or about the selection's
+     *  own centre when @a centre is null — so rotating several objects turns
+     *  them as one thing rather than each on the spot. */
+    int rotateObjects(const QStringList &ids, double degrees, const QPointF &centre = QPointF(),
+                      bool haveCentre = false);
+    int shearObjects(const QStringList &ids, double degreesX, double degreesY);
+    /** Mirror @a ids about the centre of their bounding box. */
+    int flipObjects(const QStringList &ids, Qt::Orientation axis);
+
+    /** Copy @a ids, offset by @a offset. Returns the copies' ids. Groups are
+     *  copied as groups. */
+    QStringList duplicateObjects(const QStringList &ids, const QPointF &offset);
+    /** Replicate (step and repeat), §14.8. */
+    struct Replication
+    {
+        int across = 2;
+        int down = 1;
+        /** The step from one copy to the next. When `useGap` is set these are
+         *  the *gaps* between the copies instead, and the step is the object's
+         *  size plus the gap. */
+        double offsetX = 0;
+        double offsetY = 0;
+        bool useGap = false;
+        /** Stagger alternate rows by half a step — a brick pattern. */
+        bool stagger = false;
+    };
+    QStringList replicateObjects(const QStringList &ids, const Replication &setup);
+
+    // --- curves ----------------------------------------------------------
+    /** Turn @a id into an ObjectType::Curves object with the same outline.
+     *  Returns false for something that has no outline to convert — a text
+     *  frame's story, for one. */
+    bool convertToCurves(const QString &id);
+    /** Make @a ids into one curve of several subpaths, even-odd filled — so
+     *  two overlapping discs become a ring. Returns the surviving object's
+     *  id. */
+    QString combineCurves(const QStringList &ids);
+    /** Join @a ids' outlines with @a op. The bottom object's properties are
+     *  the ones that survive, as they do in PagePlus. */
+    QString joinOutlines(const QStringList &ids, BooleanOp op);
+    /** Crop the objects in @a ids to the topmost one's outline, and take the
+     *  topmost away. Returns how many were cropped. */
+    int cropToShape(const QStringList &ids);
+    /** Split a curve's subpaths into separate objects — Arrange ▸ Split.
+     *  Returns the ids the split produced, the original's included. */
+    QStringList splitCurve(const QString &id);
+    /** Give @a id a warp, or take its warp away with an unset mesh. */
+    bool setMesh(const QString &id, const Mesh &mesh);
+
     /** Run a composite operation as **one** change.
      *
      *  Between `beginBulk()` and `endBulk()` the change signals are held
@@ -781,6 +979,13 @@ private:
      *  the operations that are about frames rather than about one page. */
     QVector<PageObject *> allTextObjects();
     QVector<const PageObject *> allTextObjects() const;
+    /** The groups of the page or master being edited, to change. */
+    QVector<Group> &mutableGroups();
+    /** Drop groups nothing is in, free objects that name a group which is not
+     *  there, and break a parent cycle — so a hand-edited or truncated file
+     *  opens with a group structure that makes sense. Defined in Arrange.cpp
+     *  with the rest of the object operations. */
+    static void pruneGroups(QVector<Group> &groups, QVector<PageObject> &objects);
 
     QString m_name = QStringLiteral("Untitled Publication");
     Units::Unit m_unit = Units::Unit::Millimetres;

@@ -42,8 +42,15 @@ set(APP_SOURCES
     src/Tokens.h
     src/UiSpec.cpp
     src/UiSpec.h
+    src/doc/Arrange.cpp
+    src/doc/Curve.cpp
+    src/doc/Curve.h
     src/doc/Imposition.cpp
     src/doc/Imposition.h
+    src/doc/MeshWarp.cpp
+    src/doc/MeshWarp.h
+    src/doc/SmartShape.cpp
+    src/doc/SmartShape.h
     src/doc/PagcFile.cpp
     src/doc/PagcFile.h
     src/doc/PppImport.cpp
