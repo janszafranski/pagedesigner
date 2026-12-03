@@ -449,6 +449,19 @@ QJsonObject PageObject::toJson() const
             o[QStringLiteral("sourcePage")] = sourcePage;
     }
 
+    // The `P3` additions. Each is written only when it is set, the same rule
+    // the rest of the object follows (docs/FORMATS.md §2.1).
+    if (!storyId.isEmpty())
+        o[QStringLiteral("story")] = storyId;
+    if (balanceColumns)
+        o[QStringLiteral("balanceColumns")] = true;
+    if (wrap.isOn())
+        o[QStringLiteral("wrap")] = wrap.toJson();
+    if (path.isOn())
+        o[QStringLiteral("path")] = path.toJson();
+    if (anchor.isAnchored())
+        o[QStringLiteral("anchor")] = anchor.toJson();
+
     if (isTextual(type) || !text.isEmpty()) {
         QJsonObject s;
         s[QStringLiteral("family")] = style.family;
@@ -498,6 +511,11 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.text = o.value(QStringLiteral("text")).toString();
     obj.source = o.value(QStringLiteral("source")).toString();
     obj.sourcePage = o.value(QStringLiteral("sourcePage")).toInt(1);
+    obj.storyId = o.value(QStringLiteral("story")).toString();
+    obj.balanceColumns = o.value(QStringLiteral("balanceColumns")).toBool(false);
+    obj.wrap = TextWrap::fromJson(o.value(QStringLiteral("wrap")).toObject());
+    obj.path = PathSettings::fromJson(o.value(QStringLiteral("path")).toObject());
+    obj.anchor = Anchor::fromJson(o.value(QStringLiteral("anchor")).toObject());
 
     const QJsonObject s = o.value(QStringLiteral("style")).toObject();
     if (!s.isEmpty()) {
@@ -779,6 +797,8 @@ Publication::Publication(QObject *parent)
     m_pages.append(page);
     ensureLayers(m_pages[0]);
     m_currentLayer = m_pages[0].layers.first().id;
+
+    m_textStyles = Text::StyleSheet::withDefaults();
 }
 
 Publication *Publication::createDefault(QObject *parent)
@@ -2210,6 +2230,20 @@ QJsonObject Publication::toJson() const
             assets[k] = m_assets.value(k);
         root[QStringLiteral("assets")] = assets;
     }
+
+    // The stories, in the order they were made, and the style sheet. They are
+    // publication-level and not page-level because a story is not on a page —
+    // its frames are, and they can be on any number of them.
+    if (!m_storyOrder.isEmpty()) {
+        QJsonArray stories;
+        for (const QString &id : m_storyOrder) {
+            const auto found = m_stories.constFind(id);
+            if (found != m_stories.cend())
+                stories.append(found->toJson());
+        }
+        root[QStringLiteral("stories")] = stories;
+    }
+    root[QStringLiteral("textStyles")] = m_textStyles.toJson();
     return root;
 }
 
@@ -2313,6 +2347,27 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
     for (auto it = assets.constBegin(); it != assets.constEnd(); ++it)
         m_assets.insert(it.key(), it.value().toString());
 
+    m_stories.clear();
+    m_storyOrder.clear();
+    m_layouts.clear();
+    const QJsonArray stories = root.value(QStringLiteral("stories")).toArray();
+    for (const QJsonValue &value : stories) {
+        Text::Story story = Text::Story::fromJson(value.toObject());
+        if (story.id.isEmpty())
+            story.id = newId();
+        if (!m_stories.contains(story.id))
+            m_storyOrder.append(story.id);
+        m_stories.insert(story.id, story);
+    }
+    const QJsonObject styles = root.value(QStringLiteral("textStyles")).toObject();
+    m_textStyles = styles.isEmpty() ? Text::StyleSheet::withDefaults()
+                                    : Text::StyleSheet::fromJson(styles);
+    // A text frame read from a file written before this phase has words in
+    // `text` and no story. It gets one, so that every text object in a loaded
+    // publication is the same kind of thing and nothing downstream has to
+    // know which era its file came from.
+    adoptLooseText();
+
     m_current = qBound(0, root.value(QStringLiteral("currentPage")).toInt(0), m_pages.size() - 1);
     // Undo restores a snapshot through here, and a snapshot taken while a
     // master was being edited has to come back to that master — otherwise
@@ -2325,6 +2380,7 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
     Q_EMIT editingMasterChanged(m_editingMaster);
     Q_EMIT layersChanged();
     Q_EMIT guidesChanged();
+    Q_EMIT storiesChanged();
     Q_EMIT structureChanged();
     Q_EMIT changed();
     return true;
@@ -2345,6 +2401,12 @@ void Publication::setModified(bool modified)
 
 void Publication::touch()
 {
+    // The laid-out stories are a cache over the document and nothing else, so
+    // any change at all invalidates the lot. Working out which stories a
+    // change could possibly have affected would be a second model of the
+    // dependencies between objects, frames and pages, and the first one it
+    // got wrong would be a publication that drew stale text.
+    m_layouts.clear();
     setModified(true);
     Q_EMIT changed();
 }

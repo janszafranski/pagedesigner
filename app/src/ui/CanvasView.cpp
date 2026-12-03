@@ -3,13 +3,13 @@
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
 #include "Render.h"
+#include "TextEditor.h"
 
 #include <QApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
-#include <QTextEdit>
 #include <QTextOption>
 #include <QWheelEvent>
 #include <QtMath>
@@ -66,6 +66,8 @@ CanvasView::CanvasView(QWidget *parent)
 {
     setFocusPolicy(Qt::StrongFocus);
     viewport()->setMouseTracking(true);
+    m_text = new TextEditor(this);
+    connect(m_text, &TextEditor::changed, this, &CanvasView::textEditingChanged);
     setMinimumSize(Tokens::px(QStringLiteral("region-canvas-min-w"), 320),
                    Tokens::px(QStringLiteral("region-canvas-min-h"), 240));
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
@@ -76,7 +78,8 @@ CanvasView::CanvasView(QWidget *parent)
     for (const QString &name : viewOptionNames()) {
         const bool off = name == QLatin1String("dot-grid")
             || name == QLatin1String("baseline-grid")
-            || name == QLatin1String("crosshair");
+            || name == QLatin1String("crosshair")
+            || name == QLatin1String("formatting-marks");
         m_viewOptions.insert(name, !off);
     }
 }
@@ -162,7 +165,12 @@ QStringList CanvasView::viewOptionNames()
             QStringLiteral("row-and-column-guides"), QStringLiteral("bleed-guides"),
             QStringLiteral("dot-grid"),            QStringLiteral("baseline-grid"),
             QStringLiteral("crosshair"),           QStringLiteral("frame-edges"),
-            QStringLiteral("master-page-objects"), QStringLiteral("snapping"),
+            QStringLiteral("master-page-objects"),
+            // The two `P3` additions, both named after their View menu items
+            // (UI spec §3): the paragraph and space marks, and the arrows
+            // between linked frames plus the overflow indicator.
+            QStringLiteral("formatting-marks"),    QStringLiteral("text-flow-indicators"),
+            QStringLiteral("snapping"),
             QStringLiteral("snap-grid"),           QStringLiteral("snap-guides"),
             QStringLiteral("snap-margins"),        QStringLiteral("snap-objects"),
             QStringLiteral("snap-dynamic-guides")};
@@ -1124,6 +1132,20 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    if (m_tool == QLatin1String("frame-text") || m_tool == QLatin1String("artistic-text")) {
+        // Clicking an existing text frame with a text tool puts a caret in it;
+        // dragging on empty paper draws a new one. That is what PagePlus does
+        // and it is why the Text tool is not modal.
+        const QString hit = objectAt(page);
+        const PageObject *over = hit.isEmpty() ? nullptr : m_publication->object(hit);
+        if (over && Doc::isTextual(over->type) && over->field == Doc::Field::None) {
+            setSelection({hit});
+            beginTextEdit(hit);
+            m_drag = Drag::None;
+            return;
+        }
+    }
+
     if (m_tool != QLatin1String("pointer")) {
         m_drag = Drag::Create;
         m_marquee = QRectF(page, page);
@@ -1131,7 +1153,17 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     }
 
     // --- the Pointer tool ---
-    endTextEdit();
+    // A click inside the text being edited moves the caret rather than
+    // selecting the frame: once there is a caret in a story, the story is what
+    // the pointer is pointing at.
+    if (m_text && m_text->isActive()) {
+        const bool extend = event->modifiers() & Qt::ShiftModifier;
+        if (m_text->clickAt(page, extend)) {
+            m_drag = Drag::None;
+            return;
+        }
+        endTextEdit();
+    }
 
     const Handle handle = handleAt(vp);
     if (handle != NoHandle) {
@@ -1194,6 +1226,12 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
+
+    if (m_text && m_text->isActive() && m_drag == Drag::None
+        && (event->buttons() & Qt::LeftButton)) {
+        m_text->dragTo(page);
+        return;
+    }
 
     if (m_drag == Drag::None) {
         if (m_tool == QLatin1String("pointer")) {
@@ -1489,7 +1527,22 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         }
         PageObject o = newObjectFor(box);
         m_undo->begin();
-        const QString id = m_publication->addObject(o);
+        QString id;
+        if (Doc::isTextual(o.type)) {
+            // A text frame comes with a story of its own, so there is no such
+            // thing as a frame with nowhere to put the words. The tool's own
+            // defaults — the inset, the frame edge, the starting point size —
+            // go on top of what the publication made.
+            id = m_publication->addTextFrame(o.box, o.type);
+            PageObject frame = *m_publication->object(id);
+            frame.style = o.style;
+            frame.fill = o.fill;
+            frame.line = o.line;
+            frame.lineWidth = o.lineWidth;
+            m_publication->updateObject(frame);
+        } else {
+            id = m_publication->addObject(o);
+        }
         m_undo->commit(QStringLiteral("Draw %1").arg(Doc::typeName(o.type)));
         m_undo->breakMerge();
         m_marquee = QRectF();
@@ -1562,6 +1615,15 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
         return;
     }
     const QPointF at = toPage(event->position());
+    if (m_text && m_text->isActive() && !m_text->frameAt(at).isEmpty()) {
+        // A double-click in text selects a word, a triple-click the
+        // paragraph — the behaviour every text surface on the desktop has.
+        if (event->flags().testFlag(Qt::MouseEventCreatedDoubleClick))
+            m_text->selectWordAt(at);
+        else
+            m_text->selectParagraphAt(at);
+        return;
+    }
     const QString hit = objectAt(at);
     if (hit.isEmpty()) {
         // Nothing of the page's own here: a double-click on a master object is
@@ -1610,8 +1672,46 @@ void CanvasView::wheelEvent(QWheelEvent *event)
     QAbstractScrollArea::wheelEvent(event);
 }
 
+bool CanvasView::event(QEvent *event)
+{
+    // Typing an "s" into a text frame and pressing the Smart Shapes tool's
+    // shortcut are the same key press, and Qt offers it to the shortcut
+    // first. While there is a caret in a story the text wins: a letter is a
+    // letter. Anything with Control or Alt in it is a command and still goes
+    // to the menus, which is what keeps Ctrl+S saving while typing.
+    if (event->type() == QEvent::ShortcutOverride && isEditingText()) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        const bool chord = key->modifiers().testFlag(Qt::ControlModifier)
+            || key->modifiers().testFlag(Qt::AltModifier)
+            || key->modifiers().testFlag(Qt::MetaModifier);
+        const bool navigation = key->key() == Qt::Key_Backspace || key->key() == Qt::Key_Delete
+            || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter
+            || key->key() == Qt::Key_Tab || key->key() == Qt::Key_Home
+            || key->key() == Qt::Key_End || key->key() == Qt::Key_Left
+            || key->key() == Qt::Key_Right || key->key() == Qt::Key_Up
+            || key->key() == Qt::Key_Down;
+        const bool typed = !key->text().isEmpty() && key->text().at(0).isPrint();
+        if (!chord && (typed || navigation)) {
+            event->accept();
+            return true;
+        }
+    }
+    return QAbstractScrollArea::event(event);
+}
+
 void CanvasView::keyPressEvent(QKeyEvent *event)
 {
+    // With a caret in a story, the keyboard belongs to the text — except for
+    // Escape, which leaves it, and for the chords the editor declines so that
+    // the menus' shortcuts still work while typing.
+    if (m_text && m_text->isActive() && event->key() != Qt::Key_Escape) {
+        if (m_text->keyPress(event)) {
+            refreshMisspellings();
+            event->accept();
+            return;
+        }
+    }
+
     switch (event->key()) {
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
@@ -1720,81 +1820,83 @@ void CanvasView::leaveEvent(QEvent *event)
 
 // ------------------------------------------------------------ text editing
 
-bool CanvasView::isEditingText() const
-{
-    return m_editor != nullptr;
-}
-
 void CanvasView::beginTextEdit(const QString &id)
 {
-    if (!m_publication)
+    if (!m_publication || !m_text)
         return;
     const PageObject *o = m_publication->object(id);
-    if (!o || !Doc::isTextual(o->type) || o->locked)
+    if (!o || !Doc::isTextual(o->type))
         return;
+    if (o->locked) {
+        Q_EMIT hint(QStringLiteral("That frame is locked. Unlock it to type in it."));
+        return;
+    }
     if (o->field != Doc::Field::None) {
         Q_EMIT hint(QStringLiteral("That is a page-number field. It is filled in from the "
                                    "publication, not typed."));
         return;
     }
-    if (m_editingId == id && m_editor)
+    if (!m_text->begin(id))
         return;
-    endTextEdit();
 
-    m_editingId = id;
-    m_editor = new QTextEdit(viewport());
-    m_editor->setFrameShape(QFrame::NoFrame);
-    m_editor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_editor->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_editor->setAcceptRichText(false);
-    m_editor->setPlainText(o->text);
-    m_editor->setFont(Render::fontFor(*o, scale()));
-    m_editor->setAlignment(o->style.align);
-    m_editor->setWordWrapMode(o->type == ObjectType::TextFrame ? QTextOption::WordWrap
-                                                               : QTextOption::NoWrap);
-    QPalette pal = m_editor->palette();
-    pal.setColor(QPalette::Text, o->style.colour);
-    pal.setColor(QPalette::Base, Qt::transparent);
-    m_editor->setPalette(pal);
-
-    const QRectF r = toViewport(Render::textRect(*o));
-    m_editor->setGeometry(r.toRect());
-    m_editor->show();
-    m_editor->setFocus(Qt::OtherFocusReason);
-    m_editor->moveCursor(QTextCursor::End);
-
-    // Every keystroke goes into the document straight away, coalesced into one
-    // undo entry per frame, so closing the window never loses what was typed.
-    connect(m_editor, &QTextEdit::textChanged, this, [this] {
-        if (!m_publication || !m_undo || !m_editor)
-            return;
-        const PageObject *current = m_publication->object(m_editingId);
-        if (!current || current->text == m_editor->toPlainText())
-            return;
-        PageObject edited = *current;
-        edited.text = m_editor->toPlainText();
-        m_undo->begin();
-        m_publication->updateObject(edited);
-        m_undo->commit(QStringLiteral("Type Text"), QStringLiteral("text:") + m_editingId);
-    });
-
-    Q_EMIT hint(QStringLiteral("Type into the frame. Escape, or a click outside it, finishes."));
+    setFocus(Qt::OtherFocusReason);
+    Q_EMIT hint(m_publication->nextFrame(id).isEmpty()
+                    ? QStringLiteral("Type into the frame. Escape, or a click outside it, "
+                                     "finishes.")
+                    : QStringLiteral("Type into the frame. The text carries on into the next "
+                                     "frame of the chain."));
+    Q_EMIT textEditingChanged();
     viewport()->update();
 }
 
 void CanvasView::endTextEdit()
 {
-    if (!m_editor)
+    if (!m_text || !m_text->isActive())
         return;
-    // The text is already in the document — the editor writes through on every
-    // change — so this only has to close the editor and seal the undo entry.
-    QTextEdit *editor = m_editor;
-    m_editor = nullptr;
-    m_editingId.clear();
-    editor->deleteLater();
-    if (m_undo)
-        m_undo->breakMerge();
-    setFocus(Qt::OtherFocusReason);
+    // Nothing to write back: every keystroke went into the story as it was
+    // typed, which is also why closing the window cannot lose anything.
+    m_text->end();
+    Q_EMIT textEditingChanged();
+    viewport()->update();
+}
+
+bool CanvasView::isEditingText() const
+{
+    return m_text && m_text->isActive();
+}
+
+void CanvasView::setSpellAsYouType(bool on)
+{
+    if (m_spellAsYouType == on)
+        return;
+    m_spellAsYouType = on;
+    refreshMisspellings();
+}
+
+void CanvasView::refreshMisspellings()
+{
+    // Spell-as-you-type. Checking happens here, once per edit, and the result
+    // is handed to the renderer — so drawing a page never runs a spell check,
+    // which is what keeps a hundred-page publication scrolling.
+    if (!m_publication || !m_spellAsYouType || !m_text || !m_text->isActive()) {
+        if (!m_misspellings.isEmpty()) {
+            m_misspellings.clear();
+            viewport()->update();
+        }
+        return;
+    }
+    const Text::Story *story = m_publication->story(m_text->storyId());
+    if (!story)
+        return;
+    if (!m_speller) {
+        m_speller = new Text::SpellChecker;
+        m_speller->setLanguage(m_publication->textStyles().baseChar().language);
+    }
+    QVector<QPair<int, int>> found;
+    if (m_speller->isAvailable())
+        for (const Text::Misspelling &miss : m_speller->check(story->plainText()))
+            found.append({miss.offset, miss.length});
+    m_misspellings.insert(m_text->storyId(), found);
     viewport()->update();
 }
 
@@ -1843,11 +1945,17 @@ void CanvasView::paintEvent(QPaintEvent *event)
             viewOption(QStringLiteral("frame-edges")) && m_viewMode != ViewMode::Booklet;
         options.showMaster = viewOption(QStringLiteral("master-page-objects"));
         options.pageIndex = place.page;
-        if (!m_editingId.isEmpty())
-            options.skip.insert(m_editingId); // the editor is drawing it
+        options.formattingMarks = viewOption(QStringLiteral("formatting-marks"));
+        options.flowIndicators = viewOption(QStringLiteral("text-flow-indicators"));
+        options.misspellings = m_misspellings.isEmpty() ? nullptr : &m_misspellings;
 
         p.save();
         p.setClipRect(v.adjusted(-1, -1, 1, 1));
+        // The selection goes under the text and the caret over it — the same
+        // order a text editor draws them in, and the reason the selection is
+        // a wash rather than a box.
+        if (m_text && m_text->isActive())
+            m_text->paintBehind(p, options, place.page);
         if (onMaster) {
             Render::paintMasterObjects(p, m_publication, m_publication->editingMaster(),
                                        options);
@@ -1855,6 +1963,8 @@ void CanvasView::paintEvent(QPaintEvent *event)
             options.masterTint = true;
             Render::paintPage(p, m_publication, place.page, options);
         }
+        if (m_text && m_text->isActive())
+            m_text->paintOver(p, options, place.page);
         p.restore();
 
         if (m_viewMode != ViewMode::Booklet)

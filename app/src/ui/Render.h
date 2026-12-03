@@ -40,15 +40,41 @@ struct Options
     bool showMaster = true;
     /** Objects not to draw — the one the text editor is drawing itself. */
     QSet<QString> skip;
+    /** Draw paragraph marks, spaces and tabs (View ▸ Formatting Marks). Screen
+     *  furniture, so off for a thumbnail and for print. */
+    bool formattingMarks = false;
+    /** Draw the overflow indicator and the arrows between linked frames
+     *  (View ▸ Text Flow Indicators). Screen furniture too. */
+    bool flowIndicators = true;
+    /** Mark misspelled words with a wavy underline — spell-as-you-type. The
+     *  caller passes the ranges it has already checked, so that drawing a
+     *  page never runs a spell check. Keyed by story id. */
+    const QHash<QString, QVector<QPair<int, int>>> *misspellings = nullptr;
 
     QPointF map(const QPointF &pagePoint) const;
     QRectF map(const QRectF &pageRect) const;
 };
 
-/** The font @a o's text is set in, at @a scale. */
+/** The font @a o's text is set in, at @a scale. The object's own TextStyle,
+ *  which is what a field object's string is set in; story text is set in the
+ *  formats the story carries and goes through the layout instead. */
 QFont fontFor(const Doc::PageObject &o, double scale);
 /** The rectangle text sits in inside @a o, after its inset. */
 QRectF textRect(const Doc::PageObject &o);
+
+/** One laid-out line, drawn. Public because the canvas draws the line the
+ *  caret is on itself while a frame is being edited. */
+void paintLine(QPainter &p, const Text::Line &line, const Options &options);
+
+/** The story @a frame shows, as the flow put it in this frame. Does nothing
+ *  for a frame with no story — a field object, or one from a file written
+ *  before stories existed. */
+void paintStory(QPainter &p, const Doc::Publication *publication, const Doc::PageObject &frame,
+                const Options &options);
+
+/** Artistic text set along its path (`X5` p. 114). */
+void paintPathText(QPainter &p, const Doc::Publication *publication,
+                   const Doc::PageObject &object, const Options &options);
 
 /** One object. */
 void paintObject(QPainter &p, const Doc::Publication *publication, const Doc::PageObject &o,

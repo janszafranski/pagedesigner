@@ -35,6 +35,12 @@ QImage decodeAsset(const QString &dataUri)
     return img;
 }
 
+/** The overflow indicator and the chain arrows (View ▸ Text Flow
+ *  Indicators). Declared here because paintObject draws it and it is screen
+ *  furniture rather than part of the public interface. */
+void paintFlowIndicator(QPainter &p, const Doc::Publication *publication, const PageObject &frame,
+                        const Options &options);
+
 } // namespace
 
 QFont fontFor(const PageObject &o, double scale)
@@ -65,6 +71,277 @@ QRectF Options::map(const QRectF &pageRect) const
 {
     return QRectF(map(pageRect.topLeft()), map(pageRect.bottomRight())).normalized();
 }
+
+
+// ------------------------------------------------------------------- text ---
+// Story text is drawn from the flow, line by line and item by item: the
+// layout has already decided where every word goes, and drawing is only
+// putting the ink down. Nothing here measures anything or decides a line
+// break, which is what keeps the screen, the thumbnail and the printed page
+// identical.
+
+void paintLine(QPainter &p, const Text::Line &line, const Options &options)
+{
+    const double scale = options.scale;
+
+    if (!line.marker.isEmpty()) {
+        p.setPen(line.markerFormat.colour);
+        p.setFont(line.markerFormat.font(scale));
+        p.drawText(options.map(QPointF(line.markerX,
+                                       line.baseline + line.markerFormat.baselineOffset())),
+                   line.marker);
+    }
+
+    for (const Text::Item &item : line.items) {
+        if (!item.anchoredObject.isEmpty())
+            continue; // the object draws itself, where placeAnchoredObjects put it
+        if (item.text.isEmpty())
+            continue;
+
+        const QFont font = item.format.font(scale);
+        const double baseline = line.baseline + item.format.baselineOffset();
+        const QPointF origin = options.map(QPointF(item.x, baseline));
+
+        if (item.isSpace || item.isTab) {
+            if (options.formattingMarks) {
+                // A space is a mid dot and a tab an arrow — the convention
+                // every application that offers formatting marks uses.
+                p.setPen(token("formatting-mark", QColor(120, 150, 190, 170)));
+                p.setFont(font);
+                p.drawText(origin, item.isTab ? QStringLiteral("\u2192")
+                                              : QString(item.text.size(), QChar(0x00B7)));
+            }
+            continue;
+        }
+
+        p.setPen(item.format.colour);
+        p.setFont(font);
+        p.drawText(origin, item.text);
+
+        // The decorations, drawn rather than asked of the font: the
+        // specification lists seven underline styles and QFont has one.
+        if (item.format.underline || item.format.strikethrough) {
+            const QFontMetricsF metrics(font);
+            QPen pen(item.format.colour);
+            pen.setWidthF(qMax(1.0, item.format.effectiveSize() * scale / 14.0));
+            const double width = item.width * scale;
+            if (item.format.underline
+                && item.format.underlineStyle != Text::UnderlineStyle::None) {
+                switch (item.format.underlineStyle) {
+                case Text::UnderlineStyle::Dotted:
+                    pen.setStyle(Qt::DotLine);
+                    break;
+                case Text::UnderlineStyle::Dashed:
+                    pen.setStyle(Qt::DashLine);
+                    break;
+                case Text::UnderlineStyle::Thick:
+                    pen.setWidthF(pen.widthF() * 2.0);
+                    break;
+                default:
+                    break;
+                }
+                p.setPen(pen);
+                const double y = origin.y() + metrics.underlinePos();
+                if (item.format.underlineStyle == Text::UnderlineStyle::Wavy) {
+                    // A wave, which is also what a misspelling is marked with.
+                    QPainterPath wave;
+                    const double step = qMax(1.5, 2.0 * scale);
+                    wave.moveTo(origin.x(), y);
+                    bool up = true;
+                    for (double x = origin.x(); x < origin.x() + width; x += step) {
+                        wave.lineTo(x + step, y + (up ? -step / 2.0 : step / 2.0));
+                        up = !up;
+                    }
+                    p.strokePath(wave, pen);
+                } else {
+                    p.drawLine(QPointF(origin.x(), y), QPointF(origin.x() + width, y));
+                    if (item.format.underlineStyle == Text::UnderlineStyle::Double) {
+                        const double second = y + pen.widthF() * 2.0;
+                        p.drawLine(QPointF(origin.x(), second),
+                                   QPointF(origin.x() + width, second));
+                    }
+                }
+            }
+            if (item.format.strikethrough) {
+                pen.setStyle(Qt::SolidLine);
+                p.setPen(pen);
+                const double y = origin.y() - metrics.strikeOutPos();
+                p.drawLine(QPointF(origin.x(), y), QPointF(origin.x() + width, y));
+            }
+        }
+    }
+
+    if (line.hyphenated && options.formattingMarks) {
+        // The hyphen itself is part of the item's text, drawn above. This
+        // marks that it was put there by the hyphenator rather than typed.
+        p.setPen(token("formatting-mark", QColor(120, 150, 190, 170)));
+        const QPointF at = options.map(QPointF(line.x + line.width, line.baseline));
+        p.drawLine(at + QPointF(1, -2), at + QPointF(1, 2));
+    }
+
+    if (options.formattingMarks && line.lastOfParagraph) {
+        p.setPen(token("formatting-mark", QColor(120, 150, 190, 170)));
+        p.setFont(line.markerFormat.font(scale));
+        p.drawText(options.map(QPointF(line.x + line.width + 1, line.baseline)),
+                   QStringLiteral("\u00B6"));
+    }
+}
+
+void paintStory(QPainter &p, const Doc::Publication *publication, const PageObject &frame,
+                const Options &options)
+{
+    if (!publication || frame.storyId.isEmpty())
+        return;
+    const Text::Result &result = publication->layoutFor(frame.storyId);
+    const Text::FrameResult *mine = result.frame(frame.id);
+    if (!mine)
+        return;
+
+    for (const Text::Line &line : mine->lines)
+        paintLine(p, line, options);
+
+    // Spell-as-you-type. The caller does the checking and passes the ranges,
+    // so drawing a page never runs a spell check — which matters at the scale
+    // of a hundred-page book.
+    if (!options.misspellings)
+        return;
+    const auto found = options.misspellings->constFind(frame.storyId);
+    if (found == options.misspellings->cend())
+        return;
+    const Text::Story *story = publication->story(frame.storyId);
+    if (!story)
+        return;
+    QPen pen(token("danger", QColor("#c0392b")));
+    pen.setWidthF(qMax(1.0, options.scale));
+    for (const auto &range : *found) {
+        const Text::Range selection(story->fromOffset(range.first),
+                                    story->fromOffset(range.first + range.second));
+        for (const QRectF &rect : Text::selectionRects(result, selection, frame.id)) {
+            QPainterPath wave;
+            const QRectF mapped = options.map(rect);
+            const double step = qMax(1.5, 2.0 * options.scale);
+            const double y = mapped.bottom() - 1;
+            wave.moveTo(mapped.left(), y);
+            bool up = true;
+            for (double x = mapped.left(); x < mapped.right(); x += step) {
+                wave.lineTo(x + step, y + (up ? -step / 2.0 : step / 2.0));
+                up = !up;
+            }
+            p.strokePath(wave, pen);
+        }
+    }
+}
+
+void paintPathText(QPainter &p, const Doc::Publication *publication, const PageObject &object,
+                   const Options &options)
+{
+    if (!publication || object.storyId.isEmpty())
+        return;
+    const Text::Story *story = publication->story(object.storyId);
+    if (!story || story->isEmpty())
+        return;
+
+    const QRectF box = object.box.normalized();
+    const QPainterPath path = Text::pathFor(object.path.kind, QRectF(QPointF(0, 0), box.size()),
+                                            object.path.points);
+    if (path.isEmpty())
+        return;
+
+    // Path text is one paragraph: a path has one direction and a second line
+    // would have nowhere to go.
+    const Text::Paragraph &paragraph = story->paragraphs.first();
+    const Text::StyleSheet &styles = publication->textStyles();
+    QString text;
+    QVector<double> widths;
+    QVector<Text::ResolvedChar> formats;
+    int at = 0;
+    for (const Text::Run &run : paragraph.runs) {
+        Text::ResolvedChar resolved = styles.resolve(*story, paragraph, run.format);
+        const QFontMetricsF metrics(resolved.font(1.0));
+        for (int i = 0; i < run.length && at + i < paragraph.text.size(); ++i) {
+            const QString glyph = resolved.applyCase(paragraph.text.mid(at + i, 1));
+            text += glyph;
+            widths.append(metrics.horizontalAdvance(glyph));
+            formats.append(resolved);
+        }
+        at += run.length;
+    }
+    if (text.isEmpty())
+        return;
+
+    const Text::PathLayout laid = Text::layoutOnPath(
+        path, text, widths, formats, Text::alignFromQt(object.style.align), object.path.fit);
+
+    for (const Text::PlacedGlyph &glyph : laid.glyphs) {
+        p.save();
+        const QPointF at = options.map(box.topLeft() + glyph.position);
+        p.translate(at);
+        p.rotate(glyph.angle);
+        p.setPen(glyph.format.colour);
+        p.setFont(glyph.format.font(options.scale));
+        p.drawText(QPointF(0, 0), glyph.text);
+        p.restore();
+    }
+}
+
+namespace {
+
+void paintFlowIndicator(QPainter &p, const Doc::Publication *publication, const PageObject &frame,
+                        const Options &options)
+{
+    const Text::Story *story = publication->storyForFrame(frame.id);
+    if (!story)
+        return;
+    const QRectF v = options.map(frame.box.normalized());
+    const int at = story->indexOfFrame(frame.id);
+    const bool hasNext = at >= 0 && at + 1 < story->frames.size();
+    const bool hasPrevious = at > 0;
+
+    // The box at the bottom right says whether there is more text than this
+    // frame holds: filled and red when it overflows with nowhere to go,
+    // outlined with an arrow when the text carries on into another frame.
+    const Text::Result &result = publication->layoutFor(frame.storyId);
+    const Text::FrameResult *mine = result.frame(frame.id);
+    const bool endsHere = mine && mine->to == story->end();
+    const double size = 9.0;
+
+    if (hasPrevious) {
+        // An inbox mark at the top left: the text started somewhere else.
+        const QRectF mark(v.left() - size - 1, v.top() - 1, size, size);
+        p.setPen(QPen(token("accent", QColor("#2f6fd0")), 1));
+        p.setBrush(token("surface", QColor("#f4f6f8")));
+        p.drawRect(mark);
+        p.drawLine(mark.center() + QPointF(-2, 0), mark.center() + QPointF(2, 0));
+        p.drawLine(mark.center() + QPointF(0, -2), mark.center() + QPointF(2, 0));
+        p.drawLine(mark.center() + QPointF(0, 2), mark.center() + QPointF(2, 0));
+    }
+
+    if (endsHere && !hasNext)
+        return; // nothing more to say: the story ends in this frame
+
+    const QRectF mark(v.right() + 1, v.bottom() - size, size, size);
+    if (!endsHere && !hasNext) {
+        // The overflow indicator (parity E). Red and filled, because text
+        // nobody can see is the single most expensive mistake in a DTP
+        // publication and the whole point of having an indicator.
+        p.setPen(QPen(token("danger", QColor("#c0392b")), 1));
+        p.setBrush(token("danger", QColor("#c0392b")));
+        p.drawRect(mark);
+        p.setPen(QPen(Qt::white, 1));
+        p.drawLine(mark.center() + QPointF(-2, -2), mark.center() + QPointF(2, 2));
+        p.drawLine(mark.center() + QPointF(2, -2), mark.center() + QPointF(-2, 2));
+    } else {
+        p.setPen(QPen(token("accent", QColor("#2f6fd0")), 1));
+        p.setBrush(token("surface", QColor("#f4f6f8")));
+        p.drawRect(mark);
+        p.setPen(QPen(token("accent", QColor("#2f6fd0")), 1));
+        p.drawLine(mark.center() + QPointF(-2, 0), mark.center() + QPointF(2, 0));
+        p.drawLine(mark.center() + QPointF(0, -2), mark.center() + QPointF(2, 0));
+        p.drawLine(mark.center() + QPointF(0, 2), mark.center() + QPointF(2, 0));
+    }
+}
+
+} // namespace
 
 void paintObject(QPainter &p, const Doc::Publication *publication, const PageObject &o,
                  const Options &options)
@@ -180,24 +457,39 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
             p.drawRect(v);
         }
 
-        // A field's text comes from the publication, not from the object: one
-        // page-number object on a master shows a different number on every
-        // page it backs (`X5` p. 59).
-        const QString content = o.field != Doc::Field::None && publication
-            ? publication->fieldText(o.field, options.pageIndex)
-            : o.text;
-        if (!content.isEmpty()) {
-            p.setPen(o.style.colour);
-            p.setFont(fontFor(o, scale));
-            QTextOption option(o.style.align | Qt::AlignTop);
-            option.setWrapMode(o.type == ObjectType::TextFrame ? QTextOption::WordWrap
-                                                               : QTextOption::NoWrap);
-            const QRectF r = options.map(textRect(o));
-            p.save();
+        p.save();
+        // Frame text is clipped to its frame; artistic text is artwork and
+        // overhangs its box as it pleases, which is what makes it artistic
+        // rather than a frame with no border.
+        if (o.type == ObjectType::TextFrame)
             p.setClipRect(v);
-            p.drawText(r, content, option);
-            p.restore();
+
+        if (!o.storyId.isEmpty() && publication) {
+            if (o.path.isOn())
+                paintPathText(p, publication, o, options);
+            else
+                paintStory(p, publication, o, options);
+        } else {
+            // A field object, or an object out of a file written before
+            // stories existed. Its string belongs to the object and its one
+            // TextStyle is all the formatting there is.
+            const QString content = o.field != Doc::Field::None && publication
+                ? publication->fieldText(o.field, options.pageIndex)
+                : o.text;
+            if (!content.isEmpty()) {
+                p.setPen(o.style.colour);
+                p.setFont(fontFor(o, scale));
+                QTextOption option(o.style.align | Qt::AlignTop);
+                option.setWrapMode(o.type == ObjectType::TextFrame ? QTextOption::WordWrap
+                                                                   : QTextOption::NoWrap);
+                p.drawText(options.map(textRect(o)), content, option);
+            }
         }
+        p.restore();
+
+        if (o.type == ObjectType::TextFrame && options.flowIndicators && options.frameEdges
+            && publication && !o.storyId.isEmpty())
+            paintFlowIndicator(p, publication, o, options);
         break;
     }
     }

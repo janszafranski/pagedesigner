@@ -887,18 +887,24 @@ void TestWindow::drawTypeSaveQuitReopen()
         QCOMPARE(w.publication()->objects().size(), 1);
         drawn = w.publication()->objects().first().box;
 
-        // Type in it. Drawing a text frame opens the editor on it, which is
-        // what makes "draw a frame and type" one gesture rather than two.
+        // Type in it. Drawing a text frame opens the caret in it, which is
+        // what makes "draw a frame and type" one gesture rather than two —
+        // and the frame came with a story, so there is somewhere to type.
         QVERIFY(w.canvas()->isEditingText());
-        auto *editor = w.canvas()->viewport()->findChild<QTextEdit *>();
-        QVERIFY(editor);
-        QTest::keyClicks(editor, QStringLiteral("Olivish"));
-        QTest::keyClick(editor, Qt::Key_Return);
-        QTest::keyClicks(editor, QStringLiteral("Small plates & sharing"));
+        const QString storyId = w.publication()->objects().first().storyId;
+        QVERIFY(!storyId.isEmpty());
+        QTest::keyClicks(w.canvas(), QStringLiteral("Olivish"));
+        QTest::keyClick(w.canvas(), Qt::Key_Return);
+        QTest::keyClicks(w.canvas(), QStringLiteral("Small plates & sharing"));
         QApplication::processEvents();
         w.canvas()->endTextEdit();
         QVERIFY(!w.canvas()->isEditingText());
-        QCOMPARE(w.publication()->objects().first().text, typed);
+        const Text::Story *story = w.publication()->story(storyId);
+        QVERIFY(story);
+        QCOMPARE(story->plainText(), typed);
+        // The words are in the story, not in the frame: that separation is
+        // the whole of `P3` and the file has to show it.
+        QVERIFY(w.publication()->objects().first().text.isEmpty());
 
         // Typing is one undo entry, not one per keystroke.
         QVERIFY(w.undoStack()->count() <= 2);
@@ -923,7 +929,11 @@ void TestWindow::drawTypeSaveQuitReopen()
         QCOMPARE(w.publication()->objects().size(), 1);
         const PageObject &o = w.publication()->objects().first();
         QCOMPARE(o.type, ObjectType::TextFrame);
-        QCOMPARE(o.text, typed);
+        QVERIFY(!o.storyId.isEmpty());
+        const Text::Story *story = w.publication()->story(o.storyId);
+        QVERIFY(story);
+        QCOMPARE(story->plainText(), typed);
+        QCOMPARE(story->frames, QStringList{o.id});
         // The same page: the frame is where it was, to the last fraction of a
         // point, because the file keeps points and not pixels.
         QCOMPARE(o.box, drawn);

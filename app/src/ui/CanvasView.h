@@ -2,6 +2,9 @@
 
 #include "../doc/Publication.h"
 #include "../doc/Snapping.h"
+// QPointer<Doc::UndoStack> needs the whole type, not a forward declaration.
+#include "../doc/UndoStack.h"
+#include "../text/SpellChecker.h"
 
 #include <QAbstractScrollArea>
 #include <QHash>
@@ -9,11 +12,7 @@
 #include <QRectF>
 #include <QStringList>
 
-class QTextEdit;
-
-namespace Doc {
-class UndoStack;
-}
+class TextEditor;
 
 /** The canvas: the page, the pasteboard around it, and everything on them.
  *
@@ -37,6 +36,7 @@ public:
 
     void setPublication(Doc::Publication *publication, Doc::UndoStack *undo);
     Doc::Publication *publication() const { return m_publication; }
+    Doc::UndoStack *undoStack() const { return m_undo; }
 
     // --- tools -----------------------------------------------------------
     /** The active tool, by its id in the Tools rail: "pointer", "pan",
@@ -167,15 +167,34 @@ public:
     void updateRulerGuide(double position);
     void finishRulerGuide(bool discard);
 
-    /** Begin editing the text of @a id, as the Text tool and a double-click
-     *  both do. Does nothing for an object that holds no text. */
+    /** Text ▸ Spell as You Type. Not one of the View menu's options: it lives
+     *  on the Text menu (UI spec §3) and it changes what is checked rather
+     *  than what is drawn. */
+    bool spellAsYouType() const { return m_spellAsYouType; }
+    void setSpellAsYouType(bool on);
+
+    /** Re-run the spell check over the story being edited, if spell-as-you-type
+     *  is on. Called after every edit; drawing never checks anything itself. */
+    void refreshMisspellings();
+
+    /** Begin editing the story @a id shows, as the Text tool and a
+     *  double-click both do. Does nothing for an object that holds no story a
+     *  person may type in. */
     void beginTextEdit(const QString &id);
-    /** Write the editor's text back into the object and close the editor. */
+    /** Finish editing: the text is already in the publication, because every
+     *  keystroke writes through. */
     void endTextEdit();
     bool isEditingText() const;
+    /** The caret and the selection, and every operation on the story under
+     *  them. The window's panels, menus and context toolbar drive the text
+     *  through this. Never null. */
+    TextEditor *textEditor() const { return m_text; }
 
 Q_SIGNALS:
     void selectionChanged();
+    /** A text frame was entered or left: the window swaps the context
+     *  toolbar to the Text bar (UI spec §9.12) on this. */
+    void textEditingChanged();
     /** The Guide tool's selection changed. */
     void guideSelectionChanged();
     /** The pointer moved to @a pagePoint — the status bar's cursor readout. */
@@ -190,6 +209,11 @@ Q_SIGNALS:
     void toolFinished();
 
 protected:
+    /** Only to claim the keystrokes the text editor needs. A single-letter
+     *  tool shortcut and a letter being typed into a frame are the same key
+     *  press, and Qt gives a shortcut first refusal — so with a caret in a
+     *  story the canvas has to say "that one is mine". */
+    bool event(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -308,8 +332,14 @@ private:
     Doc::Snap::Line m_snapLineX;
     Doc::Snap::Line m_snapLineY;
 
-    QTextEdit *m_editor = nullptr;
-    QString m_editingId;
+    TextEditor *m_text = nullptr;
+    /** The misspellings of the story being edited, by story id, for the
+     *  renderer to underline. Worked out in refreshMisspellings(). */
+    QHash<QString, QVector<QPair<int, int>>> m_misspellings;
+    /** Opened the first time spell-as-you-type is used, and kept: loading a
+     *  Hunspell dictionary is not something to do per keystroke. */
+    Text::SpellChecker *m_speller = nullptr;
+    bool m_spellAsYouType = false;
 
     bool m_spacePanning = false;
 };

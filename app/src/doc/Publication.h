@@ -2,11 +2,16 @@
 
 #include "Imposition.h"
 #include "Units.h"
+#include "../text/PathText.h"
+#include "../text/Story.h"
+#include "../text/TextLayout.h"
+#include "../text/TextStyles.h"
 
 #include <QColor>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QPainterPath>
 #include <QRectF>
 #include <QString>
 #include <QStringList>
@@ -65,6 +70,89 @@ enum class Field {
 QString fieldToken(Field field);
 Field fieldFromToken(const QString &token, bool *ok = nullptr);
 
+/** How text keeps out of an object's way (parity E, "Text wrap around
+ *  objects, with the crop outline and the wrap outline kept separate, and the
+ *  wrap outline editable").
+ *
+ *  The separation matters and it is why `outline` is here rather than being
+ *  read off the object's shape: a photograph cropped to a circle is still a
+ *  rectangle as far as the layout is concerned until someone says otherwise,
+ *  and a wrap outline drawn generously around a figure's silhouette is not a
+ *  crop at all. One is what you see, the other is where the text goes. */
+struct TextWrap
+{
+    Text::WrapMode mode = Text::WrapMode::None;
+    /** Air between the outline and the text, per side. */
+    double insetLeft = 0;
+    double insetRight = 0;
+    double insetTop = 0;
+    double insetBottom = 0;
+    /** The outline itself, in the object's own coordinates with the box's top
+     *  left at the origin, or empty for "use the object's shape". Editing it
+     *  is Text ▸ Edit Wrap Outline. */
+    QPainterPath outline;
+
+    bool isOn() const { return mode != Text::WrapMode::None; }
+    QJsonObject toJson() const;
+    static TextWrap fromJson(const QJsonObject &o);
+};
+
+/** An artistic-text object's path, when it has one (`X5` p. 114). */
+struct PathSettings
+{
+    Text::PathKind kind = Text::PathKind::None;
+    Text::PathFit fit = Text::PathFit::None;
+    /** The points of a freehand or edited path, in the object's own
+     *  coordinates. Empty means "derive the path from the box". */
+    QVector<QPointF> points;
+
+    bool isOn() const { return kind != Text::PathKind::None; }
+    QJsonObject toJson() const;
+    static PathSettings fromJson(const QJsonObject &o);
+};
+
+/** Where an anchored object sits relative to the text it is anchored in
+ *  (UI spec §10's "Anchored in text" overlay). */
+enum class AnchorPosition {
+    /** In the line, taking up room on it like a very large character. */
+    Inline,
+    AboveLine,
+    BelowLine,
+    /** Anchored to a position in the text but placed by its own offsets, so
+     *  the text flows round it rather than making room on a line. */
+    Fixed,
+};
+
+enum class AnchorRelativeTo {
+    Anchor,
+    Column,
+    Frame,
+    Margin,
+    Page,
+};
+
+QString anchorPositionToken(AnchorPosition value);
+AnchorPosition anchorPositionFromToken(const QString &token);
+QString anchorRelativeToken(AnchorRelativeTo value);
+AnchorRelativeTo anchorRelativeFromToken(const QString &token);
+
+/** An object anchored into a story (parity E, "Anchored objects"). */
+struct Anchor
+{
+    /** The story the object is anchored in. Empty means it is not anchored. */
+    QString storyId;
+    AnchorPosition position = AnchorPosition::Inline;
+    AnchorRelativeTo relativeTo = AnchorRelativeTo::Anchor;
+    /** Offsets from whatever `relativeTo` names, for the positions that are
+     *  not simply in the line. */
+    double offsetX = 0;
+    double offsetY = 0;
+
+    bool isAnchored() const { return !storyId.isEmpty(); }
+    QJsonObject toJson() const;
+    static Anchor fromJson(const QJsonObject &o);
+};
+
 struct PageObject
 {
     QString id;
@@ -92,6 +180,27 @@ struct PageObject
      *  publication — see Publication::fieldText(). */
     Field field = Field::None;
     TextStyle style;
+
+    /** The story this frame shows (parity E, "the story as a model separate
+     *  from the frames that show it").
+     *
+     *  A text frame or an artistic-text object holds an id and nothing else
+     *  about the text — not the words, not the formatting, not where the
+     *  words it shows begin and end. All three belong to the story, which is
+     *  why deleting a frame reflows rather than destroying anything, and why
+     *  several frames can show one piece of writing. Empty on an object read
+     *  from a file written before stories existed; opening such a file makes
+     *  a story out of `text` (see PagcFile).
+     *
+     *  `text` is kept for a field object, where the string genuinely does
+     *  belong to the object, and so that a version 2 file we wrote before
+     *  this phase still opens. */
+    QString storyId;
+    /** Even the columns of a frame out, rather than filling each in turn. */
+    bool balanceColumns = false;
+    TextWrap wrap;
+    PathSettings path;
+    Anchor anchor;
 
     /** Where the picture or PDF comes from: a filesystem path, or
      *  `asset:<key>` naming an entry in Publication::assets() — which is how
@@ -492,6 +601,111 @@ public:
     const PageObject *object(const QString &id) const;
     int indexOfObject(const QString &id) const;
 
+    // --- text: stories, the frame chain, and the flow (parity E) ----------
+    // The implementation of this section is in TextFlow.cpp rather than in
+    // Publication.cpp, which is long enough already. It is the same class.
+
+    const Text::StyleSheet &textStyles() const { return m_textStyles; }
+    void setTextStyles(const Text::StyleSheet &styles);
+
+    /** Every story in the publication, in a stable order. */
+    QStringList storyIds() const;
+    const Text::Story *story(const QString &id) const;
+    /** Replace a story wholesale — what every text edit does, so that undo
+     *  sees one change and the layout cache is dropped once. */
+    void setStory(const Text::Story &story);
+    /** A new, empty story. Returns its id. */
+    QString addStory();
+    void removeStory(const QString &id);
+
+    /** The story frame @a frameId shows, and its id. */
+    const Text::Story *storyForFrame(const QString &frameId) const;
+    QString storyIdForFrame(const QString &frameId) const;
+
+    /** A text frame on the current page or master, with a story of its own.
+     *  Returns the object's id. */
+    QString addTextFrame(const QRectF &box, ObjectType type = ObjectType::TextFrame);
+
+    // --- linking (parity E, "Linking text frames") ------------------------
+    /** Put @a toFrameId on the end of the chain @a fromFrameId is in, so the
+     *  text overflowing the first flows into the second. The second frame's
+     *  own story goes away if it was empty, and is appended to the first's if
+     *  it was not — which is what linking two frames that both have text has
+     *  to mean. Returns false when either frame is not a text frame. */
+    bool linkFrames(const QString &fromFrameId, const QString &toFrameId);
+    /** Take @a frameId out of its chain and give it a story of its own. The
+     *  text stays where it was: in the story, which the other frames still
+     *  show. */
+    void unlinkFrame(const QString &frameId);
+    /** The frame after @a frameId in its chain, or empty. */
+    QString nextFrame(const QString &frameId) const;
+    QString previousFrame(const QString &frameId) const;
+
+    /** AutoFlow (parity E): fill the chain @a frameId is in, making frames —
+     *  and, when @a makePages is true, pages — until the story fits. Returns
+     *  how many frames were added. New frames take the shape of the one they
+     *  follow, which is what makes a chain of body frames come out even. */
+    int autoFlow(const QString &frameId, bool makePages = true);
+
+    /** X9's auto-flowing frames: keep the chain exactly long enough for the
+     *  story, adding frames and pages as it grows and taking the empty ones
+     *  away as it shrinks. Called after every edit to a story whose autofit
+     *  is Autofit::AutoFrame. Returns the change in the number of frames. */
+    int reflowAutoFrames(const QString &storyId);
+
+    /** Apply the story's autofit, working out and storing the scale that
+     *  makes it fit. Returns true when the scale changed. */
+    bool applyAutofit(const QString &storyId);
+    /** The one-off fitting operations on the Text menu: scale the text in
+     *  @a storyId's frames so it exactly fills them. Unlike autofit this
+     *  changes the type sizes in the story and leaves no scale behind. */
+    bool fitTextToFrames(const QString &storyId, bool allowGrow, bool allowShrink);
+    /** Grow or shrink @a frameId to the height its share of the story needs —
+     *  Fit Frame to Text. Only sensible for the last frame of a chain. */
+    bool fitFrameToText(const QString &frameId);
+
+    // --- the flow ---------------------------------------------------------
+    /** @a storyId laid out through its frames, cached until the publication
+     *  changes. This is what the canvas paints and what the caret walks. */
+    const Text::Result &layoutFor(const QString &storyId) const;
+    /** True when @a storyId has more text than its frames hold. */
+    bool storyOverflows(const QString &storyId) const;
+    /** Where a frame is: which page (or master), and its box. A story's
+     *  frames can be on any page, which is the only reason this is needed. */
+    struct FrameSite
+    {
+        int page = -1;
+        QString masterId;
+        QRectF box;
+        bool found = false;
+    };
+    FrameSite frameSite(const QString &frameId) const;
+    /** The text area of @a frame — its box less its inset. */
+    static QRectF frameTextRect(const PageObject &frame);
+    /** The frame boxes @a storyId flows through, in chain order, ready for
+     *  Text::layout(). Public because the Text Frame Properties dialog and
+     *  the tests both want to see them. */
+    QVector<Text::FrameBox> frameBoxesFor(const QString &storyId) const;
+    /** The layout options this publication lays text out with: its styles,
+     *  its baseline grid and a hyphenator per language in use. */
+    Text::LayoutOptions layoutOptions(const QString &storyId) const;
+
+    /** Anchor @a objectId into @a storyId at @a at. */
+    bool anchorObject(const QString &objectId, const QString &storyId, const Text::Caret &at,
+                      AnchorPosition position = AnchorPosition::Inline);
+    void unanchorObject(const QString &objectId);
+    /** Put every anchored object where the flow says it goes. Called after a
+     *  story changes; returns how many objects moved. */
+    int placeAnchoredObjects(const QString &storyId);
+
+    /** Every font family the publication's text asks for, for the
+     *  substitution report on open and for Collect for Output. */
+    QStringList fontsUsed() const;
+    /** Replace every use of @a from with @a to, in stories and in object
+     *  defaults — the Fonts panel's swap-all-instances, and what font
+     *  substitution on open applies. Returns how many runs changed. */
+    int replaceFont(const QString &from, const QString &to);
+
     /** Add @a object to the current page and return its id, assigning one if
      *  it has none. */
     QString addObject(PageObject object);
@@ -523,6 +737,10 @@ Q_SIGNALS:
     void layersChanged();
     /** A guide was added, moved or removed. */
     void guidesChanged();
+    /** A story's text or its frame chain changed: the Character, Paragraph
+     *  and Text Styles panels, the Fonts panel and the overflow indicator all
+     *  follow this. */
+    void storiesChanged();
 
 private:
     void touch();
@@ -533,6 +751,16 @@ private:
     /** Give @a page a layer if it has none, so "the current layer" is always a
      *  real layer. */
     void ensureLayers(Page &page);
+    /** Give every text object that has words in `PageObject::text` but no
+     *  story one of its own — the migration a file written before `P3` needs.
+     *  Also drops stories nothing refers to and frames that name a story that
+     *  is not there, so a hand-edited or truncated file still opens. Defined
+     *  in TextFlow.cpp with the rest of the text model. */
+    void adoptLooseText();
+    /** Every text object in the publication, pages and masters together, for
+     *  the operations that are about frames rather than about one page. */
+    QVector<PageObject *> allTextObjects();
+    QVector<const PageObject *> allTextObjects() const;
 
     QString m_name = QStringLiteral("Untitled Publication");
     Units::Unit m_unit = Units::Unit::Millimetres;
@@ -541,6 +769,21 @@ private:
     QVector<Page> m_pages;
     QVector<Master> m_masters;
     QHash<QString, QString> m_assets;
+
+    // --- text -------------------------------------------------------------
+    /** The stories, by id, and the order they were made in — so that a saved
+     *  file lists them the same way twice and a diff of two saves shows only
+     *  what changed. */
+    QHash<QString, Text::Story> m_stories;
+    QStringList m_storyOrder;
+    Text::StyleSheet m_textStyles;
+    /** The laid-out stories, dropped whole whenever the publication changes.
+     *  A cache and nothing else: everything in it is derivable from the
+     *  document, which is what lets undo work by snapshotting `toJson()`. */
+    mutable QHash<QString, Text::Result> m_layouts;
+    /** One hyphenator per language the publication's text uses, loaded the
+     *  first time that language is laid out. */
+    mutable QHash<QString, Text::Hyphenator> m_hyphenators;
     int m_current = 0;
     QString m_editingMaster;
     QString m_currentLayer;

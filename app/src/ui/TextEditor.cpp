@@ -1,0 +1,975 @@
+#include "TextEditor.h"
+
+#include "../Tokens.h"
+#include "../doc/UndoStack.h"
+#include "../text/SpellChecker.h"
+#include "CanvasView.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QKeyEvent>
+#include <QPainter>
+#include <QTextBoundaryFinder>
+
+using Doc::PageObject;
+
+namespace {
+
+QColor token(const char *name, const QColor &fallback)
+{
+    const QColor c = Tokens::colour(QLatin1String(name));
+    return c.isValid() ? c : fallback;
+}
+
+/** The start of the word @a offset is in, and the end of it — Ctrl+Left and
+ *  Ctrl+Right, and what a double-click selects. Unicode word boundaries, so
+ *  `don't` is one word. */
+int wordStart(const QString &text, int offset)
+{
+    if (text.isEmpty())
+        return 0;
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Word, text);
+    finder.setPosition(qBound(0, offset, text.size()));
+    if (finder.toPreviousBoundary() < 0)
+        return 0;
+    return finder.position();
+}
+
+int wordEnd(const QString &text, int offset)
+{
+    if (text.isEmpty())
+        return 0;
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Word, text);
+    finder.setPosition(qBound(0, offset, text.size()));
+    if (finder.toNextBoundary() < 0)
+        return text.size();
+    return finder.position();
+}
+
+} // namespace
+
+TextEditor::TextEditor(CanvasView *canvas)
+    : QObject(canvas)
+    , m_canvas(canvas)
+{
+    // The caret blinks at the platform's own rate so it looks like every other
+    // caret on the desktop.
+    m_blink.setInterval(QApplication::cursorFlashTime() / 2);
+    connect(&m_blink, &QTimer::timeout, this, [this] {
+        m_blinkOn = !m_blinkOn;
+        if (m_canvas)
+            m_canvas->viewport()->update();
+    });
+}
+
+Doc::Publication *TextEditor::publication() const
+{
+    return m_canvas ? m_canvas->publication() : nullptr;
+}
+
+const Text::Story *TextEditor::story() const
+{
+    Doc::Publication *doc = publication();
+    return doc ? doc->story(m_storyId) : nullptr;
+}
+
+const Text::Result *TextEditor::result() const
+{
+    Doc::Publication *doc = publication();
+    if (!doc || m_storyId.isEmpty())
+        return nullptr;
+    return &doc->layoutFor(m_storyId);
+}
+
+bool TextEditor::begin(const QString &frameId)
+{
+    Doc::Publication *doc = publication();
+    if (!doc)
+        return false;
+    const PageObject *frame = doc->object(frameId);
+    if (!frame || !Doc::isTextual(frame->type) || frame->locked)
+        return false;
+    if (frame->field != Doc::Field::None)
+        return false;
+    if (frame->storyId.isEmpty() || !doc->story(frame->storyId))
+        return false;
+
+    if (m_storyId == frame->storyId && m_frameId == frameId)
+        return true;
+    end();
+
+    m_frameId = frameId;
+    m_storyId = frame->storyId;
+    // The caret starts at the end of the part of the story this frame shows —
+    // not at the end of the story, which may be several pages away.
+    const Text::Result &laid = doc->layoutFor(m_storyId);
+    const Text::FrameResult *mine = laid.frame(frameId);
+    m_caret = mine ? mine->to : doc->story(m_storyId)->end();
+    m_anchor = m_caret;
+    m_hasPending = false;
+    m_blinkOn = true;
+    m_blink.start();
+    Q_EMIT changed();
+    return true;
+}
+
+void TextEditor::end()
+{
+    if (m_storyId.isEmpty())
+        return;
+    m_storyId.clear();
+    m_frameId.clear();
+    m_hasPending = false;
+    m_blink.stop();
+    if (m_canvas && m_canvas->undoStack())
+        m_canvas->undoStack()->breakMerge();
+    Q_EMIT changed();
+}
+
+QString TextEditor::caretFrameId() const
+{
+    const Text::Result *laid = result();
+    if (!laid)
+        return m_frameId;
+    QString frameId;
+    if (!Text::caretRect(*laid, m_caret, &frameId).isEmpty() && !frameId.isEmpty())
+        return frameId;
+    return m_frameId;
+}
+
+void TextEditor::setCaret(const Text::Caret &caret, bool extend)
+{
+    const Text::Story *story = this->story();
+    if (!story)
+        return;
+    m_caret = story->clamp(caret);
+    if (!extend)
+        m_anchor = m_caret;
+    m_hasPending = false;
+    m_blinkOn = true;
+    m_blink.start();
+    revealCaret();
+    if (m_canvas)
+        m_canvas->viewport()->update();
+    Q_EMIT changed();
+}
+
+void TextEditor::setSelection(const Text::Range &range)
+{
+    const Text::Story *story = this->story();
+    if (!story)
+        return;
+    m_anchor = story->clamp(range.from);
+    m_caret = story->clamp(range.to);
+    m_hasPending = false;
+    if (m_canvas)
+        m_canvas->viewport()->update();
+    Q_EMIT changed();
+}
+
+QString TextEditor::frameAt(const QPointF &pagePoint) const
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *story = this->story();
+    if (!doc || !story)
+        return {};
+    for (const QString &frameId : story->frames) {
+        const PageObject *frame = doc->object(frameId);
+        if (frame && frame->box.normalized().contains(pagePoint))
+            return frameId;
+    }
+    return {};
+}
+
+bool TextEditor::clickAt(const QPointF &pagePoint, bool extend)
+{
+    const Text::Result *laid = result();
+    if (!laid)
+        return false;
+    const QString frameId = frameAt(pagePoint);
+    if (frameId.isEmpty())
+        return false;
+    m_dragging = true;
+    setCaret(Text::caretAt(*laid, frameId, pagePoint), extend);
+    return true;
+}
+
+void TextEditor::dragTo(const QPointF &pagePoint)
+{
+    if (!m_dragging)
+        return;
+    const Text::Result *laid = result();
+    if (!laid)
+        return;
+    const QString frameId = frameAt(pagePoint);
+    // Dragging out of the frame still selects: the nearest line in any of the
+    // story's frames is what the pointer is pointing at.
+    const Text::Caret at = frameId.isEmpty() ? Text::nearestCaret(*laid, pagePoint)
+                                             : Text::caretAt(*laid, frameId, pagePoint);
+    setCaret(at, true);
+}
+
+void TextEditor::selectWordAt(const QPointF &pagePoint)
+{
+    const Text::Result *laid = result();
+    const Text::Story *story = this->story();
+    if (!laid || !story)
+        return;
+    const QString frameId = frameAt(pagePoint);
+    if (frameId.isEmpty())
+        return;
+    const Text::Caret at = Text::caretAt(*laid, frameId, pagePoint);
+    const QString &text = story->paragraphs.at(at.paragraph).text;
+    setSelection(Text::Range(Text::Caret{at.paragraph, wordStart(text, at.offset)},
+                             Text::Caret{at.paragraph, wordEnd(text, at.offset)}));
+    m_dragging = false;
+}
+
+void TextEditor::selectParagraphAt(const QPointF &pagePoint)
+{
+    const Text::Result *laid = result();
+    const Text::Story *story = this->story();
+    if (!laid || !story)
+        return;
+    const QString frameId = frameAt(pagePoint);
+    if (frameId.isEmpty())
+        return;
+    const Text::Caret at = Text::caretAt(*laid, frameId, pagePoint);
+    setSelection(Text::Range(Text::Caret{at.paragraph, 0},
+                             Text::Caret{at.paragraph,
+                                         story->paragraphs.at(at.paragraph).length()}));
+    m_dragging = false;
+}
+
+void TextEditor::selectAll()
+{
+    const Text::Story *story = this->story();
+    if (!story)
+        return;
+    setSelection(Text::Range(story->begin(), story->end()));
+}
+
+// ------------------------------------------------------------------ editing ---
+
+void TextEditor::edit(const std::function<Text::Caret(Text::Story &)> &body, const QString &what,
+                      const QString &mergeKey)
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *current = story();
+    if (!doc || !current)
+        return;
+    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+
+    Text::Story copy = *current;
+    const Text::Caret after = body(copy);
+
+    if (undo)
+        undo->begin();
+    doc->setStory(copy);
+    m_caret = copy.clamp(after);
+    m_anchor = m_caret;
+    afterChange();
+    if (undo)
+        undo->commit(what, mergeKey);
+
+    m_hasPending = false;
+    m_blinkOn = true;
+    m_blink.start();
+    revealCaret();
+    if (m_canvas)
+        m_canvas->viewport()->update();
+    Q_EMIT changed();
+}
+
+void TextEditor::afterChange()
+{
+    Doc::Publication *doc = publication();
+    if (!doc || m_storyId.isEmpty())
+        return;
+    // Autofit and X9's auto-flowing frames both react to the text changing,
+    // and an anchored object follows the line it is anchored to. All three are
+    // part of the same edit, so they go inside the undo entry.
+    doc->applyAutofit(m_storyId);
+    doc->placeAnchoredObjects(m_storyId);
+}
+
+void TextEditor::insertText(const QString &text)
+{
+    if (text.isEmpty())
+        return;
+    const Text::Range range = selection();
+    const bool hadPending = m_hasPending;
+    const Text::CharFormat pending = m_pending;
+    edit(
+        [&](Text::Story &story) {
+            Text::Caret at = range.isEmpty() ? story.clamp(range.from) : story.remove(range);
+            return story.insert(at, text, hadPending ? &pending : nullptr);
+        },
+        QStringLiteral("Type Text"), QStringLiteral("type:") + m_storyId);
+}
+
+void TextEditor::insertSpecial(QChar character)
+{
+    insertText(QString(character));
+}
+
+void TextEditor::deleteSelection()
+{
+    if (!hasSelection())
+        return;
+    const Text::Range range = selection();
+    edit([&](Text::Story &story) { return story.remove(range); },
+         QStringLiteral("Delete Text"));
+}
+
+void TextEditor::applyCharFormat(const Text::CharFormat &format, const QString &what)
+{
+    if (format.isEmpty())
+        return;
+    if (!hasSelection()) {
+        // No selection: the formatting arms itself for the next character
+        // typed, which is what Ctrl+B in the middle of a word has to do.
+        m_pending = (m_hasPending ? m_pending : shownCharFormat()).mergedWith(format);
+        m_hasPending = true;
+        Q_EMIT changed();
+        return;
+    }
+    const Text::Range range = selection();
+    edit(
+        [&](Text::Story &story) {
+            story.applyCharFormat(range, format);
+            return range.to;
+        },
+        what);
+    setSelection(range);
+}
+
+void TextEditor::applyParaFormat(const Text::ParaFormat &format, const QString &what)
+{
+    if (format.isEmpty())
+        return;
+    const Text::Range range = selection();
+    edit(
+        [&](Text::Story &story) {
+            story.applyParaFormat(range, format);
+            return m_caret;
+        },
+        what);
+    if (!range.isEmpty())
+        setSelection(range);
+}
+
+void TextEditor::setParagraphStyle(const QString &style)
+{
+    const Text::Range range = selection();
+    edit(
+        [&](Text::Story &story) {
+            story.setParagraphStyle(range, style);
+            return m_caret;
+        },
+        QStringLiteral("Apply Paragraph Style"));
+    if (!range.isEmpty())
+        setSelection(range);
+}
+
+void TextEditor::setCharacterStyle(const QString &style)
+{
+    Text::CharFormat format;
+    format.charStyle = style;
+    applyCharFormat(format, QStringLiteral("Apply Character Style"));
+}
+
+void TextEditor::clearFormatting()
+{
+    const Text::Story *current = story();
+    if (!current)
+        return;
+    Text::Range range = selection();
+    if (range.isEmpty())
+        range = Text::Range(Text::Caret{m_caret.paragraph, 0},
+                            Text::Caret{m_caret.paragraph,
+                                        current->paragraphs.at(m_caret.paragraph).length()});
+    edit(
+        [&](Text::Story &story) {
+            story.clearCharFormat(range);
+            for (int index : story.paragraphsIn(range))
+                story.paragraphs[index].format = Text::ParaFormat();
+            return m_caret;
+        },
+        QStringLiteral("Clear Formatting"));
+}
+
+void TextEditor::reapplyStyle()
+{
+    const Text::Story *current = story();
+    if (!current)
+        return;
+    Text::Range range = selection();
+    if (range.isEmpty())
+        range = Text::Range(Text::Caret{m_caret.paragraph, 0},
+                            Text::Caret{m_caret.paragraph,
+                                        current->paragraphs.at(m_caret.paragraph).length()});
+    const QString style = current->paragraphs.at(range.from.paragraph).style;
+    edit(
+        [&](Text::Story &story) {
+            story.clearCharFormat(range);
+            for (int index : story.paragraphsIn(range)) {
+                story.paragraphs[index].format = Text::ParaFormat();
+                story.paragraphs[index].style = style;
+            }
+            return m_caret;
+        },
+        QStringLiteral("Reapply Style"));
+}
+
+bool TextEditor::defineStyleFromSelection(const QString &name, Text::StyleKind kind)
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *current = story();
+    if (!doc || !current || name.isEmpty())
+        return false;
+
+    Text::Style style;
+    style.name = name;
+    style.kind = kind;
+    if (kind == Text::StyleKind::Paragraph) {
+        // Based on the style the selection already has, so the new style says
+        // only how it differs — which is the whole value of a based-on chain.
+        style.basedOn = shownParagraphStyle();
+        if (style.basedOn == name)
+            style.basedOn.clear();
+        style.paragraph = shownParaFormat();
+        style.nextStyle = style.basedOn.isEmpty() ? QString() : style.basedOn;
+    }
+    style.character = shownCharFormat();
+    style.character.charStyle.reset();
+
+    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+    if (undo)
+        undo->begin();
+    Text::StyleSheet sheet = doc->textStyles();
+    if (!sheet.setStyle(style)) {
+        if (undo)
+            undo->abandon();
+        return false;
+    }
+    doc->setTextStyles(sheet);
+    // And apply it, dropping the local formatting it was made out of: a style
+    // that leaves the overrides behind it looks identical and behaves nothing
+    // like the thing it was made from.
+    const Text::Range range = selection();
+    Text::Story copy = *current;
+    if (kind == Text::StyleKind::Paragraph) {
+        copy.setParagraphStyle(range, name);
+        copy.clearCharFormat(range);
+        for (int index : copy.paragraphsIn(range))
+            copy.paragraphs[index].format = Text::ParaFormat();
+    } else {
+        copy.clearCharFormat(range);
+        Text::CharFormat applied;
+        applied.charStyle = name;
+        copy.applyCharFormat(range, applied);
+    }
+    doc->setStory(copy);
+    afterChange();
+    if (undo)
+        undo->commit(QStringLiteral("Define Text Style"));
+    Q_EMIT changed();
+    return true;
+}
+
+bool TextEditor::updateStyleFromSelection(const QString &name)
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *current = story();
+    if (!doc || !current)
+        return false;
+    const Text::Style *existing = doc->textStyles().style(name);
+    if (!existing)
+        return false;
+
+    // What the selection looks like now, as the style's own definition: the
+    // resolved formatting minus what the style's base already says, so the
+    // chain is kept rather than flattened.
+    Text::Style style = *existing;
+    const Text::ResolvedChar base = doc->textStyles().resolveStyleChar(existing->basedOn);
+    Text::CharFormat character;
+    const Text::ResolvedChar resolved = resolvedCharFormat();
+    if (resolved.family != base.family)
+        character.family = resolved.family;
+    if (!qFuzzyCompare(resolved.size, base.size))
+        character.size = resolved.size;
+    if (resolved.bold != base.bold)
+        character.bold = resolved.bold;
+    if (resolved.italic != base.italic)
+        character.italic = resolved.italic;
+    if (resolved.underline != base.underline)
+        character.underline = resolved.underline;
+    if (resolved.colour != base.colour)
+        character.colour = resolved.colour;
+    if (!qFuzzyCompare(resolved.tracking + 1.0, base.tracking + 1.0))
+        character.tracking = resolved.tracking;
+    style.character = character;
+    if (style.kind == Text::StyleKind::Paragraph)
+        style.paragraph = shownParaFormat();
+
+    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+    if (undo)
+        undo->begin();
+    Text::StyleSheet sheet = doc->textStyles();
+    if (!sheet.setStyle(style)) {
+        if (undo)
+            undo->abandon();
+        return false;
+    }
+    doc->setTextStyles(sheet);
+    // The local formatting the update was derived from goes, or the paragraph
+    // would carry it twice and editing the style would appear to do nothing.
+    Text::Range range = selection();
+    if (range.isEmpty())
+        range = Text::Range(Text::Caret{m_caret.paragraph, 0},
+                            Text::Caret{m_caret.paragraph,
+                                        current->paragraphs.at(m_caret.paragraph).length()});
+    Text::Story copy = *current;
+    copy.clearCharFormat(range);
+    if (style.kind == Text::StyleKind::Paragraph)
+        for (int index : copy.paragraphsIn(range))
+            copy.paragraphs[index].format = Text::ParaFormat();
+    doc->setStory(copy);
+    afterChange();
+    if (undo)
+        undo->commit(QStringLiteral("Update Text Style"));
+    Q_EMIT changed();
+    return true;
+}
+
+void TextEditor::changeListLevel(int delta)
+{
+    const Text::ResolvedPara para = resolvedParaFormat();
+    Text::ParaFormat format;
+    format.listLevel = qBound(0, para.listLevel + delta, 8);
+    applyParaFormat(format, delta > 0 ? QStringLiteral("Increase List Level")
+                                      : QStringLiteral("Decrease List Level"));
+}
+
+void TextEditor::setList(Text::ListKind kind)
+{
+    Text::ParaFormat format;
+    switch (kind) {
+    case Text::ListKind::Bullet:
+        format.list = Text::ListFormat::bullets();
+        break;
+    case Text::ListKind::Number:
+        format.list = Text::ListFormat::numbers();
+        break;
+    case Text::ListKind::None:
+        format.list = Text::ListFormat();
+        break;
+    }
+    format.listLevel = 0;
+    applyParaFormat(format, QStringLiteral("Bullets and Numbering"));
+}
+
+void TextEditor::copy() const
+{
+    const Text::Story *current = story();
+    if (!current || !hasSelection())
+        return;
+    QApplication::clipboard()->setText(current->textOf(selection()));
+}
+
+void TextEditor::cut()
+{
+    copy();
+    deleteSelection();
+}
+
+void TextEditor::paste()
+{
+    const QString text = QApplication::clipboard()->text();
+    if (text.isEmpty())
+        return;
+    const Text::Range range = selection();
+    edit(
+        [&](Text::Story &story) {
+            const Text::Caret at = range.isEmpty() ? story.clamp(range.from)
+                                                   : story.remove(range);
+            return story.insert(at, text);
+        },
+        QStringLiteral("Paste Text"));
+}
+
+// ------------------------------------------------------------- what is shown ---
+
+Text::CharFormat TextEditor::shownCharFormat() const
+{
+    if (m_hasPending)
+        return m_pending;
+    const Text::Story *current = story();
+    return current ? current->charFormatOf(selection()) : Text::CharFormat();
+}
+
+Text::ParaFormat TextEditor::shownParaFormat() const
+{
+    const Text::Story *current = story();
+    return current ? current->paraFormatOf(selection()) : Text::ParaFormat();
+}
+
+QString TextEditor::shownParagraphStyle() const
+{
+    const Text::Story *current = story();
+    if (!current)
+        return {};
+    const QString style = current->styleOf(selection());
+    return style.isEmpty() ? current->baseStyle : style;
+}
+
+Text::ResolvedChar TextEditor::resolvedCharFormat() const
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *current = story();
+    if (!doc || !current)
+        return {};
+    const Text::Caret at = current->clamp(selection().from);
+    return doc->textStyles().resolve(*current, current->paragraphs.at(at.paragraph),
+                                     shownCharFormat());
+}
+
+Text::ResolvedPara TextEditor::resolvedParaFormat() const
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *current = story();
+    if (!doc || !current)
+        return {};
+    const Text::Caret at = current->clamp(selection().from);
+    return doc->textStyles().resolve(*current, current->paragraphs.at(at.paragraph));
+}
+
+QRectF TextEditor::caretRect() const
+{
+    const Text::Result *laid = result();
+    if (!laid)
+        return {};
+    return Text::caretRect(*laid, m_caret);
+}
+
+// -------------------------------------------------------------- the keyboard ---
+
+bool TextEditor::keyPress(QKeyEvent *event)
+{
+    const Text::Story *current = story();
+    if (!current)
+        return false;
+
+    const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
+    const bool control = event->modifiers().testFlag(Qt::ControlModifier);
+
+    switch (event->key()) {
+    case Qt::Key_Left: {
+        Text::Caret at = m_caret;
+        if (control) {
+            at.offset = wordStart(current->paragraphs.at(at.paragraph).text, at.offset);
+            if (at == m_caret && at.paragraph > 0) {
+                --at.paragraph;
+                at.offset = current->paragraphs.at(at.paragraph).length();
+            }
+        } else if (at.offset > 0) {
+            --at.offset;
+        } else if (at.paragraph > 0) {
+            --at.paragraph;
+            at.offset = current->paragraphs.at(at.paragraph).length();
+        }
+        setCaret(at, shift);
+        return true;
+    }
+    case Qt::Key_Right: {
+        Text::Caret at = m_caret;
+        const int length = current->paragraphs.at(at.paragraph).length();
+        if (control) {
+            at.offset = wordEnd(current->paragraphs.at(at.paragraph).text, at.offset);
+            if (at == m_caret && at.paragraph + 1 < current->paragraphCount()) {
+                ++at.paragraph;
+                at.offset = 0;
+            }
+        } else if (at.offset < length) {
+            ++at.offset;
+        } else if (at.paragraph + 1 < current->paragraphCount()) {
+            ++at.paragraph;
+            at.offset = 0;
+        }
+        setCaret(at, shift);
+        return true;
+    }
+    case Qt::Key_Up:
+    case Qt::Key_Down: {
+        const Text::Result *laid = result();
+        if (!laid)
+            return true;
+        setCaret(Text::caretLineStep(*laid, m_caret, event->key() == Qt::Key_Down ? 1 : -1),
+                 shift);
+        return true;
+    }
+    case Qt::Key_Home: {
+        if (control) {
+            setCaret(current->begin(), shift);
+            return true;
+        }
+        // The start of the *line*, not of the paragraph — a wrapped paragraph
+        // has several lines and Home goes to the start of the one you are on.
+        const Text::Result *laid = result();
+        const Text::Line *line = laid ? Text::lineFor(*laid, m_caret) : nullptr;
+        setCaret(line ? Text::Caret{line->paragraph, line->start}
+                      : Text::Caret{m_caret.paragraph, 0},
+                 shift);
+        return true;
+    }
+    case Qt::Key_End: {
+        if (control) {
+            setCaret(current->end(), shift);
+            return true;
+        }
+        const Text::Result *laid = result();
+        const Text::Line *line = laid ? Text::lineFor(*laid, m_caret) : nullptr;
+        setCaret(line ? Text::Caret{line->paragraph, line->start + line->length}
+                      : Text::Caret{m_caret.paragraph,
+                                    current->paragraphs.at(m_caret.paragraph).length()},
+                 shift);
+        return true;
+    }
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown: {
+        const Text::Result *laid = result();
+        if (!laid)
+            return true;
+        // A screenful, counted in lines, which is what a page key means in a
+        // document whose pages are not the same thing as the viewport.
+        const int lines = qMax(1, int(m_canvas->viewport()->height() / qMax(1.0, m_canvas->scale())
+                                      / 14.0));
+        setCaret(Text::caretLineStep(*laid, m_caret,
+                                     event->key() == Qt::Key_PageDown ? lines : -lines),
+                 shift);
+        return true;
+    }
+
+    case Qt::Key_Backspace: {
+        if (hasSelection()) {
+            deleteSelection();
+            return true;
+        }
+        Text::Caret from = m_caret;
+        if (from.offset > 0) {
+            --from.offset;
+        } else if (from.paragraph > 0) {
+            --from.paragraph;
+            from.offset = current->paragraphs.at(from.paragraph).length();
+        } else {
+            return true;
+        }
+        const Text::Range range(from, m_caret);
+        edit([&](Text::Story &story) { return story.remove(range); },
+             QStringLiteral("Delete Text"), QStringLiteral("erase:") + m_storyId);
+        return true;
+    }
+    case Qt::Key_Delete: {
+        if (hasSelection()) {
+            deleteSelection();
+            return true;
+        }
+        Text::Caret to = m_caret;
+        const int length = current->paragraphs.at(to.paragraph).length();
+        if (to.offset < length) {
+            ++to.offset;
+        } else if (to.paragraph + 1 < current->paragraphCount()) {
+            ++to.paragraph;
+            to.offset = 0;
+        } else {
+            return true;
+        }
+        const Text::Range range(m_caret, to);
+        edit([&](Text::Story &story) { return story.remove(range); },
+             QStringLiteral("Delete Text"), QStringLiteral("erase:") + m_storyId);
+        return true;
+    }
+
+    case Qt::Key_Return:
+    case Qt::Key_Enter: {
+        if (control) {
+            // Insert ▸ Page Break, which the specification gives Ctrl+Return.
+            insertSpecial(Text::pageBreak());
+            return true;
+        }
+        const Text::Range range = selection();
+        Doc::Publication *doc = publication();
+        // The style the next paragraph takes: pressing Return at the end of a
+        // Heading gives you Body, not another Heading (`X5` p. 136).
+        QString next;
+        if (doc) {
+            const Text::Style *style = doc->textStyles().style(shownParagraphStyle());
+            if (style && !style->nextStyle.isEmpty()
+                && m_caret.offset >= current->paragraphs.at(m_caret.paragraph).length())
+                next = style->nextStyle;
+        }
+        edit(
+            [&](Text::Story &story) {
+                const Text::Caret at = range.isEmpty() ? story.clamp(range.from)
+                                                       : story.remove(range);
+                const Text::Caret after = story.splitParagraph(at);
+                if (!next.isEmpty())
+                    story.paragraphs[after.paragraph].style = next;
+                return after;
+            },
+            // The same merge key as typing: a burst of typing is one undo
+            // entry even when it has a Return in the middle of it, which is
+            // what "typing a word is not twenty-six undo entries" means for
+            // a sentence. Leaving the frame, or any other operation, ends the
+            // run through UndoStack::breakMerge().
+            QStringLiteral("New Paragraph"), QStringLiteral("type:") + m_storyId);
+        return true;
+    }
+
+    case Qt::Key_Tab:
+        if (control)
+            return false;
+        insertText(QStringLiteral("\t"));
+        return true;
+
+    case Qt::Key_A:
+        if (control) {
+            selectAll();
+            return true;
+        }
+        break;
+    case Qt::Key_C:
+        if (control) {
+            copy();
+            return true;
+        }
+        break;
+    case Qt::Key_X:
+        if (control) {
+            cut();
+            return true;
+        }
+        break;
+    case Qt::Key_V:
+        if (control) {
+            paste();
+            return true;
+        }
+        break;
+    default:
+        break;
+    }
+
+    // An ordinary character. Control and Alt chords are not text, and go back
+    // to the window so the menus' shortcuts still work with a caret in a
+    // frame.
+    const QString typed = event->text();
+    if (typed.isEmpty() || control || event->modifiers().testFlag(Qt::AltModifier))
+        return false;
+    if (typed.at(0).isPrint() || typed.at(0) == QLatin1Char('\t')) {
+        insertText(typed);
+
+        // AutoCorrect, after the character that ended a word. Ours and not a
+        // dictionary's: it turns `--` into an en dash and `(c)` into ©, which
+        // is typography rather than spelling.
+        if (!typed.at(0).isLetterOrNumber()) {
+            const Text::Story *updated = story();
+            if (!updated)
+                return true;
+            const QString &line = updated->paragraphs.at(m_caret.paragraph).text;
+            const int end = m_caret.offset - 1;
+            if (end > 0) {
+                const int start = wordStart(line, end);
+                const QString word = line.mid(start, end - start);
+                const QString corrected = Text::SpellChecker::autoCorrect(word);
+                if (!corrected.isEmpty() && corrected != word) {
+                    const Text::Range range(Text::Caret{m_caret.paragraph, start},
+                                            Text::Caret{m_caret.paragraph, end});
+                    edit(
+                        [&](Text::Story &story) {
+                            const Text::Caret at = story.remove(range);
+                            return story.insert(at, corrected);
+                        },
+                        QStringLiteral("AutoCorrect"),
+                        QStringLiteral("type:") + m_storyId);
+                    setCaret(Text::Caret{m_caret.paragraph, m_caret.offset + 1});
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// --------------------------------------------------------------- the drawing ---
+
+void TextEditor::revealCaret()
+{
+    Doc::Publication *doc = publication();
+    if (!doc || !m_canvas)
+        return;
+    const Text::Result *laid = result();
+    if (!laid)
+        return;
+    QString frameId;
+    const QRectF rect = Text::caretRect(*laid, m_caret, &frameId);
+    if (rect.isEmpty() || frameId.isEmpty())
+        return;
+
+    // The caret may have walked into a frame on another page. Following it is
+    // the whole value of a story that spans pages, so the canvas goes there.
+    const Doc::Publication::FrameSite site = doc->frameSite(frameId);
+    if (site.found && site.page >= 0 && site.page != doc->currentPageIndex())
+        doc->setCurrentPageIndex(site.page);
+    m_frameId = frameId;
+
+    const QPointF at = m_canvas->toViewport(rect.center());
+    const QRect view = m_canvas->viewport()->rect().adjusted(24, 24, -24, -24);
+    if (!view.contains(at.toPoint()))
+        m_canvas->centreOn(rect.center());
+}
+
+void TextEditor::paintBehind(QPainter &p, const Render::Options &options, int pageIndex) const
+{
+    Doc::Publication *doc = publication();
+    const Text::Result *laid = result();
+    if (!doc || !laid || !hasSelection())
+        return;
+
+    p.setPen(Qt::NoPen);
+    p.setBrush(token("selection", QColor(47, 111, 208, 64)));
+    for (const Text::FrameResult &frame : laid->frames) {
+        if (frame.lines.isEmpty())
+            continue;
+        const Doc::Publication::FrameSite site = doc->frameSite(frame.frameId);
+        if (site.found && site.page >= 0 && site.page != pageIndex)
+            continue;
+        for (const QRectF &rect : Text::selectionRects(*laid, selection(), frame.frameId))
+            p.drawRect(options.map(rect));
+    }
+}
+
+void TextEditor::paintOver(QPainter &p, const Render::Options &options, int pageIndex) const
+{
+    Doc::Publication *doc = publication();
+    const Text::Result *laid = result();
+    if (!doc || !laid)
+        return;
+
+    QString frameId;
+    const QRectF rect = Text::caretRect(*laid, m_caret, &frameId);
+    if (rect.isEmpty())
+        return;
+    const Doc::Publication::FrameSite site = doc->frameSite(frameId);
+    if (site.found && site.page >= 0 && site.page != pageIndex)
+        return;
+
+    if (!m_blinkOn && !hasSelection())
+        return;
+    const QRectF mapped = options.map(rect);
+    QPen pen(token("text", QColor("#1b2026")));
+    pen.setWidth(1);
+    p.setPen(pen);
+    p.drawLine(mapped.topLeft(), mapped.bottomLeft());
+}

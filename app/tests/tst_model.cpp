@@ -297,9 +297,26 @@ void TestModel::jsonRoundTripsEverything()
     QCOMPARE(r->text, o.text);
     QVERIFY(r->style == o.style);
 
-    // And the second trip is byte-identical, which is what makes a `.pagc`
-    // diffable and a save idempotent.
-    QCOMPARE(back->toJson(), json);
+    // The object was built by hand with words in `text` and no story — which
+    // is exactly the shape of a text object in a file written before `P3`.
+    // Loading gives it one, taking its own TextStyle as the story's starting
+    // formatting rather than throwing it away (Publication::adoptLooseText).
+    QVERIFY(!r->storyId.isEmpty());
+    const Text::Story *story = back->story(r->storyId);
+    QVERIFY(story);
+    QCOMPARE(story->plainText(), o.text);
+    QCOMPARE(story->frames, QStringList{id});
+    QCOMPARE(*story->paragraphs.at(0).formatAt(0).family, QStringLiteral("DejaVu Serif"));
+    QCOMPARE(*story->paragraphs.at(0).formatAt(0).size, 42.0);
+    QVERIFY(story->paragraphs.at(0).formatAt(0).bold.value_or(false));
+    QCOMPARE(*story->paragraphs.at(0).format.align, Text::Align::Centre);
+
+    // So the first trip normalises and the *second* is byte-identical, which
+    // is what makes a `.pagc` diffable and a save idempotent.
+    const QJsonObject normalised = back->toJson();
+    QScopedPointer<Publication> again(new Publication());
+    QVERIFY2(again->loadJson(normalised, &error), qPrintable(error));
+    QCOMPARE(again->toJson(), normalised);
 }
 
 void TestModel::undoRestoresWhatWasThere()

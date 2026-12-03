@@ -50,6 +50,7 @@ set(APP_SOURCES
     src/doc/PppImport.h
     src/doc/Publication.cpp
     src/doc/Publication.h
+    src/doc/TextFlow.cpp
     src/doc/Snapping.cpp
     src/doc/Snapping.h
     src/doc/UndoStack.cpp
@@ -86,6 +87,8 @@ set(APP_SOURCES
     src/ui/MainWindow.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
+    src/ui/TextEditor.cpp
+    src/ui/TextEditor.h
     src/ui/Render.cpp
     src/ui/Render.h
     src/ui/Ruler.cpp
