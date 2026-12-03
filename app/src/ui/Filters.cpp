@@ -331,7 +331,7 @@ QImage apply3D(const QImage &object, const Doc::Effects3D &effects, const Ink::C
                 g *= mix;
                 b *= mix;
             } else if (!pattern.isNull()) {
-                const QRgb p = pattern.constScanLine(y)[x];
+                const QRgb p = reinterpret_cast<const QRgb *>(pattern.constScanLine(y))[x];
                 const double mix = qGray(p) / 255.0 * 0.5 + 0.5;
                 r *= mix;
                 g *= mix;
@@ -374,7 +374,8 @@ QImage apply3D(const QImage &object, const Doc::Effects3D &effects, const Ink::C
                                           0, reflection.width() - 1);
                 const int ry = std::clamp(int((n[1] * 0.5 + 0.5) * (reflection.height() - 1)),
                                           0, reflection.height() - 1);
-                const QRgb sample = reflection.constScanLine(ry)[rx];
+                const QRgb sample =
+                    reinterpret_cast<const QRgb *>(reflection.constScanLine(ry))[rx];
                 const double k = effects.reflection;
                 litR = litR * (1 - k) + qRed(sample) / 255.0 * k;
                 litG = litG * (1 - k) + qGreen(sample) / 255.0 * k;

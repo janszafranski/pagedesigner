@@ -1071,5 +1071,7 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
         return false;
     }
 
-    return false;
+    // §9.26–§9.28 and §9.34: the fill, transparency, shadow and Instant 3D
+    // bars (MainWindowColour.cpp).
+    return wireColourControl(rowId, label, widget);
 }

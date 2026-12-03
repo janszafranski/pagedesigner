@@ -2,6 +2,7 @@
 
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
+#include "ColourDialogs.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -14,6 +15,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -160,6 +162,37 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     marginForm->addRow(QStringLiteral("Bleed"), bleed);
     layout->addWidget(margins);
 
+    // --- Intent (`X9` p. 8) ---
+    // X9's third menu option in this dialog: what the publication is *for*.
+    // The primary colour mode is here and in the Colour Management dialog —
+    // the guide says so outright — and this is the way into §14.40.
+    auto *intent = new QGroupBox(QStringLiteral("Intent"), &dialog);
+    auto *intentForm = new QFormLayout(intent);
+    auto *destination = new QComboBox(&dialog);
+    destination->setObjectName(QStringLiteral("setupDestination"));
+    destination->addItem(QStringLiteral("Print / PDF"));
+    destination->addItem(QStringLiteral("eBook / Web"));
+    intentForm->addRow(QStringLiteral("Destination"), destination);
+    auto *primary = new QComboBox(&dialog);
+    primary->setObjectName(QStringLiteral("setupPrimaryColourMode"));
+    primary->addItem(QStringLiteral("RGB"), int(Ink::Space::Rgb));
+    primary->addItem(QStringLiteral("CMYK"), int(Ink::Space::Cmyk));
+    primary->setCurrentIndex(
+        primary->findData(int(publication->colourManagement().primary)));
+    intentForm->addRow(QStringLiteral("Primary Colour Mode"), primary);
+    auto *management = new QPushButton(QStringLiteral("Colour Management…"), &dialog);
+    management->setObjectName(QStringLiteral("setupColourManagement"));
+    intentForm->addRow(management);
+    QObject::connect(management, &QPushButton::clicked, &dialog, [&dialog, publication, undo] {
+        ColourDialogs::colourManagement(&dialog, publication, undo);
+    });
+    // The destination is `P8`'s — it decides how text is composed for output —
+    // so it is shown and disabled with the phase that brings it, which is the
+    // rule the whole window follows.
+    destination->setEnabled(false);
+    destination->setToolTip(QStringLiteral("Destination — P8"));
+    layout->addWidget(intent);
+
     layout->addWidget(okCancel(&dialog));
 
     // The stock list is per publication type, and choosing one fills in the
@@ -285,6 +318,12 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     undo->begin();
     publication->setName(name->text());
     publication->setSetup(setup);
+    // The primary colour mode goes with the setup: it is what a new colour is
+    // authored in, and it is a property of the publication rather than of a
+    // page (`X9` p. 8).
+    Ink::CmsSettings colour = publication->colourManagement();
+    colour.primary = Ink::Space(primary->currentData().toInt());
+    publication->setColourManagement(colour);
     undo->commit(QStringLiteral("Publication Setup"));
     undo->breakMerge();
     return true;

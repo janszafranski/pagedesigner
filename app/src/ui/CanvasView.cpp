@@ -1161,6 +1161,12 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     if (picturePress(event, page))
         return;
 
+    // The `P6` colour tools: Fill, Transparency and Shadow (CanvasColour.cpp).
+    // They come before the Pointer's press for the same reason the crop tools
+    // do: a press on a gradient's handle is a gradient edit, not a resize.
+    if (colourPress(event, page))
+        return;
+
     // The `P4` tools: the Pencil, the Pen, the Straight Line, the Lasso, the
     // Rotate tool and the Mesh Warp tool (CanvasTools.cpp).
     if (toolPress(event, page))
@@ -1298,6 +1304,9 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     Q_EMIT pointerMoved(page);
 
     if (pictureMove(event, page))
+        return;
+
+    if (colourMove(event, page))
         return;
 
     if (toolMove(event, page))
@@ -1616,6 +1625,11 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
     if (pictureRelease(event, toPage(event->position()))) {
+        return;
+    }
+
+    if (colourRelease(event, toPage(event->position()))) {
+        applyCursor();
         return;
     }
 
@@ -2287,6 +2301,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     paintWrapOutline(p);
     paintTools(p);
     paintPictureTools(p);
+    paintColourTools(p);
     paintSnapFeedback(p);
 
     if (!m_marquee.isNull() && (m_drag == Drag::Marquee || m_drag == Drag::ZoomMarquee

@@ -7,11 +7,19 @@
 
 #include <QHash>
 #include <QMainWindow>
+
+#include <functional>
 #include <QPointer>
 #include <QSet>
 
 class AlignPanel;
 class CanvasView;
+class InkColourPanel;
+class InkTransparencyPanel;
+class LinePanel;
+class SchemesPanel;
+class StylesPanel;
+class SwatchesPanel;
 class CharacterPanel;
 class FontsPanel;
 class ImagesPanel;
@@ -165,6 +173,34 @@ private:
     /** The selected picture, or empty. What every picture command acts on. */
     QString pictureTarget() const;
 
+    // --- colour, fills and effects (section H, `P6`; MainWindowColour.cpp) -
+    /** The Format and Tools menu items that colour an object, and the Styles,
+     *  Schemes, Colour, Swatches, Line and Transparency panels. Its own method
+     *  for the same reason the text, object and picture ones are. */
+    void connectColourActions();
+    /** Enable or disable them for what is selected. */
+    void refreshColourActions();
+    /** §5's appearance controls: the Fill and Line Colour splits, the width,
+     *  style and ends drop-downs, the Transparency and Shadow splits, the
+     *  Instant 3D toggle and the Object Style split. They have no menu item of
+     *  their own, so they are wired by hand rather than by `actionForControl`. */
+    void connectAttributeControls();
+    /** The §9.26, §9.27, §9.28 and §9.34 context-toolbar controls: the fill,
+     *  transparency, shadow and Instant 3D bars. */
+    bool wireColourControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** Instant 3D on or off across the selection, as one undo entry. */
+    void toggleInstant3D();
+    /** True when the selection's first object has Instant 3D on — which is
+     *  what makes §9.34 the bar that is shown. */
+    bool isInstant3DOn() const;
+    /** The objects a colour command acts on — the canvas's selection. */
+    QStringList colourTargets() const;
+    /** Change every selected object's line, or its effects, as one undo
+     *  entry. The two shapes every control on those bars needs. */
+    bool applyLineChange(const QString &name, const std::function<void(Ink::Stroke &)> &change);
+    bool applyEffectChange(const QString &name,
+                           const std::function<void(Doc::Effects &)> &change);
+
     void insertPictureFromLibrary();
     void insertEmptyPictureFrame();
     void insertPictureFromScanner();
@@ -295,6 +331,12 @@ private:
     FontsPanel *m_fontsPanel = nullptr;
     TransformPanel *m_transformPanel = nullptr;
     AlignPanel *m_alignPanel = nullptr;
+    InkColourPanel *m_colourPanel = nullptr;
+    SwatchesPanel *m_swatchesPanel = nullptr;
+    LinePanel *m_linePanel = nullptr;
+    InkTransparencyPanel *m_transparencyPanel = nullptr;
+    StylesPanel *m_stylesPanel = nullptr;
+    SchemesPanel *m_schemesPanel = nullptr;
 
     // --- the Format Painter (X9 new feature) ------------------------------
     /** Armed, and what it is carrying: the object formatting of the object it

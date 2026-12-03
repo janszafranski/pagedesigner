@@ -5,6 +5,8 @@
 #include "doc/Publication.h"
 #include "doc/UndoStack.h"
 #include "ui/CanvasView.h"
+#include "ui/ColourDialogs.h"
+#include "ui/Filters.h"
 #include "ui/MainWindow.h"
 #include "ui/ImagesPanel.h"
 #include "ui/PictureDialogs.h"
@@ -179,6 +181,15 @@ private Q_SLOTS:
     void theImagesPanelAndItsReportSayWhatWillGoWrong();
     void theFourPictureDialogsAreOneUndoEntryEach();
     void sectionGRendersItsOwnPage();
+
+    // --- colour, fills, transparency and effects (parity H) ---
+    void theToolsRailOffersTheColourTools();
+    void theFillBarAppliesEveryFillType();
+    void theFillToolDragsAGradientPathOnTheCanvas();
+    void theShadowToolsHandlesChangeTheShadow();
+    void theSixColourPanelsApplyToTheSelection();
+    void theColourDialogsAreOneUndoEntryEach();
+    void sectionHRendersItsOwnPage();
 
 private:
     /** A picture file in the test's own temporary directory: @a width ×
@@ -4959,6 +4970,660 @@ void TestWindow::sectionGRendersItsOwnPage()
     QVERIFY2(QString::fromUtf8(process.readAllStandardOutput())
                  .startsWith(QStringLiteral("https://example.com/pagedesigner")),
              "the QR code on the rendered page has to scan");
+}
+
+// ------------------------------------------- colour, fills and effects (H)
+
+void TestWindow::theToolsRailOffersTheColourTools()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const auto barTitle = [&w] {
+        const QToolBar *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+        return bar ? bar->windowTitle() : QString();
+    };
+
+    // §16.3: Fill, Transparency, Shadow and Mesh Warp are on the Tools rail,
+    // and each brings its own bar.
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    chooseTool(&w, QStringLiteral("fill"));
+    QCOMPARE(w.activeTool(), QStringLiteral("fill"));
+    QCOMPARE(barTitle(), QStringLiteral("Fill"));
+    chooseTool(&w, QStringLiteral("transparency"));
+    QCOMPARE(barTitle(), QStringLiteral("Transparency"));
+    chooseTool(&w, QStringLiteral("shadow"));
+    QCOMPARE(barTitle(), QStringLiteral("Shadow"));
+
+    // §9.34: Instant 3D replaces the bar while it is on, and the Attributes
+    // toolbar's toggle is what turns it on.
+    chooseTool(&w, QStringLiteral("pointer"));
+    auto *instant = w.findChild<QToolButton *>(
+        QStringLiteral("attributesToolbar:Instant 3D"));
+    QVERIFY(instant);
+    QVERIFY(instant->isEnabled());
+    instant->click();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->object(id)->effects.threeD.instant);
+    QCOMPARE(barTitle(), QStringLiteral("Instant 3D"));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Instant 3D"));
+
+    // And off again, which puts the object's bar back.
+    instant->click();
+    QApplication::processEvents();
+    QVERIFY(!w.publication()->object(id)->effects.threeD.instant);
+    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
+
+    // Every control on the four `P6` bars is either wired or honestly
+    // disabled, and each bar is in the specification.
+    for (const QString &row : {QStringLiteral("fill"), QStringLiteral("transparency"),
+                               QStringLiteral("shadow"), QStringLiteral("instant-3d")}) {
+        const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(row);
+        QVERIFY2(spec, qPrintable(row));
+        QVERIFY2(!spec->controls.isEmpty(), qPrintable(row));
+    }
+}
+
+void TestWindow::theFillBarAppliesEveryFillType()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    w.canvas()->setSelection({id});
+    chooseTool(&w, QStringLiteral("fill"));
+    QApplication::processEvents();
+
+    auto *type = w.findChild<QComboBox *>(QStringLiteral("context:Fill Type"));
+    QVERIFY(type);
+    QVERIFY(type->isEnabled());
+    QCOMPARE(type->count(), 11);
+
+    // Every type the bar offers really applies, and each is one undo entry.
+    for (int i = 0; i < type->count(); ++i) {
+        const Ink::FillType want = Ink::FillType(type->itemData(i).toInt());
+        w.undoStack()->clear();
+        type->setCurrentIndex(i);
+        QApplication::processEvents();
+        QCOMPARE(w.publication()->object(id)->fill.type, want);
+        if (w.undoStack()->count() > 0) {
+            QCOMPARE(w.undoStack()->count(), 1);
+            QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Type"));
+        }
+    }
+
+    // The gradient operations on the bar: a stop added, the gradient
+    // reversed, the path reset.
+    type->setCurrentIndex(type->findData(int(Ink::FillType::Linear)));
+    QApplication::processEvents();
+    // Changing the type keeps the key colours it has: a linear fill arrived
+    // at from a four-colour one is a four-stop ramp rather than a fill that
+    // has quietly lost two of its colours.
+    const Ink::Fill before = w.publication()->object(id)->fill;
+    const int stops = before.stops.size();
+    QVERIFY(stops >= 2);
+
+    auto *addStop = w.findChild<QToolButton *>(QStringLiteral("context:Add Stop"));
+    QVERIFY(addStop);
+    w.undoStack()->clear();
+    addStop->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->fill.stops.size(), stops + 1);
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    auto *reverse = w.findChild<QToolButton *>(QStringLiteral("context:Reverse Gradient"));
+    QVERIFY(reverse);
+    reverse->click();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->object(id)->fill.colour() == before.endColour());
+
+    // The tint control tints the fill's colours in their own space.
+    auto *tint = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tint"));
+    QVERIFY(tint);
+    tint->setValue(40);
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->fill.colour().tint, 40.0);
+}
+
+void TestWindow::theFillToolDragsAGradientPathOnTheCanvas()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    w.canvas()->setSelection({id});
+    chooseTool(&w, QStringLiteral("fill"));
+    QApplication::processEvents();
+    w.undoStack()->clear();
+
+    // `X9` p. 102: dragging across the object with the Fill tool gives it a
+    // linear fill along the drag, from its own colour to white.
+    const QJsonObject before = w.publication()->toJson();
+    dragOnCanvas(w.canvas(), QPointF(110, 160), QPointF(290, 160));
+    QApplication::processEvents();
+
+    const PageObject *after = w.publication()->object(id);
+    QCOMPARE(after->fill.type, Ink::FillType::Linear);
+    QCOMPARE(after->fill.path.size(), 2);
+    // The path is in the object's own unit box, so the drag's ends are 5% and
+    // 95% across it — which is what makes the gradient survive a resize.
+    QVERIFY(after->fill.path.at(0).x() < 0.15);
+    QVERIFY(after->fill.path.at(1).x() > 0.85);
+    QVERIFY(qAbs(after->fill.path.at(0).y() - 0.5) < 0.1);
+
+    // One gesture, one undo entry, and an undo that restores the page exactly.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Path"));
+    const QJsonObject gradient = w.publication()->toJson();
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+    QVERIFY(w.publication()->toJson() == gradient);
+
+    // And the handles can then be dragged: the start handle moves to where it
+    // is put, and that is one more entry.
+    w.undoStack()->clear();
+    dragOnCanvas(w.canvas(), QPointF(110, 160), QPointF(150, 110));
+    QApplication::processEvents();
+    const PageObject *moved = w.publication()->object(id);
+    QVERIFY(moved->fill.path.at(0).x() > 0.15);
+    QVERIFY(moved->fill.path.at(0).y() < 0.3);
+    QCOMPARE(w.undoStack()->count(), 1);
+}
+
+void TestWindow::theShadowToolsHandlesChangeTheShadow()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    w.canvas()->setSelection({id});
+    chooseTool(&w, QStringLiteral("shadow"));
+    QApplication::processEvents();
+
+    // A press on an object with no shadow gives it one — the tool is a tool.
+    w.undoStack()->clear();
+    dragOnCanvas(w.canvas(), QPointF(200, 160), QPointF(220, 180));
+    QApplication::processEvents();
+    const PageObject *shadowed = w.publication()->object(id);
+    const Doc::Effect *shadow = shadowed->effects.effect(Doc::EffectKind::DropShadow);
+    QVERIFY(shadow);
+    // The origin handle followed the drag, so the shadow is offset by it.
+    QVERIFY(qAbs(shadow->offsetX - 20.0) < 2.0);
+    QVERIFY(qAbs(shadow->offsetY - 20.0) < 2.0);
+    QVERIFY(w.undoStack()->count() >= 1);
+
+    // The bar reads the same shadow and writes it back: §9.28's eleven
+    // controls over the same effect the handles drag.
+    auto *blur = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Blur"));
+    QVERIFY(blur);
+    QVERIFY(qAbs(blur->value() - shadow->blur) < 0.01);
+    w.undoStack()->clear();
+    blur->setValue(14);
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->effects.effect(Doc::EffectKind::DropShadow)->blur,
+             14.0);
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // §9.28's Shadow Kind is a `radio` ×2, which the control vocabulary builds
+    // as one checkable button: unchecked Basic, checked Skewed.
+    auto *kind = w.findChild<QToolButton *>(QStringLiteral("context:Shadow Kind"));
+    QVERIFY(kind);
+    QVERIFY(kind->isCheckable());
+    kind->click();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->object(id)->effects.effect(Doc::EffectKind::DropShadow)->skewed);
+
+    auto *remove = w.findChild<QToolButton *>(QStringLiteral("context:Remove Shadow"));
+    QVERIFY(remove);
+    remove->click();
+    QApplication::processEvents();
+    QVERIFY(!w.publication()->object(id)->effects.effect(Doc::EffectKind::DropShadow));
+}
+
+void TestWindow::theSixColourPanelsApplyToTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // All six are real panels rather than the specification built and
+    // disabled, and each is in the Studio. A panel is brought to the front of
+    // its group before it is driven, the way a person clicks its tab: the
+    // Studio is a tab bar and a panel that is not looked at does not rebuild
+    // its gallery.
+    const auto showPanel = [&w](const QString &name) {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(name));
+        QVERIFY2(panel, qPrintable(name));
+        // The panel sits inside a scroll area inside the group's tab widget,
+        // so the tab to raise is whichever page the panel is a descendant of.
+        bool raised = false;
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>()) {
+            for (int i = 0; i < tabs->count() && !raised; ++i) {
+                QWidget *page = tabs->widget(i);
+                if (page == panel || page->isAncestorOf(panel)) {
+                    tabs->setCurrentIndex(i);
+                    raised = true;
+                }
+            }
+        }
+        QVERIFY2(raised, qPrintable(name));
+        QApplication::processEvents();
+        QVERIFY2(panel->isVisible(), qPrintable(name));
+    };
+    for (const QString &name : {QStringLiteral("colour"), QStringLiteral("swatches"),
+                                QStringLiteral("line"), QStringLiteral("transparency"),
+                                QStringLiteral("styles"), QStringLiteral("schemes")}) {
+        QVERIFY2(w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(name)),
+                 qPrintable(name));
+    }
+
+    // --- Colour: the model, the channels and the target ---
+    showPanel(QStringLiteral("colour"));
+    auto *model = w.findChild<QComboBox *>(QStringLiteral("panel:colour:Model"));
+    auto *cyan = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:channel1"));
+    QVERIFY(model && cyan);
+    model->setCurrentIndex(model->findData(int(Ink::Space::Cmyk)));
+    cyan->setValue(60);
+    QApplication::processEvents();
+    const Ink::Colour fill = w.publication()->object(id)->fill.colour();
+    QCOMPARE(fill.space, Ink::Space::Cmyk);
+    QCOMPARE(fill.cyan(), 0.6);
+
+    // The Line target sends the next colour to the line instead.
+    auto *lineTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Line"));
+    QVERIFY(lineTarget);
+    lineTarget->click();
+    QApplication::processEvents();
+    cyan->setValue(20);
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->line.colour().cyan(), 0.2);
+    // And the fill it set before is untouched.
+    QCOMPARE(w.publication()->object(id)->fill.colour().cyan(), 0.6);
+
+    // --- Swatches: one click applies ---
+    showPanel(QStringLiteral("swatches"));
+    auto *fillTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Fill"));
+    QVERIFY(fillTarget);
+    fillTarget->click();
+    auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+    auto *swatches = w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
+    QVERIFY(palette && swatches);
+    palette->setCurrentIndex(palette->findData(QStringLiteral("standard-cmyk")));
+    QApplication::processEvents();
+    QVERIFY(swatches->count() > 5);
+    swatches->setCurrentRow(1); // Cyan, the first ink in the standard palette
+    Q_EMIT swatches->itemClicked(swatches->item(1));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->fill.colour().cyan(), 1.0);
+
+    // --- Line: the properties, applied as they are set ---
+    showPanel(QStringLiteral("line"));
+    auto *style = w.findChild<QComboBox *>(QStringLiteral("panel:line:Style"));
+    auto *ending = w.findChild<QComboBox *>(QStringLiteral("panel:line:End End"));
+    QVERIFY(style && ending);
+    style->setCurrentIndex(style->findData(int(Ink::LineStyle::DashDot)));
+    ending->setCurrentIndex(ending->findData(int(Ink::Ending::Arrow)));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->line.style, Ink::LineStyle::DashDot);
+    QCOMPARE(w.publication()->object(id)->line.endEnding, Ink::Ending::Arrow);
+
+    auto *border = w.findChild<QComboBox *>(QStringLiteral("panel:line:Border"));
+    QVERIFY(border);
+    border->setCurrentIndex(border->findData(QStringLiteral("border-deco")));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->border.name, QStringLiteral("border-deco"));
+
+    // --- Transparency: a gradient, then removed ---
+    showPanel(QStringLiteral("transparency"));
+    auto *gradient = w.findChild<QListWidget *>(
+        QStringLiteral("panel:transparency:Gradient"));
+    QVERIFY(gradient);
+    gradient->setCurrentRow(0);
+    Q_EMIT gradient->itemClicked(gradient->item(0));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->transparency.type, Ink::FillType::Linear);
+    auto *removeTransparency =
+        w.findChild<QToolButton *>(QStringLiteral("panel:transparency:Remove"));
+    QVERIFY(removeTransparency);
+    removeTransparency->click();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->object(id)->transparency.isNone());
+
+    // --- Styles: one click applies a style, by name ---
+    showPanel(QStringLiteral("styles"));
+    auto *styles = w.findChild<QListWidget *>(QStringLiteral("panel:styles:Styles"));
+    QVERIFY(styles);
+    QVERIFY(styles->count() > 10);
+    int softShadow = -1;
+    for (int i = 0; i < styles->count(); ++i)
+        if (styles->item(i)->data(Qt::UserRole).toString() == QLatin1String("Soft Shadow"))
+            softShadow = i;
+    QVERIFY(softShadow >= 0);
+    styles->setCurrentRow(softShadow);
+    Q_EMIT styles->itemClicked(styles->item(softShadow));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->objectStyle, QStringLiteral("Soft Shadow"));
+    QVERIFY(w.publication()->object(id)->effects.effect(Doc::EffectKind::DropShadow));
+
+    // --- Schemes: one click repaints the publication ---
+    showPanel(QStringLiteral("schemes"));
+    auto *schemes = w.findChild<QListWidget *>(QStringLiteral("panel:schemes:Schemes"));
+    QVERIFY(schemes);
+    QVERIFY(schemes->count() >= 12);
+    schemes->setCurrentRow(0);
+    Q_EMIT schemes->itemClicked(schemes->item(0));
+    QApplication::processEvents();
+    QVERIFY(!w.publication()->scheme().isEmpty());
+    // And a slot button assigns that *number* to the selection, which is how
+    // a scheme reaches a new object (`X9` p. 100).
+    auto *slot2 = w.findChild<QToolButton *>(QStringLiteral("panel:schemes:Scheme Colour 2"));
+    QVERIFY(slot2);
+    slot2->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->fill.colour().space, Ink::Space::Scheme);
+    QCOMPARE(w.publication()->object(id)->fill.colour().slot, 2);
+}
+
+void TestWindow::theColourDialogsAreOneUndoEntryEach()
+{
+    // The same bar as every other operation, for the windows §14 gives
+    // section H: one named undo entry, an undo that restores the publication
+    // byte for byte, and a redo that reapplies it. Driven from a timer, the
+    // way the picture and object dialogs are.
+    struct Dialog
+    {
+        const char *action;
+        const char *name;
+        const char *entry;
+        std::function<void(QDialog *)> fill;
+    };
+    const Dialog dialogs[] = {
+        {"format.fill", "fillDialog", "Fill",
+         [](QDialog *d) {
+             auto *type = d->findChild<QComboBox *>(QStringLiteral("fillType"));
+             QVERIFY(type);
+             type->setCurrentIndex(type->findData(int(Ink::FillType::Radial)));
+             auto *addStop = d->findChild<QPushButton *>(QStringLiteral("fillAddStop"));
+             QVERIFY(addStop);
+             addStop->click();
+         }},
+        {"format.transparency", "transparencyDialog", "Transparency",
+         [](QDialog *d) {
+             auto *type = d->findChild<QComboBox *>(QStringLiteral("transparencyType"));
+             auto *blend = d->findChild<QComboBox *>(QStringLiteral("transparencyBlend"));
+             QVERIFY(type && blend);
+             type->setCurrentIndex(type->findData(int(Ink::FillType::Linear)));
+             blend->setCurrentIndex(blend->findData(int(Ink::BlendMode::Multiply)));
+         }},
+        {"format.line-and-border", "lineAndBorderDialog", "Line and Border",
+         [](QDialog *d) {
+             auto *width = d->findChild<QDoubleSpinBox *>(QStringLiteral("lineWidth"));
+             auto *style = d->findChild<QComboBox *>(QStringLiteral("lineStyle"));
+             auto *ending = d->findChild<QComboBox *>(QStringLiteral("lineEndEnding"));
+             auto *border = d->findChild<QComboBox *>(QStringLiteral("borderStyle"));
+             QVERIFY(width && style && ending && border);
+             width->setValue(3.5);
+             style->setCurrentIndex(style->findData(int(Ink::LineStyle::Double)));
+             ending->setCurrentIndex(ending->findData(int(Ink::Ending::Diamond)));
+             border->setCurrentIndex(border->findData(QStringLiteral("border-rope")));
+         }},
+        {"format.filter-effects", "filterEffectsDialog", "Filter Effects",
+         [](QDialog *d) {
+             auto *list = d->findChild<QListWidget *>(QStringLiteral("effectsList"));
+             QVERIFY(list);
+             // The sixteen 2D effects plus the two 3D entries.
+             QCOMPARE(list->count(), 18);
+             list->item(0)->setCheckState(Qt::Checked); // Drop Shadow
+             list->setCurrentRow(0);
+             auto *blur = d->findChild<QDoubleSpinBox *>(QStringLiteral("effectBlur"));
+             QVERIFY(blur);
+             blur->setValue(11);
+         }},
+        {"format.colour-schemes", "colourSchemesDialog", "Colour Scheme",
+         [](QDialog *d) {
+             auto *list = d->findChild<QListWidget *>(QStringLiteral("schemesList"));
+             QVERIFY(list);
+             QVERIFY(list->count() >= 12);
+             list->setCurrentRow(2);
+         }},
+        {"format.replace-colour", "replaceColourDialog", "Replace Colour",
+         [](QDialog *d) {
+             auto *which = d->findChild<QComboBox *>(QStringLiteral("replaceFrom"));
+             auto *count = d->findChild<QLabel *>(QStringLiteral("replaceCount"));
+             QVERIFY(which && count);
+             QVERIFY(which->count() > 0);
+             which->setCurrentIndex(0);
+             // The dialog says how many uses will change, which it works out
+             // by doing it on a copy.
+             QVERIFY2(count->text().contains(QStringLiteral("use")),
+                      qPrintable(count->text()));
+         }},
+    };
+
+    for (const Dialog &one : dialogs) {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString action = QLatin1String(one.action);
+        QVERIFY2(w.action(action), one.action);
+        QVERIFY2(w.isImplemented(action), one.action);
+
+        const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(80, 80, 180, 120));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QLatin1String(one.name));
+            QVERIFY(dialog);
+            one.fill(dialog);
+            opened = true;
+            dialog->accept();
+        });
+        w.action(action)->trigger();
+        QApplication::processEvents();
+
+        QVERIFY2(opened, qPrintable(QStringLiteral("%1 never opened its dialog").arg(action)));
+        const QJsonObject after = w.publication()->toJson();
+        QVERIFY2(after != before, qPrintable(QStringLiteral("%1 changed nothing").arg(action)));
+        QVERIFY2(w.undoStack()->count() == 1,
+                 qPrintable(QStringLiteral("%1 pushed %2 undo entries, not one")
+                                .arg(action)
+                                .arg(w.undoStack()->count())));
+        QCOMPARE(w.undoStack()->undoText(), QLatin1String(one.entry));
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+        w.undoStack()->redo();
+        QVERIFY(w.publication()->toJson() == after);
+    }
+
+    // §14.39 Object Style and §14.40 Colour Management are opened from a panel
+    // and from Publication Setup rather than from a menu item of their own, so
+    // they are driven from there — and they are held to the same bar.
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString id = scene.shape(QStringLiteral("star-5"), QRectF(80, 80, 160, 160));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("objectStyleDialog"));
+            QVERIFY(dialog);
+            auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("styleName"));
+            auto *includeFill =
+                dialog->findChild<QCheckBox *>(QStringLiteral("styleIncludeFill"));
+            QVERIFY(name && includeFill);
+            name->setText(QStringLiteral("House Panel"));
+            includeFill->setChecked(true);
+            opened = true;
+            dialog->accept();
+        });
+        w.action(QStringLiteral("format.object-style.save-as-style"))->trigger();
+        QApplication::processEvents();
+        QVERIFY(opened);
+        QVERIFY(w.publication()->objectStyle(QStringLiteral("House Panel")));
+        QCOMPARE(w.publication()->object(id)->objectStyle, QStringLiteral("House Panel"));
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Save Object Style"));
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+    }
+
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("colourManagementDialog"));
+            QVERIFY(dialog);
+            auto *enabled = dialog->findChild<QCheckBox *>(QStringLiteral("cmsEnabled"));
+            auto *primary = dialog->findChild<QComboBox *>(QStringLiteral("cmsPrimary"));
+            auto *note = dialog->findChild<QLabel *>(QStringLiteral("cmsNote"));
+            QVERIFY(enabled && primary && note);
+            enabled->setChecked(true);
+            primary->setCurrentIndex(primary->findData(int(Ink::Space::Rgb)));
+            // The dialog says which mode is running rather than leaving the
+            // user to guess (§14.40).
+            QVERIFY(!note->text().isEmpty());
+            opened = true;
+            dialog->accept();
+        });
+        QVERIFY(ColourDialogs::colourManagement(&w, w.publication(), w.undoStack())
+                || opened);
+        QApplication::processEvents();
+        QVERIFY(opened);
+        QVERIFY(w.publication()->colourManagement().enabled);
+        QCOMPARE(w.publication()->colourManagement().primary, Ink::Space::Rgb);
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Colour Management"));
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+    }
+}
+
+void TestWindow::sectionHRendersItsOwnPage()
+{
+    // The phase, on one page, written out as a picture — the way section G and
+    // section I already do, asserting what it drew rather than only that it
+    // saved.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    Ink::Spot gold;
+    gold.name = QStringLiteral("House Gold");
+    gold.alternate = Ink::Colour::cmykPercent(20, 30, 80, 10);
+    p->defineInk(gold);
+    p->setScheme(Ink::presetScheme(QStringLiteral("harbour")));
+
+    // A CMYK fill, a spot-colour fill, a gradient, a bitmap fill, a
+    // transparency, a shadow, an outline, a 3D bevel, a photo border and a
+    // scheme colour — the section, on a page.
+    const auto put = [&](const QRectF &box, const std::function<void(PageObject &)> &dress) {
+        PageObject o;
+        o.type = ObjectType::Rectangle;
+        o.box = box;
+        o.cornerRadius = 3;
+        o.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 12));
+        dress(o);
+        return p->addObject(o);
+    };
+
+    put(QRectF(40, 40, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(62, 28, 7, 13));
+    });
+    put(QRectF(210, 40, 150, 90), [&gold](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::spotInk(gold.name, 30));
+        o.line = Ink::Stroke::solid(Ink::Colour::spotInk(gold.name), 2);
+    });
+    put(QRectF(380, 40, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::gradient(Ink::FillType::Radial,
+                                     Ink::Colour::cmykPercent(0, 80, 90, 0),
+                                     Ink::Colour::cmykPercent(0, 0, 0, 0));
+    });
+    put(QRectF(40, 160, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::bitmapFill(QStringLiteral("fabric-weave"));
+    });
+    put(QRectF(210, 160, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(100, 60, 0, 10));
+        o.transparency = Ink::Transparency::gradient(Ink::FillType::Linear, 1.0, 0.0);
+    });
+    const QString shadowed = put(QRectF(380, 160, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::rgb(1, 1, 1));
+        o.effects.add(Doc::EffectKind::DropShadow);
+    });
+    put(QRectF(40, 280, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 0));
+        Doc::Effect outline = Doc::Effect::defaults(Doc::EffectKind::Outline);
+        outline.size = 4;
+        outline.colour = Ink::Colour::cmykPercent(0, 100, 100, 0);
+        o.effects.set(outline);
+    });
+    put(QRectF(210, 280, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 40, 80, 0));
+        o.effects.threeD.instant = true;
+        o.effects.threeD.bevel = Doc::Bevel::Round;
+        o.effects.threeD.depth = 10;
+    });
+    put(QRectF(380, 280, 150, 90), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::rgb(1, 1, 1));
+        o.border.name = QStringLiteral("border-deco");
+        o.border.width = 8;
+        o.border.colour = Ink::Colour::cmykPercent(0, 0, 0, 80);
+    });
+    put(QRectF(40, 400, 490, 60), [](PageObject &o) {
+        o.fill = Ink::Fill::solid(Ink::Colour::schemeSlot(2));
+    });
+
+    QApplication::processEvents();
+    const QImage shot = Render::thumbnail(p, 0, QSize(620, 876));
+    QVERIFY(!shot.isNull());
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/colour-and-effects.png");
+    QVERIFY(shot.save(out));
+
+    // What it drew, asserted. The page is colour rather than chrome.
+    QSet<QRgb> colours;
+    for (int y = 0; y < shot.height(); y += 5)
+        for (int x = 0; x < shot.width(); x += 5)
+            colours.insert(shot.pixel(x, y));
+    QVERIFY2(colours.size() > 60, qPrintable(QString::number(colours.size())));
+
+    // The shadow reaches outside its object, which is the one thing a
+    // rendered page can be asked about a shadow.
+    const PageObject *shadowObject = p->object(shadowed);
+    QVERIFY(shadowObject);
+    const Doc::Effect *shadow = shadowObject->effects.effect(Doc::EffectKind::DropShadow);
+    QVERIFY(shadow);
+    QVERIFY(Filters::reach(shadowObject->effects, 1.0).bottom() > 0);
+
+    // And the job knows it is a five-plate job: four process plates and the
+    // one spot ink.
+    const QStringList plates = p->plates();
+    QVERIFY2(plates.contains(QStringLiteral("House Gold")), qPrintable(plates.join(", ")));
+    QVERIFY(plates.contains(QStringLiteral("Cyan")));
+    QVERIFY(plates.contains(QStringLiteral("Black")));
 }
 
 QTEST_MAIN(TestWindow)

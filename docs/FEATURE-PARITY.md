@@ -316,20 +316,115 @@ window.
 
 ## H. Colour, fills, transparency and effects `P6`
 
-- [ ] Solid fills: line and fill colour, RGB / **CMYK** / HSL / greyscale, tints
-- [ ] **Spot colours**, and the publication palette that collects every colour used
-- [ ] **Replace colour** across the publication
-- [ ] **Colour schemes**: preset schemes, apply with one click, customise, create new, apply to a from-scratch publication
-- [ ] **Gradient fills**: linear, radial, conical, ellipse, square, plasma — with on-canvas handles and a gradient editor
-- [ ] **Bitmap fills**, including from the user's own pictures
-- [ ] **Transparency**: solid, gradient and bitmap, with the same on-canvas handles
-- [ ] Line properties: width, dash, cap, join, **line endings** — arrowheads, diamonds, quills
-- [ ] **2D filter effects**: shadow, glow, bevel, emboss, blur, reflection, outline, feather — non-destructive, original object editable
-- [ ] **3D filter effects**: lighting and surface, multiple coloured light sources, pattern/function surface contours, 3D transparency and reflection maps
-- [ ] **Instant 3D**: bevel and lathe profiles on shapes and artistic text, with directional lighting
-- [ ] **Object styles** panel: preset styles, customise, save your own
-- [ ] **Photo-based borders** applied to text frames, tables and pictures; savable custom borders
-- [ ] Colour management: ICC profiles for display and output
+Landed by JAN-172, and it is the section with a **design** in it rather than a
+feature list: Qt's `QColor` is three 8-bit channels and this is a print
+application, so the whole of this section rests on a colour pipeline that
+carries CMYK and spot values losslessly from entry to separation with RGB as a
+display-time projection only.
+
+**`app/src/colour/`** is that pipeline — `Colour.{h,cpp}` the value and its
+spaces, `Palette.{h,cpp}` the spot inks and the publication palette,
+`Scheme.{h,cpp}` the five numbered slots, `Pipeline.{h,cpp}` the two ends
+(`display()` to a QColor, `separate()` to coverage per plate) and
+`Cms.{h,cpp}` ICC through LittleCMS. **`colour/Fill.{h,cpp}`** is fills,
+transparency, strokes and photo borders; **`doc/Effects.{h,cpp}`** the sixteen
+2D effects and the 3D surface; **`doc/ObjectStyle.{h,cpp}`** the named styles;
+**`doc/Colours.cpp`** Publication's colour half. The surfaces are
+**`ui/Paint.cpp`** (fills, strokes, endings and borders as brushes and pens),
+**`ui/Filters.cpp`** (the effect stack and the lit 3D surface),
+**`ui/CanvasColour.cpp`** (the Fill, Transparency and Shadow tools and their
+on-canvas handles), **`ui/ColourPanels.cpp`** (the six panels),
+**`ui/ColourDialogs.cpp`** (the nine dialogs) and
+**`ui/MainWindowColour.cpp`** (the menus, the Attributes bar and §9.26–§9.34).
+`app/tests/tst_colour.cpp` drives the model and the renderer and
+`tst_window.cpp` the running window; `docs/FORMATS.md` §2.6 and §2.7 are the
+schema, and the format version went to 3 because of it.
+
+- [x] Solid fills: line and fill colour, RGB / **CMYK** / HSL / greyscale, tints
+      <br>A colour is stored **in the space it was authored in** and converted
+      nowhere on the way to a plate. `Ink::Colour` holds the space and its own
+      channels; a tint is part of the colour and is applied in that space, so
+      a tinted CMYK colour is still CMYK. Registration is its own space rather
+      than four 100s that something might helpfully convert.
+- [x] **Spot colours**, and the publication palette that collects every colour used
+      <br>A spot colour is a *reference*: the ink's definition lives once in
+      the palette and the object holds its name and a tint, which is what
+      makes "40% of House Gold" survive a save and separate onto one plate. An
+      ink the palette has lost still separates — losing a swatch must not lose
+      a plate. No third-party ink book is shipped (docs/FORMATS.md §2.6).
+- [x] **Replace colour** across the publication
+      <br>`Publication::replaceColour()` walks every object on every page and
+      master, every text run, the named text styles, the palette and the
+      scheme. It is the operation a screen-colour pipeline cannot do at all:
+      "every use of this exact CMYK value" is not a question an `#rrggbb` can
+      answer.
+- [x] **Colour schemes**: preset schemes, apply with one click, customise, create new, apply to a from-scratch publication
+      <br>Paint-by-numbers, as `X9` p. 97 describes it: the object holds the
+      *number*, the publication holds the scheme, and `setScheme()` repaints
+      every object that used a number without touching one of them. Fourteen
+      presets, generated from a hue recipe rather than copied. A publication
+      built from scratch is given numbers by use — the commonest colour
+      becomes scheme colour 1 — which is `X9` p. 100's own route.
+- [x] **Gradient fills**: linear, radial, conical, ellipse, square, plasma — with on-canvas handles and a gradient editor
+      <br>Eleven fill types, §9.26's list exactly, including the three- and
+      four-colour corner fills. The fill path is held in the object's **unit
+      box**, so a gradient survives a resize, a rotation and a flip with no
+      arithmetic of its own; the Fill tool drags it on the page and §14.34
+      edits it in a dialog, and they are the same four numbers.
+- [x] **Bitmap fills**, including from the user's own pictures
+      <br>24 generated textures, or `asset:` and a path for the user's own.
+      Every library bitmap is a closed-form function of position with a fixed
+      hash in place of a seed, so the same name is the same bitmap on every
+      machine and on the press — and there is no artwork to licence.
+- [x] **Transparency**: solid, gradient and bitmap, with the same on-canvas handles
+      <br>"Fills that use disappearing ink instead of colour" (`X9` p. 106),
+      so it shares the fill's types, its path and its handles, and the
+      Transparency tool is the Fill tool with opacity in place of colour. Eleven
+      blend modes; the four non-separable ones are stored and are drawn as
+      Normal on screen, because reading the backdrop is something a QPainter
+      cannot do and `P8`'s PDF can.
+- [x] Line properties: width, dash, cap, join, **line endings** — arrowheads, diamonds, quills
+      <br>A line holds a **fill** rather than a colour, because X9's gradients
+      apply to an outline as readily as to a shape, and a transparency of its
+      own. Eleven line styles — five dashed and three double — a hairline that
+      is a width rather than a small number, the three stroke alignments, and
+      fourteen endings at either end with their own scale.
+- [x] **2D filter effects**: shadow, glow, bevel, emboss, blur, reflection, outline, feather — non-destructive, original object editable
+      <br>`X5` p. 204's sixteen, each a function of the object's own coverage:
+      the renderer draws the object into a layer and `Filters::apply()` does
+      the rest, so the object underneath is untouched and an effect is a
+      setting to go back and change. Switching the stack off restores the page
+      byte for byte with every setting kept, which is what the test asserts.
+- [x] **3D filter effects**: lighting and surface, multiple coloured light sources, pattern/function surface contours, 3D transparency and reflection maps
+      <br>A real height field, lit: the distance transform of the object's
+      coverage through a bevel or lathe profile, plus a bump function or a
+      bitmap, shaded by up to three coloured lights with ambient, diffuse,
+      specular and gloss, an environment map for reflections, and `X5`
+      p. 210's independent transparency on the flat and the reflective areas.
+- [x] **Instant 3D**: bevel and lathe profiles on shapes and artistic text, with directional lighting
+      <br>The same machinery from the Attributes toolbar's toggle, which
+      swaps the context bar to §9.34. Eight bevel profiles and eight lathe
+      profiles; a lathe is a solid of revolution rather than an emboss, so a
+      turned object stands proud of its sides.
+- [x] **Object styles** panel: preset styles, customise, save your own
+      <br>An object stores the style's **name**, not a copy of its attributes,
+      so redefining a style repaints every object using it (`X5` p. 214) — and
+      a style says which attributes it carries, so a style that is only a
+      shadow leaves an object's own fill alone. 30-odd presets in eight
+      categories, built from the effect model rather than from artwork.
+- [x] **Photo-based borders** applied to text frames, tables and pictures; savable custom borders
+      <br>`X5` p. 196's whole set: twelve generated border designs, a weight,
+      which edges, tile or stretch, the three alignments, behind-contents and
+      scale-with-object. A border is on the object rather than in its stroke
+      because it applies to a text frame and a picture as much as to a shape.
+- [x] Colour management: ICC profiles for display and output
+      <br>End to end: the working RGB, CMYK and greyscale profiles, the display
+      profile, the four rendering intents, black point compensation, and the
+      decision about converting a placed picture's embedded profile into the
+      working space (`X5` p. 680). LittleCMS is optional the way Hunspell is —
+      without it the application uses the textbook conversions and **says so**
+      rather than pretending. The out-of-gamut mark is only shown when there
+      is an output profile to be out of the gamut of.
 
 ## I. Objects `P4`
 

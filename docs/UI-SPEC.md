@@ -1948,7 +1948,7 @@ panel and what is not, and each has its own task in a later phase.
 | # | Window | Opened from | Phase | Shape |
 | --- | --- | --- | --- | --- |
 | 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14) |
-| 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | two menu options, Paper and Margins: size, orientation, booklet type, facing pages, dual masters, bleed, margin / row / column guides |
+| 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
 | 14.5 | Story Editor | §9.11, Edit ▸ Edit Story | P3 | the whole story as flowing text, independent of the frames showing it |
@@ -1978,6 +1978,14 @@ panel and what is not, and each has its own task in a later phase.
 | 14.30 | Page Manager | Pages panel | P2 | insert or delete several pages in one operation |
 | 14.31 | Replicate | Edit menu `[Ctrl+Shift+D]` | P4 | step and repeat: how many across and down, the step or the gap between the copies, and a staggered row |
 | 14.32 | Rotate and Shear | Arrange menu | P4 | the numeric form of the Rotate tool: angle, which of the nine points it turns about, and the two shears (`x5` p. 76) |
+| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours and an out-of-gamut mark |
+| 14.34 | Fill | Format menu, §9.26's Edit Fill | P6 | the gradient editor: the fill type, every key colour and its position, add and delete a stop, reverse, and the bitmap gallery with its scale, rotation and repeat |
+| 14.35 | Transparency | Format menu, Transparency panel | P6 | the same editor applied to opacity, plus the blend mode |
+| 14.36 | Line and Border | Format menu, Line panel | P6 | two menu options: Line (width, style, cap, join, mitre, alignment, both endings, end scale, calligraphic angle) and Border (the photo-based borders, weight, which edges, tile or stretch, alignment, behind contents, scale with object, and Save Border) |
+| 14.37 | Colour Schemes | Format and Tools menus, Schemes panel | P6 | the installed schemes, the five colours of the current one, create, edit and delete, and applying a scheme to a publication that was built from scratch (`x9` p. 100) |
+| 14.38 | Replace Colour | Format and Tools menus, Swatches panel | P6 | the colour to replace, the colour to replace it with, and how many uses will change (`x9` p. 96) |
+| 14.39 | Object Style | Format ▸ Object Style ▸ Save as Style… | P6 | the style's name and category, and which attributes it carries — fill, line, transparency, effects, border (`x5` p. 216) |
+| 14.40 | Colour Management | Tools ▸ Options, Publication Setup ▸ Intent | P6 | whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog
 

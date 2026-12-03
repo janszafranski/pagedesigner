@@ -445,6 +445,15 @@ private:
         /** The picture being moved inside its frame — the Crop tool's drag,
          *  and §9.17's Pan Within Frame. */
         PanPicture,
+        // --- the `P6` drags (parity H) ---
+        /** A handle of the fill path, or of the transparency's (§9.26's "Use
+         *  the Fill Tool to drag the start and end path handles"). */
+        FillHandle,
+        /** Dragging out a new fill path across an object, which is what gives
+         *  it a gradient in the first place. */
+        FillPath,
+        /** One of the Shadow tool's five on-canvas handles (§9.28). */
+        ShadowHandle,
     };
 
     /** The eight resize handles, in the order they are drawn. */
@@ -670,6 +679,39 @@ private:
     /** The picture's settings and box when a crop or pan drag started. */
     Pic::Settings m_cropStart;
     QRectF m_cropStartBox;
+
+    // --- `P6`: the Fill, Transparency and Shadow tools (parity H) --------
+    // The implementation of this section is in CanvasColour.cpp. It is the
+    // same class, split where the subject changes.
+
+    /** The colour tools' share of a press, a drag and a release: dragging out
+     *  a fill path, moving a gradient's handles, and the Shadow tool's five.
+     *  Each returns true when it took the event. */
+    bool colourPress(QMouseEvent *event, const QPointF &page);
+    bool colourMove(QMouseEvent *event, const QPointF &page);
+    bool colourRelease(QMouseEvent *event, const QPointF &page);
+    /** The fill path's handles and the shadow's, drawn over the selection
+     *  while one of the three tools is active. */
+    void paintColourTools(QPainter &p);
+    /** True while the Fill or the Transparency tool is the active one — both
+     *  edit the same kind of path, which is why they are one code path. */
+    bool isFillTool() const;
+    bool isTransparencyTool() const;
+    /** The object the colour tools act on: the selection's first unlocked
+     *  object, or empty. */
+    QString colourTarget() const;
+    /** Where the fill path's handles are, in page points, for @a object. */
+    QVector<QPointF> fillHandles(const Doc::PageObject &object) const;
+    /** Where the Shadow tool's five handles are, in page points, in the order
+     *  §9.28 lists them: blur, origin, opacity, colour, scaling. */
+    QVector<QPointF> shadowHandles(const Doc::PageObject &object) const;
+
+    /** Which handle is being dragged, and the object's appearance when the
+     *  drag started — so a drag is one undo entry and a cancelled one leaves
+     *  nothing behind. */
+    int m_colourHandle = -1;
+    QString m_colourObject;
+    Doc::PageObject m_colourStart;
 
     /** The group the canvas has stepped inside, or empty. */
     QString m_groupContext;

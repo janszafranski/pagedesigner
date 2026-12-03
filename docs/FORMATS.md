@@ -2,11 +2,11 @@
 
 What this application reads and writes, and why each decision was taken that
 way. The decisions `docs/STACK.md` left open under "Not decided here" are
-settled below; one of them, colour, is explicitly *still* open and says so.
+settled below — colour, the last of them, was settled by `P6` and is §2.6.
 
 | | Extension | Read | Write |
 | --- | --- | --- | --- |
-| Our publication | `.pagc` | yes, versions 1 and 2 | version 2 |
+| Our publication | `.pagc` | yes, versions 1, 2 and 3 | version 3 |
 | Serif PagePlus | `.ppp` | yes, read-only | **never** |
 | PDF | `.pdf` | placed on a page | `P8` |
 
@@ -32,7 +32,7 @@ as PagePlus's does. Objects are in page coordinates; the pasteboard is simply
 negative coordinates and coordinates past the page size, and is not a
 coordinate system of its own.
 
-## 2. `.pagc`, version 2 — what we write
+## 2. `.pagc`, version 3 — what we write
 
 UTF-8 JSON, indented, one object at the root. Written atomically (`QSaveFile`:
 a temporary beside the target, renamed on commit), so an interrupted save
@@ -41,7 +41,7 @@ leaves the previous publication intact rather than half a new one.
 ```json
 {
   "app": "just a... PAGEdesigner",
-  "format": { "name": "pagc", "version": 2 },
+  "format": { "name": "pagc", "version": 3 },
   "publication": {
     "name": "Olivish Menu",
     "unit": "mm",
@@ -91,9 +91,9 @@ apart from any other JSON a file manager meets.
   "opacity": 1.0,
   "locked": false,
   "hidden": false,
-  "fill": "#ffffff",
-  "line": "#1b2026",
-  "lineWidth": 0.5,
+  "fill": { "type": "solid", "colour": { "space": "rgb", "r": 1, "g": 1, "b": 1 } },
+  "line": { "fill": { "type": "solid", "colour": { "space": "cmyk", "k": 1 } },
+            "width": 0.5 },
   "cornerRadius": 0.0,
   "text": "Olivish\nSmall plates",
   "source": "asset:0123456789ab",
@@ -101,7 +101,7 @@ apart from any other JSON a file manager meets.
   "style": {
     "family": "Noto Sans", "size": 12.0,
     "bold": false, "italic": false, "underline": false,
-    "lineHeight": 1.4, "colour": "#1b2026",
+    "lineHeight": 1.4, "colour": { "space": "rgb", "r": 0.106, "g": 0.125, "b": 0.149 },
     "align": "left", "inset": 2.0,
     "columns": 1, "columnGap": 12.0
   }
@@ -112,14 +112,16 @@ apart from any other JSON a file manager meets.
 `pdf`, `shape` and `curve`. `layer`, `stuckTo` and `field` are the `P2`
 additions; `story`, `balanceColumns`, `wrap`, `path` and `anchor` are `P3`'s;
 `shearX`, `shearY`, `flipH`, `flipV`, `curve`, `shape`, `shapeParameters`,
-`mesh`, `group` and `clip` are `P4`'s (§2.4). All are written only when they
-are set. A key at its default is **left out**, which keeps a file readable and
+`mesh`, `group` and `clip` are `P4`'s (§2.4); `fill`, `line`, `transparency`,
+`border`, `effects` and `objectStyle` are `P6`'s (§2.6 and §2.7). All are
+written only when they are set. A key at its default is **left out**, which keeps a file readable and
 makes a diff of two saves show only what changed.
 
 `fill` and `line` are absent when there is none. That is a deliberate
 difference from version 1, which wrote `""` for "no fill" and used a zero
 stroke width to mean "no line" — two ways of saying the same thing, and a
-reader has to know both.
+reader has to know both. From version 3 both are objects rather than colour
+strings; §2.6 is why, and a string still reads.
 
 `source` is either a filesystem path or `asset:<key>`, naming an entry in
 `assets`. Assets are `data:` URIs keyed by the first twelve hex digits of the
@@ -631,7 +633,9 @@ in `P7` and `P5`; until then they are in the same list, for the same reason.
 
 A converted file is loaded with **no path** and marked modified, so the first
 Ctrl+S asks where to put it. A version 1 file is never quietly rewritten as
-version 2 under its own name.
+version 3 under its own name. A **version 2** file is a file of ours and does
+open in place: it is the same document model with every colour as an `#rrggbb`,
+so saving it writes version 3 over it and loses nothing.
 
 ## 4. `.ppp` — Serif PagePlus, read-only
 

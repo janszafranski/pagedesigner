@@ -18,6 +18,8 @@
 #include "../text/SpellChecker.h"
 #include "ImagesPanel.h"
 #include "LayersPanel.h"
+#include "ColourDialogs.h"
+#include "ColourPanels.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
@@ -470,6 +472,30 @@ void MainWindow::refreshContextToolbar()
     // a row that does not exist.
     if (Pic::frameShape(id))
         id = QStringLiteral("picture-frame");
+
+    // §9.34: Instant 3D replaces whatever bar was there while it is on, which
+    // is what the specification says of it — "shown while the Attributes
+    // toolbar's Instant 3D toggle is on".
+    if (isInstant3DOn() && m_tool == QLatin1String("pointer")
+        && !(m_canvas && m_canvas->isEditingText())) {
+        id = QStringLiteral("instant-3d");
+        const UiSpec::ContextToolbar *row = UiSpec::contextToolbarFor(id);
+        if (row) {
+            for (const UiSpec::Control &c : row->controls) {
+                if (c.separator) {
+                    m_contextBar->addSeparator();
+                    continue;
+                }
+                QWidget *w = widgetForControl(c, m_contextBar);
+                w->setObjectName(QStringLiteral("context:%1").arg(c.label));
+                if (!wireContextControl(row->id, c.label, w))
+                    w->setEnabled(false);
+                m_contextBar->addWidget(w);
+            }
+            m_contextBar->setWindowTitle(row->title);
+            return;
+        }
+    }
 
     // §8's rule: a sub-selection wins over the tool. A caret in a story is a
     // sub-selection, so the Text bar replaces whatever the tool would have
@@ -1487,6 +1513,9 @@ void MainWindow::buildToolsRail()
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),
         QStringLiteral("irregular-crop"), QStringLiteral("qr-code"),
+        // `P6`'s three (§16.3: Fill, Transparency and Shadow are on the rail).
+        QStringLiteral("fill"),          QStringLiteral("transparency"),
+        QStringLiteral("shadow"),
     };
     // §9.16's fourteen frame shapes are all live, because they are one tool
     // drawing a different outline — so the list comes from the frame table
@@ -1668,8 +1697,86 @@ void MainWindow::buildStudio()
             } else if (name == QLatin1String("Align")) {
                 m_alignPanel = new AlignPanel(tabs);
                 built = m_alignPanel;
+
+            } else if (name == QLatin1String("Colour")) {
+                m_colourPanel = new InkColourPanel(tabs);
+                built = m_colourPanel;
+            } else if (name == QLatin1String("Swatches")) {
+                m_swatchesPanel = new SwatchesPanel(tabs);
+                connect(m_swatchesPanel, &SwatchesPanel::replaceColourRequested, this,
+                        [this](const Ink::Colour &from) {
+                            ColourDialogs::replaceColour(this, m_publication, m_undo, from);
+                        });
+                connect(m_swatchesPanel, &SwatchesPanel::editSwatchRequested, this,
+                        [this](const QString &swatchName) {
+                            // Editing a swatch is choosing its colour again,
+                            // and then replacing every use of the old one —
+                            // which is what makes a *global* colour global.
+                            if (!m_publication)
+                                return;
+                            const Ink::Colour was =
+                                m_publication->palette().colourOf(swatchName);
+                            bool ok = false;
+                            const Ink::Colour now = ColourDialogs::selectColour(
+                                this, was, m_publication, swatchName, &ok);
+                            if (!ok || now == was)
+                                return;
+                            m_undo->begin();
+                            Ink::Palette palette = m_publication->palette();
+                            palette.add(Ink::Swatch{swatchName, now, true});
+                            m_publication->setPalette(palette);
+                            m_publication->replaceColour(was, now);
+                            m_undo->commit(QStringLiteral("Edit Swatch"));
+                            m_undo->breakMerge();
+                        });
+                built = m_swatchesPanel;
+            } else if (name == QLatin1String("Line")) {
+                m_linePanel = new LinePanel(tabs);
+                built = m_linePanel;
+            } else if (name == QLatin1String("Transparency")) {
+                m_transparencyPanel = new InkTransparencyPanel(tabs);
+                built = m_transparencyPanel;
+            } else if (name == QLatin1String("Styles")) {
+                m_stylesPanel = new StylesPanel(tabs);
+                connect(m_stylesPanel, &StylesPanel::saveStyleRequested, this, [this] {
+                    const QStringList ids = colourTargets();
+                    if (!ids.isEmpty())
+                        ColourDialogs::saveObjectStyle(this, m_publication, m_undo,
+                                                       ids.first());
+                });
+                built = m_stylesPanel;
+            } else if (name == QLatin1String("Schemes")) {
+                m_schemesPanel = new SchemesPanel(tabs);
+                connect(m_schemesPanel, &SchemesPanel::editSchemeRequested, this,
+                        [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
+                built = m_schemesPanel;
             }
             if (built) {
+                // The six `P6` panels are long forms — every line property,
+                // every channel of a colour model — so they go in a scroll
+                // area rather than making the Studio wider than §11.1's
+                // 272px. The panels this phase does not own are already
+                // scrolled for the same reason, further down.
+                if (built == static_cast<QWidget *>(m_colourPanel)
+                    || built == static_cast<QWidget *>(m_swatchesPanel)
+                    || built == static_cast<QWidget *>(m_linePanel)
+                    || built == static_cast<QWidget *>(m_transparencyPanel)
+                    || built == static_cast<QWidget *>(m_stylesPanel)
+                    || built == static_cast<QWidget *>(m_schemesPanel)) {
+                    auto *scroll = new QScrollArea(tabs);
+                    scroll->setWidget(built);
+                    scroll->setWidgetResizable(true);
+                    scroll->setFrameShape(QFrame::NoFrame);
+                    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+                    const int index = tabs->addTab(scroll, name);
+                    if (panel && !panel->tabIcon.isEmpty()) {
+                        const QIcon icon = Icons::icon(panel->tabIcon);
+                        if (!icon.isNull())
+                            tabs->setTabIcon(index, icon);
+                    }
+                    m_panels.insert(panel ? panel->id : name.toLower(), built);
+                    continue;
+                }
                 const int index = tabs->addTab(built, name);
                 if (panel && !panel->tabIcon.isEmpty()) {
                     const QIcon icon = Icons::icon(panel->tabIcon);
@@ -2619,6 +2726,8 @@ void MainWindow::connectActions()
     connectTextActions();
     connectObjectActions();
     connectPictureActions();
+    connectColourActions();
+    connectAttributeControls();
 
     refreshEditActions();
     if (m_undo) {
@@ -3712,6 +3821,17 @@ void MainWindow::adopt(Doc::Publication *publication)
     if (m_alignPanel) {
         m_alignPanel->setCanvas(m_canvas);
         m_alignPanel->setPublication(m_publication, m_undo);
+    }
+    for (ColourPanelBase *panel : {static_cast<ColourPanelBase *>(m_colourPanel),
+                                   static_cast<ColourPanelBase *>(m_swatchesPanel),
+                                   static_cast<ColourPanelBase *>(m_linePanel),
+                                   static_cast<ColourPanelBase *>(m_transparencyPanel),
+                                   static_cast<ColourPanelBase *>(m_stylesPanel),
+                                   static_cast<ColourPanelBase *>(m_schemesPanel)}) {
+        if (!panel)
+            continue;
+        panel->setCanvas(m_canvas);
+        panel->setPublication(m_publication, m_undo);
     }
     if (m_publication) {
         connect(m_publication, &Doc::Publication::storiesChanged, this, [this] {

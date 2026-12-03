@@ -11,7 +11,26 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-**P5 is done: pictures go in, sit where you put them, and are fixed without
+**P6 is done: the application knows what ink is.** A colour is stored in the
+space it was authored in — RGB, CMYK, HSL, greyscale, registration, a named
+spot ink or a scheme number — and it stays that way from the moment it is typed
+to the moment it reaches a plate. RGB is a projection taken at the last
+possible instant, when something has to put pixels on a screen, and nothing
+upstream of a `QPainter` ever sees one. That is the whole design of the phase,
+and it is why a document authored in CMYK with two spot colours separates onto
+six plates with the numbers that were typed and no drift.
+
+On top of it: eleven fill types with on-canvas gradient handles and generated
+bitmap textures, the same eleven applied to opacity as transparency with
+blend modes, eleven line styles with fourteen line endings and photo-based
+borders, the sixteen 2D filter effects and a real lit 3D surface with bevel and
+lathe profiles, object styles that repaint every object using them when the
+style changes, colour schemes that repaint the publication in one click,
+Replace Colour across every object and every text run, and ICC colour
+management end to end — with the honest admission, where LittleCMS is not
+installed, that the conversions are the textbook ones.
+
+**P5: pictures go in, sit where you put them, and are fixed without
 leaving the app.** Place a photograph or draw an empty frame in any of fourteen
 shapes and drop one in later; pan and zoom it inside its frame; crop it square
 by its handles or irregularly by dragging the nodes of an outline; take the
@@ -177,9 +196,9 @@ A command the specification names but this phase does not implement is present
 and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
-Parity sections A, B, C, D, E, G and I — the ones P1 through P5 own — are
+Parity sections A, B, C, D, E, G, H and I — the ones P1 through P6 own — are
 complete apart from individual lines that honestly belong to a later phase and
-name it in place. Sections F, H, J and K are P6 through P9, still to come.
+name it in place. Sections F, J and K are P7 through P9, still to come.
 
 One section G line is owed and says why in place: **placing a GRAPHICartist
 `.jai` design** needs that application to be able to export a picture from a
@@ -189,8 +208,9 @@ something can render one.
 
 The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
 [JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167), P2 is
-[JAN-168](/JAN/issues/JAN-168), P3 is [JAN-169](/JAN/issues/JAN-169) and P4 is
-[JAN-170](/JAN/issues/JAN-170).
+[JAN-168](/JAN/issues/JAN-168), P3 is [JAN-169](/JAN/issues/JAN-169), P4 is
+[JAN-170](/JAN/issues/JAN-170), P5 is [JAN-171](/JAN/issues/JAN-171) and P6 is
+[JAN-172](/JAN/issues/JAN-172).
 
 Read, in this order:
 
@@ -292,8 +312,12 @@ just-a-pagedesigner/
 │   │   │                 TextFlow — the publication's half of the text (P3)
 │   │   │                 Curve, SmartShape, MeshWarp, Arrange      (P4)
 │   │   │                 Pictures — placing, linking, the report   (P5)
+│   │   │                 Effects, ObjectStyle, Colours             (P6)
+│   │   ├── colour/       Colour, Palette, Scheme, Pipeline, Cms, Fill
+│   │   │                 — the print colour pipeline               (P6)
 │   │   ├── pic/          ImageStore, Picture, PhotoFilter, Cutout,
 │   │   │                 Mask, QrCode, PictureLibrary              (P5)
+│   │   │                 Texture — generated fills and borders     (P6)
 │   │   ├── text/         Story, TextFormat, TextStyles, TextLayout,
 │   │   │                 Hyphenator, SpellChecker, FindReplace,
 │   │   │                 PathText, Placeholder, FontCatalogue      (P3)
@@ -304,9 +328,11 @@ just-a-pagedesigner/
 │   │   │                 MainWindowObjects                         (P4)
 │   │   │                 CanvasPictures, PictureDialogs,
 │   │   │                 ImagesPanel, MainWindowPictures           (P5)
+│   │   │                 Paint, Filters, CanvasColour, ColourPanels,
+│   │   │                 ColourDialogs, MainWindowColour           (P6)
 │   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
 │   └── tests/            units, model, imposition, format, text, objects,
-│                         pictures, the window
+│                         pictures, colour, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)

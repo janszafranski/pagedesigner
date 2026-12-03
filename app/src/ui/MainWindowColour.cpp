@@ -1,0 +1,1090 @@
+#include "MainWindow.h"
+
+#include "../Tokens.h"
+#include "../pic/Texture.h"
+#include "CanvasView.h"
+#include "ColourDialogs.h"
+#include "ColourPanels.h"
+#include "Paint.h"
+#include "Render.h"
+
+#include <QAction>
+#include <QToolBar>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QPainter>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QToolButton>
+
+// The window's half of section H: the Format and Tools menu items that colour
+// an object, the Attributes toolbar's appearance controls, the four context
+// toolbars §9.26, §9.27, §9.28 and §9.34, and the six Studio panels.
+//
+// A member of MainWindow, defined here for the same reason
+// MainWindowObjects.cpp and MainWindowPictures.cpp exist.
+//
+// One rule runs through the file, and it is the same one the picture half
+// follows: **every control reaches the document through a Publication method or
+// a dialog, and none of them writes a PageObject itself.** That is what makes
+// §9.26's bar, the Colour panel, the Swatches panel, the Fill dialog and the
+// Fill tool's drag five views of one fill rather than five chances to disagree
+// about it.
+using Doc::PageObject;
+
+QStringList MainWindow::colourTargets() const
+{
+    return m_canvas ? m_canvas->selection() : QStringList();
+}
+
+// ----------------------------------------------------------- the menu items
+
+void MainWindow::connectColourActions()
+{
+    const auto wire = [this](const QString &id, auto &&handler) {
+        if (QAction *a = m_actions.value(id)) {
+            connect(a, &QAction::triggered, this, handler);
+            m_implemented.insert(id);
+        }
+    };
+
+    wire(QStringLiteral("format.fill"), [this] {
+        ColourDialogs::fill(this, m_publication, m_undo, colourTargets());
+    });
+    wire(QStringLiteral("format.transparency"), [this] {
+        ColourDialogs::transparency(this, m_publication, m_undo, colourTargets());
+    });
+    wire(QStringLiteral("format.line-and-border"), [this] {
+        ColourDialogs::lineAndBorder(this, m_publication, m_undo, colourTargets());
+    });
+    wire(QStringLiteral("format.filter-effects"), [this] {
+        ColourDialogs::filterEffects(this, m_publication, m_undo, colourTargets());
+    });
+    wire(QStringLiteral("format.instant-3d"), [this] { toggleInstant3D(); });
+    wire(QStringLiteral("format.object-style.apply"), [this] {
+        // Apply shows the gallery: there is no "the" style to apply until one
+        // has been picked, and the panel is where they are.
+        if (QWidget *panel = m_panels.value(QStringLiteral("styles")))
+            showPanel(panel);
+    });
+    wire(QStringLiteral("format.object-style.save-as-style"), [this] {
+        const QStringList ids = colourTargets();
+        if (ids.isEmpty())
+            return;
+        ColourDialogs::saveObjectStyle(this, m_publication, m_undo, ids.first());
+    });
+    wire(QStringLiteral("format.object-style.clear"), [this] {
+        const QStringList ids = colourTargets();
+        if (ids.isEmpty() || !m_publication || !m_undo)
+            return;
+        m_undo->begin();
+        if (m_publication->clearObjectStyle(ids) > 0) {
+            m_undo->commit(QStringLiteral("Clear Object Style"));
+            m_undo->breakMerge();
+        } else {
+            m_undo->abandon();
+        }
+    });
+    wire(QStringLiteral("format.colour-schemes"),
+         [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
+    wire(QStringLiteral("tools.colour-schemes"),
+         [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
+    wire(QStringLiteral("format.replace-colour"),
+         [this] { ColourDialogs::replaceColour(this, m_publication, m_undo); });
+    wire(QStringLiteral("tools.replace-colour"),
+         [this] { ColourDialogs::replaceColour(this, m_publication, m_undo); });
+
+    connect(m_canvas, &CanvasView::selectionChanged, this, &MainWindow::refreshColourActions);
+    refreshColourActions();
+}
+
+void MainWindow::refreshColourActions()
+{
+    const QStringList ids = colourTargets();
+    const bool any = !ids.isEmpty();
+    const PageObject *one = m_publication && any ? m_publication->object(ids.first())
+                                                 : nullptr;
+    const auto enable = [this](const QString &id, bool on) {
+        if (QAction *a = m_actions.value(id))
+            if (m_implemented.contains(id))
+                a->setEnabled(on);
+    };
+    enable(QStringLiteral("format.fill"), any);
+    enable(QStringLiteral("format.transparency"), any);
+    enable(QStringLiteral("format.line-and-border"), any);
+    enable(QStringLiteral("format.filter-effects"), any);
+    enable(QStringLiteral("format.instant-3d"), any);
+    enable(QStringLiteral("format.object-style.apply"), any);
+    enable(QStringLiteral("format.object-style.save-as-style"), any);
+    enable(QStringLiteral("format.object-style.clear"), one && !one->objectStyle.isEmpty());
+
+    if (QAction *a = m_actions.value(QStringLiteral("format.instant-3d"))) {
+        a->setCheckable(true);
+        const QSignalBlocker block(a);
+        a->setChecked(one && one->effects.threeD.instant);
+    }
+}
+
+void MainWindow::toggleInstant3D()
+{
+    const QStringList ids = colourTargets();
+    if (ids.isEmpty() || !m_publication || !m_undo)
+        return;
+    // One toggle for the whole selection: on unless everything in it is
+    // already on, which is what makes the Attributes toolbar's button read
+    // the selection rather than the last thing clicked.
+    bool allOn = true;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (o && !o->effects.threeD.instant)
+            allOn = false;
+    }
+    const bool want = !allOn;
+
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o || o->locked || o->effects.threeD.instant == want)
+            continue;
+        PageObject edited = *o;
+        edited.effects.threeD.instant = want;
+        m_publication->updateObject(edited);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+    } else {
+        m_undo->commit(want ? QStringLiteral("Instant 3D")
+                            : QStringLiteral("Remove Instant 3D"));
+        m_undo->breakMerge();
+    }
+    // §9.34 is shown while the toggle is on, replacing the bar that was there.
+    refreshContextToolbar();
+    refreshColourActions();
+}
+
+bool MainWindow::isInstant3DOn() const
+{
+    const QStringList ids = colourTargets();
+    if (ids.isEmpty() || !m_publication)
+        return false;
+    const PageObject *o = m_publication->object(ids.first());
+    return o && o->effects.threeD.instant;
+}
+
+// --------------------------------------------- the Attributes toolbar (§5)
+
+void MainWindow::connectAttributeControls()
+{
+    if (!m_attributesBar)
+        return;
+
+    // §5's controls are built by buildToolbars() out of the specification and
+    // disabled unless a menu action answers to their label. The appearance
+    // ones have no menu item of their own, so they are wired here, by the
+    // object name the builder gave them.
+    const auto find = [this](const char *label) {
+        return m_attributesBar->findChild<QWidget *>(
+            QStringLiteral("attributesToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    if (auto *fill = qobject_cast<QToolButton *>(find("Fill"))) {
+        fill->setEnabled(true);
+        fill->setPopupMode(QToolButton::MenuButtonPopup);
+        auto *menu = new QMenu(fill);
+        // The swatch half applies the last colour; the arrow opens the
+        // gallery, which here is the Swatches panel and the Fill dialog.
+        menu->addAction(QStringLiteral("Fill…"), this, [this] {
+            ColourDialogs::fill(this, m_publication, m_undo, colourTargets());
+        });
+        menu->addAction(QStringLiteral("Swatches Panel"), this, [this] {
+            if (QWidget *panel = m_panels.value(QStringLiteral("swatches")))
+                showPanel(panel);
+        });
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("No Fill"), this, [this] {
+            const QStringList ids = colourTargets();
+            if (ids.isEmpty() || !m_publication || !m_undo)
+                return;
+            m_undo->begin();
+            if (m_publication->setObjectFill(ids, Ink::Fill::none()) > 0) {
+                m_undo->commit(QStringLiteral("No Fill"));
+                m_undo->breakMerge();
+            } else {
+                m_undo->abandon();
+            }
+        });
+        fill->setMenu(menu);
+        connect(fill, &QToolButton::clicked, this, [this] { setTool(QStringLiteral("fill")); });
+        m_implemented.insert(QStringLiteral("attributes.fill"));
+    }
+
+    if (auto *line = qobject_cast<QToolButton *>(find("Line Colour"))) {
+        line->setEnabled(true);
+        connect(line, &QToolButton::clicked, this, [this] {
+            const QStringList ids = colourTargets();
+            if (ids.isEmpty() || !m_publication || !m_undo)
+                return;
+            const PageObject *o = m_publication->object(ids.first());
+            bool ok = false;
+            const Ink::Colour chosen =
+                ColourDialogs::selectColour(this, o ? o->line.colour() : Ink::Colour::none(),
+                                            m_publication, QStringLiteral("Line Colour"), &ok);
+            if (!ok)
+                return;
+            m_undo->begin();
+            if (m_publication->setObjectLineColour(ids, chosen) > 0) {
+                m_undo->commit(QStringLiteral("Line Colour"));
+                m_undo->breakMerge();
+            } else {
+                m_undo->abandon();
+            }
+        });
+    }
+
+    if (auto *width = qobject_cast<QComboBox *>(find("Line Width"))) {
+        width->setEnabled(true);
+        width->setEditable(true);
+        width->addItem(QStringLiteral("Hairline"));
+        for (double w : {0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0})
+            width->addItem(QStringLiteral("%1 pt").arg(w));
+        connect(width, &QComboBox::currentTextChanged, this, [this, width](const QString &) {
+            const QStringList ids = colourTargets();
+            if (ids.isEmpty() || !m_publication || !m_undo)
+                return;
+            const QString text = width->currentText().trimmed();
+            const bool hairline = text.compare(QLatin1String("Hairline"), Qt::CaseInsensitive)
+                == 0;
+            bool ok = hairline;
+            const double points = hairline
+                ? 0.0
+                : text.split(QLatin1Char(' ')).first().toDouble(&ok);
+            if (!ok)
+                return;
+            m_undo->begin();
+            int changed = 0;
+            for (const QString &id : ids) {
+                const PageObject *o = m_publication->object(id);
+                if (!o || o->locked)
+                    continue;
+                PageObject edited = *o;
+                edited.line.hairline = hairline;
+                if (!hairline)
+                    edited.line.width = points;
+                if (edited.line.fill.isNone())
+                    edited.line.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
+                if (edited.line == o->line)
+                    continue;
+                m_publication->updateObject(edited);
+                ++changed;
+            }
+            if (changed == 0) {
+                m_undo->abandon();
+            } else {
+                m_undo->commit(QStringLiteral("Line Width"));
+                m_undo->breakMerge();
+            }
+        });
+    }
+
+    if (auto *style = qobject_cast<QComboBox *>(find("Line Style"))) {
+        style->setEnabled(true);
+        for (Ink::LineStyle s : {Ink::LineStyle::None, Ink::LineStyle::Single,
+                                 Ink::LineStyle::Calligraphic, Ink::LineStyle::Dash,
+                                 Ink::LineStyle::DashLong, Ink::LineStyle::DashDot,
+                                 Ink::LineStyle::DashDotDot, Ink::LineStyle::DashFine,
+                                 Ink::LineStyle::Double, Ink::LineStyle::DoubleThickThin,
+                                 Ink::LineStyle::DoubleThinThick})
+            style->addItem(Ink::lineStyleName(s), int(s));
+        style->setCurrentIndex(1);
+        connect(style, &QComboBox::currentIndexChanged, this, [this, style] {
+            applyLineChange(QStringLiteral("Line Style"), [style](Ink::Stroke &stroke) {
+                stroke.style = Ink::LineStyle(style->currentData().toInt());
+                if (stroke.style != Ink::LineStyle::None && stroke.fill.isNone())
+                    stroke.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
+            });
+        });
+    }
+
+    if (auto *ends = qobject_cast<QComboBox *>(find("Line Ends"))) {
+        ends->setEnabled(true);
+        for (Ink::Ending ending : Ink::allEndings())
+            ends->addItem(Ink::endingName(ending), int(ending));
+        connect(ends, &QComboBox::currentIndexChanged, this, [this, ends] {
+            applyLineChange(QStringLiteral("Line Ends"), [ends](Ink::Stroke &stroke) {
+                // The bar's one control sets the *end* ending, which is the
+                // one an arrow usually goes on; both are in the Line panel and
+                // in §14.36.
+                stroke.endEnding = Ink::Ending(ends->currentData().toInt());
+            });
+        });
+    }
+
+    if (auto *transparency = qobject_cast<QToolButton *>(find("Transparency"))) {
+        transparency->setEnabled(true);
+        transparency->setPopupMode(QToolButton::MenuButtonPopup);
+        auto *menu = new QMenu(transparency);
+        menu->addAction(QStringLiteral("Transparency…"), this, [this] {
+            ColourDialogs::transparency(this, m_publication, m_undo, colourTargets());
+        });
+        menu->addAction(QStringLiteral("Transparency Panel"), this, [this] {
+            if (QWidget *panel = m_panels.value(QStringLiteral("transparency")))
+                showPanel(panel);
+        });
+        transparency->setMenu(menu);
+        connect(transparency, &QToolButton::clicked, this,
+                [this] { setTool(QStringLiteral("transparency")); });
+    }
+
+    if (auto *shadow = qobject_cast<QToolButton *>(find("Shadow"))) {
+        shadow->setEnabled(true);
+        connect(shadow, &QToolButton::clicked, this,
+                [this] { setTool(QStringLiteral("shadow")); });
+    }
+
+    if (auto *instant = qobject_cast<QToolButton *>(find("Instant 3D"))) {
+        instant->setEnabled(true);
+        instant->setCheckable(true);
+        connect(instant, &QToolButton::clicked, this, [this] { toggleInstant3D(); });
+    }
+
+    if (auto *style = qobject_cast<QToolButton *>(find("Object Style"))) {
+        style->setEnabled(true);
+        style->setPopupMode(QToolButton::MenuButtonPopup);
+        auto *menu = new QMenu(style);
+        menu->addAction(QStringLiteral("Styles Panel"), this, [this] {
+            if (QWidget *panel = m_panels.value(QStringLiteral("styles")))
+                showPanel(panel);
+        });
+        menu->addAction(QStringLiteral("Save as Style…"), this, [this] {
+            const QStringList ids = colourTargets();
+            if (!ids.isEmpty())
+                ColourDialogs::saveObjectStyle(this, m_publication, m_undo, ids.first());
+        });
+        menu->addAction(QStringLiteral("Clear Style"), this, [this] {
+            if (QAction *a = m_actions.value(QStringLiteral("format.object-style.clear")))
+                a->trigger();
+        });
+        style->setMenu(menu);
+        connect(style, &QToolButton::clicked, this, [this] {
+            if (QWidget *panel = m_panels.value(QStringLiteral("styles")))
+                showPanel(panel);
+        });
+    }
+}
+
+bool MainWindow::applyLineChange(const QString &name,
+                                 const std::function<void(Ink::Stroke &)> &change)
+{
+    const QStringList ids = colourTargets();
+    if (ids.isEmpty() || !m_publication || !m_undo)
+        return false;
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o || o->locked)
+            continue;
+        PageObject edited = *o;
+        change(edited.line);
+        if (edited.line == o->line)
+            continue;
+        m_publication->updateObject(edited);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(name);
+    m_undo->breakMerge();
+    return true;
+}
+
+bool MainWindow::applyEffectChange(const QString &name,
+                                   const std::function<void(Doc::Effects &)> &change)
+{
+    const QStringList ids = colourTargets();
+    if (ids.isEmpty() || !m_publication || !m_undo)
+        return false;
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o || o->locked)
+            continue;
+        PageObject edited = *o;
+        change(edited.effects);
+        if (edited.effects == o->effects)
+            continue;
+        m_publication->updateObject(edited);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(name);
+    m_undo->breakMerge();
+    return true;
+}
+
+// ------------------------------------- the context toolbars §9.26 to §9.34
+
+bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
+                                   QWidget *widget)
+{
+    if (!m_publication || !m_undo || !m_canvas)
+        return false;
+    const bool fillBar = rowId == QLatin1String("fill");
+    const bool transparencyBar = rowId == QLatin1String("transparency");
+    const bool shadowBar = rowId == QLatin1String("shadow");
+    const bool instantBar = rowId == QLatin1String("instant-3d");
+    if (!fillBar && !transparencyBar && !shadowBar && !instantBar)
+        return false;
+
+    auto *button = qobject_cast<QToolButton *>(widget);
+    auto *combo = qobject_cast<QComboBox *>(widget);
+    auto *spin = qobject_cast<QDoubleSpinBox *>(widget);
+    auto *list = qobject_cast<QListWidget *>(widget);
+
+    const QStringList ids = colourTargets();
+    const PageObject *one = ids.isEmpty() ? nullptr : m_publication->object(ids.first());
+
+    /** A button: one click, one command. */
+    const auto onClick = [&](auto &&handler) {
+        if (!button)
+            return false;
+        connect(button, &QToolButton::clicked, this, handler);
+        return true;
+    };
+    /** The object's fill or its transparency, whichever bar this is. */
+    const auto fillOf = [one]() { return one ? one->fill : Ink::Fill(); };
+    const auto transparencyOf = [one]() {
+        return one ? one->transparency : Ink::Transparency();
+    };
+
+    /** Change the selection's fill as one undo entry. */
+    const auto editFill = [this](const QString &name,
+                                 const std::function<void(Ink::Fill &)> &change) {
+        const QStringList targets = colourTargets();
+        if (targets.isEmpty())
+            return;
+        m_undo->begin();
+        int changed = 0;
+        for (const QString &id : targets) {
+            const PageObject *o = m_publication->object(id);
+            if (!o || o->locked)
+                continue;
+            PageObject edited = *o;
+            change(edited.fill);
+            if (edited.fill == o->fill)
+                continue;
+            m_publication->updateObject(edited);
+            ++changed;
+        }
+        if (changed == 0)
+            m_undo->abandon();
+        else {
+            m_undo->commit(name);
+            m_undo->breakMerge();
+        }
+    };
+    const auto editTransparency =
+        [this](const QString &name, const std::function<void(Ink::Transparency &)> &change) {
+            const QStringList targets = colourTargets();
+            if (targets.isEmpty())
+                return;
+            m_undo->begin();
+            int changed = 0;
+            for (const QString &id : targets) {
+                const PageObject *o = m_publication->object(id);
+                if (!o || o->locked)
+                    continue;
+                PageObject edited = *o;
+                change(edited.transparency);
+                if (edited.transparency == o->transparency)
+                    continue;
+                m_publication->updateObject(edited);
+                ++changed;
+            }
+            if (changed == 0)
+                m_undo->abandon();
+            else {
+                m_undo->commit(name);
+                m_undo->breakMerge();
+            }
+        };
+    /** Change the drop shadow, which is what §9.28's bar is about. */
+    const auto editShadow = [this](const QString &name,
+                                   const std::function<void(Doc::Effect &)> &change) {
+        applyEffectChange(name, [&change](Doc::Effects &effects) {
+            Doc::Effect e = effects.effect(Doc::EffectKind::DropShadow)
+                ? *effects.effect(Doc::EffectKind::DropShadow)
+                : Doc::Effect::defaults(Doc::EffectKind::DropShadow);
+            change(e);
+            effects.set(e);
+        });
+    };
+
+    // --- §9.26 Fill ---
+    if (fillBar) {
+        if (label == QLatin1String("Fill Type")) {
+            if (!combo)
+                return false;
+            for (Ink::FillType t : {Ink::FillType::None, Ink::FillType::Solid,
+                                    Ink::FillType::Linear, Ink::FillType::Radial,
+                                    Ink::FillType::Conical, Ink::FillType::Ellipse,
+                                    Ink::FillType::Square, Ink::FillType::ThreeColour,
+                                    Ink::FillType::FourColour, Ink::FillType::Plasma,
+                                    Ink::FillType::Bitmap})
+                combo->addItem(Ink::fillTypeName(t), int(t));
+            combo->setCurrentIndex(combo->findData(int(fillOf().type)));
+            connect(combo, &QComboBox::currentIndexChanged, this, [this, combo, editFill] {
+                const Ink::FillType want = Ink::FillType(combo->currentData().toInt());
+                editFill(QStringLiteral("Fill Type"), [want](Ink::Fill &fill) {
+                    const Ink::Colour was = fill.colour();
+                    fill.type = want;
+                    if (want == Ink::FillType::Bitmap && fill.bitmap.isEmpty())
+                        fill.bitmap = QStringLiteral("paper-laid");
+                    if (want != Ink::FillType::None && !was.isSet())
+                        fill.setColour(Ink::Colour::cmykPercent(0, 0, 0, 100));
+                    fill.normalise();
+                });
+            });
+            return true;
+        }
+        if (label == QLatin1String("Start Colour") || label == QLatin1String("End Colour")
+            || label == QLatin1String("Key Colour")) {
+            if (!button)
+                return false;
+            const bool end = label == QLatin1String("End Colour");
+            button->setIcon(QIcon());
+            return onClick([this, end, editFill, label] {
+                const QStringList targets = colourTargets();
+                if (targets.isEmpty())
+                    return;
+                const PageObject *o = m_publication->object(targets.first());
+                const Ink::Colour was = o ? (end ? o->fill.endColour() : o->fill.colour())
+                                          : Ink::Colour::none();
+                bool ok = false;
+                const Ink::Colour chosen =
+                    ColourDialogs::selectColour(this, was, m_publication, label, &ok);
+                if (!ok)
+                    return;
+                editFill(label, [end, chosen](Ink::Fill &fill) {
+                    if (fill.isNone())
+                        fill = Ink::Fill::solid(chosen);
+                    else if (end)
+                        fill.setEndColour(chosen);
+                    else
+                        fill.setColour(chosen);
+                });
+            });
+        }
+        if (label == QLatin1String("Tint")) {
+            if (!spin)
+                return false;
+            spin->setRange(-100, 100);
+            spin->setSuffix(QStringLiteral("%"));
+            spin->setValue(fillOf().colour().tint);
+            connect(spin, &QDoubleSpinBox::valueChanged, this, [editFill](double v) {
+                editFill(QStringLiteral("Tint"), [v](Ink::Fill &fill) {
+                    for (Ink::Stop &stop : fill.stops)
+                        stop.colour = stop.colour.withTint(v);
+                });
+            });
+            return true;
+        }
+        if (label == QLatin1String("Bitmap")) {
+            if (!list)
+                return false;
+            list->setViewMode(QListView::IconMode);
+            list->setIconSize(QSize(20, 20));
+            for (const Pic::Texture &t : Pic::fillTextures()) {
+                auto *item = new QListWidgetItem(QString(), list);
+                const QImage image = Pic::fillTexture(t.key, QSize(20, 20));
+                item->setIcon(QIcon(QPixmap::fromImage(image)));
+                item->setToolTip(t.name);
+                item->setData(Qt::UserRole, t.key);
+            }
+            connect(list, &QListWidget::itemClicked, this,
+                    [editFill](QListWidgetItem *item) {
+                        const QString key = item->data(Qt::UserRole).toString();
+                        editFill(QStringLiteral("Bitmap Fill"), [key](Ink::Fill &fill) {
+                            fill.type = Ink::FillType::Bitmap;
+                            fill.bitmap = key;
+                        });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Scale")) {
+            if (!spin)
+                return false;
+            spin->setRange(10, 1000);
+            spin->setSuffix(QStringLiteral("%"));
+            spin->setValue(fillOf().scale);
+            connect(spin, &QDoubleSpinBox::valueChanged, this, [editFill](double v) {
+                editFill(QStringLiteral("Fill Scale"), [v](Ink::Fill &fill) { fill.scale = v; });
+            });
+            return true;
+        }
+        if (label == QLatin1String("Rotation")) {
+            if (!spin)
+                return false;
+            spin->setRange(-360, 360);
+            spin->setValue(fillOf().rotation);
+            connect(spin, &QDoubleSpinBox::valueChanged, this, [editFill](double v) {
+                editFill(QStringLiteral("Fill Rotation"),
+                         [v](Ink::Fill &fill) { fill.rotation = v; });
+            });
+            return true;
+        }
+        if (label == QLatin1String("Repeat")) {
+            if (!combo)
+                return false;
+            combo->addItem(QStringLiteral("None"), int(Ink::Repeat::None));
+            combo->addItem(QStringLiteral("Tile"), int(Ink::Repeat::Tile));
+            combo->addItem(QStringLiteral("Mirror"), int(Ink::Repeat::Mirror));
+            combo->addItem(QStringLiteral("Pad"), int(Ink::Repeat::Pad));
+            combo->setCurrentIndex(combo->findData(int(fillOf().repeat)));
+            connect(combo, &QComboBox::currentIndexChanged, this, [combo, editFill] {
+                const Ink::Repeat want = Ink::Repeat(combo->currentData().toInt());
+                editFill(QStringLiteral("Fill Repeat"),
+                         [want](Ink::Fill &fill) { fill.repeat = want; });
+            });
+            return true;
+        }
+        if (label == QLatin1String("Add Stop")) {
+            return onClick([editFill] {
+                editFill(QStringLiteral("Add Stop"),
+                         [](Ink::Fill &fill) { fill.addStop(0.5); });
+            });
+        }
+        if (label == QLatin1String("Delete Stop")) {
+            return onClick([editFill] {
+                editFill(QStringLiteral("Delete Stop"), [](Ink::Fill &fill) {
+                    // The middle stop: the two ends cannot be removed, and the
+                    // bar has no stop list to say which other one it meant.
+                    if (fill.stops.size() > 2)
+                        fill.removeStop(fill.stops.size() / 2);
+                });
+            });
+        }
+        if (label == QLatin1String("Reverse Gradient")) {
+            return onClick([editFill] {
+                editFill(QStringLiteral("Reverse Gradient"),
+                         [](Ink::Fill &fill) { fill.reverse(); });
+            });
+        }
+        if (label == QLatin1String("Reset Fill Path")) {
+            return onClick([editFill] {
+                editFill(QStringLiteral("Reset Fill Path"),
+                         [](Ink::Fill &fill) { fill.path.clear(); });
+            });
+        }
+        if (label == QLatin1String("Edit Fill")) {
+            return onClick([this] {
+                ColourDialogs::fill(this, m_publication, m_undo, colourTargets());
+            });
+        }
+        if (label == QLatin1String("Swatches")) {
+            return onClick([this] {
+                if (QWidget *panel = m_panels.value(QStringLiteral("swatches")))
+                    showPanel(panel);
+            });
+        }
+        return false;
+    }
+
+    // --- §9.27 Transparency ---
+    if (transparencyBar) {
+        if (label == QLatin1String("Transparency Type")) {
+            if (!combo)
+                return false;
+            for (Ink::FillType t : {Ink::FillType::None, Ink::FillType::Solid,
+                                    Ink::FillType::Linear, Ink::FillType::Radial,
+                                    Ink::FillType::Conical, Ink::FillType::Ellipse,
+                                    Ink::FillType::Square, Ink::FillType::ThreeColour,
+                                    Ink::FillType::FourColour, Ink::FillType::Plasma,
+                                    Ink::FillType::Bitmap})
+                combo->addItem(Ink::fillTypeName(t), int(t));
+            combo->setCurrentIndex(combo->findData(int(transparencyOf().type)));
+            connect(combo, &QComboBox::currentIndexChanged, this,
+                    [combo, editTransparency] {
+                        const Ink::FillType want = Ink::FillType(combo->currentData().toInt());
+                        editTransparency(QStringLiteral("Transparency Type"),
+                                         [want](Ink::Transparency &t) {
+                                             const double from = t.opacity();
+                                             const double to = t.endOpacity();
+                                             const Ink::BlendMode blend = t.blend;
+                                             if (want == Ink::FillType::None)
+                                                 t = Ink::Transparency();
+                                             else if (want == Ink::FillType::Solid)
+                                                 t = Ink::Transparency::solid(from);
+                                             else if (want == Ink::FillType::Bitmap)
+                                                 t = Ink::Transparency::bitmapTransparency(
+                                                     QStringLiteral("fade-down"));
+                                             else
+                                                 t = Ink::Transparency::gradient(want, from,
+                                                                                 to);
+                                             t.blend = blend;
+                                         });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Opacity") || label == QLatin1String("Start Opacity")
+            || label == QLatin1String("End Opacity")
+            || label == QLatin1String("Key Opacity")) {
+            if (!spin)
+                return false;
+            spin->setRange(0, 100);
+            spin->setSuffix(QStringLiteral("%"));
+            const bool end = label == QLatin1String("End Opacity");
+            spin->setValue((end ? transparencyOf().endOpacity() : transparencyOf().opacity())
+                           * 100);
+            connect(spin, &QDoubleSpinBox::valueChanged, this,
+                    [editTransparency, end, label](double v) {
+                        editTransparency(label, [v, end](Ink::Transparency &t) {
+                            if (t.type == Ink::FillType::None)
+                                t = Ink::Transparency::solid(1.0);
+                            if (end)
+                                t.setEndOpacity(v / 100.0);
+                            else
+                                t.setOpacity(v / 100.0);
+                        });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Bitmap")) {
+            if (!list)
+                return false;
+            list->setViewMode(QListView::IconMode);
+            list->setIconSize(QSize(20, 20));
+            for (const Pic::Texture &t : Pic::transparencyTextures()) {
+                auto *item = new QListWidgetItem(QString(), list);
+                item->setIcon(QIcon(QPixmap::fromImage(
+                    Pic::transparencyMask(t.key, QSize(20, 20)))));
+                item->setToolTip(t.name);
+                item->setData(Qt::UserRole, t.key);
+            }
+            connect(list, &QListWidget::itemClicked, this,
+                    [editTransparency](QListWidgetItem *item) {
+                        const QString key = item->data(Qt::UserRole).toString();
+                        editTransparency(QStringLiteral("Transparency Bitmap"),
+                                         [key](Ink::Transparency &t) {
+                                             t.type = Ink::FillType::Bitmap;
+                                             t.bitmap = key;
+                                         });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Scale")) {
+            if (!spin)
+                return false;
+            spin->setRange(10, 1000);
+            spin->setSuffix(QStringLiteral("%"));
+            spin->setValue(transparencyOf().scale);
+            connect(spin, &QDoubleSpinBox::valueChanged, this,
+                    [editTransparency](double v) {
+                        editTransparency(QStringLiteral("Transparency Scale"),
+                                         [v](Ink::Transparency &t) { t.scale = v; });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Rotation")) {
+            if (!spin)
+                return false;
+            spin->setRange(-360, 360);
+            spin->setValue(transparencyOf().rotation);
+            connect(spin, &QDoubleSpinBox::valueChanged, this,
+                    [editTransparency](double v) {
+                        editTransparency(QStringLiteral("Transparency Rotation"),
+                                         [v](Ink::Transparency &t) { t.rotation = v; });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Add Stop")) {
+            return onClick([editTransparency] {
+                editTransparency(QStringLiteral("Add Stop"),
+                                 [](Ink::Transparency &t) { t.addStop(0.5); });
+            });
+        }
+        if (label == QLatin1String("Delete Stop")) {
+            return onClick([editTransparency] {
+                editTransparency(QStringLiteral("Delete Stop"), [](Ink::Transparency &t) {
+                    if (t.stops.size() > 2)
+                        t.removeStop(t.stops.size() / 2);
+                });
+            });
+        }
+        if (label == QLatin1String("Reverse Transparency")) {
+            return onClick([editTransparency] {
+                editTransparency(QStringLiteral("Reverse Transparency"),
+                                 [](Ink::Transparency &t) { t.reverse(); });
+            });
+        }
+        if (label == QLatin1String("Remove Transparency")) {
+            return onClick([editTransparency] {
+                editTransparency(QStringLiteral("Remove Transparency"),
+                                 [](Ink::Transparency &t) { t = Ink::Transparency(); });
+            });
+        }
+        if (label == QLatin1String("Transparency Panel")) {
+            return onClick([this] {
+                if (QWidget *panel = m_panels.value(QStringLiteral("transparency")))
+                    showPanel(panel);
+            });
+        }
+        return false;
+    }
+
+    // --- §9.28 Shadow ---
+    if (shadowBar) {
+        const Doc::Effect current = one && one->effects.effect(Doc::EffectKind::DropShadow)
+            ? *one->effects.effect(Doc::EffectKind::DropShadow)
+            : Doc::Effect::defaults(Doc::EffectKind::DropShadow);
+        if (label == QLatin1String("Shadow Kind")) {
+            // A `radio` ×2 is one control with two values, and the control
+            // vocabulary builds it as one checkable button (§1.1) — so the
+            // two values are its two states: unchecked is Basic, checked is
+            // Skewed, which is the order §9.28 lists them in.
+            if (!button)
+                return false;
+            button->setCheckable(true);
+            button->setChecked(current.skewed);
+            button->setToolTip(QStringLiteral("Shadow Kind: Basic or Skewed"));
+            connect(button, &QToolButton::toggled, this, [editShadow](bool skewed) {
+                editShadow(skewed ? QStringLiteral("Skewed Shadow")
+                                  : QStringLiteral("Basic Shadow"),
+                           [skewed](Doc::Effect &e) { e.skewed = skewed; });
+            });
+            return true;
+        }
+        if (label == QLatin1String("Colour")) {
+            return onClick([this, editShadow, current] {
+                bool ok = false;
+                const Ink::Colour chosen =
+                    ColourDialogs::selectColour(this, current.colour, m_publication,
+                                                QStringLiteral("Shadow Colour"), &ok);
+                if (!ok)
+                    return;
+                editShadow(QStringLiteral("Shadow Colour"),
+                           [chosen](Doc::Effect &e) { e.colour = chosen; });
+            });
+        }
+        if (label == QLatin1String("Opacity") || label == QLatin1String("Blur")
+            || label == QLatin1String("Offset X") || label == QLatin1String("Offset Y")
+            || label == QLatin1String("Scale X") || label == QLatin1String("Scale Y")
+            || label == QLatin1String("Shear")) {
+            if (!spin)
+                return false;
+            if (label == QLatin1String("Opacity")) {
+                spin->setRange(0, 100);
+                spin->setSuffix(QStringLiteral("%"));
+                spin->setValue(current.opacity * 100);
+            } else if (label == QLatin1String("Blur")) {
+                spin->setRange(0, 200);
+                spin->setSuffix(QStringLiteral(" pt"));
+                spin->setValue(current.blur);
+            } else if (label.startsWith(QLatin1String("Offset"))) {
+                spin->setRange(-400, 400);
+                spin->setValue(label.endsWith(QLatin1Char('X')) ? current.offsetX
+                                                                : current.offsetY);
+            } else if (label.startsWith(QLatin1String("Scale"))) {
+                spin->setRange(10, 400);
+                spin->setSuffix(QStringLiteral("%"));
+                spin->setValue(label.endsWith(QLatin1Char('X')) ? current.scaleX
+                                                                : current.scaleY);
+            } else {
+                spin->setRange(-89, 89);
+                spin->setValue(current.shear);
+            }
+            connect(spin, &QDoubleSpinBox::valueChanged, this,
+                    [editShadow, label](double v) {
+                        editShadow(label, [label, v](Doc::Effect &e) {
+                            if (label == QLatin1String("Opacity"))
+                                e.opacity = v / 100.0;
+                            else if (label == QLatin1String("Blur"))
+                                e.blur = v;
+                            else if (label == QLatin1String("Offset X"))
+                                e.offsetX = v;
+                            else if (label == QLatin1String("Offset Y"))
+                                e.offsetY = v;
+                            else if (label == QLatin1String("Scale X"))
+                                e.scaleX = v;
+                            else if (label == QLatin1String("Scale Y"))
+                                e.scaleY = v;
+                            else
+                                e.shear = v;
+                        });
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Remove Shadow")) {
+            return onClick([this] {
+                applyEffectChange(QStringLiteral("Remove Shadow"), [](Doc::Effects &effects) {
+                    effects.remove(Doc::EffectKind::DropShadow);
+                });
+            });
+        }
+        if (label == QLatin1String("Filter Effects")) {
+            return onClick([this] {
+                ColourDialogs::filterEffects(this, m_publication, m_undo, colourTargets());
+            });
+        }
+        return false;
+    }
+
+    // --- §9.34 Instant 3D ---
+    const Doc::Effects3D current = one ? one->effects.threeD : Doc::Effects3D();
+    const auto edit3D = [this](const QString &name,
+                               const std::function<void(Doc::Effects3D &)> &change) {
+        applyEffectChange(name, [&change](Doc::Effects &effects) {
+            change(effects.threeD);
+            effects.threeD.instant = true;
+        });
+    };
+
+    if (label == QLatin1String("Category")) {
+        if (!combo)
+            return false;
+        for (const char *name : {"Bevel", "Lathe", "Lighting", "Material"})
+            combo->addItem(QString::fromLatin1(name));
+        // The bar's later zones follow the category, and the bar is rebuilt
+        // when it changes — which is what §9.34 specifies.
+        connect(combo, &QComboBox::currentIndexChanged, this,
+                [this] { refreshContextToolbar(); });
+        return true;
+    }
+    if (label == QLatin1String("Profile")) {
+        if (!list)
+            return false;
+        list->setViewMode(QListView::IconMode);
+        for (Doc::Bevel bevel : Doc::allBevels()) {
+            auto *item = new QListWidgetItem(Doc::bevelName(bevel), list);
+            item->setData(Qt::UserRole, int(bevel));
+        }
+        connect(list, &QListWidget::itemClicked, this, [edit3D](QListWidgetItem *item) {
+            const Doc::Bevel bevel = Doc::Bevel(item->data(Qt::UserRole).toInt());
+            edit3D(QStringLiteral("Bevel Profile"),
+                   [bevel](Doc::Effects3D &e) { e.bevel = bevel; });
+        });
+        return true;
+    }
+    if (label == QLatin1String("Depth") || label == QLatin1String("Blur")
+        || label == QLatin1String("Light 1 Angle")
+        || label == QLatin1String("Light 1 Elevation") || label == QLatin1String("Ambient")
+        || label == QLatin1String("Diffuse") || label == QLatin1String("Specular")
+        || label == QLatin1String("Gloss")) {
+        if (!spin)
+            return false;
+        if (label == QLatin1String("Depth")) {
+            spin->setRange(0, 100);
+            spin->setSuffix(QStringLiteral(" pt"));
+            spin->setValue(current.depth);
+        } else if (label == QLatin1String("Light 1 Angle")) {
+            spin->setRange(0, 360);
+            spin->setValue(current.effectiveLights().first().angle);
+        } else if (label == QLatin1String("Light 1 Elevation")) {
+            spin->setRange(0, 90);
+            spin->setValue(current.effectiveLights().first().elevation);
+        } else {
+            spin->setRange(0, 100);
+            spin->setSuffix(QStringLiteral("%"));
+            if (label == QLatin1String("Blur"))
+                spin->setValue(current.blur);
+            else if (label == QLatin1String("Ambient"))
+                spin->setValue(current.ambient * 100);
+            else if (label == QLatin1String("Diffuse"))
+                spin->setValue(current.diffuse * 100);
+            else if (label == QLatin1String("Specular"))
+                spin->setValue(current.specular * 100);
+            else
+                spin->setValue(current.gloss * 100);
+        }
+        connect(spin, &QDoubleSpinBox::valueChanged, this, [edit3D, label](double v) {
+            edit3D(label, [label, v](Doc::Effects3D &e) {
+                if (label == QLatin1String("Depth"))
+                    e.depth = v;
+                else if (label == QLatin1String("Blur"))
+                    e.blur = v;
+                else if (label == QLatin1String("Ambient"))
+                    e.ambient = v / 100.0;
+                else if (label == QLatin1String("Diffuse"))
+                    e.diffuse = v / 100.0;
+                else if (label == QLatin1String("Specular"))
+                    e.specular = v / 100.0;
+                else if (label == QLatin1String("Gloss"))
+                    e.gloss = v / 100.0;
+                else {
+                    Doc::Light light = e.lights.isEmpty() ? Doc::Light() : e.lights.first();
+                    if (label == QLatin1String("Light 1 Angle"))
+                        light.angle = v;
+                    else
+                        light.elevation = v;
+                    if (e.lights.isEmpty())
+                        e.lights.append(light);
+                    else
+                        e.lights[0] = light;
+                }
+            });
+        });
+        return true;
+    }
+    if (label == QLatin1String("Light 1 Colour")) {
+        return onClick([this, edit3D, current] {
+            bool ok = false;
+            const Ink::Colour chosen = ColourDialogs::selectColour(
+                this, current.effectiveLights().first().colour, m_publication,
+                QStringLiteral("Light Colour"), &ok);
+            if (!ok)
+                return;
+            edit3D(QStringLiteral("Light Colour"), [chosen](Doc::Effects3D &e) {
+                Doc::Light light = e.lights.isEmpty() ? Doc::Light() : e.lights.first();
+                light.colour = chosen;
+                if (e.lights.isEmpty())
+                    e.lights.append(light);
+                else
+                    e.lights[0] = light;
+            });
+        });
+    }
+    if (label == QLatin1String("Add Light")) {
+        return onClick([edit3D] {
+            edit3D(QStringLiteral("Add Light"), [](Doc::Effects3D &e) {
+                // Up to three, as §9.34 says. Each new one comes in opposite
+                // the last, which is where a second light is useful.
+                if (e.lights.size() >= 3)
+                    return;
+                Doc::Light light;
+                const Doc::Light last = e.lights.isEmpty() ? Doc::Light() : e.lights.last();
+                light.angle = std::fmod(last.angle + 180.0, 360.0);
+                light.elevation = last.elevation;
+                e.lights.append(light);
+            });
+        });
+    }
+    if (label == QLatin1String("Reset Defaults")) {
+        return onClick([this] {
+            applyEffectChange(QStringLiteral("Reset 3D"), [](Doc::Effects &effects) {
+                const bool was = effects.threeD.instant;
+                effects.threeD = Doc::Effects3D();
+                effects.threeD.instant = was;
+            });
+        });
+    }
+    if (label == QLatin1String("Remove 3D")) {
+        return onClick([this] {
+            applyEffectChange(QStringLiteral("Remove 3D"), [](Doc::Effects &effects) {
+                effects.threeD = Doc::Effects3D();
+            });
+            refreshContextToolbar();
+        });
+    }
+    return false;
+}
