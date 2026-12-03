@@ -126,6 +126,31 @@ struct QrCode
     static bool blockLayout(int version, QrEcc ecc, int *ecPerBlock, int *blocks);
 };
 
+/** A QR code object, as it is stored: what it says, and how it is drawn.
+ *
+ *  §9.20's bar is exactly these eight controls, which is not a coincidence —
+ *  the bar was specified from what a QR code actually has. */
+struct QrSettings
+{
+    QrContent content;
+    QrEcc ecc = QrEcc::Medium;
+    /** The light margin round the code, in modules. Four is the standard's
+     *  minimum and §9.20's default. */
+    int quietZone = 4;
+    QColor foreground = QColor(Qt::black);
+    QColor background = QColor(Qt::white);
+    /** Keep the object square when it is resized. On by default, because a
+     *  stretched QR code is one a scanner has to work at. */
+    bool lockSquare = true;
+
+    /** The code this says, encoded. Invalid when the content is empty or does
+     *  not fit — both of which the drawing has to show rather than hide. */
+    QrCode code() const;
+
+    QJsonObject toJson() const;
+    static QrSettings fromJson(const QJsonObject &o);
+};
+
 /** The dark modules of @a code as one path, drawn to fill @a side points
  *  including @a quietZone modules of margin all round.
  *

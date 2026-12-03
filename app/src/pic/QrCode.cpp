@@ -898,6 +898,45 @@ QrCode QrCode::encode(const QString &text, QrEcc ecc)
     return code;
 }
 
+QrCode QrSettings::code() const
+{
+    const QString text = content.encoded();
+    if (text.isEmpty())
+        return QrCode();
+    return QrCode::encode(text, ecc);
+}
+
+QJsonObject QrSettings::toJson() const
+{
+    QJsonObject o;
+    o[QStringLiteral("content")] = content.toJson();
+    o[QStringLiteral("ecc")] = qrEccToken(ecc);
+    o[QStringLiteral("quietZone")] = quietZone;
+    if (foreground.isValid() && foreground != QColor(Qt::black))
+        o[QStringLiteral("foreground")] = foreground.name();
+    if (background.isValid() && background != QColor(Qt::white))
+        o[QStringLiteral("background")] = background.name();
+    if (!lockSquare)
+        o[QStringLiteral("lockSquare")] = false;
+    return o;
+}
+
+QrSettings QrSettings::fromJson(const QJsonObject &o)
+{
+    QrSettings settings;
+    settings.content = QrContent::fromJson(o.value(QStringLiteral("content")).toObject());
+    settings.ecc = qrEccFromToken(o.value(QStringLiteral("ecc")).toString());
+    settings.quietZone = qBound(0, o.value(QStringLiteral("quietZone")).toInt(4), 8);
+    const QString foreground = o.value(QStringLiteral("foreground")).toString();
+    if (!foreground.isEmpty())
+        settings.foreground = QColor(foreground);
+    const QString background = o.value(QStringLiteral("background")).toString();
+    if (!background.isEmpty())
+        settings.background = QColor(background);
+    settings.lockSquare = o.value(QStringLiteral("lockSquare")).toBool(true);
+    return settings;
+}
+
 QPainterPath qrPath(const QrCode &code, double side, int quietZone)
 {
     QPainterPath path;

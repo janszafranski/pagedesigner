@@ -5,6 +5,8 @@
 #include "MeshWarp.h"
 #include "SmartShape.h"
 #include "Units.h"
+#include "../pic/ImageStore.h"
+#include "../pic/QrCode.h"
 #include "../text/PathText.h"
 #include "../text/Story.h"
 #include "../text/TextLayout.h"
@@ -43,6 +45,9 @@ enum class ObjectType {
     /** Nodes and segments — what the Pencil, the Pen and Convert to Curves
      *  make (`P4`, parity I). */
     Curves,
+    /** A QR code: a grid of modules generated from what it says, not a
+     *  picture of one (`P5`, parity G; `X9` p. 91). */
+    QrCode,
 };
 
 QString typeToken(ObjectType type);
@@ -228,6 +233,28 @@ struct PageObject
      *  the Python PAGEdesigner embedded pictures and how its files still do. */
     QString source;
     int sourcePage = 1; // which page of a placed PDF
+
+    // --- the `P5` pictures (parity G) -------------------------------------
+    /** How the picture sits in this frame, what crops it and what has been
+     *  done to it. Read for ObjectType::Picture and ObjectType::Pdf; ignored
+     *  for everything else. An empty picture frame is a Picture with no
+     *  `source`, which is why there is no separate type for one — a frame and
+     *  the picture in it are the same object at two moments. */
+    Pic::Settings picture;
+    /** What a QR code says and how it is drawn, for ObjectType::QrCode. */
+    Pic::QrSettings qr;
+
+    /** True for a picture frame with nothing in it — what §9.16's bar shows
+     *  and what the preflight check flags. */
+    bool isEmptyPictureFrame() const
+    {
+        return type == ObjectType::Picture && source.isEmpty();
+    }
+    /** Where this picture's pixels land inside its box, given the picture's
+     *  natural size in points. @a natural comes from the image store, which
+     *  is why it is passed in rather than read: an object must not have to
+     *  decode a file to know where its own box is. */
+    QRectF contentRect(const QSizeF &natural) const;
 
     // --- the `P4` geometry (parity B and I) -------------------------------
     /** The nodes, for ObjectType::Curves. In the object's own coordinates
@@ -937,6 +964,88 @@ public:
     /** Give @a id a warp, or take its warp away with an unset mesh. */
     bool setMesh(const QString &id, const Mesh &mesh);
 
+    // --- pictures (parity G) ---------------------------------------------
+    // The implementation of this section is in Pictures.cpp. It is the same
+    // class; Publication.cpp is long enough already.
+
+    /** Put the picture at @a path into frame @a id, embedded or linked.
+     *
+     *  This is one operation and not two because "insert a picture" and "drop
+     *  a picture into an empty frame" are the same thing in X9, and because
+     *  the awkward part — reading the file's size so the frame can be given
+     *  the picture's own aspect — has to happen either way. Returns false when
+     *  the file cannot be read, and says why in @a error. */
+    bool setPictureSource(const QString &id, const QString &path, bool embed,
+                          QString *error = nullptr);
+    /** A new picture frame holding @a path. @a box of zero size takes the
+     *  picture's own size; a box with a size keeps it. Returns the object's
+     *  id, or empty when the file cannot be read. */
+    QString placePicture(const QRectF &box, const QString &path, bool embed,
+                         QString *error = nullptr);
+    /** An empty picture frame, optionally in the shape of a Smart Shape —
+     *  §9.16's fourteen frame shapes are the shape table's, so a diamond
+     *  frame is `shapeId == "diamond"` and nothing else. */
+    QString addPictureFrame(const QRectF &box, const QString &shapeId = {});
+
+    /** Take @a id's linked picture into the publication, or write an embedded
+     *  one out to @a path and link it. The two halves of parity G's "embed or
+     *  link". Both return false when there is nothing to move. */
+    bool embedPicture(const QString &id);
+    bool extractPicture(const QString &id, const QString &path, QString *error = nullptr);
+
+    /** What a picture in the publication is, for the Images panel, the
+     *  embedded/linked report and the preflight check. */
+    struct PictureUse
+    {
+        QString objectId;
+        /** The page it is on, or -1 with `masterId` set for a master. */
+        int page = -1;
+        QString masterId;
+        QString source;
+        /** The name to show: the file's name, or "Embedded picture". */
+        QString name;
+        bool embedded = false;
+        /** A linked file that is not there. */
+        bool missing = false;
+        /** A linked file that has changed since it was placed — what
+         *  updateChangedPictures() acts on. */
+        bool outOfDate = false;
+        /** A frame with no picture in it. */
+        bool empty = false;
+        QSize pixels;
+        /** The effective resolution at the size it is placed, or 0 when
+         *  unknown. */
+        double dpi = 0;
+        QRectF box;
+    };
+    /** Every picture in the publication, pages then masters, in page order. */
+    QVector<PictureUse> pictureReport() const;
+    /** Re-read every linked picture whose file has changed, and update what
+     *  the object remembers about it. Returns how many changed — parity G's
+     *  "update". */
+    int updateChangedPictures();
+    /** Point @a id at a new file, keeping everything else about the picture —
+     *  §9.17's Relink. Unlike setPictureSource() this keeps the frame's size
+     *  and the pan, zoom, crop and filters, because relinking a moved file is
+     *  not replacing the picture. */
+    bool relinkPicture(const QString &id, const QString &path, QString *error = nullptr);
+
+    /** AutoFlow Pictures (§9.16): put @a paths into the empty picture frames,
+     *  in the publication's order, starting at the current page. Returns how
+     *  many were placed; leftover paths are reported in @a unplaced so the
+     *  caller can say "four more pictures than frames" rather than losing
+     *  them. */
+    int autoFlowPictures(const QStringList &paths, QStringList *unplaced = nullptr);
+
+    /** A QR code object (§9.20). @a box of zero size takes a square the size
+     *  of §14.17's default. */
+    QString addQrCode(const QRectF &box, const Pic::QrSettings &settings);
+    /** Change a QR code's content or appearance. Returns false when @a id is
+     *  not a QR code, or when the new content does not fit in a symbol — which
+     *  is a thing to say rather than to draw. */
+    bool setQrSettings(const QString &id, const Pic::QrSettings &settings,
+                       QString *error = nullptr);
+
     /** Run a composite operation as **one** change.
      *
      *  Between `beginBulk()` and `endBulk()` the change signals are held
@@ -1049,5 +1158,22 @@ private:
     int m_bulk = 0;
     bool m_bulkChanged = false;
 };
+
+/** @a o's picture, decoded, cut out, filtered and straightened, at no more
+ *  than @a hint pixels. Resolves `asset:` sources against @a publication's
+ *  embedded pictures, which is the only reason this is not a member of
+ *  `Pic::Store`: the store knows about pictures and nothing about
+ *  publications, and it stays that way. */
+QImage pictureImage(const Publication *publication, const PageObject &o,
+                    const QSize &hint = QSize());
+/** The same picture before anything was done to it, and what is known about
+ *  it — what the Cutout and Photo Filters dialogs work on, and where a
+ *  frame's natural size comes from. */
+Pic::Bits pictureBits(const Publication *publication, const PageObject &o,
+                      const QSize &hint = QSize());
+/** @a o's picture's natural size in points, or an empty size when there is
+ *  none. Probed rather than decoded where it can be: a report over a
+ *  hundred-page publication must not decode a hundred photographs. */
+QSizeF pictureNaturalSize(const Publication *publication, const PageObject &o);
 
 } // namespace Doc

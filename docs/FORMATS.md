@@ -267,6 +267,101 @@ its members could contradict. A `group` naming a row that is not there, a
 from `wrap.outline` deliberately: one is what you see and the other is where
 the text goes (parity E).
 
+### 2.5 The `P5` pictures: placement, crop, filters, cutout and QR codes
+
+```json
+{
+  "id": "a41c7b02", "type": "picture",
+  "x": 60, "y": 90, "w": 240, "h": 160,
+  "source": "/home/jan/Pictures/just a.../pier.jpg",
+  "picture": {
+    "link": "linked", "fit": "scale-to-maximum", "alignment": 132,
+    "panX": -12, "panY": 0, "zoom": 1.4, "straighten": -1.5,
+    "fileSize": 4812233, "fileModified": 1796131200,
+    "pixelWidth": 4032, "pixelHeight": 3024,
+    "filters": { "filters": [
+      { "kind": "brightness", "values": [0.12] },
+      { "kind": "blur", "values": [6],
+        "mask": { "strokes": [ { "points": [0.4, 0.6, 0.5, 0.62],
+                                 "radius": 0.08, "hardness": 0.7 } ] } }
+    ] },
+    "cutout": { "mode": "connected-to-edge", "tolerance": 0.12, "feather": 0.004 }
+  }
+}
+```
+
+**A picture's bits** are either linked or embedded, and `source` says which:
+a filesystem path, or `asset:<key>` naming an entry in the publication's
+`assets` map, which is a `data:` URI. That is the form the Python
+PAGEdesigner's files already use, which is why it is the form here
+(docs/CARRY-OVER.md §4). `link` repeats it in words because `embed` and
+`extract` are operations a person runs and the state is worth being explicit
+about.
+
+**`fileSize` and `fileModified`** are what the linked file looked like when it
+was last read. Update-on-change compares both: a file restored from a backup
+has a new modification time and the same contents, and a file edited in place
+can keep its size, so one of the two on its own would miss a case.
+
+**`pixelWidth` and `pixelHeight`** are the picture's own dimensions,
+remembered. Without them the effective-resolution readout and the preflight
+check would have to decode every picture in the publication to draw a list.
+
+**Where the picture sits in its frame** is `fit`, `alignment`, `panX`/`panY`
+and `zoom`, and those four are the *only* place it is recorded. There are no
+crop insets: how much is cropped off each edge is worked out from where the
+content lands, so §9.18's four Crop boxes, §9.17's Pan and Zoom, §9.16's
+Scaling and Alignment and the resolution readout cannot disagree about where
+the picture is. `alignment` is a `Qt::Alignment` bitmask; only its horizontal
+and vertical components are read. `straighten` turns the picture **inside** the
+frame, which is what makes it straightening rather than rotating.
+
+**An empty picture frame** is a picture with no `source`. There is no separate
+type for one, because a frame and the picture in it are the same object at two
+moments. A frame with a `shape` is one of §9.16's fourteen shaped frames, and
+`shape` is a Smart Shape id — one shape table serves the shapes and the frames.
+
+**A filter stack** is a list, bottom first, and the order is user-visible: a
+blur under a posterise is not a posterise under a blur. Each filter is a
+`kind`, its `values` in the filter's own parameter order, `off` when it is
+switched off, and a `mask` when it has been brushed. A filter with no mask
+applies to the whole picture.
+
+**A brush mask** is **strokes, not a bitmap**: `points` is a flat array of x, y
+pairs in normalised image coordinates, `radius` and `feather` are fractions of
+the picture's longer side, and `subtract` marks a stroke that rubs out. A
+bitmap mask would be stored at one resolution and wrong at every other — soft
+in a thumbnail, blocky at 400% — and would put a megabyte of base64 in the file
+for every brushed filter.
+
+**A cutout** is `mode` (`uniform-colour`, `connected-to-edge` or `brushed`),
+a `background` colour or none for "sample the corners", a `tolerance`, `keep`
+and `discard` masks, a `feather` and a `matte`. Like the filters it is
+non-destructive: the strokes are the document and the transparent picture is
+computed when it is drawn, so a cutout can be reopened a week later and the
+brush eased off.
+
+```json
+{
+  "id": "0e4f91aa", "type": "qr-code",
+  "x": 430, "y": 640, "w": 96, "h": 96,
+  "qr": {
+    "content": { "type": "email",
+                 "fields": { "Address": "jan@example.com", "Subject": "Hello" } },
+    "ecc": "high", "quietZone": 4, "lockSquare": true
+  }
+}
+```
+
+**A QR code** stores **what it says, not a picture of one**: the content type,
+its named fields, the error-correction level, the quiet zone and the two
+colours. The modules are generated when it is drawn, so a code in a
+publication is as editable as a paragraph and as sharp as the page it prints
+on. The seven content types each have their own field names
+(`QrContent::fieldsFor()`), and the string that goes into the code is assembled
+to other people's conventions — `mailto:` is RFC 6068, a contact card is vCard
+3.0 and an event is an iCalendar `VEVENT`.
+
 ### 2.2 What is written where
 
 Objects live on a page or on a master. Master objects are drawn under the

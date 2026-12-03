@@ -2,9 +2,7 @@
 
 #include "../Tokens.h"
 
-#include <QByteArray>
 #include <QPainter>
-#include <QPdfDocument>
 #include <QTextOption>
 #include <QtMath>
 
@@ -21,18 +19,6 @@ QColor token(const char *name, const QColor &fallback)
 {
     const QColor c = Tokens::colour(QLatin1String(name));
     return c.isValid() ? c : fallback;
-}
-
-/** The picture an `asset:` source names, decoded from its data URI. */
-QImage decodeAsset(const QString &dataUri)
-{
-    const int comma = dataUri.indexOf(QLatin1Char(','));
-    if (comma < 0 || !dataUri.left(comma).contains(QLatin1String("base64")))
-        return {};
-    const QByteArray payload = QByteArray::fromBase64(dataUri.mid(comma + 1).toLatin1());
-    QImage img;
-    img.loadFromData(payload);
-    return img;
 }
 
 /** The overflow indicator and the chain arrows (View ▸ Text Flow
@@ -503,18 +489,13 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
 
     case ObjectType::Picture:
     case ObjectType::Pdf: {
-        QImage img;
-        if (o.source.startsWith(QLatin1String("asset:")) && publication) {
-            img = decodeAsset(publication->asset(o.source.mid(6)));
-        } else if (!o.source.isEmpty() && o.type == ObjectType::Picture) {
-            img.load(o.source);
-        } else if (!o.source.isEmpty() && o.type == ObjectType::Pdf) {
-            QPdfDocument pdf;
-            if (pdf.load(o.source) == QPdfDocument::Error::None) {
-                const int index = qBound(0, o.sourcePage - 1, qMax(0, pdf.pageCount() - 1));
-                img = pdf.render(index, v.size().toSize());
-            }
-        }
+        // The picture, decoded through the store: cut out, filtered and
+        // straightened, and at no more than the pixels this draw can show. A
+        // thumbnail asks for 64 pixels and gets 64 pixels decoded, which is
+        // what makes the Pages panel's strip redraw instantly on a page full
+        // of photographs (docs/STACK.md's third reason for Qt).
+        const QSize hint = v.size().toSize() * 2;
+        const QImage img = Doc::pictureImage(publication, o, hint);
 
         if (img.isNull()) {
             // An empty frame says so, rather than being a blank rectangle with
@@ -525,29 +506,73 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
             p.drawLine(v.topLeft(), v.bottomRight());
             p.drawLine(v.topRight(), v.bottomLeft());
         } else {
-            // Fill the frame and crop, which is what "cover" means and what a
-            // picture frame does in every DTP application.
-            const QSizeF target = v.size();
-            QSizeF scaled = QSizeF(img.size());
-            scaled.scale(target, Qt::KeepAspectRatioByExpanding);
-            QRectF source(0, 0, img.width(), img.height());
-            source.setWidth(img.width() * target.width() / scaled.width());
-            source.setHeight(img.height() * target.height() / scaled.height());
-            source.moveCenter(QPointF(img.width() / 2.0, img.height() / 2.0));
+            // Where the picture goes is Pic::contentRect()'s answer and not
+            // this function's: the scaling mode, the alignment, the pan, the
+            // zoom and both square-crop modes all live there, so what the
+            // renderer draws and what §9.17's controls say cannot disagree
+            // (parity G).
+            const QSizeF natural = Doc::pictureNaturalSize(publication, o);
+            const QRectF local =
+                Pic::contentRect(QRectF(QPointF(0, 0), o.box.normalized().size()), natural,
+                                 o.picture);
+            const QRectF destination(options.map(o.box.normalized().topLeft() + local.topLeft()),
+                                     QSizeF(local.width() * scale, local.height() * scale));
+
             p.save();
-            if (!o.clip.isEmpty() || o.mesh.isOn())
+            if (!o.clip.isEmpty() || o.mesh.isOn() || !o.shapeId.isEmpty())
                 p.setClipPath(shapePath());
             else
                 p.setClipRect(v);
             if (o.mesh.isOn() && o.mesh.warpFills)
-                drawWarpedImage(p, img, source, v, o);
+                drawWarpedImage(p, img, QRectF(0, 0, img.width(), img.height()), v, o);
             else
-                p.drawImage(v, img, source);
+                p.drawImage(destination, img, QRectF(0, 0, img.width(), img.height()));
             p.restore();
             if (pen.style() != Qt::NoPen) {
                 p.setBrush(Qt::NoBrush);
-                p.drawRect(v);
+                if (!o.shapeId.isEmpty())
+                    p.drawPath(shapePath());
+                else
+                    p.drawRect(v);
             }
+        }
+        break;
+    }
+
+    case ObjectType::QrCode: {
+        // Generated, not placed: the modules come from what the code says, so
+        // a QR code in a publication is as editable as a paragraph and as
+        // sharp as the page it prints on (`X9` p. 91).
+        const Pic::QrCode code = o.qr.code();
+        const double side = qMin(v.width(), v.height());
+        const QRectF square(v.center() - QPointF(side / 2, side / 2), QSizeF(side, side));
+        if (o.qr.background.isValid()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(o.qr.background);
+            p.drawRect(square);
+        }
+        if (!code.isValid()) {
+            // Empty, or too much content to fit: said rather than drawn as a
+            // blank square, which would read as a working code.
+            p.setPen(token("text-muted", QColor("#5a646f")));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(square);
+            if (options.frameEdges) {
+                p.drawLine(square.topLeft(), square.bottomRight());
+                p.drawLine(square.topRight(), square.bottomLeft());
+            }
+            break;
+        }
+        p.save();
+        p.translate(square.topLeft());
+        p.setPen(Qt::NoPen);
+        p.setBrush(o.qr.foreground.isValid() ? o.qr.foreground : QColor(Qt::black));
+        p.drawPath(Pic::qrPath(code, side, o.qr.quietZone));
+        p.restore();
+        if (pen.style() != Qt::NoPen) {
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(v);
         }
         break;
     }

@@ -46,6 +46,7 @@ const TypeRow kTypes[] = {
     {ObjectType::Pdf, "pdf", "Placed PDF"},
     {ObjectType::SmartShape, "shape", "Smart shape"},
     {ObjectType::Curves, "curve", "Curve"},
+    {ObjectType::QrCode, "qr-code", "QR code"},
 };
 
 QString colourToJson(const QColor &c)
@@ -369,6 +370,10 @@ void PageObject::scaleGeometry(double sx, double sy)
         clip.scale(sx, sy);
     for (QPointF &point : mesh.points)
         point = QPointF(point.x() * sx, point.y() * sy);
+    // A picture's pan is measured in points inside the frame, so a resized
+    // frame has to carry it along or the picture jumps as the handle is
+    // dragged (`P5`, parity G).
+    picture.pan = QPointF(picture.pan.x() * sx, picture.pan.y() * sy);
 }
 
 QTransform PageObject::transform() const
@@ -404,6 +409,16 @@ QPainterPath PageObject::localPath() const
     QPainterPath path;
 
     switch (type) {
+    case ObjectType::Picture:
+    case ObjectType::Pdf:
+        // §9.16's fourteen picture-frame shapes are the Smart Shape table's,
+        // so a shaped frame is a picture with a `shapeId` and nothing else
+        // new: one shape table, one outline, fourteen frames for free.
+        if (!shapeId.isEmpty())
+            path = Shapes::path(shapeId, size, shapeParameters);
+        else
+            path.addRect(QRectF(QPointF(0, 0), size));
+        break;
     case ObjectType::SmartShape:
         path = Shapes::path(shapeId, size, shapeParameters);
         break;
@@ -601,6 +616,14 @@ QJsonObject PageObject::toJson() const
     if (!clip.isEmpty())
         o[QStringLiteral("clip")] = clip.toJson();
 
+    // The `P5` additions (docs/FORMATS.md §2.5). A picture that has not been
+    // touched writes nothing, so a publication of ordinary placed photographs
+    // carries no picture keys at all.
+    if (type == ObjectType::Picture || type == ObjectType::Pdf)
+        o[QStringLiteral("picture")] = picture.toJson();
+    if (type == ObjectType::QrCode)
+        o[QStringLiteral("qr")] = qr.toJson();
+
     if (isTextual(type) || !text.isEmpty()) {
         QJsonObject s;
         s[QStringLiteral("family")] = style.family;
@@ -675,6 +698,8 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.mesh = Mesh::fromJson(o.value(QStringLiteral("mesh")).toObject());
     obj.groupId = o.value(QStringLiteral("group")).toString();
     obj.clip = Curve::fromJson(o.value(QStringLiteral("clip")).toObject());
+    obj.picture = Pic::Settings::fromJson(o.value(QStringLiteral("picture")).toObject());
+    obj.qr = Pic::QrSettings::fromJson(o.value(QStringLiteral("qr")).toObject());
 
     const QJsonObject s = o.value(QStringLiteral("style")).toObject();
     if (!s.isEmpty()) {

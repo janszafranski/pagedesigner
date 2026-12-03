@@ -1,3 +1,4 @@
+#include "doc/Publication.h"
 #include "pic/Cutout.h"
 #include "pic/ImageStore.h"
 #include "pic/Mask.h"
@@ -8,6 +9,9 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QProcess>
@@ -104,6 +108,18 @@ private Q_SLOTS:
     // --- the shared library ---
     void theSharedPicturesFolderIsMadeOnDemand();
     void theLibraryFindsLeafDirectoriesThatHoldPictures();
+
+    // --- the publication's pictures (doc/Pictures.cpp) ---
+    void placingAPictureTakesItsOwnAspect();
+    void anEmptyFrameSaysItIsEmpty();
+    void aFrameShapeIsASmartShape();
+    void embeddingAndExtractingAreTheTwoHalvesOfOneThing();
+    void relinkingKeepsTheCropAndReplacingDoesNot();
+    void theReportFindsMissingAndOutOfDatePictures();
+    void updateOnChangeRereadsWhatMoved();
+    void autoFlowFillsTheEmptyFramesInPageOrder();
+    void aQrCodeObjectKeepsItselfSquareAndRefusesWhatWillNotFit();
+    void aPictureSurvivesSaveAndReopen();
 
 private:
     /** One QR code worth encoding: what it says, at what level, and the
@@ -1337,6 +1353,435 @@ void TestPictures::theLibraryFindsLeafDirectoriesThatHoldPictures()
     // An absent library is an empty list, not an error: a copy may still be
     // coming across from the NAS.
     QVERIFY(categories(QStringLiteral("/nowhere/at/all")).isEmpty());
+}
+
+// ------------------------------------------- the publication's own pictures
+
+void TestPictures::placingAPictureTakesItsOwnAspect()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("wide.png"));
+    QVERIFY(quadrants(400, 100).save(path)); // 4:1, at Qt's 96 dpi: 300 × 75 pt
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+
+    // Clicking rather than dragging places it at its own size.
+    QString error;
+    const QString clicked = publication.placePicture(QRectF(20, 20, 0, 0), path, false, &error);
+    QVERIFY2(!clicked.isEmpty(), qPrintable(error));
+    const Doc::PageObject *object = publication.object(clicked);
+    QVERIFY(object);
+    QCOMPARE(qRound(object->box.width()), 300);
+    QCOMPARE(qRound(object->box.height()), 75);
+    QCOMPARE(object->picture.pixelWidth, 400);
+    QCOMPARE(object->picture.link, Link::Linked);
+
+    // A dragged box keeps its width and takes the picture's aspect, so that a
+    // careless drag does not crop a photograph nobody has seen yet.
+    const QString dragged = publication.placePicture(QRectF(0, 0, 200, 500), path, false);
+    QVERIFY(!dragged.isEmpty());
+    const Doc::PageObject *second = publication.object(dragged);
+    QCOMPARE(second->box.width(), 200.0);
+    QCOMPARE(qRound(second->box.height()), 50);
+
+    // And a file that is not a picture is refused with a reason, not placed
+    // as an empty frame.
+    const QString notAPicture = dir.filePath(QStringLiteral("notes.txt"));
+    QFile file(notAPicture);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("not a picture");
+    file.close();
+    error.clear();
+    QVERIFY(publication.placePicture(QRectF(), notAPicture, false, &error).isEmpty());
+    QVERIFY(!error.isEmpty());
+}
+
+void TestPictures::anEmptyFrameSaysItIsEmpty()
+{
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString id = publication.addPictureFrame(QRectF(10, 10, 120, 80));
+    const Doc::PageObject *frame = publication.object(id);
+    QVERIFY(frame);
+    QVERIFY(frame->isEmptyPictureFrame());
+    QCOMPARE(frame->type, Doc::ObjectType::Picture);
+
+    // A frame with no size takes the default, because a frame nobody can see
+    // is not a frame.
+    const QString sized = publication.addPictureFrame(QRectF());
+    QVERIFY(!publication.object(sized)->box.size().isEmpty());
+
+    // The report calls it empty, and claims no resolution for it.
+    bool found = false;
+    for (const auto &use : publication.pictureReport())
+        if (use.objectId == id) {
+            found = true;
+            QVERIFY(use.empty);
+            QCOMPARE(use.dpi, 0.0);
+            QCOMPARE(use.name, QStringLiteral("Empty frame"));
+        }
+    QVERIFY(found);
+}
+
+void TestPictures::aFrameShapeIsASmartShape()
+{
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString id = publication.addPictureFrame(QRectF(0, 0, 100, 100),
+                                                   QStringLiteral("diamond"));
+    const Doc::PageObject *frame = publication.object(id);
+    QVERIFY(frame);
+    QCOMPARE(frame->shapeId, QStringLiteral("diamond"));
+
+    // The outline really is the diamond's and not the box's: the middle of the
+    // top edge is inside a diamond and the top-left corner is not. One shape
+    // table, one localPath(), and §9.16's fourteen frames come for free.
+    const QPainterPath path = frame->localPath();
+    QVERIFY(path.contains(QPointF(50, 50)));
+    QVERIFY(!path.contains(QPointF(2, 2)));
+
+    // A shape that is not in the table is ignored rather than stored, so a
+    // typo cannot make a frame with no outline.
+    const QString typo = publication.addPictureFrame(QRectF(0, 0, 50, 50),
+                                                      QStringLiteral("dimaond"));
+    QVERIFY(publication.object(typo)->shapeId.isEmpty());
+}
+
+void TestPictures::embeddingAndExtractingAreTheTwoHalvesOfOneThing()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("photo.png"));
+    QVERIFY(quadrants(100, 50).save(path));
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString id = publication.placePicture(QRectF(0, 0, 100, 50), path, false);
+    QVERIFY(!id.isEmpty());
+    QVERIFY(publication.assets().isEmpty());
+
+    QVERIFY(publication.embedPicture(id));
+    QCOMPARE(publication.assets().size(), 1);
+    const Doc::PageObject *embedded = publication.object(id);
+    QVERIFY(embedded->source.startsWith(QStringLiteral("asset:")));
+    QVERIFY(embedded->picture.isEmbedded());
+    // And the bits are really there: the publication now carries the picture.
+    QVERIFY(!Doc::pictureImage(&publication, *embedded).isNull());
+    // Embedding twice is refused rather than making a second copy.
+    QVERIFY(!publication.embedPicture(id));
+
+    // Extracting writes the file out *and* links to it, which is what makes it
+    // worth having: the publication gets smaller and the picture becomes a
+    // file somebody can edit.
+    const QString out = dir.filePath(QStringLiteral("extracted.png"));
+    QString error;
+    QVERIFY2(publication.extractPicture(id, out, &error), qPrintable(error));
+    QVERIFY(QFileInfo::exists(out));
+    const Doc::PageObject *linked = publication.object(id);
+    QVERIFY(!linked->picture.isEmbedded());
+    QCOMPARE(linked->source, QFileInfo(out).absoluteFilePath());
+    QVERIFY(linked->picture.fileModified != 0);
+    // A linked picture cannot be extracted — there is nothing to write out.
+    QVERIFY(!publication.extractPicture(id, out, &error));
+}
+
+void TestPictures::relinkingKeepsTheCropAndReplacingDoesNot()
+{
+    QTemporaryDir dir;
+    const QString first = dir.filePath(QStringLiteral("one.png"));
+    const QString second = dir.filePath(QStringLiteral("two.png"));
+    QVERIFY(quadrants(200, 200).save(first));
+    QVERIFY(quadrants(300, 150).save(second));
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString id = publication.placePicture(QRectF(0, 0, 100, 100), first, false);
+    QVERIFY(!id.isEmpty());
+
+    // Pan and zoom the picture inside its frame, then relink it.
+    Doc::PageObject panned = *publication.object(id);
+    panned.picture.pan = QPointF(-12, -8);
+    panned.picture.zoom = 2.0;
+    panned.picture.filters.filters << Filter::make(FilterKind::Greyscale);
+    publication.updateObject(panned);
+
+    QString error;
+    QVERIFY2(publication.relinkPicture(id, second, &error), qPrintable(error));
+    const Doc::PageObject *relinked = publication.object(id);
+    QCOMPARE(relinked->source, QFileInfo(second).absoluteFilePath());
+    QCOMPARE(relinked->picture.pixelWidth, 300);
+    // Relinking a file that has moved is not replacing the picture, so the
+    // afternoon somebody spent on the crop survives it.
+    QCOMPARE(relinked->picture.pan, QPointF(-12, -8));
+    QCOMPARE(relinked->picture.zoom, 2.0);
+    QCOMPARE(relinked->picture.filters.filters.size(), 1);
+
+    // Replacing the picture is the other thing, and it does not: the pan and
+    // the zoom were measured against a different photograph.
+    QVERIFY(publication.setPictureSource(id, first, false, &error));
+    const Doc::PageObject *replaced = publication.object(id);
+    QCOMPARE(replaced->picture.pan, QPointF(0, 0));
+    QCOMPARE(replaced->picture.zoom, 1.0);
+    // The filters do stay, because they are an adjustment to a frame rather
+    // than a measurement of one picture.
+    QCOMPARE(replaced->picture.filters.filters.size(), 1);
+}
+
+void TestPictures::theReportFindsMissingAndOutOfDatePictures()
+{
+    QTemporaryDir dir;
+    const QString present = dir.filePath(QStringLiteral("present.png"));
+    const QString doomed = dir.filePath(QStringLiteral("doomed.png"));
+    const QString edited = dir.filePath(QStringLiteral("edited.png"));
+    QVERIFY(quadrants(100, 100).save(present));
+    QVERIFY(quadrants(100, 100).save(doomed));
+    QVERIFY(quadrants(100, 100).save(edited));
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString ok = publication.placePicture(QRectF(0, 0, 72, 72), present, false);
+    const QString gone = publication.placePicture(QRectF(0, 100, 72, 72), doomed, false);
+    const QString stale = publication.placePicture(QRectF(0, 200, 72, 72), edited, false);
+    const QString embedded = publication.placePicture(QRectF(0, 300, 72, 72), present, true);
+    QVERIFY(!ok.isEmpty() && !gone.isEmpty() && !stale.isEmpty() && !embedded.isEmpty());
+
+    QVERIFY(QFile::remove(doomed));
+    // Rewritten bigger, and with a modification time a second later so that a
+    // one-second filesystem resolution cannot hide the change.
+    Doc::PageObject staleObject = *publication.object(stale);
+    staleObject.picture.fileModified -= 10;
+    publication.updateObject(staleObject);
+    QVERIFY(quadrants(400, 400).save(edited));
+
+    QHash<QString, Doc::Publication::PictureUse> byId;
+    for (const auto &use : publication.pictureReport())
+        byId.insert(use.objectId, use);
+    QCOMPARE(byId.size(), 4);
+
+    QVERIFY(!byId[ok].missing);
+    QVERIFY(!byId[ok].outOfDate);
+    QVERIFY(!byId[ok].embedded);
+    QCOMPARE(byId[ok].name, QStringLiteral("present.png"));
+    // 100 pixels over 72 points is 100 dpi, which the §9.17 readout warns
+    // about and the preflight check will flag.
+    QCOMPARE(qRound(byId[ok].dpi), 100);
+
+    QVERIFY(byId[gone].missing);
+    QCOMPARE(byId[gone].dpi, 0.0);
+
+    QVERIFY(byId[stale].outOfDate);
+    QVERIFY(!byId[stale].missing);
+
+    QVERIFY(byId[embedded].embedded);
+    QVERIFY(!byId[embedded].missing);
+    QVERIFY2(!byId[embedded].outOfDate,
+             "an embedded picture has no file to be out of date against");
+    QCOMPARE(byId[embedded].name, QStringLiteral("Embedded picture"));
+}
+
+void TestPictures::updateOnChangeRereadsWhatMoved()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("logo.png"));
+    QVERIFY(quadrants(100, 100).save(path));
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString id = publication.placePicture(QRectF(0, 0, 72, 72), path, false);
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(publication.object(id)->picture.pixelWidth, 100);
+    QCOMPARE(publication.updateChangedPictures(), 0);
+
+    // The file is replaced with a bigger one, as it would be by somebody
+    // editing it in another application.
+    Doc::PageObject aged = *publication.object(id);
+    aged.picture.fileModified -= 10;
+    publication.updateObject(aged);
+    QVERIFY(quadrants(400, 400).save(path));
+
+    QCOMPARE(publication.updateChangedPictures(), 1);
+    const Doc::PageObject *updated = publication.object(id);
+    QCOMPARE(updated->picture.pixelWidth, 400);
+    // The frame has not moved and the picture has not been replaced: only what
+    // the object remembers about the file has changed.
+    QCOMPARE(updated->box, QRectF(0, 0, 72, 72));
+    QCOMPARE(updated->source, QFileInfo(path).absoluteFilePath());
+    // And again is a no-op.
+    QCOMPARE(publication.updateChangedPictures(), 0);
+}
+
+void TestPictures::autoFlowFillsTheEmptyFramesInPageOrder()
+{
+    QTemporaryDir dir;
+    QStringList paths;
+    for (int i = 0; i < 5; ++i) {
+        const QString path = dir.filePath(QStringLiteral("p%1.png").arg(i));
+        QVERIFY(quadrants(100 + i * 10, 100).save(path));
+        paths << path;
+    }
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    publication.addPage();
+    // Two frames on page 1 and one on page 2, plus one that is locked and one
+    // that already holds a picture — neither of which AutoFlow may touch.
+    publication.setCurrentPageIndex(0);
+    const QString a = publication.addPictureFrame(QRectF(0, 0, 80, 80));
+    const QString b = publication.addPictureFrame(QRectF(100, 0, 80, 80));
+    const QString lockedFrame = publication.addPictureFrame(QRectF(200, 0, 80, 80));
+    Doc::PageObject locked = *publication.object(lockedFrame);
+    locked.locked = true;
+    publication.updateObject(locked);
+    const QString full = publication.placePicture(QRectF(0, 100, 80, 80), paths.at(4), false);
+    QVERIFY(!full.isEmpty());
+    publication.setCurrentPageIndex(1);
+    const QString c = publication.addPictureFrame(QRectF(0, 0, 80, 80));
+    publication.setCurrentPageIndex(0);
+
+    QStringList unplaced;
+    QCOMPARE(publication.autoFlowPictures(paths.mid(0, 3), &unplaced), 3);
+    QVERIFY(unplaced.isEmpty());
+
+    publication.setCurrentPageIndex(0);
+    QCOMPARE(publication.object(a)->source, QFileInfo(paths.at(0)).absoluteFilePath());
+    QCOMPARE(publication.object(b)->source, QFileInfo(paths.at(1)).absoluteFilePath());
+    QVERIFY2(publication.object(lockedFrame)->source.isEmpty(),
+             "AutoFlow must not fill a locked frame");
+    QCOMPARE(publication.object(full)->source, QFileInfo(paths.at(4)).absoluteFilePath());
+    publication.setCurrentPageIndex(1);
+    QCOMPARE(publication.object(c)->source, QFileInfo(paths.at(2)).absoluteFilePath());
+
+    // More pictures than frames: the leftovers are reported rather than lost,
+    // so the window can say "two more pictures than frames".
+    publication.setCurrentPageIndex(0);
+    QCOMPARE(publication.autoFlowPictures(paths, &unplaced), 0);
+    QCOMPARE(unplaced.size(), 5);
+}
+
+void TestPictures::aQrCodeObjectKeepsItselfSquareAndRefusesWhatWillNotFit()
+{
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+
+    QrSettings settings;
+    settings.content.type = QrType::InternetPage;
+    settings.content.fields.insert(QStringLiteral("Address"),
+                                   QStringLiteral("https://example.com"));
+    const QString id = publication.addQrCode(QRectF(10, 10, 200, 90), settings);
+    const Doc::PageObject *object = publication.object(id);
+    QVERIFY(object);
+    QCOMPARE(object->type, Doc::ObjectType::QrCode);
+    // Lock Square is on by default, because a stretched QR code is one a
+    // scanner has to work at.
+    QCOMPARE(object->box.width(), object->box.height());
+    QCOMPARE(object->box.width(), 90.0);
+    QVERIFY(object->qr.code().isValid());
+
+    // Changing the content re-encodes it.
+    settings.content.fields.insert(QStringLiteral("Address"), QStringLiteral("example.org"));
+    QString error;
+    QVERIFY2(publication.setQrSettings(id, settings, &error), qPrintable(error));
+    QCOMPARE(publication.object(id)->qr.content.encoded(),
+             QStringLiteral("https://example.org"));
+
+    // Content that will not fit is refused, with the size and the limit in the
+    // message — a blank square would read as a working code.
+    QrSettings huge = settings;
+    huge.content.type = QrType::PlainText;
+    huge.content.fields.insert(QStringLiteral("Text"), QString(4000, QLatin1Char('x')));
+    QVERIFY(!publication.setQrSettings(id, huge, &error));
+    QVERIFY(error.contains(QStringLiteral("4000")));
+    // The limit named is the one for the level being asked for: 1,273 bytes at
+    // High, where Low would hold 2,953. Saying which is what lets a person
+    // choose between shortening the text and dropping the error correction.
+    QVERIFY2(error.contains(QString::number(QrCode::capacity(40, settings.ecc))),
+             qPrintable(error));
+    // And the object is unchanged, rather than left holding content it cannot
+    // draw.
+    QCOMPARE(publication.object(id)->qr.content.encoded(),
+             QStringLiteral("https://example.org"));
+
+    // Lock Square off leaves the box alone.
+    QrSettings free = settings;
+    free.lockSquare = false;
+    const QString stretched = publication.addQrCode(QRectF(0, 0, 200, 90), free);
+    QCOMPARE(publication.object(stretched)->box.size(), QSizeF(200, 90));
+
+    QVERIFY(!publication.setQrSettings(id.left(4), settings, &error));
+}
+
+void TestPictures::aPictureSurvivesSaveAndReopen()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("photo.png"));
+    QVERIFY(quadrants(300, 200).save(path));
+
+    Doc::Publication publication;
+    publication.loadJson(Doc::Publication::createDefault()->toJson());
+    const QString pictureId = publication.placePicture(QRectF(0, 0, 150, 100), path, false);
+    QVERIFY(!pictureId.isEmpty());
+
+    Doc::PageObject edited = *publication.object(pictureId);
+    edited.picture.fit = Fit::ScaleToMinimum;
+    edited.picture.alignment = Qt::AlignRight | Qt::AlignTop;
+    edited.picture.pan = QPointF(-4, 6);
+    edited.picture.zoom = 1.75;
+    edited.picture.straighten = -2.5;
+    Filter levels = Filter::make(FilterKind::Levels);
+    levels.setValue(2, 1.3);
+    edited.picture.filters.filters << levels;
+    edited.picture.cutout.mode = CutoutMode::ConnectedToEdge;
+    edited.picture.cutout.tolerance = 0.3;
+    publication.updateObject(edited);
+
+    QrSettings qr;
+    qr.content.type = QrType::Email;
+    qr.content.fields.insert(QStringLiteral("Address"), QStringLiteral("jan@example.com"));
+    qr.ecc = QrEcc::High;
+    qr.quietZone = 2;
+    qr.foreground = QColor(20, 40, 60);
+    qr.lockSquare = false;
+    const QString qrId = publication.addQrCode(QRectF(0, 200, 120, 80), qr);
+
+    Doc::Publication reopened;
+    QVERIFY(reopened.loadJson(publication.toJson()));
+
+    const Doc::PageObject *picture = reopened.object(pictureId);
+    QVERIFY(picture);
+    QCOMPARE(picture->picture.fit, Fit::ScaleToMinimum);
+    QCOMPARE(picture->picture.alignment, Qt::Alignment(Qt::AlignRight | Qt::AlignTop));
+    QCOMPARE(picture->picture.pan, QPointF(-4, 6));
+    QCOMPARE(picture->picture.zoom, 1.75);
+    QCOMPARE(picture->picture.straighten, -2.5);
+    QCOMPARE(picture->picture.pixelWidth, 300);
+    QCOMPARE(picture->picture.filters.filters.size(), 1);
+    QCOMPARE(picture->picture.filters.filters.at(0).value(2), 1.3);
+    QCOMPARE(picture->picture.cutout.mode, CutoutMode::ConnectedToEdge);
+    QCOMPARE(picture->picture.cutout.tolerance, 0.3);
+
+    const Doc::PageObject *code = reopened.object(qrId);
+    QVERIFY(code);
+    QCOMPARE(code->type, Doc::ObjectType::QrCode);
+    QCOMPARE(code->qr.content.type, QrType::Email);
+    QCOMPARE(code->qr.ecc, QrEcc::High);
+    QCOMPARE(code->qr.quietZone, 2);
+    QCOMPARE(code->qr.foreground, QColor(20, 40, 60));
+    QCOMPARE(code->qr.lockSquare, false);
+    QCOMPARE(code->box.size(), QSizeF(120, 80));
+    QVERIFY(code->qr.code().isValid());
+
+    // A resize carries the pan with it, or the picture jumps as the handle is
+    // dragged.
+    Doc::PageObject resized = *reopened.object(pictureId);
+    resized.scaleGeometry(2.0, 2.0);
+    QCOMPARE(resized.picture.pan, QPointF(-8, 12));
+
+    // And the object type round-trips through its token, which is what makes a
+    // QR code openable by a build that has one.
+    bool ok = false;
+    QCOMPARE(Doc::typeFromToken(Doc::typeToken(Doc::ObjectType::QrCode), &ok),
+             Doc::ObjectType::QrCode);
+    QVERIFY(ok);
 }
 
 QTEST_MAIN(TestPictures)

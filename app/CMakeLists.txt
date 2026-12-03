@@ -55,6 +55,7 @@ set(APP_SOURCES
     src/doc/PagcFile.h
     src/doc/PppImport.cpp
     src/doc/PppImport.h
+    src/doc/Pictures.cpp
     src/doc/Publication.cpp
     src/doc/Publication.h
     src/doc/TextFlow.cpp
