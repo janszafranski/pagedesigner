@@ -141,11 +141,17 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 `P1` landed Pointer, Pan and Zoom; `P2` the Guide tool; `P3` Artistic Text,
 Frame Text and Text on a Path. **`P4` landed the Rotate tool, the Lasso, the
 Pencil, the Pen, the Straight Line, the 24 Smart Shapes, node and curve
-editing and Mesh Warp** — eighteen of the rail's twenty-six entries are now
-live, and the rest are disabled with the phase that brings each. A tool's own
-context toolbar landed with it; the rail's remaining tools are Table, Chart
-and Calendar (`P7`), the picture and crop tools and QR Code (`P5`), Fill,
-Transparency and Shadow (`P6`), Connector (`P7`) and Hyperlink (`P8`).
+editing and Mesh Warp** — fourteen of the twenty-six rows above have now
+landed, and the twelve that have not are on the rail, disabled, each saying
+the phase that brings it. A tool's own context toolbar landed with it. The
+twelve still owed are Table, Chart, Calendar and Connector (`P7`), Picture
+Frame, Picture, the crop row and QR Code (`P5`), Fill, Transparency and
+Shadow (`P6`), and Hyperlink (`P8`).
+
+Rows and rail slots are not the same count: the rail is 19 slots because
+eight of them are flyouts, and Smart Shapes alone holds 24 members. Text on a
+Path is a row of its own here and reached through the Artistic Text tool's
+context toolbar, which is where `P3` put it.
 
 ## C. Getting started and the publication `P1`
 
