@@ -1,0 +1,594 @@
+#include "ImageStore.h"
+
+#include <QBuffer>
+#include <QByteArray>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QPainter>
+#include <QPdfDocument>
+#include <QSet>
+#include <QSvgRenderer>
+#include <QTransform>
+#include <QtMath>
+
+#include <algorithm>
+
+namespace Pic {
+
+namespace {
+
+/** The formats parity section G names, with the suffixes each goes by and the
+ *  package that brings it when Qt does not. The order is the order the parity
+ *  line lists them in, which is also roughly the order a person meets them. */
+struct FormatSpec
+{
+    const char *name;
+    const char *suffixes; // space separated
+    const char *how;
+};
+
+const FormatSpec kSpecs[] = {
+    {"PNG", "png", ""},
+    {"JPEG", "jpg jpeg jpe jfif", ""},
+    {"TIFF", "tif tiff", "Qt's TIFF plug-in — Arch: qt6-imageformats"},
+    {"BMP", "bmp", ""},
+    {"GIF", "gif", ""},
+    {"WebP", "webp", "Qt's WebP plug-in — Arch: qt6-imageformats"},
+    {"SVG", "svg svgz", "Qt6::Svg"},
+    {"PDF", "pdf", "Qt6::Pdf"},
+    {"Photoshop", "psd psb pdd",
+     "the KImageFormats plug-ins — Arch: kimageformats, Debian: kimageformats"},
+    {"Camera RAW",
+     "dng cr2 cr3 crw nef nrw arw srf sr2 raf orf rw2 rwl pef ptx srw erf mrw dcr kdc k25 "
+     "3fr mef mos iiq x3f fff",
+     "the KImageFormats plug-ins — Arch: kimageformats, Debian: kimageformats"},
+};
+
+bool pdfIsAvailable()
+{
+    // Qt6::Pdf is a link-time dependency of this application, so it is always
+    // here. The entry exists so that the format table is the parity list
+    // rather than the parity list minus the one we happen to know about.
+    return true;
+}
+
+QVector<Format> buildFormats()
+{
+    QSet<QByteArray> readable;
+    for (const QByteArray &f : QImageReader::supportedImageFormats())
+        readable.insert(f.toLower());
+    QSet<QByteArray> writable;
+    for (const QByteArray &f : QImageWriter::supportedImageFormats())
+        writable.insert(f.toLower());
+
+    QVector<Format> out;
+    for (const FormatSpec &spec : kSpecs) {
+        Format format;
+        format.name = QString::fromLatin1(spec.name);
+        format.suffixes = QString::fromLatin1(spec.suffixes).split(QLatin1Char(' '),
+                                                                  Qt::SkipEmptyParts);
+        format.how = QString::fromLatin1(spec.how);
+        if (format.name == QLatin1String("PDF")) {
+            format.canRead = pdfIsAvailable();
+            format.canWrite = false; // publishing a PDF is section J's, not a picture export
+        } else {
+            for (const QString &suffix : format.suffixes) {
+                const QByteArray key = suffix.toLatin1();
+                if (readable.contains(key))
+                    format.canRead = true;
+                if (writable.contains(key))
+                    format.canWrite = true;
+            }
+        }
+        out.append(format);
+    }
+    return out;
+}
+
+/** @a size scaled down to fit @a hint, keeping its aspect. Never scaled up:
+ *  decoding a picture bigger than it is gains nothing and costs memory. */
+QSize fitWithin(const QSize &size, const QSize &hint)
+{
+    if (!hint.isValid() || hint.isEmpty() || size.isEmpty())
+        return size;
+    if (size.width() <= hint.width() && size.height() <= hint.height())
+        return size;
+    return size.scaled(hint, Qt::KeepAspectRatio);
+}
+
+/** The size a picture says it is, in points: @a fullPixels at the resolution
+ *  @a image declares, or one point per pixel where it declares none.
+ *
+ *  @a fullPixels rather than the image's own size, because the image may have
+ *  been decoded smaller to a hint while its declared resolution describes the
+ *  whole thing. A file that says 300 dpi is asking to be placed at a third of
+ *  the size a 100-dpi file of the same pixel count would be, and that is what
+ *  "place it at full size" has to honour. 72 dpi — one pixel, one point — is
+ *  the default every layout application uses for a picture with no resolution
+ *  of its own. */
+QSizeF naturalPoints(const QImage &image, const QSize &fullPixels)
+{
+    const double dpiX = image.dotsPerMeterX() * 0.0254;
+    const double dpiY = image.dotsPerMeterY() * 0.0254;
+    if (dpiX > 1 && dpiY > 1)
+        return QSizeF(fullPixels.width() * 72.0 / dpiX, fullPixels.height() * 72.0 / dpiY);
+    return QSizeF(fullPixels);
+}
+
+bool isSvg(const QString &path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return suffix == QLatin1String("svg") || suffix == QLatin1String("svgz");
+}
+
+bool isPdf(const QString &path)
+{
+    return QFileInfo(path).suffix().toLower() == QLatin1String("pdf");
+}
+
+Bits readSvg(const QString &path, const QSize &hint)
+{
+    Bits bits;
+    QSvgRenderer renderer(path);
+    if (!renderer.isValid()) {
+        bits.error = QStringLiteral("That SVG could not be read.");
+        return bits;
+    }
+    QSize size = renderer.defaultSize();
+    if (size.isEmpty())
+        size = QSize(256, 256);
+    bits.pixels = size;
+    bits.natural = QSizeF(size);
+    // An SVG has no pixels of its own, so it is rendered at whatever size it
+    // is being drawn at — and generously, so that a modest zoom does not
+    // soften it. That is the whole point of placing a vector picture.
+    QSize render = size;
+    if (hint.isValid() && !hint.isEmpty())
+        render = size.scaled(hint, Qt::KeepAspectRatioByExpanding);
+    render = QSize(qBound(1, render.width(), 8192), qBound(1, render.height(), 8192));
+    QImage image(render, QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    renderer.render(&p);
+    p.end();
+    bits.image = image;
+    return bits;
+}
+
+Bits readPdf(const QString &path, int page, const QSize &hint)
+{
+    Bits bits;
+    QPdfDocument document;
+    if (document.load(path) != QPdfDocument::Error::None) {
+        bits.error = QStringLiteral("That PDF could not be read.");
+        return bits;
+    }
+    if (document.pageCount() < 1) {
+        bits.error = QStringLiteral("That PDF has no pages.");
+        return bits;
+    }
+    const int index = qBound(0, page - 1, document.pageCount() - 1);
+    const QSizeF points = document.pagePointSize(index);
+    bits.natural = points;
+    QSize render = points.toSize();
+    if (hint.isValid() && !hint.isEmpty())
+        render = render.scaled(hint, Qt::KeepAspectRatioByExpanding);
+    render = QSize(qBound(1, render.width(), 8192), qBound(1, render.height(), 8192));
+    bits.pixels = render;
+    bits.image = document.render(index, render);
+    if (bits.image.isNull())
+        bits.error = QStringLiteral("That page of the PDF could not be rendered.");
+    return bits;
+}
+
+} // namespace
+
+const QVector<Format> &formats()
+{
+    static const QVector<Format> table = buildFormats();
+    return table;
+}
+
+const Format *formatFor(const QString &suffixOrPath)
+{
+    QString suffix = suffixOrPath.toLower();
+    if (suffix.contains(QLatin1Char('.')) || suffix.contains(QLatin1Char('/')))
+        suffix = QFileInfo(suffixOrPath).suffix().toLower();
+    for (const Format &format : formats())
+        if (format.suffixes.contains(suffix))
+            return &format;
+    return nullptr;
+}
+
+QStringList missing()
+{
+    QStringList out;
+    for (const Format &format : formats())
+        if (!format.canRead)
+            out.append(format.name);
+    return out;
+}
+
+QString missingMessage()
+{
+    QStringList lines;
+    for (const Format &format : formats())
+        if (!format.canRead)
+            lines.append(format.how.isEmpty()
+                             ? format.name
+                             : QStringLiteral("%1 — needs %2").arg(format.name, format.how));
+    if (lines.isEmpty())
+        return QString();
+    return QStringLiteral("This installation cannot read:\n  • %1")
+        .arg(lines.join(QStringLiteral("\n  • ")));
+}
+
+QString openFilter()
+{
+    QStringList all;
+    QStringList each;
+    for (const Format &format : formats()) {
+        if (!format.canRead)
+            continue;
+        QStringList globs;
+        for (const QString &suffix : format.suffixes)
+            globs.append(QStringLiteral("*.%1").arg(suffix));
+        all.append(globs);
+        each.append(QStringLiteral("%1 (%2)").arg(format.name, globs.join(QLatin1Char(' '))));
+    }
+    QStringList entries;
+    entries.append(QStringLiteral("Pictures (%1)").arg(all.join(QLatin1Char(' '))));
+    entries.append(each);
+    entries.append(QStringLiteral("All files (*)"));
+    return entries.join(QStringLiteral(";;"));
+}
+
+QString saveFilter()
+{
+    QStringList entries;
+    for (const Format &format : formats()) {
+        if (!format.canWrite)
+            continue;
+        QStringList globs;
+        for (const QString &suffix : format.suffixes)
+            globs.append(QStringLiteral("*.%1").arg(suffix));
+        entries.append(QStringLiteral("%1 (%2)").arg(format.name, globs.join(QLatin1Char(' '))));
+    }
+    return entries.join(QStringLiteral(";;"));
+}
+
+bool canRead(const QString &path)
+{
+    const Format *format = formatFor(path);
+    return format && format->canRead;
+}
+
+Bits read(const QString &path, int page, const QSize &hint)
+{
+    Bits bits;
+    if (path.isEmpty()) {
+        bits.error = QStringLiteral("No picture.");
+        return bits;
+    }
+    if (!QFileInfo::exists(path)) {
+        // The wording matters: a linked picture whose file has been moved is
+        // the commonest thing that goes wrong with a publication, and §13.4's
+        // "Linked picture is missing" strip says exactly this.
+        bits.error = QStringLiteral("That picture is missing: %1").arg(path);
+        return bits;
+    }
+    if (isSvg(path))
+        return readSvg(path, hint);
+    if (isPdf(path))
+        return readPdf(path, page, hint);
+
+    QImageReader reader(path);
+    reader.setAutoTransform(true); // a photograph's EXIF rotation, honoured
+    const QSize size = reader.size();
+    if (size.isValid() && !size.isEmpty()) {
+        bits.pixels = size;
+        const QSize scaled = fitWithin(size, hint);
+        if (scaled != size)
+            reader.setScaledSize(scaled);
+    }
+    QImage image = reader.read();
+    if (image.isNull()) {
+        const Format *format = formatFor(path);
+        if (format && !format->canRead)
+            bits.error = QStringLiteral("This installation cannot read %1 pictures. Install %2.")
+                             .arg(format->name, format->how);
+        else
+            bits.error = reader.errorString();
+        return bits;
+    }
+    if (!bits.pixels.isValid() || bits.pixels.isEmpty())
+        bits.pixels = image.size();
+    bits.natural = naturalPoints(image, bits.pixels);
+    bits.image = image;
+    return bits;
+}
+
+Bits readDataUri(const QString &uri, const QSize &hint)
+{
+    Bits bits;
+    const int comma = uri.indexOf(QLatin1Char(','));
+    if (!uri.startsWith(QLatin1String("data:")) || comma < 0) {
+        bits.error = QStringLiteral("That embedded picture is not a data URI.");
+        return bits;
+    }
+    const QByteArray payload = QByteArray::fromBase64(uri.mid(comma + 1).toLatin1());
+    if (payload.isEmpty()) {
+        bits.error = QStringLiteral("That embedded picture is empty.");
+        return bits;
+    }
+    // An embedded SVG is a vector picture and has to be rendered rather than
+    // decoded, exactly as a linked one is.
+    const bool svg = uri.contains(QLatin1String("image/svg"));
+    if (svg) {
+        QSvgRenderer renderer(payload);
+        if (!renderer.isValid()) {
+            bits.error = QStringLiteral("That embedded SVG could not be read.");
+            return bits;
+        }
+        QSize size = renderer.defaultSize();
+        if (size.isEmpty())
+            size = QSize(256, 256);
+        bits.pixels = size;
+        bits.natural = QSizeF(size);
+        QSize render = size;
+        if (hint.isValid() && !hint.isEmpty())
+            render = size.scaled(hint, Qt::KeepAspectRatioByExpanding);
+        render = QSize(qBound(1, render.width(), 8192), qBound(1, render.height(), 8192));
+        QImage image(render, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        QPainter p(&image);
+        renderer.render(&p);
+        p.end();
+        bits.image = image;
+        return bits;
+    }
+
+    QBuffer buffer;
+    buffer.setData(payload);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    if (size.isValid() && !size.isEmpty()) {
+        bits.pixels = size;
+        const QSize scaled = fitWithin(size, hint);
+        if (scaled != size)
+            reader.setScaledSize(scaled);
+    }
+    QImage image = reader.read();
+    if (image.isNull()) {
+        bits.error = reader.errorString();
+        return bits;
+    }
+    if (!bits.pixels.isValid() || bits.pixels.isEmpty())
+        bits.pixels = image.size();
+    bits.natural = naturalPoints(image, bits.pixels);
+    bits.image = image;
+    return bits;
+}
+
+bool probe(const QString &path, QSize *pixels, QSizeF *natural)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return false;
+    if (isSvg(path)) {
+        QSvgRenderer renderer(path);
+        if (!renderer.isValid())
+            return false;
+        const QSize size = renderer.defaultSize();
+        if (pixels)
+            *pixels = size;
+        if (natural)
+            *natural = QSizeF(size);
+        return true;
+    }
+    if (isPdf(path)) {
+        QPdfDocument document;
+        if (document.load(path) != QPdfDocument::Error::None || document.pageCount() < 1)
+            return false;
+        const QSizeF points = document.pagePointSize(0);
+        if (pixels)
+            *pixels = points.toSize();
+        if (natural)
+            *natural = points;
+        return true;
+    }
+    QImageReader reader(path);
+    const QSize size = reader.size();
+    if (!size.isValid() || size.isEmpty())
+        return false;
+    if (pixels)
+        *pixels = size;
+    if (natural)
+        *natural = QSizeF(size);
+    return true;
+}
+
+QString toDataUri(const QImage &image, int jpegQuality)
+{
+    if (image.isNull())
+        return QString();
+    // PNG where there is transparency to keep, JPEG where there is not. A
+    // photograph embedded as PNG is several times the size for no gain, and a
+    // cut-out picture embedded as JPEG loses the thing that was cut out.
+    const bool transparent = image.hasAlphaChannel();
+    QByteArray payload;
+    QBuffer buffer(&payload);
+    buffer.open(QIODevice::WriteOnly);
+    if (transparent) {
+        image.save(&buffer, "PNG");
+    } else {
+        QImageWriter writer(&buffer, "JPEG");
+        writer.setQuality(jpegQuality);
+        writer.write(image);
+    }
+    buffer.close();
+    if (payload.isEmpty())
+        return QString();
+    return QStringLiteral("data:image/%1;base64,%2")
+        .arg(transparent ? QStringLiteral("png") : QStringLiteral("jpeg"),
+             QString::fromLatin1(payload.toBase64()));
+}
+
+// --------------------------------------------------------------- the store
+
+Store &Store::instance()
+{
+    static Store store;
+    return store;
+}
+
+Store::Entry *Store::find(const QString &key)
+{
+    for (Entry &entry : m_entries) {
+        if (entry.key == key) {
+            entry.used = ++m_clock;
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+Store::Entry &Store::insert(const QString &key, const QString &source)
+{
+    Entry entry;
+    entry.key = key;
+    entry.source = source;
+    entry.used = ++m_clock;
+    m_entries.append(entry);
+    return m_entries.last();
+}
+
+void Store::trim()
+{
+    const auto bytes = [](const Entry &entry) {
+        return qint64(entry.bits.image.sizeInBytes()) + qint64(entry.processed.sizeInBytes());
+    };
+    qint64 total = 0;
+    for (const Entry &entry : m_entries)
+        total += bytes(entry);
+    const qint64 limit = qint64(m_limitMb) * 1024 * 1024;
+    while (total > limit && m_entries.size() > 1) {
+        int oldest = 0;
+        for (int i = 1; i < m_entries.size(); ++i)
+            if (m_entries.at(i).used < m_entries.at(oldest).used)
+                oldest = i;
+        total -= bytes(m_entries.at(oldest));
+        m_entries.removeAt(oldest);
+    }
+}
+
+namespace {
+
+/** The size band a hint falls in. Rounding the hint up to a power of two is
+ *  what makes the cache useful at all: without it a canvas being zoomed
+ *  continuously would ask for 413 pixels, then 418, then 424, and every one
+ *  would be a miss. */
+QSize band(const QSize &hint)
+{
+    if (!hint.isValid() || hint.isEmpty())
+        return QSize();
+    const int longer = qMax(hint.width(), hint.height());
+    int step = 64;
+    while (step < longer && step < 8192)
+        step *= 2;
+    return QSize(step, step);
+}
+
+} // namespace
+
+Bits Store::raw(const QString &source, const QString &embedded, int page, const QSize &hint)
+{
+    if (source.isEmpty())
+        return Bits();
+    const QSize want = band(hint);
+    QString key = QStringLiteral("raw|%1|%2|%3x%4")
+                      .arg(source, QString::number(page), QString::number(want.width()),
+                           QString::number(want.height()));
+    if (!embedded.isEmpty()) {
+        // An embedded picture has no file to stat, and its asset key is
+        // content-addressed by Publication::addAsset — so the source string
+        // already changes when the bits do.
+    } else {
+        const QFileInfo info(source);
+        key += QStringLiteral("|%1|%2").arg(QString::number(info.size()),
+                                            QString::number(info.lastModified().toSecsSinceEpoch()));
+    }
+
+    if (Entry *entry = find(key))
+        return entry->bits;
+
+    Bits bits = embedded.isEmpty() ? read(source, page, want) : readDataUri(embedded, want);
+    Entry &entry = insert(key, source);
+    entry.bits = bits;
+    trim();
+    return bits;
+}
+
+QImage Store::processed(const QString &source, const QString &embedded, int page,
+                        const Settings &settings, const QSize &hint)
+{
+    const Bits bits = raw(source, embedded, page, hint);
+    if (bits.isNull())
+        return QImage();
+    if (settings.isUntouched())
+        return bits.image;
+
+    const QSize want = band(hint);
+    const QString key = QStringLiteral("done|%1|%2|%3x%4|%5")
+                            .arg(source, QString::number(page), QString::number(want.width()),
+                                 QString::number(want.height()), settings.fingerprint());
+    if (Entry *entry = find(key))
+        if (!entry->processed.isNull())
+            return entry->processed;
+
+    QImage image = settings.cutout.apply(bits.image);
+    image = settings.filters.apply(image);
+    if (!qFuzzyIsNull(settings.straighten)) {
+        // Straightening turns the picture inside its frame and leaves the
+        // frame alone (§9.17's −45…45 slider). The turned picture is then
+        // bigger than the frame, which is exactly right: a straightened
+        // photograph has to be scaled up a little or its corners come into
+        // view, and the fit does that because the content rectangle is worked
+        // out from the turned picture's size.
+        QTransform t;
+        t.rotate(settings.straighten);
+        image = image.transformed(t, Qt::SmoothTransformation);
+    }
+
+    Entry &entry = insert(key, source);
+    entry.processed = image;
+    trim();
+    return image;
+}
+
+void Store::clear()
+{
+    m_entries.clear();
+    m_clock = 0;
+}
+
+void Store::forget(const QString &source)
+{
+    m_entries.removeIf([&source](const Entry &entry) { return entry.source == source; });
+}
+
+int Store::count() const
+{
+    return m_entries.size();
+}
+
+void Store::setLimitMb(int megabytes)
+{
+    m_limitMb = qMax(8, megabytes);
+    trim();
+}
+
+} // namespace Pic

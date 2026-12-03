@@ -64,6 +64,20 @@ set(APP_SOURCES
     src/doc/UndoStack.h
     src/doc/Units.cpp
     src/doc/Units.h
+    src/pic/Cutout.cpp
+    src/pic/Cutout.h
+    src/pic/ImageStore.cpp
+    src/pic/ImageStore.h
+    src/pic/Mask.cpp
+    src/pic/Mask.h
+    src/pic/PhotoFilter.cpp
+    src/pic/PhotoFilter.h
+    src/pic/Picture.cpp
+    src/pic/Picture.h
+    src/pic/PictureLibrary.cpp
+    src/pic/PictureLibrary.h
+    src/pic/QrCode.cpp
+    src/pic/QrCode.h
     src/text/FindReplace.cpp
     src/text/FindReplace.h
     src/text/FontCatalogue.cpp
