@@ -28,8 +28,12 @@
 #include <QSignalSpy>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QAbstractItemModel>
+#include <QDialog>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QTimer>
+#include <QUndoView>
 #include <QTemporaryDir>
 #include <QSet>
 #include <QTest>
@@ -142,6 +146,9 @@ private Q_SLOTS:
     void tabStepsThroughTheObjects();
     void theToolFeedbackReportsLiveValues();
     void theContextToolbarSwapsToTheObjectBars();
+    void theClipboardCutsCopiesAndPastesObjects();
+    void theUndoHistoryListsEveryNamedStep();
+    void aNodeSnapsToAGuide();
     void theUndoCensusCoversEveryObjectOperation();
     void everyCanvasGestureIsOneUndoEntry();
 
@@ -3541,6 +3548,138 @@ void TestWindow::theContextToolbarSwapsToTheObjectBars()
     QVERIFY(!w.canvas()->nodeEditTarget().isEmpty());
 }
 
+void TestWindow::theClipboardCutsCopiesAndPastesObjects()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString id = scene.shape(QStringLiteral("star-5"), QRectF(100, 100, 120, 90));
+    w.canvas()->setSelection({id});
+
+    w.action(QStringLiteral("edit.copy"))->trigger();
+    // Copying is not an edit, so it pushes nothing.
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    w.action(QStringLiteral("edit.paste"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 2);
+    const PageObject &pasted = w.publication()->objects().last();
+    QCOMPARE(pasted.type, ObjectType::SmartShape);
+    QCOMPARE(pasted.shapeId, QStringLiteral("star-5"));
+    QVERIFY(pasted.id != id);
+    QVERIFY(qAbs(pasted.box.left() - 110) < 0.5);
+    QCOMPARE(w.canvas()->selection(), QStringList({pasted.id}));
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // Pasting twice gives two objects, not one object twice over.
+    w.action(QStringLiteral("edit.paste"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 3);
+    QVERIFY(w.publication()->objects().at(1).id != w.publication()->objects().at(2).id);
+
+    // Cut takes it off the page and leaves it on the clipboard.
+    w.canvas()->setSelection({id});
+    w.action(QStringLiteral("edit.cut"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 2);
+    QVERIFY(!w.publication()->object(id));
+    w.action(QStringLiteral("edit.paste"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 3);
+
+    // A copied text frame pastes with its words and a story of its own, not a
+    // second frame of the same story.
+    const QString frame = w.publication()->addTextFrame(QRectF(100, 400, 200, 80));
+    Text::Story story = *w.publication()->story(w.publication()->object(frame)->storyId);
+    story.insert(story.begin(), QStringLiteral("Olivish"));
+    w.publication()->setStory(story);
+    w.canvas()->setSelection({frame});
+    w.action(QStringLiteral("edit.copy"))->trigger();
+    w.action(QStringLiteral("edit.paste"))->trigger();
+    const PageObject &copyOfFrame = w.publication()->objects().last();
+    QVERIFY(!copyOfFrame.storyId.isEmpty());
+    QVERIFY(copyOfFrame.storyId != w.publication()->object(frame)->storyId);
+    const Text::Story *pastedStory = w.publication()->story(copyOfFrame.storyId);
+    QVERIFY(pastedStory);
+    QCOMPARE(pastedStory->plainText(), QStringLiteral("Olivish"));
+    QCOMPARE(pastedStory->frames, QStringList({copyOfFrame.id}));
+
+    // Two frames of one linked story paste as two frames of *one* story: the
+    // chain survives the copy, and the words do not arrive twice.
+    const QString second = w.publication()->addTextFrame(QRectF(100, 500, 200, 80));
+    QVERIFY(w.publication()->linkFrames(frame, second));
+    const QString chain = w.publication()->object(frame)->storyId;
+    QCOMPARE(w.publication()->object(second)->storyId, chain);
+    const int storiesBefore = w.publication()->storyIds().size();
+    w.canvas()->setSelection({frame, second});
+    w.action(QStringLiteral("edit.copy"))->trigger();
+    w.action(QStringLiteral("edit.paste"))->trigger();
+    QCOMPARE(w.publication()->storyIds().size(), storiesBefore + 1);
+    const QStringList pastedPair = w.canvas()->selection();
+    QCOMPARE(pastedPair.size(), 2);
+    const QString pastedChain = w.publication()->object(pastedPair.at(0))->storyId;
+    QVERIFY(!pastedChain.isEmpty());
+    QVERIFY(pastedChain != chain);
+    QCOMPARE(w.publication()->object(pastedPair.at(1))->storyId, pastedChain);
+    const Text::Story *linked = w.publication()->story(pastedChain);
+    QVERIFY(linked);
+    QCOMPARE(linked->frames, pastedPair);
+    QCOMPARE(linked->plainText(), w.publication()->story(chain)->plainText());
+}
+
+void TestWindow::theUndoHistoryListsEveryNamedStep()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 100));
+    w.canvas()->setSelection({id});
+    w.action(QStringLiteral("arrange.rotate-right"))->trigger();
+    w.action(QStringLiteral("arrange.flip-horizontal"))->trigger();
+    QCOMPARE(w.undoStack()->count(), 2);
+    // Each entry is named, which is what makes the history worth showing.
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Flip Horizontal"));
+
+    // The dialog is modal, so it is closed from a timer the way a person
+    // would close it.
+    QTimer::singleShot(0, &w, [&w] {
+        auto *dialog = w.findChild<QDialog *>(QStringLiteral("undoHistoryDialog"));
+        QVERIFY(dialog);
+        auto *list = dialog->findChild<QUndoView *>(QStringLiteral("undoHistoryList"));
+        QVERIFY(list);
+        QVERIFY(list->model());
+        // Two changes plus the "<empty>" row the view puts at the top.
+        QCOMPARE(list->model()->rowCount(), 3);
+        dialog->accept();
+    });
+    w.action(QStringLiteral("edit.undo-history"))->trigger();
+    QVERIFY(!w.findChild<QDialog *>(QStringLiteral("undoHistoryDialog")));
+}
+
+void TestWindow::aNodeSnapsToAGuide()
+{
+    // P2's snapping model applies to every operation this phase adds, which is
+    // the parity line's own wording. A node is the hardest case: it is not the
+    // object's box, so nothing else would have made it snap.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+
+    const QString id = scene.curve(QRectF(100, 100, 200, 200));
+    const QString guide = w.publication()->addGuide(Qt::Vertical, 180);
+    QVERIFY(!guide.isEmpty());
+    canvas->setViewOption(QStringLiteral("snapping"), true);
+    canvas->setViewOption(QStringLiteral("snap-guides"), true);
+    canvas->setSelection({id});
+    canvas->setNodeSelection({0});
+
+    // Dragged to within a few points of the guide, the node lands on it.
+    dragOnCanvas(canvas, QPointF(100, 100), QPointF(177, 60));
+    const Doc::CurveNode *node = w.publication()->object(id)->curve.node(0);
+    QVERIFY(node);
+    const double x = node->point.x() + w.publication()->object(id)->box.normalized().left();
+    QVERIFY2(qAbs(x - 180) < 0.6, qPrintable(QStringLiteral("node at %1, guide at 180").arg(x)));
+}
+
 void TestWindow::theUndoCensusCoversEveryObjectOperation()
 {
     // The census: every object operation the window has, performed on the
@@ -3559,6 +3698,7 @@ void TestWindow::theUndoCensusCoversEveryObjectOperation()
         AGroup,      //!< two shapes grouped, the group selected
         ACombined,   //!< one curve of two subpaths
         Locked,      //!< one locked shape
+        Copied,      //!< one shape, already on the clipboard
     };
     struct Case
     {
@@ -3598,6 +3738,8 @@ void TestWindow::theUndoCensusCoversEveryObjectOperation()
         {"arrange.split", ACombined},
         {"edit.duplicate", OneShape},
         {"edit.delete", OneShape},
+        {"edit.cut", OneShape},
+        {"edit.paste", Copied},
     };
 
     // The commands that are deliberately *not* in the census, each with the
@@ -3612,11 +3754,13 @@ void TestWindow::theUndoCensusCoversEveryObjectOperation()
         "edit.select.within-group",     //      "
         "edit.select.next-object",      //      "
         "edit.select.previous-object",  //      "
+        "edit.copy",                   // puts the selection on the clipboard
     };
     static const char *const kModal[] = {
         "edit.replicate",                            // §14.31
         "arrange.rotate-and-shear",                  // §14.32
         "arrange.move-repeated-objects-to-master-page", // P2's own dialog
+        "edit.undo-history",                            // shows the history
     };
 
     int ran = 0;
@@ -3667,6 +3811,11 @@ void TestWindow::theUndoCensusCoversEveryObjectOperation()
             selection << scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
             w.publication()->setObjectsLocked(selection, true);
             break;
+        case Copied:
+            selection << scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+            w.canvas()->setSelection(selection);
+            w.action(QStringLiteral("edit.copy"))->trigger();
+            break;
         }
         w.canvas()->setSelection(selection);
         w.undoStack()->clear();
@@ -3705,9 +3854,14 @@ void TestWindow::theUndoCensusCoversEveryObjectOperation()
     probe.show();
     QStringList missing;
     for (const QString &id : probe.actionIds()) {
+        static const QStringList kEditCommands = {
+            QStringLiteral("edit.duplicate"),    QStringLiteral("edit.replicate"),
+            QStringLiteral("edit.delete"),       QStringLiteral("edit.cut"),
+            QStringLiteral("edit.copy"),         QStringLiteral("edit.paste"),
+            QStringLiteral("edit.undo-history"),
+        };
         const bool isObjectCommand = id.startsWith(QLatin1String("arrange."))
-            || id == QLatin1String("edit.duplicate") || id == QLatin1String("edit.replicate")
-            || id == QLatin1String("edit.delete") || id.startsWith(QLatin1String("edit.select."));
+            || kEditCommands.contains(id) || id.startsWith(QLatin1String("edit.select."));
         if (!isObjectCommand || !probe.isImplemented(id))
             continue;
         bool covered = false;

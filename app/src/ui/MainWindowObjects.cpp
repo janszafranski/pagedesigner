@@ -8,7 +8,16 @@
 #include "ObjectPanels.h"
 
 #include <QAction>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMimeData>
+#include <QUndoView>
+#include <QVBoxLayout>
 #include <QListWidgetItem>
 #include <QDoubleSpinBox>
 #include <QLabel>
@@ -62,6 +71,22 @@ const AlignRow kAlignRows[] = {
 QStringList MainWindow::objectTargets() const
 {
     return m_canvas ? m_canvas->selection() : QStringList();
+}
+
+bool MainWindow::isWholeGroupSelected() const
+{
+    if (!m_publication || !m_canvas)
+        return false;
+    QStringList ids = m_canvas->selection();
+    if (ids.isEmpty())
+        return false;
+    const QString group = m_publication->outermostGroup(ids.first());
+    if (group.isEmpty() || group == m_canvas->groupContext())
+        return false;
+    QStringList members = m_publication->objectsInGroup(group);
+    ids.sort();
+    members.sort();
+    return ids == members;
 }
 
 // ------------------------------------------------------------- the commands ---
@@ -329,11 +354,191 @@ void MainWindow::connectObjectActions()
         m_canvas->selectNextObject(true);
     });
 
+    // --- the clipboard, for objects ---------------------------------------
+    // With a caret in a story the text's clipboard has these (see
+    // connectTextActions); this is what they do when the pointer has a
+    // selection instead. Both are connected to the same action and each
+    // declines what is not its own, so there is one Cut and not two.
+    for (const QString &id : {QStringLiteral("edit.cut"), QStringLiteral("edit.copy"),
+                              QStringLiteral("edit.paste")}) {
+        QAction *a = m_actions.value(id);
+        if (!a)
+            continue;
+        const QString which = id;
+        connect(a, &QAction::triggered, this, [this, which] {
+            if (m_canvas && m_canvas->isEditingText())
+                return;
+            if (which.endsWith(QLatin1String("paste")))
+                pasteObjects();
+            else
+                copyObjects(which.endsWith(QLatin1String("cut")));
+        });
+        m_implemented.insert(id);
+    }
+
+    // --- the named undo history (parity I) --------------------------------
+    wire(QStringLiteral("edit.undo-history"), [this] {
+        if (!m_undo)
+            return;
+        QDialog dialog(this);
+        dialog.setObjectName(QStringLiteral("undoHistoryDialog"));
+        dialog.setWindowTitle(QStringLiteral("Undo History"));
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *explain = new QLabel(QStringLiteral("Every change to this publication, newest "
+                                                  "last. Click one to go back to it."),
+                                   &dialog);
+        explain->setWordWrap(true);
+        layout->addWidget(explain);
+        // QUndoView over the real stack: the history is named because every
+        // commit() carries the name Edit ▸ Undo says, so there is nothing to
+        // keep in step here.
+        auto *view = new QUndoView(m_undo->stack(), &dialog);
+        view->setObjectName(QStringLiteral("undoHistoryList"));
+        view->setEmptyLabel(QStringLiteral("Nothing to undo"));
+        layout->addWidget(view);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.resize(360, 420);
+        dialog.exec();
+    });
+
     if (m_canvas) {
         connect(m_canvas, &CanvasView::selectionChanged, this,
                 &MainWindow::refreshObjectActions);
     }
     refreshObjectActions();
+}
+
+// ---------------------------------------------------------- the clipboard ---
+
+/** The MIME type our own objects travel in. A publication's objects are not
+ *  text and not an image: they are a fragment of a publication, and a type of
+ *  our own is what lets a paste put back exactly what was copied — the story
+ *  behind a text frame and the group a shape was in included. */
+static const char *const kObjectMime = "application/x-pagedesigner-objects";
+
+void MainWindow::copyObjects(bool cut)
+{
+    if (!m_publication || !m_canvas)
+        return;
+    const QStringList ids = objectTargets();
+    if (ids.isEmpty())
+        return;
+
+    QJsonArray objects;
+    QJsonArray stories;
+    QJsonArray groups;
+    QSet<QString> groupIds;
+    QSet<QString> storyIds;
+    for (const PageObject &o : m_publication->objects()) {
+        if (!ids.contains(o.id))
+            continue;
+        objects.append(o.toJson());
+        // Once per story, not once per frame: two frames of one linked story
+        // have to paste as two frames of one story, or the copy arrives with
+        // the chain broken and the words in it twice.
+        if (const Text::Story *story = m_publication->story(o.storyId)) {
+            if (!storyIds.contains(story->id)) {
+                storyIds.insert(story->id);
+                stories.append(story->toJson());
+            }
+        }
+        QString walk = o.groupId;
+        while (const Doc::Group *g = m_publication->group(walk)) {
+            if (!groupIds.contains(walk)) {
+                groupIds.insert(walk);
+                groups.append(g->toJson());
+            }
+            walk = g->parentId;
+        }
+    }
+    if (objects.isEmpty())
+        return;
+
+    QJsonObject payload;
+    payload[QStringLiteral("objects")] = objects;
+    if (!stories.isEmpty())
+        payload[QStringLiteral("stories")] = stories;
+    if (!groups.isEmpty())
+        payload[QStringLiteral("groups")] = groups;
+
+    auto *data = new QMimeData;
+    data->setData(QLatin1String(kObjectMime),
+                  QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    QGuiApplication::clipboard()->setMimeData(data);
+
+    if (cut)
+        m_canvas->deleteSelection();
+    else
+        showHint(QStringLiteral("%1 object%2 copied.")
+                     .arg(objects.size())
+                     .arg(objects.size() == 1 ? QString() : QStringLiteral("s")));
+}
+
+void MainWindow::pasteObjects()
+{
+    if (!m_publication || !m_undo || !m_canvas)
+        return;
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    if (!data || !data->hasFormat(QLatin1String(kObjectMime)))
+        return;
+    const QJsonObject payload =
+        QJsonDocument::fromJson(data->data(QLatin1String(kObjectMime))).object();
+    const QJsonArray objects = payload.value(QStringLiteral("objects")).toArray();
+    if (objects.isEmpty())
+        return;
+
+    // Everything gets a fresh id: pasting twice has to give two objects, not
+    // one object twice over.
+    QHash<QString, QString> groupMap;
+    m_undo->begin();
+    for (const QJsonValue &v : payload.value(QStringLiteral("groups")).toArray()) {
+        const Doc::Group g = Doc::Group::fromJson(v.toObject());
+        if (!g.id.isEmpty())
+            groupMap.insert(g.id, Doc::newId());
+    }
+    for (const QJsonValue &v : payload.value(QStringLiteral("groups")).toArray()) {
+        Doc::Group g = Doc::Group::fromJson(v.toObject());
+        if (g.id.isEmpty())
+            continue;
+        g.id = groupMap.value(g.id);
+        g.parentId = groupMap.value(g.parentId);
+        m_publication->addGroup(g);
+    }
+
+    QHash<QString, QString> storyMap;
+    for (const QJsonValue &v : payload.value(QStringLiteral("stories")).toArray()) {
+        Text::Story story = Text::Story::fromJson(v.toObject());
+        if (story.id.isEmpty())
+            continue;
+        const QString was = story.id;
+        story.id = Doc::newId();
+        story.frames.clear();
+        storyMap.insert(was, story.id);
+        m_publication->setStory(story);
+    }
+
+    // Ten points down and across, the offset a duplicate uses: far enough to
+    // see and near enough to drag into place.
+    QStringList made;
+    for (const QJsonValue &v : objects) {
+        PageObject o = PageObject::fromJson(v.toObject());
+        o.id = Doc::newId();
+        o.box.translate(10, 10);
+        o.groupId = groupMap.value(o.groupId);
+        o.storyId = storyMap.value(o.storyId);
+        const QString id = m_publication->addObject(o);
+        made.append(id);
+        if (const Text::Story *story = m_publication->story(o.storyId)) {
+            Text::Story fresh = *story;
+            fresh.frames.append(id);
+            m_publication->setStory(fresh);
+        }
+    }
+    m_undo->commit(QStringLiteral("Paste"));
+    m_undo->breakMerge();
+    m_canvas->setSelection(made);
 }
 
 void MainWindow::refreshObjectActions()
@@ -1010,6 +1215,34 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
 
     // --- §9.4: the Lasso -------------------------------------------------
     if (rowId == QLatin1String("lasso")) {
+        if (label == QLatin1String("Selection Mode")) {
+            const QStringList names = {QStringLiteral("Replace"), QStringLiteral("Add"),
+                                       QStringLiteral("Subtract")};
+            return cycle(names, int(m_canvas->selectionMode()), [this](int index) {
+                m_canvas->setSelectionMode(CanvasView::SelectionMode(index));
+                refreshContextToolbar();
+            });
+        }
+        if (label == QLatin1String("Enclose Entirely")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_canvas->enclosesEntirely());
+            connect(b, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setEnclosesEntirely(on); });
+            return true;
+        }
+        if (label == QLatin1String("Include Locked")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_canvas->includesLocked());
+            connect(b, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setIncludesLocked(on); });
+            return true;
+        }
         if (label == QLatin1String("Cross Layers")) {
             QToolButton *b = asButton();
             if (!b)

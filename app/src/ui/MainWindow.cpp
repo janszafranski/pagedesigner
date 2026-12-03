@@ -477,6 +477,15 @@ void MainWindow::refreshContextToolbar()
             id = m_publication && m_publication->isEditingMaster()
                 ? QStringLiteral("master-page-nothing-selected-editing-a-master")
                 : QStringLiteral("pages-nothing-selected");
+        } else if (m_canvas && !m_canvas->nodeEditTarget().isEmpty()
+                   && !m_canvas->nodeSelection().isEmpty()) {
+            // §8's rule again: a selected node is a sub-selection, and it
+            // brings the Curve bar — the bar that stands in for a Node tool
+            // (§9.25, decision §16.4).
+            id = QStringLiteral("curve-a-node-or-segment-selected");
+        } else if (m_publication && m_canvas && isWholeGroupSelected()) {
+            // §9.33 replaces §9.2 when the selection *is* a group.
+            id = QStringLiteral("group");
         } else if (selected == 1) {
             id = QStringLiteral("pointer-one-object-selected");
         } else {

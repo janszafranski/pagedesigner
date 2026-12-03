@@ -879,6 +879,10 @@ public:
      *  empty — how Enter Group descends one level at a time. */
     QString groupWithin(const QString &objectId, const QString &within) const;
     void setGroupProperties(const QString &groupId, bool scaleLineWidths, bool scaleText);
+    /** Put @a group on the page or master being edited, keeping its id — what
+     *  pasting a grouped selection needs, and the only way a group arrives
+     *  other than by grouping objects. */
+    void addGroup(const Group &group);
 
     void setObjectsLocked(const QStringList &ids, bool locked);
     /** Unlock every locked object on the current page. Returns how many. */

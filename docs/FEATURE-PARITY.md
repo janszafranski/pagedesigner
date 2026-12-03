@@ -20,9 +20,12 @@ layers, guides, snapping, page numbering and the imposed booklet view — and
 the lines in **A**, **C** and **L** that depended on it. `P3` (JAN-169) landed
 section **E** — text frames, the story model, linking and AutoFlow, the
 typography, the styles, the wrap, the lists, spelling and hyphenation — and
-the lines in **A**, **B** and **L** that depended on it. Every tick is held up
-by a test in `app/tests/` that drives the running window or the running model
-— `ctest` fails if one stops being true.
+the lines in **A**, **B** and **L** that depended on it. `P4` (JAN-170)
+landed section **I** — every operation on an object, the curve engine under
+the drawing tools, the Smart Shapes, the mesh warp, the Transform and Align
+panels and the undo census — and section **B**'s `P4` tools. Every tick is
+held up by a test in `app/tests/` that drives the running window or the
+running model — `ctest` fails if one stops being true.
 
 ---
 
@@ -40,33 +43,37 @@ by a test in `app/tests/` that drives the running window or the running model
 > A box below is ticked only where the behaviour works in the running window,
 > driven by a test.
 
-**What this section's unticked lines still owe**, now that `P1`, `P2` and `P3`
-have been through them:
+**What this section's unticked lines still owe**, now that `P1` to `P4` have
+been through them:
 
 - *Status bar*: eleven of its twelve live controls work — the tool, the cursor
   position, the selection size, the current layer, the current master, page
   navigation, the view mode, the three snapping toggles, the unit picker and
   the zoom. The preflight dot is `P8`, and the line is ticked when it lights.
-- *Tool feedback*: resizing and moving work, but neither reports live values
-  on the object as it changes.
+- *Tool feedback*: every drag reports its value since `P4`; the table half of
+  the line waits for tables (`P7`).
 - *Workspace layouts, High-DPI, restore last session*: not started. Icons do
   render at device resolution, which is the first half of the High-DPI line.
 
 - [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
 - [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
-      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. `P3` added **Find** and made Cut, Copy and Paste live for text. Print and Publish PDF are `P8`, and the clipboard for objects is `P4`; every control that is not live is disabled and says which phase brings it.
+      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. `P3` added **Find** and made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. Print and Publish PDF are `P8`; every control that is not live is disabled and says which phase brings it.
 - [ ] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
       <br>`P1`: present, in the specified order, and every control disabled — fill, line and effects are section H (`P6`) and the crop tools section G (`P5`).
-- [ ] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
-      <br>`P1`: present, in the specified order, and every control disabled — section I (`P4`).
+- [x] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
+      <br>`P4`: every one of its thirteen controls is live and shares the Arrange menu's actions, so the bar and the menu cannot disagree.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P2`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. **Pages**, **Layers** and — since `P3` — **Character**, **Paragraph**, **Text Styles** and **Fonts** are real panels; the other fifteen are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
+      <br>`P2`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts** and — since `P4` — **Transform** and **Align** are real panels; the other thirteen are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
 - [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
 - [ ] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
+      <br>`P4`: resizing, moving, rotating, shearing, warping and modifying a
+      Smart Shape all report their value beside the pointer as they change
+      (§13.4's live feedback). Table row and column insertion is section **F**
+      (`P7`), which is the one quarter of this line still owed.
 - [ ] Measurement units and publication scale, per publication
       <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Publication scale is in the model and in the file but has no control yet.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
@@ -130,6 +137,15 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 | Connector | P7 | links shapes; links survive repositioning |
 | Hyperlink | P8 | |
 | QR Code | P5 | X9 new feature |
+
+`P1` landed Pointer, Pan and Zoom; `P2` the Guide tool; `P3` Artistic Text,
+Frame Text and Text on a Path. **`P4` landed the Rotate tool, the Lasso, the
+Pencil, the Pen, the Straight Line, the 24 Smart Shapes, node and curve
+editing and Mesh Warp** — eighteen of the rail's twenty-six entries are now
+live, and the rest are disabled with the phase that brings each. A tool's own
+context toolbar landed with it; the rail's remaining tools are Table, Chart
+and Calendar (`P7`), the picture and crop tools and QR Code (`P5`), Fill,
+Transparency and Shadow (`P6`), Connector (`P7`) and Hyperlink (`P8`).
 
 ## C. Getting started and the publication `P1`
 
@@ -291,18 +307,43 @@ pages, saves, reopens, and compares every line's start and baseline.
 
 ## I. Objects `P4`
 
-- [ ] Select: click, Shift-click, marquee, select-all, select-within-group, Tab through objects
-- [ ] Move, resize (with and without proportion lock), rotate, shear, flip horizontal/vertical
-- [ ] Order: front, forward, backward, back
-- [ ] Align and distribute, to each other and to the page
-- [ ] Group / ungroup; enter a group to edit one member
-- [ ] Lock / unlock
-- [ ] Snapping to grid, guides, margins and other objects, with a snapping tolerance
-- [ ] Duplicate, replicate (step-and-repeat)
-- [ ] **Convert to curves**, **combine curves**, **join outlines**, **crop to shape**
-- [ ] **Mesh warp** envelopes: perspective, slant, bulge
-- [ ] **Undo / redo across every operation**, with a named undo history
-- [ ] Hyperlink any object; a panel listing every hyperlink in the publication
+Landed by JAN-170. The geometry is **`app/src/doc/`** — `Curve.{h,cpp}` is the
+node model and every node operation, `SmartShape.{h,cpp}` the 24 parametric
+shapes, `MeshWarp.{h,cpp}` the warp envelopes, and `Arrange.cpp` is
+Publication's second half: order, alignment, groups, the transforms,
+duplicate and replicate, and the boolean operations. The surfaces are
+**`app/src/ui/CanvasTools.cpp`** (the tools and the on-canvas handles),
+**`ObjectPanels.cpp`** (Transform and Align) and
+**`MainWindowObjects.cpp`** (the Arrange menu, the Arrange toolbar and the
+object context toolbars). `app/tests/tst_objects.cpp` drives the model and
+`app/tests/tst_window.cpp` the running window.
+
+- [x] Select: click, Shift-click, marquee, select-all, select-within-group, Tab through objects
+- [x] Move, resize (with and without proportion lock), rotate, shear, flip horizontal/vertical
+- [x] Order: front, forward, backward, back
+- [x] Align and distribute, to each other and to the page
+- [x] Group / ungroup; enter a group to edit one member
+- [x] Lock / unlock
+- [x] Snapping to grid, guides, margins and other objects, with a snapping tolerance
+- [x] Duplicate, replicate (step-and-repeat)
+- [x] **Convert to curves**, **combine curves**, **join outlines**, **crop to shape**
+- [x] **Mesh warp** envelopes: perspective, slant, bulge
+- [x] **Undo / redo across every operation**, with a named undo history
+      <br>Every operation is undoable because undo is a snapshot of the whole
+      publication rather than one inverse per operation (`UndoStack`'s own
+      note explains why), and **the census test proves it**:
+      `tst_window::theUndoCensusCoversEveryObjectOperation` performs every
+      object command on the running window and asserts each pushes exactly one
+      named entry whose undo restores the publication byte for byte and whose
+      redo reapplies it. The census is checked against the actions the window
+      reports as live, so an operation added without a case **fails the
+      test**; `everyCanvasGestureIsOneUndoEntry` does the same for the nine
+      gestures that are not commands. Edit ▸ Undo History shows the named
+      stack.
+- [ ] Hyperlink any object; a panel listing every hyperlink in the publication `P8`
+      <br>The Hyperlink tool is `P8` in section **B** and §9.32, and PDF is
+      where a hyperlink goes, so this line is `P8`'s rather than this
+      section's phase.
 
 ## J. Publishing and sharing `P8`
 

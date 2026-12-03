@@ -141,6 +141,11 @@ private:
     bool wireObjectControl(const QString &rowId, const QString &label, QWidget *widget);
     /** The objects the Arrange commands act on — the canvas's selection. */
     QStringList objectTargets() const;
+    /** Put the selection on the clipboard, in our own MIME type, and take it
+     *  off the page when @a cut. */
+    void copyObjects(bool cut);
+    /** Put the clipboard's objects on the current page, with fresh ids. */
+    void pasteObjects();
     /** Enable or disable the text actions for where the caret is and what is
      *  selected, and put the checkable ones in step with it. */
     void refreshTextActions();
@@ -164,6 +169,9 @@ private:
     void markUnimplemented();
 
     void refreshContextToolbar();
+    /** True when the selection is exactly the members of one group — which is
+     *  when §9.33's Group bar replaces §9.2's object bar. */
+    bool isWholeGroupSelected() const;
     /** Give a context-toolbar control the behaviour its row specifies, and say
      *  whether it got one. Everything else stays disabled with the phase that
      *  brings it, which is the rule the menus follow too. */

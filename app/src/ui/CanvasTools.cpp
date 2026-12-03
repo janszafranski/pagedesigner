@@ -1117,13 +1117,35 @@ bool CanvasView::toolRelease(QMouseEvent *event, const QPointF &page)
             for (const PageObject &o : m_publication->objects()) {
                 if (o.hidden || !m_publication->isSelectable(o))
                     continue;
-                // Enclosed entirely, which is §9.4's default: a loop drawn
-                // round a group of objects takes the ones inside it.
-                if (loop.contains(o.bounds()))
-                    hit.append(o.id);
+                if (o.locked && !m_includeLocked)
+                    continue;
+                // Enclosed entirely is §9.4's default: a loop drawn round a
+                // group of objects takes the ones inside it and not the ones
+                // it happens to cross.
+                const bool inside = m_encloseEntirely ? loop.contains(o.bounds())
+                                                      : loop.intersects(o.bounds());
+                if (!inside)
+                    continue;
+                for (const QString &id : pickFor(o.id)) {
+                    if (!hit.contains(id))
+                        hit.append(id);
+                }
             }
-            if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))
+            SelectionMode mode = m_selectionMode;
+            // Shift and Control add and subtract whatever the bar says, the
+            // convention every selection surface uses.
+            if (event->modifiers() & Qt::ShiftModifier)
+                mode = SelectionMode::Add;
+            else if (event->modifiers() & Qt::ControlModifier)
+                mode = SelectionMode::Subtract;
+            if (mode == SelectionMode::Add) {
                 hit = m_selection + hit;
+            } else if (mode == SelectionMode::Subtract) {
+                QStringList left = m_selection;
+                for (const QString &id : hit)
+                    left.removeAll(id);
+                hit = left;
+            }
             setSelection(hit);
         }
         m_lasso.clear();

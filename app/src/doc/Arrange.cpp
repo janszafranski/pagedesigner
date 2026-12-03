@@ -608,6 +608,14 @@ QStringList Publication::ungroup(const QString &groupId)
     return freed;
 }
 
+void Publication::addGroup(const Group &group)
+{
+    if (group.id.isEmpty() || this->group(group.id))
+        return;
+    mutableGroups().append(group);
+    touch();
+}
+
 void Publication::setGroupProperties(const QString &groupId, bool scaleLineWidths, bool scaleText)
 {
     QVector<Group> &groupList = mutableGroups();

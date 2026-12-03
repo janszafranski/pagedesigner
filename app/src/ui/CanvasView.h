@@ -131,6 +131,22 @@ public:
      *  parameter while a shape slider moves. Empty when nothing is dragging. */
     QString toolFeedback() const { return m_feedback; }
 
+    /** What a marquee or a lasso does to the selection it finds (§9.4). */
+    enum class SelectionMode {
+        Replace,
+        Add,
+        Subtract,
+    };
+    SelectionMode selectionMode() const { return m_selectionMode; }
+    void setSelectionMode(SelectionMode mode) { m_selectionMode = mode; }
+    /** Whether a lasso takes only what it encloses completely, or everything
+     *  its loop touches. */
+    bool enclosesEntirely() const { return m_encloseEntirely; }
+    void setEnclosesEntirely(bool on) { m_encloseEntirely = on; }
+    /** Whether a lasso picks up locked objects. */
+    bool includesLocked() const { return m_includeLocked; }
+    void setIncludesLocked(bool on) { m_includeLocked = on; }
+
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
      *  or the imposed sheets a booklet prints as. */
@@ -551,6 +567,9 @@ private:
 
     /** The group the canvas has stepped inside, or empty. */
     QString m_groupContext;
+    SelectionMode m_selectionMode = SelectionMode::Replace;
+    bool m_encloseEntirely = true;
+    bool m_includeLocked = false;
     /** The live readout the current drag is showing, or empty. */
     QString m_feedback;
 };
