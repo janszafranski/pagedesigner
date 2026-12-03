@@ -1681,6 +1681,8 @@ void MainWindow::buildStudio()
 {
     // One dock per specified group, each a tab bar of its panels, in the order
     // §11 lists them (§12's docking rules).
+    QList<QDockWidget *> docks;
+    QList<int> heights;
     for (const UiSpec::DockGroup &group : UiSpec::dockGroups()) {
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("studio:%1").arg(group.group));
@@ -1802,72 +1804,49 @@ void MainWindow::buildStudio()
                         [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
                 built = m_schemesPanel;
             }
-            if (built) {
-                // The six `P6` panels are long forms — every line property,
-                // every channel of a colour model — so they go in a scroll
-                // area rather than making the Studio wider than §11.1's
-                // 272px. The panels this phase does not own are already
-                // scrolled for the same reason, further down.
-                if (built == static_cast<QWidget *>(m_colourPanel)
-                    || built == static_cast<QWidget *>(m_swatchesPanel)
-                    || built == static_cast<QWidget *>(m_linePanel)
-                    || built == static_cast<QWidget *>(m_transparencyPanel)
-                    || built == static_cast<QWidget *>(m_stylesPanel)
-                    || built == static_cast<QWidget *>(m_schemesPanel)) {
-                    auto *scroll = new QScrollArea(tabs);
-                    scroll->setWidget(built);
-                    scroll->setWidgetResizable(true);
-                    scroll->setFrameShape(QFrame::NoFrame);
-                    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-                    const int index = tabs->addTab(scroll, name);
-                    if (panel && !panel->tabIcon.isEmpty()) {
-                        const QIcon icon = Icons::icon(panel->tabIcon);
-                        if (!icon.isNull())
-                            tabs->setTabIcon(index, icon);
+            if (!built) {
+                auto *page = new QWidget(tabs);
+                auto *layout = new QVBoxLayout(page);
+                const int pad = Tokens::px(QStringLiteral("space-4"), 8);
+                layout->setContentsMargins(pad, pad, pad, pad);
+                layout->setSpacing(Tokens::px(QStringLiteral("space-3"), 6));
+
+                if (panel) {
+                    for (const UiSpec::Control &c : panel->controls) {
+                        QWidget *w = widgetForControl(c, page);
+                        w->setObjectName(QStringLiteral("panel:%1:%2").arg(panel->id, c.label));
+                        if (c.type != QLatin1String("sep") && c.type != QLatin1String("label")) {
+                            auto *row = new QWidget(page);
+                            auto *rowLayout = new QHBoxLayout(row);
+                            rowLayout->setContentsMargins(0, 0, 0, 0);
+                            rowLayout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+                            auto *label = new QLabel(c.label, row);
+                            label->setMinimumWidth(80);
+                            rowLayout->addWidget(label);
+                            rowLayout->addWidget(w, 1);
+                            layout->addWidget(row);
+                        } else {
+                            layout->addWidget(w);
+                        }
+                        w->setEnabled(false);
                     }
-                    m_panels.insert(panel ? panel->id : name.toLower(), built);
-                    continue;
                 }
-                const int index = tabs->addTab(built, name);
-                if (panel && !panel->tabIcon.isEmpty()) {
-                    const QIcon icon = Icons::icon(panel->tabIcon);
-                    if (!icon.isNull())
-                        tabs->setTabIcon(index, icon);
-                }
-                m_panels.insert(panel ? panel->id : name.toLower(), built);
-                continue;
+                layout->addStretch(1);
+                built = page;
             }
 
-            auto *page = new QWidget(tabs);
-            auto *layout = new QVBoxLayout(page);
-            const int pad = Tokens::px(QStringLiteral("space-4"), 8);
-            layout->setContentsMargins(pad, pad, pad, pad);
-            layout->setSpacing(Tokens::px(QStringLiteral("space-3"), 6));
-
-            if (panel) {
-                for (const UiSpec::Control &c : panel->controls) {
-                    QWidget *w = widgetForControl(c, page);
-                    w->setObjectName(QStringLiteral("panel:%1:%2").arg(panel->id, c.label));
-                    if (c.type != QLatin1String("sep") && c.type != QLatin1String("label")) {
-                        auto *row = new QWidget(page);
-                        auto *rowLayout = new QHBoxLayout(row);
-                        rowLayout->setContentsMargins(0, 0, 0, 0);
-                        rowLayout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
-                        auto *label = new QLabel(c.label, row);
-                        label->setMinimumWidth(80);
-                        rowLayout->addWidget(label);
-                        rowLayout->addWidget(w, 1);
-                        layout->addWidget(row);
-                    } else {
-                        layout->addWidget(w);
-                    }
-                    w->setEnabled(false);
-                }
-            }
-            layout->addStretch(1);
-
+            // Every panel is scrolled, the ones built for real as well as the
+            // ones still generated from the specification. A tab widget's
+            // minimum height is that of its tallest page, so an unscrolled
+            // panel makes its whole dock unshrinkable — and three docks that
+            // each refuse to shrink do not fit the Studio column, which
+            // QDockAreaLayout answers by *overlapping* them rather than by
+            // clipping. That is the ghost rows the panel above paints over the
+            // panel below (JAN-200). It is also what keeps a long form — every
+            // line property, every channel of a colour model — from making the
+            // Studio wider than §11.1's 272px.
             auto *scroll = new QScrollArea(tabs);
-            scroll->setWidget(page);
+            scroll->setWidget(built);
             scroll->setWidgetResizable(true);
             scroll->setFrameShape(QFrame::NoFrame);
             const int index = tabs->addTab(scroll, name);
@@ -1876,13 +1855,25 @@ void MainWindow::buildStudio()
                 if (!icon.isNull())
                     tabs->setTabIcon(index, icon);
             }
-            m_panels.insert(panel ? panel->id : name.toLower(), page);
+            m_panels.insert(panel ? panel->id : name.toLower(), built);
         }
 
         dock->setWidget(tabs);
         addDockWidget(Qt::RightDockWidgetArea, dock);
-        if (group.defaultHeight > 0)
-            dock->resize(Tokens::px(QStringLiteral("region-studio"), 272), group.defaultHeight);
+        docks.append(dock);
+        // "flex, min 180px" parses to 180, so a flexible group asks for its
+        // minimum and the layout gives it the slack.
+        heights.append(group.defaultHeight > 0 ? group.defaultHeight : 180);
+    }
+
+    // The specified heights, applied through the dock layout rather than by
+    // resizing the docks behind its back: a QDockWidget in a main window is
+    // laid out by QMainWindowLayout, so a resize() on one is either ignored or
+    // leaves the layout holding a geometry it did not choose.
+    if (!docks.isEmpty()) {
+        const int width = Tokens::px(QStringLiteral("region-studio"), 272);
+        resizeDocks(docks, QList<int>(docks.size(), width), Qt::Horizontal);
+        resizeDocks(docks, heights, Qt::Vertical);
     }
 
     buildBottomDock();
@@ -2357,12 +2348,8 @@ void MainWindow::showPanel(QWidget *panel)
         return;
     for (QWidget *w = panel->parentWidget(); w; w = w->parentWidget()) {
         if (auto *tabs = qobject_cast<QTabWidget *>(w)) {
-            tabs->setCurrentWidget(panel->parentWidget() == tabs
-                                       ? panel
-                                       : panel->parentWidget());
-            // The widget may be inside the scroll area a specified panel is
-            // wrapped in, so the tab to raise is whichever ancestor the tab
-            // widget actually holds.
+            // The panel is inside the scroll area it is wrapped in, so the tab
+            // to raise is whichever ancestor the tab widget actually holds.
             for (int i = 0; i < tabs->count(); ++i) {
                 if (tabs->widget(i)->isAncestorOf(panel) || tabs->widget(i) == panel) {
                     tabs->setCurrentIndex(i);
