@@ -46,7 +46,9 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QSlider>
+#include <QStandardPaths>
 #include <QSet>
 #include <QTest>
 #include <QTextEdit>
@@ -4944,6 +4946,21 @@ void TestWindow::sectionGRendersItsOwnPage()
         for (int x = 0; x < shot.width(); x += 7)
             colours.insert(shot.pixel(x, y));
     QVERIFY2(colours.size() > 20, qPrintable(QString::number(colours.size())));
+
+    // The QR code on the finished page is read by an independent decoder.
+    // tst_pictures proves the encoder; this proves the **renderer** — that
+    // what qrPath() draws into a page at a page's scale is still a code a
+    // telephone can read, which is the only claim a QR code on a printed page
+    // actually makes.
+    const QString zbar = QStandardPaths::findExecutable(QStringLiteral("zbarimg"));
+    if (zbar.isEmpty())
+        return;
+    QProcess process;
+    process.start(zbar, {QStringLiteral("--raw"), QStringLiteral("-q"), out});
+    QVERIFY(process.waitForFinished(20000));
+    QVERIFY2(QString::fromUtf8(process.readAllStandardOutput())
+                 .startsWith(QStringLiteral("https://example.com/pagedesigner")),
+             "the QR code on the rendered page has to scan");
 }
 
 QTEST_MAIN(TestWindow)
