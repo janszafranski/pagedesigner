@@ -12,6 +12,8 @@
 #include <QRectF>
 #include <QStringList>
 
+#include <memory>
+
 class TextEditor;
 
 /** The canvas: the page, the pasteboard around it, and everything on them.
@@ -362,7 +364,7 @@ private:
     QHash<QString, QVector<QPair<int, int>>> m_misspellings;
     /** Opened the first time spell-as-you-type is used, and kept: loading a
      *  Hunspell dictionary is not something to do per keystroke. */
-    Text::SpellChecker *m_speller = nullptr;
+    std::unique_ptr<Text::SpellChecker> m_speller;
     bool m_spellAsYouType = false;
 
     bool m_spacePanning = false;

@@ -17,6 +17,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include <memory>
+
 // The publication: pages, spreads, masters and the objects on them.
 //
 // All geometry is in points, page coordinates, y down from the top-left corner
@@ -797,8 +799,14 @@ private:
     Text::StyleSheet m_textStyles;
     /** The laid-out stories, dropped whole whenever the publication changes.
      *  A cache and nothing else: everything in it is derivable from the
-     *  document, which is what lets undo work by snapshotting `toJson()`. */
-    mutable QHash<QString, Text::Result> m_layouts;
+     *  document, which is what lets undo work by snapshotting `toJson()`.
+     *
+     *  Held behind a shared pointer because `layoutFor()` hands out a
+     *  reference to what is in it, and a later `insert()` can rehash a QHash
+     *  and move its values. Laying one story out while a reference to
+     *  another's result is alive is not a contrived case — the renderer does
+     *  it on every page with two stories on it. */
+    mutable QHash<QString, std::shared_ptr<const Text::Result>> m_layouts;
     /** One hyphenator per language the publication's text uses, loaded the
      *  first time that language is laid out. */
     mutable QHash<QString, Text::Hyphenator> m_hyphenators;

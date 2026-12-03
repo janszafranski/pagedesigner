@@ -708,16 +708,17 @@ const Text::Result &Publication::layoutFor(const QString &storyId) const
 {
     const auto cached = m_layouts.constFind(storyId);
     if (cached != m_layouts.cend())
-        return *cached;
+        return **cached;
 
     static const Text::Result empty;
     const Text::Story *story = this->story(storyId);
     if (!story)
         return empty;
 
-    const Text::Result result =
-        Text::layout(*story, frameBoxesFor(storyId), layoutOptions(storyId));
-    return *m_layouts.insert(storyId, result);
+    auto result = std::make_shared<const Text::Result>(
+        Text::layout(*story, frameBoxesFor(storyId), layoutOptions(storyId)));
+    m_layouts.insert(storyId, result);
+    return *result;
 }
 
 bool Publication::storyOverflows(const QString &storyId) const
@@ -892,8 +893,11 @@ int Publication::reflowAutoFrames(const QString &storyId)
         return 0;
 
     const int before = story->frames.size();
+    // A copy, not a reference into the chain: autoFlow() appends to that same
+    // list, and appending to a QStringList can move it.
+    const QString start = story->frames.first();
     beginBulk();
-    autoFlow(story->frames.first(), true);
+    autoFlow(start, true);
 
     // And the other half of X9's auto-flowing frames: as the text shrinks the
     // frames it no longer needs go away again, and so do the pages that held

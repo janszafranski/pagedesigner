@@ -2057,7 +2057,7 @@ void CanvasView::refreshMisspellings()
     if (!story)
         return;
     if (!m_speller) {
-        m_speller = new Text::SpellChecker;
+        m_speller = std::make_unique<Text::SpellChecker>();
         m_speller->setLanguage(m_publication->textStyles().baseChar().language);
     }
     QVector<QPair<int, int>> found;
