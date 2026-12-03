@@ -68,6 +68,14 @@ public:
     void selectWordAt(const QPointF &pagePoint);
     void selectParagraphAt(const QPointF &pagePoint);
     void selectAll();
+    /** Is @a pagePoint inside the current selection? The question a press has
+     *  to ask before it decides whether it starts dragging the text or starts
+     *  a new selection. */
+    bool isInSelection(const QPointF &pagePoint) const;
+    /** Drag-and-drop text (parity E): move the selected text to @a pagePoint,
+     *  or copy it there when @a copy. Returns false when the drop lands
+     *  inside the selection, where there is nothing to do. */
+    bool dropTextAt(const QPointF &pagePoint, bool copy);
     /** The frame of this story at @a pagePoint, or empty — what a click has
      *  to ask before it decides whether it is still inside the text. */
     QString frameAt(const QPointF &pagePoint) const;

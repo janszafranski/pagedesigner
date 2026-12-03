@@ -7,9 +7,14 @@
 #include "ui/CanvasView.h"
 #include "ui/MainWindow.h"
 #include "ui/Ruler.h"
+#include "ui/TextEditor.h"
+#include "text/FindReplace.h"
+#include "text/Placeholder.h"
 
 #include <QAction>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QLineEdit>
 #include <QDockWidget>
 #include <QFile>
 #include <QJsonDocument>
@@ -101,6 +106,21 @@ private Q_SLOTS:
     void spreadAndBookletViewShowSeveralPages();
     void theLayoutGuidesAndSetupDialogsAreReachable();
     void aLongPublicationStaysResponsive();
+
+    // --- P3: text, the story model and typography ---
+    void aTextFrameComesWithAStoryAndACaret();
+    void textFlowsThroughLinkedFramesAcrossPages();
+    void typingInOneFrameReflowsTheNext();
+    void theCaretWalksFromOneFrameToTheNext();
+    void theStylePanelsFollowTheCaretAndWriteBack();
+    void theFormatMenuFormatsTheCaret();
+    void listsNumberThemselvesThroughTheMenu();
+    void placeholderTextFillsTheFrame();
+    void findAndReplaceWalksThePublication();
+    void theFormatPainterCarriesTextAndObjectFormatting();
+    void textWrapPushesTextAroundAnObject();
+    void aFrameSaysWhenItsTextOverflows();
+    void aHundredPageBookFlowsAndReopensIdentically();
 
 private:
     /** The rail button for a tool id, as the user would click. */
@@ -1957,6 +1977,710 @@ void TestWindow::everyColourTokenLoads()
     const QColor tint = Tokens::colour(QStringLiteral("master-tint"));
     QVERIFY(tint.isValid());
     QVERIFY2(tint.alpha() < 255, "the master-page tint is opaque, so it is not a wash");
+}
+
+// --------------------------------------------------- P3: text in the window
+
+void TestWindow::aTextFrameComesWithAStoryAndACaret()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    railButton(&w, QStringLiteral("frame-text"))->click();
+    dragOnCanvas(w.canvas(), QPointF(60, 80), QPointF(300, 300));
+    QCOMPARE(w.publication()->objects().size(), 1);
+
+    const PageObject frame = w.publication()->objects().first();
+    QVERIFY(!frame.storyId.isEmpty());
+    const Text::Story *story = w.publication()->story(frame.storyId);
+    QVERIFY(story);
+    QCOMPARE(story->frames, QStringList{frame.id});
+    QVERIFY(w.canvas()->isEditingText());
+
+    // The context toolbar is the Text bar the moment there is a caret, which
+    // is §8's "a sub-selection wins over the tool".
+    QApplication::processEvents();
+    auto *context = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(context);
+    QCOMPARE(context->windowTitle(), QStringLiteral("Text — caret or range in text"));
+
+    // And the Text bar's controls are live, not decoration.
+    auto *bold = w.findChild<QToolButton *>(QStringLiteral("context:Bold"));
+    QVERIFY(bold);
+    QVERIFY(bold->isEnabled());
+    QTest::keyClicks(w.canvas(), QStringLiteral("word"));
+    w.canvas()->textEditor()->setSelection(
+        Text::Range(Text::Caret{0, 0}, Text::Caret{0, 4}));
+    bold->click();
+    QVERIFY(w.publication()->story(frame.storyId)->paragraphs.at(0).formatAt(0).bold.value_or(
+        false));
+}
+
+void TestWindow::textFlowsThroughLinkedFramesAcrossPages()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    // Two small frames on page 1, and a long story in the first.
+    const QString first = w.publication()->addTextFrame(QRectF(40, 40, 200, 60));
+    const QString second = w.publication()->addTextFrame(QRectF(280, 40, 200, 60));
+    const QString storyId = w.publication()->object(first)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(3, 4, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        w.publication()->setStory(story);
+    }
+    QVERIFY(w.publication()->storyOverflows(storyId));
+
+    // Link them through the menu, as the user would.
+    w.canvas()->setSelection({first, second});
+    QAction *link = w.action(QStringLiteral("text.link-frames"));
+    QVERIFY(link);
+    QVERIFY(link->isEnabled());
+    link->trigger();
+
+    const Text::Story *story = w.publication()->story(storyId);
+    QVERIFY(story);
+    QCOMPARE(story->frames, QStringList({first, second}));
+    // The second frame shows the part of the story the first could not.
+    const Text::Result &laid = w.publication()->layoutFor(storyId);
+    QVERIFY(!laid.frames.at(0).lines.isEmpty());
+    QVERIFY(!laid.frames.at(1).lines.isEmpty());
+    QCOMPARE(laid.frames.at(0).to, laid.frames.at(1).from);
+
+    // AutoFlow takes the rest, making pages for it.
+    const int pagesBefore = w.publication()->pageCount();
+    w.canvas()->setSelection({first});
+    QAction *autoflow = w.action(QStringLiteral("text.autoflow"));
+    QVERIFY(autoflow);
+    QVERIFY(autoflow->isEnabled());
+    autoflow->trigger();
+    QVERIFY(!w.publication()->storyOverflows(storyId));
+    QVERIFY(w.publication()->pageCount() > pagesBefore);
+    QVERIFY(w.publication()->story(storyId)->frames.size() > 2);
+
+    // Every frame of the chain is on a page, and the chain reads in order
+    // with no gap and nothing repeated.
+    const Text::Result &flowed = w.publication()->layoutFor(storyId);
+    for (int i = 1; i < flowed.frames.size(); ++i)
+        QCOMPARE(flowed.frames.at(i - 1).to, flowed.frames.at(i).from);
+
+    // Unlinking the second frame does not move a single character: the text
+    // was never in it.
+    const QString before = w.publication()->story(storyId)->plainText();
+    QAction *unlink = w.action(QStringLiteral("text.unlink-frame"));
+    QVERIFY(unlink);
+    w.canvas()->setSelection({second});
+    unlink->trigger();
+    QCOMPARE(w.publication()->story(storyId)->plainText(), before);
+    QVERIFY(!w.publication()->story(storyId)->frames.contains(second));
+}
+
+void TestWindow::typingInOneFrameReflowsTheNext()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    const QString first = w.publication()->addTextFrame(QRectF(40, 40, 220, 48));
+    const QString second = w.publication()->addTextFrame(QRectF(300, 40, 220, 200));
+    QVERIFY(w.publication()->linkFrames(first, second));
+    const QString storyId = w.publication()->object(first)->storyId;
+
+    w.canvas()->beginTextEdit(first);
+    QVERIFY(w.canvas()->isEditingText());
+    QTest::keyClicks(w.canvas(), QStringLiteral("The quick brown fox jumps over the lazy "
+                                                "dog and keeps on going past the end of "
+                                                "the first frame entirely."));
+    QApplication::processEvents();
+
+    const Text::Result &laid = w.publication()->layoutFor(storyId);
+    const Text::FrameResult *one = laid.frame(first);
+    const Text::FrameResult *two = laid.frame(second);
+    QVERIFY(one && two);
+    QVERIFY(!one->lines.isEmpty());
+    QVERIFY2(!two->lines.isEmpty(),
+             "typing into the first frame should have pushed text into the second");
+    QCOMPARE(one->to, two->from);
+    // One story, one piece of writing, two windows onto it.
+    QCOMPARE(w.publication()->story(storyId)->paragraphCount(), 1);
+}
+
+void TestWindow::theCaretWalksFromOneFrameToTheNext()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    const QString first = w.publication()->addTextFrame(QRectF(40, 40, 200, 40));
+    const QString second = w.publication()->addTextFrame(QRectF(280, 40, 200, 200));
+    QVERIFY(w.publication()->linkFrames(first, second));
+    const QString storyId = w.publication()->object(first)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(2, 4, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        w.publication()->setStory(story);
+    }
+
+    w.canvas()->beginTextEdit(first);
+    TextEditor *editor = w.canvas()->textEditor();
+    QVERIFY(editor);
+    editor->setCaret(Text::Caret{0, 0});
+    QCOMPARE(editor->caretFrameId(), first);
+
+    // Down, repeatedly: the caret leaves the first frame and arrives in the
+    // second, because one line further on is one line further on.
+    bool crossed = false;
+    for (int i = 0; i < 40 && !crossed; ++i) {
+        QTest::keyClick(w.canvas(), Qt::Key_Down);
+        if (editor->caretFrameId() == second)
+            crossed = true;
+    }
+    QVERIFY2(crossed, "the down arrow should cross into the next frame of the chain");
+
+    // Ctrl+End goes to the end of the story, wherever that is.
+    QTest::keyClick(w.canvas(), Qt::Key_End, Qt::ControlModifier);
+    QCOMPARE(editor->caret(), w.publication()->story(storyId)->end());
+}
+
+void TestWindow::theStylePanelsFollowTheCaretAndWriteBack()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString frame = w.publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    const QString storyId = w.publication()->object(frame)->storyId;
+    w.canvas()->beginTextEdit(frame);
+    QTest::keyClicks(w.canvas(), QStringLiteral("Heading"));
+    QApplication::processEvents();
+
+    // The four panels exist, and they are real panels rather than the
+    // specification's controls built and disabled.
+    auto *character = w.findChild<QWidget *>(QStringLiteral("panel:character"));
+    auto *paragraph = w.findChild<QWidget *>(QStringLiteral("panel:paragraph"));
+    auto *styles = w.findChild<QWidget *>(QStringLiteral("panel:text-styles"));
+    auto *fonts = w.findChild<QWidget *>(QStringLiteral("panel:fonts"));
+    QVERIFY(character);
+    QVERIFY(paragraph);
+    QVERIFY(styles);
+    QVERIFY(fonts);
+    QVERIFY(character->isEnabled());
+
+    // The Character panel's size box shows the resolved size and writes a
+    // change back into the story.
+    auto *size = w.findChild<QDoubleSpinBox *>(QStringLiteral("character:size"));
+    QVERIFY(size);
+    const Text::ResolvedChar before = w.canvas()->textEditor()->resolvedCharFormat();
+    QCOMPARE(size->value(), before.size);
+    w.canvas()->textEditor()->selectAll();
+    size->setValue(33.0);
+    QApplication::processEvents();
+    QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).size, 33.0);
+
+    // The Paragraph panel's space-before box likewise.
+    auto *spaceBefore = w.findChild<QDoubleSpinBox *>(QStringLiteral("paragraph:spaceBefore"));
+    QVERIFY(spaceBefore);
+    spaceBefore->setValue(21.0);
+    QApplication::processEvents();
+    QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).format.spaceBefore, 21.0);
+
+    // The Text Styles panel lists the shipped styles and applies one.
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("styles:list"));
+    QVERIFY(list);
+    QVERIFY(list->count() >= 6);
+    int heading = -1;
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->text() == QLatin1String("Heading 1"))
+            heading = i;
+    QVERIFY(heading >= 0);
+    list->setCurrentRow(heading);
+    auto *apply = w.findChild<QToolButton *>(QStringLiteral("styles:apply"));
+    QVERIFY(apply);
+    apply->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style,
+             QStringLiteral("Heading 1"));
+
+    // And defining a style from the selection puts it on the list and on the
+    // paragraph, with the local formatting folded into it.
+    auto *name = w.findChild<QLineEdit *>(QStringLiteral("styles:name"));
+    QVERIFY(name);
+    name->setText(QStringLiteral("Deck"));
+    auto *define = w.findChild<QToolButton *>(QStringLiteral("styles:new"));
+    QVERIFY(define);
+    define->click();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->textStyles().contains(QStringLiteral("Deck")));
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style, QStringLiteral("Deck"));
+    QCOMPARE(w.publication()->textStyles().style(QStringLiteral("Deck"))->basedOn,
+             QStringLiteral("Heading 1"));
+}
+
+void TestWindow::theFormatMenuFormatsTheCaret()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // With no caret, every text command is disabled and says so — the rule
+    // the whole window follows.
+    QVERIFY(!w.action(QStringLiteral("format.bold"))->isEnabled());
+    QVERIFY(!w.action(QStringLiteral("text.hyphenation"))->isEnabled());
+
+    const QString frame = w.publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    const QString storyId = w.publication()->object(frame)->storyId;
+    w.canvas()->beginTextEdit(frame);
+    QTest::keyClicks(w.canvas(), QStringLiteral("one two three"));
+    QApplication::processEvents();
+    w.canvas()->textEditor()->selectAll();
+
+    QVERIFY(w.action(QStringLiteral("format.bold"))->isEnabled());
+    w.action(QStringLiteral("format.bold"))->trigger();
+    w.action(QStringLiteral("format.italic"))->trigger();
+    w.action(QStringLiteral("format.underline"))->trigger();
+    w.action(QStringLiteral("format.align-centre"))->trigger();
+    w.action(QStringLiteral("format.case.upper"))->trigger();
+    QApplication::processEvents();
+
+    const Text::Story *story = w.publication()->story(storyId);
+    const Text::CharFormat format = story->paragraphs.at(0).formatAt(0);
+    QVERIFY(format.bold.value_or(false));
+    QVERIFY(format.italic.value_or(false));
+    QVERIFY(format.underline.value_or(false));
+    QCOMPARE(*format.textCase, Text::TextCase::Upper);
+    QCOMPARE(*story->paragraphs.at(0).format.align, Text::Align::Centre);
+    // The menu items show the state they would change.
+    QVERIFY(w.action(QStringLiteral("format.bold"))->isChecked());
+    QVERIFY(w.action(QStringLiteral("format.align-centre"))->isChecked());
+
+    // Bold again takes it off, rather than making it bold twice.
+    w.action(QStringLiteral("format.bold"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(!w.publication()
+                 ->story(storyId)
+                 ->paragraphs.at(0)
+                 .formatAt(0)
+                 .bold.value_or(false));
+
+    // Clear Formatting drops the overrides and keeps the style.
+    w.action(QStringLiteral("format.clear-formatting"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).isEmpty());
+    // The characters a person typed survived being upper-cased: the case was
+    // a property of the text, not a destructive edit of it.
+    QCOMPARE(w.publication()->story(storyId)->plainText(), QStringLiteral("one two three"));
+}
+
+void TestWindow::listsNumberThemselvesThroughTheMenu()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString frame = w.publication()->addTextFrame(QRectF(40, 40, 300, 300));
+    const QString storyId = w.publication()->object(frame)->storyId;
+    w.canvas()->beginTextEdit(frame);
+    QTest::keyClicks(w.canvas(), QStringLiteral("one"));
+    QTest::keyClick(w.canvas(), Qt::Key_Return);
+    QTest::keyClicks(w.canvas(), QStringLiteral("two"));
+    QTest::keyClick(w.canvas(), Qt::Key_Return);
+    QTest::keyClicks(w.canvas(), QStringLiteral("three"));
+    QApplication::processEvents();
+    w.canvas()->textEditor()->selectAll();
+    w.canvas()->textEditor()->setList(Text::ListKind::Number);
+    QApplication::processEvents();
+
+    QStringList markers;
+    for (const Text::Line *line : w.publication()->layoutFor(storyId).allLines())
+        if (!line->marker.isEmpty())
+            markers << line->marker;
+    QCOMPARE(markers, QStringList({QStringLiteral("1."), QStringLiteral("2."),
+                                   QStringLiteral("3.")}));
+
+    // A level deeper renumbers from the scheme's second level, which is what
+    // makes it a multi-level scheme rather than three lists.
+    w.canvas()->textEditor()->setSelection(
+        Text::Range(Text::Caret{1, 0}, Text::Caret{1, 3}));
+    w.canvas()->textEditor()->changeListLevel(1);
+    QApplication::processEvents();
+    markers.clear();
+    for (const Text::Line *line : w.publication()->layoutFor(storyId).allLines())
+        if (!line->marker.isEmpty())
+            markers << line->marker;
+    QCOMPARE(markers, QStringList({QStringLiteral("1."), QStringLiteral("a."),
+                                   QStringLiteral("2.")}));
+}
+
+void TestWindow::placeholderTextFillsTheFrame()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString frame = w.publication()->addTextFrame(QRectF(40, 40, 300, 400));
+    const QString storyId = w.publication()->object(frame)->storyId;
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+
+    QAction *fill = w.action(QStringLiteral("insert.placeholder-text"));
+    QVERIFY(fill);
+    QVERIFY(fill->isEnabled());
+    QCOMPARE(fill->shortcut(), QKeySequence(Qt::Key_F5));
+    fill->trigger();
+    QApplication::processEvents();
+
+    const Text::Story *story = w.publication()->story(storyId);
+    QVERIFY(story);
+    QVERIFY(story->plainText().startsWith(QStringLiteral("Lorem ipsum"))
+            || story->plainText().contains(QStringLiteral("dolor")));
+    QVERIFY(story->paragraphCount() > 1);
+    // It is one undo entry, and undoing it empties the frame again.
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->story(storyId)->isEmpty());
+}
+
+void TestWindow::findAndReplaceWalksThePublication()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // Two stories on two pages, both with the word in them.
+    const QString first = w.publication()->addTextFrame(QRectF(40, 40, 300, 100));
+    {
+        Text::Story story = *w.publication()->storyForFrame(first);
+        story.insert(story.begin(), QStringLiteral("the red door"));
+        w.publication()->setStory(story);
+    }
+    w.publication()->addPage();
+    w.publication()->setCurrentPageIndex(1);
+    const QString second = w.publication()->addTextFrame(QRectF(40, 40, 300, 100));
+    {
+        Text::Story story = *w.publication()->storyForFrame(second);
+        story.insert(story.begin(), QStringLiteral("a red hat and a red coat"));
+        w.publication()->setStory(story);
+    }
+    // storyIdForFrame() and not object()->storyId: the first frame is on the
+    // page we have left, and Publication::object() only looks at the page the
+    // canvas is on.
+    const QString firstStory = w.publication()->storyIdForFrame(first);
+    const QString secondStory = w.publication()->storyIdForFrame(second);
+    QVERIFY(!firstStory.isEmpty());
+    QVERIFY(!secondStory.isEmpty());
+
+    // Replace All, across the publication rather than within one story.
+    Text::Find::Options options;
+    options.what = QStringLiteral("red");
+    int replaced = 0;
+    w.undoStack()->begin();
+    for (const QString &id : w.publication()->storyIds()) {
+        Text::Story story = *w.publication()->story(id);
+        const int here = Text::Find::replaceAll(story, options, QStringLiteral("blue"));
+        if (here == 0)
+            continue;
+        w.publication()->setStory(story);
+        replaced += here;
+    }
+    w.undoStack()->commit(QStringLiteral("Replace All"));
+    QCOMPARE(replaced, 3);
+    QCOMPARE(w.publication()->story(firstStory)->plainText(),
+             QStringLiteral("the blue door"));
+    QCOMPARE(w.publication()->story(secondStory)->plainText(),
+             QStringLiteral("a blue hat and a blue coat"));
+
+    // And it is one undo entry for the lot.
+    w.undoStack()->undo();
+    QCOMPARE(w.publication()->story(firstStory)->plainText(), QStringLiteral("the red door"));
+    QCOMPARE(w.publication()->story(secondStory)->plainText(),
+             QStringLiteral("a red hat and a red coat"));
+
+    // The dialog is reachable and has the controls the search needs.
+    QAction *find = w.action(QStringLiteral("edit.find-and-replace"));
+    QVERIFY(find);
+    QVERIFY(find->isEnabled());
+    QCOMPARE(find->shortcut(), QKeySequence(QStringLiteral("Ctrl+H")));
+}
+
+void TestWindow::theFormatPainterCarriesTextAndObjectFormatting()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    const QString source = w.publication()->addTextFrame(QRectF(40, 40, 200, 100));
+    const QString target = w.publication()->addTextFrame(QRectF(300, 40, 200, 100));
+    for (const QString &id : {source, target}) {
+        Text::Story story = *w.publication()->storyForFrame(id);
+        story.insert(story.begin(), QStringLiteral("some words here"));
+        w.publication()->setStory(story);
+    }
+    // Dress the source up: a fill on the frame and bold on the text.
+    {
+        PageObject frame = *w.publication()->object(source);
+        frame.fill = QColor(QStringLiteral("#ffdd00"));
+        w.publication()->updateObject(frame);
+        Text::Story story = *w.publication()->storyForFrame(source);
+        Text::CharFormat bold;
+        bold.bold = true;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), bold);
+        Text::ParaFormat centred;
+        centred.align = Text::Align::Centre;
+        story.applyParaFormat(Text::Range(story.begin(), story.end()), centred);
+        w.publication()->setStory(story);
+    }
+
+    w.canvas()->setSelection({source});
+    w.canvas()->beginTextEdit(source);
+    w.canvas()->textEditor()->selectAll();
+    QAction *painter = w.action(QStringLiteral("format.format-painter"));
+    QVERIFY(painter);
+    QVERIFY(painter->isEnabled());
+    QCOMPARE(painter->shortcut(), QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+    painter->trigger();
+    QVERIFY(w.isFormatPainterArmed());
+
+    // Click the other frame: both halves of the formatting go on, which is
+    // X9's new feature and the whole point of the tool.
+    w.canvas()->endTextEdit();
+    railButton(&w, QStringLiteral("pointer"))->click();
+    const QRectF box = w.publication()->object(target)->box;
+    const QPoint at = w.canvas()->toViewport(box.center()).toPoint();
+    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+    QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->object(target)->fill, QColor(QStringLiteral("#ffdd00")));
+    const Text::Story *painted = w.publication()->storyForFrame(target);
+    QVERIFY(painted->paragraphs.at(0).formatAt(0).bold.value_or(false));
+    QCOMPARE(*painted->paragraphs.at(0).format.align, Text::Align::Centre);
+    // It stays armed until it is put away (`X9` p. 66).
+    QVERIFY(w.isFormatPainterArmed());
+    painter->trigger();
+    QVERIFY(!w.isFormatPainterArmed());
+}
+
+void TestWindow::textWrapPushesTextAroundAnObject()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString frame = w.publication()->addTextFrame(QRectF(40, 40, 300, 460));
+    const QString storyId = w.publication()->object(frame)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(2, 4, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        w.publication()->setStory(story);
+    }
+    const int before = w.publication()->layoutFor(storyId).lineCount;
+    QVERIFY(!w.publication()->layoutFor(storyId).overflows);
+
+    // A picture over the top right of the frame, with a square wrap.
+    PageObject picture;
+    picture.type = ObjectType::Rectangle;
+    picture.box = QRectF(200, 40, 140, 90);
+    picture.fill = QColor(Qt::lightGray);
+    picture.wrap.mode = Text::WrapMode::Square;
+    picture.wrap.insetLeft = 6;
+    const QString pictureId = w.publication()->addObject(picture);
+    QApplication::processEvents();
+
+    const Text::Result &wrapped = w.publication()->layoutFor(storyId);
+    QVERIFY2(wrapped.lineCount > before, "the same words should need more lines");
+    for (const Text::Line &line : wrapped.frames.at(0).lines) {
+        if (line.top >= 130)
+            continue;
+        QVERIFY2(line.x + line.width <= 194.01,
+                 qPrintable(QStringLiteral("a line at %1 reaches %2")
+                                .arg(line.top)
+                                .arg(line.x + line.width)));
+    }
+
+    // The wrap outline is a separate, editable thing from the object's shape.
+    w.canvas()->setSelection({pictureId});
+    QAction *edit = w.action(QStringLiteral("text.edit-wrap-outline"));
+    QVERIFY(edit);
+    QVERIFY(edit->isEnabled());
+    edit->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->editingWrapOutline(), pictureId);
+    const QPainterPath outline = w.publication()->object(pictureId)->wrap.outline;
+    QVERIFY(!outline.isEmpty());
+    // Four nodes for a rectangle, in the object's own coordinates — so the
+    // outline moves and sizes with the object rather than being redrawn.
+    QCOMPARE(outline.toSubpathPolygons().first().size(), 5); // closed
+    QVERIFY(outline.boundingRect().topLeft() == QPointF(0, 0));
+}
+
+void TestWindow::aFrameSaysWhenItsTextOverflows()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // Big enough that shrinking the text can fit it, small enough that it
+    // does not fit at its own size: both halves of the behaviour need to be
+    // reachable for the test to say anything.
+    const QString frame = w.publication()->addTextFrame(QRectF(40, 40, 240, 90));
+    const QString storyId = w.publication()->object(frame)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(1, 4, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        w.publication()->setStory(story);
+    }
+    QVERIFY(w.publication()->storyOverflows(storyId));
+
+    // Shrink on overflow brings it back inside, and the scale it settled on is
+    // stored — so a reopened publication looks the same without re-deriving it.
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.autofit = Text::Autofit::ShrinkOnOverflow;
+        w.publication()->setStory(story);
+    }
+    QVERIFY(w.publication()->applyAutofit(storyId));
+    QVERIFY(w.publication()->story(storyId)->fitScale < 100.0);
+    QVERIFY(!w.publication()->storyOverflows(storyId));
+
+    // Auto-frame instead: frames and pages appear as the text needs them and
+    // go away again when it does not (X9's auto-flowing frames).
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.autofit = Text::Autofit::AutoFrame;
+        story.fitScale = 100.0;
+        w.publication()->setStory(story);
+    }
+    w.publication()->reflowAutoFrames(storyId);
+    QVERIFY(w.publication()->story(storyId)->frames.size() > 1);
+    QVERIFY(!w.publication()->storyOverflows(storyId));
+
+    const int grown = w.publication()->story(storyId)->frames.size();
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.paragraphs.clear();
+        Text::Paragraph one;
+        one.text = QStringLiteral("short");
+        one.normalise();
+        story.paragraphs.append(one);
+        w.publication()->setStory(story);
+    }
+    w.publication()->reflowAutoFrames(storyId);
+    QVERIFY2(w.publication()->story(storyId)->frames.size() < grown,
+             "the frames the shorter text does not need should have gone away");
+}
+
+void TestWindow::aHundredPageBookFlowsAndReopensIdentically()
+{
+    // The phase's own "done when", in the running application: a hundred-page
+    // book flowing through linked frames across spreads, hyphenated, saved,
+    // reopened, and not one line in a different place.
+    const QString file = m_dir.filePath(QStringLiteral("the-book.pagc"));
+    QVector<QPair<int, double>> before; // (line start, baseline) in flow order
+    int pages = 0;
+    QString storyId;
+
+    {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+        // A facing-page publication, a frame inside the margins on page one,
+        // and a manuscript poured into it.
+        Doc::PageSetup setup = w.publication()->setup();
+        setup.facingPages = true;
+        w.publication()->setSetup(setup);
+
+        const QRectF margins = w.publication()->setup().marginRect();
+        const QString first = w.publication()->addTextFrame(margins);
+        storyId = w.publication()->object(first)->storyId;
+        {
+            Text::Story story = *w.publication()->story(storyId);
+            story = Text::Story::fromPlainText(storyId, Text::Placeholder::text(680, 5, 0));
+            story.addFrame(first);
+            for (Text::Paragraph &paragraph : story.paragraphs)
+                paragraph.style = QStringLiteral("Body");
+            Text::ParaFormat body;
+            body.hyphenate = true;
+            body.align = Text::Align::Justify;
+            story.applyParaFormat(Text::Range(story.begin(), story.end()), body);
+            w.publication()->setStory(story);
+        }
+
+        QElapsedTimer timer;
+        timer.start();
+        const int added = w.publication()->autoFlow(first, true);
+        QVERIFY2(added > 90, qPrintable(QStringLiteral("AutoFlow only added %1 frames")
+                                            .arg(added)));
+        QVERIFY(!w.publication()->storyOverflows(storyId));
+        QVERIFY2(timer.elapsed() < 60000,
+                 qPrintable(QStringLiteral("AutoFlow took %1 ms").arg(timer.elapsed())));
+
+        pages = w.publication()->pageCount();
+        QVERIFY2(pages > 95, qPrintable(QStringLiteral("%1 pages").arg(pages)));
+        // It crosses spreads: the frames are on left-hand and right-hand
+        // pages alike.
+        bool left = false;
+        bool right = false;
+        for (const QString &frameId : w.publication()->story(storyId)->frames) {
+            const Doc::Publication::FrameSite site = w.publication()->frameSite(frameId);
+            if (site.page < 0)
+                continue;
+            if (w.publication()->isRightHandPage(site.page))
+                right = true;
+            else
+                left = true;
+        }
+        QVERIFY(left);
+        QVERIFY(right);
+
+        for (const Text::Line *line : w.publication()->layoutFor(storyId).allLines())
+            before.append({line->start, line->baseline});
+        QVERIFY2(before.size() > 4000, qPrintable(QStringLiteral("%1 lines")
+                                                      .arg(before.size())));
+
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+    }
+
+    {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+
+        QCOMPARE(w.publication()->pageCount(), pages);
+        const Text::Story *story = w.publication()->story(storyId);
+        QVERIFY2(story, "the story should have come back under the same id");
+        QVERIFY(!w.publication()->storyOverflows(storyId));
+
+        const QVector<const Text::Line *> after =
+            w.publication()->layoutFor(storyId).allLines();
+        QCOMPARE(after.size(), before.size());
+        for (int i = 0; i < after.size(); ++i) {
+            QCOMPARE(after.at(i)->start, before.at(i).first);
+            QCOMPARE(after.at(i)->baseline, before.at(i).second);
+        }
+    }
 }
 
 QTEST_MAIN(TestWindow)

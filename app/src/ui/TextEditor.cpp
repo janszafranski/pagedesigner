@@ -241,6 +241,56 @@ void TextEditor::selectParagraphAt(const QPointF &pagePoint)
     m_dragging = false;
 }
 
+bool TextEditor::isInSelection(const QPointF &pagePoint) const
+{
+    const Text::Result *laid = result();
+    if (!laid || !hasSelection())
+        return false;
+    const QString frameId = frameAt(pagePoint);
+    if (frameId.isEmpty())
+        return false;
+    for (const QRectF &rect : Text::selectionRects(*laid, selection(), frameId))
+        if (rect.adjusted(-1, -1, 1, 1).contains(pagePoint))
+            return true;
+    return false;
+}
+
+bool TextEditor::dropTextAt(const QPointF &pagePoint, bool copy)
+{
+    const Text::Result *laid = result();
+    const Text::Story *current = story();
+    if (!laid || !current || !hasSelection())
+        return false;
+    const QString frameId = frameAt(pagePoint);
+    if (frameId.isEmpty())
+        return false;
+
+    const Text::Range range = selection();
+    const Text::Caret target = Text::caretAt(*laid, frameId, pagePoint);
+    const int from = current->toOffset(range.from);
+    const int to = current->toOffset(range.to);
+    int at = current->toOffset(target);
+    if (at >= from && at <= to)
+        return false; // dropped on itself
+
+    const QString moved = current->textOf(range);
+    // Moving out of the middle of a story shifts everything after it, so the
+    // drop point is corrected before the removal rather than after it: the
+    // alternative is an off-by-the-length-of-the-selection bug that only
+    // shows up when dragging text forwards.
+    if (!copy && at > to)
+        at -= (to - from);
+
+    edit(
+        [&](Text::Story &story) {
+            if (!copy)
+                story.remove(Text::Range(story.fromOffset(from), story.fromOffset(to)));
+            return story.insert(story.fromOffset(at), moved);
+        },
+        copy ? QStringLiteral("Copy Text") : QStringLiteral("Move Text"));
+    return true;
+}
+
 void TextEditor::selectAll()
 {
     const Text::Story *story = this->story();

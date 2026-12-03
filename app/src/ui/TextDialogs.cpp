@@ -1,0 +1,1360 @@
+#include "TextDialogs.h"
+
+#include "../doc/Publication.h"
+#include "../doc/UndoStack.h"
+#include "../text/FindReplace.h"
+#include "../text/Hyphenator.h"
+#include "../text/SpellChecker.h"
+#include "../text/TextLayout.h"
+#include "CanvasView.h"
+#include "TextEditor.h"
+#include "TextPanels.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QStringDecoder>
+#include <QTableWidget>
+#include <QVBoxLayout>
+
+using Doc::PageObject;
+
+namespace TextDialogs {
+
+namespace {
+
+QDialog *makeDialog(QWidget *parent, const QString &title, const QString &objectName)
+{
+    auto *dialog = new QDialog(parent);
+    dialog->setWindowTitle(title);
+    dialog->setObjectName(objectName);
+    dialog->setModal(true);
+    return dialog;
+}
+
+QDialogButtonBox *buttons(QDialog *dialog, QDialogButtonBox::StandardButtons which =
+                                               QDialogButtonBox::Ok | QDialogButtonBox::Cancel)
+{
+    auto *box = new QDialogButtonBox(which, dialog);
+    QObject::connect(box, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    return box;
+}
+
+/** Every text frame named in @a ids that is on the current page or master. */
+QVector<PageObject> framesOf(Doc::Publication *publication, const QStringList &ids)
+{
+    QVector<PageObject> out;
+    if (!publication)
+        return out;
+    for (const QString &id : ids) {
+        const PageObject *object = publication->object(id);
+        if (object && Doc::isTextual(object->type))
+            out.append(*object);
+    }
+    return out;
+}
+
+QDoubleSpinBox *points(QWidget *parent, double from, double to, double value)
+{
+    auto *box = new QDoubleSpinBox(parent);
+    box->setRange(from, to);
+    box->setDecimals(2);
+    box->setSuffix(QStringLiteral(" pt"));
+    box->setValue(value);
+    return box;
+}
+
+/** A panel in a window, with Close. The Character and Paragraph dialogs are
+ *  the panels: the specification lists the same controls for both, because
+ *  they are the same operations reached two ways. */
+bool panelDialog(QWidget *parent, CanvasView *canvas, TextPanel *panel, const QString &title,
+                 const QString &objectName)
+{
+    QDialog *dialog = makeDialog(parent, title, objectName);
+    auto *layout = new QVBoxLayout(dialog);
+    panel->setParent(dialog);
+    panel->setCanvas(canvas);
+    auto *scroll = new QScrollArea(dialog);
+    scroll->setWidget(panel);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    layout->addWidget(scroll, 1);
+    layout->addWidget(buttons(dialog, QDialogButtonBox::Close));
+    dialog->resize(360, 560);
+    // The panel writes through as it is used, so there is nothing to apply on
+    // close and nothing to lose on cancel — which is why the only button is
+    // Close.
+    dialog->exec();
+    dialog->deleteLater();
+    return true;
+}
+
+} // namespace
+
+bool character(QWidget *parent, CanvasView *canvas)
+{
+    return panelDialog(parent, canvas, new CharacterPanel, QStringLiteral("Character"),
+                       QStringLiteral("dialog:character"));
+}
+
+bool paragraph(QWidget *parent, CanvasView *canvas)
+{
+    return panelDialog(parent, canvas, new ParagraphPanel, QStringLiteral("Paragraph"),
+                       QStringLiteral("dialog:paragraph"));
+}
+
+// ------------------------------------------------------- frame properties ---
+
+bool frameProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                     const QStringList &frameIds)
+{
+    const QVector<PageObject> frames = framesOf(publication, frameIds);
+    if (frames.isEmpty()) {
+        QMessageBox::information(parent, QStringLiteral("Text Frame Properties"),
+                                 QStringLiteral("Select a text frame first."));
+        return false;
+    }
+    const PageObject &first = frames.first();
+    const Text::Story *story = publication->storyForFrame(first.id);
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Text Frame Properties"),
+                                 QStringLiteral("dialog:frame-properties"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *inset = points(dialog, 0, 300, first.style.inset);
+    inset->setObjectName(QStringLiteral("frame:inset"));
+    form->addRow(QStringLiteral("Margin inside the frame"), inset);
+
+    auto *columns = new QSpinBox(dialog);
+    columns->setRange(1, 20);
+    columns->setValue(qMax(1, first.style.columns));
+    columns->setObjectName(QStringLiteral("frame:columns"));
+    form->addRow(QStringLiteral("Columns"), columns);
+
+    auto *gap = points(dialog, 0, 300, first.style.columnGap);
+    gap->setObjectName(QStringLiteral("frame:columnGap"));
+    form->addRow(QStringLiteral("Gutter between columns"), gap);
+
+    auto *balance = new QCheckBox(QStringLiteral("Even the columns out"), dialog);
+    balance->setChecked(first.balanceColumns);
+    balance->setObjectName(QStringLiteral("frame:balance"));
+    form->addRow(QString(), balance);
+
+    // X9's Autofit Options, on the frame's story because that is what they
+    // act on: a chain of frames fits or overflows as one thing.
+    auto *autofit = new QComboBox(dialog);
+    autofit->addItem(QStringLiteral("No autofit"), int(Text::Autofit::None));
+    autofit->addItem(QStringLiteral("Shrink the text on overflow"),
+                     int(Text::Autofit::ShrinkOnOverflow));
+    autofit->addItem(QStringLiteral("Autofit — shrink or grow to fill"),
+                     int(Text::Autofit::Autofit));
+    autofit->addItem(QStringLiteral("Auto-frame — make and remove frames"),
+                     int(Text::Autofit::AutoFrame));
+    autofit->setCurrentIndex(
+        autofit->findData(int(story ? story->autofit : Text::Autofit::None)));
+    autofit->setObjectName(QStringLiteral("frame:autofit"));
+    form->addRow(QStringLiteral("When the text does not fit"), autofit);
+
+    auto *status = new QLabel(dialog);
+    status->setWordWrap(true);
+    if (story) {
+        const Text::Result &laid = publication->layoutFor(story->id);
+        status->setText(QStringLiteral("This story runs through %1 frame%2 and is %3.")
+                            .arg(story->frames.size())
+                            .arg(story->frames.size() == 1 ? QString() : QStringLiteral("s"),
+                                 laid.overflows ? QStringLiteral("overflowing")
+                                                : QStringLiteral("all showing")));
+    }
+    layout->addWidget(status);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    const double newInset = inset->value();
+    const int newColumns = columns->value();
+    const double newGap = gap->value();
+    const bool newBalance = balance->isChecked();
+    const auto newAutofit = Text::Autofit(autofit->currentData().toInt());
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    undo->begin();
+    for (const PageObject &frame : frames) {
+        PageObject edited = frame;
+        edited.style.inset = newInset;
+        edited.style.columns = newColumns;
+        edited.style.columnGap = newGap;
+        edited.balanceColumns = newBalance;
+        publication->updateObject(edited);
+        if (const Text::Story *each = publication->storyForFrame(frame.id)) {
+            if (each->autofit != newAutofit) {
+                Text::Story updated = *each;
+                updated.autofit = newAutofit;
+                updated.fitScale = 100.0;
+                publication->setStory(updated);
+                publication->applyAutofit(updated.id);
+            }
+        }
+    }
+    undo->commit(QStringLiteral("Text Frame Properties"));
+    undo->breakMerge();
+    return true;
+}
+
+bool frameColumns(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                  const QStringList &frameIds)
+{
+    const QVector<PageObject> frames = framesOf(publication, frameIds);
+    if (frames.isEmpty()) {
+        QMessageBox::information(parent, QStringLiteral("Frame Columns"),
+                                 QStringLiteral("Select a text frame first."));
+        return false;
+    }
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Frame Columns"),
+                                 QStringLiteral("dialog:frame-columns"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+    auto *columns = new QSpinBox(dialog);
+    columns->setRange(1, 20);
+    columns->setValue(qMax(1, frames.first().style.columns));
+    columns->setObjectName(QStringLiteral("columns:count"));
+    form->addRow(QStringLiteral("Number of columns"), columns);
+    auto *gap = points(dialog, 0, 300, frames.first().style.columnGap);
+    gap->setObjectName(QStringLiteral("columns:gap"));
+    form->addRow(QStringLiteral("Gutter"), gap);
+    auto *balance = new QCheckBox(QStringLiteral("Even the columns out"), dialog);
+    balance->setChecked(frames.first().balanceColumns);
+    form->addRow(QString(), balance);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    const int count = columns->value();
+    const double gutter = gap->value();
+    const bool even = balance->isChecked();
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    undo->begin();
+    for (const PageObject &frame : frames) {
+        PageObject edited = frame;
+        edited.style.columns = count;
+        edited.style.columnGap = gutter;
+        edited.balanceColumns = even;
+        publication->updateObject(edited);
+    }
+    undo->commit(QStringLiteral("Frame Columns"));
+    undo->breakMerge();
+    return true;
+}
+
+// ------------------------------------------------------------- text wrap ---
+
+bool textWrap(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+              const QStringList &objectIds)
+{
+    QVector<PageObject> objects;
+    for (const QString &id : objectIds)
+        if (const PageObject *object = publication->object(id))
+            objects.append(*object);
+    if (objects.isEmpty()) {
+        QMessageBox::information(parent, QStringLiteral("Text Wrap"),
+                                 QStringLiteral("Select an object first."));
+        return false;
+    }
+    const Doc::TextWrap &was = objects.first().wrap;
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Text Wrap"),
+                                 QStringLiteral("dialog:text-wrap"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *mode = new QComboBox(dialog);
+    mode->addItem(QStringLiteral("None — text runs under the object"),
+                  int(Text::WrapMode::None));
+    mode->addItem(QStringLiteral("Square — keep out of its box"), int(Text::WrapMode::Square));
+    mode->addItem(QStringLiteral("Tight — keep out of its wrap outline"),
+                  int(Text::WrapMode::Tight));
+    mode->addItem(QStringLiteral("Above and below"), int(Text::WrapMode::Jump));
+    mode->addItem(QStringLiteral("Left only"), int(Text::WrapMode::Left));
+    mode->addItem(QStringLiteral("Right only"), int(Text::WrapMode::Right));
+    mode->setCurrentIndex(mode->findData(int(was.mode)));
+    mode->setObjectName(QStringLiteral("wrap:mode"));
+    form->addRow(QStringLiteral("Wrap"), mode);
+
+    auto *left = points(dialog, 0, 300, was.insetLeft);
+    auto *right = points(dialog, 0, 300, was.insetRight);
+    auto *top = points(dialog, 0, 300, was.insetTop);
+    auto *bottom = points(dialog, 0, 300, was.insetBottom);
+    left->setObjectName(QStringLiteral("wrap:left"));
+    form->addRow(QStringLiteral("Distance, left"), left);
+    form->addRow(QStringLiteral("Distance, right"), right);
+    form->addRow(QStringLiteral("Distance, above"), top);
+    form->addRow(QStringLiteral("Distance, below"), bottom);
+
+    auto *note = new QLabel(
+        was.outline.isEmpty()
+            ? QStringLiteral("This object has no wrap outline of its own, so a tight wrap "
+                             "uses its shape. Text ▸ Edit Wrap Outline draws one — the wrap "
+                             "outline and the crop outline are separate things.")
+            : QStringLiteral("This object has its own wrap outline, which is not its crop "
+                             "outline. Text ▸ Edit Wrap Outline changes it."),
+        dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    Doc::TextWrap wrap = was;
+    wrap.mode = Text::WrapMode(mode->currentData().toInt());
+    wrap.insetLeft = left->value();
+    wrap.insetRight = right->value();
+    wrap.insetTop = top->value();
+    wrap.insetBottom = bottom->value();
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    undo->begin();
+    for (const PageObject &object : objects) {
+        PageObject edited = object;
+        edited.wrap.mode = wrap.mode;
+        edited.wrap.insetLeft = wrap.insetLeft;
+        edited.wrap.insetRight = wrap.insetRight;
+        edited.wrap.insetTop = wrap.insetTop;
+        edited.wrap.insetBottom = wrap.insetBottom;
+        publication->updateObject(edited);
+    }
+    undo->commit(QStringLiteral("Text Wrap"));
+    undo->breakMerge();
+    return true;
+}
+
+// -------------------------------------------------- bullets, numbers, tabs ---
+
+bool bulletsAndNumbering(QWidget *parent, CanvasView *canvas)
+{
+    TextEditor *text = canvas ? canvas->textEditor() : nullptr;
+    if (!text || !text->isActive()) {
+        QMessageBox::information(parent, QStringLiteral("Bullets and Numbering"),
+                                 QStringLiteral("Put the caret in some text first."));
+        return false;
+    }
+    const Text::ResolvedPara was = text->resolvedParaFormat();
+    const Text::ListLevel wasLevel = was.list.level(was.listLevel);
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Bullets and Numbering"),
+                                 QStringLiteral("dialog:bullets"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *kind = new QComboBox(dialog);
+    kind->addItem(QStringLiteral("None"), int(Text::ListKind::None));
+    kind->addItem(QStringLiteral("Bulleted"), int(Text::ListKind::Bullet));
+    kind->addItem(QStringLiteral("Numbered"), int(Text::ListKind::Number));
+    kind->setCurrentIndex(kind->findData(int(was.list.isEmpty() ? Text::ListKind::None
+                                                                : wasLevel.kind)));
+    kind->setObjectName(QStringLiteral("bullets:kind"));
+    form->addRow(QStringLiteral("List"), kind);
+
+    auto *level = new QSpinBox(dialog);
+    level->setRange(1, 9);
+    level->setValue(was.listLevel + 1);
+    level->setObjectName(QStringLiteral("bullets:level"));
+    form->addRow(QStringLiteral("Level"), level);
+
+    auto *bullet = new QLineEdit(wasLevel.bullet, dialog);
+    bullet->setObjectName(QStringLiteral("bullets:character"));
+    form->addRow(QStringLiteral("Bullet character"), bullet);
+
+    auto *format = new QComboBox(dialog);
+    format->addItem(QStringLiteral("1, 2, 3"), int(Text::NumberFormat::Arabic));
+    format->addItem(QStringLiteral("I, II, III"), int(Text::NumberFormat::RomanUpper));
+    format->addItem(QStringLiteral("i, ii, iii"), int(Text::NumberFormat::RomanLower));
+    format->addItem(QStringLiteral("A, B, C"), int(Text::NumberFormat::AlphaUpper));
+    format->addItem(QStringLiteral("a, b, c"), int(Text::NumberFormat::AlphaLower));
+    format->setCurrentIndex(format->findData(int(wasLevel.format)));
+    format->setObjectName(QStringLiteral("bullets:format"));
+    form->addRow(QStringLiteral("Numbering"), format);
+
+    auto *startAt = new QSpinBox(dialog);
+    startAt->setRange(1, 99999);
+    startAt->setValue(wasLevel.startAt);
+    form->addRow(QStringLiteral("Start at"), startAt);
+
+    auto *prefix = new QLineEdit(wasLevel.prefix, dialog);
+    auto *suffix = new QLineEdit(wasLevel.suffix, dialog);
+    form->addRow(QStringLiteral("Before the number"), prefix);
+    form->addRow(QStringLiteral("After the number"), suffix);
+
+    auto *parents = new QCheckBox(QStringLiteral("Include the levels above: 1.2.3"), dialog);
+    parents->setChecked(wasLevel.includeParentNumbers);
+    form->addRow(QString(), parents);
+
+    auto *markerIndent = points(dialog, -300, 300, wasLevel.markerIndent);
+    auto *textIndent = points(dialog, -300, 300, wasLevel.textIndent);
+    form->addRow(QStringLiteral("Marker at"), markerIndent);
+    form->addRow(QStringLiteral("Text at"), textIndent);
+
+    layout->addWidget(buttons(dialog));
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+
+    const auto chosenKind = Text::ListKind(kind->currentData().toInt());
+    Text::ListLevel chosen;
+    chosen.kind = chosenKind;
+    chosen.bullet = bullet->text().isEmpty() ? QString(QChar(0x2022)) : bullet->text();
+    chosen.format = Text::NumberFormat(format->currentData().toInt());
+    chosen.startAt = startAt->value();
+    chosen.prefix = prefix->text();
+    chosen.suffix = suffix->text();
+    chosen.includeParentNumbers = parents->isChecked();
+    chosen.markerIndent = markerIndent->value();
+    chosen.textIndent = textIndent->value();
+    const int chosenLevel = level->value() - 1;
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    Text::ParaFormat applied;
+    if (chosenKind == Text::ListKind::None) {
+        applied.list = Text::ListFormat();
+        applied.listLevel = 0;
+    } else {
+        // The whole scheme is kept and only the level being edited is
+        // replaced, so a three-level list stays a three-level list.
+        Text::ListFormat scheme = was.list;
+        if (scheme.levels.isEmpty())
+            scheme = chosenKind == Text::ListKind::Bullet ? Text::ListFormat::bullets()
+                                                          : Text::ListFormat::numbers();
+        while (scheme.levels.size() <= chosenLevel)
+            scheme.levels.append(chosen);
+        scheme.levels[chosenLevel] = chosen;
+        applied.list = scheme;
+        applied.listLevel = chosenLevel;
+    }
+    text->applyParaFormat(applied, QStringLiteral("Bullets and Numbering"));
+    return true;
+}
+
+bool tabs(QWidget *parent, CanvasView *canvas)
+{
+    TextEditor *text = canvas ? canvas->textEditor() : nullptr;
+    if (!text || !text->isActive()) {
+        QMessageBox::information(parent, QStringLiteral("Tabs"),
+                                 QStringLiteral("Put the caret in some text first."));
+        return false;
+    }
+    const Text::ResolvedPara was = text->resolvedParaFormat();
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Tabs"), QStringLiteral("dialog:tabs"));
+    auto *layout = new QVBoxLayout(dialog);
+
+    auto *table = new QTableWidget(0, 3, dialog);
+    table->setHorizontalHeaderLabels(
+        {QStringLiteral("Position"), QStringLiteral("Kind"), QStringLiteral("Leader")});
+    table->setObjectName(QStringLiteral("tabs:table"));
+    const auto addRow = [table](const Text::TabStop &stop) {
+        const int row = table->rowCount();
+        table->insertRow(row);
+        table->setItem(row, 0, new QTableWidgetItem(QString::number(stop.position, 'f', 2)));
+        auto *kind = new QComboBox(table);
+        kind->addItem(QStringLiteral("Left"), int(Text::TabKind::Left));
+        kind->addItem(QStringLiteral("Centre"), int(Text::TabKind::Centre));
+        kind->addItem(QStringLiteral("Right"), int(Text::TabKind::Right));
+        kind->addItem(QStringLiteral("Decimal"), int(Text::TabKind::Decimal));
+        kind->setCurrentIndex(kind->findData(int(stop.kind)));
+        table->setCellWidget(row, 1, kind);
+        table->setItem(row, 2,
+                       new QTableWidgetItem(stop.leader.isNull() ? QString()
+                                                                 : QString(stop.leader)));
+    };
+    for (const Text::TabStop &stop : was.tabs)
+        addRow(stop);
+    layout->addWidget(table, 1);
+
+    auto *buttonsRow = new QHBoxLayout;
+    auto *add = new QPushButton(QStringLiteral("Add"), dialog);
+    add->setObjectName(QStringLiteral("tabs:add"));
+    auto *remove = new QPushButton(QStringLiteral("Remove"), dialog);
+    buttonsRow->addWidget(add);
+    buttonsRow->addWidget(remove);
+    buttonsRow->addStretch(1);
+    layout->addLayout(buttonsRow);
+
+    auto *form = new QFormLayout;
+    auto *defaultWidth = points(dialog, 1, 300, was.defaultTabWidth);
+    defaultWidth->setObjectName(QStringLiteral("tabs:default"));
+    form->addRow(QStringLiteral("Default tab every"), defaultWidth);
+    layout->addLayout(form);
+    layout->addWidget(buttons(dialog));
+
+    QObject::connect(add, &QPushButton::clicked, dialog, [&] {
+        Text::TabStop stop;
+        stop.position = table->rowCount() == 0 ? 36.0
+                                               : table->item(table->rowCount() - 1, 0)
+                                                         ->text()
+                                                         .toDouble()
+                                                     + 36.0;
+        addRow(stop);
+    });
+    QObject::connect(remove, &QPushButton::clicked, dialog, [table] {
+        if (table->currentRow() >= 0)
+            table->removeRow(table->currentRow());
+    });
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    QVector<Text::TabStop> stops;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        Text::TabStop stop;
+        stop.position = table->item(row, 0) ? table->item(row, 0)->text().toDouble() : 0;
+        if (auto *kind = qobject_cast<QComboBox *>(table->cellWidget(row, 1)))
+            stop.kind = Text::TabKind(kind->currentData().toInt());
+        const QString leader = table->item(row, 2) ? table->item(row, 2)->text() : QString();
+        if (!leader.isEmpty())
+            stop.leader = leader.at(0);
+        stops.append(stop);
+    }
+    const double width = defaultWidth->value();
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    std::sort(stops.begin(), stops.end(),
+              [](const Text::TabStop &a, const Text::TabStop &b) {
+                  return a.position < b.position;
+              });
+    Text::ParaFormat format;
+    format.tabs = stops;
+    format.defaultTabWidth = width;
+    text->applyParaFormat(format, QStringLiteral("Tabs"));
+    return true;
+}
+
+// --------------------------------------------------------- baseline grid ---
+
+bool baselineGrid(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (!publication)
+        return false;
+    const Doc::PageSetup was = publication->setup();
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Baseline Grid"),
+                                 QStringLiteral("dialog:baseline-grid"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+    auto *spacing = points(dialog, 1, 300, was.baselineSpacing > 0 ? was.baselineSpacing : 14.0);
+    spacing->setObjectName(QStringLiteral("baseline:spacing"));
+    form->addRow(QStringLiteral("Line spacing"), spacing);
+    auto *start = points(dialog, 0, 3000, was.baselineStart);
+    start->setObjectName(QStringLiteral("baseline:start"));
+    form->addRow(QStringLiteral("First baseline at"), start);
+
+    auto *note = new QLabel(
+        QStringLiteral("A paragraph only sits on the grid when it is set to. The Paragraph "
+                       "panel's “Lock to the baseline grid” does that, and Text ▸ Lock to "
+                       "Baseline does it to the paragraph the caret is in."),
+        dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    const double newSpacing = spacing->value();
+    const double newStart = start->value();
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    Doc::PageSetup setup = was;
+    setup.baselineSpacing = newSpacing;
+    setup.baselineStart = newStart;
+    undo->begin();
+    publication->setSetup(setup);
+    undo->commit(QStringLiteral("Baseline Grid"));
+    undo->breakMerge();
+    return true;
+}
+
+// ----------------------------------------------------------- hyphenation ---
+
+bool hyphenation(QWidget *parent, CanvasView *canvas)
+{
+    TextEditor *text = canvas ? canvas->textEditor() : nullptr;
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    if (!publication)
+        return false;
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Hyphenation"),
+                                 QStringLiteral("dialog:hyphenation"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    const Text::ResolvedPara was = text && text->isActive() ? text->resolvedParaFormat()
+                                                            : Text::ResolvedPara();
+    auto *on = new QCheckBox(QStringLiteral("Hyphenate this paragraph"), dialog);
+    on->setChecked(was.hyphenate);
+    on->setObjectName(QStringLiteral("hyphenation:on"));
+    form->addRow(QString(), on);
+    auto *minWord = new QSpinBox(dialog);
+    minWord->setRange(3, 20);
+    minWord->setValue(was.hyphenMinWord);
+    form->addRow(QStringLiteral("Shortest word to break"), minWord);
+    auto *prefix = new QSpinBox(dialog);
+    prefix->setRange(1, 10);
+    prefix->setValue(was.hyphenMinPrefix);
+    prefix->setObjectName(QStringLiteral("hyphenation:prefix"));
+    form->addRow(QStringLiteral("Letters before the break"), prefix);
+    auto *suffix = new QSpinBox(dialog);
+    suffix->setRange(1, 10);
+    suffix->setValue(was.hyphenMinSuffix);
+    form->addRow(QStringLiteral("Letters after the break"), suffix);
+    auto *consecutive = new QSpinBox(dialog);
+    consecutive->setRange(0, 10);
+    consecutive->setValue(was.hyphenMaxConsecutive);
+    consecutive->setSpecialValueText(QStringLiteral("no limit"));
+    form->addRow(QStringLiteral("Hyphens in a row, at most"), consecutive);
+
+    // What we actually found, named. With no dictionary the honest answer is
+    // "nothing was hyphenated", and this is where it is said rather than left
+    // for the user to deduce from flush-right ragged text.
+    const QHash<QString, QString> found = Text::Hyphenator::available();
+    QString report;
+    if (found.isEmpty()) {
+        report = QStringLiteral(
+            "No hyphenation dictionary was found, so nothing is hyphenated. These are "
+            "system files and are not shipped with the application — install the Hunspell "
+            "hyphenation dictionary for your language (hyph_en_GB.dic and the like) and it "
+            "will be picked up. Looked in:\n  %1")
+                     .arg(Text::Hyphenator::searchPaths().join(QStringLiteral("\n  ")));
+    } else {
+        QStringList languages = found.keys();
+        languages.sort();
+        report = QStringLiteral("Dictionaries found for: %1.")
+                     .arg(languages.join(QStringLiteral(", ")));
+    }
+    auto *note = new QLabel(report, dialog);
+    note->setWordWrap(true);
+    note->setObjectName(QStringLiteral("hyphenation:report"));
+    layout->addWidget(note);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    Text::ParaFormat format;
+    format.hyphenate = on->isChecked();
+    format.hyphenMinWord = minWord->value();
+    format.hyphenMinPrefix = prefix->value();
+    format.hyphenMinSuffix = suffix->value();
+    format.hyphenMaxConsecutive = consecutive->value();
+    dialog->deleteLater();
+    if (!accepted || !text || !text->isActive())
+        return false;
+    text->applyParaFormat(format, QStringLiteral("Hyphenation"));
+    return true;
+}
+
+// ----------------------------------------------------------- spell check ---
+
+bool spellCheck(QWidget *parent, CanvasView *canvas)
+{
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    if (!publication)
+        return false;
+
+    auto *checker = new Text::SpellChecker;
+    const QString language = publication->textStyles().baseChar().language;
+    const bool ready = Text::SpellChecker::isSupported() && checker->setLanguage(language)
+        && checker->isAvailable();
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Spell Check"),
+                                 QStringLiteral("dialog:spell-check"));
+    auto *layout = new QVBoxLayout(dialog);
+
+    if (!ready) {
+        auto *note = new QLabel(
+            Text::SpellChecker::isSupported()
+                ? QStringLiteral("No dictionary was found for %1. Spelling dictionaries are "
+                                 "system files and are not shipped with the application — "
+                                 "install the Hunspell dictionary for your language and it "
+                                 "will be picked up.")
+                      .arg(language)
+                : QStringLiteral("This build has no spell checker: Hunspell was not found "
+                                 "when it was compiled."),
+            dialog);
+        note->setWordWrap(true);
+        note->setObjectName(QStringLiteral("spell:unavailable"));
+        layout->addWidget(note);
+        layout->addWidget(buttons(dialog, QDialogButtonBox::Close));
+        dialog->exec();
+        dialog->deleteLater();
+        delete checker;
+        return false;
+    }
+
+    // Every misspelling in the publication, story by story, in flow order.
+    struct Found
+    {
+        QString storyId;
+        Text::Misspelling miss;
+    };
+    QVector<Found> all;
+    for (const QString &storyId : publication->storyIds()) {
+        const Text::Story *story = publication->story(storyId);
+        if (!story)
+            continue;
+        for (const Text::Misspelling &miss : checker->check(story->plainText()))
+            all.append({storyId, miss});
+    }
+
+    auto *list = new QListWidget(dialog);
+    list->setObjectName(QStringLiteral("spell:list"));
+    for (const Found &one : all)
+        list->addItem(one.miss.word);
+    layout->addWidget(list, 1);
+
+    auto *suggestions = new QListWidget(dialog);
+    suggestions->setObjectName(QStringLiteral("spell:suggestions"));
+    layout->addWidget(suggestions, 1);
+
+    auto *replacement = new QLineEdit(dialog);
+    replacement->setObjectName(QStringLiteral("spell:replacement"));
+    layout->addWidget(replacement);
+
+    auto *row = new QHBoxLayout;
+    auto *change = new QPushButton(QStringLiteral("Change"), dialog);
+    change->setObjectName(QStringLiteral("spell:change"));
+    auto *ignore = new QPushButton(QStringLiteral("Ignore All"), dialog);
+    auto *add = new QPushButton(QStringLiteral("Add to Dictionary"), dialog);
+    row->addWidget(change);
+    row->addWidget(ignore);
+    row->addWidget(add);
+    layout->addLayout(row);
+    layout->addWidget(buttons(dialog, QDialogButtonBox::Close));
+
+    auto *status = new QLabel(dialog);
+    status->setText(all.isEmpty() ? QStringLiteral("No misspellings found.")
+                                  : QStringLiteral("%1 word%2 to look at.")
+                                        .arg(all.size())
+                                        .arg(all.size() == 1 ? QString()
+                                                             : QStringLiteral("s")));
+    layout->addWidget(status);
+
+    int changed = 0;
+    QObject::connect(list, &QListWidget::currentRowChanged, dialog, [&](int row) {
+        suggestions->clear();
+        replacement->clear();
+        if (row < 0 || row >= all.size())
+            return;
+        suggestions->addItems(all.at(row).miss.suggestions);
+        if (!all.at(row).miss.suggestions.isEmpty())
+            replacement->setText(all.at(row).miss.suggestions.first());
+    });
+    QObject::connect(suggestions, &QListWidget::currentTextChanged, replacement,
+                     &QLineEdit::setText);
+    QObject::connect(change, &QPushButton::clicked, dialog, [&] {
+        const int row = list->currentRow();
+        if (row < 0 || row >= all.size() || replacement->text().isEmpty())
+            return;
+        const Found one = all.at(row);
+        const Text::Story *story = publication->story(one.storyId);
+        if (!story)
+            return;
+        Text::Story copy = *story;
+        const Text::Range range(copy.fromOffset(one.miss.offset),
+                                copy.fromOffset(one.miss.offset + one.miss.length));
+        Text::Find::replace(copy, range, replacement->text());
+        if (Doc::UndoStack *undo = canvas->undoStack())
+            undo->begin();
+        publication->setStory(copy);
+        if (Doc::UndoStack *undo = canvas->undoStack()) {
+            undo->commit(QStringLiteral("Correct Spelling"));
+            undo->breakMerge();
+        }
+        ++changed;
+        // The offsets after this one moved, so the list is rebuilt rather
+        // than patched: a stale offset would correct the wrong word.
+        const int shift = replacement->text().size() - one.miss.length;
+        for (int i = row + 1; i < all.size(); ++i)
+            if (all[i].storyId == one.storyId)
+                all[i].miss.offset += shift;
+        delete list->takeItem(row);
+        all.remove(row);
+    });
+    QObject::connect(ignore, &QPushButton::clicked, dialog, [&] {
+        const int row = list->currentRow();
+        if (row < 0 || row >= all.size())
+            return;
+        const QString word = all.at(row).miss.word;
+        checker->ignore(word);
+        for (int i = all.size() - 1; i >= 0; --i) {
+            if (all.at(i).miss.word != word)
+                continue;
+            delete list->takeItem(i);
+            all.remove(i);
+        }
+    });
+    QObject::connect(add, &QPushButton::clicked, dialog, [&] {
+        const int row = list->currentRow();
+        if (row < 0 || row >= all.size())
+            return;
+        checker->addToDictionary(all.at(row).miss.word);
+        delete list->takeItem(row);
+        all.remove(row);
+    });
+
+    if (!all.isEmpty())
+        list->setCurrentRow(0);
+    dialog->resize(420, 520);
+    dialog->exec();
+    dialog->deleteLater();
+    delete checker;
+    return changed > 0;
+}
+
+// ------------------------------------------------------- find and replace ---
+
+bool findAndReplace(QWidget *parent, CanvasView *canvas)
+{
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    if (!publication)
+        return false;
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Find and Replace"),
+                                 QStringLiteral("dialog:find-replace"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *what = new QLineEdit(dialog);
+    what->setObjectName(QStringLiteral("find:what"));
+    form->addRow(QStringLiteral("Find"), what);
+    auto *with = new QLineEdit(dialog);
+    with->setObjectName(QStringLiteral("find:with"));
+    form->addRow(QStringLiteral("Replace with"), with);
+
+    auto *matchCase = new QCheckBox(QStringLiteral("Match case"), dialog);
+    matchCase->setObjectName(QStringLiteral("find:case"));
+    auto *wholeWord = new QCheckBox(QStringLiteral("Whole words only"), dialog);
+    wholeWord->setObjectName(QStringLiteral("find:word"));
+    auto *regular = new QCheckBox(QStringLiteral("Regular expression"), dialog);
+    regular->setObjectName(QStringLiteral("find:regex"));
+    for (QCheckBox *box : {matchCase, wholeWord, regular})
+        layout->addWidget(box);
+
+    auto *row = new QHBoxLayout;
+    auto *findNext = new QPushButton(QStringLiteral("Find Next"), dialog);
+    findNext->setObjectName(QStringLiteral("find:next"));
+    auto *replaceOne = new QPushButton(QStringLiteral("Replace"), dialog);
+    replaceOne->setObjectName(QStringLiteral("find:replace"));
+    auto *replaceAll = new QPushButton(QStringLiteral("Replace All"), dialog);
+    replaceAll->setObjectName(QStringLiteral("find:replaceAll"));
+    row->addWidget(findNext);
+    row->addWidget(replaceOne);
+    row->addWidget(replaceAll);
+    layout->addLayout(row);
+
+    auto *status = new QLabel(dialog);
+    status->setObjectName(QStringLiteral("find:status"));
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    layout->addWidget(buttons(dialog, QDialogButtonBox::Close));
+
+    int replaced = 0;
+
+    const auto options = [&] {
+        Text::Find::Options o;
+        o.what = what->text();
+        o.matchCase = matchCase->isChecked();
+        o.wholeWord = wholeWord->isChecked();
+        o.regularExpression = regular->isChecked();
+        return o;
+    };
+
+    // "Across the publication": the search walks the stories in the order the
+    // publication lists them, carrying on from where the caret is in the one
+    // it is in. Only the publication knows that order, which is why the
+    // search itself is a story-level operation and this is the loop.
+    const auto findFrom = [&](bool fromCaret) -> bool {
+        const Text::Find::Options o = options();
+        if (o.what.isEmpty())
+            return false;
+        TextEditor *text = canvas->textEditor();
+        const QStringList stories = publication->storyIds();
+        if (stories.isEmpty())
+            return false;
+
+        int start = 0;
+        Text::Caret from;
+        if (fromCaret && text && text->isActive()) {
+            start = qMax(0, stories.indexOf(text->storyId()));
+            from = text->selection().to;
+        }
+        for (int step = 0; step <= stories.size(); ++step) {
+            const QString storyId = stories.at((start + step) % stories.size());
+            const Text::Story *story = publication->story(storyId);
+            if (!story)
+                continue;
+            Text::Find::Options scoped = o;
+            // Only the story the caret is in starts part way through, and
+            // only it wraps — otherwise a search would loop inside one story
+            // and never reach the next.
+            scoped.wrap = false;
+            const Text::Find::Match match =
+                Text::Find::find(*story, scoped, step == 0 ? from : story->begin());
+            if (!match.found)
+                continue;
+            // Go there: the frame that shows it, on the page that holds it.
+            const Text::Result &laid = publication->layoutFor(storyId);
+            QString frameId;
+            Text::caretRect(laid, match.range.from, &frameId);
+            if (frameId.isEmpty() && !story->frames.isEmpty())
+                frameId = story->frames.first();
+            const Doc::Publication::FrameSite site = publication->frameSite(frameId);
+            if (site.found && site.page >= 0)
+                publication->setCurrentPageIndex(site.page);
+            canvas->beginTextEdit(frameId);
+            if (TextEditor *editor = canvas->textEditor())
+                editor->setSelection(match.range);
+            status->setText(QStringLiteral("Found “%1”.").arg(match.text));
+            return true;
+        }
+        status->setText(QStringLiteral("“%1” is not in this publication.").arg(o.what));
+        return false;
+    };
+
+    QObject::connect(findNext, &QPushButton::clicked, dialog, [&] { findFrom(true); });
+    QObject::connect(replaceOne, &QPushButton::clicked, dialog, [&] {
+        TextEditor *text = canvas->textEditor();
+        if (!text || !text->isActive() || !text->hasSelection()) {
+            findFrom(true);
+            return;
+        }
+        text->insertText(with->text());
+        ++replaced;
+        findFrom(true);
+    });
+    QObject::connect(replaceAll, &QPushButton::clicked, dialog, [&] {
+        const Text::Find::Options o = options();
+        if (o.what.isEmpty())
+            return;
+        Doc::UndoStack *undo = canvas->undoStack();
+        if (undo)
+            undo->begin();
+        int count = 0;
+        for (const QString &storyId : publication->storyIds()) {
+            const Text::Story *story = publication->story(storyId);
+            if (!story)
+                continue;
+            Text::Story copy = *story;
+            const int here = Text::Find::replaceAll(copy, o, with->text());
+            if (here == 0)
+                continue;
+            publication->setStory(copy);
+            publication->applyAutofit(storyId);
+            count += here;
+        }
+        if (undo) {
+            undo->commit(QStringLiteral("Replace All"));
+            undo->breakMerge();
+        }
+        replaced += count;
+        status->setText(count == 0
+                            ? QStringLiteral("“%1” is not in this publication.").arg(o.what)
+                            : QStringLiteral("Replaced %1 of “%2”.").arg(count).arg(o.what));
+    });
+    QObject::connect(what, &QLineEdit::returnPressed, dialog, [&] { findFrom(true); });
+
+    TextEditor *text = canvas->textEditor();
+    if (text && text->isActive() && text->hasSelection()) {
+        const Text::Story *story = publication->story(text->storyId());
+        if (story)
+            what->setText(story->textOf(text->selection()));
+    }
+    dialog->exec();
+    dialog->deleteLater();
+    return replaced > 0;
+}
+
+// ---------------------------------------------------- word count, story ---
+
+void wordCount(QWidget *parent, CanvasView *canvas)
+{
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    if (!publication)
+        return;
+    TextEditor *text = canvas->textEditor();
+
+    Text::Counts story;
+    if (text && text->isActive()) {
+        if (const Text::Story *one = publication->story(text->storyId()))
+            story = Text::count(*one, &publication->layoutFor(one->id));
+    }
+    Text::Counts whole;
+    for (const QString &id : publication->storyIds()) {
+        const Text::Story *one = publication->story(id);
+        if (!one)
+            continue;
+        const Text::Counts each = Text::count(*one, &publication->layoutFor(id));
+        whole.characters += each.characters;
+        whole.charactersNoSpaces += each.charactersNoSpaces;
+        whole.words += each.words;
+        whole.paragraphs += each.paragraphs;
+        whole.lines += each.lines;
+    }
+
+    const auto describe = [](const Text::Counts &c) {
+        return QStringLiteral("%1 words, %2 characters (%3 without spaces), %4 paragraphs, "
+                              "%5 lines")
+            .arg(c.words)
+            .arg(c.characters)
+            .arg(c.charactersNoSpaces)
+            .arg(c.paragraphs)
+            .arg(c.lines);
+    };
+    QString body;
+    if (text && text->isActive())
+        body += QStringLiteral("This story:\n    %1\n\n").arg(describe(story));
+    body += QStringLiteral("The whole publication:\n    %1").arg(describe(whole));
+
+    QMessageBox box(parent);
+    box.setObjectName(QStringLiteral("dialog:word-count"));
+    box.setWindowTitle(QStringLiteral("Word Count"));
+    box.setText(body);
+    box.exec();
+}
+
+bool editStory(QWidget *parent, CanvasView *canvas)
+{
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    TextEditor *text = canvas ? canvas->textEditor() : nullptr;
+    if (!publication || !text || !text->isActive()) {
+        QMessageBox::information(parent, QStringLiteral("Edit Story"),
+                                 QStringLiteral("Put the caret in some text first."));
+        return false;
+    }
+    const Text::Story *story = publication->story(text->storyId());
+    if (!story)
+        return false;
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Edit Story"),
+                                 QStringLiteral("dialog:edit-story"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *edit = new QPlainTextEdit(story->plainText(), dialog);
+    edit->setObjectName(QStringLiteral("story:text"));
+    layout->addWidget(edit, 1);
+    auto *note = new QLabel(
+        QStringLiteral("This is the story as plain text. Rewriting it here keeps the "
+                       "paragraph styles of the paragraphs that are still there and gives "
+                       "any new ones the style of the one before."),
+        dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addWidget(buttons(dialog));
+    dialog->resize(560, 560);
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    const QString written = edit->toPlainText();
+    dialog->deleteLater();
+    if (!accepted || written == story->plainText())
+        return false;
+
+    // Rebuilt paragraph by paragraph rather than replaced wholesale, so the
+    // styles and the local formatting of the paragraphs that did not change
+    // survive being edited through a plain-text box.
+    Text::Story updated = *story;
+    const QStringList lines = written.split(QLatin1Char('\n'));
+    QVector<Text::Paragraph> rebuilt;
+    for (int i = 0; i < lines.size(); ++i) {
+        Text::Paragraph paragraph;
+        if (i < story->paragraphCount()) {
+            paragraph = story->paragraphs.at(i);
+            if (paragraph.text != lines.at(i)) {
+                paragraph.text = lines.at(i);
+                paragraph.flatten();
+            }
+        } else {
+            if (!rebuilt.isEmpty()) {
+                paragraph.format = rebuilt.last().format;
+                paragraph.style = rebuilt.last().style;
+            }
+            paragraph.text = lines.at(i);
+        }
+        paragraph.normalise();
+        rebuilt.append(paragraph);
+    }
+    updated.paragraphs = rebuilt;
+    if (updated.paragraphs.isEmpty())
+        updated.paragraphs.append(Text::Paragraph());
+
+    Doc::UndoStack *undo = canvas->undoStack();
+    if (undo)
+        undo->begin();
+    publication->setStory(updated);
+    publication->applyAutofit(updated.id);
+    if (undo) {
+        undo->commit(QStringLiteral("Edit Story"));
+        undo->breakMerge();
+    }
+    return true;
+}
+
+bool anchorProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                      const QString &objectId)
+{
+    const PageObject *object = publication ? publication->object(objectId) : nullptr;
+    if (!object || !object->anchor.isAnchored()) {
+        QMessageBox::information(parent, QStringLiteral("Anchor Properties"),
+                                 QStringLiteral("That object is not anchored into any text."));
+        return false;
+    }
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Anchor Properties"),
+                                 QStringLiteral("dialog:anchor"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *position = new QComboBox(dialog);
+    position->addItem(QStringLiteral("In the line"), int(Doc::AnchorPosition::Inline));
+    position->addItem(QStringLiteral("Above the line"), int(Doc::AnchorPosition::AboveLine));
+    position->addItem(QStringLiteral("Below the line"), int(Doc::AnchorPosition::BelowLine));
+    position->addItem(QStringLiteral("At a fixed offset"), int(Doc::AnchorPosition::Fixed));
+    position->setCurrentIndex(position->findData(int(object->anchor.position)));
+    position->setObjectName(QStringLiteral("anchor:position"));
+    form->addRow(QStringLiteral("Position"), position);
+
+    auto *relative = new QComboBox(dialog);
+    relative->addItem(QStringLiteral("The anchor"), int(Doc::AnchorRelativeTo::Anchor));
+    relative->addItem(QStringLiteral("The column"), int(Doc::AnchorRelativeTo::Column));
+    relative->addItem(QStringLiteral("The frame"), int(Doc::AnchorRelativeTo::Frame));
+    relative->addItem(QStringLiteral("The margins"), int(Doc::AnchorRelativeTo::Margin));
+    relative->addItem(QStringLiteral("The page"), int(Doc::AnchorRelativeTo::Page));
+    relative->setCurrentIndex(relative->findData(int(object->anchor.relativeTo)));
+    relative->setObjectName(QStringLiteral("anchor:relative"));
+    form->addRow(QStringLiteral("Relative to"), relative);
+
+    auto *offsetX = points(dialog, -3000, 3000, object->anchor.offsetX);
+    auto *offsetY = points(dialog, -3000, 3000, object->anchor.offsetY);
+    form->addRow(QStringLiteral("Offset across"), offsetX);
+    form->addRow(QStringLiteral("Offset down"), offsetY);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    Doc::Anchor anchor = object->anchor;
+    anchor.position = Doc::AnchorPosition(position->currentData().toInt());
+    anchor.relativeTo = Doc::AnchorRelativeTo(relative->currentData().toInt());
+    anchor.offsetX = offsetX->value();
+    anchor.offsetY = offsetY->value();
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    PageObject edited = *object;
+    edited.anchor = anchor;
+    undo->begin();
+    publication->updateObject(edited);
+    publication->placeAnchoredObjects(anchor.storyId);
+    undo->commit(QStringLiteral("Anchor Properties"));
+    undo->breakMerge();
+    return true;
+}
+
+// --------------------------------------------------------------- importing ---
+
+QString textImportFilter()
+{
+    return QStringLiteral("Text (*.txt *.text *.md *.rtf);;Plain text (*.txt *.text *.md);;"
+                          "Rich Text (*.rtf);;All files (*)");
+}
+
+QString readTextFile(const QString &path, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = file.errorString();
+        return {};
+    }
+    const QByteArray bytes = file.readAll();
+
+    if (!path.endsWith(QLatin1String(".rtf"), Qt::CaseInsensitive)
+        && !bytes.startsWith("{\\rtf")) {
+        // Plain text. UTF-8 if it is valid UTF-8, and the local encoding if
+        // it is not — which is what a file written by a Windows word
+        // processor a decade ago actually is.
+        auto decoder = QStringDecoder(QStringDecoder::Utf8);
+        const QString text = decoder.decode(bytes);
+        if (!decoder.hasError())
+            return text;
+        return QString::fromLocal8Bit(bytes);
+    }
+
+    // RTF, unwrapped to its text. Not a formatting importer: RTF's groups,
+    // control words and destinations are a language of their own, and reading
+    // the words out of one is a different job from reading its typography in.
+    // The words are what a person importing a manuscript wants; the styling
+    // they will set here.
+    QString out;
+    const QString source = QString::fromLatin1(bytes);
+    int depth = 0;
+    QVector<bool> skipping;
+    bool skip = false;
+    for (int i = 0; i < source.size(); ++i) {
+        const QChar c = source.at(i);
+        if (c == QLatin1Char('{')) {
+            skipping.append(skip);
+            ++depth;
+            continue;
+        }
+        if (c == QLatin1Char('}')) {
+            if (!skipping.isEmpty()) {
+                skip = skipping.takeLast();
+                --depth;
+            }
+            continue;
+        }
+        if (c == QLatin1Char('\\')) {
+            // A control word, a control symbol, or an escape.
+            if (i + 1 >= source.size())
+                break;
+            const QChar next = source.at(i + 1);
+            if (next == QLatin1Char('\'') && i + 3 < source.size()) {
+                // \'xx is a byte in the document's code page.
+                const QString hex = source.mid(i + 2, 2);
+                bool ok = false;
+                const int value = hex.toInt(&ok, 16);
+                if (ok && !skip)
+                    out.append(QChar(value));
+                i += 3;
+                continue;
+            }
+            if (!next.isLetter()) {
+                if (!skip && (next == QLatin1Char('\\') || next == QLatin1Char('{')
+                              || next == QLatin1Char('}')))
+                    out.append(next);
+                ++i;
+                continue;
+            }
+            int j = i + 1;
+            while (j < source.size() && source.at(j).isLetter())
+                ++j;
+            const QString word = source.mid(i + 1, j - i - 1);
+            // An optional numeric parameter.
+            int k = j;
+            if (k < source.size() && (source.at(k) == QLatin1Char('-')
+                                      || source.at(k).isDigit())) {
+                ++k;
+                while (k < source.size() && source.at(k).isDigit())
+                    ++k;
+            }
+            if (k < source.size() && source.at(k) == QLatin1Char(' '))
+                ++k;
+            i = k - 1;
+
+            if (word == QLatin1String("par") || word == QLatin1String("line"))
+                out.append(QLatin1Char('\n'));
+            else if (word == QLatin1String("tab"))
+                out.append(QLatin1Char('\t'));
+            else if (word == QLatin1String("emdash"))
+                out.append(QChar(0x2014));
+            else if (word == QLatin1String("endash"))
+                out.append(QChar(0x2013));
+            else if (word == QLatin1String("lquote"))
+                out.append(QChar(0x2018));
+            else if (word == QLatin1String("rquote"))
+                out.append(QChar(0x2019));
+            else if (word == QLatin1String("ldblquote"))
+                out.append(QChar(0x201C));
+            else if (word == QLatin1String("rdblquote"))
+                out.append(QChar(0x201D));
+            else if (word == QLatin1String("fonttbl") || word == QLatin1String("colortbl")
+                     || word == QLatin1String("stylesheet")
+                     || word == QLatin1String("info") || word == QLatin1String("pict")
+                     || word == QLatin1String("header") || word == QLatin1String("footer")
+                     || word == QLatin1String("footnote"))
+                skip = true; // a destination whose contents are not the text
+            continue;
+        }
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\r'))
+            continue; // RTF's own line endings are not the document's
+        if (!skip)
+            out.append(c);
+    }
+    Q_UNUSED(depth);
+    return out;
+}
+
+bool importTextFile(QWidget *parent, CanvasView *canvas)
+{
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    if (!publication)
+        return false;
+
+    const QString path = QFileDialog::getOpenFileName(parent, QStringLiteral("Import Text"),
+                                                      QString(), textImportFilter());
+    if (path.isEmpty())
+        return false;
+    QString error;
+    const QString text = readTextFile(path, &error);
+    if (text.isEmpty()) {
+        QMessageBox::warning(parent, QStringLiteral("Import Text"),
+                             error.isEmpty()
+                                 ? QStringLiteral("There is no text in that file.")
+                                 : QStringLiteral("That file could not be read: %1").arg(error));
+        return false;
+    }
+
+    TextEditor *editor = canvas->textEditor();
+    Doc::UndoStack *undo = canvas->undoStack();
+    if (editor && editor->isActive()) {
+        editor->insertText(text);
+        return true;
+    }
+
+    // No caret: the text goes into a new frame inside the page's margins,
+    // which is where a manuscript being placed belongs.
+    const QRectF margins = publication->setup().marginRect();
+    if (undo)
+        undo->begin();
+    const QString id = publication->addTextFrame(margins);
+    const PageObject *frame = publication->object(id);
+    if (frame && !frame->storyId.isEmpty()) {
+        Text::Story story = *publication->story(frame->storyId);
+        story = Text::Story::fromPlainText(story.id, text);
+        story.addFrame(id);
+        publication->setStory(story);
+    }
+    if (undo) {
+        undo->commit(QStringLiteral("Import Text"));
+        undo->breakMerge();
+    }
+    canvas->setSelection({id});
+    // And flow it: a manuscript is longer than one frame, and AutoFlow is
+    // what the import is for.
+    publication->autoFlow(id, true);
+    return true;
+}
+
+} // namespace TextDialogs

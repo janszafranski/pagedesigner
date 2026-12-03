@@ -66,7 +66,11 @@ leaves the previous publication intact rather than half a new one.
                    "master": "7f3a1c20", "objects": [ … ],
                    "layers": [ { "id": "4c11e907", "name": "Layer 1" } ],
                    "guides": [ … ] } ],
-    "assets":  { "0123456789ab": "data:image/png;base64,…" }
+    "assets":  { "0123456789ab": "data:image/png;base64,…" },
+    "stories": [ { "id": "4b21e0aa", "frames": ["a41f8c02", "9d7c1140"],
+                   "autofit": "shrink-on-overflow", "fitScale": 86.4,
+                   "paragraphs": [ … ] } ],
+    "textStyles": { "styles": [ … ], "base": { … }, "baseParagraph": { … } }
   }
 }
 ```
@@ -105,9 +109,10 @@ apart from any other JSON a file manager meets.
 ```
 
 `type` is one of `rect`, `ellipse`, `line`, `text`, `artistic`, `picture`,
-`pdf`. `layer`, `stuckTo` and `field` are the `P2` additions and are written
-only when they are set. A key at its default is **left out**, which keeps a file readable and
-makes a diff of two saves show only what changed.
+`pdf`. `layer`, `stuckTo` and `field` are the `P2` additions; `story`,
+`balanceColumns`, `wrap`, `path` and `anchor` are `P3`'s. All are written only
+when they are set. A key at its default is **left out**, which keeps a file
+readable and makes a diff of two saves show only what changed.
 
 `fill` and `line` are absent when there is none. That is a deliberate
 difference from version 1, which wrote `""` for "no fill" and used a zero
@@ -118,6 +123,84 @@ reader has to know both.
 `assets`. Assets are `data:` URIs keyed by the first twelve hex digits of the
 SHA-1 of their content, so embedding the same picture twice stores it once.
 `sourcePage` is which page of a placed PDF is shown.
+
+### 2.2 A story, and why it is not in the object
+
+```json
+{
+  "id": "4b21e0aa",
+  "frames": ["a41f8c02", "9d7c1140", "f0e1d2c3"],
+  "autofit": "shrink-on-overflow",
+  "fitScale": 86.4,
+  "baseStyle": "Body",
+  "paragraphs": [
+    { "text": "A heading", "style": "Heading 1" },
+    { "text": "Body copy with one bold word in it.",
+      "format": { "align": "justify", "hyphenate": true },
+      "runs": [ { "n": 22 },
+                { "n": 4, "format": { "bold": true } },
+                { "n": 9 } ] }
+  ]
+}
+```
+
+**Stories are at the publication level, not inside the object.** A story is a
+continuous piece of writing; a text frame is a window onto part of one, and a
+chain of linked frames is several windows onto the same story. Put the words
+in the frame and "delete the middle frame and the text reflows into the ones
+that are left" is unimplementable — so the words are in the story and the
+frame holds a `story` id and nothing else about the text.
+
+`frames` is the chain, in flow order, and it lives on the story because it is
+a property of the story's flow rather than of any one frame. The ids in it are
+object ids; a frame that names a story missing from its chain is appended to
+it on open, and a story nothing refers to is dropped, so a hand-edited file
+still opens (`Publication::adoptLooseText`).
+
+A paragraph is its text, the paragraph style it names, its own local paragraph
+formatting, and the runs that tile its text. **Every property is optional and
+absent means "inherit"** — that is what makes a style sheet work, and it is
+why a bold flag is either `true`, `false` or not there at all. `runs` is left
+out entirely when one unformatted run covers the paragraph, which is the
+common case and would otherwise double the size of a plain file.
+
+`fitScale` is a **result**, not a setting: it is what autofit or
+shrink-on-overflow settled on. It is written because a reopened publication
+has to look identical without re-deriving it.
+
+A text object written before `P3` has its words in `text` and no `story`. It
+gets one on open, taking the object's own `style` as the story's starting
+formatting rather than discarding it — so the first save after opening such a
+file normalises it and every save after that is byte-identical.
+
+### 2.3 The style sheet
+
+```json
+"textStyles": {
+  "base": { "family": "Noto Serif", "size": 11, "colour": "#1b2026",
+            "language": "en_GB", "gposKerning": true },
+  "baseParagraph": { "align": "left", "lineSpacingMode": "multiple",
+                     "lineSpacing": 1 },
+  "styles": [
+    { "name": "Normal", "kind": "paragraph", "builtIn": true,
+      "character": { "family": "Noto Serif", "size": 11 },
+      "paragraph": { "lineSpacing": 1.2 } },
+    { "name": "Heading 1", "kind": "paragraph", "basedOn": "Normal",
+      "next": "Body", "builtIn": true,
+      "character": { "bold": true, "size": 19.5 },
+      "paragraph": { "spaceBefore": 14, "keepWithNext": true } }
+  ]
+}
+```
+
+`base` and `baseParagraph` are written as **formats** rather than as resolved
+values, so the file says "11pt Noto Serif" and not every field of every
+property. A later version that adds a property reads an older file with that
+property at its own default.
+
+`basedOn` is the inheritance chain and `next` is the style the paragraph after
+this one takes. A `builtIn` style is one the application ships: it can be
+edited and renamed but not deleted, and `Normal` is the root of every chain.
 
 ### 2.2 What is written where
 

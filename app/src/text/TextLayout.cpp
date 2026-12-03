@@ -4,6 +4,7 @@
 #include <QTextBoundaryFinder>
 
 #include <algorithm>
+#include <memory>
 #include <cmath>
 
 namespace Text {
@@ -104,11 +105,22 @@ class FontCache
 public:
     const QFontMetricsF &metrics(const ResolvedChar &format)
     {
+        // The one-entry memo in front of the hash is not a micro-optimisation
+        // worth apologising for: a paragraph is almost always set in one
+        // format, so a book asks this question sixty thousand times in a row
+        // with the same answer, and building the hash key means eight number
+        // conversions and a string. Comparing two resolved formats is cheaper
+        // than writing one down.
+        if (m_recent && format == m_recentFormat)
+            return *m_recent;
         const QString key = keyOf(format);
         auto found = m_metrics.find(key);
         if (found == m_metrics.end())
-            found = m_metrics.insert(key, QFontMetricsF(format.font(kMeasureScale)));
-        return *found;
+            found = m_metrics.insert(
+                key, std::make_shared<QFontMetricsF>(format.font(kMeasureScale)));
+        m_recentFormat = format;
+        m_recent = *found;
+        return *m_recent;
     }
 
     double width(const ResolvedChar &format, const QString &text)
@@ -143,7 +155,11 @@ private:
             + QLatin1Char('|') + QString::number(int(format.textCase));
     }
 
-    QHash<QString, QFontMetricsF> m_metrics;
+    // Shared pointers so that the memo above cannot be left holding a
+    // dangling one when the hash rehashes.
+    QHash<QString, std::shared_ptr<QFontMetricsF>> m_metrics;
+    ResolvedChar m_recentFormat;
+    std::shared_ptr<QFontMetricsF> m_recent;
 };
 
 /** The smallest piece of text with one format: a word, a run of spaces, a tab,

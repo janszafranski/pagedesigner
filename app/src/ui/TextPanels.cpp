@@ -1,0 +1,938 @@
+#include "TextPanels.h"
+
+#include "../IconLoader.h"
+#include "../Tokens.h"
+#include "../doc/Publication.h"
+#include "../text/Hyphenator.h"
+#include "../text/SpellChecker.h"
+#include "CanvasView.h"
+#include "TextEditor.h"
+
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QShowEvent>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPainter>
+#include <QSpinBox>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace {
+
+int pad()
+{
+    return Tokens::px(QStringLiteral("space-3"), 6);
+}
+
+QToolButton *toggle(QWidget *parent, const QString &icon, const QString &tip)
+{
+    auto *button = new QToolButton(parent);
+    button->setCheckable(true);
+    button->setToolTip(tip);
+    button->setAutoRaise(true);
+    const QIcon loaded = Icons::icon(icon);
+    if (loaded.isNull())
+        button->setText(tip.left(1));
+    else
+        button->setIcon(loaded);
+    button->setObjectName(QStringLiteral("text:%1").arg(icon));
+    return button;
+}
+
+QDoubleSpinBox *spin(QWidget *parent, double from, double to, const QString &suffix,
+                     int decimals = 2)
+{
+    auto *box = new QDoubleSpinBox(parent);
+    box->setRange(from, to);
+    box->setDecimals(decimals);
+    box->setSuffix(suffix);
+    box->setKeyboardTracking(false);
+    return box;
+}
+
+/** A swatch of the colour, drawn into an icon — the `swatch` control type the
+ *  specification names (§1.2). */
+QIcon swatchIcon(const QColor &colour)
+{
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setPen(QPen(QColor(0, 0, 0, 60), 1));
+    p.setBrush(colour.isValid() ? colour : QColor(Qt::white));
+    p.drawRect(0, 0, 15, 15);
+    return QIcon(pixmap);
+}
+
+} // namespace
+
+// ----------------------------------------------------------------- TextPanel ---
+
+TextPanel::TextPanel(QWidget *parent)
+    : QWidget(parent)
+{
+}
+
+void TextPanel::setCanvas(CanvasView *canvas)
+{
+    if (m_canvas) {
+        disconnect(m_canvas, nullptr, this, nullptr);
+        if (m_canvas->publication())
+            disconnect(m_canvas->publication(), nullptr, this, nullptr);
+    }
+    m_canvas = canvas;
+    if (m_canvas) {
+        connect(m_canvas, &CanvasView::textEditingChanged, this, &TextPanel::refresh);
+        connect(m_canvas, &CanvasView::selectionChanged, this, &TextPanel::refresh);
+        if (Doc::Publication *doc = m_canvas->publication()) {
+            connect(doc, &Doc::Publication::storiesChanged, this, &TextPanel::refresh);
+            connect(doc, &Doc::Publication::changed, this, &TextPanel::refresh);
+        }
+    }
+    refresh();
+}
+
+Doc::Publication *TextPanel::publication() const
+{
+    return m_canvas ? m_canvas->publication() : nullptr;
+}
+
+TextEditor *TextPanel::editor() const
+{
+    return m_canvas ? m_canvas->textEditor() : nullptr;
+}
+
+QWidget *TextPanel::row(const QString &label, QWidget *control)
+{
+    return row(label, QList<QWidget *>{control});
+}
+
+QWidget *TextPanel::row(const QString &label, const QList<QWidget *> &controls)
+{
+    auto *holder = new QWidget(this);
+    auto *layout = new QHBoxLayout(holder);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+    if (!label.isEmpty()) {
+        auto *text = new QLabel(label, holder);
+        text->setMinimumWidth(76);
+        text->setMaximumWidth(76);
+        layout->addWidget(text);
+    }
+    for (QWidget *control : controls)
+        layout->addWidget(control, controls.size() == 1 ? 1 : 0);
+    if (controls.size() != 1)
+        layout->addStretch(1);
+    return holder;
+}
+
+// ------------------------------------------------------------ CharacterPanel ---
+
+CharacterPanel::CharacterPanel(QWidget *parent)
+    : TextPanel(parent)
+{
+    setObjectName(QStringLiteral("panel:character"));
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(pad(), pad(), pad(), pad());
+    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+
+    m_font = new QComboBox(this);
+    m_font->setEditable(true);
+    m_font->setObjectName(QStringLiteral("character:font"));
+    layout->addWidget(row(QStringLiteral("Font"), m_font));
+
+    m_size = spin(this, 1, 1638, QStringLiteral(" pt"), 2);
+    m_size->setObjectName(QStringLiteral("character:size"));
+    layout->addWidget(row(QStringLiteral("Size"), m_size));
+
+    m_bold = toggle(this, QStringLiteral("text-bold"), QStringLiteral("Bold"));
+    m_italic = toggle(this, QStringLiteral("text-italic"), QStringLiteral("Italic"));
+    m_underline = toggle(this, QStringLiteral("text-underline"), QStringLiteral("Underline"));
+    m_strikethrough =
+        toggle(this, QStringLiteral("text-strikethrough"), QStringLiteral("Strikethrough"));
+    layout->addWidget(row(QStringLiteral("Style"),
+                          {m_bold, m_italic, m_underline, m_strikethrough}));
+
+    m_colour = new QToolButton(this);
+    m_colour->setAutoRaise(true);
+    m_colour->setObjectName(QStringLiteral("character:colour"));
+    m_colour->setToolTip(QStringLiteral("Text colour"));
+    layout->addWidget(row(QStringLiteral("Colour"), m_colour));
+
+    m_underlineStyle = new QComboBox(this);
+    m_underlineStyle->addItem(QStringLiteral("None"), int(Text::UnderlineStyle::None));
+    m_underlineStyle->addItem(QStringLiteral("Single"), int(Text::UnderlineStyle::Single));
+    m_underlineStyle->addItem(QStringLiteral("Double"), int(Text::UnderlineStyle::Double));
+    m_underlineStyle->addItem(QStringLiteral("Thick"), int(Text::UnderlineStyle::Thick));
+    m_underlineStyle->addItem(QStringLiteral("Dotted"), int(Text::UnderlineStyle::Dotted));
+    m_underlineStyle->addItem(QStringLiteral("Dashed"), int(Text::UnderlineStyle::Dashed));
+    m_underlineStyle->addItem(QStringLiteral("Wavy"), int(Text::UnderlineStyle::Wavy));
+    layout->addWidget(row(QStringLiteral("Underline"), m_underlineStyle));
+
+    m_tracking = spin(this, -500, 500, QStringLiteral(" /1000 em"), 0);
+    m_tracking->setObjectName(QStringLiteral("character:tracking"));
+    layout->addWidget(row(QStringLiteral("Tracking"), m_tracking));
+
+    m_kerning = spin(this, -200, 200, QStringLiteral(" /1000 em"), 0);
+    m_kerning->setObjectName(QStringLiteral("character:kerning"));
+    layout->addWidget(row(QStringLiteral("Kerning"), m_kerning));
+
+    // X9's GPOS kerning (`X9` p. 10): use the font's own OpenType pair table.
+    // Qt's shaper does it when QFont::kerning is on, so this is a real switch
+    // and not a label.
+    m_gpos = new QCheckBox(QStringLiteral("Use the font's kerning pairs"), this);
+    m_gpos->setObjectName(QStringLiteral("character:gpos"));
+    layout->addWidget(m_gpos);
+
+    m_position = new QComboBox(this);
+    m_position->addItem(QStringLiteral("Normal"), int(Text::Position::Normal));
+    m_position->addItem(QStringLiteral("Superscript"), int(Text::Position::Superscript));
+    m_position->addItem(QStringLiteral("Subscript"), int(Text::Position::Subscript));
+    m_position->setObjectName(QStringLiteral("character:position"));
+    layout->addWidget(row(QStringLiteral("Position"), m_position));
+
+    m_baselineShift = spin(this, -300, 300, QStringLiteral(" pt"), 2);
+    m_baselineShift->setObjectName(QStringLiteral("character:baselineShift"));
+    layout->addWidget(row(QStringLiteral("Baseline"), m_baselineShift));
+
+    m_hScale = spin(this, 10, 1000, QStringLiteral(" %"), 1);
+    m_vScale = spin(this, 10, 1000, QStringLiteral(" %"), 1);
+    m_hScale->setObjectName(QStringLiteral("character:hScale"));
+    layout->addWidget(row(QStringLiteral("Scale"), {m_hScale, m_vScale}));
+
+    m_case = new QComboBox(this);
+    m_case->addItem(QStringLiteral("As typed"), int(Text::TextCase::AsTyped));
+    m_case->addItem(QStringLiteral("Sentence case"), int(Text::TextCase::Sentence));
+    m_case->addItem(QStringLiteral("lower case"), int(Text::TextCase::Lower));
+    m_case->addItem(QStringLiteral("UPPER CASE"), int(Text::TextCase::Upper));
+    m_case->addItem(QStringLiteral("Title Case"), int(Text::TextCase::Title));
+    m_case->addItem(QStringLiteral("tOGGLE cASE"), int(Text::TextCase::Toggle));
+    m_case->addItem(QStringLiteral("Small caps"), int(Text::TextCase::SmallCaps));
+    m_case->setObjectName(QStringLiteral("character:case"));
+    layout->addWidget(row(QStringLiteral("Case"), m_case));
+
+    // Per run, which is what makes X9's cross-language spelling and
+    // hyphenation possible at all.
+    m_language = new QComboBox(this);
+    m_language->setEditable(true);
+    m_language->setObjectName(QStringLiteral("character:language"));
+    QStringList languages = Text::Hyphenator::available().keys();
+    languages += Text::SpellChecker::availableLanguages();
+    languages << QStringLiteral("en_GB") << QStringLiteral("en_US");
+    languages.removeDuplicates();
+    languages.sort();
+    m_language->addItems(languages);
+    layout->addWidget(row(QStringLiteral("Language"), m_language));
+
+    layout->addStretch(1);
+
+    const auto onChange = [this] {
+        if (!updating())
+            apply();
+    };
+    connect(m_font, &QComboBox::currentTextChanged, this, onChange);
+    connect(m_size, &QDoubleSpinBox::valueChanged, this, onChange);
+    connect(m_tracking, &QDoubleSpinBox::valueChanged, this, onChange);
+    connect(m_kerning, &QDoubleSpinBox::valueChanged, this, onChange);
+    connect(m_baselineShift, &QDoubleSpinBox::valueChanged, this, onChange);
+    connect(m_hScale, &QDoubleSpinBox::valueChanged, this, onChange);
+    connect(m_vScale, &QDoubleSpinBox::valueChanged, this, onChange);
+    for (QToolButton *button : {m_bold, m_italic, m_underline, m_strikethrough})
+        connect(button, &QToolButton::toggled, this, onChange);
+    connect(m_gpos, &QCheckBox::toggled, this, onChange);
+    for (QComboBox *box : {m_position, m_case, m_underlineStyle, m_language})
+        connect(box, &QComboBox::currentIndexChanged, this, onChange);
+    connect(m_language, &QComboBox::currentTextChanged, this, onChange);
+    connect(m_colour, &QToolButton::clicked, this, [this] {
+        const QColor chosen = QColorDialog::getColor(
+            m_colourValue.isValid() ? m_colourValue : QColor(Qt::black), this,
+            QStringLiteral("Text Colour"));
+        if (!chosen.isValid())
+            return;
+        m_colourValue = chosen;
+        m_colour->setIcon(swatchIcon(chosen));
+        apply();
+    });
+
+    refresh();
+}
+
+void CharacterPanel::fillFontList()
+{
+    if (m_fontsFilled)
+        return;
+    m_fontsFilled = true;
+    const QString was = m_font->currentText();
+    const QSignalBlocker block(m_font);
+    m_font->addItems(Text::FontCatalogue::installed());
+    // Each row drawn in its own face — the `fontbox` control type, which is
+    // one of the two this application has that Qt does not (§1.2).
+    for (int i = 0; i < m_font->count(); ++i) {
+        QFont face(m_font->itemText(i));
+        face.setPointSize(10);
+        m_font->setItemData(i, face, Qt::FontRole);
+    }
+    m_font->setCurrentText(was);
+}
+
+void CharacterPanel::showEvent(QShowEvent *event)
+{
+    fillFontList();
+    TextPanel::showEvent(event);
+    refresh();
+}
+
+void CharacterPanel::refresh()
+{
+    TextEditor *text = editor();
+    const bool live = text && text->isActive();
+    setEnabled(live);
+    if (!live)
+        return;
+
+    setUpdating(true);
+    const Text::ResolvedChar resolved = text->resolvedCharFormat();
+    if (m_fontsFilled)
+        m_font->setCurrentText(resolved.family);
+    else if (m_font->count() == 0)
+        m_font->setEditText(resolved.family);
+    m_size->setValue(resolved.size);
+    m_bold->setChecked(resolved.bold);
+    m_italic->setChecked(resolved.italic);
+    m_underline->setChecked(resolved.underline);
+    m_strikethrough->setChecked(resolved.strikethrough);
+    m_colourValue = resolved.colour;
+    m_colour->setIcon(swatchIcon(resolved.colour));
+    m_tracking->setValue(resolved.tracking);
+    m_kerning->setValue(resolved.kerning);
+    m_gpos->setChecked(resolved.gposKerning);
+    m_position->setCurrentIndex(m_position->findData(int(resolved.position)));
+    m_baselineShift->setValue(resolved.baselineShift);
+    m_hScale->setValue(resolved.horizontalScale);
+    m_vScale->setValue(resolved.verticalScale);
+    m_case->setCurrentIndex(m_case->findData(int(resolved.textCase)));
+    m_underlineStyle->setCurrentIndex(m_underlineStyle->findData(int(resolved.underlineStyle)));
+    m_language->setCurrentText(resolved.language);
+    setUpdating(false);
+}
+
+void CharacterPanel::apply()
+{
+    TextEditor *text = editor();
+    if (!text || !text->isActive())
+        return;
+
+    // Everything the panel shows, as one format. Only what differs from the
+    // resolved value is sent, so touching the size does not also stamp the
+    // inherited face onto the run as a local override.
+    const Text::ResolvedChar before = text->resolvedCharFormat();
+    Text::CharFormat format;
+    if (m_font->currentText() != before.family && !m_font->currentText().isEmpty())
+        format.family = m_font->currentText();
+    if (!qFuzzyCompare(m_size->value(), before.size))
+        format.size = m_size->value();
+    if (m_bold->isChecked() != before.bold)
+        format.bold = m_bold->isChecked();
+    if (m_italic->isChecked() != before.italic)
+        format.italic = m_italic->isChecked();
+    if (m_underline->isChecked() != before.underline)
+        format.underline = m_underline->isChecked();
+    if (m_strikethrough->isChecked() != before.strikethrough)
+        format.strikethrough = m_strikethrough->isChecked();
+    if (m_colourValue.isValid() && m_colourValue != before.colour)
+        format.colour = m_colourValue;
+    if (!qFuzzyCompare(m_tracking->value() + 1.0, before.tracking + 1.0))
+        format.tracking = m_tracking->value();
+    if (!qFuzzyCompare(m_kerning->value() + 1.0, before.kerning + 1.0))
+        format.kerning = m_kerning->value();
+    if (m_gpos->isChecked() != before.gposKerning)
+        format.gposKerning = m_gpos->isChecked();
+    const auto position = Text::Position(m_position->currentData().toInt());
+    if (position != before.position)
+        format.position = position;
+    if (!qFuzzyCompare(m_baselineShift->value() + 1.0, before.baselineShift + 1.0))
+        format.baselineShift = m_baselineShift->value();
+    if (!qFuzzyCompare(m_hScale->value(), before.horizontalScale))
+        format.horizontalScale = m_hScale->value();
+    if (!qFuzzyCompare(m_vScale->value(), before.verticalScale))
+        format.verticalScale = m_vScale->value();
+    const auto textCase = Text::TextCase(m_case->currentData().toInt());
+    if (textCase != before.textCase)
+        format.textCase = textCase;
+    const auto underline = Text::UnderlineStyle(m_underlineStyle->currentData().toInt());
+    if (underline != before.underlineStyle)
+        format.underlineStyle = underline;
+    if (m_language->currentText() != before.language && !m_language->currentText().isEmpty())
+        format.language = m_language->currentText();
+
+    text->applyCharFormat(format, QStringLiteral("Character Formatting"));
+}
+
+// ------------------------------------------------------------ ParagraphPanel ---
+
+ParagraphPanel::ParagraphPanel(QWidget *parent)
+    : TextPanel(parent)
+{
+    setObjectName(QStringLiteral("panel:paragraph"));
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(pad(), pad(), pad(), pad());
+    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+
+    struct Align { const char *name; const char *icon; Text::Align value; };
+    static const Align aligns[] = {
+        {"Left", "text-left", Text::Align::Left},
+        {"Centre", "text-centre", Text::Align::Centre},
+        {"Right", "text-right", Text::Align::Right},
+        {"Justify", "text-justify", Text::Align::Justify},
+    };
+    QList<QWidget *> alignButtons;
+    for (const Align &one : aligns) {
+        QToolButton *button = toggle(this, QLatin1String(one.icon), QLatin1String(one.name));
+        button->setObjectName(QStringLiteral("paragraph:align:%1").arg(QLatin1String(one.name)));
+        m_align.insert(QString::fromLatin1(one.name), button);
+        alignButtons << button;
+        const Text::Align value = one.value;
+        connect(button, &QToolButton::clicked, this, [this, value] {
+            if (updating())
+                return;
+            Text::ParaFormat format;
+            format.align = value;
+            if (TextEditor *text = editor())
+                text->applyParaFormat(format, QStringLiteral("Alignment"));
+        });
+    }
+    layout->addWidget(row(QStringLiteral("Align"), alignButtons));
+
+    m_indentLeft = spin(this, -999, 999, QStringLiteral(" pt"));
+    m_indentRight = spin(this, -999, 999, QStringLiteral(" pt"));
+    m_indentFirst = spin(this, -999, 999, QStringLiteral(" pt"));
+    m_indentLeft->setObjectName(QStringLiteral("paragraph:indentLeft"));
+    layout->addWidget(row(QStringLiteral("Indent"), {m_indentLeft, m_indentRight}));
+    layout->addWidget(row(QStringLiteral("First line"), m_indentFirst));
+
+    m_spaceBefore = spin(this, 0, 999, QStringLiteral(" pt"));
+    m_spaceAfter = spin(this, 0, 999, QStringLiteral(" pt"));
+    m_spaceBefore->setObjectName(QStringLiteral("paragraph:spaceBefore"));
+    layout->addWidget(row(QStringLiteral("Space"), {m_spaceBefore, m_spaceAfter}));
+
+    m_spacingMode = new QComboBox(this);
+    m_spacingMode->addItem(QStringLiteral("Multiple"), int(Text::LineSpacing::Multiple));
+    m_spacingMode->addItem(QStringLiteral("Exactly"), int(Text::LineSpacing::Exact));
+    m_spacingMode->addItem(QStringLiteral("At least"), int(Text::LineSpacing::AtLeast));
+    m_spacingMode->addItem(QStringLiteral("Proportional"), int(Text::LineSpacing::Proportional));
+    m_spacing = spin(this, 0.1, 999, QString(), 2);
+    m_spacingMode->setObjectName(QStringLiteral("paragraph:spacingMode"));
+    m_spacing->setObjectName(QStringLiteral("paragraph:spacing"));
+    layout->addWidget(row(QStringLiteral("Line spacing"), {m_spacingMode, m_spacing}));
+
+    m_keepWithNext = new QCheckBox(QStringLiteral("Keep with the next paragraph"), this);
+    m_keepTogether = new QCheckBox(QStringLiteral("Keep the lines together"), this);
+    layout->addWidget(m_keepWithNext);
+    layout->addWidget(m_keepTogether);
+
+    m_widows = new QSpinBox(this);
+    m_widows->setRange(1, 10);
+    m_orphans = new QSpinBox(this);
+    m_orphans->setRange(1, 10);
+    m_widows->setObjectName(QStringLiteral("paragraph:widows"));
+    layout->addWidget(row(QStringLiteral("Widow/orphan"), {m_widows, m_orphans}));
+
+    m_hyphenate = new QCheckBox(QStringLiteral("Hyphenate this paragraph"), this);
+    m_hyphenate->setObjectName(QStringLiteral("paragraph:hyphenate"));
+    layout->addWidget(m_hyphenate);
+
+    m_lockToBaseline = new QCheckBox(QStringLiteral("Lock to the baseline grid"), this);
+    m_lockToBaseline->setObjectName(QStringLiteral("paragraph:lockToBaseline"));
+    layout->addWidget(m_lockToBaseline);
+
+    // X9's three spacing options (`X9` p. 10), which are paragraph properties
+    // and therefore belong in a text style — which is why they are here
+    // rather than being a preference.
+    m_suppressSameStyle =
+        new QCheckBox(QStringLiteral("No space between paragraphs of this style"), this);
+    m_spaceAtFrameStart =
+        new QCheckBox(QStringLiteral("Keep the space above at a frame or column start"), this);
+    m_combineSpacing =
+        new QCheckBox(QStringLiteral("Add the space above to the space below"), this);
+    m_suppressSameStyle->setObjectName(QStringLiteral("paragraph:suppressSameStyle"));
+    m_spaceAtFrameStart->setObjectName(QStringLiteral("paragraph:spaceAtFrameStart"));
+    m_combineSpacing->setObjectName(QStringLiteral("paragraph:combineSpacing"));
+    for (QCheckBox *box : {m_suppressSameStyle, m_spaceAtFrameStart, m_combineSpacing})
+        layout->addWidget(box);
+
+    auto *bullets = new QToolButton(this);
+    bullets->setText(QStringLiteral("Bullets and Numbering…"));
+    bullets->setObjectName(QStringLiteral("paragraph:bullets"));
+    connect(bullets, &QToolButton::clicked, this, &ParagraphPanel::bulletsRequested);
+    layout->addWidget(bullets);
+
+    auto *tabs = new QToolButton(this);
+    tabs->setText(QStringLiteral("Tabs…"));
+    tabs->setObjectName(QStringLiteral("paragraph:tabs"));
+    connect(tabs, &QToolButton::clicked, this, &ParagraphPanel::tabsRequested);
+    layout->addWidget(tabs);
+
+    layout->addStretch(1);
+
+    const auto onChange = [this] {
+        if (!updating())
+            apply();
+    };
+    for (QDoubleSpinBox *box : {m_indentLeft, m_indentRight, m_indentFirst, m_spaceBefore,
+                                m_spaceAfter, m_spacing})
+        connect(box, &QDoubleSpinBox::valueChanged, this, onChange);
+    for (QSpinBox *box : {m_widows, m_orphans})
+        connect(box, &QSpinBox::valueChanged, this, onChange);
+    for (QCheckBox *box : {m_keepWithNext, m_keepTogether, m_hyphenate, m_lockToBaseline,
+                           m_suppressSameStyle, m_spaceAtFrameStart, m_combineSpacing})
+        connect(box, &QCheckBox::toggled, this, onChange);
+    connect(m_spacingMode, &QComboBox::currentIndexChanged, this, onChange);
+
+    refresh();
+}
+
+void ParagraphPanel::refresh()
+{
+    TextEditor *text = editor();
+    const bool live = text && text->isActive();
+    setEnabled(live);
+    if (!live)
+        return;
+
+    setUpdating(true);
+    const Text::ResolvedPara para = text->resolvedParaFormat();
+    const QHash<Text::Align, QString> names = {{Text::Align::Left, QStringLiteral("Left")},
+                                               {Text::Align::Centre, QStringLiteral("Centre")},
+                                               {Text::Align::Right, QStringLiteral("Right")},
+                                               {Text::Align::Justify, QStringLiteral("Justify")},
+                                               {Text::Align::JustifyAll,
+                                                QStringLiteral("Justify")}};
+    const QString active = names.value(para.align);
+    for (auto it = m_align.cbegin(); it != m_align.cend(); ++it)
+        it.value()->setChecked(it.key() == active);
+
+    m_indentLeft->setValue(para.indentLeft);
+    m_indentRight->setValue(para.indentRight);
+    m_indentFirst->setValue(para.indentFirst);
+    m_spaceBefore->setValue(para.spaceBefore);
+    m_spaceAfter->setValue(para.spaceAfter);
+    m_spacingMode->setCurrentIndex(m_spacingMode->findData(int(para.lineSpacingMode)));
+    m_spacing->setValue(para.lineSpacing);
+    m_keepWithNext->setChecked(para.keepWithNext);
+    m_keepTogether->setChecked(para.keepTogether);
+    m_widows->setValue(para.widowLines);
+    m_orphans->setValue(para.orphanLines);
+    m_hyphenate->setChecked(para.hyphenate);
+    m_lockToBaseline->setChecked(para.lockToBaseline);
+    m_suppressSameStyle->setChecked(para.suppressSpaceSameStyle);
+    m_spaceAtFrameStart->setChecked(para.spaceBeforeAtFrameStart);
+    m_combineSpacing->setChecked(para.combineSpacing);
+    setUpdating(false);
+}
+
+void ParagraphPanel::apply()
+{
+    TextEditor *text = editor();
+    if (!text || !text->isActive())
+        return;
+    const Text::ResolvedPara before = text->resolvedParaFormat();
+    Text::ParaFormat format;
+    if (!qFuzzyCompare(m_indentLeft->value() + 1.0, before.indentLeft + 1.0))
+        format.indentLeft = m_indentLeft->value();
+    if (!qFuzzyCompare(m_indentRight->value() + 1.0, before.indentRight + 1.0))
+        format.indentRight = m_indentRight->value();
+    if (!qFuzzyCompare(m_indentFirst->value() + 1.0, before.indentFirst + 1.0))
+        format.indentFirst = m_indentFirst->value();
+    if (!qFuzzyCompare(m_spaceBefore->value() + 1.0, before.spaceBefore + 1.0))
+        format.spaceBefore = m_spaceBefore->value();
+    if (!qFuzzyCompare(m_spaceAfter->value() + 1.0, before.spaceAfter + 1.0))
+        format.spaceAfter = m_spaceAfter->value();
+    const auto mode = Text::LineSpacing(m_spacingMode->currentData().toInt());
+    if (mode != before.lineSpacingMode)
+        format.lineSpacingMode = mode;
+    if (!qFuzzyCompare(m_spacing->value(), before.lineSpacing))
+        format.lineSpacing = m_spacing->value();
+    if (m_keepWithNext->isChecked() != before.keepWithNext)
+        format.keepWithNext = m_keepWithNext->isChecked();
+    if (m_keepTogether->isChecked() != before.keepTogether)
+        format.keepTogether = m_keepTogether->isChecked();
+    if (m_widows->value() != before.widowLines)
+        format.widowLines = m_widows->value();
+    if (m_orphans->value() != before.orphanLines)
+        format.orphanLines = m_orphans->value();
+    if (m_hyphenate->isChecked() != before.hyphenate)
+        format.hyphenate = m_hyphenate->isChecked();
+    if (m_lockToBaseline->isChecked() != before.lockToBaseline)
+        format.lockToBaseline = m_lockToBaseline->isChecked();
+    if (m_suppressSameStyle->isChecked() != before.suppressSpaceSameStyle)
+        format.suppressSpaceSameStyle = m_suppressSameStyle->isChecked();
+    if (m_spaceAtFrameStart->isChecked() != before.spaceBeforeAtFrameStart)
+        format.spaceBeforeAtFrameStart = m_spaceAtFrameStart->isChecked();
+    if (m_combineSpacing->isChecked() != before.combineSpacing)
+        format.combineSpacing = m_combineSpacing->isChecked();
+
+    text->applyParaFormat(format, QStringLiteral("Paragraph Formatting"));
+}
+
+// ----------------------------------------------------------- TextStylesPanel ---
+
+TextStylesPanel::TextStylesPanel(QWidget *parent)
+    : TextPanel(parent)
+{
+    setObjectName(QStringLiteral("panel:text-styles"));
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(pad(), pad(), pad(), pad());
+    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+
+    m_kind = new QComboBox(this);
+    m_kind->addItem(QStringLiteral("Paragraph styles"), int(Text::StyleKind::Paragraph));
+    m_kind->addItem(QStringLiteral("Character styles"), int(Text::StyleKind::Character));
+    m_kind->setObjectName(QStringLiteral("styles:kind"));
+    layout->addWidget(m_kind);
+
+    m_list = new QListWidget(this);
+    m_list->setObjectName(QStringLiteral("styles:list"));
+    layout->addWidget(m_list, 1);
+
+    m_name = new QLineEdit(this);
+    m_name->setPlaceholderText(QStringLiteral("New style name…"));
+    m_name->setObjectName(QStringLiteral("styles:name"));
+    layout->addWidget(m_name);
+
+    m_apply = new QToolButton(this);
+    m_apply->setText(QStringLiteral("Apply"));
+    m_apply->setObjectName(QStringLiteral("styles:apply"));
+    m_new = new QToolButton(this);
+    m_new->setText(QStringLiteral("New from selection"));
+    m_new->setObjectName(QStringLiteral("styles:new"));
+    m_update = new QToolButton(this);
+    m_update->setText(QStringLiteral("Update from selection"));
+    m_update->setObjectName(QStringLiteral("styles:update"));
+    m_delete = new QToolButton(this);
+    m_delete->setText(QStringLiteral("Delete"));
+    m_delete->setObjectName(QStringLiteral("styles:delete"));
+    for (QToolButton *button : {m_apply, m_new, m_update, m_delete})
+        layout->addWidget(button);
+
+    connect(m_kind, &QComboBox::currentIndexChanged, this, &TextStylesPanel::refresh);
+    connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
+    connect(m_apply, &QToolButton::clicked, this, &TextStylesPanel::applySelected);
+    connect(m_new, &QToolButton::clicked, this, &TextStylesPanel::defineNew);
+    connect(m_update, &QToolButton::clicked, this, &TextStylesPanel::updateFromSelection);
+    connect(m_delete, &QToolButton::clicked, this, &TextStylesPanel::removeSelected);
+
+    refresh();
+}
+
+QString TextStylesPanel::selectedStyle() const
+{
+    QListWidgetItem *item = m_list->currentItem();
+    return item ? item->text() : QString();
+}
+
+void TextStylesPanel::refresh()
+{
+    Doc::Publication *doc = publication();
+    TextEditor *text = editor();
+    const bool live = text && text->isActive();
+    m_list->setEnabled(doc != nullptr);
+    const QList<QWidget *> live_only{m_apply, m_new, m_update, m_name};
+    for (QWidget *w : live_only)
+        w->setEnabled(live);
+    if (!doc)
+        return;
+
+    setUpdating(true);
+    const QString was = selectedStyle();
+    m_list->clear();
+    const auto kind = Text::StyleKind(m_kind->currentData().toInt());
+    for (const Text::Style &style : doc->textStyles().styles()) {
+        if (style.kind != kind)
+            continue;
+        auto *item = new QListWidgetItem(style.name, m_list);
+        // Each row in its own formatting — the `stylebox` control type (§1.2),
+        // and the reason a style list is worth looking at.
+        const Text::ResolvedChar resolved = doc->textStyles().resolveStyleChar(style.name);
+        QFont face(resolved.family);
+        face.setPointSizeF(qBound(8.0, resolved.size, 18.0));
+        face.setBold(resolved.bold);
+        face.setItalic(resolved.italic);
+        item->setFont(face);
+        if (!style.basedOn.isEmpty())
+            item->setToolTip(QStringLiteral("Based on %1").arg(style.basedOn));
+        if (style.builtIn)
+            item->setData(Qt::UserRole, true);
+    }
+    // The style the caret is in, selected, so the panel says where you are.
+    const QString current = live && kind == Text::StyleKind::Paragraph
+        ? text->shownParagraphStyle()
+        : was;
+    for (int i = 0; i < m_list->count(); ++i) {
+        if (m_list->item(i)->text() == current) {
+            m_list->setCurrentRow(i);
+            break;
+        }
+    }
+    const QString selected = selectedStyle();
+    const Text::Style *style = selected.isEmpty() ? nullptr : doc->textStyles().style(selected);
+    m_delete->setEnabled(style && !style->builtIn);
+    setUpdating(false);
+}
+
+void TextStylesPanel::applySelected()
+{
+    TextEditor *text = editor();
+    const QString name = selectedStyle();
+    if (!text || !text->isActive() || name.isEmpty())
+        return;
+    if (Text::StyleKind(m_kind->currentData().toInt()) == Text::StyleKind::Paragraph)
+        text->setParagraphStyle(name);
+    else
+        text->setCharacterStyle(name);
+    refresh();
+}
+
+void TextStylesPanel::defineNew()
+{
+    TextEditor *text = editor();
+    if (!text || !text->isActive())
+        return;
+    QString name = m_name->text().trimmed();
+    if (name.isEmpty()) {
+        bool ok = false;
+        name = QInputDialog::getText(this, QStringLiteral("New Text Style"),
+                                     QStringLiteral("Name for the style:"), QLineEdit::Normal,
+                                     QString(), &ok)
+                   .trimmed();
+        if (!ok || name.isEmpty())
+            return;
+    }
+    const auto kind = Text::StyleKind(m_kind->currentData().toInt());
+    if (!text->defineStyleFromSelection(name, kind)) {
+        QMessageBox::information(this, QStringLiteral("New Text Style"),
+                                 QStringLiteral("That name is already a style, or it would "
+                                                "make a style based on itself."));
+        return;
+    }
+    m_name->clear();
+    refresh();
+}
+
+void TextStylesPanel::updateFromSelection()
+{
+    TextEditor *text = editor();
+    const QString name = selectedStyle();
+    if (!text || !text->isActive() || name.isEmpty())
+        return;
+    text->updateStyleFromSelection(name);
+    refresh();
+}
+
+void TextStylesPanel::removeSelected()
+{
+    Doc::Publication *doc = publication();
+    const QString name = selectedStyle();
+    if (!doc || name.isEmpty())
+        return;
+    Text::StyleSheet sheet = doc->textStyles();
+    if (!sheet.remove(name)) {
+        QMessageBox::information(this, QStringLiteral("Delete Text Style"),
+                                 QStringLiteral("That is one of the styles the application "
+                                                "ships. It can be changed but not deleted."));
+        return;
+    }
+    doc->setTextStyles(sheet);
+    refresh();
+}
+
+// ----------------------------------------------------------------- FontsPanel ---
+
+FontsPanel::FontsPanel(QWidget *parent)
+    : TextPanel(parent)
+{
+    setObjectName(QStringLiteral("panel:fonts"));
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(pad(), pad(), pad(), pad());
+    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+
+    m_filter = new QLineEdit(this);
+    m_filter->setPlaceholderText(QStringLiteral("Search fonts…"));
+    m_filter->setObjectName(QStringLiteral("fonts:filter"));
+    layout->addWidget(m_filter);
+
+    m_scope = new QComboBox(this);
+    m_scope->addItem(QStringLiteral("Installed"));
+    m_scope->addItem(QStringLiteral("Recently used"));
+    m_scope->addItem(QStringLiteral("Favourites"));
+    m_scope->addItem(QStringLiteral("Used in this publication"));
+    m_scope->setObjectName(QStringLiteral("fonts:scope"));
+    layout->addWidget(m_scope);
+
+    m_list = new QListWidget(this);
+    m_list->setObjectName(QStringLiteral("fonts:list"));
+    m_list->setMouseTracking(true);
+    layout->addWidget(m_list, 1);
+
+    m_favourite = new QToolButton(this);
+    m_favourite->setText(QStringLiteral("Favourite"));
+    m_favourite->setCheckable(true);
+    m_favourite->setObjectName(QStringLiteral("fonts:favourite"));
+    m_apply = new QToolButton(this);
+    m_apply->setText(QStringLiteral("Apply to the selection"));
+    m_apply->setObjectName(QStringLiteral("fonts:apply"));
+    m_swap = new QToolButton(this);
+    m_swap->setText(QStringLiteral("Swap all instances…"));
+    m_swap->setObjectName(QStringLiteral("fonts:swap"));
+    for (QToolButton *button : {m_favourite, m_apply, m_swap})
+        layout->addWidget(button);
+
+    connect(m_filter, &QLineEdit::textChanged, this, [this] { rebuild(); });
+    connect(m_scope, &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
+    connect(m_list, &QListWidget::currentRowChanged, this, [this] {
+        const QString family = selectedFamily();
+        m_favourite->setChecked(!family.isEmpty() && m_catalogue.isFavourite(family));
+    });
+    // Hovering a row previews that face in the text on the page (`X9` p. 60),
+    // and fills in what kind of font it is. The tooltip is worked out here
+    // rather than when the list is built: asking QFontInfo about a family
+    // loads it, and loading seven hundred faces to populate a panel nobody
+    // has looked at yet is how a window comes to take a second to open.
+    connect(m_list, &QListWidget::itemEntered, this, [this](QListWidgetItem *item) {
+        if (item && item->toolTip().isEmpty()) {
+            const QString family = item->text();
+            QString tip = Text::FontCatalogue::technology(family);
+            if (tip.isEmpty())
+                tip = QStringLiteral("Not installed — it would be set in %1")
+                          .arg(Text::FontCatalogue::substituteFor(family));
+            item->setToolTip(tip);
+        }
+        Q_EMIT previewRequested(item ? item->text() : QString());
+    });
+    connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
+    connect(m_apply, &QToolButton::clicked, this, &FontsPanel::applySelected);
+    connect(m_swap, &QToolButton::clicked, this, &FontsPanel::swapAllInstances);
+    connect(m_favourite, &QToolButton::toggled, this, [this](bool on) {
+        const QString family = selectedFamily();
+        if (family.isEmpty())
+            return;
+        m_catalogue.setFavourite(family, on);
+    });
+
+    refresh();
+}
+
+QString FontsPanel::selectedFamily() const
+{
+    QListWidgetItem *item = m_list->currentItem();
+    return item ? item->text() : QString();
+}
+
+void FontsPanel::showEvent(QShowEvent *event)
+{
+    if (!m_filled) {
+        m_filled = true;
+        rebuild();
+    }
+    TextPanel::showEvent(event);
+    refresh();
+}
+
+void FontsPanel::rebuild()
+{
+    if (!m_filled)
+        return;
+    const QString was = selectedFamily();
+    m_list->clear();
+
+    QStringList families;
+    switch (m_scope->currentIndex()) {
+    case 1:
+        families = m_catalogue.recent();
+        break;
+    case 2:
+        families = m_catalogue.favourites();
+        break;
+    case 3:
+        families = publication() ? publication()->fontsUsed() : QStringList();
+        break;
+    default:
+        families = Text::FontCatalogue::installed();
+        break;
+    }
+    const QString filter = m_filter->text().trimmed();
+    for (const QString &family : families) {
+        if (!filter.isEmpty() && !family.contains(filter, Qt::CaseInsensitive))
+            continue;
+        auto *item = new QListWidgetItem(family, m_list);
+        QFont face(family);
+        face.setPointSize(11);
+        item->setFont(face);
+        if (item->text() == was)
+            m_list->setCurrentItem(item);
+    }
+}
+
+void FontsPanel::refresh()
+{
+    TextEditor *text = editor();
+    const bool live = text && text->isActive();
+    m_apply->setEnabled(live);
+    m_swap->setEnabled(publication() != nullptr);
+    if (m_filled && m_scope->currentIndex() == 3)
+        rebuild();
+    if (!live || !m_filled)
+        return;
+    const QString family = text->resolvedCharFormat().family;
+    for (int i = 0; i < m_list->count(); ++i) {
+        if (m_list->item(i)->text() == family) {
+            m_list->setCurrentRow(i);
+            break;
+        }
+    }
+}
+
+void FontsPanel::applySelected()
+{
+    TextEditor *text = editor();
+    const QString family = selectedFamily();
+    if (!text || !text->isActive() || family.isEmpty())
+        return;
+    Text::CharFormat format;
+    format.family = family;
+    text->applyCharFormat(format, QStringLiteral("Font"));
+    m_catalogue.noteUsed(family);
+}
+
+void FontsPanel::swapAllInstances()
+{
+    Doc::Publication *doc = publication();
+    const QString to = selectedFamily();
+    if (!doc || to.isEmpty())
+        return;
+    const QStringList used = doc->fontsUsed();
+    if (used.isEmpty())
+        return;
+    bool ok = false;
+    const QString from =
+        QInputDialog::getItem(this, QStringLiteral("Swap All Instances"),
+                              QStringLiteral("Replace every use of this font with “%1”:").arg(to),
+                              used, 0, false, &ok);
+    if (!ok || from.isEmpty() || from == to)
+        return;
+    const int changed = doc->replaceFont(from, to);
+    QMessageBox::information(
+        this, QStringLiteral("Swap All Instances"),
+        changed == 0 ? QStringLiteral("Nothing used “%1”.").arg(from)
+                     : QStringLiteral("Replaced “%1” with “%2” in %3 places.")
+                           .arg(from, to)
+                           .arg(changed));
+    m_catalogue.noteUsed(to);
+    rebuild();
+}

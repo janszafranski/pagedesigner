@@ -2399,8 +2399,36 @@ void Publication::setModified(bool modified)
     Q_EMIT modifiedChanged(m_modified);
 }
 
+void Publication::beginBulk()
+{
+    if (m_bulk++ == 0) {
+        m_bulkChanged = false;
+        blockSignals(true);
+    }
+}
+
+void Publication::endBulk()
+{
+    if (m_bulk <= 0)
+        return;
+    if (--m_bulk > 0)
+        return;
+    blockSignals(false);
+    if (!m_bulkChanged)
+        return;
+    m_bulkChanged = false;
+    // One of each, in the order the window expects: what changed, then what
+    // moved, then what the text did.
+    Q_EMIT modifiedChanged(m_modified);
+    Q_EMIT structureChanged();
+    Q_EMIT storiesChanged();
+    Q_EMIT changed();
+}
+
 void Publication::touch()
 {
+    if (m_bulk > 0)
+        m_bulkChanged = true;
     // The laid-out stories are a cache over the document and nothing else, so
     // any change at all invalidates the lot. Working out which stories a
     // change could possibly have affected would be a second model of the

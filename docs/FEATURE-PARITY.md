@@ -17,7 +17,10 @@ test — not when the code exists.** Commit the tick with the code.
 `P1` (JAN-167) landed the window, the publication model, the canvas, `.pagc`
 and the `.ppp` import. `P2` (JAN-168) landed section **D** — pages, masters,
 layers, guides, snapping, page numbering and the imposed booklet view — and
-the lines in **A**, **C** and **L** that depended on it. Every tick is held up
+the lines in **A**, **C** and **L** that depended on it. `P3` (JAN-169) landed
+section **E** — text frames, the story model, linking and AutoFlow, the
+typography, the styles, the wrap, the lists, spelling and hyphenation — and
+the lines in **A**, **B** and **L** that depended on it. Every tick is held up
 by a test in `app/tests/` that drives the running window or the running model
 — `ctest` fails if one stops being true.
 
@@ -37,8 +40,8 @@ by a test in `app/tests/` that drives the running window or the running model
 > A box below is ticked only where the behaviour works in the running window,
 > driven by a test.
 
-**What this section's unticked lines still owe**, now that `P1` and `P2` have
-been through them:
+**What this section's unticked lines still owe**, now that `P1`, `P2` and `P3`
+have been through them:
 
 - *Status bar*: eleven of its twelve live controls work — the tool, the cursor
   position, the selection size, the current layer, the current master, page
@@ -51,7 +54,7 @@ been through them:
 
 - [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
 - [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
-      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. Print, Publish PDF and the clipboard are `P8` and `P4`; every control that is not live is disabled and says which phase brings it.
+      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. `P3` added **Find** and made Cut, Copy and Paste live for text. Print and Publish PDF are `P8`, and the clipboard for objects is `P4`; every control that is not live is disabled and says which phase brings it.
 - [ ] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
       <br>`P1`: present, in the specified order, and every control disabled — fill, line and effects are section H (`P6`) and the crop tools section G (`P5`).
 - [ ] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
@@ -59,7 +62,7 @@ been through them:
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P2`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. **Pages** and **Layers** are real panels now; the other nineteen are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
+      <br>`P2`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. **Pages**, **Layers** and — since `P3` — **Character**, **Paragraph**, **Text Styles** and **Fonts** are real panels; the other fifteen are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
 - [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
@@ -156,6 +159,12 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
       canvas renders it. Pass-through belongs with PDF export in `P8` —
       see `docs/FORMATS.md` §5.
 - [ ] Import word-processor text: RTF, DOCX, ODT, plain text
+      <br>`P3`: Insert ▸ **Text File** reads plain text — UTF-8 or the local
+      encoding, whichever the file actually is — and **RTF**, unwrapped to its
+      words. It goes into the frame being edited, or into a new frame inside
+      the margins which AutoFlow then fills. DOCX and ODT are zipped XML and
+      Qt has no public zip reader, so they need a decision about a dependency
+      rather than more text code: the line stays unticked until that is made.
 
 ## D. Pages `P2`
 
@@ -178,30 +187,62 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
 
 ## E. Text `P3`
 
-- [ ] **Text frames**: create, position, rotate, resize; frame margins and inset
-- [ ] **Multi-column** frames with gutter and column balancing
-- [ ] **Flowing text through frames**; the story as a model separate from the frames that show it
-- [ ] **Linking text frames**: link, unlink, reflow on edit, the overflow indicator
-- [ ] **AutoFlow** — fill a chain of frames in one operation
-- [ ] **Auto-flowing text frames**: frames and pages are created or removed as content grows or shrinks, word-processor style (X9 new feature)
-- [ ] **Fitting text to frames**: autofit, shrink-on-overflow, scale-to-fit
+Landed by JAN-169. The module is **`app/src/text/`** — the story, the styles,
+the flow, hyphenation, spelling, find and replace, text on a path and the font
+catalogue — with **`app/src/doc/TextFlow.cpp`** as the only code that knows
+both the text and the publication, **`app/src/ui/TextEditor.cpp`** as the
+caret, and **`app/src/ui/TextPanels.cpp`** and **`TextDialogs.cpp`** as the
+surfaces. `app/tests/tst_text.cpp` drives the model and the flow;
+`app/tests/tst_window.cpp` drives the window.
+
+The flow is a **pure function** of the document: it measures at a fixed
+internal oversample rather than at the screen's resolution, so the same
+publication gives the same line breaks on any machine, in a thumbnail, and in
+a headless test. That is what makes "no reflow drift on reopen" an assertion
+rather than a hope, and it is asserted —
+`tst_window::aHundredPageBookFlowsAndReopensIdentically` lays out a hundred
+pages, saves, reopens, and compares every line's start and baseline.
+
+- [x] **Text frames**: create, position, rotate, resize; frame margins and inset
+- [x] **Multi-column** frames with gutter and column balancing
+- [x] **Flowing text through frames**; the story as a model separate from the frames that show it
+- [x] **Linking text frames**: link, unlink, reflow on edit, the overflow indicator
+- [x] **AutoFlow** — fill a chain of frames in one operation
+- [x] **Auto-flowing text frames**: frames and pages are created or removed as content grows or shrinks, word-processor style (X9 new feature)
+- [x] **Fitting text to frames**: autofit, shrink-on-overflow, scale-to-fit
 - [ ] **Artistic text** — scales as artwork; takes fills, transparency and effects
-- [ ] **Text on a path**, with intelligent text fitting
-- [ ] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
-- [ ] Text properties: font, size, weight, colour, case, tracking, **GPOS kerning** (X9 new feature), baseline shift, scale
-- [ ] Paragraph properties: alignment, indents, space before/after, line spacing, keeps, widow/orphan control, hyphenation
-- [ ] X9's **spacing options**: suppress spacing between paragraphs of the same style; remove suppression of "space before" at the start of a frame/column; combine "space after" and "space before" between adjacent paragraphs (X9 new feature)
-- [ ] **Baseline grid**, and lock-to-baseline
-- [ ] **Text styles**: paragraph and character styles, based-on chains, update-from-selection
-- [ ] **Text wrap** around objects, with the crop outline and the wrap outline kept separate, and the wrap outline editable
-- [ ] **Anchored objects**: anchor pictures, shapes, tables, artistic text and nested frames into text, with horizontal/vertical positioning relative to the anchor, column, frame, margin or page
-- [ ] Bulleted and numbered lists, multi-level schemes, list formats in text styles
-- [ ] **Format Painter**, copying object formatting *and* text formatting (X9 new feature)
+      <br>`P3`: it scales as artwork, it is set from the story model like
+      everything else, and it takes a fill. Transparency and filter effects are
+      section **H** (`P6`), so the line is not ticked.
+- [x] **Text on a path**, with intelligent text fitting
+- [x] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
+- [x] Text properties: font, size, weight, colour, case, tracking, **GPOS kerning** (X9 new feature), baseline shift, scale
+- [x] Paragraph properties: alignment, indents, space before/after, line spacing, keeps, widow/orphan control, hyphenation
+- [x] X9's **spacing options**: suppress spacing between paragraphs of the same style; remove suppression of "space before" at the start of a frame/column; combine "space after" and "space before" between adjacent paragraphs (X9 new feature)
+- [x] **Baseline grid**, and lock-to-baseline
+- [x] **Text styles**: paragraph and character styles, based-on chains, update-from-selection
+- [x] **Text wrap** around objects, with the crop outline and the wrap outline kept separate, and the wrap outline editable
+- [x] **Anchored objects**: anchor pictures, shapes, tables, artistic text and nested frames into text, with horizontal/vertical positioning relative to the anchor, column, frame, margin or page
+- [x] Bulleted and numbered lists, multi-level schemes, list formats in text styles
+- [x] **Format Painter**, copying object formatting *and* text formatting (X9 new feature)
 - [ ] **Convert frame text to table** by detected delimiter (comma, tab, …) (X9 new feature)
+      <br>Tables are section **F** (`P7`). The delimiter detection has nothing
+      to convert into until there is a table to put it in.
 - [ ] Insert: cross-references, user details, variables, special characters, date/time
-- [ ] **Spell check** and **hyphenation** via **Hunspell** dictionaries, cross-language (X9 new feature); spell-as-you-type, auto-correct
-- [ ] Font substitution when a publication names a font that is not installed
-- [ ] Fonts panel: installed set, recently used, favourites, hover for in-situ preview, swap-all-instances
+      <br>`P3`: the eight **special characters** the specification lists are
+      live, and so are the column, frame and page breaks beside them. Cross-
+      references and the table of contents they point into are `P7`; user
+      details, variables and date/time are `P9`'s preferences and mail merge.
+- [x] **Spell check** and **hyphenation** via **Hunspell** dictionaries, cross-language (X9 new feature); spell-as-you-type, auto-correct
+      <br>Both read the system's dictionaries and neither ships one
+      (`docs/STACK.md`). With none installed, hyphenation hyphenates nothing
+      and the Hyphenation dialog names every directory it looked in; spell
+      check says it has no dictionary rather than passing everything. The
+      hyphenation algorithm is Liang's, implemented over the Hunspell family's
+      `hyph_*.dic` pattern files rather than linked, so it is deterministic and
+      testable with no dictionary present.
+- [x] Font substitution when a publication names a font that is not installed
+- [x] Fonts panel: installed set, recently used, favourites, hover for in-situ preview, swap-all-instances
 
 ## F. Tables, charts and calendars `P7`
 
@@ -307,14 +348,14 @@ each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 - [ ] Import **from Canva** (PowerPoint / PDF / image) `P8`
 - [ ] Export **for Canva** (PowerPoint / PDF / images) `P8`
 - [ ] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
-- [ ] Fill with placeholder text (F5) `P3`
+- [x] Fill with placeholder text (F5) `P3`
 - [ ] Insert → Chart, QR Code, Calendar, Mail Merge, Table of Contents, Asset `P7`
 - [ ] Launch a sibling `just a...` app, or explain how to install it `P9`
 - [x] Crosshair cursor, baseline grid and baseline-set, booklet view `P2`
 - [x] Move Repeated Objects to Master Page… `P2`
-- [ ] Text style presets and the Lists/Bullets submenu `P3`
+- [x] Text style presets and the Lists/Bullets submenu `P3`
 - [ ] Replace Colour, Picture Fill, Transparency Gradient dialogs `P6`
-- [ ] Spell check (F7) `P3`
+- [x] Spell check (F7) `P3`
 - [ ] The `.pagc` publications Jan has already saved must still open `P1`
 
 ### Deliberately *not* carried over

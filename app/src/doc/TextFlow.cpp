@@ -5,6 +5,8 @@
 #include <QJsonArray>
 #include <QSet>
 
+#include <cmath>
+
 // The publication's text: stories, the frame chain, linking, AutoFlow, and
 // the cached flow.
 //
@@ -725,121 +727,198 @@ bool Publication::storyOverflows(const QString &storyId) const
 
 // ------------------------------------------------------- AutoFlow and fit ---
 
+namespace {
+
+/** The frame a new one is modelled on, and where it goes. A new frame is the
+ *  shape of the one it follows, on the next page — which is what makes a
+ *  chain of body frames come out even, and what PagePlus does when AutoFlow
+ *  runs out of frames. */
+struct AutoFrameShape
+{
+    PageObject frame;
+    int page = -1;
+    bool ok = false;
+};
+
+} // namespace
+
+bool Publication::dropAutoFrame(const QString &storyId, const QString &frameId)
+{
+    if (!m_stories.contains(storyId))
+        return false;
+    const FrameSite site = frameSite(frameId);
+    m_stories[storyId].removeFrame(frameId);
+    if (site.page >= 0 && site.page < m_pages.size()) {
+        Page &page = m_pages[site.page];
+        for (int i = 0; i < page.objects.size(); ++i) {
+            if (page.objects.at(i).id == frameId) {
+                page.objects.remove(i);
+                break;
+            }
+        }
+        // And the page with it, when the frame was all that was on it and the
+        // page is not the first. A page AutoFlow made for a frame it no longer
+        // needs is not a page anybody asked for.
+        if (page.objects.isEmpty() && m_pages.size() > 1 && site.page > 0)
+            removePage(site.page);
+    }
+    m_layouts.remove(storyId);
+    return true;
+}
+
 int Publication::autoFlow(const QString &frameId, bool makePages)
 {
     const QString storyId = storyIdForFrame(frameId);
     if (storyId.isEmpty())
         return 0;
 
-    int added = 0;
-    // A bound rather than a while(overflows): a story that cannot fit in any
-    // number of frames — one word wider than the column — would otherwise
-    // fill the publication with pages.
+    QStringList added;
+    // Frames are added in estimated batches rather than one at a time. Each
+    // round has to lay the whole story out to find out whether it fits, and
+    // laying out a hundred-page book is not free — one frame per layout makes
+    // AutoFlow quadratic in the length of the manuscript, which is exactly
+    // the case it exists for. So each round reads how far through the story
+    // the overflow got and extrapolates how many more frames that rate of
+    // consumption needs. It overshoots; the empty frames are taken off again
+    // at the end, in one pass.
     const int limit = 2000;
-    while (storyOverflows(storyId) && added < limit) {
+
+    // One change, not one per page: see Publication::beginBulk().
+    beginBulk();
+    while (added.size() < limit) {
+        const Text::Result &result = layoutFor(storyId);
+        if (!result.overflows)
+            break;
         const Text::Story *story = this->story(storyId);
-        if (!story || story->frames.isEmpty())
+        if (!story)
             break;
-        const QString lastId = story->frames.last();
-        const FrameSite site = frameSite(lastId);
-        if (!site.found)
-            break;
+        const int placed = story->toOffset(result.overflow);
+        const int total = qMax(1, story->length());
+        const int have = qMax(1, story->frames.size());
+        // A tenth more than the straight extrapolation, because the frames at
+        // the end of a chain hold a little less than the ones before them:
+        // a paragraph kept together or a widow pushed over costs a line.
+        int want = placed > 0 ? int(std::ceil(have * double(total) / double(placed) * 1.1))
+                              : have * 2;
+        want = qBound(have + 1, want, have + 256);
+        const int batch = want - have;
 
-        // The new frame is the shape of the one it follows, on the next page.
-        // That is what makes a chain of body frames come out even, and it is
-        // what PagePlus does when AutoFlow runs out of frames.
-        const PageObject *last = nullptr;
-        for (const PageObject *object : allTextObjects())
-            if (object->id == lastId)
-                last = object;
-        if (!last)
-            break;
-
-        int page = site.page;
-        if (page < 0) {
-            break; // the chain is on a master; AutoFlow has nowhere to go
-        }
-        if (page + 1 >= m_pages.size()) {
-            if (!makePages)
+        bool grew = false;
+        for (int i = 0; i < batch && added.size() < limit; ++i) {
+            const Text::Story *story = this->story(storyId);
+            if (!story || story->frames.isEmpty())
                 break;
-            addPage();
+            const QString lastId = story->frames.last();
+            const FrameSite site = frameSite(lastId);
+            if (!site.found || site.page < 0)
+                break; // the chain ends on a master: AutoFlow has nowhere to go
+
+            const PageObject *last = nullptr;
+            for (const PageObject *object : allTextObjects())
+                if (object->id == lastId)
+                    last = object;
+            if (!last)
+                break;
+
+            int page = site.page;
+            if (page + 1 >= m_pages.size()) {
+                if (!makePages)
+                    break;
+                addPage();
+            }
+            ++page;
+
+            PageObject frame = *last;
+            frame.id = newId();
+            frame.storyId = storyId;
+            frame.text.clear();
+            frame.stuckTo.clear();
+            frame.name.clear();
+            // The new page has none of the old page's layers, so the frame
+            // goes on whatever the new page's bottom layer turns out to be.
+            frame.layerId.clear();
+
+            ensureLayers(m_pages[page]);
+            m_pages[page].objects.append(frame);
+            m_stories[storyId].addFrame(frame.id);
+            m_layouts.remove(storyId);
+            added << frame.id;
+            grew = true;
         }
-        ++page;
-
-        PageObject frame = *last;
-        frame.id = newId();
-        frame.storyId = storyId;
-        frame.text.clear();
-        frame.stuckTo.clear();
-        frame.name.clear();
-        // The new page may have no layer the old frame's layer id names.
-        frame.layerId.clear();
-
-        ensureLayers(m_pages[page]);
-        m_pages[page].objects.append(frame);
-
-        m_stories[storyId].addFrame(frame.id);
-        m_layouts.remove(storyId);
-        ++added;
+        if (!grew)
+            break;
     }
 
-    if (added > 0) {
+    // Trim the overshoot, a whole run at a time rather than a frame at a
+    // time: dropping one frame and laying the book out again to see whether
+    // the next one is empty too costs one full layout per empty frame, which
+    // is the quadratic cost coming back in through the other end.
+    forever {
+        const Text::Story *story = this->story(storyId);
+        if (!story || story->frames.size() <= 1)
+            break;
+        const Text::Result &result = layoutFor(storyId);
+        QStringList empties;
+        for (int i = story->frames.size() - 1; i > 0; --i) {
+            const QString id = story->frames.at(i);
+            if (!added.contains(id))
+                break;
+            const Text::FrameResult *frame = result.frame(id);
+            if (!frame || !frame->lines.isEmpty())
+                break;
+            empties << id;
+        }
+        if (empties.isEmpty())
+            break;
+        for (const QString &id : empties) {
+            dropAutoFrame(storyId, id);
+            added.removeAll(id);
+        }
+    }
+
+    endBulk();
+    if (!added.isEmpty()) {
         touch();
         Q_EMIT structureChanged();
         Q_EMIT storiesChanged();
     }
-    return added;
+    return added.size();
 }
 
 int Publication::reflowAutoFrames(const QString &storyId)
 {
     const Text::Story *story = this->story(storyId);
-    if (!story || story->autofit != Text::Autofit::AutoFrame)
+    if (!story || story->autofit != Text::Autofit::AutoFrame || story->frames.isEmpty())
         return 0;
 
     const int before = story->frames.size();
-    const int added = autoFlow(storyId.isEmpty() ? QString() : story->frames.value(0), true);
+    beginBulk();
+    autoFlow(story->frames.first(), true);
 
-    // And the other half of X9's auto-flowing frames: as the text shrinks,
-    // the frames it no longer needs go away again, and so do the pages that
-    // held nothing but them. Word-processor behaviour, which is what the
-    // feature is for.
-    int removed = 0;
+    // And the other half of X9's auto-flowing frames: as the text shrinks the
+    // frames it no longer needs go away again, and so do the pages that held
+    // nothing but them. Word-processor behaviour, which is what the feature
+    // is for.
     forever {
         const Text::Story *current = this->story(storyId);
         if (!current || current->frames.size() <= 1)
             break;
-        const Text::Result &result = layoutFor(storyId);
         const QString lastId = current->frames.last();
-        const Text::FrameResult *frame = result.frame(lastId);
+        const Text::FrameResult *frame = layoutFor(storyId).frame(lastId);
         if (!frame || !frame->lines.isEmpty())
             break;
-        // The frame shows nothing. Take it out, and take its page with it if
-        // the frame was all that was on it.
-        const FrameSite site = frameSite(lastId);
-        m_stories[storyId].removeFrame(lastId);
-        if (site.page >= 0) {
-            Page &page = m_pages[site.page];
-            for (int i = 0; i < page.objects.size(); ++i) {
-                if (page.objects.at(i).id == lastId) {
-                    page.objects.remove(i);
-                    break;
-                }
-            }
-            if (page.objects.isEmpty() && m_pages.size() > 1 && site.page > 0)
-                removePage(site.page);
-        }
-        m_layouts.remove(storyId);
-        ++removed;
+        dropAutoFrame(storyId, lastId);
     }
 
-    if (removed > 0) {
+    endBulk();
+    const Text::Story *after = this->story(storyId);
+    const int now = after ? after->frames.size() : before;
+    if (now != before) {
         touch();
         Q_EMIT structureChanged();
         Q_EMIT storiesChanged();
     }
-    Q_UNUSED(before);
-    return added - removed;
+    return now - before;
 }
 
 bool Publication::applyAutofit(const QString &storyId)

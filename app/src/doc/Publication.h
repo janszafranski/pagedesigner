@@ -714,6 +714,20 @@ public:
     /** Move @a id to position @a to in the current page's z-order. */
     void reorderObject(const QString &id, int to);
 
+    /** Run a composite operation as **one** change.
+     *
+     *  Between `beginBulk()` and `endBulk()` the change signals are held
+     *  back, and `endBulk()` emits one of each. That is not an optimisation of
+     *  the model — it is an optimisation of everything watching it. AutoFlow
+     *  over a hundred-page manuscript adds a hundred pages; a Pages panel
+     *  that rebuilt its thumbnail strip after each one would redraw ten
+     *  thousand thumbnails to show a hundred. Nested calls are counted.
+     *
+     *  The layout cache is still dropped on every change inside the bulk, so
+     *  an operation that reads the flow part way through reads a current one. */
+    void beginBulk();
+    void endBulk();
+
     // --- whole-document state --------------------------------------------
     QJsonObject toJson() const;
     /** Replace everything. Used by file loading and by undo. */
@@ -757,6 +771,10 @@ private:
      *  is not there, so a hand-edited or truncated file still opens. Defined
      *  in TextFlow.cpp with the rest of the text model. */
     void adoptLooseText();
+    /** Take an AutoFlow frame back out of the chain, and its page with it when
+     *  the frame was all that was on it. Shared by AutoFlow — which overshoots
+     *  on purpose and trims — and by the auto-flowing frames, which shrink. */
+    bool dropAutoFrame(const QString &storyId, const QString &frameId);
     /** Every text object in the publication, pages and masters together, for
      *  the operations that are about frames rather than about one page. */
     QVector<PageObject *> allTextObjects();
@@ -791,6 +809,9 @@ private:
     bool m_guidesLocked = false;
     QString m_filePath;
     bool m_modified = false;
+    /** How deep in beginBulk() we are, and what happened while we were. */
+    int m_bulk = 0;
+    bool m_bulkChanged = false;
 };
 
 } // namespace Doc

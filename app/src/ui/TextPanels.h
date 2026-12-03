@@ -1,0 +1,214 @@
+#pragma once
+
+#include "../text/FontCatalogue.h"
+#include "../text/TextFormat.h"
+#include "../text/TextStyles.h"
+
+#include <QHash>
+#include <QPointer>
+#include <QWidget>
+
+class CanvasView;
+class TextEditor;
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLineEdit;
+class QListWidget;
+class QSpinBox;
+class QToolButton;
+class QTreeWidget;
+
+namespace Doc {
+class Publication;
+}
+
+// The four Studio panels this phase owns: Character, Paragraph, Text Styles
+// and Fonts (UI spec §11.3, parity E's "Text properties", "Paragraph
+// properties", "Text styles" and "Fonts panel").
+//
+// Each is a view over the caret: it reads what TextEditor says the selection
+// looks like and writes changes back through the same object, so the panel,
+// the context toolbar and the Format menu are three faces of one set of
+// operations rather than three implementations of them.
+//
+// A panel with no caret in any story is disabled rather than hidden. The
+// window is the specified window from the first phase and a control that is
+// not available says so (the same rule markUnimplemented() follows).
+
+/** The base: holds the canvas, follows the caret, and keeps the panel's own
+ *  signals from writing back while it is being refreshed. */
+class TextPanel : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit TextPanel(QWidget *parent = nullptr);
+
+    void setCanvas(CanvasView *canvas);
+    CanvasView *canvas() const { return m_canvas; }
+
+public Q_SLOTS:
+    /** Put the controls back in step with the caret. */
+    virtual void refresh() = 0;
+
+protected:
+    Doc::Publication *publication() const;
+    TextEditor *editor() const;
+    /** True while refresh() is running, so a control's valueChanged does not
+     *  apply the value it was just given. */
+    bool updating() const { return m_updating; }
+    void setUpdating(bool updating) { m_updating = updating; }
+
+    /** A labelled row, the shape every one of these panels is built out of. */
+    QWidget *row(const QString &label, QWidget *control);
+    /** A row of several small controls under one label. */
+    QWidget *row(const QString &label, const QList<QWidget *> &controls);
+
+    QPointer<CanvasView> m_canvas;
+
+private:
+    bool m_updating = false;
+};
+
+/** Character — group 2, 232px (UI spec §11.3). Every character property,
+ *  because each is independently settable and each belongs in a text style. */
+class CharacterPanel : public TextPanel
+{
+    Q_OBJECT
+
+public:
+    explicit CharacterPanel(QWidget *parent = nullptr);
+    void refresh() override;
+
+protected:
+    /** The font list is filled in the first time the panel is looked at. The
+     *  Studio is a tab bar: only one of its panels is visible at a time, and
+     *  building a seven-hundred-row font list for the two that are not is
+     *  work nobody asked for and a window that is slow to open. */
+    void showEvent(QShowEvent *event) override;
+
+private:
+    void apply();
+    void fillFontList();
+    bool m_fontsFilled = false;
+
+    QComboBox *m_font = nullptr;
+    QDoubleSpinBox *m_size = nullptr;
+    QToolButton *m_bold = nullptr;
+    QToolButton *m_italic = nullptr;
+    QToolButton *m_underline = nullptr;
+    QToolButton *m_strikethrough = nullptr;
+    QToolButton *m_colour = nullptr;
+    QColor m_colourValue;
+    QDoubleSpinBox *m_tracking = nullptr;
+    QDoubleSpinBox *m_kerning = nullptr;
+    QCheckBox *m_gpos = nullptr;
+    QComboBox *m_position = nullptr;
+    QDoubleSpinBox *m_baselineShift = nullptr;
+    QDoubleSpinBox *m_hScale = nullptr;
+    QDoubleSpinBox *m_vScale = nullptr;
+    QComboBox *m_case = nullptr;
+    QComboBox *m_underlineStyle = nullptr;
+    QComboBox *m_language = nullptr;
+};
+
+/** Paragraph — group 2, 232px. */
+class ParagraphPanel : public TextPanel
+{
+    Q_OBJECT
+
+public:
+    explicit ParagraphPanel(QWidget *parent = nullptr);
+    void refresh() override;
+
+Q_SIGNALS:
+    /** The Bullets and Numbering… and Tabs… buttons, which open dialogs the
+     *  window owns. */
+    void bulletsRequested();
+    void tabsRequested();
+
+private:
+    void apply();
+
+    QHash<QString, QToolButton *> m_align;
+    QDoubleSpinBox *m_indentLeft = nullptr;
+    QDoubleSpinBox *m_indentRight = nullptr;
+    QDoubleSpinBox *m_indentFirst = nullptr;
+    QDoubleSpinBox *m_spaceBefore = nullptr;
+    QDoubleSpinBox *m_spaceAfter = nullptr;
+    QComboBox *m_spacingMode = nullptr;
+    QDoubleSpinBox *m_spacing = nullptr;
+    QCheckBox *m_keepWithNext = nullptr;
+    QCheckBox *m_keepTogether = nullptr;
+    QSpinBox *m_widows = nullptr;
+    QSpinBox *m_orphans = nullptr;
+    QCheckBox *m_hyphenate = nullptr;
+    QCheckBox *m_lockToBaseline = nullptr;
+    QCheckBox *m_suppressSameStyle = nullptr;
+    QCheckBox *m_spaceAtFrameStart = nullptr;
+    QCheckBox *m_combineSpacing = nullptr;
+};
+
+/** Text Styles — paragraph and character styles, the based-on chain, and
+ *  update-from-selection. */
+class TextStylesPanel : public TextPanel
+{
+    Q_OBJECT
+
+public:
+    explicit TextStylesPanel(QWidget *parent = nullptr);
+    void refresh() override;
+
+private:
+    void applySelected();
+    void defineNew();
+    void updateFromSelection();
+    void removeSelected();
+    QString selectedStyle() const;
+
+    QListWidget *m_list = nullptr;
+    QLineEdit *m_name = nullptr;
+    QToolButton *m_apply = nullptr;
+    QToolButton *m_new = nullptr;
+    QToolButton *m_update = nullptr;
+    QToolButton *m_delete = nullptr;
+    QComboBox *m_kind = nullptr;
+};
+
+/** Fonts — the installed set, recently used, favourites, in-situ preview on
+ *  hover, and swap-all-instances. */
+class FontsPanel : public TextPanel
+{
+    Q_OBJECT
+
+public:
+    explicit FontsPanel(QWidget *parent = nullptr);
+    void refresh() override;
+
+protected:
+    /** Filled the first time the panel is looked at, for the same reason the
+     *  Character panel's font list is. */
+    void showEvent(QShowEvent *event) override;
+
+Q_SIGNALS:
+    /** Hovering a row previews that face in the text on the page, which is
+     *  what "in-situ preview" means (`X9` p. 60). An empty family ends the
+     *  preview. */
+    void previewRequested(const QString &family);
+
+private:
+    void rebuild();
+    void applySelected();
+    void swapAllInstances();
+    QString selectedFamily() const;
+
+    QLineEdit *m_filter = nullptr;
+    QComboBox *m_scope = nullptr;
+    QListWidget *m_list = nullptr;
+    QToolButton *m_favourite = nullptr;
+    QToolButton *m_apply = nullptr;
+    QToolButton *m_swap = nullptr;
+    Text::FontCatalogue m_catalogue;
+    bool m_filled = false;
+};

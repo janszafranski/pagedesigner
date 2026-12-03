@@ -1153,13 +1153,33 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     }
 
     // --- the Pointer tool ---
+    if (!m_wrapOutlineId.isEmpty()) {
+        const int node = wrapNodeAt(vp);
+        if (node >= 0) {
+            m_drag = Drag::WrapNode;
+            m_wrapNode = node;
+            return;
+        }
+        // A click away from the outline finishes editing it, which is the
+        // same gesture that finishes editing text.
+        endWrapOutlineEdit();
+    }
+
     // A click inside the text being edited moves the caret rather than
     // selecting the frame: once there is a caret in a story, the story is what
     // the pointer is pointing at.
     if (m_text && m_text->isActive()) {
         const bool extend = event->modifiers() & Qt::ShiftModifier;
+        // A press inside the selection might be the start of a drag of the
+        // text rather than a new caret, and only the release knows which.
+        if (!extend && m_text->isInSelection(page)) {
+            m_textDragPending = true;
+            m_drag = Drag::DragText;
+            return;
+        }
         if (m_text->clickAt(page, extend)) {
             m_drag = Drag::None;
+            Q_EMIT objectClicked(m_text->caretFrameId(), page);
             return;
         }
         endTextEdit();
@@ -1211,6 +1231,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     } else if (!m_selection.contains(hit)) {
         setSelection({hit});
     }
+    Q_EMIT objectClicked(hit, at);
 
     m_drag = Drag::Move;
     m_dragOriginals.clear();
@@ -1227,6 +1248,21 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
 
+    if (m_drag == Drag::WrapNode && m_publication && m_wrapNode >= 0) {
+        const PageObject *object = m_publication->object(m_wrapOutlineId);
+        if (object) {
+            m_wrapNodes[m_wrapNode] = page - object->box.normalized().topLeft();
+            m_dragMoved = true;
+            viewport()->update();
+        }
+        return;
+    }
+    if (m_drag == Drag::DragText) {
+        if ((event->buttons() & Qt::LeftButton) && !m_dragMoved
+            && (vp - m_dragStartViewport).manhattanLength() > 4)
+            m_dragMoved = true;
+        return;
+    }
     if (m_text && m_text->isActive() && m_drag == Drag::None
         && (event->buttons() & Qt::LeftButton)) {
         m_text->dragTo(page);
@@ -1484,6 +1520,43 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     applyCursor();
 
     switch (was) {
+    case Drag::WrapNode: {
+        if (m_publication && m_undo && m_dragMoved && !m_wrapOutlineId.isEmpty()) {
+            const PageObject *object = m_publication->object(m_wrapOutlineId);
+            if (object) {
+                PageObject edited = *object;
+                QPainterPath path;
+                path.addPolygon(m_wrapNodes);
+                path.closeSubpath();
+                edited.wrap.outline = path;
+                m_undo->begin();
+                m_publication->updateObject(edited);
+                m_undo->commit(QStringLiteral("Edit Wrap Outline"),
+                               QStringLiteral("wrap:") + m_wrapOutlineId);
+                m_undo->breakMerge();
+            }
+        }
+        m_wrapNode = -1;
+        viewport()->update();
+        break;
+    }
+
+    case Drag::DragText: {
+        const QPointF at = toPage(event->position());
+        if (m_text && m_text->isActive()) {
+            if (m_dragMoved && m_textDragPending) {
+                // Dragging the selected text moves it; holding Control
+                // copies it, the convention every text surface uses.
+                if (!m_text->dropTextAt(at, event->modifiers() & Qt::ControlModifier))
+                    m_text->clickAt(at, false);
+            } else {
+                m_text->clickAt(at, false);
+            }
+        }
+        m_textDragPending = false;
+        break;
+    }
+
     case Drag::ZoomMarquee:
         if (m_dragMoved && m_marquee.width() > 1 && m_marquee.height() > 1) {
             zoomToRect(m_marquee);
@@ -1722,7 +1795,9 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     case Qt::Key_Escape:
-        if (isEditingText())
+        if (!m_wrapOutlineId.isEmpty())
+            endWrapOutlineEdit();
+        else if (isEditingText())
             endTextEdit();
         else if (m_tool == QLatin1String("guide"))
             setGuideSelection({});
@@ -1860,6 +1935,76 @@ void CanvasView::endTextEdit()
     viewport()->update();
 }
 
+void CanvasView::beginWrapOutlineEdit(const QString &id)
+{
+    if (!m_publication)
+        return;
+    const PageObject *object = m_publication->object(id);
+    if (!object || object->wrap.outline.isEmpty())
+        return;
+    endTextEdit();
+    m_wrapOutlineId = id;
+    m_wrapNode = -1;
+    const QList<QPolygonF> polygons = object->wrap.outline.toSubpathPolygons();
+    m_wrapNodes = polygons.isEmpty() ? QPolygonF() : polygons.first();
+    setSelection({id});
+    Q_EMIT hint(QStringLiteral("Drag a node to change where the text keeps out. This is the "
+                               "wrap outline, not the object's shape. Escape finishes."));
+    viewport()->update();
+}
+
+void CanvasView::endWrapOutlineEdit()
+{
+    if (m_wrapOutlineId.isEmpty())
+        return;
+    m_wrapOutlineId.clear();
+    m_wrapNodes.clear();
+    m_wrapNode = -1;
+    viewport()->update();
+}
+
+int CanvasView::wrapNodeAt(const QPoint &viewportPoint) const
+{
+    if (m_wrapOutlineId.isEmpty() || !m_publication)
+        return -1;
+    const PageObject *object = m_publication->object(m_wrapOutlineId);
+    if (!object)
+        return -1;
+    const QPointF origin = object->box.normalized().topLeft();
+    for (int i = 0; i < m_wrapNodes.size(); ++i) {
+        const QPointF at = toViewport(origin + m_wrapNodes.at(i));
+        if (QRectF(at.x() - 4, at.y() - 4, 9, 9).contains(QPointF(viewportPoint)))
+            return i;
+    }
+    return -1;
+}
+
+void CanvasView::paintWrapOutline(QPainter &p)
+{
+    if (m_wrapOutlineId.isEmpty() || !m_publication)
+        return;
+    const PageObject *object = m_publication->object(m_wrapOutlineId);
+    if (!object)
+        return;
+    const QPointF origin = object->box.normalized().topLeft();
+
+    QPolygonF viewportPolygon;
+    for (const QPointF &node : m_wrapNodes)
+        viewportPolygon << toViewport(origin + node);
+
+    QPen pen(token("accent", QColor("#2f6fd0")));
+    pen.setWidth(1);
+    pen.setStyle(Qt::DashLine);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    p.drawPolygon(viewportPolygon);
+
+    p.setPen(QPen(token("accent", QColor("#2f6fd0")), 1));
+    p.setBrush(Qt::white);
+    for (const QPointF &at : viewportPolygon)
+        p.drawRect(QRectF(at.x() - 3, at.y() - 3, 6, 6));
+}
+
 bool CanvasView::isEditingText() const
 {
     return m_text && m_text->isActive();
@@ -1973,6 +2118,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     }
 
     paintSelection(p);
+    paintWrapOutline(p);
     paintSnapFeedback(p);
 
     if (!m_marquee.isNull() && (m_drag == Drag::Marquee || m_drag == Drag::ZoomMarquee

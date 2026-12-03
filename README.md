@@ -11,13 +11,17 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-**P2 is done: it is a page-layout application.** It opens a window built from
-the P0 specification, lays out a page, saves it, and opens it again — and now
-it has pages, master pages, layers, guides, snapping, page numbering and an
-imposed booklet preview. You can set up a 32-page A5 booklet, see the eight
-sheets it prints as in the right order, pull guides off the rulers, snap
-objects to them, put a page-number field on a master and watch every page
-number itself.
+**P3 is done: it sets type.** On top of P2's page-layout application there is
+now a typesetting engine. You can pour a manuscript into a frame, let AutoFlow
+make a hundred pages for it, flow it through the chain, justify it, hyphenate
+it, style it, wrap it round a photograph, anchor a picture into a sentence so
+it follows the line it belongs to — and reopen the file to find every line in
+the same place.
+
+The thing that makes the rest of it possible: **the story is held apart from
+the frames that show it.** A text frame holds a story id and nothing else about
+the text. Delete a frame from the middle of a chain and no character moves,
+because the characters were never in the frame.
 
 What works, in one list:
 
@@ -56,15 +60,41 @@ What works, in one list:
   it opens the files the Python PAGEdesigner wrote, converting 96-dpi pixels to
   points and saying what it could not place;
 - **`.ppp`, read-only**, through the existing `serif-linux` reader;
-- **placing a PDF** at its true size.
+- **placing a PDF** at its true size;
+- **text**: frames with columns, gutters and balancing; the **story model**,
+  with linking, unlinking, **AutoFlow** and X9's **auto-flowing frames** that
+  make and remove pages as the text grows and shrinks; autofit and
+  shrink-on-overflow; **artistic text** and **text on a path**; the caret,
+  selection and drag-and-drop editing across a chain of frames;
+- **typography**: every character and paragraph property, **GPOS kerning**,
+  tracking, baseline shift, horizontal and vertical scale, the seven underline
+  styles; justification, keeps, widow and orphan control, X9's three **spacing
+  options**, the **baseline grid** and lock-to-baseline;
+- **text styles**, paragraph and character, with based-on chains,
+  update-from-selection and a next-style;
+- **text wrap** — square, tight, jump, left, right — with the wrap outline a
+  separate, editable thing from the object's shape and from any crop;
+- **anchored objects**, inline or above or below the line, following the text
+  across a page;
+- bulleted and **numbered lists** with multi-level schemes;
+- **Find and Replace** across the publication, and X9's **Format Painter**
+  carrying object formatting *and* text formatting;
+- **Hunspell** spell check, spell-as-you-type and AutoCorrect, and
+  **hyphenation** by Liang's algorithm over the Hunspell family's pattern
+  files — both reading the system's dictionaries, and both saying so plainly
+  when there are none;
+- **font substitution on open**, and a **Fonts panel** with recents,
+  favourites, hover preview in the text on the page and swap-all-instances;
+- **Fill with Placeholder Text** (`F5`) and **Import Text File** (plain text
+  and RTF), carried over from the Python app.
 
 A command the specification names but this phase does not implement is present
 and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
 The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
-[JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167) and P2 is
-[JAN-168](/JAN/issues/JAN-168).
+[JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167), P2 is
+[JAN-168](/JAN/issues/JAN-168) and P3 is [JAN-169](/JAN/issues/JAN-169).
 
 Read, in this order:
 
@@ -163,10 +193,15 @@ just-a-pagedesigner/
 │   ├── src/
 │   │   ├── doc/          Units, Publication, UndoStack, PagcFile, PppImport,
 │   │   │                 Imposition, Snapping                      (P2)
+│   │   │                 TextFlow — the publication's half of the text (P3)
+│   │   ├── text/         Story, TextFormat, TextStyles, TextLayout,
+│   │   │                 Hyphenator, SpellChecker, FindReplace,
+│   │   │                 PathText, Placeholder, FontCatalogue      (P3)
 │   │   ├── ui/           MainWindow, CanvasView, Ruler, Render,
 │   │   │                 PagesPanel, LayersPanel, Dialogs          (P2)
+│   │   │                 TextEditor, TextPanels, TextDialogs       (P3)
 │   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
-│   └── tests/            units, model, imposition, format, the running window
+│   └── tests/            units, model, imposition, format, text, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)

@@ -11,8 +11,12 @@
 #include <QSet>
 
 class CanvasView;
+class CharacterPanel;
+class FontsPanel;
 class LayersPanel;
 class PagesPanel;
+class ParagraphPanel;
+class TextStylesPanel;
 class Ruler;
 class RulerCorner;
 class QAction;
@@ -82,6 +86,19 @@ public:
      *  current page or master (`X5` p. 59). Returns the object's id. */
     QString insertField(Doc::Field field);
 
+    /** Fill the selected text frames, or the one being edited, with greeking
+     *  copy — `F5`, carried over from the Python PAGEdesigner. Returns how
+     *  many frames were filled. */
+    int fillWithPlaceholderText();
+    /** Link the selected frames into one chain, in selection order. Returns
+     *  how many links were made. */
+    int linkSelectedFrames();
+    /** Arm the Format Painter with the formatting of the selection, or apply
+     *  it when it is already armed. X9's painter carries object formatting
+     *  *and* text formatting and stays armed until dismissed (`X9` p. 66). */
+    void toggleFormatPainter();
+    bool isFormatPainterArmed() const { return m_painterArmed; }
+
 protected:
     void closeEvent(QCloseEvent *event) override;
 
@@ -98,6 +115,29 @@ private:
     QAction *makeAction(const QString &id, const QString &label, const QString &shortcut,
                         const QString &icon);
     void connectActions();
+    /** The Format, Text, Insert and Edit menu items that act on text, and the
+     *  four Studio panels that show it. Its own method because section E is
+     *  half the menu bar and a function that wired all of it would be
+     *  unreadable. */
+    void connectTextActions();
+    /** Enable or disable the text actions for where the caret is and what is
+     *  selected, and put the checkable ones in step with it. */
+    void refreshTextActions();
+    /** The text frames the text commands act on: the frame being edited, or
+     *  the selected text frames. */
+    QStringList textFrameTargets() const;
+    /** Show @a family in the text on the page without changing the
+     *  publication — the Fonts panel's in-situ preview on hover (`X9` p. 60).
+     *  An empty family puts the real font back. */
+    void previewFont(const QString &family);
+    /** Paint the loaded formatting onto @a objectId, and onto the paragraph at
+     *  @a pagePoint when the object holds text. Does nothing unless the
+     *  painter is armed. */
+    void applyFormatPainter(const QString &objectId, const QPointF &pagePoint);
+    /** Font substitution on open (parity E): the publication names faces this
+     *  machine has not got, so each is swapped for the nearest installed one
+     *  and the user is told which. Returns how many were substituted. */
+    int substituteMissingFonts();
     /** Disable every action nothing is connected to, and say which phase owns
      *  it. Called once the real connections are made. */
     void markUnimplemented();
@@ -177,4 +217,28 @@ private:
     QHash<QString, QWidget *> m_panels;
     PagesPanel *m_pagesPanel = nullptr;
     LayersPanel *m_layersPanel = nullptr;
+    CharacterPanel *m_characterPanel = nullptr;
+    ParagraphPanel *m_paragraphPanel = nullptr;
+    TextStylesPanel *m_textStylesPanel = nullptr;
+    FontsPanel *m_fontsPanel = nullptr;
+
+    // --- the Format Painter (X9 new feature) ------------------------------
+    /** Armed, and what it is carrying: the object formatting of the object it
+     *  was picked up from, and the character and paragraph formatting of the
+     *  text. It stays armed until it is dismissed, which is what makes it
+     *  worth having. */
+    bool m_painterArmed = false;
+    Doc::PageObject m_painterObject;
+    bool m_painterHasObject = false;
+    Text::CharFormat m_painterChar;
+    Text::ParaFormat m_painterPara;
+    QString m_painterStyle;
+    bool m_painterHasText = false;
+
+    /** The story the Fonts panel is previewing a face in, and what it looked
+     *  like before. A preview is not an edit: it never goes through undo and
+     *  it does not leave the publication modified. */
+    QString m_previewStoryId;
+    Text::Story m_previewBefore;
+    bool m_previewWasModified = false;
 };

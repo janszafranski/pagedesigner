@@ -87,6 +87,10 @@ set(APP_SOURCES
     src/ui/MainWindow.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
+    src/ui/TextDialogs.cpp
+    src/ui/TextDialogs.h
+    src/ui/TextPanels.cpp
+    src/ui/TextPanels.h
     src/ui/TextEditor.cpp
     src/ui/TextEditor.h
     src/ui/Render.cpp

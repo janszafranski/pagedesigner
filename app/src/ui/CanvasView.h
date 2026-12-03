@@ -190,11 +190,25 @@ public:
      *  through this. Never null. */
     TextEditor *textEditor() const { return m_text; }
 
+    /** Text ▸ Edit Wrap Outline: put handles on @a id's wrap outline so its
+     *  nodes can be dragged. The wrap outline is not the object's shape and
+     *  not its crop — that separation is what makes this a mode of its own
+     *  (parity E, "the crop outline and the wrap outline kept separate, and
+     *  the wrap outline editable"). */
+    void beginWrapOutlineEdit(const QString &id);
+    void endWrapOutlineEdit();
+    QString editingWrapOutline() const { return m_wrapOutlineId; }
+
 Q_SIGNALS:
     void selectionChanged();
     /** A text frame was entered or left: the window swaps the context
      *  toolbar to the Text bar (UI spec §9.12) on this. */
     void textEditingChanged();
+    /** An object was clicked with the Pointer tool, at @a pagePoint. The
+     *  Format Painter listens for this: it is armed in the window and applied
+     *  by a click on the canvas, and a click is the only thing that tells the
+     *  two apart from an ordinary selection. */
+    void objectClicked(const QString &id, const QPointF &pagePoint);
     /** The Guide tool's selection changed. */
     void guideSelectionChanged();
     /** The pointer moved to @a pagePoint — the status bar's cursor readout. */
@@ -236,6 +250,10 @@ private:
         ZoomMarquee,
         Create,
         MoveGuide,
+        /** A node of a wrap outline. */
+        WrapNode,
+        /** The selected text, being dragged to somewhere else in the story. */
+        DragText,
     };
 
     /** The eight resize handles, in the order they are drawn. */
@@ -342,4 +360,19 @@ private:
     bool m_spellAsYouType = false;
 
     bool m_spacePanning = false;
+
+    /** The object whose wrap outline is being edited, and which of its nodes
+     *  is under the pointer. */
+    QString m_wrapOutlineId;
+    int m_wrapNode = -1;
+    /** The wrap outline's nodes while it is being edited, in the object's own
+     *  coordinates. Written back to the object on release. */
+    QPolygonF m_wrapNodes;
+    void paintWrapOutline(QPainter &p);
+    /** Which node of the outline being edited @a viewportPoint is on. */
+    int wrapNodeAt(const QPoint &viewportPoint) const;
+
+    /** A press landed inside the text selection: the release either drops the
+     *  text somewhere else or puts the caret where it was pressed. */
+    bool m_textDragPending = false;
 };
