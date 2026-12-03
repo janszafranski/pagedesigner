@@ -1,0 +1,1354 @@
+#include "text/FindReplace.h"
+#include "text/FontCatalogue.h"
+#include "text/Hyphenator.h"
+#include "text/PathText.h"
+#include "text/Placeholder.h"
+#include "text/SpellChecker.h"
+#include "text/Story.h"
+#include "text/TextFormat.h"
+#include "text/TextLayout.h"
+#include "text/TextStyles.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Text;
+
+/** The text module: the story, the styles, the hyphenator and the flow.
+ *
+ *  These drive the real model and the real layout engine. The engine is a
+ *  pure function, so a test can assert the exact line breaks it produces —
+ *  which is what makes "no reflow drift on reopen" an assertion rather than a
+ *  hope.
+ */
+class TestText : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase();
+
+    // --- the story, held apart from its frames ---
+    void aStoryIsParagraphsAndRuns();
+    void typingKeepsTheFormattingItWasTypedIn();
+    void splittingAndJoiningParagraphsKeepsTheRuns();
+    void removingAcrossParagraphsJoinsThem();
+    void formattingARangeSplitsOnlyThatRange();
+    void clearFormattingLeavesAnAnchorAlone();
+    void offsetsAndCaretsAreInverses();
+    void theFrameChainIsOnTheStoryNotTheFrames();
+    void anchoredObjectsAreCharactersInTheText();
+    void aStoryRoundTripsThroughJson();
+
+    // --- styles and inheritance ---
+    void aStyleChainResolvesBaseFirst();
+    void changingTheBaseStyleChangesEveryStyleBasedOnIt();
+    void aCycleIsRefusedRatherThanLooped();
+    void deletingAStyleRebasesItsChildren();
+    void renamingAStyleFollowsEveryReference();
+    void localFormattingBeatsTheStyle();
+    void aCharacterStyleSitsBetweenTheTwo();
+
+    // --- hyphenation ---
+    void theHyphenatorReadsAPatternFile();
+    void theHyphenatorHonoursTheMinimumPrefixAndSuffix();
+    void anExceptionBeatsThePatterns();
+    void noDictionaryMeansNoHyphenation();
+
+    // --- the flow ---
+    void textFlowsThroughAChainOfFrames();
+    void aStoryThatDoesNotFitSaysSo();
+    void columnsFillLeftToRight();
+    void alignmentPlacesTheLine();
+    void justifiedLinesFillTheColumnButTheLastDoesNot();
+    void hyphenationChangesWhereLinesBreak();
+    void lockToBaselinePutsEveryBaselineOnTheGrid();
+    void spaceBeforeIsSuppressedAtTheTopOfAFrame();
+    void sameStyleSpacingCanBeSuppressed();
+    void spacingCanBeCombinedRatherThanOverlapped();
+    void keepTogetherMovesTheWholeParagraph();
+    void listsGetMarkersAndNumberInOrder();
+    void aTextWrapObstacleNarrowsTheLines();
+    void aJumpWrapPushesTextBelowTheObject();
+    void anExplicitFrameBreakMovesToTheNextFrame();
+    void autofitShrinksUntilItFits();
+    void theSameInputsGiveTheSameLineBreaks();
+    void aHundredPageBookFlowsWithoutDriftOnReopen();
+
+    // --- carets and geometry ---
+    void theCaretRectFollowsTheText();
+    void clickingInTheTextFindsThePosition();
+    void theDownArrowCrossesAFrameBoundary();
+    void selectionRectanglesCoverTheSelectedRange();
+
+    // --- find, replace, placeholder, paths ---
+    void findWalksTheStoryAndWraps();
+    void wholeWordAndCaseAreHonoured();
+    void replaceAllReplacesEveryMatch();
+    void placeholderTextFillsAFrameAndVariesPerObject();
+    void textOnAPathPlacesEveryCharacter();
+    void fitToPathScalesTheTypeToTheCurve();
+    void fontSubstitutionNamesSomethingInstalled();
+    void spellCheckSaysWhenItHasNoDictionary();
+    void theWordCountCountsWords();
+
+private:
+    /** A frame of @a width × @a height at (@a x, @a y), one column. */
+    static FrameBox box(const QString &id, double x, double y, double width, double height,
+                        int columns = 1);
+    /** A story of @a paragraphs paragraphs of placeholder copy, set in Body. */
+    static Story bodyStory(int paragraphs, const QString &id = QStringLiteral("s1"));
+    /** The options every flow test uses: the default styles and nothing else. */
+    LayoutOptions plain() const;
+
+    StyleSheet m_styles;
+    /** A hyphenation table written here rather than taken off the system, so
+     *  the expected break points are exact and the test does not depend on a
+     *  dictionary being installed. */
+    Hyphenator m_hyphenator;
+    /** A crude syllable table, for the long-document test. */
+    Hyphenator m_latin;
+};
+
+void TestText::initTestCase()
+{
+    m_styles = StyleSheet::withDefaults();
+
+    // Liang patterns for the handful of words these tests hyphenate. `hy3ph`
+    // means "a break after `hy` inside `…hyph…` scores 3", and an odd score
+    // allows a break. Written by hand so the answers below are checkable
+    // against the algorithm by eye.
+    const QString patterns = QStringLiteral(
+        "UTF-8\n"
+        "% our own table, for the test only\n"
+        "hy3ph\n"
+        "he2n\n"
+        "hena4\n"
+        "hen5at\n"
+        "1tion\n"
+        "con3sid\n"
+        "si1de\n"
+        "ty1po\n"
+        "1graph\n"
+        "pa1ra\n"
+        "de1scrip\n"
+        "as-so-ciate\n");
+    QVERIFY(m_hyphenator.loadPatterns(patterns));
+    m_hyphenator.setLanguage(QStringLiteral("en_GB"));
+
+    // A second, cruder table for the hundred-page book: "a break may go
+    // before a consonant followed by a vowel". That is a real rule for Latin
+    // and it is ours, and it is what makes the book test exercise hyphenation
+    // on every page rather than on the handful of words above.
+    QString latin = QStringLiteral("UTF-8\n% our own table, for the test only\n");
+    for (const char consonant : {'b', 'c', 'd', 'f', 'g', 'l', 'm', 'n', 'p', 'q', 'r', 's', 't',
+                                 'v'})
+        for (const char vowel : {'a', 'e', 'i', 'o', 'u'})
+            latin += QStringLiteral("1%1%2\n").arg(QChar(consonant)).arg(QChar(vowel));
+    QVERIFY(m_latin.loadPatterns(latin));
+    m_latin.setLanguage(QStringLiteral("en_GB"));
+}
+
+FrameBox TestText::box(const QString &id, double x, double y, double width, double height,
+                       int columns)
+{
+    FrameBox frame;
+    frame.id = id;
+    frame.rect = QRectF(x, y, width, height);
+    frame.columns = columns;
+    return frame;
+}
+
+LayoutOptions TestText::plain() const
+{
+    LayoutOptions options;
+    options.styles = &m_styles;
+    return options;
+}
+
+Story TestText::bodyStory(int paragraphs, const QString &id)
+{
+    Story story = Story::fromPlainText(id, Placeholder::text(paragraphs, 4, 0));
+    for (Paragraph &paragraph : story.paragraphs)
+        paragraph.style = QStringLiteral("Body");
+    return story;
+}
+
+// ---------------------------------------------------------------- the story ---
+
+void TestText::aStoryIsParagraphsAndRuns()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("One line\nAnd another"));
+    QCOMPARE(story.paragraphCount(), 2);
+    QCOMPARE(story.paragraphs.at(0).text, QStringLiteral("One line"));
+    QCOMPARE(story.paragraphs.at(1).text, QStringLiteral("And another"));
+    QCOMPARE(story.plainText(), QStringLiteral("One line\nAnd another"));
+    // One run per paragraph, covering it exactly.
+    QCOMPARE(story.paragraphs.at(0).runs.size(), 1);
+    QCOMPARE(story.paragraphs.at(0).runs.at(0).length, 8);
+}
+
+void TestText::typingKeepsTheFormattingItWasTypedIn()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("plain bold"));
+    CharFormat bold;
+    bold.bold = true;
+    story.applyCharFormat(Range(Caret{0, 6}, Caret{0, 10}), bold);
+    QCOMPARE(story.paragraphs.at(0).runs.size(), 2);
+
+    // Typing on the end of a bold word stays bold; typing in the plain part
+    // stays plain. That is the formatAt rule and it is what a person expects.
+    story.insert(Caret{0, 10}, QStringLiteral("er"));
+    QCOMPARE(story.paragraphs.at(0).text, QStringLiteral("plain bolder"));
+    QVERIFY(story.paragraphs.at(0).formatAt(11).bold.value_or(false));
+    story.insert(Caret{0, 3}, QStringLiteral("XX"));
+    QVERIFY(!story.paragraphs.at(0).formatAt(3).bold.value_or(false));
+    QCOMPARE(story.paragraphs.at(0).text, QStringLiteral("plaXXin bolder"));
+}
+
+void TestText::splittingAndJoiningParagraphsKeepsTheRuns()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("abcdefgh"));
+    CharFormat italic;
+    italic.italic = true;
+    story.applyCharFormat(Range(Caret{0, 4}, Caret{0, 8}), italic);
+
+    story.splitParagraph(Caret{0, 4});
+    QCOMPARE(story.paragraphCount(), 2);
+    QCOMPARE(story.paragraphs.at(0).text, QStringLiteral("abcd"));
+    QCOMPARE(story.paragraphs.at(1).text, QStringLiteral("efgh"));
+    QVERIFY(!story.paragraphs.at(0).formatAt(0).italic.value_or(false));
+    QVERIFY(story.paragraphs.at(1).formatAt(0).italic.value_or(false));
+
+    // And joining them again puts the two runs back side by side.
+    story.remove(Range(Caret{0, 4}, Caret{1, 0}));
+    QCOMPARE(story.paragraphCount(), 1);
+    QCOMPARE(story.paragraphs.at(0).text, QStringLiteral("abcdefgh"));
+    QCOMPARE(story.paragraphs.at(0).runs.size(), 2);
+}
+
+void TestText::removingAcrossParagraphsJoinsThem()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("first\nsecond\nthird"));
+    const Caret at = story.remove(Range(Caret{0, 3}, Caret{2, 2}));
+    QCOMPARE(story.paragraphCount(), 1);
+    QCOMPARE(story.paragraphs.at(0).text, QStringLiteral("firird"));
+    QCOMPARE(at.paragraph, 0);
+    QCOMPARE(at.offset, 3);
+}
+
+void TestText::formattingARangeSplitsOnlyThatRange()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("one two three"));
+    CharFormat red;
+    red.colour = QColor(QStringLiteral("#ff0000"));
+    story.applyCharFormat(Range(Caret{0, 4}, Caret{0, 7}), red);
+
+    QCOMPARE(story.paragraphs.at(0).runs.size(), 3);
+    QCOMPARE(story.paragraphs.at(0).runs.at(0).length, 4);
+    QCOMPARE(story.paragraphs.at(0).runs.at(1).length, 3);
+    QCOMPARE(story.paragraphs.at(0).runs.at(2).length, 6);
+    QVERIFY(!story.paragraphs.at(0).formatAt(0).colour.has_value());
+    QCOMPARE(*story.paragraphs.at(0).formatAt(5).colour, QColor(QStringLiteral("#ff0000")));
+
+    // What the Character panel shows for a selection spanning both: nothing,
+    // because they do not agree.
+    const CharFormat mixed = story.charFormatOf(Range(Caret{0, 0}, Caret{0, 13}));
+    QVERIFY(!mixed.colour.has_value());
+    // And for a selection inside the red run: the red.
+    const CharFormat agreed = story.charFormatOf(Range(Caret{0, 4}, Caret{0, 7}));
+    QCOMPARE(*agreed.colour, QColor(QStringLiteral("#ff0000")));
+}
+
+void TestText::clearFormattingLeavesAnAnchorAlone()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("see  here"));
+    story.anchorObject(Caret{0, 4}, QStringLiteral("pic1"));
+    CharFormat bold;
+    bold.bold = true;
+    story.applyCharFormat(Range(Caret{0, 0}, story.end()), bold);
+    QVERIFY(story.paragraphs.at(0).formatAt(0).bold.value_or(false));
+    QCOMPARE(story.anchoredObjects(), QStringList{QStringLiteral("pic1")});
+
+    story.clearCharFormat(Range(Caret{0, 0}, story.end()));
+    QVERIFY(!story.paragraphs.at(0).formatAt(0).bold.value_or(false));
+    // The anchor is the object's position in the text, not styling.
+    QCOMPARE(story.anchoredObjects(), QStringList{QStringLiteral("pic1")});
+}
+
+void TestText::offsetsAndCaretsAreInverses()
+{
+    const Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                             QStringLiteral("aa\nbbbb\n\ncc"));
+    for (int offset = 0; offset <= story.length(); ++offset) {
+        const Caret caret = story.fromOffset(offset);
+        QCOMPARE(story.toOffset(caret), offset);
+    }
+    QCOMPARE(story.length(), story.plainText().size());
+}
+
+void TestText::theFrameChainIsOnTheStoryNotTheFrames()
+{
+    Story story = bodyStory(6);
+    story.addFrame(QStringLiteral("f1"));
+    story.addFrame(QStringLiteral("f2"));
+    story.addFrame(QStringLiteral("f3"));
+    QCOMPARE(story.frames, QStringList({QStringLiteral("f1"), QStringLiteral("f2"),
+                                        QStringLiteral("f3")}));
+    const QString before = story.plainText();
+
+    // Taking the middle frame out of the chain does not move a single
+    // character: the words were never in the frame.
+    story.removeFrame(QStringLiteral("f2"));
+    QCOMPARE(story.frames, QStringList({QStringLiteral("f1"), QStringLiteral("f3")}));
+    QCOMPARE(story.plainText(), before);
+
+    story.addFrame(QStringLiteral("f2"), 1);
+    QCOMPARE(story.frames.at(1), QStringLiteral("f2"));
+    story.moveFrame(QStringLiteral("f2"), 2);
+    QCOMPARE(story.frames.at(2), QStringLiteral("f2"));
+}
+
+void TestText::anchoredObjectsAreCharactersInTheText()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("before after"));
+    const Caret after = story.anchorObject(Caret{0, 6}, QStringLiteral("obj"));
+    QCOMPARE(after.offset, 7);
+    QCOMPARE(story.paragraphs.at(0).text.at(6), objectReplacement());
+    QCOMPARE(story.anchorOf(QStringLiteral("obj")).offset, 6);
+
+    // Editing before it moves it, because it is a position in the text.
+    story.insert(Caret{0, 0}, QStringLiteral("XY"));
+    QCOMPARE(story.anchorOf(QStringLiteral("obj")).offset, 8);
+
+    QVERIFY(story.removeAnchor(QStringLiteral("obj")));
+    QVERIFY(story.anchoredObjects().isEmpty());
+    QCOMPARE(story.anchorOf(QStringLiteral("obj")).paragraph, -1);
+}
+
+void TestText::aStoryRoundTripsThroughJson()
+{
+    Story story = bodyStory(3);
+    story.addFrame(QStringLiteral("f1"));
+    story.autofit = Autofit::ShrinkOnOverflow;
+    story.fitScale = 82.5;
+    CharFormat bold;
+    bold.bold = true;
+    bold.tracking = 20;
+    story.applyCharFormat(Range(Caret{0, 0}, Caret{0, 5}), bold);
+    ParaFormat centred;
+    centred.align = Align::Centre;
+    centred.lockToBaseline = true;
+    story.applyParaFormat(Range(Caret{1, 0}, Caret{1, 0}), centred);
+    story.anchorObject(Caret{2, 0}, QStringLiteral("pic"));
+
+    const QJsonObject json = story.toJson();
+    const Story back = Story::fromJson(json);
+
+    QCOMPARE(back.plainText(), story.plainText());
+    QCOMPARE(back.frames, story.frames);
+    QCOMPARE(back.autofit, story.autofit);
+    QCOMPARE(back.fitScale, story.fitScale);
+    QVERIFY(back.paragraphs.at(0).formatAt(0).bold.value_or(false));
+    QCOMPARE(*back.paragraphs.at(0).formatAt(0).tracking, 20.0);
+    QCOMPARE(*back.paragraphs.at(1).format.align, Align::Centre);
+    QVERIFY(back.paragraphs.at(1).format.lockToBaseline.value_or(false));
+    QCOMPARE(back.anchoredObjects(), QStringList{QStringLiteral("pic")});
+    // And the file is the same the second time: nothing in it depends on hash
+    // iteration order.
+    QCOMPARE(QJsonDocument(back.toJson()).toJson(), QJsonDocument(json).toJson());
+}
+
+// -------------------------------------------------------------- the styles ---
+
+void TestText::aStyleChainResolvesBaseFirst()
+{
+    const StyleSheet sheet = StyleSheet::withDefaults();
+    const QVector<const Style *> chain = sheet.chain(QStringLiteral("Bulleted List"));
+    QCOMPARE(chain.size(), 3);
+    QCOMPARE(chain.at(0)->name, QStringLiteral("Normal"));
+    QCOMPARE(chain.at(1)->name, QStringLiteral("Body"));
+    QCOMPARE(chain.at(2)->name, QStringLiteral("Bulleted List"));
+
+    // Bulleted List says nothing about the face, so it gets Normal's; it says
+    // nothing about the size, so it gets Body's.
+    const ResolvedChar resolved = sheet.resolveStyleChar(QStringLiteral("Bulleted List"));
+    QCOMPARE(resolved.family, QStringLiteral("Noto Serif"));
+    QCOMPARE(resolved.size, 10.5);
+    const ResolvedPara para = sheet.resolveStylePara(QStringLiteral("Bulleted List"));
+    QCOMPARE(para.list.levels.size(), 3);
+    QVERIFY(para.hyphenate); // inherited from Body
+}
+
+void TestText::changingTheBaseStyleChangesEveryStyleBasedOnIt()
+{
+    StyleSheet sheet = StyleSheet::withDefaults();
+    Style normal = *sheet.style(QStringLiteral("Normal"));
+    normal.character.family = QStringLiteral("Noto Sans Mono");
+    QVERIFY(sheet.setStyle(normal));
+
+    // Body names no face of its own, so it follows.
+    QCOMPARE(sheet.resolveStyleChar(QStringLiteral("Body")).family,
+             QStringLiteral("Noto Sans Mono"));
+    // Heading 1 names one, so it does not.
+    QCOMPARE(sheet.resolveStyleChar(QStringLiteral("Heading 1")).family,
+             QStringLiteral("Noto Sans"));
+
+    QVERIFY(sheet.descendants(QStringLiteral("Normal")).contains(QStringLiteral("Bulleted List")));
+}
+
+void TestText::aCycleIsRefusedRatherThanLooped()
+{
+    StyleSheet sheet = StyleSheet::withDefaults();
+    Style normal = *sheet.style(QStringLiteral("Normal"));
+    normal.basedOn = QStringLiteral("Body"); // Body is based on Normal
+    QVERIFY(!sheet.setStyle(normal));
+    QVERIFY(sheet.style(QStringLiteral("Normal"))->basedOn.isEmpty());
+
+    Style self;
+    self.name = QStringLiteral("Self");
+    self.basedOn = QStringLiteral("Self");
+    QVERIFY(!sheet.setStyle(self));
+}
+
+void TestText::deletingAStyleRebasesItsChildren()
+{
+    StyleSheet sheet = StyleSheet::withDefaults();
+    Style middle;
+    middle.name = QStringLiteral("Middle");
+    middle.basedOn = QStringLiteral("Body");
+    QVERIFY(sheet.setStyle(middle));
+    Style leaf;
+    leaf.name = QStringLiteral("Leaf");
+    leaf.basedOn = QStringLiteral("Middle");
+    QVERIFY(sheet.setStyle(leaf));
+
+    // A built-in style is never deleted.
+    QVERIFY(!sheet.remove(QStringLiteral("Body")));
+    QVERIFY(sheet.remove(QStringLiteral("Middle")));
+    QCOMPARE(sheet.style(QStringLiteral("Leaf"))->basedOn, QStringLiteral("Body"));
+}
+
+void TestText::renamingAStyleFollowsEveryReference()
+{
+    StyleSheet sheet = StyleSheet::withDefaults();
+    QVERIFY(sheet.rename(QStringLiteral("Body"), QStringLiteral("Body Text")));
+    QVERIFY(!sheet.contains(QStringLiteral("Body")));
+    QCOMPARE(sheet.style(QStringLiteral("Bulleted List"))->basedOn,
+             QStringLiteral("Body Text"));
+    QCOMPARE(sheet.style(QStringLiteral("Heading 1"))->nextStyle, QStringLiteral("Body Text"));
+    QVERIFY(!sheet.rename(QStringLiteral("Body Text"), QStringLiteral("Normal")));
+}
+
+void TestText::localFormattingBeatsTheStyle()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("words here"));
+    story.paragraphs[0].style = QStringLiteral("Heading 1");
+    const StyleSheet sheet = StyleSheet::withDefaults();
+
+    QCOMPARE(sheet.resolve(story, story.paragraphs.at(0), {}).size, 19.5);
+    CharFormat local;
+    local.size = 42.0;
+    story.applyCharFormat(Range(Caret{0, 0}, Caret{0, 5}), local);
+    QCOMPARE(sheet.resolve(story, story.paragraphs.at(0),
+                           story.paragraphs.at(0).formatAt(0)).size,
+             42.0);
+    QCOMPARE(sheet.resolve(story, story.paragraphs.at(0),
+                           story.paragraphs.at(0).formatAt(8)).size,
+             19.5);
+}
+
+void TestText::aCharacterStyleSitsBetweenTheTwo()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("plain strong here"));
+    story.paragraphs[0].style = QStringLiteral("Body");
+    const StyleSheet sheet = StyleSheet::withDefaults();
+
+    CharFormat applied;
+    applied.charStyle = QStringLiteral("Strong");
+    story.applyCharFormat(Range(Caret{0, 6}, Caret{0, 12}), applied);
+    const ResolvedChar strong =
+        sheet.resolve(story, story.paragraphs.at(0), story.paragraphs.at(0).formatAt(7));
+    QVERIFY(strong.bold);
+    QCOMPARE(strong.size, 10.5); // the paragraph style still sets the size
+
+    // A local override beats the character style it is on top of.
+    CharFormat notBold;
+    notBold.bold = false;
+    story.applyCharFormat(Range(Caret{0, 6}, Caret{0, 12}), notBold);
+    QVERIFY(!sheet.resolve(story, story.paragraphs.at(0),
+                           story.paragraphs.at(0).formatAt(7)).bold);
+}
+
+// --------------------------------------------------------------- hyphenation ---
+
+void TestText::theHyphenatorReadsAPatternFile()
+{
+    QVERIFY(!m_hyphenator.isEmpty());
+    QCOMPARE(m_hyphenator.language(), QStringLiteral("en_GB"));
+
+    // `hy3ph` puts an odd score in the gap after `hy`, so `hyphenation` may
+    // break there; `hen5at` puts one after `hen`.
+    const QVector<int> breaks = m_hyphenator.breaks(QStringLiteral("hyphenation"), 2, 3);
+    QCOMPARE(breaks, QVector<int>({2, 6}));
+    // `1tion` would allow a break before `tion`, at 7 — but `hena4` scores 4
+    // in the same gap, and the highest score at each position wins whether it
+    // is for a break or against one. An even score is against. That rule is
+    // the whole of Liang's algorithm and this is the case that proves we
+    // implement it rather than taking the first pattern that matches.
+    QVERIFY(!breaks.contains(7));
+    // `he2n` is likewise against a break after `he`.
+    QVERIFY(!breaks.contains(2 + 3));
+
+    // Through a file as well as through a string, which is how the
+    // application actually loads one.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("hyph_xx_XX.dic"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("UTF-8\nhy3ph\n1tion\n");
+    file.close();
+    Hyphenator fromFile;
+    QVERIFY(fromFile.loadFile(path));
+    QCOMPARE(fromFile.language(), QStringLiteral("xx_XX"));
+    QCOMPARE(fromFile.path(), path);
+    QVERIFY(fromFile.breaks(QStringLiteral("hyphenation"), 2, 3).contains(2));
+}
+
+void TestText::theHyphenatorHonoursTheMinimumPrefixAndSuffix()
+{
+    // The same word with a five-letter minimum prefix loses the break after
+    // `hy`, and with a five-letter suffix loses the one before `tion`.
+    const QVector<int> strictPrefix = m_hyphenator.breaks(QStringLiteral("hyphenation"), 5, 3);
+    QVERIFY(!strictPrefix.contains(2));
+    const QVector<int> strictSuffix = m_hyphenator.breaks(QStringLiteral("hyphenation"), 2, 6);
+    QVERIFY(!strictSuffix.contains(6));
+    QVERIFY(strictSuffix.contains(2));
+    // A word shorter than four letters is never hyphenated.
+    QVERIFY(m_hyphenator.breaks(QStringLiteral("the"), 1, 1).isEmpty());
+}
+
+void TestText::anExceptionBeatsThePatterns()
+{
+    // `as-so-ciate` in the file names its own break points.
+    const QVector<int> breaks = m_hyphenator.breaks(QStringLiteral("associate"), 2, 3);
+    QCOMPARE(breaks, QVector<int>({2, 4}));
+}
+
+void TestText::noDictionaryMeansNoHyphenation()
+{
+    // The honest answer with no patterns loaded, rather than a guess at
+    // English. docs/STACK.md: dictionaries are system files and are not
+    // vendored, so this is the ordinary state on a fresh machine.
+    const Hyphenator empty;
+    QVERIFY(empty.isEmpty());
+    QVERIFY(empty.breaks(QStringLiteral("hyphenation"), 2, 3).isEmpty());
+}
+
+// ----------------------------------------------------------------- the flow ---
+
+void TestText::textFlowsThroughAChainOfFrames()
+{
+    const Story story = bodyStory(3);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 50, 50, 200, 60),
+                                      box(QStringLiteral("f2"), 300, 50, 200, 60),
+                                      box(QStringLiteral("f3"), 50, 200, 200, 700)};
+    const Result result = layout(story, frames, plain());
+
+    QCOMPARE(result.frames.size(), 3);
+    QVERIFY(!result.overflows);
+    // Each frame picks up where the one before it left off, with no gap and
+    // no repetition — which is the whole of "flowing text through frames".
+    QCOMPARE(result.frames.at(0).from, story.begin());
+    QCOMPARE(result.frames.at(0).to, result.frames.at(1).from);
+    QCOMPARE(result.frames.at(1).to, result.frames.at(2).from);
+    QCOMPARE(result.frames.at(2).to, story.end());
+    QVERIFY(!result.frames.at(0).lines.isEmpty());
+    QVERIFY(!result.frames.at(1).lines.isEmpty());
+
+    // Every line sits inside the frame that holds it.
+    for (int i = 0; i < 3; ++i) {
+        const QRectF rect = frames.at(i).rect;
+        for (const Line &line : result.frames.at(i).lines) {
+            QVERIFY(line.baseline + line.descent <= rect.bottom() + 0.01);
+            QVERIFY(line.top >= rect.top() - 0.01);
+        }
+    }
+}
+
+void TestText::aStoryThatDoesNotFitSaysSo()
+{
+    const Story story = bodyStory(8);
+    const QVector<FrameBox> one = {box(QStringLiteral("f1"), 0, 0, 200, 50)};
+    const Result tight = layout(story, one, plain());
+    QVERIFY(tight.overflows);
+    QVERIFY(tight.overflow < story.end());
+    // The overflow position is where the next frame would start.
+    QCOMPARE(tight.frames.at(0).to, tight.overflow);
+
+    const QVector<FrameBox> roomy = {box(QStringLiteral("f1"), 0, 0, 400, 2000)};
+    QVERIFY(!layout(story, roomy, plain()).overflows);
+}
+
+void TestText::columnsFillLeftToRight()
+{
+    const Story story = bodyStory(4);
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 400, 120, 3)};
+    frames[0].columnGap = 10;
+    const Result result = layout(story, frames, plain());
+
+    const QVector<QRectF> columns = frames.at(0).columnRects();
+    QCOMPARE(columns.size(), 3);
+    QCOMPARE(columns.at(0).width(), (400.0 - 20.0) / 3.0);
+
+    // The column index rises monotonically down the line list, and each
+    // line's x is inside its own column.
+    int column = 0;
+    for (const Line &line : result.frames.at(0).lines) {
+        QVERIFY(line.column >= column);
+        column = line.column;
+        const QRectF own = columns.at(line.column);
+        QVERIFY(line.x >= own.left() - 0.01);
+        QVERIFY(line.x + line.width <= own.right() + 0.01);
+    }
+    QCOMPARE(column, 2);
+}
+
+void TestText::alignmentPlacesTheLine()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("short"));
+    story.paragraphs[0].style = QStringLiteral("Body");
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 100)};
+
+    const auto lineWith = [&](Align align) {
+        Story copy = story;
+        ParaFormat format;
+        format.align = align;
+        copy.applyParaFormat(Range(Caret{0, 0}, Caret{0, 0}), format);
+        const Result result = layout(copy, frames, plain());
+        return result.frames.at(0).lines.at(0);
+    };
+
+    const Line left = lineWith(Align::Left);
+    const Line centre = lineWith(Align::Centre);
+    const Line right = lineWith(Align::Right);
+    QCOMPARE(left.x, 0.0);
+    QVERIFY(centre.x > left.x);
+    QVERIFY(right.x > centre.x);
+    QVERIFY(qAbs((300.0 - left.width) - right.x) < 0.01);
+    QVERIFY(qAbs((300.0 - left.width) / 2.0 - centre.x) < 0.01);
+}
+
+void TestText::justifiedLinesFillTheColumnButTheLastDoesNot()
+{
+    Story story = bodyStory(1);
+    ParaFormat justify;
+    justify.align = Align::Justify;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), justify);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 220, 400)};
+    const Result result = layout(story, frames, plain());
+
+    const QVector<Line> &lines = result.frames.at(0).lines;
+    QVERIFY(lines.size() > 2);
+    for (int i = 0; i < lines.size() - 1; ++i) {
+        // Every line but the last reaches the right-hand edge.
+        const Line &line = lines.at(i);
+        QVERIFY2(qAbs(line.x + line.width - 220.0) < 0.5,
+                 qPrintable(QStringLiteral("line %1 ends at %2")
+                                .arg(i)
+                                .arg(line.x + line.width)));
+    }
+    const Line &last = lines.last();
+    QVERIFY(last.x + last.width < 220.0 - 1.0);
+}
+
+void TestText::hyphenationChangesWhereLinesBreak()
+{
+    // A paragraph of one long word repeated, in a narrow column. With no
+    // hyphenator the word cannot break; with one it can.
+    Story story = Story::fromPlainText(
+        QStringLiteral("s1"), QStringLiteral("consideration consideration consideration "
+                                             "consideration consideration"));
+    story.paragraphs[0].style = QStringLiteral("Body");
+    ParaFormat on;
+    on.hyphenate = true;
+    on.hyphenMinWord = 5;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), on);
+
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 55, 400)};
+    const Result without = layout(story, frames, plain());
+
+    LayoutOptions options = plain();
+    options.hyphenators.insert(QStringLiteral("en_GB"), &m_hyphenator);
+    const Result with = layout(story, frames, options);
+
+    int hyphens = 0;
+    for (const Line &line : with.frames.at(0).lines)
+        if (line.hyphenated)
+            ++hyphens;
+    QVERIFY2(hyphens > 0, "the hyphenator should have broken a word");
+    for (const Line &line : without.frames.at(0).lines)
+        QVERIFY(!line.hyphenated);
+    // Without a hyphenator a word wider than the column has nowhere to break,
+    // so it is set anyway and hangs over the edge — which is the right answer
+    // to an impossible request, and visibly not typesetting. With one, every
+    // line fits.
+    bool overhangs = false;
+    for (const Line &line : without.frames.at(0).lines)
+        if (line.x + line.width > 55.0 + 0.01)
+            overhangs = true;
+    QVERIFY(overhangs);
+    for (const Line &line : with.frames.at(0).lines)
+        QVERIFY2(line.x + line.width <= 55.0 + 0.01,
+                 qPrintable(QStringLiteral("a hyphenated line reaches %1")
+                                .arg(line.x + line.width)));
+
+    // A hyphenated line's last item really does end in a hyphen.
+    for (const Line &line : with.frames.at(0).lines) {
+        if (!line.hyphenated)
+            continue;
+        QVERIFY(!line.items.isEmpty());
+        QVERIFY(line.items.last().text.endsWith(QLatin1Char('-')));
+    }
+}
+
+void TestText::lockToBaselinePutsEveryBaselineOnTheGrid()
+{
+    Story story = bodyStory(3);
+    ParaFormat lock;
+    lock.lockToBaseline = true;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), lock);
+    // Two frames of different heights, started at different y positions: the
+    // point of a baseline grid is that the two still line up.
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 37, 200, 300),
+                                      box(QStringLiteral("f2"), 250, 61, 200, 300)};
+    LayoutOptions options = plain();
+    options.baselineSpacing = 14.0;
+    options.baselineStart = 30.0;
+    const Result result = layout(story, frames, options);
+
+    QVERIFY(result.lineCount > 4);
+    for (const Line *line : result.allLines()) {
+        const double steps = (line->baseline - 30.0) / 14.0;
+        QVERIFY2(qAbs(steps - qRound(steps)) < 1e-6,
+                 qPrintable(QStringLiteral("baseline %1 is off the grid").arg(line->baseline)));
+    }
+}
+
+void TestText::spaceBeforeIsSuppressedAtTheTopOfAFrame()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("A heading"));
+    story.paragraphs[0].style = QStringLiteral("Heading 1"); // 14pt of space before
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 100, 300, 200)};
+
+    const Result suppressed = layout(story, frames, plain());
+    const double top = suppressed.frames.at(0).lines.at(0).top;
+    QVERIFY2(qAbs(top - 100.0) < 0.01, qPrintable(QString::number(top)));
+
+    // X9's option to stop suppressing it.
+    ParaFormat keep;
+    keep.spaceBeforeAtFrameStart = true;
+    story.applyParaFormat(Range(Caret{0, 0}, Caret{0, 0}), keep);
+    const Result kept = layout(story, frames, plain());
+    QVERIFY(qAbs(kept.frames.at(0).lines.at(0).top - 114.0) < 0.01);
+}
+
+void TestText::sameStyleSpacingCanBeSuppressed()
+{
+    // Two Heading 2 paragraphs in a row. The style sets 12pt before and 5pt
+    // after, and X9's first spacing option drops the gap between two of the
+    // same style.
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("One\nTwo"));
+    for (Paragraph &paragraph : story.paragraphs)
+        paragraph.style = QStringLiteral("Heading 2");
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 300)};
+
+    const Result tight = layout(story, frames, plain());
+    QCOMPARE(tight.frames.at(0).lines.size(), 2);
+    const double gap = tight.frames.at(0).lines.at(1).top
+        - (tight.frames.at(0).lines.at(0).top + tight.frames.at(0).lines.at(0).height);
+
+    // Switch the suppression off and the gap appears.
+    ParaFormat allow;
+    allow.suppressSpaceSameStyle = false;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), allow);
+    const Result loose = layout(story, frames, plain());
+    const double loosened = loose.frames.at(0).lines.at(1).top
+        - (loose.frames.at(0).lines.at(0).top + loose.frames.at(0).lines.at(0).height);
+    QVERIFY2(loosened > gap + 5.0,
+             qPrintable(QStringLiteral("gap %1 should grow past %2").arg(loosened).arg(gap)));
+}
+
+void TestText::spacingCanBeCombinedRatherThanOverlapped()
+{
+    // Body has 6pt after; Heading 3 has 10pt before. By default the larger of
+    // the two wins; X9's third spacing option adds them instead.
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("Body text\nHeading"));
+    story.paragraphs[0].style = QStringLiteral("Body");
+    story.paragraphs[1].style = QStringLiteral("Heading 3");
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 300)};
+
+    const Result larger = layout(story, frames, plain());
+    const double overlapped = larger.frames.at(0).lines.at(1).top
+        - larger.frames.at(0).lines.at(0).top;
+
+    ParaFormat combine;
+    combine.combineSpacing = true;
+    story.applyParaFormat(Range(Caret{1, 0}, Caret{1, 0}), combine);
+    const Result added = layout(story, frames, plain());
+    const double combined = added.frames.at(0).lines.at(1).top
+        - added.frames.at(0).lines.at(0).top;
+    QVERIFY2(qAbs(combined - overlapped - 6.0) < 0.01,
+             qPrintable(QStringLiteral("%1 vs %2").arg(combined).arg(overlapped)));
+}
+
+void TestText::keepTogetherMovesTheWholeParagraph()
+{
+    // A short paragraph followed by one marked keep-together, in a frame with
+    // room for the first and only part of the second.
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("First paragraph.\n")
+                                           + Placeholder::text(1, 4, 3));
+    for (Paragraph &paragraph : story.paragraphs)
+        paragraph.style = QStringLiteral("Body");
+
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 200, 60),
+                                box(QStringLiteral("f2"), 300, 0, 200, 400)};
+    const Result spilled = layout(story, frames, plain());
+    QVERIFY(spilled.frames.at(0).lines.size() > 1);
+
+    ParaFormat keep;
+    keep.keepTogether = true;
+    story.applyParaFormat(Range(Caret{1, 0}, Caret{1, 0}), keep);
+    const Result kept = layout(story, frames, plain());
+    // The whole of the second paragraph went to the second frame, so the first
+    // frame holds the first paragraph alone.
+    for (const Line &line : kept.frames.at(0).lines)
+        QCOMPARE(line.paragraph, 0);
+    QCOMPARE(kept.frames.at(1).lines.at(0).paragraph, 1);
+    QCOMPARE(kept.frames.at(1).lines.at(0).start, 0);
+}
+
+void TestText::listsGetMarkersAndNumberInOrder()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("One\nTwo\nThree\nFour"));
+    for (Paragraph &paragraph : story.paragraphs)
+        paragraph.style = QStringLiteral("Numbered List");
+    // Two frames, so the numbering has to carry across the break.
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 200, 40),
+                                      box(QStringLiteral("f2"), 300, 0, 200, 200)};
+    const Result result = layout(story, frames, plain());
+
+    QStringList markers;
+    for (const Line *line : result.allLines())
+        if (!line->marker.isEmpty())
+            markers << line->marker;
+    QCOMPARE(markers, QStringList({QStringLiteral("1."), QStringLiteral("2."),
+                                   QStringLiteral("3."), QStringLiteral("4.")}));
+
+    // And a bulleted list gets the bullet, at the level's own indent.
+    Story bullets = story;
+    for (Paragraph &paragraph : bullets.paragraphs)
+        paragraph.style = QStringLiteral("Bulleted List");
+    const Result dotted = layout(bullets, frames, plain());
+    const Line *firstLine = dotted.allLines().first();
+    QCOMPARE(firstLine->marker, QString(QChar(0x2022)));
+    QCOMPARE(firstLine->markerX, 0.0);
+    QCOMPARE(firstLine->x, 18.0); // the level's text indent
+}
+
+void TestText::aTextWrapObstacleNarrowsTheLines()
+{
+    const Story story = bodyStory(2);
+    // Tall enough that both layouts fit, so the line count is a fact about
+    // the wrap and not about where the frame ran out.
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 460)};
+    const Result clear = layout(story, frames, plain());
+    QVERIFY(!clear.overflows);
+
+    // A square wrap over the right-hand half of the top of the frame.
+    Obstacle obstacle;
+    QPainterPath path;
+    path.addRect(QRectF(150, 0, 150, 60));
+    obstacle.outline = path;
+    obstacle.mode = WrapMode::Square;
+    obstacle.insetLeft = 6;
+    frames[0].obstacles.append(obstacle);
+    const Result wrapped = layout(story, frames, plain());
+
+    QVERIFY(!wrapped.overflows);
+    QVERIFY(wrapped.lineCount > clear.lineCount); // the same words need more lines
+    for (const Line &line : wrapped.frames.at(0).lines) {
+        if (line.top >= 60)
+            continue;
+        QVERIFY2(line.x + line.width <= 144.0 + 0.01,
+                 qPrintable(QStringLiteral("line at %1 reaches %2")
+                                .arg(line.top)
+                                .arg(line.x + line.width)));
+    }
+    // Below the obstacle the full width is available again.
+    bool fullWidthBelow = false;
+    for (const Line &line : wrapped.frames.at(0).lines)
+        if (line.top >= 60 && line.x + line.width > 200)
+            fullWidthBelow = true;
+    QVERIFY(fullWidthBelow);
+}
+
+void TestText::aJumpWrapPushesTextBelowTheObject()
+{
+    const Story story = bodyStory(1);
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 400)};
+    Obstacle obstacle;
+    QPainterPath path;
+    path.addRect(QRectF(100, 0, 100, 80));
+    obstacle.outline = path;
+    obstacle.mode = WrapMode::Jump;
+    frames[0].obstacles.append(obstacle);
+
+    const Result result = layout(story, frames, plain());
+    QVERIFY(!result.frames.at(0).lines.isEmpty());
+    for (const Line &line : result.frames.at(0).lines)
+        QVERIFY2(line.top >= 80.0 - 0.01,
+                 qPrintable(QStringLiteral("a line sits at %1, inside the jump")
+                                .arg(line.top)));
+}
+
+void TestText::anExplicitFrameBreakMovesToTheNextFrame()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("before") + QString(frameBreak())
+                                           + QStringLiteral("after"));
+    story.paragraphs[0].style = QStringLiteral("Body");
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 300),
+                                      box(QStringLiteral("f2"), 400, 0, 300, 300)};
+    const Result result = layout(story, frames, plain());
+
+    QCOMPARE(result.frames.at(0).lines.size(), 1);
+    QCOMPARE(result.frames.at(0).lines.at(0).items.first().text, QStringLiteral("before"));
+    QCOMPARE(result.frames.at(1).lines.size(), 1);
+    QCOMPARE(result.frames.at(1).lines.at(0).items.first().text, QStringLiteral("after"));
+    QVERIFY(!result.overflows);
+}
+
+void TestText::autofitShrinksUntilItFits()
+{
+    const Story story = bodyStory(6);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 200, 120)};
+    QVERIFY(layout(story, frames, plain()).overflows);
+
+    const double scale = fitScale(story, frames, plain(), Autofit::ShrinkOnOverflow);
+    QVERIFY2(scale < 1.0, qPrintable(QString::number(scale)));
+    QVERIFY(scale >= 0.25);
+    LayoutOptions fitted = plain();
+    fitted.scale = scale;
+    QVERIFY(!layout(story, frames, fitted).overflows);
+
+    // Shrink-on-overflow never grows text that already fits.
+    const QVector<FrameBox> roomy = {box(QStringLiteral("f1"), 0, 0, 400, 2000)};
+    QCOMPARE(fitScale(story, roomy, plain(), Autofit::ShrinkOnOverflow), 1.0);
+    // Autofit does.
+    QVERIFY(fitScale(story, roomy, plain(), Autofit::Autofit) > 1.0);
+}
+
+void TestText::theSameInputsGiveTheSameLineBreaks()
+{
+    const Story story = bodyStory(5);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 220, 200),
+                                      box(QStringLiteral("f2"), 300, 0, 180, 200, 2)};
+    LayoutOptions options = plain();
+    options.hyphenators.insert(QStringLiteral("en_GB"), &m_hyphenator);
+
+    const Result first = layout(story, frames, options);
+    const Result second = layout(story, frames, options);
+    QCOMPARE(first.lineCount, second.lineCount);
+    const QVector<const Line *> a = first.allLines();
+    const QVector<const Line *> b = second.allLines();
+    for (int i = 0; i < a.size(); ++i) {
+        QCOMPARE(a.at(i)->paragraph, b.at(i)->paragraph);
+        QCOMPARE(a.at(i)->start, b.at(i)->start);
+        QCOMPARE(a.at(i)->length, b.at(i)->length);
+        QCOMPARE(a.at(i)->baseline, b.at(i)->baseline);
+    }
+}
+
+void TestText::aHundredPageBookFlowsWithoutDriftOnReopen()
+{
+    // The phase's own acceptance test, at the model level: a long story, a
+    // frame on every page of a hundred-page book, hyphenation on, and the
+    // same line breaks after a save and a load.
+    Story story = Story::fromPlainText(QStringLiteral("book"), Placeholder::text(220, 5, 0));
+    for (Paragraph &paragraph : story.paragraphs)
+        paragraph.style = QStringLiteral("Body");
+    ParaFormat body;
+    body.hyphenate = true;
+    body.align = Align::Justify;
+    story.applyParaFormat(Range(story.begin(), story.end()), body);
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 100; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 56, 56, 483, 729);
+        frame.page = page;
+        story.addFrame(frame.id);
+        frames.append(frame);
+    }
+
+    LayoutOptions options = plain();
+    options.hyphenators.insert(QStringLiteral("en_GB"), &m_latin);
+
+    QElapsedTimer timer;
+    timer.start();
+    const Result before = layout(story, frames, options);
+    const qint64 elapsed = timer.elapsed();
+
+    QVERIFY(!before.overflows);
+    QVERIFY(before.lineCount > 1000);
+    // It has to run across pages, not sit in the first few.
+    int used = 0;
+    for (const FrameResult &frame : before.frames)
+        if (!frame.lines.isEmpty())
+            ++used;
+    QVERIFY2(used > 20, qPrintable(QStringLiteral("only %1 frames used").arg(used)));
+    int hyphenated = 0;
+    for (const Line *line : before.allLines())
+        if (line->hyphenated)
+            ++hyphenated;
+    QVERIFY2(hyphenated > 20, qPrintable(QStringLiteral("%1 hyphens").arg(hyphenated)));
+    QVERIFY2(elapsed < 20000, qPrintable(QStringLiteral("%1 ms").arg(elapsed)));
+
+    // Save, load, lay out again: not one line may move.
+    const Story reopened = Story::fromJson(story.toJson());
+    const Result after = layout(reopened, frames, options);
+    QCOMPARE(after.lineCount, before.lineCount);
+    QCOMPARE(after.frames.size(), before.frames.size());
+    const QVector<const Line *> a = before.allLines();
+    const QVector<const Line *> b = after.allLines();
+    for (int i = 0; i < a.size(); ++i) {
+        QCOMPARE(b.at(i)->paragraph, a.at(i)->paragraph);
+        QCOMPARE(b.at(i)->start, a.at(i)->start);
+        QCOMPARE(b.at(i)->length, a.at(i)->length);
+        QCOMPARE(b.at(i)->baseline, a.at(i)->baseline);
+        QCOMPARE(b.at(i)->hyphenated, a.at(i)->hyphenated);
+    }
+    for (int i = 0; i < before.frames.size(); ++i) {
+        QCOMPARE(after.frames.at(i).from, before.frames.at(i).from);
+        QCOMPARE(after.frames.at(i).to, before.frames.at(i).to);
+    }
+}
+
+// ----------------------------------------------------- carets and geometry ---
+
+void TestText::theCaretRectFollowsTheText()
+{
+    const Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                             QStringLiteral("one two three four"));
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 10, 20, 300, 100)};
+    const Result result = layout(story, frames, plain());
+
+    QString frameId;
+    const QRectF atStart = caretRect(result, Caret{0, 0}, &frameId);
+    QCOMPARE(frameId, QStringLiteral("f1"));
+    QCOMPARE(atStart.left(), 10.0);
+    const QRectF midway = caretRect(result, Caret{0, 8}, nullptr);
+    QVERIFY(midway.left() > atStart.left());
+    const QRectF atEnd = caretRect(result, story.end(), nullptr);
+    QVERIFY(atEnd.left() > midway.left());
+    QVERIFY(atStart.height() > 1.0);
+}
+
+void TestText::clickingInTheTextFindsThePosition()
+{
+    const Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                             QStringLiteral("one two three four five"));
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 45, 200)};
+    const Result result = layout(story, frames, plain());
+    QVERIFY(result.frames.at(0).lines.size() > 2);
+
+    // Clicking where the caret is drawn gives the position back.
+    for (int offset : {0, 4, 8, 14}) {
+        const QRectF rect = caretRect(result, Caret{0, offset});
+        if (rect.isEmpty())
+            continue;
+        const Caret back = caretAt(result, QStringLiteral("f1"),
+                                   QPointF(rect.left() + 0.1, rect.center().y()));
+        QCOMPARE(back.paragraph, 0);
+        QVERIFY2(qAbs(back.offset - offset) <= 1,
+                 qPrintable(QStringLiteral("clicked %1, got %2").arg(offset).arg(back.offset)));
+    }
+
+    // Far to the left of the first line is the start; far below is the end.
+    QCOMPARE(caretAt(result, QStringLiteral("f1"), QPointF(-50, 1)), (Caret{0, 0}));
+    const Caret bottom = caretAt(result, QStringLiteral("f1"), QPointF(500, 500));
+    QCOMPARE(bottom.offset, story.paragraphs.at(0).length());
+}
+
+void TestText::theDownArrowCrossesAFrameBoundary()
+{
+    const Story story = bodyStory(3);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 200, 40),
+                                      box(QStringLiteral("f2"), 300, 0, 200, 200)};
+    const Result result = layout(story, frames, plain());
+    QVERIFY(!result.frames.at(0).lines.isEmpty());
+    QVERIFY(!result.frames.at(1).lines.isEmpty());
+
+    const Line &lastOfFirst = result.frames.at(0).lines.last();
+    const Caret from{lastOfFirst.paragraph, lastOfFirst.start};
+    const Caret down = caretLineStep(result, from, 1);
+    QString frameId;
+    QVERIFY(lineFor(result, down, &frameId) != nullptr);
+    QCOMPARE(frameId, QStringLiteral("f2"));
+
+    // And back up again lands in the first frame. The step starts from the
+    // middle of the second frame's first line rather than from its very
+    // start: the caret at a soft line break is one position that belongs to
+    // the end of one line and the start of the next, and which of the two it
+    // is drawn on is not something this function decides.
+    const Line &firstOfSecond = result.frames.at(1).lines.at(0);
+    QVERIFY(firstOfSecond.length > 2);
+    const Caret inside{firstOfSecond.paragraph, firstOfSecond.start + firstOfSecond.length / 2};
+    QString upFrame;
+    const Caret up = caretLineStep(result, inside, -1);
+    QVERIFY(lineFor(result, up, &upFrame) != nullptr);
+    QCOMPARE(upFrame, QStringLiteral("f1"));
+}
+
+void TestText::selectionRectanglesCoverTheSelectedRange()
+{
+    const Story story = bodyStory(1);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 150, 300)};
+    const Result result = layout(story, frames, plain());
+    QVERIFY(result.lineCount > 2);
+
+    QVERIFY(selectionRects(result, Range(Caret{0, 0}, Caret{0, 0})).isEmpty());
+    const QVector<QRectF> few = selectionRects(result, Range(Caret{0, 0}, Caret{0, 10}));
+    QCOMPARE(few.size(), 1);
+    QVERIFY(few.first().width() > 1.0);
+
+    const QVector<QRectF> whole = selectionRects(result, Range(story.begin(), story.end()));
+    QCOMPARE(whole.size(), result.lineCount);
+}
+
+// ------------------------------------------- find, placeholder, paths, fonts ---
+
+void TestText::findWalksTheStoryAndWraps()
+{
+    const Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                             QStringLiteral("alpha beta\ngamma beta delta"));
+    Find::Options options;
+    options.what = QStringLiteral("beta");
+
+    const Find::Match first = Find::find(story, options, story.begin());
+    QVERIFY(first.found);
+    QCOMPARE(first.range.from, (Caret{0, 6}));
+    QCOMPARE(first.text, QStringLiteral("beta"));
+
+    const Find::Match second = Find::find(story, options, first.range.to);
+    QVERIFY(second.found);
+    QCOMPARE(second.range.from, (Caret{1, 6}));
+
+    // Past the last one it wraps round to the first.
+    const Find::Match wrapped = Find::find(story, options, story.end());
+    QVERIFY(wrapped.found);
+    QCOMPARE(wrapped.range.from, (Caret{0, 6}));
+
+    options.wrap = false;
+    QVERIFY(!Find::find(story, options, story.end()).found);
+
+    options.wrap = true;
+    options.backwards = true;
+    const Find::Match back = Find::find(story, options, story.end());
+    QVERIFY(back.found);
+    QCOMPARE(back.range.from, (Caret{1, 6}));
+}
+
+void TestText::wholeWordAndCaseAreHonoured()
+{
+    const Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                             QStringLiteral("Cat cats CAT concatenate"));
+    Find::Options options;
+    options.what = QStringLiteral("cat");
+    QCOMPARE(Find::all(story, options).size(), 4);
+
+    options.matchCase = true;
+    QCOMPARE(Find::all(story, options).size(), 2); // "cats" and "concatenate"
+
+    options.matchCase = false;
+    options.wholeWord = true;
+    QCOMPARE(Find::all(story, options).size(), 2); // "Cat" and "CAT"
+
+    options.wholeWord = false;
+    options.regularExpression = true;
+    options.what = QStringLiteral("c[aA]ts?");
+    // "Cat", "cats", "CAT" and the "cat" inside "concatenate".
+    QCOMPARE(Find::all(story, options).size(), 4);
+    options.matchCase = true;
+    QCOMPARE(Find::all(story, options).size(), 2); // "cats" and "concatenate"
+}
+
+void TestText::replaceAllReplacesEveryMatch()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("red car, red bus\nred bike"));
+    // Formatting on one of the words, to prove the replacement inherits it.
+    CharFormat bold;
+    bold.bold = true;
+    story.applyCharFormat(Range(Caret{0, 0}, Caret{0, 3}), bold);
+
+    Find::Options options;
+    options.what = QStringLiteral("red");
+    QCOMPARE(Find::replaceAll(story, options, QStringLiteral("blue")), 3);
+    QCOMPARE(story.plainText(), QStringLiteral("blue car, blue bus\nblue bike"));
+    QVERIFY(story.paragraphs.at(0).formatAt(0).bold.value_or(false));
+    QVERIFY(!story.paragraphs.at(0).formatAt(12).bold.value_or(false));
+    QCOMPARE(Find::all(story, options).size(), 0);
+}
+
+void TestText::placeholderTextFillsAFrameAndVariesPerObject()
+{
+    QCOMPARE(Placeholder::sentences().size(), 10);
+    const QString three = Placeholder::text(3, 4, 0);
+    QCOMPARE(three.count(QLatin1Char('\n')), 2);
+
+    // A taller frame gets more copy.
+    const QString shortFrame = Placeholder::forFrame(100, 11, 1.2, 1, QStringLiteral("a1"));
+    const QString tallFrame = Placeholder::forFrame(700, 11, 1.2, 1, QStringLiteral("a1"));
+    QVERIFY(tallFrame.size() > shortFrame.size());
+
+    // Two frames on a page read differently, which is the salt's whole job.
+    const QString other = Placeholder::forFrame(700, 11, 1.2, 1, QStringLiteral("b2"));
+    QVERIFY(other != tallFrame);
+
+    // And it flows: the generated text is paragraphs, not one blob.
+    const Story story = Story::fromPlainText(QStringLiteral("s1"), tallFrame);
+    QVERIFY(story.paragraphCount() > 3);
+}
+
+void TestText::textOnAPathPlacesEveryCharacter()
+{
+    const QPainterPath path = pathFor(PathKind::TopCircle, QRectF(0, 0, 200, 200));
+    QVERIFY(!path.isEmpty());
+    QVERIFY(path.length() > 200);
+
+    const QString text = QStringLiteral("CURVED");
+    QVector<double> widths;
+    QVector<ResolvedChar> formats;
+    for (int i = 0; i < text.size(); ++i) {
+        widths.append(12.0);
+        formats.append(ResolvedChar());
+    }
+
+    const PathLayout layout = layoutOnPath(path, text, widths, formats, Align::Left, PathFit::None);
+    QCOMPARE(layout.glyphs.size(), text.size());
+    for (int i = 0; i < layout.glyphs.size(); ++i)
+        QCOMPARE(layout.glyphs.at(i).text, text.mid(i, 1));
+    // Round the top of a circle read left to right, x rises and the turn
+    // changes from one letter to the next.
+    QVERIFY(layout.glyphs.last().position.x() > layout.glyphs.first().position.x());
+    QVERIFY(qAbs(layout.glyphs.first().angle - layout.glyphs.last().angle) > 20.0);
+    QVERIFY(!layout.overflows);
+
+    // A straight path is the flat case, and the None kind gives one too so
+    // that taking the path off keeps the text (`X5` p. 118).
+    const QPainterPath straight = pathFor(PathKind::Straight, QRectF(0, 0, 300, 40));
+    const PathLayout flat =
+        layoutOnPath(straight, text, widths, formats, Align::Left, PathFit::None);
+    for (const PlacedGlyph &glyph : flat.glyphs)
+        QCOMPARE(glyph.angle, 0.0);
+}
+
+void TestText::fitToPathScalesTheTypeToTheCurve()
+{
+    const QPainterPath path = pathFor(PathKind::Straight, QRectF(0, 0, 240, 20));
+    const QString text = QStringLiteral("ABCD");
+    const QVector<double> widths = {20, 20, 20, 20}; // 80 points of text on 240 of path
+    QVector<ResolvedChar> formats;
+    for (int i = 0; i < text.size(); ++i)
+        formats.append(ResolvedChar());
+
+    const PathLayout fitted =
+        layoutOnPath(path, text, widths, formats, Align::Left, PathFit::FitToPath);
+    QVERIFY(qAbs(fitted.scale - 3.0) < 0.01);
+    QVERIFY(qAbs(fitted.usedLength - 240.0) < 0.01);
+    QCOMPARE(fitted.glyphs.first().format.size, 12.0 * 3.0);
+
+    const PathLayout stretched =
+        layoutOnPath(path, text, widths, formats, Align::Left, PathFit::StretchToPath);
+    QCOMPARE(stretched.scale, 1.0);
+    QVERIFY(stretched.extraSpacing > 0);
+    QVERIFY(qAbs(stretched.usedLength - 240.0) < 0.01);
+}
+
+void TestText::fontSubstitutionNamesSomethingInstalled()
+{
+    QVERIFY(!FontCatalogue::installed().isEmpty());
+    // A font nobody has.
+    const QString missing = QStringLiteral("Definitely Not Installed Serif 9000");
+    QVERIFY(!FontCatalogue::isInstalled(missing));
+    const QString substitute = FontCatalogue::substituteFor(missing);
+    QVERIFY(!substitute.isEmpty());
+    QVERIFY(FontCatalogue::isInstalled(substitute));
+
+    // An installed font is not substituted at all.
+    const QString installed = FontCatalogue::installed().first();
+    QCOMPARE(FontCatalogue::substituteFor(installed), installed);
+
+    const QHash<QString, QString> report =
+        FontCatalogue::substitutions({installed, missing});
+    QCOMPARE(report.size(), 1);
+    QVERIFY(report.contains(missing));
+
+    QVERIFY(!FontCatalogue::matching(installed.left(2)).isEmpty());
+}
+
+void TestText::spellCheckSaysWhenItHasNoDictionary()
+{
+    SpellChecker checker;
+    // Whether Hunspell is linked is a build fact; what matters is that the
+    // application can ask, and that a build without it finds nothing rather
+    // than crashing.
+    if (!SpellChecker::isSupported() || !checker.setLanguage(QStringLiteral("en_GB"))) {
+        QVERIFY(!checker.isAvailable());
+        QVERIFY(checker.check(QStringLiteral("deliberite mispelling")).isEmpty());
+    } else {
+        QVERIFY(checker.isAvailable());
+        QVERIFY(checker.isCorrect(QStringLiteral("the")));
+        const QList<Misspelling> found = checker.check(QStringLiteral("the deliberite word"));
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().word, QStringLiteral("deliberite"));
+        QCOMPARE(found.first().offset, 4);
+        // Ignore All stops it being reported again.
+        checker.ignore(QStringLiteral("deliberite"));
+        QVERIFY(checker.check(QStringLiteral("the deliberite word")).isEmpty());
+    }
+
+    // AutoCorrect is ours and does not need a dictionary.
+    QCOMPARE(SpellChecker::autoCorrect(QStringLiteral("--")), QString(QChar(0x2013)));
+    QCOMPARE(SpellChecker::autoCorrect(QStringLiteral("teh")), QStringLiteral("the"));
+    QCOMPARE(SpellChecker::autoCorrect(QStringLiteral("Teh")), QStringLiteral("The"));
+    QVERIFY(SpellChecker::autoCorrect(QStringLiteral("ordinary")).isEmpty());
+}
+
+void TestText::theWordCountCountsWords()
+{
+    const Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                             QStringLiteral("One two three.\nFour five"));
+    const Counts counts = count(story);
+    QCOMPARE(counts.paragraphs, 2);
+    QCOMPARE(counts.words, 5);
+    QCOMPARE(counts.characters, 14 + 9);
+    QVERIFY(counts.charactersNoSpaces < counts.characters);
+
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 200)};
+    const Result result = layout(story, frames, plain());
+    QCOMPARE(count(story, &result).lines, result.lineCount);
+}
+
+QTEST_MAIN(TestText)
+#include "tst_text.moc"

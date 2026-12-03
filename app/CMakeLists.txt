@@ -56,6 +56,26 @@ set(APP_SOURCES
     src/doc/UndoStack.h
     src/doc/Units.cpp
     src/doc/Units.h
+    src/text/FindReplace.cpp
+    src/text/FindReplace.h
+    src/text/FontCatalogue.cpp
+    src/text/FontCatalogue.h
+    src/text/Hyphenator.cpp
+    src/text/Hyphenator.h
+    src/text/PathText.cpp
+    src/text/PathText.h
+    src/text/Placeholder.cpp
+    src/text/Placeholder.h
+    src/text/SpellChecker.cpp
+    src/text/SpellChecker.h
+    src/text/Story.cpp
+    src/text/Story.h
+    src/text/TextFormat.cpp
+    src/text/TextFormat.h
+    src/text/TextLayout.cpp
+    src/text/TextLayout.h
+    src/text/TextStyles.cpp
+    src/text/TextStyles.h
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h
     src/ui/Dialogs.cpp
@@ -82,6 +102,25 @@ target_compile_definitions(pagedesigner-core PUBLIC
     # one beside the binary is found first.
     PAGEDESIGNER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 set_target_properties(pagedesigner-core PROPERTIES AUTOMOC ON)
+
+# ------------------------------------------------------------------ hunspell
+# Spell checking. Optional on purpose: docs/STACK.md settles that dictionaries
+# are system files and are never vendored, so a machine without Hunspell is a
+# machine where Text ▸ Spell Check says it has no dictionary rather than one
+# where the build fails. Text::SpellChecker::isSupported() reports which build
+# this is, and the dialog reads it.
+find_path(HUNSPELL_INCLUDE_DIR hunspell/hunspell.hxx)
+find_library(HUNSPELL_LIBRARY NAMES hunspell hunspell-1.7 hunspell-1.6)
+if(HUNSPELL_INCLUDE_DIR AND HUNSPELL_LIBRARY)
+    message(STATUS "spell check: Hunspell at ${HUNSPELL_LIBRARY}")
+    target_include_directories(pagedesigner-core PRIVATE ${HUNSPELL_INCLUDE_DIR})
+    target_link_libraries(pagedesigner-core PRIVATE ${HUNSPELL_LIBRARY})
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_HUNSPELL)
+else()
+    message(STATUS "spell check: Hunspell not found, building without it\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed hunspell hunspell-en_gb\n"
+                   "   Debian/Ubuntu: sudo apt install libhunspell-dev hunspell-en-gb")
+endif()
 
 qt_add_resources(pagedesigner-core "spec"
     PREFIX "/"

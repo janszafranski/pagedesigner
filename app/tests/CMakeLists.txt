@@ -12,6 +12,7 @@ set(APP_TESTS
     tst_model      # pages, spreads, objects, undo with coalescing
     tst_imposition # auto-imposition: booklets, cards, labels, posters, folds
     tst_pagc       # our format, and the Python app's files
+    tst_text       # the story, the styles, hyphenation and the flow
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_ppp)       # Serif .ppp, read-only
 
