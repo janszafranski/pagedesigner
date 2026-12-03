@@ -206,6 +206,13 @@ struct CharFormat
     /** The id of the object anchored at this run's object-replacement
      *  character. Never set by a style, only by anchoring an object. */
     std::optional<QString> anchoredObject;
+    /** An index entry mark on this run — `Main` or `Main:Sub` (`X5` p. 165,
+     *  and parity F's index generation). A mark rather than a property: it
+     *  changes nothing about how the text is drawn, and `Content::buildIndex`
+     *  is the only thing that reads it. It lives on a run because an index
+     *  entry is about a word rather than about a position, which is what lets
+     *  "Cats" be found again when the text around it is edited. */
+    std::optional<QString> indexEntry;
 
     bool isEmpty() const;
     /** Fields set in @a over replace ours; ours survive where @a over says

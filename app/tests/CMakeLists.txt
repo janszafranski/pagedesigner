@@ -14,6 +14,7 @@ set(APP_TESTS
     tst_objects    # curves, Smart Shapes, the mesh warp, and arranging objects
     tst_colour     # the colour pipeline: CMYK, spot, schemes, separation, ICC
     tst_pictures   # the picture model: frames, crops, filters, cutout, QR codes
+    tst_content    # tables, the spreadsheet, charts, calendars, events, merge
     tst_pagc       # our format, and the Python app's files
     tst_text       # the story, the styles, hyphenation and the flow
     tst_window     # the running window: shell, canvas, draw-type-save-reopen

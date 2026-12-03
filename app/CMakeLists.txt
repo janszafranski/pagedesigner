@@ -54,6 +54,22 @@ set(APP_SOURCES
     src/colour/Pipeline.h
     src/colour/Scheme.cpp
     src/colour/Scheme.h
+    src/content/Calendar.cpp
+    src/content/Calendar.h
+    src/content/Chart.cpp
+    src/content/Chart.h
+    src/content/Connector.cpp
+    src/content/Connector.h
+    src/content/Events.cpp
+    src/content/Events.h
+    src/content/Formula.cpp
+    src/content/Formula.h
+    src/content/Merge.cpp
+    src/content/Merge.h
+    src/content/Table.cpp
+    src/content/Table.h
+    src/content/Toc.cpp
+    src/content/Toc.h
     src/doc/Arrange.cpp
     src/doc/Colours.cpp
     src/doc/Curve.cpp
@@ -188,6 +204,24 @@ else()
     message(STATUS "spell check: Hunspell not found, building without it\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed hunspell hunspell-en_gb\n"
                    "   Debian/Ubuntu: sudo apt install libhunspell-dev hunspell-en-gb")
+endif()
+
+# ------------------------------------------------------------------ qt sql
+# The database and ODBC sources for Mail and Photo Merge (parity F). Optional
+# for the same reason Hunspell and LittleCMS are: a driver is a system file, and
+# a machine without Qt's SQL module is a machine where the merge dialog offers
+# CSV and HTML tables and says why the database tab is not there.
+# Content::databaseSupported() reports which build this is, and the dialog reads
+# it. Nothing is vendored.
+find_package(Qt6 6.5 QUIET COMPONENTS Sql)
+if(Qt6Sql_FOUND)
+    message(STATUS "mail merge: Qt SQL found, database and ODBC sources available")
+    target_link_libraries(pagedesigner-core PUBLIC Qt6::Sql)
+    target_compile_definitions(pagedesigner-core PUBLIC PAGEDESIGNER_HAVE_QTSQL)
+else()
+    message(STATUS "mail merge: Qt SQL not found, CSV and HTML table sources only\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
+                   "   Debian/Ubuntu: sudo apt install libqt6sql6 qt6-base-dev")
 endif()
 
 # ---------------------------------------------------------------- littlecms
