@@ -149,6 +149,7 @@ private Q_SLOTS:
     void theClipboardCutsCopiesAndPastesObjects();
     void theUndoHistoryListsEveryNamedStep();
     void aNodeSnapsToAGuide();
+    void sectionIRendersItsOwnPage();
     void theUndoCensusCoversEveryObjectOperation();
     void everyCanvasGestureIsOneUndoEntry();
 
@@ -3204,6 +3205,12 @@ void TestWindow::theMeshWarpToolWarpsTheSelection()
     QVERIFY(canvas->setWarpEnabled(false));
     QVERIFY(!w.publication()->object(id)->mesh.isOn());
     QVERIFY(w.publication()->object(id)->mesh.isSet());
+    // A preset the mesh does not know is refused, not applied flat. Writing
+    // "bulge-out" for "bulge" otherwise gives a warp that is on and an object
+    // that has not moved, which reads as working.
+    QVERIFY(!canvas->applyWarpPreset(QStringLiteral("bulge-out")));
+    QCOMPARE(w.publication()->object(id)->mesh.preset, QStringLiteral("perspective-left"));
+
     QVERIFY(canvas->removeWarp());
     QVERIFY(!w.publication()->object(id)->mesh.isSet());
     QCOMPARE(w.publication()->object(id)->bounds(), QRectF(100, 100, 200, 200));
@@ -3678,6 +3685,93 @@ void TestWindow::aNodeSnapsToAGuide()
     QVERIFY(node);
     const double x = node->point.x() + w.publication()->object(id)->box.normalized().left();
     QVERIFY2(qAbs(x - 180) < 0.6, qPrintable(QStringLiteral("node at %1, guide at 180").arg(x)));
+}
+
+void TestWindow::sectionIRendersItsOwnPage()
+{
+    // The phase, on one page, written out — the way the booklet view is, so
+    // that there is something to look at besides a list of passing tests. It
+    // is a test and not a script because it asserts what it drew: a page that
+    // renders nothing would still have saved a file.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+
+    // A row of Smart Shapes, spaced evenly by the Align panel.
+    QStringList row;
+    const QStringList shapes = {QStringLiteral("star-5"), QStringLiteral("hexagon"),
+                                QStringLiteral("heart"), QStringLiteral("speech-bubble"),
+                                QStringLiteral("cloud")};
+    for (int i = 0; i < shapes.size(); ++i)
+        row << scene.shape(shapes.at(i), QRectF(60 + i * 104, 70, 80, 70));
+    canvas->setSelection(row);
+    w.action(QStringLiteral("arrange.align.top-edges"))->trigger();
+    w.action(QStringLiteral("arrange.distribute.space-evenly-across"))->trigger();
+    // The Align panel raised, so the shot shows a panel this phase built. It
+    // is raised *here*, while five objects are selected: Align and Distribute
+    // aligns things to each other, so like every align command it is disabled
+    // — and does nothing — unless more than one thing is selected.
+    w.action(QStringLiteral("arrange.align-and-distribute"))->trigger();
+    QApplication::processEvents();
+    auto *alignPanel = w.findChild<QWidget *>(QStringLiteral("panel:align"));
+    QVERIFY(alignPanel);
+    QVERIFY2(alignPanel->isVisible(), "Arrange > Align and Distribute did not raise the panel");
+
+    // One shape turned, one sheared, by the commands rather than by hand.
+    const QString turned = scene.shape(QStringLiteral("seal"), QRectF(70, 220, 130, 130));
+    canvas->setSelection({turned});
+    w.action(QStringLiteral("arrange.rotate-left"))->trigger();
+
+    // One warped, so the envelope shows.
+    const QString warped = scene.shape(QStringLiteral("rectangle"), QRectF(250, 220, 140, 130));
+    canvas->setSelection({warped});
+    chooseTool(&w, QStringLiteral("mesh-warp"));
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(QPointF(320, 285)).toPoint());
+    QApplication::processEvents();
+    QVERIFY(canvas->applyWarpPreset(QStringLiteral("bulge")));
+    QVERIFY(w.publication()->object(warped)->mesh.isOn());
+    // and it really bulged, rather than being "warped" by a flat grid
+    QVERIFY2(w.publication()->object(warped)->bounds().width() > 140.5,
+             qPrintable(QStringLiteral("bounds %1 wide")
+                            .arg(w.publication()->object(warped)->bounds().width())));
+
+    // Two shapes grouped, and the group selected — the eight handles of one
+    // thing rather than of two.
+    const QString a = scene.shape(QStringLiteral("triangle"), QRectF(430, 220, 110, 130));
+    const QString b = scene.shape(QStringLiteral("diamond"), QRectF(470, 260, 110, 130));
+    canvas->setSelection({a, b});
+    chooseTool(&w, QStringLiteral("pointer"));
+    w.action(QStringLiteral("arrange.group"))->trigger();
+    QApplication::processEvents();
+
+    // And a curve under the node editor, with its nodes and handles drawn.
+    const QString curve = scene.curve(QRectF(70, 430, 480, 230));
+    canvas->setSelection({curve});
+    canvas->setNodeSelection({0, 2});
+    QVERIFY(!canvas->nodeEditTarget().isEmpty());
+
+    canvas->zoomToFitPage();
+    QApplication::processEvents();
+
+    const QPixmap shot = w.grab();
+    QImage image = shot.toImage();
+    QSet<QRgb> colours;
+    for (int y = 0; y < image.height(); y += 3) {
+        for (int x = 0; x < image.width(); x += 3)
+            colours.insert(image.pixel(x, y));
+    }
+    // A page that drew nothing would be two or three colours of chrome.
+    QVERIFY2(colours.size() > 20, qPrintable(QStringLiteral("%1 colours").arg(colours.size())));
+    // Five in the row, the turned one, the warped one, the group's two, and
+    // the curve.
+    QCOMPARE(w.publication()->objects().size(), 10);
+
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/objects-and-curves.png");
+    QVERIFY2(shot.save(out), qPrintable(out));
+    qInfo("section I was rendered to %s", qPrintable(out));
 }
 
 void TestWindow::theUndoCensusCoversEveryObjectOperation()

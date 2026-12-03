@@ -468,6 +468,12 @@ bool CanvasView::applyWarpPreset(const QString &preset, int columns, int rows)
 {
     if (!m_publication || !m_undo || m_selection.isEmpty())
         return false;
+    // A name Mesh::forPreset does not know would give back a flat grid and
+    // look like it worked — the warp would be "on" and the object unchanged.
+    // Say no instead. (An empty name means "the preset this object already
+    // has", which is how the mesh is first put on an object.)
+    if (!preset.isEmpty() && !Mesh::presets().contains(preset))
+        return false;
     QStringList targets;
     for (const QString &id : m_selection) {
         const PageObject *o = m_publication->object(id);
