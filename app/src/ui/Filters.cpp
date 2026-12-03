@@ -210,12 +210,17 @@ QMarginsF reach(const Doc::Effects &effects, double scale)
         const double size = e.size * scale;
         switch (e.kind) {
         case EffectKind::DropShadow: {
+            // Room for the blur **and** for the offset, on every side. The
+            // blur happens where the object is and the whole layer is moved
+            // afterwards, so a side that the shadow does not reach still needs
+            // the blur's room — otherwise the fade is cut off against the edge
+            // of the layer and the shadow has a straight line down it.
             const double dx = e.offsetX * scale;
             const double dy = e.offsetY * scale;
-            left = std::max(left, blur - dx + 2);
-            right = std::max(right, blur + dx + 2);
-            top = std::max(top, blur - dy + 2);
-            bottom = std::max(bottom, blur + dy + 2);
+            left = std::max(left, blur + 2 + std::max(0.0, -dx));
+            right = std::max(right, blur + 2 + std::max(0.0, dx));
+            top = std::max(top, blur + 2 + std::max(0.0, -dy));
+            bottom = std::max(bottom, blur + 2 + std::max(0.0, dy));
             break;
         }
         case EffectKind::OuterGlow:
@@ -719,9 +724,16 @@ QImage apply(const QImage &object, const QRectF &localBox, const Doc::Effects &e
                 double n[3] = {-dx, -dy, 1.0};
                 const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                 const double dot = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / len;
-                // Positive is the lit side and negative the shaded one: white
-                // over one and the effect's colour over the other.
-                const double strength = std::abs(dot) < 0.08 ? 0.0 : dot;
+                // Against the *flat* surface, not against nothing. A bevel's
+                // interior is flat and has to come out untouched: what a bevel
+                // draws is the difference between a sloping surface and a flat
+                // one, which is why this is a subtraction. Doubled, because
+                // half the difference is all a gentle slope gives and a bevel
+                // that cannot be seen is not a bevel.
+                const double relief = (dot - d[2]) * 2.0;
+                const double strength = std::abs(relief) < 0.04
+                    ? 0.0
+                    : std::clamp(relief, -1.0, 1.0);
                 const int a = int(m[x] * std::abs(strength) * clamp01(e.opacity));
                 if (a <= 0)
                     continue;

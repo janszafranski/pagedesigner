@@ -159,14 +159,13 @@ bool CanvasView::colourPress(QMouseEvent *event, const QPointF &page)
         m_drag = Drag::ShadowHandle;
         // A press anywhere on an object with no shadow gives it one, which is
         // what makes the Shadow tool a tool rather than a dialog.
+        // It is applied without an undo entry of its own: the release commits
+        // the press and the drag together, so adding a shadow and dragging it
+        // into place is **one** entry, as every other gesture here is.
         if (!object->effects.effect(Doc::EffectKind::DropShadow)) {
             PageObject edited = *object;
             edited.effects.add(Doc::EffectKind::DropShadow);
-            m_undo->begin();
             m_publication->updateObject(edited);
-            m_undo->commit(QStringLiteral("Add Shadow"));
-            m_undo->breakMerge();
-            m_colourStart = edited;
         }
         if (m_colourHandle < 0)
             m_colourHandle = 1; // the origin: dragging the object moves the shadow
@@ -320,10 +319,12 @@ bool CanvasView::colourRelease(QMouseEvent *event, const QPointF &page)
     }
 
     const PageObject *live = m_publication->object(m_colourObject);
-    if (live && m_dragMoved && live->toJson() != m_colourStart.toJson()) {
-        // The drag has been changing the object as it went, so the undo entry
-        // is made by putting it back and doing it once: one entry for one
-        // gesture, which is what the census asserts of every gesture.
+    if (live && live->toJson() != m_colourStart.toJson()) {
+        // The press and the drag have been changing the object as they went,
+        // so the undo entry is made by putting it back as it was and doing it
+        // once: one entry for one gesture, which is what the census asserts of
+        // every gesture on this canvas — and it covers the press that added a
+        // shadow as well as the drag that moved it.
         const PageObject after = *live;
         m_publication->updateObject(m_colourStart);
         m_undo->begin();
@@ -333,8 +334,6 @@ bool CanvasView::colourRelease(QMouseEvent *event, const QPointF &page)
                            : (isTransparencyTool() ? QStringLiteral("Transparency Path")
                                                    : QStringLiteral("Fill Path")));
         m_undo->breakMerge();
-    } else if (live && !m_dragMoved && live->toJson() != m_colourStart.toJson()) {
-        // A press that added a shadow without dragging it: already committed.
     }
 
     m_colourObject.clear();

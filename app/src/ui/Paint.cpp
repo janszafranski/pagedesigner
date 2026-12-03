@@ -878,6 +878,13 @@ void blur(QImage &image, double radius)
     // Three box blurs approximate a Gaussian closely enough that no eye and no
     // press can tell, at a fraction of the cost. Separable: rows, then
     // columns, three times.
+    //
+    // **Outside the image counts as zero**, not as the edge pixel repeated.
+    // That is the whole difference between a shadow that fades and a shadow
+    // with a straight line down one side: these images are coverage and
+    // premultiplied colour, and there is nothing outside them. The caller's
+    // job is to give the image enough margin for the fade — Filters::reach()
+    // is where that is worked out.
     const bool grey = image.format() == QImage::Format_Grayscale8;
     if (!grey && image.format() != QImage::Format_ARGB32_Premultiplied)
         image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -887,39 +894,46 @@ void blur(QImage &image, double radius)
     const int channels = grey ? 1 : 4;
     const int window = r * 2 + 1;
 
-    QVector<int> row(std::max(w, h) * channels);
+    QVector<int> line(std::max(w, h) * channels);
     for (int pass = 0; pass < 3; ++pass) {
-        // Horizontal.
+        // Horizontal: one running sum per row and channel, with the window
+        // sliding across and zeros beyond the ends.
         for (int y = 0; y < h; ++y) {
-            uchar *line = image.scanLine(y);
+            uchar *row = image.scanLine(y);
             for (int i = 0; i < w * channels; ++i)
-                row[i] = line[i];
-            for (int x = 0; x < w; ++x) {
-                for (int c = 0; c < channels; ++c) {
-                    int total = 0;
-                    for (int k = -r; k <= r; ++k) {
-                        const int at = std::clamp(x + k, 0, w - 1);
-                        total += row[at * channels + c];
-                    }
-                    line[x * channels + c] = uchar(total / window);
+                line[i] = row[i];
+            for (int c = 0; c < channels; ++c) {
+                int sum = 0;
+                for (int k = 0; k <= r && k < w; ++k)
+                    sum += line[k * channels + c];
+                for (int x = 0; x < w; ++x) {
+                    row[x * channels + c] = uchar(sum / window);
+                    const int add = x + r + 1;
+                    const int drop = x - r;
+                    if (add < w)
+                        sum += line[add * channels + c];
+                    if (drop >= 0)
+                        sum -= line[drop * channels + c];
                 }
             }
         }
-        // Vertical.
-        QVector<int> column(h * channels);
+        // Vertical, the same way.
         for (int x = 0; x < w; ++x) {
             for (int y = 0; y < h; ++y)
                 for (int c = 0; c < channels; ++c)
-                    column[y * channels + c] = image.scanLine(y)[x * channels + c];
-            for (int y = 0; y < h; ++y) {
-                uchar *line = image.scanLine(y);
-                for (int c = 0; c < channels; ++c) {
-                    int total = 0;
-                    for (int k = -r; k <= r; ++k) {
-                        const int at = std::clamp(y + k, 0, h - 1);
-                        total += column[at * channels + c];
-                    }
-                    line[x * channels + c] = uchar(total / window);
+                    line[y * channels + c] = image.scanLine(y)[x * channels + c];
+            for (int c = 0; c < channels; ++c) {
+                int sum = 0;
+                for (int k = 0; k <= r && k < h; ++k)
+                    sum += line[k * channels + c];
+                for (int y = 0; y < h; ++y) {
+                    image.scanLine(y)[x * channels + c] = uchar(sum / window);
+                    const int add = y + r + 1;
+                    const int drop = y - r;
+                    if (add < h)
+                        sum += line[add * channels + c];
+                    if (drop >= 0)
+                        sum -= line[drop * channels + c];
                 }
             }
         }

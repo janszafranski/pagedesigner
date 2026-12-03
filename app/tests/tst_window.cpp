@@ -5149,6 +5149,7 @@ void TestWindow::theShadowToolsHandlesChangeTheShadow()
 
     // A press on an object with no shadow gives it one — the tool is a tool.
     w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
     dragOnCanvas(w.canvas(), QPointF(200, 160), QPointF(220, 180));
     QApplication::processEvents();
     const PageObject *shadowed = w.publication()->object(id);
@@ -5157,13 +5158,31 @@ void TestWindow::theShadowToolsHandlesChangeTheShadow()
     // The origin handle followed the drag, so the shadow is offset by it.
     QVERIFY(qAbs(shadow->offsetX - 20.0) < 2.0);
     QVERIFY(qAbs(shadow->offsetY - 20.0) < 2.0);
-    QVERIFY(w.undoStack()->count() >= 1);
+    // Adding the shadow and dragging it into place is **one** gesture and so
+    // one undo entry, which undoes exactly.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Shadow"));
+    const QJsonObject after = w.publication()->toJson();
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+    QVERIFY(w.publication()->toJson() == after);
 
     // The bar reads the same shadow and writes it back: §9.28's eleven
-    // controls over the same effect the handles drag.
+    // controls over the same effect the handles drag. The effect is read
+    // again rather than through the pointer from before: undo replaced the
+    // object it pointed into.
+    const double blurNow = w.publication()
+                               ->object(id)
+                               ->effects.effect(Doc::EffectKind::DropShadow)
+                               ->blur;
+    // Undo reloads the publication, which drops the selection — so the object
+    // is picked again, the way a person would, before the bar is driven.
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
     auto *blur = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Blur"));
     QVERIFY(blur);
-    QVERIFY(qAbs(blur->value() - shadow->blur) < 0.01);
+    QVERIFY(qAbs(blur->value() - blurNow) < 0.01);
     w.undoStack()->clear();
     blur->setValue(14);
     QApplication::processEvents();
