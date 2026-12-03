@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Frame Text" shape-rendering="geometricPrecision"><title>Frame Text</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="b" x="2.5" y="2.5" width="11" height="11" rx="0.5" stroke-dasharray="2 1.6"/><path class="a" d="M4.5 5.5L11.5 5.5"/><path class="a" d="M4.5 7.7L11.5 7.7"/><path class="a" d="M4.5 9.9L11.5 9.9"/><path class="a" d="M4.5 12.1L8.5 12.1"/></svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Edit Wrap Outline" shape-rendering="geometricPrecision"><title>Edit Wrap Outline</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M4.5 4.5 11.5 4.5 13 9.5 8 13 3 9.5z"/><rect class="a" x="3.3" y="3.3" width="2.4" height="2.4"/><rect class="a" x="10.3" y="3.3" width="2.4" height="2.4"/><rect class="a" x="6.8" y="11.8" width="2.4" height="2.4"/></svg>

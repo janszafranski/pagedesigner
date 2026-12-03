@@ -8,3 +8,6 @@ release/
 
 # Jan's licensed Serif content: read from ~/serif-archive, never committed
 assets/pageplus-templates/
+
+# CMake build tree
+build/

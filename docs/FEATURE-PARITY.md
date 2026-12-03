@@ -20,10 +20,17 @@ Nothing is ticked yet: this repository holds no application code.
 
 ## A. Application frame and chrome `P1`
 
-> Sections A and B are specified in `docs/UI-SPEC.md` once `P0` lands —
-> region metrics, toolbar contents, the context toolbar for every tool,
-> Studio panels and docking rules. The spec is the thing you build against,
-> not evidence that it is built.
+> Sections A and B are now specified in **`docs/UI-SPEC.md`** (`P0`, JAN-166):
+> region metrics (§2), the menu bar item for item (§3), the Standard,
+> Attributes and Arrange toolbars (§4–§6), the Tools rail and its flyouts
+> (§7), the context toolbar for all 35 tool and selection states (§8–§10),
+> the 21 Studio panels and the docking rules (§11–§12), and the status and
+> hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
+> and `docs/ICONS.md` the 396-icon set it names.
+>
+> **The spec is the thing you build against, not evidence that it is built.**
+> Every box below is still unticked and stays that way until the behaviour
+> works in the running window, driven by a test.
 
 - [ ] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
 - [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
@@ -43,7 +50,9 @@ Nothing is ticked yet: this repository holds no application code.
 
 ### Studio panels
 
-Each needs its own entry in `docs/UI-SPEC.md` and its own test.
+Each has its entry in `docs/UI-SPEC.md` §11.3 and still needs its own test.
+The spec documents 21 panels; the eight below are the ones with a parity line
+of their own.
 
 | Panel | Phase | What it is for |
 | --- | --- | --- |
@@ -63,7 +72,9 @@ Each needs its own entry in `docs/UI-SPEC.md` and its own test.
 
 ## B. Tools toolbar — complete tool list
 
-Taken from the guides' tool references. Each needs its own context toolbar.
+Taken from the guides' tool references. Each needs its own context toolbar;
+all of them have one in `docs/UI-SPEC.md` §9, and `tools/specgen` fails the
+build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 
 | Tool | Phase | Notes |
 | --- | --- | --- |

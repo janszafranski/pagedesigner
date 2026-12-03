@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Basic Shadow" shape-rendering="geometricPrecision"><title>Basic Shadow</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="af" d="M5 5h9.4v9.4H5z"/><rect class="bf" x="1.6" y="1.6" width="9.4" height="9.4"/><circle class="b" cx="6.3" cy="6.3" r="1.2"/></svg>

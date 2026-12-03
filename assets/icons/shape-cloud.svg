@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Cloud" shape-rendering="geometricPrecision"><title>Cloud</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M4.6 12.4a2.5 2.5 0 0 1 .3-4.9 3.4 3.4 0 0 1 6.5-1 2.9 2.9 0 0 1 .5 5.9z"/><rect class="af" x="3.9" y="6.5" width="2" height="2"/></svg>

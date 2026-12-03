@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Badge Seal" shape-rendering="geometricPrecision"><title>Badge Seal</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><polygon class="b" points="8,2 9.242,3.364 11,2.804 11.394,4.606 13.196,5 12.636,6.758 14,8 12.636,9.242 13.196,11 11.394,11.394 11,13.196 9.242,12.636 8,14 6.758,12.636 5,13.196 4.606,11.394 2.804,11 3.364,9.242 2,8 3.364,6.758 2.804,5 4.606,4.606 5,2.804 6.758,3.364"/><rect class="af" x="7" y="1" width="2" height="2"/></svg>

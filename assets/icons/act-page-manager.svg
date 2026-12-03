@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Page Manager" shape-rendering="geometricPrecision"><title>Page Manager</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="b" x="1.6" y="3.5" width="5" height="9" rx="0.5"/><rect class="b" x="6.6" y="3.5" width="5" height="9" rx="0.5"/><path class="a" d="M13.2 4.2v3.2M11.6 5.8h3.2"/><path class="a" d="M11.4 10.6L15 10.6"/></svg>

@@ -11,9 +11,11 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-Seeded. This repository currently holds the reference material and the
-specification documents; no application code yet. The umbrella task is
-[JAN-163](/JAN/issues/JAN-163).
+**P0 is done: the interface is specified and the icon set exists.** There is
+no application window yet — that is P1 — but every region, menu item, toolbar
+control, context toolbar, Studio panel and status-bar segment is written down,
+and the 396-icon set is generated from a geometry table. The umbrella task is
+[JAN-163](/JAN/issues/JAN-163); P0 is [JAN-166](/JAN/issues/JAN-166).
 
 Read, in this order:
 
@@ -22,8 +24,37 @@ Read, in this order:
 | [`docs/CLEAN-ROOM.md`](docs/CLEAN-ROOM.md) | **Read this before writing any code.** What we may and may not look at. |
 | [`docs/STACK.md`](docs/STACK.md) | C++17 + Qt 6 Widgets. A compiled program, not a web application. |
 | [`docs/FEATURE-PARITY.md`](docs/FEATURE-PARITY.md) | Every behaviour we owe, by guide chapter, with the phase that owns it. |
+| [`docs/UI-SPEC.md`](docs/UI-SPEC.md) | The whole interface, region by region and control by control. P1 is assembly against this. |
+| [`docs/DESIGN-TOKENS.md`](docs/DESIGN-TOKENS.md) | Colour, metric, type and spacing tokens, light and dark. |
+| [`docs/ICONS.md`](docs/ICONS.md) | The icon set, and how to add to it. |
 | [`docs/CARRY-OVER.md`](docs/CARRY-OVER.md) | What the existing Python PAGEdesigner has that PagePlus did not, and which of it comes across. |
 | `docs/reference/` | Serif's own published guides — our behavioural spec. |
+
+## Building
+
+Nothing but CMake and a C++17 compiler is needed to regenerate everything
+`P0` produced. Qt 6 is only needed for the test that reads the generated JSON
+back the way the application will.
+
+```sh
+cmake -S . -B build
+cmake --build build        # regenerates assets/icons/ and spec/*.json
+ctest --test-dir build     # lints both, and loads them with Qt
+```
+
+There is no manual step and no second language toolchain: both generators are
+C++17 host tools built by the same CMake project.
+
+| Input | Tool | Output |
+| --- | --- | --- |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 396 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
+| `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
+
+The markdown and the geometry table are the source of truth. The JSON and the
+SVGs are build outputs and are never hand-edited — but they *are* committed,
+so a reader of the repository can see what the spec resolves to without
+building it.
 
 ## Why a rebuild and not a patch
 
@@ -72,12 +103,16 @@ either is to change it needs its own decision and a migration, the way
 
 ```
 just-a-pagedesigner/
-├── app/                  the application: C++17, Qt 6 Widgets, CMake
-│   ├── src/
-│   └── tests/
+├── app/                  the application: C++17, Qt 6 Widgets      (P1)
+│   └── src/
+├── assets/
+│   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
+│   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   └── reference/
-├── spec/                 machine-readable spec: tokens, UI metrics, icons
-├── assets/               icons, fonts, templates
-└── tools/                build and check scripts
+├── spec/                 ui-spec.json, tokens.json — generated     (P0)
+├── tests/                tst_spec.cpp, and the window tests        (P1)
+└── tools/
+    ├── icongen/          the icon geometry table and its emitter   (P0)
+    └── specgen/          docs/*.md -> spec/*.json, and the lints   (P0)
 ```

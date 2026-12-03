@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Break Curve" shape-rendering="geometricPrecision"><title>Break Curve</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M1.6 11.5C1.6 6 5.4 5 6.6 7.6"/><path class="b" d="M14.4 11.5C14.4 6 10.6 5 9.4 7.6"/><rect class="b" x="0.4" y="10.3" width="2.4" height="2.4"/><rect class="b" x="13.2" y="10.3" width="2.4" height="2.4"/><path class="a" d="M6.6 9.6 9.4 6.4M6.6 6.4l2.8 3.2"/></svg>

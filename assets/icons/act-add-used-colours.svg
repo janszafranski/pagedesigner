@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Add Used Colours" shape-rendering="geometricPrecision"><title>Add Used Colours</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="bf" x="1.6" y="2.5" width="3.4" height="3.4"/><rect class="bf" x="1.6" y="6.3" width="3.4" height="3.4"/><rect class="bf" x="1.6" y="10.1" width="3.4" height="3.4"/><path class="a" d="M6 8h3.4M9.4 8 8.2 6.8M9.4 8l-1.2 1.2"/><rect class="af" x="10.6" y="6.3" width="3.8" height="3.4"/></svg>

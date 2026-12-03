@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Lock to Baseline" shape-rendering="geometricPrecision"><title>Lock to Baseline</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M1.6 5.5L14.4 5.5"/><path class="b" d="M1.6 11.5L14.4 11.5"/><path class="a" d="M4 4L11 4"/><path class="a" d="M4 10L11 10"/><circle class="af" cx="2.6" cy="5.5" r="1"/><circle class="af" cx="2.6" cy="11.5" r="1"/></svg>

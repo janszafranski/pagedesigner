@@ -1,0 +1,2089 @@
+# UI specification
+
+What the application looks like, region by region and control by control, so
+`P1` is assembly rather than guesswork.
+
+- Metrics come from `docs/DESIGN-TOKENS.md` §5 and are stated at **100% scale**.
+- Behaviour is derived from the published PagePlus user guides in
+  `docs/reference/`. Page references are `(x9. NN)` for
+  `pageplus-x9-user-guide.pdf` and `(x5. NN)` for `pageplus-x5-user-guide.pdf`.
+  Where only the longer X5 guide describes something X9 still has, the X5
+  reference is given.
+- Labels here are **our** wording. Where a PagePlus term is the clearest name
+  for a thing, `docs/CLEAN-ROOM.md`'s rename table applies and our term is used
+  throughout. Internal notes may still say "QuickShape" when naming the thing
+  we are matching.
+- Icon ids resolve to files in `assets/icons/` — see `docs/ICONS.md` §5 for how
+  a control's icon id is derived from its label rather than listed per row.
+
+> **Clean-room.** Nothing in this document is copied from a Serif binary,
+> resource file or source. It is a description of layout and interaction derived
+> from published documentation, written by us, using our own labels, our own
+> metrics and our own icon set.
+
+---
+
+## 1. Conventions
+
+### 1.1 Control vocabulary
+
+Every control in this spec is one of these. There are no others; if a new
+interaction is needed it gets added here first. `tools/specgen` rejects any
+control whose type is not in one of the two tables below, so this really is
+closed.
+
+**Toolbar controls.** The only things that may appear on the Standard,
+Attributes, Arrange or context toolbars.
+
+| Code | Control | Metrics |
+| --- | --- | --- |
+| `btn` | momentary icon button | 26×26, 16px icon |
+| `tgl` | sticky toggle button | 26×26 |
+| `radio` | mutually exclusive run of `tgl` | 26×26 each, no gap within the run |
+| `split` | split button: the icon half re-applies the current value, an 11px arrow half opens a menu, flyout or gallery | 26+11 |
+| `drop` | dropdown list | 22 tall, width per content |
+| `combo` | editable dropdown — type a value or pick one | 22 tall |
+| `spin` | numeric field with up/down steppers | 22 tall, widths in tokens §5.2 |
+| `slide` | numeric field with an 11px arrow revealing a horizontal slider popup | 22 tall |
+| `swatch` | colour button, opens the colour popup | 22×22 |
+| `gallery` | dropdown grid of thumbnails | 44px cells |
+| `fontbox` | editable font-name combo whose rows render in their own typeface, with hover in-situ preview on the page (x9. 60) | 22 tall, 160 wide, 20px popup rows |
+| `stylebox` | editable text-style combo whose rows render in their own formatting, ending in the Clear Formatting / Reapply Styles commands; typing a new name and pressing Enter defines a style from the selection (x5. 136) | 22 tall, 140 wide |
+| `text` | single-line text field | 22 tall |
+| `label` | static text, `--text-muted` | — |
+| `sep` | vertical 1px rule with 3px either side | 7 wide |
+
+`slide` is used wherever a guide describes a value that is dragged rather than
+typed — Feather, Opacity, Blur, Tracking. It accepts typed input too; the
+slider is an affordance, not the only path.
+
+`fontbox` and `stylebox` are the two types this application has that
+GRAPHICartist does not. Both exist because the guides describe the control
+rendering its own content — a font list showing each face in that face, a style
+list showing each style formatted — and a `combo` that renders its rows in the
+chrome font is a different control, not a styling detail.
+
+**Panel controls.** Panels get six more, because a 272px-wide body can hold
+two-dimensional controls a 32px row cannot. They are panel-only: none of them
+may appear on a toolbar.
+
+| Code | Control | Metrics |
+| --- | --- | --- |
+| `grid` | scrollable grid of cells — swatches, thumbnails, page or asset previews | cell size per panel; 2px gutter; 1px cell border |
+| `tree` | indented list with expanders and per-row toggle columns | 20px rows, 12px indent per level, 16px toggle columns |
+| `strip` | horizontal scrolling list of numbered thumbnails | 64px cells, 8px gutter, horizontal scroll only |
+| `sheet` | spreadsheet grid: editable cells, row and column headers, formula entry | 20px rows, 64px default column, headers 20px |
+| `curve` | editable 2-D curve: draggable points over a grid with a numeric readout | ≥96 tall, full panel width, 8px margin |
+| `anchor` | 3×3 radio grid picking a bounding-box or page reference point | 48×48, 16px cells |
+| `check` | labelled checkbox | 16px box, 20px row |
+| `seg` | segmented run of text buttons — a `radio` whose members are words, not glyphs | 22 tall, 20px label padding |
+| `compound` | a named cluster of the above whose internal layout is specified where it is used | per use |
+
+`check` and `seg` exist so that a boolean or a short word-choice inside a
+272px panel is not forced to invent a glyph. A `tgl` and a `radio` on a toolbar
+must be iconic because there is no room for a label; in a panel there is, and
+"Keep With Next" as a checkbox is clearer than any 16px drawing of the idea.
+Neither may appear on a toolbar.
+
+`compound` is the escape hatch and it is spelled out at each use. There are
+three in the whole spec: the Colour panel's line/fill swatch pair, the Pages
+panel's two-window split, and the Transform panel's position/size block.
+
+### 1.2 Units
+
+Length fields take the publication's measurement unit (§13.1) and accept any
+unit suffix on input — `12mm`, `0.5in`, `3p6`, `18pt`, `2cm` — converting on
+commit. Line widths are always points, with the literal `Hairline` accepted
+(x5. 199). Angles are degrees to one decimal. Percentages are integers unless
+noted. Text sizes are points to one decimal.
+
+A field showing a value that differs across a multiple selection shows an em
+dash; see tokens §6 for the **mixed** state.
+
+### 1.3 Reading the context-toolbar tables
+
+Controls are listed **in left-to-right order**. `Zone` is the collapse group
+(§8.2). `sel` in Notes means the control enables only with a selection. `sub`
+means it enables only with a sub-selection — a node, a cell, a range of text.
+A row whose Control cell is `` `sep` `` is a separator and carries no number.
+
+Each §9 section states an `Icons:` prefix. A `btn`, `tgl`, `radio` or `split`
+row's icon id is that prefix plus the slug of its label, unless the Notes cell
+names one explicitly in backticks. `tools/specgen` resolves every row this way
+and fails if the resulting file does not exist in `assets/icons/`.
+
+---
+
+## 2. Window regions
+
+### 2.1 Layout
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ▣ just a… PAGEdesigner — untitled-1.pagc                      ─  □  ✕       │ 30  title bar
+├──────────────────────────────────────────────────────────────────────────────┤
+│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 24  menu bar
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [new][open][save]│[pdf][print][preview]│[cut][copy][paste]│[undo][redo]│[⌕] │ 32  Standard
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [fill][line][width][style][fx][3D][crop]│ … │[order][align][group][join]    │ 32  Attributes + Arrange
+├──────────────────────────────────────────────────────────────────────────────┤
+│ CONTEXT TOOLBAR — swaps completely per selection type, then per active tool  │ 32  context toolbar
+├────┬────────────────────────────────────────────────────────┬────────────────┤
+│    │ ░░░░░░░░░░░░░░░ horizontal ruler ░░░░░░░░░░░░░░░░░░░░░ │ ╔════════════╗ │ 20  ruler
+│ ▣  ├──┬─────────────────────────────────────────────────────┤ ║ Pages │Lay…║ │ 24  tab strip
+│ ▣▸ │▓▓│                                                     │ ╟────────────╢ │
+│ ▣  │▓▓│   ┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐  bleed      │ ║  group 1   ║ │
+│ ▣  │▓▓│   │ ┌───────────────────────────────┐ │             │ ╚════════════╝ │
+│ ── │▓▓│   │ │ ·  ·  ·  ·  ·  ·  ·  ·  ·  ·  │ │  margin     │ ╔════════════╗ │
+│ ▣▸ │▓▓│   │ │ ·                          ·  │ │             │ ║ Char │Para ║ │
+│ ▣  │▓▓│   │ │ ·        PAGE  1           ·  │ │             │ ╟────────────╢ │
+│ ── │▓▓│   │ │ ·                          ·  │ │             │ ║  group 2   ║ │
+│ ▣▸ │▓▓│   │ │ ·  ·  ·  ·  ·  ·  ·  ·  ·  ·  │ │             │ ╚════════════╝ │
+│ ── │▓▓│   │ └───────────────────────────────┘ │             │ ╔════════════╗ │
+│ ▣▸ │▓▓│   └ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘             │ ║ Swatch│Sty…║ │
+│ ▣  │▓▓│                                                     │ ╟────────────╢ │
+│ ▣  │▓▓│              pasteboard                             │ ║  group 3   ║ │
+│ …  │▓▓│                                                     │ ╚════════════╝ │
+├────┴──┴─────────────────────────────────────────────────────┴────────────────┤
+│ ═════════════════ bottom dock grip (collapsed) ══════════════════════════════│ 12
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 24  status bar
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 22  hint bar
+└──────────────────────────────────────────────────────────────────────────────┘
+  34      20                                                        272
+tool rail v.ruler                                                 Studio dock
+```
+
+### 2.2 Region metrics
+
+| Region | Size | Resizable | Collapsible | Notes |
+| --- | --- | --- | --- | --- |
+| Title bar | 30 h | — | — | frameless; grows to 56 to host the Publications tab strip when more than one publication is open |
+| Menu bar | 24 h | — | — | |
+| Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | |
+| Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned |
+| Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned |
+| Context toolbar | 32 h | — | no | never hidden; it is the primary control surface |
+| Tools rail | 34 w | no | yes | left edge, full height between context toolbar and status bar |
+| Horizontal ruler | 20 h | — | yes (Ctrl+R) | |
+| Vertical ruler | 20 w | — | yes (Ctrl+R) | |
+| Canvas | flex | — | — | min 320×240 before the dock is forced to collapse |
+| Studio dock | 272 w | 220–480 | yes → 26 rail | right edge |
+| Bottom dock | 148 h | 96 – 50% of canvas | yes → 12 grip | hosts Chart Data and the WritePlus preview |
+| Status bar | 24 h | — | no | |
+| Hint bar | 22 h | — | yes (Tools ▸ Options) | |
+
+Minimum window **1024 × 700**. At 1280 × 800 the canvas viewport is
+**974 × 582** with the bottom dock collapsed, which shows an A4 portrait page
+at 61% — so the default zoom on a new A4 publication is Fit Page, not 100%.
+
+### 2.3 Region priority when space runs out
+
+1. Bottom dock collapses to its grip.
+2. Studio dock collapses to its 26px rail.
+3. Attributes and Arrange collapse into one chevron popup each, in that order.
+4. Tools rail scrolls (§7.4) — it never wraps to two columns automatically;
+   two-column is a user preference.
+5. Context toolbar overflows into a chevron popup (§8.2).
+6. Rulers hide.
+
+The canvas is never allowed below 320×240; past that the window itself stops
+shrinking. The context toolbar is never the thing that gives way, because on
+every other row the controls also exist in a menu and on the context toolbar
+some of them do not.
+
+---
+
+## 3. Menu bar
+
+24px tall, 11px text, 8px horizontal padding per item. Alt-accelerators on the
+underlined letter. Menus are 24px rows with a 20px left gutter for the
+check/icon column and right-aligned shortcut text in `--text-muted`.
+
+Read the Contents column as a `·`-separated sequence. `—` is a separator.
+`Label ▸ (a, b, c)` is a submenu. A trailing `[Key]` is the shortcut.
+
+| Menu | Contents |
+| --- | --- |
+| **File** | New… `[Ctrl+N]` · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Properties… · — · Exit `[Ctrl+Q]` |
+| **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit Story… `[Ctrl+Shift+W]` |
+| **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
+| **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break · Frame Break · Page Break `[Ctrl+Return]` · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
+| **Format** | Character… `[Ctrl+Alt+C]` · Paragraph… `[Ctrl+Alt+M]` · Bullets and Numbering… · Tabs… · — · Text Styles ▸ · Text Style Palette… · Clear Formatting · Reapply Style · — · Bold `[Ctrl+B]` · Italic `[Ctrl+I]` · Underline `[Ctrl+U]` · Strikethrough · Case ▸ (Sentence, lower, UPPER, Title, tOGGLE, Small Caps) · Superscript `[Ctrl+Shift+=]` · Subscript `[Ctrl+Shift+-]` · OpenType Features ▸ · — · Align Left `[Ctrl+Shift+L]` · Align Centre `[Ctrl+Shift+E]` · Align Right `[Ctrl+Shift+R]` · Justify `[Ctrl+Shift+J]` · — · Line and Border… · Fill… · Transparency… · Filter Effects… · Instant 3D… · — · Object Style ▸ (Apply, Save as Style…, Clear) · Format Painter `[Ctrl+Shift+F]` · — · Colour Schemes… · Replace Colour… |
+| **Table** | Insert Table… · — · Insert ▸ (Rows Above, Rows Below, Columns Left, Columns Right) · Delete ▸ (Rows, Columns, Table) · Select ▸ (Cell, Row, Column, Table) · — · Merge Cells · Split Cells… · — · Row Height… · Column Width… · Distribute Rows Evenly · Distribute Columns Evenly · AutoFit to Contents · — · Cell Properties… · Borders and Fills… · Table Format… · Save Format… · — · Sort… · Insert Function… · Recalculate `[F9]` · — · Convert Text to Table… · Convert Table to Text… |
+| **Text** | Text Frame Properties… · Frame Columns… · — · Link Frames · Unlink Frame · AutoFlow · Auto-frame · — · Fit Text · Enlarge Text to Fit · Shrink Text on Overflow · Autofit Options ▸ (No Autofit, Shrink on Overflow, Autofit, Auto-frame) · — · Text Wrap… · Edit Wrap Outline · — · Anchor Object… · Anchor Properties… · — · Baseline Grid… · Lock to Baseline · — · Path Text ▸ (None, Straight, Top Circle, Bottom Circle, Freehand, Curved) · — · Spell Check… `[F7]` · Spell as You Type · AutoCorrect… · Hyphenation… · Language ▸ · Word Count… · — · Fill with Placeholder Text · Edit Story… |
+| **Tools** | Options… · — · Resource Manager… · Event Manager… · Mail and Photo Merge ▸ (Create Merge List…, Merge to Print…, Merge to Publications…, Merge to Labels…) · BookPlus… · — · Table Formats… · Colour Schemes… · Replace Colour… · — · Update Object Default · Save Defaults… · — · Convert to ▸ (Curves, Picture, Table, Text Frame) · — · Launch Another just a… App ▸ |
+| **Arrange** | Bring to Front `[Ctrl+Shift+]]` · Forward One `[Ctrl+]]` · Back One `[Ctrl+[]` · Send to Back `[Ctrl+Shift+[]` · — · Align and Distribute… · Align ▸ (Left Edges, Centres Horizontally, Right Edges, Top Edges, Middles Vertically, Bottom Edges, Centre on Page) · Distribute ▸ (Space Evenly Across, Space Evenly Down) · — · Group `[Ctrl+G]` · Ungroup `[Ctrl+Shift+G]` · Enter Group · Leave Group · — · Lock Object `[Ctrl+L]` · Unlock All `[Ctrl+Alt+L]` · — · Rotate Left · Rotate Right · Rotate 180° · Flip Horizontal · Flip Vertical · Rotate and Shear… · — · Convert to Curves · Combine Curves · Join Outlines ▸ (Add, Subtract, Intersect, Exclude) · Crop to Shape · Split · — · Move Repeated Objects to Master Page… |
+| **Window** | New Window · — · Cascade · Tile Horizontally · Tile Vertically · — · Open Publications ▸ · — · Close All |
+| **Help** | Welcome Screen… · — · User Guide `[F1]` · Quick Start Guide · How To Panel · — · Update Available · Check for Updates… · Settings… · — · About just a… PAGEdesigner · — · Buy Me a Coffee ☕ |
+
+A command reachable from two menus lists its shortcut **once**, at the route
+the binding is documented against — Insert ▸ Picture ▸ From File carries
+`Ctrl+Shift+I`, File ▸ Import ▸ Picture does not. The application shows it in
+both places; this table is the register of bindings, and a binding listed twice
+is how a conflict hides. `tools/specgen` fails the build on a repeat.
+
+Notes on the three shortcut choices that differ from convention:
+
+- **`Ctrl+L` is Lock Object**, not Align Left. Jan's current PAGEdesigner binds
+  it that way (`docs/CARRY-OVER.md` §2) and retraining a binding he already has
+  in his fingers is a worse outcome than deviating from word processors. Text
+  alignment therefore takes the `Ctrl+Shift+` row.
+- **`F9` is Recalculate**, because a table with spreadsheet functions wants a
+  one-key recalculate; Preflight moves to `Ctrl+F9`.
+- **`F5` and `F7`** are Placeholder Text and Spell Check, carried across
+  unchanged from the current app.
+
+The Help menu is item for item the one `docs/CARRY-OVER.md` §1 requires,
+including Buy Me a Coffee in last place.
+
+---
+
+## 4. Standard toolbar
+
+32px row, 26px buttons, 7px separators, 6px end padding. Left-aligned; the
+search box is right-aligned and takes the remaining width to a maximum of 220.
+
+| # | Control | Type | Icon | Shortcut |
+| --- | --- | --- | --- | --- |
+| 1 | New | `split` | `std-new` | `Ctrl+N` |
+| 2 | Open | `split` | `std-open` | `Ctrl+O` |
+| 3 | Save | `btn` | `std-save` | `Ctrl+S` |
+| | `sep` | `sep` | | |
+| 4 | Publication Setup | `btn` | `std-publication-setup` | `Ctrl+Shift+P` |
+| 5 | Preflight Check | `btn` | `std-preflight` | `Ctrl+F9` |
+| 6 | Print/PDF Preview | `btn` | `std-preview` | `Ctrl+Alt+P` |
+| 7 | Print | `btn` | `std-print` | `Ctrl+P` |
+| 8 | Publish PDF | `split` | `std-pdf` | `Ctrl+E` |
+| | `sep` | `sep` | | |
+| 9 | Cut | `btn` | `std-cut` | `Ctrl+X` |
+| 10 | Copy | `btn` | `std-copy` | `Ctrl+C` |
+| 11 | Paste | `split` | `std-paste` | `Ctrl+V` |
+| 12 | Format Painter | `tgl` | `std-format-painter` | `Ctrl+Shift+F` |
+| | `sep` | `sep` | | |
+| 13 | Undo | `split` | `std-undo` | `Ctrl+Z` |
+| 14 | Redo | `split` | `std-redo` | `Ctrl+Y` |
+| | `sep` | `sep` | | |
+| 15 | Zoom | `combo` | — | — |
+| 16 | Zoom Out | `btn` | `std-zoom-out` | `Ctrl+-` |
+| 17 | Zoom In | `btn` | `std-zoom-in` | `Ctrl+=` |
+| 18 | Fit Page | `btn` | `std-fit-page` | `Ctrl+0` |
+| | `sep` | `sep` | | |
+| 19 | Studio | `split` | `std-studio` | — |
+| 20 | Workspace | `drop` | — | — |
+| 21 | Find | `text` | `std-find` | `Ctrl+H` |
+
+The `split` arrows: New opens the page-setup gallery, Open the recent list,
+Publish PDF the PDF profile list, Paste the Paste Special menu, Undo and Redo
+the named undo history (parity §I), Studio the panel show/hide list.
+
+`Format Painter` is a toggle rather than a button because X9's copies object
+*and* text formatting and stays armed until dismissed (x9. 66).
+
+## 5. Attributes toolbar
+
+Row 2, left-aligned. This is where PagePlus keeps object appearance (x9. 17).
+Every control here acts on the selection and disables without one, except the
+three tool-activating `split`s, which arm a tool and so are always enabled.
+
+| # | Control | Type | Icon | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | Fill | `split` | `tool-fill` | swatch half applies, arrow opens the fill gallery; arms the Fill tool (§9.26) |
+| 2 | Line Colour | `split` | `attr-line-colour` | |
+| 3 | Line Width | `combo` | — | pt, accepts `Hairline` |
+| 4 | Line Style | `drop` | — | None, Single, Calligraphic, 5 dashed, 3 double (x5. 199) |
+| 5 | Line Ends | `drop` | — | arrowheads, diamonds, quills (parity §H) |
+| | `sep` | `sep` | | |
+| 6 | Transparency | `split` | `tool-transparency` | arms the Transparency tool (§9.27) |
+| 7 | Shadow | `split` | `tool-shadow` | arms the Shadow tool (§9.28) |
+| 8 | Filter Effects | `btn` | `attr-filter-effects` | opens the effects dialog (§14.6) |
+| 9 | Instant 3D | `tgl` | `attr-instant-3d` | switches the bar to §9.34 |
+| | `sep` | `sep` | | |
+| 10 | Crop | `split` | `tool-square-crop` | arrow: Square Crop, Irregular Crop, Crop to Shape, Remove Crop (x5. 80) |
+| 11 | Warp | `split` | `tool-mesh-warp` | arrow: preset envelopes, Reattach Warp, Remove Warp (x5. 93) |
+| | `sep` | `sep` | | |
+| 12 | Object Style | `split` | `attr-object-style` | arrow opens the Styles gallery |
+| 13 | Text Wrap | `btn` | `attr-text-wrap` | |
+
+## 6. Arrange toolbar
+
+Row 2, right-aligned, separated from Attributes by the flexible gap.
+
+| # | Control | Type | Icon | Shortcut |
+| --- | --- | --- | --- | --- |
+| 1 | Bring to Front | `btn` | `arr-front` | `Ctrl+Shift+]` |
+| 2 | Forward One | `btn` | `arr-forward` | `Ctrl+]` |
+| 3 | Back One | `btn` | `arr-backward` | `Ctrl+[` |
+| 4 | Send to Back | `btn` | `arr-back` | `Ctrl+Shift+[` |
+| | `sep` | `sep` | | |
+| 5 | Align Objects | `split` | `arr-align` | — |
+| 6 | Join Outlines | `split` | `arr-join` | — |
+| | `sep` | `sep` | | |
+| 7 | Group | `btn` | `arr-group` | `Ctrl+G` |
+| 8 | Ungroup | `btn` | `arr-ungroup` | `Ctrl+Shift+G` |
+| 9 | Lock Object | `tgl` | `arr-lock` | `Ctrl+L` |
+| | `sep` | `sep` | | |
+| 10 | Rotate Left | `btn` | `arr-rotate-left` | — |
+| 11 | Rotate Right | `btn` | `arr-rotate-right` | — |
+| 12 | Flip Horizontal | `btn` | `arr-flip-h` | — |
+| 13 | Flip Vertical | `btn` | `arr-flip-v` | — |
+
+## 7. Tools rail
+
+### 7.1 Order and grouping
+
+34px wide, 26px buttons centred, 7px separators, 4px pad top and bottom. A
+slot with members is a flyout: press and hold, or click the 5px corner
+triangle, to open it; the slot then takes the chosen member's icon and the
+member becomes what a plain click activates (x5. 202).
+
+19 buttons + 6 separators = **544px** tall.
+
+| # | Tool | Flyout members | Key |
+| --- | --- | --- | --- |
+| 1 | **Pointer** ▸ | Pointer · Lasso · Rotate | `P` |
+| 2 | Pan | — | `H` |
+| 3 | Zoom | — | `Z` |
+| 4 | Guide | — | `G` |
+| | `sep` | — | |
+| 5 | **Artistic Text** ▸ | Artistic Text · Straight Path Text · Curved Path Text · Freehand Path Text | `A` |
+| 6 | Frame Text | — | `T` |
+| | `sep` | — | |
+| 7 | **Table** ▸ | Table · Chart · Calendar | `B` |
+| | `sep` | — | |
+| 8 | **Picture Frame** ▸ | Rectangle Frame · Rounded Frame · Ellipse Frame · Diamond Frame · Hexagon Frame · Star 5 Frame · Heart Frame · Arch Frame · Bevel Frame · Chevron Frame · Cloud Frame · Pennant Frame · Seal Frame · Speech Bubble Frame | `F` |
+| 9 | Picture | — | `I` |
+| 10 | **Square Crop** ▸ | Square Crop · Irregular Crop | `C` |
+| 11 | QR Code | — | `Q` |
+| | `sep` | — | |
+| 12 | **Pencil** ▸ | Pencil · Pen · Straight Line | `N` |
+| 13 | **Smart Shapes** ▸ | Rectangle · Ellipse · Triangle · Right Triangle · Diamond · Pentagon · Hexagon · Octagon · Star 5 · Star 6 · Arrow · Double Arrow · Chevron · Cross · Parallelogram · Trapezoid · Heart · Lightning · Speech Bubble · Cloud · Starburst · Seal · Ribbon · Pennant | `S` |
+| | `sep` | — | |
+| 14 | Fill | — | `L` |
+| 15 | Transparency | — | `Y` |
+| 16 | Shadow | — | `W` |
+| 17 | Mesh Warp | — | `M` |
+| | `sep` | — | |
+| 18 | **Connector** ▸ | Connector · Elbow Connector · Connection Point | `K` |
+| 19 | Hyperlink | — | `U` |
+
+The 24 Smart Shapes are the set the current app already ships
+(`QUICKSHAPES`, `docs/CARRY-OVER.md` §2) — it is Jan's own list, it is the
+right length, and reusing it means the shape geometry is already written.
+
+**There is no Node tool.** PagePlus does node and curve editing with the
+Pointer tool plus the Curve context toolbar (x5. 199, §9.25 here), and the
+parity list's "Node / Curve edit" row is satisfied there rather than by a rail
+slot. Adding a separate Node tool would be a nicer drawing application and a
+less faithful page-layout one.
+
+### 7.2 Flyout behaviour
+
+- Press and hold 320ms, or click the corner triangle, to open.
+- The flyout opens to the right, `--shadow-flyout`, one 26px row per member
+  with a 16px icon and the member label in `--type-sm`.
+- The Picture Frame and Smart Shapes flyouts open as a `gallery` instead — 6
+  columns of 44px cells — because 14 and 24 members in a vertical list are a
+  scroll, not a choice.
+- Repeating the slot's key cycles through its members; `Shift` plus the key
+  cycles backwards.
+- Choosing a member sets it as the slot's default, persisted per workspace
+  layout.
+
+### 7.3 Active tool indication
+
+The active slot takes the `checked` state from tokens §6. A tool armed from
+somewhere else — the Attributes toolbar's Fill, Crop or Warp `split` — shows
+checked on its rail slot too, so there is exactly one place to look to answer
+"what is the pointer going to do".
+
+### 7.4 Rail overflow
+
+Below 580px of available height the rail scrolls: a 12px chevron appears at top
+and bottom, the wheel scrolls it, and the active tool is always scrolled into
+view. It never wraps to two columns on its own; View ▸ Toolbars ▸ Tools ▸ Two
+columns is a user preference that sets the rail to 60px wide.
+
+---
+
+## 8. Context toolbar — mechanics
+
+### 8.1 What drives it
+
+PagePlus's context toolbar is driven by the **selection first** and the active
+tool second, which is the opposite of a drawing application and is the single
+most important thing to get right in `P1`. With nothing selected it is the
+Pages bar (§9.1) — publication setup, layout guides, master pages, user
+details (x5. 150) — not an empty strip.
+
+Resolution order, first match wins:
+
+1. A **modal tool** is active — Zoom, Pan, Guide, Crop, Fill, Transparency,
+   Shadow, Mesh Warp, Connector, Connection Point, Hyperlink. The tool's own
+   bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31).
+2. A **sub-selection** exists — a caret or range in text, a selected table
+   cell, a selected curve node. The Text (§9.12), Table (§9.13) or Curve
+   (§9.25) bar shows.
+3. A **creation tool** is active with nothing drawn yet — Pencil, Pen, Straight
+   Line, Smart Shapes, Artistic Text, Frame Text, Table, Chart, Calendar,
+   Picture, Picture Frame, QR Code. The tool's bar shows so properties can be
+   set *before* drawing (x9. 57: "Set initial text properties … before typing").
+4. An **object is selected** under the Pointer. The bar for that object type
+   shows, with the generic object run (§9.2) appended.
+5. Several objects are selected. §9.3.
+6. Nothing is selected. §9.1 — or §9.35 if a master page is being edited.
+
+### 8.2 Zones and collapse order
+
+One 32px row. Every control belongs to a zone, and zones collapse into a
+chevron popup from the right as width runs out:
+
+| Zone | Holds | Collapses |
+| --- | --- | --- |
+| A | what this object or tool *is* — type, preset, mode | never |
+| B | its primary numeric and colour properties | fifth |
+| B2 | secondary properties of the same kind | fourth |
+| C | actions that change the object | third |
+| D | launchers into a studio, dialog or panel | first |
+
+Within a zone, controls collapse right-to-left. A collapsed zone becomes a
+single 26px chevron `btn` whose popup is the zone laid out vertically at
+`--shadow-flyout`. A zone with one control collapses to that control, not to a
+chevron.
+
+### 8.3 Shared behaviours
+
+- Every numeric field commits on Enter, Tab or focus loss, and reverts on Esc.
+- Every numeric field accepts arithmetic on commit: `210/2`, `12mm+3pt`.
+- Up/down arrows step by the field's unit; `Shift` steps ×10, `Alt` ×0.1.
+- Dragging on a `spin`'s label scrubs the value — the live-feedback behaviour
+  X9 added for resize, rotate and table row insertion (x9. 10) applies to
+  the toolbar too, not just to on-canvas handles.
+- Every `swatch` popup carries the publication palette, the current scheme's
+  colours, and More Colours… into the Colour Selector.
+- Every control on the bar has a hint-bar string (§13.6) and a tooltip; they
+  are different strings and both come from `assets/icons/index.json`.
+- A control that cannot apply is disabled, never hidden. The bar's geometry
+  must not move as a selection changes within one type.
+
+### 8.4 Persistence
+
+Values set on a context toolbar with nothing selected are the **object
+defaults** for that type and are saved with the publication (x9. 20). Tools ▸
+Save Defaults promotes them to global defaults for new publications. This is
+why §8.1 step 3 exists at all: the bar has to be usable before the object is
+drawn, because setting it then is how defaults are authored.
+
+---
+
+## 9. Context toolbar — per tool and per selection
+
+Every row in every table below is a control that must exist in `P1`. 35
+sections, because PagePlus puts most of its controls here and a summary would
+be a different application.
+
+### 9.1 Pages — nothing selected
+
+`Icons: page`. The default bar. This is the publication's own control surface
+and it is what you see on a blank page (x5. 33, x9. 26).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Publication Setup | `btn` | A | | | `std-publication-setup`, opens §14.2 |
+| 2 | Paper Size | `drop` | A | A4, A3, A5, Letter, Legal, Tabloid, …, From Printer, Custom… | A4 | printer-derived sizes suffixed "(from printer)" |
+| 3 | Publication Orientation | `split` | A | Portrait Publication, Landscape Publication | Portrait | applies to every page (x9. 26) |
+| 4 | Page Orientation | `split` | A | Portrait Page, Landscape Page | Portrait | applies to the current page only |
+| | `sep` | `sep` | | | | |
+| 5 | Measurement Unit | `drop` | B | mm, cm, in, pt, pc, px | mm | per publication |
+| 6 | Publication Scale | `combo` | B | 1:1, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100, Custom… | 1:1 | |
+| 7 | Layout Guides | `btn` | B2 | | | opens §14.3 |
+| 8 | Dot Grid | `tgl` | B2 | | off | |
+| 9 | Baseline Grid | `tgl` | B2 | | off | |
+| 10 | Snapping | `tgl` | B2 | | on | |
+| | `sep` | `sep` | | | | |
+| 11 | Master Pages | `btn` | C | | | opens the Pages panel's master window (x9. 32) |
+| 12 | Edit Master Page | `drop` | C | the publication's named masters | Master A | switches the canvas to §9.35 |
+| 13 | Assign Master | `drop` | C | the publication's named masters, None | — | assigns to the current page or spread |
+| 14 | Set User Details | `btn` | C | | | opens §14.12 (x5. 149) |
+| | `sep` | `sep` | | | | |
+| 15 | Colour Scheme | `gallery` | D | the installed schemes | the publication's | |
+| 16 | Preflight Check | `btn` | D | | | `std-preflight`, opens the Preflight panel (§11.3) |
+
+### 9.2 Pointer — one object selected
+
+`Icons: obj`. The generic object run. Appended to every type-specific bar in
+§9.11 onwards, after that bar's own zone C, unless a row says otherwise.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | X | `spin` | B | | — | sel, page coordinates in ruler units |
+| 2 | Y | `spin` | B | | — | sel |
+| 3 | Width | `spin` | B | | — | sel |
+| 4 | Height | `spin` | B | | — | sel |
+| 5 | Lock Aspect | `tgl` | B | | on | sel |
+| 6 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel, degrees |
+| | `sep` | `sep` | | | | |
+| 7 | Bring to Front | `btn` | C | | | sel, `arr-front` |
+| 8 | Send to Back | `btn` | C | | | sel, `arr-back` |
+| 9 | Group | `btn` | C | | | sel, `arr-group` |
+| 10 | Lock Object | `tgl` | C | | off | sel, `arr-lock` |
+| 11 | Text Wrap | `btn` | C | | | sel, `attr-text-wrap`, opens §14.9 |
+| 12 | Convert To | `split` | C | Curves, Picture, Table, Text Frame | — | sel |
+| | `sep` | `sep` | | | | |
+| 13 | Transform | `btn` | D | | | sel, `panel-transform`, shows the Transform panel |
+| 14 | Object Style | `gallery` | D | the Styles panel's presets | — | sel |
+
+### 9.3 Pointer — several objects selected
+
+`Icons: obj`. Replaces §9.2 entirely. Numeric fields show the selection's
+bounding box and the **mixed** state per field (tokens §6).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Objects | `label` | A | | | "4 objects selected" |
+| 2 | X | `spin` | B | | — | moves the whole selection |
+| 3 | Y | `spin` | B | | — | |
+| 4 | Width | `spin` | B | | — | scales the whole selection |
+| 5 | Height | `spin` | B | | — | |
+| 6 | Lock Aspect | `tgl` | B | | on | |
+| | `sep` | `sep` | | | | |
+| 7 | Align Left Edges | `btn` | C | | | `align-left` |
+| 8 | Align Centres Horizontally | `btn` | C | | | `align-hcentre` |
+| 9 | Align Right Edges | `btn` | C | | | `align-right` |
+| 10 | Align Top Edges | `btn` | C | | | `align-top` |
+| 11 | Align Middles Vertically | `btn` | C | | | `align-vcentre` |
+| 12 | Align Bottom Edges | `btn` | C | | | `align-bottom` |
+| 13 | Space Evenly Across | `btn` | C | | | `align-space-h` |
+| 14 | Space Evenly Down | `btn` | C | | | `align-space-v` |
+| 15 | Relative To | `drop` | C | Selection, Page, Margins, First Object, Last Object | Selection | |
+| | `sep` | `sep` | | | | |
+| 16 | Group | `btn` | C | | | `arr-group` |
+| 17 | Join Outlines | `split` | C | Add, Subtract, Intersect, Exclude | Add | |
+| 18 | Combine Curves | `btn` | C | | | |
+| 19 | Crop to Shape | `btn` | C | | | the topmost object crops the rest |
+| | `sep` | `sep` | | | | |
+| 20 | Align and Distribute | `btn` | D | | | `panel-align`, shows the Align panel |
+
+### 9.4 Lasso
+
+`Icons: sel`. Freehand marquee selection (x5. 65).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Selection Mode | `radio` ×3 | A | Replace, Add, Subtract | Replace | `mode-select-replace`, `mode-select-add`, `mode-select-subtract` |
+| 2 | Enclose Entirely | `tgl` | A | | on | off selects anything the loop touches |
+| 3 | Cross Layers | `tgl` | A | | off | otherwise the current layer only |
+| 4 | Include Locked | `tgl` | A | | off | |
+
+### 9.5 Rotate
+
+`Icons: rot`. Rotate and shear about a movable centre (x5. 76).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Angle | `spin` | A | −360 … 360 | 0 | sel |
+| 2 | Constrain | `drop` | A | Free, 15°, 45°, 90° | 15° | the Shift-drag increment |
+| 3 | Centre | `drop` | A | Centre, Top Left, Top, Top Right, Left, Right, Bottom Left, Bottom, Bottom Right, Custom | Centre | the pivot can also be dragged on the page |
+| 4 | Centre X | `spin` | B | | — | sel |
+| 5 | Centre Y | `spin` | B | | — | sel |
+| | `sep` | `sep` | | | | |
+| 6 | Shear X | `spin` | B2 | −89 … 89 | 0 | sel, degrees |
+| 7 | Shear Y | `spin` | B2 | −89 … 89 | 0 | sel |
+| | `sep` | `sep` | | | | |
+| 8 | Rotate Left | `btn` | C | | | sel, `arr-rotate-left` |
+| 9 | Rotate Right | `btn` | C | | | sel, `arr-rotate-right` |
+| 10 | Reset Rotation | `btn` | C | | | sel |
+
+### 9.6 Pan
+
+`Icons: view`.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Zoom | `combo` | A | 25 … 2000% | 100% | |
+| 2 | Fit Page | `btn` | A | | | `std-fit-page` |
+| 3 | Fit Page Width | `btn` | A | | | |
+| 4 | Fit Spread | `btn` | A | | | |
+| 5 | Go to Page | `spin` | B | 1 … page count | 1 | |
+
+Holding `Space` with any other tool active arms Pan for the duration of the
+drag without changing the bar.
+
+### 9.7 Zoom
+
+`Icons: view`. Click in, Shift-click out, drag a region (x5. 47).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Zoom | `combo` | A | 25 … 2000% | 100% | |
+| 2 | Zoom Out | `btn` | A | | | `std-zoom-out` |
+| 3 | Zoom In | `btn` | A | | | `std-zoom-in` |
+| | `sep` | `sep` | | | | |
+| 4 | Actual Size | `btn` | B | | | |
+| 5 | Fit Page | `btn` | B | | | `std-fit-page` |
+| 6 | Fit Page Width | `btn` | B | | | |
+| 7 | Fit Spread | `btn` | B | | | |
+| 8 | Zoom Selection | `btn` | B | | | sel |
+| 9 | Previous Zoom | `btn` | B | | | |
+| | `sep` | `sep` | | | | |
+| 10 | Multi-page View | `split` | C | 1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom… | 1 × 2 | drag the array from the flyout (x5. 47) |
+
+### 9.8 Guide
+
+`Icons: guide`. X9's selectable ruler guides — the headline ease-of-use change
+(x9. 10): move, duplicate, copy to another page, distribute or delete several
+guides at once.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Guides | `label` | A | | | "2 guides selected" |
+| 2 | Orientation | `radio` ×2 | A | Horizontal, Vertical | — | sel |
+| 3 | Position | `spin` | B | | — | sel, in ruler units; the Transform panel shows it too (x9. 10) |
+| | `sep` | `sep` | | | | |
+| 4 | New Horizontal Guide | `btn` | C | | | |
+| 5 | New Vertical Guide | `btn` | C | | | |
+| 6 | Duplicate Guide | `btn` | C | | | sel |
+| 7 | Copy to Page | `drop` | C | every page and master | — | sel (x9. 10) |
+| 8 | Space Evenly | `btn` | C | | | sel, needs 3 or more |
+| 9 | Sticky | `tgl` | C | | off | sel; objects snapped to the guide follow it |
+| 10 | Lock Guides | `tgl` | C | | off | |
+| 11 | Delete Guide | `btn` | C | | | sel |
+| | `sep` | `sep` | | | | |
+| 12 | Show Ruler Guides | `tgl` | D | | on | independent of margin, row/column and bleed guides (x9. 10) |
+| 13 | Show Margin Guides | `tgl` | D | | on | |
+| 14 | Show Row and Column Guides | `tgl` | D | | on | |
+| 15 | Show Bleed Guides | `tgl` | D | | on | |
+| 16 | Layout Guides | `btn` | D | | | `page-layout-guides`, opens §14.3 |
+
+### 9.9 Artistic Text
+
+`Icons: text`. Text that scales as artwork and takes fills, transparency and
+effects (x9. 57). The full Text bar (§9.12) replaces this one once there is a
+caret in the text.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Style | `stylebox` | A | the publication's text styles | Normal | |
+| 2 | Font | `fontbox` | A | installed fonts | the object default | hover previews in situ (x9. 60) |
+| 3 | Size | `combo` | A | 6 … 1638 pt | 32 pt | |
+| | `sep` | `sep` | | | | |
+| 4 | Bold | `tgl` | B | | off | `text-bold` |
+| 5 | Italic | `tgl` | B | | off | `text-italic` |
+| 6 | Underline | `tgl` | B | | off | `text-underline` |
+| 7 | Fill | `swatch` | B | | black | the text's fill, not the object's |
+| 8 | Line Colour | `swatch` | B | | none | |
+| | `sep` | `sep` | | | | |
+| 9 | Align | `radio` ×4 | B2 | Left, Centre, Right, Justify | Left | |
+| 10 | Tracking | `slide` | B2 | −200 … 200 | 0 | per mille |
+| | `sep` | `sep` | | | | |
+| 11 | Path Text | `split` | C | None, Straight, Top Circle, Bottom Circle, Freehand, Curved | None | sel (x5. 115) |
+| 12 | Convert to Curves | `btn` | C | | | sel, `obj-convert-to-curves` |
+| | `sep` | `sep` | | | | |
+| 13 | Character | `btn` | D | | | `panel-character`, shows the Character panel |
+| 14 | Instant 3D | `tgl` | D | | off | sel, `attr-instant-3d` |
+
+### 9.10 Path Text
+
+`Icons: text`. Artistic text on a path, for the three path-text tools and for a
+text object with a path applied. Zones A and B are §9.9's; only C differs.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 15 | Path Position | `slide` | C | 0 … 100% | 0 | sel, distance along the path |
+| 16 | Path Side | `radio` ×2 | C | Above, Below | Above | sel, `mode-path-above`, `mode-path-below` |
+| 17 | Flip Path | `btn` | C | | | sel |
+| 18 | Path Fit | `drop` | C | None, Stretch to Path, Fit to Path | None | sel, X9's intelligent text fitting |
+| 19 | Show Path | `tgl` | C | | off | sel; the path itself is normally invisible |
+| 20 | Path - None | `btn` | C | | | sel, removes the path and keeps the text (x5. 118) |
+
+### 9.11 Frame Text
+
+`Icons: frame`. The story container. This is the densest bar in the
+application (x5. 169, x9. 48).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Text Frame Properties | `btn` | A | | | opens §14.8 |
+| 2 | Columns | `spin` | A | 1 … 20 | 1 | |
+| 3 | Gutter | `spin` | A | | 4 mm | |
+| 4 | Balance Columns | `tgl` | A | | off | |
+| | `sep` | `sep` | | | | |
+| 5 | Frame Inset | `spin` | B | | 2 mm | all four sides; the dialog sets them separately |
+| 6 | Vertical Alignment | `radio` ×4 | B | Top, Centre, Bottom, Justify | Top | `mode-valign-top`, `mode-valign-centre`, `mode-valign-bottom`, `mode-valign-justify` |
+| 7 | Rotation | `spin` | B | −360 … 360 | 0 | sel |
+| | `sep` | `sep` | | | | |
+| 8 | Text Sizing | `split` | B2 | Fit Text, Enlarge Text to Fit, Shrink Text on Overflow | Fit Text | once-off operations (x5. 171) |
+| 9 | Autofit Options | `split` | B2 | No Autofit, Shrink on Overflow, Autofit, Auto-frame | No Autofit | continuous; Auto-frame creates and removes frames and pages as content grows (x9. 54) |
+| | `sep` | `sep` | | | | |
+| 10 | Link Frames | `btn` | C | | | sel |
+| 11 | Unlink Frame | `btn` | C | | | sel |
+| 12 | AutoFlow | `btn` | C | | | sel, fills the whole chain (x5. 169) |
+| 13 | Previous Frame | `btn` | C | | | sel, `act-flow-prev` |
+| 14 | Next Frame | `btn` | C | | | sel, `act-flow-next` |
+| 15 | Convert to Table | `btn` | C | | | sel, by detected delimiter (x9. 10) |
+| | `sep` | `sep` | | | | |
+| 16 | Edit Story | `btn` | D | | | sel, opens the story editor (§14.5) |
+| 17 | Text Wrap | `btn` | D | | | sel, `attr-text-wrap` |
+| 18 | Paragraph | `btn` | D | | | `panel-paragraph`, shows the Paragraph panel |
+
+### 9.12 Text — caret or range in text
+
+`Icons: text`. Shown whenever there is an insertion point, in frame text,
+artistic text, table text, index text or TOC text (x9. 61).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Style | `stylebox` | A | paragraph and character styles, then Clear Formatting, Reapply Style, Apply to Character, Apply to Paragraph, Apply to Both | Normal | typing a new name defines a style from the selection (x5. 136) |
+| 2 | Font | `fontbox` | A | installed fonts | — | OpenType and TrueType marked; hover previews in situ |
+| 3 | Size | `combo` | A | 6 … 1638 pt | — | |
+| | `sep` | `sep` | | | | |
+| 4 | Bold | `tgl` | B | | off | |
+| 5 | Italic | `tgl` | B | | off | |
+| 6 | Underline | `tgl` | B | | off | |
+| 7 | Strikethrough | `tgl` | B | | off | |
+| 8 | Text Colour | `swatch` | B | | — | |
+| 9 | Highlight | `swatch` | B | | none | |
+| | `sep` | `sep` | | | | |
+| 10 | Align | `radio` ×4 | B2 | Left, Centre, Right, Justify | Left | |
+| 11 | Line Spacing | `slide` | B2 | 50 … 500% | 100% | |
+| 12 | Space Before | `spin` | B2 | | 0 | |
+| 13 | Space After | `spin` | B2 | | 0 | |
+| 14 | Tracking | `slide` | B2 | −200 … 200 | 0 | |
+| 15 | Kerning | `slide` | B2 | −200 … 200 | 0 | GPOS pair kerning when the font has it (x9. 10) |
+| 16 | Baseline Shift | `spin` | B2 | −200 … 200 pt | 0 | |
+| 17 | Horizontal Scale | `spin` | B2 | 10 … 500% | 100% | |
+| | `sep` | `sep` | | | | |
+| 18 | Bulleted List | `tgl` | C | | off | `text-bullets` |
+| 19 | Numbered List | `tgl` | C | | off | `text-numbering` |
+| 20 | Decrease Level | `btn` | C | | | `text-level-down` |
+| 21 | Increase Level | `btn` | C | | | `text-level-up` |
+| 22 | Decrease Indent | `btn` | C | | | |
+| 23 | Increase Indent | `btn` | C | | | |
+| 24 | Superscript | `tgl` | C | | off | |
+| 25 | Subscript | `tgl` | C | | off | |
+| 26 | Case | `split` | C | Sentence, lower, UPPER, Title, tOGGLE, Small Caps | — | |
+| 27 | OpenType | `split` | C | the features the font actually offers, each with sample text and hover preview | — | empty and disabled when the font offers none (x5. 128) |
+| 28 | Lock to Baseline | `tgl` | C | | off | |
+| | `sep` | `sep` | | | | |
+| 29 | Character | `btn` | D | | | `panel-character`, shows the Character panel |
+| 30 | Paragraph | `btn` | D | | | `panel-paragraph`, shows the Paragraph panel |
+| 31 | Text Styles | `btn` | D | | | `panel-text-styles`, shows the Text Styles panel |
+| 32 | Spell Check | `btn` | D | | | opens §14.14 |
+| 33 | Insert Field | `split` | D | Page Number, Page Count, Date and Time, User Detail, Variable, Cross-reference, Special Character | — | |
+
+### 9.13 Table
+
+`Icons: tbl`. Shown for a selected table and for a cell selection within one
+(x9. 68). Spreadsheet functions and sorting live here, not in a dialog.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Table Format | `gallery` | A | the preset AutoFormats plus the user's saved ones | Default | |
+| 2 | Save Format | `btn` | A | | | sel, adds to the gallery |
+| | `sep` | `sep` | | | | |
+| 3 | Rows | `spin` | B | 1 … 999 | 4 | |
+| 4 | Columns | `spin` | B | 1 … 99 | 3 | |
+| 5 | Row Height | `spin` | B | | — | sub |
+| 6 | Column Width | `spin` | B | | — | sub |
+| 7 | Cell Fill | `swatch` | B | | none | sub |
+| 8 | Cell Border | `split` | B | All, Outer, Inner, Top, Bottom, Left, Right, None | All | sub |
+| 9 | Border Width | `combo` | B | | 0.5 pt | sub |
+| 10 | Border Colour | `swatch` | B | | black | sub |
+| | `sep` | `sep` | | | | |
+| 11 | Insert Rows Above | `btn` | C | | | sub, `tbl-row-above` |
+| 12 | Insert Rows Below | `btn` | C | | | sub, `tbl-row-below` |
+| 13 | Insert Columns Left | `btn` | C | | | sub, `tbl-col-left` |
+| 14 | Insert Columns Right | `btn` | C | | | sub, `tbl-col-right` |
+| 15 | Delete Rows | `btn` | C | | | sub |
+| 16 | Delete Columns | `btn` | C | | | sub |
+| 17 | Merge Cells | `btn` | C | | | sub |
+| 18 | Split Cells | `btn` | C | | | sub |
+| 19 | Distribute Rows Evenly | `btn` | C | | | sub |
+| 20 | Distribute Columns Evenly | `btn` | C | | | sub |
+| 21 | AutoFit to Contents | `btn` | C | | | sel |
+| | `sep` | `sep` | | | | |
+| 22 | Cell Format | `drop` | C | General, Number, Currency, Percentage, Date, Time, Text | General | sub |
+| 23 | Decimals | `spin` | C | 0 … 9 | 2 | sub |
+| 24 | Insert Function | `split` | C | Sum, Average, Count, Min, Max, Product, Median, Round, If, More… | Sum | sub |
+| 25 | Recalculate | `btn` | C | | | sel |
+| 26 | Sort | `btn` | C | | | sel, opens §14.10 |
+| 27 | Convert Table to Text | `btn` | C | | | sel |
+| | `sep` | `sep` | | | | |
+| 28 | Table Formats | `btn` | D | | | opens §14.4 |
+
+### 9.14 Chart
+
+`Icons: cht`. A chart is a live view of table data (x9. 71).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Chart Type | `gallery` | A | Column, Stacked Column, Bar, Stacked Bar, Line, Area, Pie, Doughnut, Scatter, Bubble, Radar, Mixed | Column | swapping type keeps the data (x9. 72) |
+| 2 | Chart Style | `gallery` | A | the Styles panel's chart presets | Default | |
+| | `sep` | `sep` | | | | |
+| 3 | Data Range | `text` | B | | all | sel, e.g. `A1:D12` |
+| 4 | Series In | `radio` ×2 | B | Rows, Columns | Rows | sel |
+| 5 | First Row is Header | `tgl` | B | | on | sel |
+| 6 | First Column is Header | `tgl` | B | | on | sel |
+| | `sep` | `sep` | | | | |
+| 7 | Legend | `split` | B2 | None, Top, Bottom, Left, Right | Right | sel |
+| 8 | Data Labels | `tgl` | B2 | | off | sel |
+| 9 | Gridlines | `tgl` | B2 | | on | sel |
+| 10 | Axis Titles | `tgl` | B2 | | off | sel |
+| | `sep` | `sep` | | | | |
+| 11 | Chart Data | `btn` | D | | | sel, `panel-chart-data`, shows the Chart Data panel in the bottom dock |
+| 12 | Chart Settings | `btn` | D | | | sel, `panel-charts`, shows the Charts panel |
+
+### 9.15 Calendar
+
+`Icons: cal`. Table-based, so §9.13's cell controls also apply when a cell is
+selected (x9. 74).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Month | `drop` | A | January … December | the current month | |
+| 2 | Year | `spin` | A | 1900 … 2999 | the current year | also settable once for the whole publication via User Details |
+| 3 | Calendar Format | `gallery` | A | the preset calendar AutoFormats | Default | |
+| | `sep` | `sep` | | | | |
+| 4 | Week Starts | `drop` | B | Monday … Sunday | Monday | |
+| 5 | Layout | `radio` ×3 | B | Month to View, Week to View, Year to View | Month to View | |
+| 6 | Show Week Numbers | `tgl` | B | | off | |
+| 7 | Show Adjacent Months | `tgl` | B | | on | |
+| | `sep` | `sep` | | | | |
+| 8 | Edit Calendar | `btn` | C | | | sel, opens §14.11 |
+| 9 | Calendar Events | `btn` | C | | | sel, opens the Event Manager (§14.13) |
+| 10 | Show Public Holidays | `tgl` | C | | off | |
+| 11 | Region | `drop` | C | the installed holiday regions | the desktop locale | |
+| 12 | Show Personal Events | `tgl` | C | | on | |
+| 13 | Event Types | `split` | C | Business, Personal, World — each colour-coded and switchable per publication | all | X9's event types (x9. 10) |
+
+### 9.16 Picture Frame
+
+`Icons: pic`. An empty frame a picture is later dropped into (x9. 82).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Frame Shape | `gallery` | A | the 14 flyout shapes plus the user's saved frames | Rectangle | |
+| 2 | Photo Border | `gallery` | A | the installed photo-based borders, None | None | savable (parity §H) |
+| | `sep` | `sep` | | | | |
+| 3 | Frame Properties | `btn` | B | | | sel, opens §14.7 |
+| 4 | Scaling | `drop` | B | Scale to Minimum, Scale to Maximum, Stretch to Fit, No Scale | Scale to Maximum | x5. 173 |
+| 5 | Horizontal Alignment | `radio` ×3 | B | Left, Centre, Right | Centre | `mode-halign-left`, `mode-halign-centre`, `mode-halign-right` |
+| 6 | Vertical Alignment | `radio` ×3 | B | Top, Middle, Bottom | Middle | `mode-valign-top`, `mode-valign-middle`, `mode-valign-bottom` |
+| | `sep` | `sep` | | | | |
+| 7 | Insert Picture | `btn` | C | | | sel, `tool-picture` |
+| 8 | Picture from Library | `btn` | C | | | sel, the shared image library — CARRY-OVER §1 |
+| 9 | AutoFlow Pictures | `btn` | C | | | fills a sequence of empty frames |
+| 10 | Save as Frame Shape | `btn` | C | | | sel |
+
+### 9.17 Picture
+
+`Icons: pic`. A placed picture (x9. 80).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Link State | `radio` ×2 | A | Embedded, Linked | Linked | `mode-embedded`, `mode-linked` |
+| 2 | Resolution | `label` | A | | | effective dpi at the placed size; `--warn` below 150, `--danger` below 96 |
+| | `sep` | `sep` | | | | |
+| 3 | Brightness | `slide` | B | −100 … 100 | 0 | |
+| 4 | Contrast | `slide` | B | −100 … 100 | 0 | |
+| 5 | Opacity | `slide` | B | 0 … 100% | 100% | |
+| 6 | Greyscale | `tgl` | B | | off | |
+| | `sep` | `sep` | | | | |
+| 7 | Pan Within Frame | `tgl` | B2 | | off | sel |
+| 8 | Zoom Within Frame | `slide` | B2 | 100 … 800% | 100% | sel |
+| 9 | Replace Picture | `btn` | B2 | | | sel |
+| 10 | Relink | `btn` | B2 | | | sel, linked only |
+| | `sep` | `sep` | | | | |
+| 11 | Square Crop | `btn` | C | | | sel, `tool-square-crop`, arms §9.18 |
+| 12 | Irregular Crop | `btn` | C | | | sel, `tool-irregular-crop`, arms §9.19 |
+| 13 | Crop to Shape | `split` | C | the Smart Shape set | — | sel, `obj-crop-to-shape` |
+| 14 | Remove Crop | `btn` | C | | | sel |
+| 15 | Straighten | `slide` | C | −45 … 45 | 0 | sel, degrees |
+| 16 | Red-eye | `btn` | C | | | sel |
+| 17 | Spot Repair | `tgl` | C | | off | sel |
+| | `sep` | `sep` | | | | |
+| 18 | Cutout | `btn` | D | | | sel, opens §14.15 |
+| 19 | Photo Filters | `btn` | D | | | sel, opens §14.16 |
+| 20 | Export as Picture | `btn` | D | | | sel |
+
+### 9.18 Square Crop
+
+`Icons: crop`. Crops by dragging the eight handles (x9. 83).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Crop Mode | `radio` ×2 | A | Crop Frame, Crop Content | Crop Frame | `mode-crop-frame`, `mode-crop-content` |
+| 2 | Aspect | `drop` | A | Free, Original, Square, 4:3, 3:2, 16:9, Custom… | Free | |
+| 3 | Feather | `slide` | B | 0 … 100 pt | 0 | applied outside the crop outline (x5. 80) |
+| 4 | Crop Left | `spin` | B2 | | 0 | sel |
+| 5 | Crop Right | `spin` | B2 | | 0 | sel |
+| 6 | Crop Top | `spin` | B2 | | 0 | sel |
+| 7 | Crop Bottom | `spin` | B2 | | 0 | sel |
+| | `sep` | `sep` | | | | |
+| 8 | Irregular Crop | `btn` | C | | | `tool-irregular-crop`, switches to §9.19 |
+| 9 | Remove Crop | `btn` | C | | | sel, `pic-remove-crop` |
+| 10 | Edit Wrap Outline | `btn` | C | | | sel, `crop-edit-wrap-outline`; the wrap outline is a separate curve from the crop outline |
+
+### 9.19 Irregular Crop
+
+`Icons: crop`. The Curve bar (§9.25) appears to the right of this one, because
+the crop outline is an editable curve (x9. 84).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Outline Preset | `gallery` | A | the Smart Shape set, Trace Picture | Rectangle | |
+| 2 | Feather | `slide` | B | 0 … 100 pt | 0 | |
+| 3 | Reset Outline | `btn` | C | | | sel |
+| 4 | Remove Crop | `btn` | C | | | sel, `pic-remove-crop` |
+| 5 | Copy to Wrap Outline | `btn` | C | | | sel; the one operation that deliberately links the two curves |
+
+### 9.20 QR Code
+
+`Icons: qr`. X9's QR codes (x9. 91). The content dialog opens on insert and on
+double-click; the bar is what is available without reopening it.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Code Type | `drop` | A | Plain Text, Internet Page, Email, Telephone, SMS, VCard, VEvent | Internet Page | |
+| 2 | Content | `text` | A | | — | the single-field types edit in place |
+| 3 | Edit Content | `btn` | A | | | opens §14.17 for the multi-field types |
+| | `sep` | `sep` | | | | |
+| 4 | Error Correction | `drop` | B | Low, Medium, Quartile, High | Medium | |
+| 5 | Quiet Zone | `spin` | B | 0 … 8 | 4 | modules |
+| 6 | Foreground | `swatch` | B | | black | |
+| 7 | Background | `swatch` | B | | white | |
+| 8 | Lock Square | `tgl` | B | | on | keeps the aspect square, as X9 recommends |
+
+### 9.21 Pencil
+
+`Icons: line`. Freehand with curve fitting (x5. 198).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Smoothness | `slide` | A | 0 … 100% | 50% | how hard the curve fit pulls |
+| 2 | Line Colour | `swatch` | B | | black | |
+| 3 | Line Width | `combo` | B | | 1 pt | accepts `Hairline` |
+| 4 | Line Style | `drop` | B | None, Single, Calligraphic, 5 dashed, 3 double | Single | |
+| 5 | Line Ends | `drop` | B | the arrowhead set | None | |
+| 6 | Fill | `swatch` | B2 | | none | applies when the curve closes |
+| | `sep` | `sep` | | | | |
+| 7 | Close Curve | `btn` | C | | | sel, `node-close-curve` |
+| 8 | Smooth | `btn` | C | | | sel, `node-smooth-selection`, re-fits the whole curve |
+
+### 9.22 Pen
+
+`Icons: line`. Bézier drawing. The three segment modes have number-key
+shortcuts, as the guide states (x5. 198).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Segment Type | `radio` ×3 | A | Straight `1`, Bézier `2`, Smooth `3` | Bézier | `mode-seg-straight`, `mode-seg-bezier`, `mode-seg-smooth` |
+| 2 | Line Colour | `swatch` | B | | black | |
+| 3 | Line Width | `combo` | B | | 1 pt | |
+| 4 | Line Style | `drop` | B | as §9.21 | Single | |
+| 5 | Line Ends | `drop` | B | the arrowhead set | None | |
+| 6 | Fill | `swatch` | B2 | | none | |
+| | `sep` | `sep` | | | | |
+| 7 | Close Curve | `btn` | C | | | sel, `node-close-curve` |
+| 8 | Break Curve | `btn` | C | | | sub, `node-break-curve` |
+
+### 9.23 Straight Line
+
+`Icons: line`.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Constrain | `drop` | A | Free, 15°, 45°, 90° | 15° | the Shift-drag increment |
+| 2 | Line Colour | `swatch` | B | | black | |
+| 3 | Line Width | `combo` | B | | 1 pt | |
+| 4 | Line Style | `drop` | B | as §9.21 | Single | |
+| 5 | Line Ends | `drop` | B | the arrowhead set | None | |
+| 6 | Line End Scale | `spin` | B2 | 10 … 400% | 100% | x5. 199 |
+| 7 | Length | `spin` | B2 | | — | sel |
+| 8 | Angle | `spin` | B2 | −360 … 360 | — | sel |
+
+### 9.24 Smart Shapes
+
+`Icons: shape`. One bar for all 24 members. Zone A's second control is the
+reason PagePlus calls this always-at-hand: it swaps the shape in place without
+redrawing it (x5. 202).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Shape | `gallery` | A | the 24 Smart Shapes | Rectangle | swaps a selected shape in place |
+| 2 | Shape Parameter 1 | `slide` | A | 0 … 100% | per shape | the first on-canvas slider handle; label and range come from the shape |
+| 3 | Shape Parameter 2 | `slide` | A | 0 … 100% | per shape | shown only when the shape has a second |
+| | `sep` | `sep` | | | | |
+| 4 | Fill | `swatch` | B | | none | |
+| 5 | Line Colour | `swatch` | B | | black | |
+| 6 | Line Width | `combo` | B | | 1 pt | |
+| 7 | Line Style | `drop` | B | as §9.21 | Single | |
+| 8 | Corner | `drop` | B2 | Mitre, Round, Bevel | Mitre | |
+| 9 | Join | `drop` | B2 | Mitre, Round, Bevel | Mitre | |
+| | `sep` | `sep` | | | | |
+| 10 | Convert to Curves | `btn` | C | | | sel, `obj-convert-to-curves`; parameters are lost, and the bar says so in the hint |
+| 11 | Save as Shape | `btn` | C | | | sel, `act-save-shape` |
+
+### 9.25 Curve — a node or segment selected
+
+`Icons: node`. The bar that stands in for a Node tool (x5. 199, 203). It
+appears under the Pointer when a curve node is selected, and to the right of
+§9.19 when an irregular crop outline is being edited.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Nodes | `label` | A | | | "2 of 14 nodes" |
+| 2 | Node Type | `radio` ×3 | A | Sharp, Smooth, Symmetric | — | sub, `mode-node-sharp`, `mode-node-smooth`, `mode-node-symmetric` |
+| 3 | Segment Type | `radio` ×2 | A | Straight, Curved | — | sub, `mode-seg-straight`, `mode-seg-curved` |
+| | `sep` | `sep` | | | | |
+| 4 | Node X | `spin` | B | | — | sub |
+| 5 | Node Y | `spin` | B | | — | sub |
+| | `sep` | `sep` | | | | |
+| 6 | Add Node | `btn` | C | | | sub |
+| 7 | Delete Node | `btn` | C | | | sub |
+| 8 | Join Nodes | `btn` | C | | | sub, needs two endpoints |
+| 9 | Break Curve | `btn` | C | | | sub |
+| 10 | Close Curve | `btn` | C | | | sel |
+| 11 | Reverse Curve | `btn` | C | | | sel |
+| 12 | Smooth Selection | `btn` | C | | | sub |
+| 13 | Select All Nodes | `btn` | C | | | sel |
+
+### 9.26 Fill
+
+`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
+| 2 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
+| 3 | End Colour | `swatch` | B | | — | sel, gradient types only |
+| 4 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
+| 5 | Tint | `slide` | B | −100 … 100% | 0 | sel |
+| | `sep` | `sep` | | | | |
+| 6 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
+| 7 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
+| 8 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
+| 9 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
+| | `sep` | `sep` | | | | |
+| 10 | Add Stop | `btn` | C | | | sub |
+| 11 | Delete Stop | `btn` | C | | | sub |
+| 12 | Reverse Gradient | `btn` | C | | | sel |
+| 13 | Reset Fill Path | `btn` | C | | | sel |
+| | `sep` | `sep` | | | | |
+| 14 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
+| 15 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
+
+### 9.27 Transparency
+
+`Icons: trans`. The same gradient types applied to opacity (x9. 108).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Transparency Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | None | |
+| 2 | Opacity | `slide` | B | 0 … 100% | 100% | sel |
+| 3 | Start Opacity | `slide` | B | 0 … 100% | 100% | sel, gradient types only |
+| 4 | End Opacity | `slide` | B | 0 … 100% | 0% | sel, gradient types only |
+| 5 | Key Opacity | `slide` | B | 0 … 100% | — | sub, the selected stop |
+| | `sep` | `sep` | | | | |
+| 6 | Bitmap | `gallery` | B2 | the installed transparency bitmaps | — | Bitmap type only |
+| 7 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
+| 8 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
+| | `sep` | `sep` | | | | |
+| 9 | Add Stop | `btn` | C | | | sub, `fill-add-stop` |
+| 10 | Delete Stop | `btn` | C | | | sub, `fill-delete-stop` |
+| 11 | Reverse Transparency | `btn` | C | | | sel, `fill-reverse-gradient` |
+| 12 | Remove Transparency | `btn` | C | | | sel |
+| | `sep` | `sep` | | | | |
+| 13 | Transparency Panel | `btn` | D | | | `panel-transparency`, shows the Transparency panel |
+
+### 9.28 Shadow
+
+`Icons: shadow`. Five on-canvas handles, each mirrored by a bar control
+(x5. 212: blur, origin, opacity, colour, scaling).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Shadow Kind | `radio` ×2 | A | Basic, Skewed | Basic | origin at the centre or at the edge |
+| 2 | Colour | `swatch` | B | | 50% black | sel |
+| 3 | Opacity | `slide` | B | 0 … 100% | 60% | sel |
+| 4 | Blur | `slide` | B | 0 … 100 pt | 4 pt | sel |
+| 5 | Offset X | `spin` | B | | 2 mm | sel |
+| 6 | Offset Y | `spin` | B | | 2 mm | sel |
+| | `sep` | `sep` | | | | |
+| 7 | Scale X | `slide` | B2 | 10 … 400% | 100% | sel |
+| 8 | Scale Y | `slide` | B2 | 10 … 400% | 100% | sel |
+| 9 | Shear | `spin` | B2 | −89 … 89 | 0 | sel, Skewed only |
+| | `sep` | `sep` | | | | |
+| 10 | Remove Shadow | `btn` | C | | | sel |
+| 11 | Filter Effects | `btn` | D | | | sel, `attr-filter-effects`, opens §14.6 for the full effect stack |
+
+### 9.29 Mesh Warp
+
+`Icons: warp`. Perspective, slant and bulge envelopes (x5. 93).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Preset Warp | `gallery` | A | Perspective Left, Perspective Right, Perspective Top, Perspective Bottom, Slant, Bulge, Pinch, Arch Up, Arch Down, Wave, Flag, Custom | Perspective Left | |
+| 2 | Mesh | `drop` | A | 2 × 2, 3 × 3, 4 × 4 | 2 × 2 | |
+| 3 | Enable Warp | `tgl` | A | | on | the guide's Disable Warp, inverted so the control reads positively |
+| 4 | Warp Fills | `tgl` | B | | on | whether the warp extends to a gradient or bitmap fill and to a bitmap's pixels |
+| | `sep` | `sep` | | | | |
+| 5 | Node Type | `radio` ×2 | B2 | Sharp, Smooth | Smooth | sub, `mode-node-sharp`, `mode-node-smooth` |
+| 6 | Node X | `spin` | B2 | | — | sub |
+| 7 | Node Y | `spin` | B2 | | — | sub |
+| | `sep` | `sep` | | | | |
+| 8 | Reset Mesh | `btn` | C | | | sel |
+| 9 | Reattach Warp | `btn` | C | | | sel |
+| 10 | Remove Warp | `btn` | C | | | sel |
+
+### 9.30 Connector
+
+`Icons: conn`. Links shapes; the link survives repositioning (x5. 232).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Connector Type | `radio` ×3 | A | Straight, Elbow, Curved | Elbow | `mode-conn-straight`, `mode-conn-elbow`, `mode-conn-curved` |
+| 2 | Routing | `drop` | A | Automatic, Horizontal First, Vertical First | Automatic | Elbow only |
+| 3 | Line Colour | `swatch` | B | | black | |
+| 4 | Line Width | `combo` | B | | 1 pt | |
+| 5 | Line Style | `drop` | B | as §9.21 | Single | |
+| 6 | Start End | `drop` | B | the arrowhead set | None | |
+| 7 | End End | `drop` | B | the arrowhead set | Arrow | |
+| 8 | Corner Radius | `spin` | B2 | 0 … 40 pt | 4 pt | Elbow only |
+| | `sep` | `sep` | | | | |
+| 9 | Reroute | `btn` | C | | | sel |
+| 10 | Detach | `btn` | C | | | sel |
+| 11 | Show Connection Points | `tgl` | D | | off | |
+
+### 9.31 Connection Point
+
+`Icons: conn`. Adds the points a connector may attach to (x5. 232).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Point X | `spin` | A | 0 … 100% | — | sub, as a fraction of the shape's bounding box |
+| 2 | Point Y | `spin` | A | 0 … 100% | — | sub |
+| 3 | Direction | `drop` | A | Any, Left, Right, Up, Down | Any | sub |
+| 4 | Add Point | `btn` | C | | | sel |
+| 5 | Delete Point | `btn` | C | | | sub |
+| 6 | Reset Points | `btn` | C | | | sel, back to the shape's four defaults |
+
+### 9.32 Hyperlink
+
+`Icons: link`.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Target Kind | `drop` | A | Page, Anchor, Internet Page, Email, File, PDF Action | Page | |
+| 2 | Target | `combo` | A | the targets of that kind in the publication | — | |
+| 3 | Tooltip | `text` | B | | — | the PDF tooltip for the link |
+| 4 | Open In | `drop` | B | Same Window, New Window | Same Window | Internet Page only |
+| | `sep` | `sep` | | | | |
+| 5 | Apply | `btn` | C | | | sel, `act-apply` |
+| 6 | Remove Hyperlink | `btn` | C | | | sel |
+| 7 | Hyperlink Manager | `btn` | D | | | lists every hyperlink in the publication (parity §I) |
+
+### 9.33 Group
+
+`Icons: obj`. Replaces §9.2 when the selection is a group. The group's own
+bounding box is `--selection-group`.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Group | `label` | A | | | "Group of 6" |
+| 2 | X | `spin` | B | | — | |
+| 3 | Y | `spin` | B | | — | |
+| 4 | Width | `spin` | B | | — | |
+| 5 | Height | `spin` | B | | — | |
+| 6 | Lock Aspect | `tgl` | B | | on | |
+| 7 | Scale Line Widths | `tgl` | B2 | | on | whether resizing a group scales its strokes |
+| 8 | Scale Text | `tgl` | B2 | | on | |
+| | `sep` | `sep` | | | | |
+| 9 | Enter Group | `btn` | C | | | |
+| 10 | Ungroup | `btn` | C | | | `arr-ungroup` |
+| 11 | Lock Object | `tgl` | C | | off | `arr-lock` |
+
+### 9.34 Instant 3D
+
+`Icons: fx3d`. Shown while the Attributes toolbar's Instant 3D toggle is on,
+replacing zones A to C of whatever bar was there (x5. 212). The bar's contents
+change with the category, which is why zone A's first control is the category.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Category | `drop` | A | Bevel, Lathe, Lighting, Material | Bevel | the bar's later zones follow this |
+| 2 | Profile | `gallery` | A | the bevel or lathe profiles of that category | Round | Bevel and Lathe |
+| 3 | Depth | `slide` | B | 0 … 100 pt | 6 pt | Bevel and Lathe |
+| 4 | Blur | `slide` | B | 0 … 100% | 20% | Bevel |
+| 5 | Light 1 Angle | `spin` | B | 0 … 360 | 135 | Lighting |
+| 6 | Light 1 Colour | `swatch` | B | | white | Lighting |
+| 7 | Light 1 Elevation | `slide` | B | 0 … 90 | 45 | Lighting |
+| 8 | Add Light | `btn` | B2 | | | Lighting, up to three |
+| 9 | Ambient | `slide` | B2 | 0 … 100% | 30% | Lighting |
+| 10 | Diffuse | `slide` | B2 | 0 … 100% | 60% | Material |
+| 11 | Specular | `slide` | B2 | 0 … 100% | 40% | Material |
+| 12 | Gloss | `slide` | B2 | 0 … 100% | 50% | Material |
+| | `sep` | `sep` | | | | |
+| 13 | Reset Defaults | `btn` | C | | | sel |
+| 14 | Remove 3D | `btn` | C | | | sel |
+
+### 9.35 Master page — nothing selected, editing a master
+
+`Icons: page`. Replaces §9.1 while the canvas is showing a master page
+(x9. 32). Named masters and bulk assignment are X9's additions (x9. 10).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Master | `combo` | A | the publication's masters | the current one | editable: this is where a master is renamed |
+| 2 | Dual Master | `tgl` | A | | off | left and right components for facing pages (x9. 28) |
+| | `sep` | `sep` | | | | |
+| 3 | New Master | `btn` | C | | | |
+| 4 | Duplicate Master | `btn` | C | | | |
+| 5 | Delete Master | `btn` | C | | | |
+| 6 | Assign to Pages | `btn` | C | | | multi-select pages, one operation (x9. 10) |
+| 7 | Swap Out Master | `btn` | C | | | replaces this master across several pages at once |
+| 8 | Add Additional Master | `btn` | C | | | adds this master to several pages without removing theirs |
+| | `sep` | `sep` | | | | |
+| 9 | Return to Page | `btn` | C | | | |
+| 10 | Layout Guides | `btn` | D | | | opens §14.3 |
+| 11 | Pages Panel | `btn` | D | | | `panel-pages` |
+
+---
+
+## 10. Context toolbar — selection-type overlays
+
+A selection that is *also* something else appends a short run to the bar it
+already has, before zone D. These are additions, not replacements.
+
+| Selection | Appended controls |
+| --- | --- |
+| **On a master page** | `label` Master · `btn` Edit Master (`page-edit-master`) |
+| **On a non-current layer** | `drop` Layer (the page's layers) · `btn` Move to Current Layer (`act-move-to-layer`) |
+| **Anchored in text** | `drop` Anchor Position (Inline, Above Line, Below Line, Fixed) · `drop` Relative To (Anchor, Column, Frame, Margin, Page) · `btn` Anchor Properties (`act-anchor-properties`) |
+| **Has a hyperlink** | `btn` Edit Hyperlink (`link-edit-hyperlink`) · `btn` Remove Hyperlink (`link-remove-hyperlink`) |
+| **Has filter effects** | `tgl` Effects On (`fx-effects-on`) · `btn` Edit Effects (`fx-edit-effects`) |
+| **Has an object style** | `label` Style name · `btn` Update Style (`act-update-style`) · `btn` Clear Style (`act-clear-style`) |
+| **Linked picture is missing** | `label` in `--danger` · `btn` Relink (`pic-relink`) · `btn` Resource Manager (`act-resource-manager`) |
+| **Text overflows the frame** | `label` in `--danger` · `btn` AutoFlow (`frame-autoflow`) · `btn` Shrink Text on Overflow (`frame-shrink-text-on-overflow`) |
+| **Part of a mail-merge repeating area** | `label` Merge area · `drop` Record · `btn` Merge Fields (`act-merge-fields`) |
+| **Locked** | the whole bar disables except `arr-lock`, which unlocks |
+
+The locked rule is the only one that takes controls away, and it is why
+`arr-lock` is in zone C of §9.2 rather than zone D: zone D collapses first, and
+an unlock button behind a chevron on a bar where nothing else works is a trap.
+
+---
+
+## 11. Studio dock
+
+### 11.1 Structure
+
+272px wide at the right edge, between the context toolbar and the status bar.
+Three stacked **groups**, each with its own 24px tab strip and its own body.
+A group's height is user-draggable; group 3 takes the remainder.
+
+| Group | Default height | Tabs |
+| --- | --- | --- |
+| **Group 1** | 212px | Pages · Layers · Preflight |
+| **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align |
+| **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes |
+
+The **bottom dock** is 148px tall across the canvas width, collapsed to its
+12px grip by default:
+
+| Mode | Tabs | Default |
+| --- | --- | --- |
+| **Publication** | Chart Data · Charts · Images | collapsed |
+
+Three panels live on the Studio's own 26px rail instead of in a group, because
+each is a browser that wants more than 272px and is used in bursts rather than
+continuously:
+
+| Panel | Opens as | Default width |
+| --- | --- | --- |
+| **Assets** | overlay over the canvas, pinnable | 420px |
+| **Gallery** | overlay over the canvas, pinnable | 420px |
+| **How To** | overlay over the canvas, pinnable | 320px |
+
+21 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
+
+### 11.2 Tab strip
+
+- 24px tall, `--surface-sunken`. Tabs are icon-plus-label at 272px and
+  icon-only below 240px.
+- The current tab is `--surface-panel` with no bottom border, so it reads as
+  continuous with the body beneath it.
+- More tabs than fit: the strip scrolls horizontally with 12px chevrons. It
+  never wraps to two rows — a two-row tab strip in a 232px group leaves 180px
+  of body.
+- Middle-click a tab to close it; View ▸ Studio re-adds it.
+- Drag a tab out to float the panel, onto another group's strip to re-tab it,
+  or onto the strip's left or right third to reorder.
+
+### 11.3 Panels
+
+Each panel's heading gives its group. Controls are in top-to-bottom order.
+
+#### Pages — group 1, 212px
+
+A `compound`: two stacked `strip`s, masters above and pages below, split
+60/140 with a draggable divider (x9. 24).
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Masters | `strip` | the publication's masters, named, 64px thumbnails |
+| Pages | `strip` | every page, numbered, master letter badged in the corner |
+| New Page | `btn` | |
+| New Master Page | `btn` | |
+| Duplicate | `btn` | |
+| Delete | `btn` | |
+| Move Up | `btn` | |
+| Move Down | `btn` | |
+| Page Manager | `btn` | bulk insert and delete |
+| Assign Master | `drop` | the masters, None |
+| Publication Setup | `btn` | opens §14.2 |
+| Thumbnail Size | `drop` | Small, Medium, Large |
+
+Drag reorders pages. Ctrl-drag a master thumbnail onto a page assigns it
+(x9. 30). Shift-click selects a range of pages so Assign Master applies to all
+of them in one operation — X9's bulk master assignment.
+
+#### Layers — group 1, 212px
+
+Per page, not per publication (x5. 55).
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Layers | `tree` | one row per layer, 3 toggle columns: visible, locked, printable |
+| New Layer | `btn` | |
+| Duplicate Layer | `btn` | |
+| Delete Layer | `btn` | |
+| Merge Down | `btn` | |
+| Move Up | `btn` | |
+| Move Down | `btn` | |
+| Move Objects to Layer | `drop` | the page's layers |
+| Edit All Layers | `tgl` | whether a selection may cross layers |
+| Layer Properties | `btn` | name, colour, opacity |
+
+#### Preflight — group 1, 212px
+
+The panel that opens automatically when a publish finds problems (x9. 112).
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Issues | `tree` | grouped by severity, then by kind; each row names the page |
+| Severity Filter | `seg` ×3 | Errors, Warnings, All |
+| Check Now | `btn` | |
+| Go to Object | `btn` | selects the object and scrolls it into view |
+| Fix | `btn` | enabled for the kinds with one obvious fix |
+| Help on This Issue | `btn` | |
+| Checks | `btn` | which checks run, per publication |
+
+Every row is clickable through to the object it is about. A list of sentences
+is a report; a preflight check is a way of fixing things
+(`docs/CARRY-OVER.md` §2).
+
+#### Character — group 2, 232px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Font | `fontbox` | installed fonts, hover previews in situ |
+| Size | `combo` | 6 … 1638 pt |
+| Style | `radio` ×4 | Bold, Italic, Underline, Strikethrough — `text-bold`, `text-italic`, `text-underline`, `text-strikethrough` |
+| Text Colour | `swatch` | |
+| Highlight | `swatch` | |
+| Case | `drop` | Sentence, lower, UPPER, Title, tOGGLE, Small Caps |
+| Position | `radio` ×3 | Normal, Superscript, Subscript — `text-normal`, `text-superscript`, `text-subscript` |
+| Tracking | `spin` | −200 … 200 ‰ |
+| Kerning | `spin` | −200 … 200 ‰, GPOS pairs when available |
+| Baseline Shift | `spin` | −200 … 200 pt |
+| Horizontal Scale | `spin` | 10 … 500% |
+| Vertical Scale | `spin` | 10 … 500% |
+| Language | `drop` | the installed Hunspell dictionaries |
+| OpenType Features | `tree` | the features this font offers, each previewed |
+| Underline Style | `drop` | None, Single, Double, Thick, Dotted, Dashed, Wavy |
+| No Break | `check` |  |
+
+#### Paragraph — group 2, 232px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Alignment | `radio` ×4 | Left, Centre, Right, Justify — `text-left`, `text-centre`, `text-right`, `text-justify` |
+| Justification | `drop` | Last Line Left, Centre, Right, Justified |
+| Left Indent | `spin` | |
+| Right Indent | `spin` | |
+| First Line Indent | `spin` | negative hangs the first line |
+| Space Before | `spin` | |
+| Space After | `spin` | |
+| Line Spacing Mode | `drop` | Single, 1.5, Double, Multiple, Exact, At Least |
+| Line Spacing | `spin` | |
+| Lock to Baseline | `check` |  |
+| Baseline Grid | `btn` | opens §14.18 |
+| Keep With Next | `check` |  |
+| Keep Lines Together | `check` |  |
+| Widow and Orphan Control | `check` |  |
+| Page Break Before | `check` |  |
+| Hyphenate | `check` |  |
+| Hyphenation Zone | `spin` | |
+| Max Consecutive Hyphens | `spin` | 0 … 9, 0 means unlimited |
+| Suppress Space Between Same Style | `check` | X9's spacing options (x9. 10) |
+| Ignore Space Before at Frame Start | `check` |  |
+| Combine Space After and Before | `check` |  |
+| Tabs | `btn` | opens the tab-stop editor |
+
+The last three are one of X9's smaller headline changes and they are easy to
+miss. They are listed separately rather than as one "spacing options" button
+because each is independently settable and each belongs in a text style.
+
+#### Text Styles — group 2, 232px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Current Format | `label` | e.g. "Strong over Body" (x9. 63) |
+| Styles | `tree` | paragraph styles and character styles, grouped, each row rendered in its own formatting |
+| Filter | `drop` | All, Paragraph, Character, In Use |
+| Apply | `btn` | |
+| Apply To | `drop` | Both, Paragraph, Character |
+| New Style | `btn` | |
+| Update from Selection | `btn` | |
+| Modify Style | `btn` | |
+| Delete Style | `btn` | |
+| Clear Formatting | `btn` | reverts to Normal |
+| Reapply Style | `btn` | reverts to the named style, not to Normal (x5. 138) |
+| Text Style Palette | `btn` | opens §14.19 |
+
+Clear Formatting and Reapply Style are two buttons, not one, because they do
+different things and the guide spends a paragraph on the distinction.
+
+#### Fonts — group 2, 232px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Filter | `text` | filters by name |
+| Category | `seg` ×4 | Installed, Recent, Favourites, Used in Publication |
+| Fonts | `tree` | each row rendered in its own face, with an OpenType or TrueType mark |
+| Preview Text | `text` | what the rows render; defaults to the selection |
+| Preview Size | `drop` | 12, 18, 24, 36 pt |
+| Add to Favourites | `check` |  |
+| Apply | `btn` | |
+| Swap All Instances | `btn` | replaces one face with another throughout |
+| Substitutions | `btn` | the fonts this publication names that are not installed |
+
+Hovering a row previews that face **on the selected text on the page**, not in
+the panel. That is X9's behaviour and it is the reason the panel is worth
+having (x9. 60).
+
+#### Transform — group 2, 232px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Position and Size | `compound` | a 2×2 of X, Y, Width, Height with a lock-aspect toggle between the size pair |
+| Reference Point | `anchor` | which of the nine points X and Y describe |
+| Rotation | `spin` | −360 … 360 |
+| Shear X | `spin` | −89 … 89 |
+| Shear Y | `spin` | −89 … 89 |
+| Scale X | `spin` | 10 … 1000% |
+| Scale Y | `spin` | 10 … 1000% |
+| Relative To | `drop` | Page, Spread, Margins, Frame, Previous Position |
+| Guide Position | `spin` | the selected guide's position — X9 added this (x9. 10) |
+| Apply | `btn` | |
+| Reset | `btn` | |
+
+#### Align — group 2, 232px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Horizontal | `radio` ×3 | Left Edges, Centres, Right Edges — `align-left`, `align-hcentre`, `align-right` |
+| Vertical | `radio` ×3 | Top Edges, Middles, Bottom Edges — `align-top`, `align-vcentre`, `align-bottom` |
+| Distribute Horizontally | `radio` ×3 | Left, Centre, Right — `align-dist-left`, `align-dist-centre`, `align-dist-right` |
+| Distribute Vertically | `radio` ×3 | Top, Middle, Bottom — `align-dist-top`, `align-dist-middle`, `align-dist-bottom` |
+| Space Evenly Across | `btn` | |
+| Space Evenly Down | `btn` | |
+| Spacing | `spin` | an explicit gap instead of an even division |
+| Relative To | `drop` | Selection, Page, Spread, Margins, First Object, Last Object |
+| Include Page | `tgl` | |
+| Apply | `btn` | |
+
+#### Colour — group 3
+
+A `compound`: the line/fill swatch pair sits above a model-dependent body, and
+the body's controls change with the model.
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Target | `compound` | overlapping line and fill swatches, 28px, click to target, X to swap |
+| Model | `drop` | RGB, CMYK, HSL, Greyscale, Registration |
+| Channels | `compound` | 3, 4, 3 or 1 `spin` plus slider, per model; each slider paints its own gradient |
+| Hex | `text` | RGB and HSL only |
+| Tint | `slide` | −100 … 100% |
+| Spot Colour | `check` |  |
+| Out of Gamut | `label` | shown with `--mark-out-of-gamut` when outside the output profile |
+| Add to Palette | `btn` | |
+| None | `btn` | |
+| Picked Colours | `grid` | 20px cells, the last 20 colours used |
+
+#### Swatches — group 3
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Palette | `drop` | Publication Palette, Standard RGB, Standard CMYK, the installed spot libraries, the current scheme |
+| Swatches | `grid` | 20px cells; spot colours marked, global colours marked |
+| Category | `seg` ×4 | Solid, Gradient, Bitmap, Scheme |
+| Apply to Fill | `btn` | |
+| Apply to Line | `btn` | |
+| New Swatch | `btn` | |
+| Edit Swatch | `btn` | |
+| Delete Swatch | `btn` | |
+| Replace Colour | `btn` | across the whole publication (x9. 99) |
+| Add Used Colours | `btn` | collects every colour in the publication into the palette |
+
+#### Line — group 3
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Width | `combo` | pt, accepts `Hairline` |
+| Style | `drop` | None, Single, Calligraphic, 5 dashed, 3 double (x5. 199) |
+| Dash Pattern | `gallery` | the five dash patterns |
+| Cap | `radio` ×3 | Butt, Round, Square — `mode-cap-butt`, `mode-cap-round`, `mode-cap-square` |
+| Join | `radio` ×3 | Mitre, Round, Bevel — `mode-join-mitre`, `mode-join-round`, `mode-join-bevel` |
+| Mitre Limit | `spin` | 1 … 20 |
+| Alignment | `radio` ×3 | Inside, Centre, Outside — `mode-stroke-inside`, `mode-stroke-centre`, `mode-stroke-outside` |
+| Start End | `gallery` | arrowheads, diamonds, quills |
+| End End | `gallery` | the same set |
+| End Scale | `spin` | 10 … 400% |
+| Calligraphic Angle | `spin` | 0 … 180, Calligraphic style only |
+| Border | `gallery` | the photo-based borders, None |
+| Border Width | `spin` | |
+
+#### Transparency — group 3
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Type | `seg` ×4 | None, Solid, Gradient, Bitmap |
+| Gradient | `gallery` | Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma |
+| Bitmap | `grid` | 44px cells, the installed transparency bitmaps |
+| Opacity | `slide` | 0 … 100% |
+| Stops | `curve` | the gradient's opacity ramp, draggable stops |
+| Blend Mode | `drop` | Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference, Hue, Saturation, Colour, Luminosity |
+| Apply | `btn` | |
+| Remove | `btn` | |
+
+#### Styles — group 3
+
+Object styles: effects, glows, shadows, textures, materials (x5. 214).
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Category | `drop` | the installed style categories, My Styles |
+| Styles | `grid` | 44px cells, each drawn on a sample shape |
+| Filter | `text` | |
+| Apply | `btn` | |
+| Save Current as Style | `btn` | |
+| Update Style | `btn` | |
+| Delete Style | `btn` | |
+| Clear Style | `btn` | leaves the object's own appearance |
+
+#### Schemes — group 3
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Schemes | `grid` | 44px cells, five colour chips each |
+| Current Scheme | `label` | |
+| Scheme Colours | `compound` | five labelled `swatch`es, Scheme Colour 1 to 5 |
+| Apply | `btn` | one click (x9. 99) |
+| New Scheme | `btn` | |
+| Edit Scheme | `btn` | |
+| Delete Scheme | `btn` | |
+| Apply to From-Scratch Publication | `btn` | assigns scheme slots to a publication that was not built from a template |
+
+#### Chart Data — bottom dock
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Data | `sheet` | editable cells, row and column headers, formula entry |
+| Source | `drop` | Sample Data, From Table, From File… |
+| Insert Row | `btn` | |
+| Insert Column | `btn` | |
+| Delete Row | `btn` | |
+| Delete Column | `btn` | |
+| Series In | `seg` ×2 | Rows, Columns |
+| Chart | `drop` | which chart in the publication these data drive |
+
+#### Charts — bottom dock
+
+Three buttons that swap the panel body, exactly as the guide describes
+(x9. 73).
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Section | `seg` ×3 | Chart, Axes, Series |
+| Chart Body | `compound` | type, style, title, legend position, data labels, gridlines |
+| Axes Body | `compound` | per axis: title, min, max, interval, scale, format, tick marks |
+| Series Body | `compound` | per series: name, colour, type, axis, plot order |
+
+#### Images — bottom dock
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Pictures | `grid` | 72px cells, every picture in the publication |
+| Filter | `text` | |
+| Show | `seg` ×3 | All, Linked, Embedded |
+| Go to Picture | `btn` | |
+| Relink | `btn` | |
+| Embed | `btn` | |
+| Extract | `btn` | |
+| Report | `btn` | the embedded/linked report (parity §G) |
+
+#### Assets — rail overlay, 420px
+
+The Asset Browser (x9. 36).
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Category | `tree` | Pictures · Graphics · Backgrounds · Picture Frames · Styles · Pages · My Designs |
+| Assets | `grid` | 72px cells |
+| Search | `text` | across packs and names |
+| Pack | `drop` | the installed asset packs |
+| Browse | `btn` | adds a pack or folder to the browser |
+| Add to My Designs | `btn` | global reuse |
+| Add to This Publication | `btn` | current publication only |
+| Insert | `btn` | drag onto the page also works |
+| Cell Size | `drop` | Small, Medium, Large |
+
+#### Gallery — rail overlay, 420px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Category | `tree` | Logos · Flashes · Picture Frames · My Designs |
+| Designs | `grid` | 72px cells |
+| Search | `text` | |
+| Insert | `btn` | |
+| Add Your Own | `btn` | |
+| Delete | `btn` | |
+
+#### How To — rail overlay, 320px
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Topics | `tree` | task-oriented, grouped by what you are trying to do |
+| Search | `text` | |
+| Topic | `label` | the steps, rendered as a numbered list |
+| Do It | `btn` | runs the command the topic is about, where there is one |
+| Open User Guide | `btn` | |
+
+### 11.4 Panel control icons
+
+A panel's tab icon is `panel-` plus the slug of its name — 21 of them. A panel
+`btn` or `tgl` takes `act-` plus the slug of its label, so the label and the
+icon id cannot drift apart. A panel `radio` takes one icon per value, named in
+its Values cell.
+
+`check` and `seg` controls have no icon by definition.
+
+Where a panel control does the same thing as something already in the set, the
+alias below wins over the derived name. The create/delete/duplicate/reorder
+family is deliberately generic: a 20px button inside a panel called "Layers"
+does not need a layer drawn on its New button, and five hand-drawn New icons
+that differ only by their noun are five chances to draw the same icon twice.
+
+| Panel | Control | Icon |
+| --- | --- | --- |
+| Pages | New Page | `act-new` |
+| Pages | New Master Page | `act-new-master` |
+| Pages | Duplicate | `act-duplicate` |
+| Pages | Delete | `act-delete` |
+| Pages | Move Up | `act-move-up` |
+| Pages | Move Down | `act-move-down` |
+| Pages | Publication Setup | `std-publication-setup` |
+| Layers | New Layer | `act-new` |
+| Layers | Duplicate Layer | `act-duplicate` |
+| Layers | Delete Layer | `act-delete` |
+| Layers | Move Up | `act-move-up` |
+| Layers | Move Down | `act-move-down` |
+| Layers | Layer Properties | `act-properties` |
+| Preflight | Help on This Issue | `act-help` |
+| Paragraph | Baseline Grid | `page-baseline-grid` |
+| Text Styles | New Style | `act-new` |
+| Text Styles | Modify Style | `act-edit` |
+| Text Styles | Delete Style | `act-delete` |
+| Text Styles | Clear Formatting | `text-clear-formatting` |
+| Text Styles | Reapply Style | `text-reapply-style` |
+| Fonts | Swap All Instances | `act-swap-all` |
+| Align | Space Evenly Across | `align-space-h` |
+| Align | Space Evenly Down | `align-space-v` |
+| Swatches | New Swatch | `act-new` |
+| Swatches | Edit Swatch | `act-edit` |
+| Swatches | Delete Swatch | `act-delete` |
+| Styles | Save Current as Style | `act-save-style` |
+| Styles | Delete Style | `act-delete` |
+| Schemes | New Scheme | `act-new` |
+| Schemes | Edit Scheme | `act-edit` |
+| Schemes | Delete Scheme | `act-delete` |
+| Schemes | Apply to From-Scratch Publication | `act-apply-scheme` |
+| Chart Data | Insert Row | `tbl-row-below` |
+| Chart Data | Insert Column | `tbl-col-right` |
+| Chart Data | Delete Row | `tbl-delete-rows` |
+| Chart Data | Delete Column | `tbl-delete-columns` |
+| Images | Go to Picture | `act-go-to-object` |
+| Images | Relink | `pic-relink` |
+| Assets | Add to This Publication | `act-add-to-publication` |
+| How To | Open User Guide | `act-open-user-guide` |
+
+---
+
+## 12. Docking rules
+
+### 12.1 States
+
+A panel is in exactly one of four states, and the state is saved per workspace
+layout:
+
+| State | Behaviour |
+| --- | --- |
+| **Tabbed** | in a Studio group or the bottom dock, sharing a tab strip |
+| **Docked solo** | its own group in the Studio, its own full-width strip |
+| **Floating** | a top-level window, `--shadow-float`, always above the main window, resizable to its own minimum |
+| **Rail** | collapsed to a 26px rail button; clicking opens it as an overlay over the canvas, with a pin button that converts it to Docked solo |
+
+### 12.2 Dragging
+
+- Drag a tab or a floating panel's title bar to move it.
+- Drop zones highlight with a 2px `--accent` band: a group's tab strip
+  (re-tab), the seam between two groups (new group), the dock's outer edge
+  (new group at that end), the bottom dock, or anywhere else (float).
+- A drop that would leave a group with no tabs removes the group and
+  redistributes its height to its neighbours.
+- `Esc` during a drag cancels it and the panel returns.
+- A panel dragged onto the canvas floats at the pointer, not centred.
+
+### 12.3 Collapse
+
+- Double-click a group's tab strip to collapse the group to its strip alone.
+- The Studio's own chevron, at the top of the dock, collapses the whole dock to
+  the 26px rail, which carries one button per panel in dock order.
+- The bottom dock collapses to a 12px grip; its grip shows the current tab's
+  name so a collapsed dock is not anonymous.
+- A collapsed Studio still responds to View ▸ Studio ▸ *panel*: the dock
+  expands and brings that panel forward.
+
+### 12.4 Resize
+
+- Group seams drag vertically; the last group absorbs the remainder.
+- The dock's left edge drags horizontally within 220–480.
+- Below 220 the dock snaps to the rail rather than continuing to shrink, and
+  past 480 it stops, because the canvas min width (§2.3) wins.
+- A panel has its own minimum height; a group cannot be dragged below the
+  tallest minimum among its tabs.
+
+### 12.5 Saved layouts
+
+A workspace layout records: group composition and order, each group's height,
+the dock width, which tab is current in each group, panel states, floating
+panel geometry, toolbar visibility, the Tools rail's flyout defaults, and the
+hint and status bar visibility. It does **not** record zoom, page, measurement
+unit or publication scale — those belong to the publication (x5. 25).
+
+Three layouts ship: **Default**, **Typography** (group 2 expanded, Character
+and Paragraph solo, Pages collapsed to rail) and **Layout** (Pages solo and
+tall, Transform and Align in group 2, text panels on the rail). View ▸
+Workspace ▸ Save Layout adds the user's own.
+
+---
+
+## 13. Canvas area
+
+### 13.1 Rulers
+
+- 20px, `--surface-sunken`, numerals in `--type-xs` / `--text-faint`.
+- Units follow the publication's measurement unit (§9.1 control 5). Divisions
+  are decimal for mm, cm and px; binary for in; 12ths for pc and pt.
+- The origin is movable: drag from the ruler intersection to set a new zero
+  point (x5. 48); double-click the intersection to reset it to the page's top
+  left corner.
+- Dragging from a ruler creates a ruler guide. Dragging a guide back onto a
+  ruler deletes it.
+- The pointer position is tracked by a 1px `--accent` marker in both rulers,
+  and the selection's extent by a `--accent-wash` band.
+- Ruler units are what §1.2's length fields mean, so changing the unit
+  re-labels every field on the context toolbar without changing any value.
+
+### 13.2 Page and pasteboard
+
+- The page is `--page` with `--shadow-page`. Facing pages share a 1px
+  `--spread-gutter` seam; the non-current page of a spread is `--page-inactive`.
+- Pasteboard is `--pasteboard`, extending `max(24 mm, 10% of the page
+  dimension)` beyond the page on each side (tokens §5.3).
+- Objects may sit on the pasteboard. They belong to the spread, they are saved,
+  and they do not print — the preflight check reports them separately from
+  objects that merely overlap the page edge.
+- Bleed, when the publication has one, draws as a `--guide-bleed` dashed
+  rectangle outside the page edge, and the area between is painted at page
+  brightness so artwork extending into it is visible.
+
+### 13.3 Grid, guides, snapping
+
+| Furniture | Colour token | Default | Notes |
+| --- | --- | --- | --- |
+| Dot grid | `--grid-dot` | off | every fifth division `--grid-major` |
+| Baseline grid | `--baseline` | off | spacing and start offset per publication |
+| Margin guides | `--guide-margin` | on | |
+| Row and column guides | `--guide-rowcol` | on | |
+| Bleed guides | `--guide-bleed` | on when a bleed is set | |
+| Ruler guides | `--guide` | on | independently toggleable from the other four (x9. 10) |
+| Sticky guides | `--guide-sticky` | off per guide | snapped objects follow the guide when it moves |
+| Dynamic guides | `--guide-dynamic` | on | shown only while dragging |
+
+Snapping is one master toggle (`Ctrl+;`) over five independent targets: grid,
+guides, margins, objects and dynamic guides. Tolerance is a preference in
+pixels, default 6, and is measured in screen pixels rather than document units
+so it does not change with zoom.
+
+### 13.4 On-canvas furniture
+
+| Thing | Appearance |
+| --- | --- |
+| Selection | 1px `--selection` box, eight 7px `--handle-fill` / `--handle-stroke` handles |
+| Group selection | 1px `--selection-group` box; members outline faintly on hover |
+| Locked selection | handles drawn in `--locked-handle` and inert |
+| Rotation handle | a circular handle 16px above the top-middle handle |
+| Centre of rotation | a 9px crosshair, draggable |
+| Smart Shape handles | diamond handles in `--handle-shape`, one per parameter |
+| Text frame | 1px `--frame-edge` dashed; columns `--frame-column`; inset `--frame-inset` |
+| Text flow | a `--flow-link` arc between linked frames, with a direction arrow at the midpoint |
+| Overflow | a 14px `--flow-overflow` badge at the frame's bottom right, showing the overflowing line count |
+| Anchor | a `--anchor-mark` anchor glyph in the text, and a line to the anchored object |
+| Wrap outline | `--wrap-outline` curve with square nodes when editable |
+| Crop outline | `--crop-outline` curve with square nodes when editable |
+| Master objects | washed with `--master-tint` and not selectable from the page |
+| Live feedback | the value readout beside the pointer during resize, rotate, shape modify and table row/column insertion (x9. 10) — 11px `--type-num` on `--surface-raised`, 4px padding, 6px offset from the pointer |
+| Gradient fill path | a `--fill-path` line with a square start node and a round end node |
+| Guide selection | a selected guide thickens to 2px and turns `--guide-selected` |
+
+### 13.5 Status bar
+
+24px. Eleven segments, left to right, each separated by a 1px
+`--border-subtle`:
+
+| # | Segment | Width | Contents |
+| --- | --- | --- | --- |
+| 1 | Active tool | 96 | the tool's name |
+| 2 | Pointer position | 140 | `⌖ 142.0, 88.5 mm` in `--type-num`, ruler units |
+| 3 | Selection size | 140 | `⤢ 64.0 × 40.0 mm`, or the object count when several |
+| 4 | Current layer | 96 | click to open the Layers panel |
+| 5 | Current master | 96 | the master assigned to this page; click to edit it |
+| 6 | Page navigation | 160 | `◀◀ ◀ 3/12 ▶ ▶▶` plus a `+` that adds a page; the number is an editable `spin` |
+| 7 | View mode | 72 | Page / Spread / Booklet, as a `radio` run |
+| 8 | Snapping | 78 | three `tgl`: snap, dynamic guides, lock guides |
+| 9 | Units | 56 | the measurement unit as a `drop` |
+| 10 | Zoom | 148 | `⊖ ──●── ⊕` slider, a `combo` showing the percentage, and Fit Page |
+| 11 | Preflight | 28 | a dot in `--ok`, `--warn` or `--danger`; click opens the Preflight panel |
+
+Segments 2, 3 and 5 collapse before segments 1, 6, 10 and 11, and the four
+that never collapse are the ones you navigate with.
+
+### 13.6 Hint bar
+
+22px, one line, `--type-sm` in `--text-muted`, 8px left padding. The hint
+derives from, in order:
+
+1. the control under the pointer, if any — its `hint` from
+   `assets/icons/index.json`;
+2. the modifier-key variant of that hint while a modifier is held, so
+   hovering a resize handle with `Shift` down says what `Shift` will do;
+3. the drag in progress, if any — "Drag to set the gradient's start point";
+4. the active tool's idle hint;
+5. the selection's description, if a tool has none — "Text frame, 2 columns,
+   linked to 2 more frames";
+6. the publication's state when nothing else applies — "Page 3 of 12, Master A".
+
+Per-tool idle hints:
+
+| Tool | Hint |
+| --- | --- |
+| Pointer | Click to select. Drag a handle to resize; Shift keeps proportions. |
+| Lasso | Drag a loop around the objects to select. |
+| Rotate | Drag to rotate. Drag the centre crosshair to move the pivot. |
+| Pan | Drag to scroll the page. |
+| Zoom | Click to zoom in, Shift-click out, or drag a region. |
+| Guide | Click a guide to select it. Drag from a ruler to make a new one. |
+| Artistic Text | Click to type, or drag to set the size. Artistic text scales as artwork. |
+| Frame Text | Drag to draw a text frame, then type. Text wraps and flows. |
+| Straight Path Text | Click a line to run the text along it. |
+| Curved Path Text | Click a curve to run the text along it. |
+| Freehand Path Text | Drag a freehand path, then type along it. |
+| Table | Drag to place a table, then pick a format. |
+| Chart | Drag to place a chart; edit its numbers in the Chart Data panel. |
+| Calendar | Drag to place a calendar, then choose its month and year. |
+| Picture Frame | Drag to draw an empty frame; drop a picture into it later. |
+| Picture | Drag to place a picture at a size, or click to place it at full size. |
+| Square Crop | Drag a handle to crop. The picture is hidden, not deleted. |
+| Irregular Crop | Drag the outline's nodes to crop to any shape. |
+| QR Code | Click to place a QR code, then choose what it encodes. |
+| Pencil | Drag to draw freehand. Smoothness controls the curve fit. |
+| Pen | Click for corners, drag for curves. Press 1, 2 or 3 to change segment type. |
+| Straight Line | Drag to draw a line. Shift constrains the angle. |
+| Smart Shapes | Drag to draw. Drag the diamond handles to change the shape. |
+| Fill | Drag across the object to set a gradient. Drag the end nodes to adjust. |
+| Transparency | Drag across the object to fade it. |
+| Shadow | Drag the nodes to set blur, opacity and offset. |
+| Mesh Warp | Drag a mesh node to warp the object. |
+| Connector | Drag from one shape to another. The link survives moving them. |
+| Elbow Connector | Drag from one shape to another; the route turns right angles. |
+| Connection Point | Click a shape to add a point a connector can attach to. |
+| Hyperlink | Click an object to give it a link. |
+
+The hint bar is the cheapest parity surface in the application and the easiest
+to leave empty. Every control in §4 to §11 has a string, and
+`tools/specgen --check` fails the build if one is missing.
+
+---
+
+## 14. Modal studios and dialogs
+
+Not panels. Each is a window, each is listed here so `P1` knows what is a
+panel and what is not, and each has its own task in a later phase.
+
+| # | Window | Opened from | Phase | Shape |
+| --- | --- | --- | --- | --- |
+| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14) |
+| 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | two menu options, Paper and Margins: size, orientation, booklet type, facing pages, dual masters, bleed, margin / row / column guides |
+| 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
+| 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
+| 14.5 | Story Editor | §9.11, Edit ▸ Edit Story | P3 | the whole story as flowing text, independent of the frames showing it |
+| 14.6 | Filter Effects | Attributes toolbar, Format menu | P6 | the 2D and 3D effect stack: shadow, glow, bevel, emboss, blur, reflection, outline, feather, 3D lighting and surface |
+| 14.7 | Picture Frame Properties | §9.16 | P5 | scaling, horizontal and vertical alignment within the frame |
+| 14.8 | Text Frame Properties | §9.11 | P3 | General, Columns and Autofit menu options |
+| 14.9 | Text Wrap | Attributes toolbar, Text menu | P3 | wrap mode, distance, and which side; the wrap outline is edited on the page |
+| 14.10 | Sort | §9.13 | P7 | up to three sort keys, each ascending or descending |
+| 14.11 | Calendar Properties | §9.15 | P7 | month, year, layout, week start, events |
+| 14.12 | User Details | §9.1 | P3 | Business, Home, Calendars; Global and Publication variables |
+| 14.13 | Event Manager | §9.15, Tools menu | P7 | events as iCalendar, typed Business / Personal / World, import and export `.ics` |
+| 14.14 | Spell Check | Text menu, `F7` | P3 | per-language, Hunspell |
+| 14.15 | Cutout | §9.17, Edit menu | P5 | keep and discard brushes, uniform-background removal, feather, matte, background colour |
+| 14.16 | Photo Filters | §9.17, Edit menu | P5 | filter stack, Favourites / Adjustments / Effects categories, brush masking, savable combinations |
+| 14.17 | QR Code Content | §9.20, Insert menu | P5 | the seven code types, each with its own fields |
+| 14.18 | Baseline Grid | Paragraph panel, Text menu | P3 | spacing, start offset, colour |
+| 14.19 | Text Style Palette | Text Styles panel, Format menu | P3 | every style, based-on chains, list formats, Style for Increase Level |
+| 14.20 | Resource Manager | Tools menu | P9 | pictures and fonts used: preview, relink, export, replace, and font usage (x5. 19) |
+| 14.21 | Print/PDF Preview | Standard toolbar, File menu | P8 | its own mode, not a dialog — see §14.22 |
+| 14.22 | Print | File menu | P8 | printer, range, copies, collation, scale, tile, separations, marks, bleed, layout/imposition |
+| 14.23 | Publish PDF | File menu | P8 | profiles including PDF/X-1, X-1a, X-3, X-4, X-5; bookmarks; slideshow; forms |
+| 14.24 | Mail and Photo Merge | Tools menu | P7 | CSV, HTML tables, database files, ODBC; merge to print, publications or labels |
+| 14.25 | BookPlus | Tools menu | P9 | publications as chapters, shared styles and palettes, book-wide numbering and TOC |
+| 14.26 | Options | Tools menu | P9 | units, autosave interval, colour management, appearance, accessibility, snapping tolerance |
+
+### 14.27 Print/PDF Preview is a mode, not a dialog
+
+It replaces the canvas, hides frames, guides and rulers, and puts its own
+toolbars above and below the sheet (x9. 115). It is specified here rather than
+in §2 because it is a different window layout:
+
+| Region | Contents |
+| --- | --- |
+| Top row | Imposition toolbar: imposition mode and the options for that mode |
+| Top row | Page Marks toolbar: crop marks, registration marks, colour bars, page information |
+| Top row | Margins toolbar: printer margins |
+| Top row | Printer toolbar: printer, print range, Print, Publish PDF |
+| Top row | Mail and Photo Merge toolbar — hidden by default, record stepping |
+| Canvas | the printer sheet as the printer will produce it |
+| Bottom | page navigation, view tools, thumbnails, Close Preview |
+
+Imposition mode drives the Imposition toolbar's own contents, which makes it a
+context toolbar by another name: Standard, Book, Booklet, N-up, Tiled,
+Gatefold, Z-fold, Business Card, Label. This is the one place in the
+application where a second context toolbar exists, and it is why the
+`ContextBar` widget must not assume there is only one of it.
+
+---
+
+## 15. High-DPI and scaling
+
+- Chrome scales per tokens §2: metrics multiplied and rounded to even,
+  borders switched to 2px at 150% and above, icons rasterised from SVG at the
+  exact target size rather than scaled from 16px.
+- The page renders at `devicePixelRatio × zoom` from the publication's own
+  geometry in points. **Chrome scale never affects document layout.** A
+  publication opened at 100% and at 200% must produce identical line breaks,
+  and `P1`'s test suite asserts that on a fixed sample publication.
+- Ruler numerals use `--type-xs` at every scale and the division spacing grows
+  with the scale, so a 150% ruler has fewer labelled divisions, not smaller
+  numbers.
+- Tested at 100, 125, 150, 175 and 200%, and at 1024×700 in each.
+
+---
+
+## 16. Decisions
+
+The choices in this spec a reasonable person would make differently, and why
+they went the way they did.
+
+### 16.1 The selection drives the bar, not the tool
+
+GRAPHICartist's context toolbar is keyed on the active tool, because a drawing
+application is a sequence of tool uses. PagePlus is keyed on the selection,
+because page layout is a sequence of object edits with the Pointer active
+nearly all the time — the guides describe the Pointer doing text editing, node
+editing, table cell editing and picture panning, each with its own bar
+(x5. 118, 199; x9. 58). §8.1's resolution order is the consequence, and
+copying GRAPHICartist's `ContextBar` without changing this would produce an
+application that looked right and felt wrong.
+
+### 16.2 Three toolbar rows, with Attributes and Arrange sharing one
+
+Five rows of chrome above the page (title, menu, Standard, Attributes, Arrange,
+context) costs 182px, which on a 1366×768 laptop leaves an A4 page at 48%.
+Attributes has 13 controls and Arrange 13, and both are selection-acting, so
+they share row 2: Attributes left, Arrange right. Either can be hidden
+independently and the other keeps the row. PagePlus itself lets the user dock
+toolbars anywhere; this is the default layout, not a restriction.
+
+### 16.3 Fill, Transparency, Shadow and Mesh Warp are on the Tools rail
+
+The guides put them on the Attributes toolbar's flyouts (x5. 229, 93). But
+they are tools — they have a pointer behaviour, on-canvas handles and a context
+toolbar — and the parity list names them as tools in §B. Putting them on the
+rail with the other tools, and keeping the Attributes toolbar buttons as
+aliases that arm the same tool, gives one answer to "which tool is active"
+(§7.3) without removing the route the guide describes.
+
+### 16.4 No Node tool
+
+Covered in §7.1. The short version: PagePlus edits nodes with the Pointer, and
+a faithful page-layout application should too.
+
+### 16.5 Table Formats and Resource Manager are dialogs, not panels
+
+JAN-166 lists both among the Studio panels. In the guides they are a dialog
+reached from the Tools menu (x5. 19, 162) and they behave like dialogs — a
+long modal task, run occasionally, needing more than 272px. They are specified
+as §14.4 and §14.20. If either should be a panel, it is a small change to
+§11.1 and a note on the umbrella task; it is called out here so the
+difference from the issue text is deliberate and visible rather than an
+omission.
+
+### 16.6 The 24 Smart Shapes are the current app's list
+
+Not PagePlus's, which is longer. Jan's `QUICKSHAPES` table already covers the
+shapes he uses, the geometry is already written in code we may lift
+(`docs/CLEAN-ROOM.md`), and 24 fills four gallery rows exactly. Shapes can be
+added to the table without touching this spec.
+
+### 16.7 Rail overlay for Assets, Gallery and How To
+
+Three browsers that each want 320–420px cannot live in a 272px dock without
+making the dock too wide for the canvas. They open as pinnable overlays
+instead — the same decision GRAPHICartist made for its Images panel, for the
+same reason.
+
+### 16.8 What this spec deliberately does not include
+
+- **The web-authoring surface.** No Navigation Bar, Button, Form, Search Box,
+  Share Buttons, HTML Code, YouTube, Map, News Feed or Photo Gallery tool; no
+  Custom CSS, View HTML or SEO dialogs. `docs/FEATURE-PARITY.md` §L says why,
+  and says Jan can overrule it.
+- **LogoStudio.** X5 has it; X9 folds logos into the Gallery panel and the
+  Asset Browser, and that is what §11.3 specifies.
+- **WritePlus as a separate application.** §14.5 is a story editor window
+  inside this application, not a second binary.

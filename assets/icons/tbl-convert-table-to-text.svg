@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Convert Table to Text" shape-rendering="geometricPrecision"><title>Convert Table to Text</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="af" x="1.6" y="3.5" width="5.5" height="9"/><path class="b" d="M1.6 8L7.1 8"/><path class="b" d="M4.4 3.5L4.4 12.5"/><rect class="b" x="8.9" y="3.5" width="5.5" height="9" rx="0.5"/><path class="b" d="M9.9 6L13.4 6"/><path class="b" d="M9.9 8.5L13.4 8.5"/></svg>

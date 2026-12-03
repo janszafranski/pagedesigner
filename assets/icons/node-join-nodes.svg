@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Join Nodes" shape-rendering="geometricPrecision"><title>Join Nodes</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M1.6 12.4C1.6 6.4 5 4.4 6.4 8"/><path class="b" d="M14.4 12.4C14.4 6.4 11 4.4 9.6 8"/><rect class="af" x="5.2" y="6.8" width="2.4" height="2.4"/><rect class="af" x="8.4" y="6.8" width="2.4" height="2.4"/></svg>

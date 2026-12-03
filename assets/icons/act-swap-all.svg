@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Swap All Instances" shape-rendering="geometricPrecision"><title>Swap All Instances</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M1.9 9.5 3.9 4.5l2 5"/><path class="b" d="M2.6 8L5.2 8"/><path class="b" d="M9.4 13.4 11.4 8.4l2 5"/><path class="b" d="M10.1 11.9L12.7 11.9"/><path class="a" d="M6.6 6.4h3.4M10 6.4 8.8 5.2M10 6.4 8.8 7.6"/></svg>

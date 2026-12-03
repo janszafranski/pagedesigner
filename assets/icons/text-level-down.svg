@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Decrease Level" shape-rendering="geometricPrecision"><title>Decrease Level</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M7.5 4L13.5 4"/><path class="b" d="M7.5 8L13.5 8"/><path class="b" d="M7.5 12L13.5 12"/><path class="af" d="M5.4 5.4 2.5 8l2.9 2.6z"/></svg>
