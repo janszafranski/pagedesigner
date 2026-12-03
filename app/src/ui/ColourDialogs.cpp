@@ -84,7 +84,9 @@ public:
         setMinimumSize(160, 110);
     }
 
-    void show(const PageObject &object)
+    /** Not `show()`: that is QWidget's, and a preview that hid it would be a
+     *  trap for the next person to call it. */
+    void setObject(const PageObject &object)
     {
         m_object = object;
         update();
@@ -590,7 +592,7 @@ bool fill(QWidget *parent, Publication *publication, Doc::UndoStack *undo,
             sample.line.fill = work;
         else
             sample.fill = work;
-        preview->show(sample);
+        preview->setObject(sample);
         updating = false;
     };
 
@@ -808,7 +810,7 @@ bool transparency(QWidget *parent, Publication *publication, Doc::UndoStack *und
             sample.line.transparency = work;
         else
             sample.transparency = work;
-        preview->show(sample);
+        preview->setObject(sample);
         updating = false;
     };
 
@@ -906,7 +908,7 @@ bool lineAndBorder(QWidget *parent, Publication *publication, Doc::UndoStack *un
     const auto refresh = [&] {
         sample.line = stroke;
         sample.border = border;
-        preview->show(sample);
+        preview->setObject(sample);
     };
 
     // --- the Line tab ---
@@ -1373,7 +1375,7 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
         }
 
         sample.effects = work;
-        preview->show(sample);
+        preview->setObject(sample);
         updating = false;
     };
 
