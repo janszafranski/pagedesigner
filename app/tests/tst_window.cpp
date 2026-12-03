@@ -64,6 +64,7 @@ private Q_SLOTS:
     void theThreeToolbarsAndTheContextToolbarAreThere();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
+    void theStudioDocksDoNotOverlapEachOther();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
@@ -411,6 +412,68 @@ void TestWindow::theStudioIsTheSpecifiedStudio()
         QVERIFY2(panel != nullptr, qPrintable(name));
         QVERIFY2(!panel->controls.isEmpty(), qPrintable(name));
     }
+}
+
+void TestWindow::theStudioDocksDoNotOverlapEachOther()
+{
+    // JAN-200. The three Studio groups share one column, and a panel that
+    // cannot shrink makes its whole dock unshrinkable — a tab widget's
+    // minimum height is that of its tallest page. Three docks that each refuse
+    // to shrink do not fit the column, and QDockAreaLayout answers that by
+    // laying them *on top of each other* rather than by clipping: that is why
+    // every window shot since P2 had the Pages panel's Assign Master and
+    // Thumbnail Size rows painted across the panel in the dock below.
+    //
+    // It is not an artefact of the offscreen backend. The geometries below are
+    // the layout's own, and they overlapped on every platform plugin.
+    MainWindow w;
+    const auto check = [&w](const QSize &size, const char *when) {
+        w.resize(size);
+        QApplication::processEvents();
+
+        QList<QDockWidget *> studio;
+        for (QDockWidget *d : w.findChildren<QDockWidget *>()) {
+            if (d->objectName().startsWith(QLatin1String("studio:")))
+                studio.append(d);
+        }
+        QCOMPARE(studio.size(), UiSpec::dockGroups().size());
+
+        QList<QRect> boxes;
+        for (QDockWidget *d : studio) {
+            const QRect box(d->mapTo(&w, QPoint(0, 0)), d->size());
+            boxes.append(box);
+
+            // and nothing inside a dock is bigger than the dock, which is the
+            // same fault seen from the panel's end.
+            auto *tabs = qobject_cast<QTabWidget *>(d->widget());
+            QVERIFY(tabs);
+            QWidget *page = tabs->currentWidget();
+            QVERIFY(page);
+            const QRect pageBox(page->mapTo(&w, QPoint(0, 0)), page->size());
+            QVERIFY2(box.contains(pageBox),
+                     qPrintable(QStringLiteral("%1: %2 %3 escapes its dock %4")
+                                    .arg(QString::fromLatin1(when), d->objectName(),
+                                         QDebug::toString(pageBox), QDebug::toString(box))));
+        }
+
+        for (int i = 0; i < boxes.size(); ++i) {
+            for (int j = i + 1; j < boxes.size(); ++j) {
+                QVERIFY2(!boxes.at(i).intersects(boxes.at(j)),
+                         qPrintable(QStringLiteral("%1: %2 %3 overlaps %4 %5")
+                                        .arg(QString::fromLatin1(when), studio.at(i)->objectName(),
+                                             QDebug::toString(boxes.at(i)),
+                                             studio.at(j)->objectName(),
+                                             QDebug::toString(boxes.at(j)))));
+            }
+        }
+    };
+
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    check(QSize(1200, 800), "at 1200x800");
+    // and at the smallest window there is, where the column is tightest.
+    check(w.minimumSizeHint(), "at the minimum size");
 }
 
 void TestWindow::theStatusBarIsTheSpecifiedStatusBar()
