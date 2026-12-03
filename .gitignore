@@ -1,0 +1,10 @@
+out/
+*.log
+.claude/
+
+# CMake build tree for the native app
+app/build/
+release/
+
+# Jan's licensed Serif content: read from ~/serif-archive, never committed
+assets/pageplus-templates/
