@@ -294,11 +294,16 @@ void CharacterPanel::refresh()
     TextEditor *text = editor();
     const bool live = text && text->isActive();
     setEnabled(live);
-    if (!live)
-        return;
 
+    // With no caret the panel is disabled but still shows something true: the
+    // publication's own base formatting. A disabled control reading "1.00 pt"
+    // because that is its minimum looks like a bug, and a panel that looks
+    // broken is one nobody trusts when it is working.
     setUpdating(true);
-    const Text::ResolvedChar resolved = text->resolvedCharFormat();
+    const Text::ResolvedChar resolved = live
+        ? text->resolvedCharFormat()
+        : (publication() ? publication()->textStyles().resolveStyleChar(QStringLiteral("Normal"))
+                         : Text::ResolvedChar());
     if (m_fontsFilled)
         m_font->setCurrentText(resolved.family);
     else if (m_font->count() == 0)
@@ -503,11 +508,12 @@ void ParagraphPanel::refresh()
     TextEditor *text = editor();
     const bool live = text && text->isActive();
     setEnabled(live);
-    if (!live)
-        return;
 
     setUpdating(true);
-    const Text::ResolvedPara para = text->resolvedParaFormat();
+    const Text::ResolvedPara para = live
+        ? text->resolvedParaFormat()
+        : (publication() ? publication()->textStyles().resolveStylePara(QStringLiteral("Normal"))
+                         : Text::ResolvedPara());
     const QHash<Text::Align, QString> names = {{Text::Align::Left, QStringLiteral("Left")},
                                                {Text::Align::Centre, QStringLiteral("Centre")},
                                                {Text::Align::Right, QStringLiteral("Right")},

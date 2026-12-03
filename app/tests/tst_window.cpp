@@ -120,6 +120,7 @@ private Q_SLOTS:
     void theFormatPainterCarriesTextAndObjectFormatting();
     void textWrapPushesTextAroundAnObject();
     void aFrameSaysWhenItsTextOverflows();
+    void artisticTextScalesItsTypeWithItsBox();
     void aHundredPageBookFlowsAndReopensIdentically();
 
 private:
@@ -2585,6 +2586,73 @@ void TestWindow::aFrameSaysWhenItsTextOverflows()
     w.publication()->reflowAutoFrames(storyId);
     QVERIFY2(w.publication()->story(storyId)->frames.size() < grown,
              "the frames the shorter text does not need should have gone away");
+}
+
+void TestWindow::artisticTextScalesItsTypeWithItsBox()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    const QString id = w.publication()->addTextFrame(QRectF(60, 60, 200, 40),
+                                                     ObjectType::ArtisticText);
+    const QString storyId = w.publication()->object(id)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), QStringLiteral("Headline"));
+        Text::CharFormat format;
+        format.size = 20.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // Drag the bottom-right handle to double the box. Artistic text is
+    // artwork: the type goes with it (parity B).
+    const QRectF box = w.publication()->object(id)->box;
+    const QPoint from = w.canvas()->toViewport(box.bottomRight()).toPoint();
+    const QPoint to = w.canvas()->toViewport(box.topLeft() + QPointF(box.width() * 2,
+                                                                     box.height() * 2))
+                          .toPoint();
+    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(w.canvas()->viewport(), from + (to - from) * step / 4);
+    QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, to);
+    QApplication::processEvents();
+
+    const double size =
+        *w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).size;
+    QVERIFY2(size > 36.0 && size < 44.0,
+             qPrintable(QStringLiteral("20pt doubled came out at %1pt").arg(size)));
+
+    // And a frame's text does not: a text frame is a window, not artwork.
+    const QString frameId = w.publication()->addTextFrame(QRectF(60, 300, 200, 40));
+    const QString frameStory = w.publication()->object(frameId)->storyId;
+    {
+        Text::Story story = *w.publication()->story(frameStory);
+        story.insert(story.begin(), QStringLiteral("Body"));
+        Text::CharFormat format;
+        format.size = 11.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+    }
+    w.canvas()->setSelection({frameId});
+    QApplication::processEvents();
+    const QRectF frameBox = w.publication()->object(frameId)->box;
+    const QPoint grab = w.canvas()->toViewport(frameBox.bottomRight()).toPoint();
+    const QPoint drop =
+        w.canvas()
+            ->toViewport(frameBox.topLeft() + QPointF(frameBox.width() * 2,
+                                                      frameBox.height() * 2))
+            .toPoint();
+    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, grab);
+    QTest::mouseMove(w.canvas()->viewport(), drop);
+    QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, drop);
+    QApplication::processEvents();
+    QCOMPARE(*w.publication()->story(frameStory)->paragraphs.at(0).formatAt(0).size, 11.0);
 }
 
 void TestWindow::aHundredPageBookFlowsAndReopensIdentically()

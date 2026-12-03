@@ -1190,9 +1190,14 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         m_drag = Drag::Resize;
         m_handle = handle;
         m_dragOriginals.clear();
+        m_dragStories.clear();
         for (const QString &id : m_selection) {
-            if (const PageObject *o = m_publication->object(id))
-                m_dragOriginals.append(*o);
+            const PageObject *o = m_publication->object(id);
+            if (!o)
+                continue;
+            m_dragOriginals.append(*o);
+            if (const Text::Story *story = m_publication->story(o->storyId))
+                m_dragStories.insert(o->storyId, *story);
         }
         m_dragOriginalBounds = selectionBounds();
         return;
@@ -1467,9 +1472,27 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
             want.top() + (original.box.top() - m_dragOriginalBounds.top()) * sy,
             original.box.width() * sx, original.box.height() * sy);
         if (sized.type == ObjectType::ArtisticText) {
-            // Artistic text scales as artwork does — the point size goes with
-            // the box (parity B, "scales as artwork when resized").
-            sized.style.size = original.style.size * qMin(sx, sy);
+            // Artistic text scales as artwork does — the type goes with the
+            // box (parity B, "scales as artwork when resized"). The sizes are
+            // in the story now, so the scale is applied to every run of it
+            // and not to the object's own TextStyle, which only a field still
+            // reads.
+            const double factor = qMin(sx, sy);
+            sized.style.size = original.style.size * factor;
+            const auto started = m_dragStories.constFind(sized.storyId);
+            if (started != m_dragStories.cend() && !qFuzzyCompare(factor, 1.0)) {
+                Text::Story scaled = *started;
+                for (Text::Paragraph &paragraph : scaled.paragraphs) {
+                    if (paragraph.runs.isEmpty())
+                        paragraph.flatten();
+                    for (Text::Run &run : paragraph.runs) {
+                        const Text::ResolvedChar resolved =
+                            m_publication->textStyles().resolve(scaled, paragraph, run.format);
+                        run.format.size = resolved.size * factor;
+                    }
+                }
+                m_publication->setStory(scaled);
+            }
         }
         m_publication->updateObject(sized);
         sizedIds.append(sized.id);

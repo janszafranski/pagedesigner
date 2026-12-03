@@ -336,6 +336,12 @@ private:
     QPointF m_dragStartPage;
     QRectF m_marquee;           // page points, while dragging
     QVector<Doc::PageObject> m_dragOriginals;
+    /** The stories of the objects being resized, as they were when the drag
+     *  started. Artistic text scales its type with its box, and the scale is
+     *  computed from the start of the drag — so the text it is applied to has
+     *  to be the text from the start of the drag too, or every mouse-move
+     *  would scale the scaling. */
+    QHash<QString, Text::Story> m_dragStories;
     QRectF m_dragOriginalBounds;
     bool m_dragMoved = false;
     /** The guides being dragged, and where each started. */
