@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+
+  <!-- Our own publication format. The extension is `.pagc` and it does not
+       change: every publication Jan has already saved is named with it
+       (docs/CARRY-OVER.md §4). The magic is the JSON key the writer puts
+       first, which is what tells a `.pagc` apart from any other JSON. -->
+  <mime-type type="application/x-pagedesigner-publication">
+    <comment>PAGEdesigner publication</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.pagc"/>
+    <icon name="pagedesigner"/>
+    <magic priority="60">
+      <match type="string" offset="0:64" value="just a... PAGEdesigner"/>
+    </magic>
+  </mime-type>
+
+  <!-- Serif PagePlus, which this application reads and never writes. Declared
+       here so a `.ppp` in a file manager offers to open in PAGEdesigner; the
+       import is read-only on the original (docs/CLEAN-ROOM.md). -->
+  <mime-type type="application/x-serif-pageplus">
+    <comment>Serif PagePlus publication</comment>
+    <glob pattern="*.ppp"/>
+    <glob pattern="*.PPP"/>
+  </mime-type>
+
+</mime-info>

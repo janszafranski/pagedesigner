@@ -11,11 +11,36 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-**P0 is done: the interface is specified and the icon set exists.** There is
-no application window yet — that is P1 — but every region, menu item, toolbar
-control, context toolbar, Studio panel and status-bar segment is written down,
-and the 396-icon set is generated from a geometry table. The umbrella task is
-[JAN-163](/JAN/issues/JAN-163); P0 is [JAN-166](/JAN/issues/JAN-166).
+**P1 is done: there is an application.** It opens a window built from the P0
+specification, lays out a page, saves it, and opens it again. You can draw a
+text frame, type in it, move and resize it with handles, save to `.pagc`, quit,
+reopen and see the same page — and it installs, with a `.desktop` entry, a MIME
+type and an icon.
+
+What works, in one list:
+
+- the window **built from `spec/ui-spec.json`** — all 11 menus and 291 items,
+  the Standard, Attributes and Arrange toolbars, the context toolbar swapping
+  per tool and per selection, the 19-slot Tools rail with its flyouts, the
+  three Studio dock groups and their 21 panels, the status bar and the hint bar;
+- the **publication model**: pages, masters, spreads with facing pages,
+  objects, the five measurement units, and a snapshot undo stack that coalesces
+  a drag into one entry;
+- the **canvas**: page and pasteboard, rulers with a movable origin, fit page /
+  fit width / 1:1 / marquee / wheel zoom, pan, and the Pointer tool with eight
+  resize handles;
+- **`.pagc`**, versioned, schema in [`docs/FORMATS.md`](docs/FORMATS.md) — and
+  it opens the files the Python PAGEdesigner wrote, converting 96-dpi pixels to
+  points and saying what it could not place;
+- **`.ppp`, read-only**, through the existing `serif-linux` reader;
+- **placing a PDF** at its true size.
+
+A command the specification names but this phase does not implement is present
+and **disabled**, with the phase that brings it in its tooltip. The window is
+the specified window from the first phase; what is not built says so.
+
+The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
+[JAN-166](/JAN/issues/JAN-166) and P1 is [JAN-167](/JAN/issues/JAN-167).
 
 Read, in this order:
 
@@ -30,20 +55,26 @@ Read, in this order:
 | [`docs/CARRY-OVER.md`](docs/CARRY-OVER.md) | What the existing Python PAGEdesigner has that PagePlus did not, and which of it comes across. |
 | `docs/reference/` | Serif's own published guides — our behavioural spec. |
 
-## Building
-
-Nothing but CMake and a C++17 compiler is needed to regenerate everything
-`P0` produced. Qt 6 is only needed for the test that reads the generated JSON
-back the way the application will.
+## Building and installing
 
 ```sh
 cmake -S . -B build
-cmake --build build        # regenerates assets/icons/ and spec/*.json
-ctest --test-dir build     # lints both, and loads them with Qt
+cmake --build build                         # the app, the icons and the spec
+ctest --test-dir build                      # lints, the model, the running window
+cmake --install build --prefix ~/.local     # binary, .desktop, MIME, icon
 ```
 
-There is no manual step and no second language toolchain: both generators are
-C++17 host tools built by the same CMake project.
+Needs Qt 6.5 or newer with Widgets, Svg, PrintSupport, Pdf and Test. To build
+only the generators — which need nothing but CMake and a C++17 compiler —
+configure with `-DPAGEDESIGNER_BUILD_APP=OFF`.
+
+Reading a Serif `.ppp` additionally needs `python3` and Jan's `serif-linux`
+reader; the application finds it at `$PAGEDESIGNER_SERIF_LINUX`, then
+`~/Documents/Development/serif-linux`, then
+`/usr/share/pagedesigner/serif-linux`, and says so plainly when it finds none.
+
+There is no manual step and no second language toolchain in the build: both
+generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
@@ -99,20 +130,34 @@ settings directory moves a person's preferences out from under them. If
 either is to change it needs its own decision and a migration, the way
 `Migrate::legacyDirectories()` does it in GRAPHICartist.
 
-## Layout (planned)
+## Layout
 
 ```
 just-a-pagedesigner/
 ├── app/                  the application: C++17, Qt 6 Widgets      (P1)
-│   └── src/
+│   ├── app.qss           the stylesheet, written in design tokens
+│   ├── src/
+│   │   ├── doc/          Units, Publication, UndoStack, PagcFile, PppImport
+│   │   ├── ui/           MainWindow, CanvasView, Ruler
+│   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
+│   └── tests/            units, model, format, and the running window
 ├── assets/
+│   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
+│   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)
 │   └── reference/
+├── packaging/            .desktop and the MIME definition          (P1)
 ├── spec/                 ui-spec.json, tokens.json — generated     (P0)
-├── tests/                tst_spec.cpp, and the window tests        (P1)
+├── tests/                tst_spec.cpp — the generators' own test   (P0)
 └── tools/
     ├── icongen/          the icon geometry table and its emitter   (P0)
+    ├── ppp-read.py       the Serif reader, as a helper process     (P1)
     └── specgen/          docs/*.md -> spec/*.json, and the lints   (P0)
 ```
+
+Nothing in `app/src` hard-codes a menu, a tool order, a toolbar, a panel or a
+colour. The specification and the tokens are compiled in as Qt resources and
+read at start-up, so changing `docs/UI-SPEC.md` or `docs/DESIGN-TOKENS.md` and
+rebuilding changes the window with no C++ edit.

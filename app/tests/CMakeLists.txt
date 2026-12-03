@@ -1,0 +1,32 @@
+# The application's tests.
+#
+# docs/FEATURE-PARITY.md's rule: a box is ticked when the behaviour works in
+# the running application, driven by a test — not when the code exists. So
+# tst_window builds the real window and drives it with real mouse and keyboard
+# events, and the model tests drive the real model rather than a copy of it.
+
+qt_standard_project_setup()
+
+set(APP_TESTS
+    tst_units      # the unit system
+    tst_model      # pages, spreads, objects, undo with coalescing
+    tst_pagc       # our format, and the Python app's files
+    tst_window     # the running window: shell, canvas, draw-type-save-reopen
+    tst_ppp)       # Serif .ppp, read-only
+
+foreach(test ${APP_TESTS})
+    qt_add_executable(${test} ${test}.cpp)
+    target_link_libraries(${test} PRIVATE pagedesigner-core Qt6::Test)
+    target_compile_definitions(${test} PRIVATE
+        PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    add_test(NAME ${test} COMMAND ${test})
+    # Offscreen, so the suite runs over ssh and in CI with no display, and so a
+    # test cannot be affected by whatever window manager is running.
+    set_tests_properties(${test} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
+        TIMEOUT 180)
+endforeach()
+
+# The window is built out of spec/ui-spec.json, so its test is only meaningful
+# once the generator has produced a current one.
+set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)

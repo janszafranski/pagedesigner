@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=just a... PAGEdesigner
+GenericName=Desktop Publishing
+Comment=Lay out pages for print — frames, text, pictures and PDF
+Exec=pagedesigner %f
+TryExec=pagedesigner
+Icon=pagedesigner
+Terminal=false
+Categories=Graphics;Publishing;2DGraphics;Qt;
+Keywords=dtp;publishing;layout;page;print;pdf;typesetting;pageplus;
+MimeType=application/x-pagedesigner-publication;application/x-serif-pageplus;application/pdf;
+StartupNotify=true
+StartupWMClass=pagedesigner
+Actions=NewPublication;
+
+[Desktop Action NewPublication]
+Name=New Publication
+Exec=pagedesigner

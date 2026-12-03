@@ -1,0 +1,288 @@
+/* just a... PAGEdesigner — the application stylesheet.
+ *
+ * Every colour here is `@token-name` and every measurement `@@token-name`,
+ * resolved at run time against spec/tokens.json for the theme in force
+ * (Tokens::stylesheet). There are no colour literals and no pixel literals in
+ * this file: docs/DESIGN-TOKENS.md is where they are decided, and a name that
+ * does not exist there is reported rather than silently ignored — which is how
+ * a Qt stylesheet usually rots.
+ */
+
+QMainWindow,
+QDialog {
+    background: @surface-chrome;
+    color: @text;
+}
+
+/* ------------------------------------------------------------------ chrome */
+
+QMenuBar {
+    background: @surface-chrome;
+    color: @text;
+    border-bottom: @@hairline solid @border-subtle;
+}
+
+QMenuBar::item {
+    padding: 2px @@space-3;
+    background: transparent;
+}
+
+QMenuBar::item:selected {
+    background: @surface-hover;
+}
+
+QMenu {
+    background: @surface-raised;
+    color: @text;
+    border: @@hairline solid @border;
+    padding: @@space-1 0;
+}
+
+QMenu::item {
+    padding: 3px @@menu-gutter;
+    min-height: @@menu-row;
+}
+
+QMenu::item:selected {
+    background: @accent;
+    color: @text-on-accent;
+}
+
+QMenu::item:disabled {
+    color: @text-faint;
+}
+
+QMenu::separator {
+    height: @@hairline;
+    background: @border-subtle;
+    margin: @@space-1 @@space-3;
+}
+
+QToolBar {
+    background: @surface-chrome;
+    border: 0;
+    border-bottom: @@hairline solid @border-subtle;
+    spacing: @@space-2;
+    padding: 0 @@space-3;
+}
+
+QToolBar[orientation="2"] {
+    border-bottom: 0;
+    border-right: @@hairline solid @border-subtle;
+    padding: @@space-3 0;
+}
+
+QToolBar::separator {
+    background: @border-subtle;
+    width: @@hairline;
+    margin: @@space-2 @@space-3;
+}
+
+QToolButton {
+    background: transparent;
+    border: @@hairline solid transparent;
+    border-radius: @@radius;
+    color: @text;
+}
+
+QToolButton:hover {
+    background: @surface-hover;
+    border-color: @border-subtle;
+}
+
+QToolButton:pressed,
+QToolButton:checked {
+    background: @surface-active;
+    border-color: @accent;
+}
+
+QToolButton:disabled {
+    color: @text-faint;
+}
+
+/* ------------------------------------------------------------------ fields */
+
+QComboBox,
+QLineEdit,
+QSpinBox,
+QDoubleSpinBox {
+    background: @surface-field;
+    color: @text;
+    border: @@hairline solid @border;
+    border-radius: @@radius;
+    padding: 0 @@space-2;
+    selection-background-color: @accent;
+    selection-color: @text-on-accent;
+}
+
+QComboBox:focus,
+QLineEdit:focus,
+QSpinBox:focus,
+QDoubleSpinBox:focus {
+    border-color: @border-focus;
+}
+
+QComboBox:disabled,
+QLineEdit:disabled,
+QSpinBox:disabled,
+QDoubleSpinBox:disabled {
+    color: @text-faint;
+    background: @surface-sunken;
+}
+
+QComboBox QAbstractItemView {
+    background: @surface-raised;
+    color: @text;
+    border: @@hairline solid @border;
+    selection-background-color: @accent;
+    selection-color: @text-on-accent;
+}
+
+QCheckBox {
+    color: @text;
+    spacing: @@space-2;
+}
+
+QCheckBox:disabled {
+    color: @text-faint;
+}
+
+/* ------------------------------------------------------------- studio dock */
+
+QDockWidget {
+    color: @text;
+    titlebar-close-icon: none;
+    titlebar-normal-icon: none;
+}
+
+QDockWidget::title {
+    background: @surface-panel;
+    padding: @@space-1 @@space-3;
+    border-bottom: @@hairline solid @border-subtle;
+}
+
+QTabWidget::pane {
+    background: @surface-panel;
+    border: 0;
+    border-top: @@hairline solid @border-subtle;
+}
+
+QTabBar {
+    background: @surface-panel;
+}
+
+QTabBar::tab {
+    background: transparent;
+    color: @text-muted;
+    padding: @@space-1 @@space-3;
+    min-height: @@tab;
+    border: 0;
+    border-bottom: 2px solid transparent;
+}
+
+QTabBar::tab:selected {
+    color: @text;
+    border-bottom-color: @accent;
+}
+
+QTabBar::tab:hover {
+    background: @surface-hover;
+}
+
+QScrollArea {
+    background: @surface-panel;
+    border: 0;
+}
+
+QTreeWidget,
+QListWidget {
+    background: @surface-field;
+    color: @text;
+    border: @@hairline solid @border-subtle;
+    border-radius: @@radius;
+}
+
+QTreeWidget::item,
+QListWidget::item {
+    min-height: @@row;
+}
+
+QTreeWidget::item:selected,
+QListWidget::item:selected {
+    background: @accent;
+    color: @text-on-accent;
+}
+
+/* --------------------------------------------------------------- status bar */
+
+QStatusBar {
+    background: @surface-chrome;
+    color: @text-muted;
+    border-top: @@hairline solid @border-subtle;
+}
+
+QStatusBar::item {
+    border: 0;
+}
+
+QStatusBar QLabel {
+    color: @text-muted;
+    padding: 0 @@space-3;
+}
+
+/* The hint bar: one line of contextual help, quieter than the status bar
+ * above it because it is read on purpose rather than monitored. */
+QLabel#hintBar {
+    background: @surface-sunken;
+    color: @text-muted;
+    border-top: @@hairline solid @border-subtle;
+}
+
+/* ------------------------------------------------------------------ canvas */
+
+/* The canvas paints itself from tokens directly — see CanvasView::paintEvent —
+ * so this only has to stop Qt drawing a frame round it. */
+CanvasView {
+    border: 0;
+    border-right: @@hairline solid @border-subtle;
+}
+
+QScrollBar:vertical {
+    background: @surface-sunken;
+    width: 12px;
+    margin: 0;
+}
+
+QScrollBar:horizontal {
+    background: @surface-sunken;
+    height: 12px;
+    margin: 0;
+}
+
+QScrollBar::handle {
+    background: @border-strong;
+    border-radius: @@radius;
+    min-height: 24px;
+    min-width: 24px;
+}
+
+QScrollBar::handle:hover {
+    background: @text-muted;
+}
+
+QScrollBar::add-line,
+QScrollBar::sub-line,
+QScrollBar::add-page,
+QScrollBar::sub-page {
+    background: none;
+    border: 0;
+    height: 0;
+    width: 0;
+}
+
+QToolTip {
+    background: @surface-raised;
+    color: @text;
+    border: @@hairline solid @border;
+    padding: @@space-1 @@space-2;
+}

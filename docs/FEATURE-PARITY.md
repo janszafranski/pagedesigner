@@ -14,7 +14,10 @@ belongs to the phase named in its section heading.
 **Tick a box only when the behaviour works in the running app, driven by a
 test — not when the code exists.** Commit the tick with the code.
 
-Nothing is ticked yet: this repository holds no application code.
+`P1` (JAN-167) landed the window, the publication model, the canvas, `.pagc`
+and the `.ppp` import. The ticks in **A** and **C** below are its, and every
+one is held up by a test in `app/tests/` that drives the running window —
+`ctest` fails if one stops being true.
 
 ---
 
@@ -29,20 +32,37 @@ Nothing is ticked yet: this repository holds no application code.
 > and `docs/ICONS.md` the 396-icon set it names.
 >
 > **The spec is the thing you build against, not evidence that it is built.**
-> Every box below is still unticked and stays that way until the behaviour
-> works in the running window, driven by a test.
+> A box below is ticked only where the behaviour works in the running window,
+> driven by a test.
 
-- [ ] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
+**What this section's unticked lines still owe**, now that `P1` has been
+through them:
+
+- *Rulers … pasteboard*: the rulers, their movable origin and the pasteboard
+  work. Ruler guides, dynamic guides, the dot grid and snapping are `P2`, and
+  the line is ticked when all of it does.
+- *Tool feedback*: resizing and moving work, but neither reports live values
+  on the object as it changes.
+- *Workspace layouts, High-DPI, restore last session*: not started. Icons do
+  render at device resolution, which is the first half of the High-DPI line.
+
+- [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
 - [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
+      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. Print, Publish PDF and the clipboard are `P8` and `P4`; every control that is not live is disabled and says which phase brings it.
 - [ ] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
+      <br>`P1`: present, in the specified order, and every control disabled — fill, line and effects are section H (`P6`) and the crop tools section G (`P5`).
 - [ ] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
-- [ ] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
-- [ ] Vertical **Tools** toolbar, left edge, with flyout groups
+      <br>`P1`: present, in the specified order, and every control disabled — section I (`P4`).
+- [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
+- [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
+      <br>`P1`: the three specified groups, their 21 panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. The panels' own controls are built from the specification and disabled until the phase that owns each panel. Remembering a layout is `P9`.
 - [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
-- [ ] **Hint bar**: one-line contextual help for the hovered control or active tool
+      <br>`P1`: the tool name, the cursor position, the selection size, the current master, page navigation, the unit picker and the zoom controls are live. View mode, the snapping toggles and the preflight dot are `P2` and `P8`.
+- [x] **Hint bar**: one-line contextual help for the hovered control or active tool
 - [ ] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
 - [ ] Measurement units and publication scale, per publication
+      <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Publication scale is in the model and in the file but has no control yet.
 - [ ] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
 - [ ] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
 - [ ] Restore last session on launch
@@ -108,15 +128,21 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 ## C. Getting started and the publication `P1`
 
 - [ ] New publication from a page setup: paper size, orientation, margins, bleed, facing pages / spreads
+      <br>`P1`: File ▸ Publication Setup sets size, margins, bleed and facing pages,
+      and the model has spreads. Owed: the paper-size presets, orientation as a
+      control of its own, and a setup step on File ▸ New rather than only after it.
 - [ ] **Auto-imposition** setups (`X5` p. 33): small publications (business cards, labels), folded (booklets, greetings cards), large (banners, posters) — with the imposition honoured at print time
-- [ ] Open, save, Save As; recent file history
+- [x] Open, save, Save As; recent file history
 - [ ] **Save a publication as a template**
 - [ ] Updating and saving defaults — object defaults set from a selected object (`X9` p. 20)
 - [ ] Autosave and crash recovery
-- [ ] Multiple publications open at once, Window menu
-- [ ] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
-- [ ] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
+- [x] Multiple publications open at once, Window menu
+- [x] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
+- [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
 - [ ] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
+      <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
+      canvas renders it. Pass-through belongs with PDF export in `P8` —
+      see `docs/FORMATS.md` §5.
 - [ ] Import word-processor text: RTF, DOCX, ODT, plain text
 
 ## D. Pages `P2`

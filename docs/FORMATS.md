@@ -1,0 +1,243 @@
+# File formats
+
+What this application reads and writes, and why each decision was taken that
+way. The decisions `docs/STACK.md` left open under "Not decided here" are
+settled below; one of them, colour, is explicitly *still* open and says so.
+
+| | Extension | Read | Write |
+| --- | --- | --- | --- |
+| Our publication | `.pagc` | yes, versions 1 and 2 | version 2 |
+| Serif PagePlus | `.ppp` | yes, read-only | **never** |
+| PDF | `.pdf` | placed on a page | `P8` |
+
+---
+
+## 1. The unit everything is in
+
+**Points — 1/72 inch.** Every coordinate, size, margin, bleed, line width and
+font size in the model and in the file is a point.
+
+It is what PostScript, PDF, `QPageLayout` and `QPdfWriter` all count in, so
+placing a PDF and printing a page need no conversion and cannot drift. The
+measurement unit a person reads and types through — millimetres, points,
+inches, picas, pixels — is a property of the publication and a **lens**, never
+a stored value: changing it moves nothing on the page. `app/src/doc/Units.h`.
+
+Pixels are 96 to the inch, the CSS reference pixel. That is not an arbitrary
+choice: it is the unit the Python PAGEdesigner's files are written in, and
+96 dpi makes the conversion exact rather than approximate.
+
+The y axis runs **down** from the top-left corner of the page, as Qt's does and
+as PagePlus's does. Objects are in page coordinates; the pasteboard is simply
+negative coordinates and coordinates past the page size, and is not a
+coordinate system of its own.
+
+## 2. `.pagc`, version 2 — what we write
+
+UTF-8 JSON, indented, one object at the root. Written atomically (`QSaveFile`:
+a temporary beside the target, renamed on commit), so an interrupted save
+leaves the previous publication intact rather than half a new one.
+
+```json
+{
+  "app": "just a... PAGEdesigner",
+  "format": { "name": "pagc", "version": 2 },
+  "publication": {
+    "name": "Olivish Menu",
+    "unit": "mm",
+    "scale": 1.0,
+    "currentPage": 0,
+    "page": {
+      "width": 595.276, "height": 841.89,
+      "facingPages": false,
+      "margins": { "left": 42.52, "right": 42.52, "top": 42.52, "bottom": 42.52 },
+      "bleed": 8.504
+    },
+    "masters": [ { "id": "7f3a1c20", "name": "Master A", "objects": [] } ],
+    "pages":   [ { "id": "0b9d44e1", "title": "Page 1",
+                   "master": "7f3a1c20", "objects": [ … ] } ],
+    "assets":  { "0123456789ab": "data:image/png;base64,…" }
+  }
+}
+```
+
+`app` is first in the file on purpose: the MIME magic in
+`packaging/pagedesigner-mime.xml` matches on it, which is what tells a `.pagc`
+apart from any other JSON a file manager meets.
+
+### 2.1 An object
+
+```json
+{
+  "id": "a41f8c02",
+  "type": "text",
+  "name": "Headline",
+  "x": 42.5, "y": 56.25, "w": 240.0, "h": 180.0,
+  "rotation": 0.0,
+  "opacity": 1.0,
+  "locked": false,
+  "hidden": false,
+  "fill": "#ffffff",
+  "line": "#1b2026",
+  "lineWidth": 0.5,
+  "cornerRadius": 0.0,
+  "text": "Olivish\nSmall plates",
+  "source": "asset:0123456789ab",
+  "sourcePage": 1,
+  "style": {
+    "family": "Noto Sans", "size": 12.0,
+    "bold": false, "italic": false, "underline": false,
+    "lineHeight": 1.4, "colour": "#1b2026",
+    "align": "left", "inset": 2.0,
+    "columns": 1, "columnGap": 12.0
+  }
+}
+```
+
+`type` is one of `rect`, `ellipse`, `line`, `text`, `artistic`, `picture`,
+`pdf`. A key at its default is **left out**, which keeps a file readable and
+makes a diff of two saves show only what changed.
+
+`fill` and `line` are absent when there is none. That is a deliberate
+difference from version 1, which wrote `""` for "no fill" and used a zero
+stroke width to mean "no line" — two ways of saying the same thing, and a
+reader has to know both.
+
+`source` is either a filesystem path or `asset:<key>`, naming an entry in
+`assets`. Assets are `data:` URIs keyed by the first twelve hex digits of the
+SHA-1 of their content, so embedding the same picture twice stores it once.
+`sourcePage` is which page of a placed PDF is shown.
+
+### 2.2 What is written where
+
+Objects live on a page or on a master. A page names its master by id; master
+objects are drawn under the page's own. There is no layer in the file yet —
+layers are `P2`, and they will arrive as a list inside a page rather than as a
+change to the object.
+
+`assets` is sorted by key when written, so two saves of the same publication
+are the same bytes.
+
+### 2.3 The version number is the only thing a reader may branch on
+
+`format.version` is a plain integer. The application version in `VERSION` is a
+**date stamp** in the collection's `decade.year month - increment` scheme
+(`2.612-01` is the first December 2026 build; the scheme is written down in
+`~/src/graphicartist/docs/VERSIONING.md` and shared) and says nothing at all
+about compatibility. A file whose `format.version` is **higher** than
+this build reads is **refused**, not half-read: half-reading loses the half it
+did not understand on the next save.
+
+## 3. `.pagc`, version 1 — the Python PAGEdesigner's files
+
+`.pagc` does not change name and is not migrated away. Every publication Jan
+has saved is named with it, and an extension is a compatibility promise
+(`docs/CARRY-OVER.md` §4). So the reader takes two shapes of file.
+
+Version 1 has no `format` key. It is `{"app", "version", "site"}` — or the
+`site` object on its own, which the Python app also accepts
+(`load_path` reads `data.get('site', data)`). It is recognised by that.
+
+### 3.1 What the conversion does
+
+| Version 1 | Becomes | Note |
+| --- | --- | --- |
+| geometry in 96-dpi pixels | points, × 0.75 | exact; A4 is 794 × 1123 px there |
+| `size` in pixels | point size, × 0.75 | a 16px font is a 12pt font — the same size on paper |
+| `html` on a text object | `text` | through `QTextDocument`, so entities, `<br>` and nested markup come out as the characters they stand for |
+| `type: "shape"` + `shape: "ellipse"` | `ellipse` | one version 1 kind covered both |
+| `fill: ""` | no `fill` key | |
+| `strokeW: 0` | no `line` key | |
+| `src: "0123456789ab"` | `source: "asset:0123456789ab"` | twelve hex digits is an asset key; anything else is a path |
+| `rot`, `pad`, `lh`, `cols`, `colgap` | `rotation`, `style.inset`, `style.lineHeight`, `style.columns`, `style.columnGap` | |
+| no margins or bleed | the defaults a new publication gets | margins are guides, so nothing on the page moves |
+| `nav`, `button`, `form`, `search`, `share`, `html`, `youtube`, `map`, `newsfeed`, `gallery`, `table`, `chart`, `qr` | **dropped, and reported** | |
+
+That last row is the one to be honest about. Those are the web objects the
+Python app inherited from WEBcreator and they have no place in a press sheet
+(`docs/CARRY-OVER.md` §3). They are **not** silently discarded: the reader
+returns the list of kinds it could not place and the window says so in the hint
+bar. `table`, `chart` and `qr` are real publishing objects and will be modelled
+in `P7` and `P5`; until then they are in the same list, for the same reason.
+
+### 3.2 Opening one does not overwrite it
+
+A converted file is loaded with **no path** and marked modified, so the first
+Ctrl+S asks where to put it. A version 1 file is never quietly rewritten as
+version 2 under its own name.
+
+## 4. `.ppp` — Serif PagePlus, read-only
+
+The rules are `docs/CLEAN-ROOM.md`'s and all three are enforced in code: the
+original is opened read-only, nothing is written beside it, and the result is a
+**new unsaved publication**.
+
+### 4.1 Why it is a helper process
+
+The decision `docs/STACK.md` left open. **It is a helper process, not a port.**
+
+`serif.pageplus` in `~/Documents/Development/serif-linux` already parses
+SerifXML, was built from the file format rather than from a binary, is tested
+against Jan's own archive, and is what the other three recreations in that
+project read Serif documents with. Porting it to C++ would give this project a
+second parser to keep correct for no gain. Calling it gives it one.
+
+`tools/ppp-read.py` is that call. It takes a `.ppp` and prints a version 2
+`publication` object on stdout; `app/src/doc/PppImport.cpp` runs it and loads
+the result. The helper is installed to
+`${CMAKE_INSTALL_DATADIR}/pagedesigner/ppp-read.py` and is looked for beside
+the binary first, then there, then — so a build run out of the tree works with
+no install step — in the source tree it was built from.
+
+It finds the reader at `$PAGEDESIGNER_SERIF_LINUX`, then
+`~/Documents/Development/serif-linux`, then
+`/usr/share/pagedesigner/serif-linux`. When it finds none, the Open dialog
+leaves `.ppp` out and File ▸ Import ▸ PagePlus Publication says why rather
+than failing later.
+
+### 4.2 What comes across, and what does not
+
+Comes across: page size and count, text frames with their story text and the
+formatting of their first run, pictures (with their bytes, as embedded assets,
+so the import does not depend on the `.ppp` staying where it is), shapes with
+their fill and stroke, and master-layer objects onto our master.
+
+Does not, and is reported in the import's `skipped` list:
+
+- **Mixed formatting within a frame.** A PagePlus story carries formatting per
+  run; a PAGEdesigner text object carries one style for the whole frame at this
+  phase, so a frame of mixed formatting arrives as its first formatting. `P3`.
+- **Pictures anchored in text.** PagePlus stores them inside the story rather
+  than as page objects. They have no position until the text is laid out, so
+  they are named rather than placed somewhere invented. `P3`.
+- **Paths.** A `PolyCurveObject` becomes the rectangle of its bounds with its
+  fill. `P4` brings the path model, and then it can become a path.
+- **Groups** are dissolved, with each child's transform composed through its
+  parents so it lands where it was. The grouping itself is `P4`.
+
+`text_scale` **is** applied. PagePlus stores the factor its "shrink text to fit
+the frame" settled on rather than the shrunk point sizes, so a reader that
+ignores it draws every auto-fitted frame at up to twice the right size.
+
+## 5. PDF
+
+A placed PDF is an object of type `pdf` whose `source` is the path to the file
+and whose `sourcePage` is the page shown. It is **linked, not embedded**: a
+publication is not the place to keep a copy of a 40 MB prospectus, and the
+preflight check (`P8`) is where a missing link is caught.
+
+A PDF page is already in points, so a placed PDF arrives at its true size,
+shrunk to the margins only if it would not otherwise fit. Rendering is
+`QPdfDocument`. **PDF pass-through** — keeping the original stream so a placed
+PDF exports at full fidelity rather than as a raster — is a parity line of its
+own (section C) and belongs with PDF export in `P8`.
+
+## 6. Still open
+
+**Colour.** `docs/STACK.md` lists CMYK, spot colour and ICC as parity
+requirements (section H, `P6`) and notes that `QColor` is RGB. This phase
+stores colours as `#rrggbb` and that is **not** the answer — it is what a phase
+with no colour model can honestly write. When `P6` lands the colour pipeline,
+an object's colour becomes an object rather than a string, `format.version`
+goes to 3, and a version 2 file reads as sRGB. That is a schema change and will
+be written here before it is written in code.

@@ -1,0 +1,134 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+// spec/ui-spec.json, compiled into the binary.
+//
+// docs/UI-SPEC.md is the source of truth and tools/specgen generates the JSON
+// from it. The window is **built from this**: there is no hard-coded menu, no
+// hard-coded tool order and no hard-coded toolbar anywhere in the application.
+// Change the specification, rebuild, and the window changes.
+namespace UiSpec {
+
+struct Control
+{
+    bool separator = false;
+    int n = 0;
+    QString label;
+    QString type;     // the control vocabulary: btn, tgl, drop, spin, ...
+    QString icon;
+    QString shortcut;
+    QString notes;
+};
+
+struct ToolMember
+{
+    QString id;
+    QString label;
+    QString icon;
+};
+
+struct ToolSlot
+{
+    bool separator = false;
+    int n = 0;
+    QString id;
+    QString label;
+    QString icon;
+    QString key;
+    bool flyout = false;
+    QVector<ToolMember> members;
+};
+
+struct MenuItem
+{
+    QString kind; // "item" | "submenu" | "sep"
+    QString label;
+    QString id;
+    QString shortcut;
+    QVector<MenuItem> items;
+};
+
+struct Menu
+{
+    QString label;
+    QString id;
+    QVector<MenuItem> items;
+};
+
+struct ContextToolbar
+{
+    QString id;
+    QString title;
+    QString section;
+    QString iconPrefix;
+    QString intro;
+    QVector<Control> controls;
+};
+
+struct Panel
+{
+    QString name;
+    QString id;
+    QString placement;
+    QString tabIcon;
+    QVector<Control> controls;
+};
+
+struct DockGroup
+{
+    QString group;
+    int defaultHeight = 0;
+    QStringList tabs;
+};
+
+struct Region
+{
+    QString name;
+    QString size;
+    QString notes;
+    /** The leading number in `size` — "32 h" is 32 — or 0 for "flex". */
+    int extent() const;
+};
+
+struct StatusSegment
+{
+    int n = 0;
+    QString segment;
+    int width = 0;
+    QString contents;
+};
+
+struct ToolHint
+{
+    QString tool;
+    QString id;
+    QString hint;
+};
+
+bool load(QString *error);
+
+const QVector<Region> &regions();
+const Region *region(const QString &name);
+const QVector<Menu> &menus();
+const QVector<Control> &standardToolbar();
+const QVector<Control> &attributesToolbar();
+const QVector<Control> &arrangeToolbar();
+const QVector<ToolSlot> &toolsRail();
+const ToolSlot *toolSlot(const QString &id);
+/** The rail slot that owns tool @a id, whether as the slot itself or as one of
+ *  its flyout members. */
+const ToolSlot *slotForTool(const QString &id);
+const QVector<ContextToolbar> &contextToolbars();
+const ContextToolbar *contextToolbarFor(const QString &toolId);
+const QVector<Panel> &panels();
+const Panel *panel(const QString &id);
+const QVector<DockGroup> &dockGroups();
+const QVector<StatusSegment> &statusBar();
+const QVector<ToolHint> &toolHints();
+/** The hint bar's line for tool @a id, or an empty string. */
+QString toolHint(const QString &id);
+
+} // namespace UiSpec

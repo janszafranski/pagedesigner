@@ -1,0 +1,242 @@
+#include "Ruler.h"
+
+#include "../Tokens.h"
+#include "CanvasView.h"
+
+#include <QMouseEvent>
+#include <QPainter>
+#include <QtMath>
+
+namespace {
+
+QColor token(const char *name, const QColor &fallback)
+{
+    const QColor c = Tokens::colour(QLatin1String(name));
+    return c.isValid() ? c : fallback;
+}
+
+/** The candidate spacings a ruler steps through, in the unit's own terms, so
+ *  the marks land on round numbers a person reads rather than on whatever
+ *  division the pixel count happened to allow. */
+const double kSteps[] = {0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000};
+
+} // namespace
+
+Ruler::Ruler(Qt::Orientation orientation, CanvasView *canvas, QWidget *parent)
+    : QWidget(parent)
+    , m_orientation(orientation)
+    , m_canvas(canvas)
+{
+    setMouseTracking(true);
+    const int extent = Tokens::px(QStringLiteral("region-ruler"), 20);
+    if (orientation == Qt::Horizontal)
+        setFixedHeight(extent);
+    else
+        setFixedWidth(extent);
+    setCursor(orientation == Qt::Horizontal ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+    connect(canvas, &CanvasView::viewChanged, this, [this] { update(); });
+}
+
+QSize Ruler::sizeHint() const
+{
+    const int extent = Tokens::px(QStringLiteral("region-ruler"), 20);
+    return m_orientation == Qt::Horizontal ? QSize(200, extent) : QSize(extent, 200);
+}
+
+void Ruler::setPointerPosition(double pagePoints)
+{
+    m_pointer = pagePoints;
+    m_hasPointer = true;
+    update();
+}
+
+void Ruler::clearPointerPosition()
+{
+    m_hasPointer = false;
+    update();
+}
+
+double Ruler::viewportOffset() const
+{
+    // This widget is laid out against the canvas *widget*, but the canvas
+    // converts to and from its *viewport*, which sits inside the scroll area's
+    // frame. Without this the whole ruler is out by the frame width, which is
+    // small, constant, and exactly the kind of thing a ruler must not be.
+    const QPoint inset = m_canvas->viewport()->mapTo(m_canvas, QPoint(0, 0));
+    return m_orientation == Qt::Horizontal ? inset.x() : inset.y();
+}
+
+double Ruler::pageAt(int pixel) const
+{
+    const double v = pixel - viewportOffset();
+    const QPointF p = m_orientation == Qt::Horizontal ? QPointF(v, 0) : QPointF(0, v);
+    const QPointF page = m_canvas->toPage(p);
+    return m_orientation == Qt::Horizontal ? page.x() : page.y();
+}
+
+double Ruler::pixelAt(double pagePoints) const
+{
+    const QPointF p = m_orientation == Qt::Horizontal ? QPointF(pagePoints, 0)
+                                                      : QPointF(0, pagePoints);
+    const QPointF v = m_canvas->toViewport(p);
+    return (m_orientation == Qt::Horizontal ? v.x() : v.y()) + viewportOffset();
+}
+
+double Ruler::majorStep() const
+{
+    const Units::Unit unit = m_canvas->publication() ? m_canvas->publication()->unit()
+                                                     : Units::Unit::Millimetres;
+    const double scale = m_canvas->scale();
+    if (scale <= 0)
+        return Units::pointsFrom(10, unit);
+
+    // A label needs about 44px of room; take the first round step that gives
+    // it, so the ruler never prints numbers on top of each other.
+    const double wanted = 44.0;
+    for (double step : kSteps) {
+        if (Units::pointsFrom(step, unit) * scale >= wanted)
+            return Units::pointsFrom(step, unit);
+    }
+    return Units::pointsFrom(kSteps[sizeof(kSteps) / sizeof(kSteps[0]) - 1], unit);
+}
+
+int Ruler::minorDivisions() const
+{
+    const Units::Unit unit = m_canvas->publication() ? m_canvas->publication()->unit()
+                                                     : Units::Unit::Millimetres;
+    // Inches and picas divide by halves and quarters; everything metric by ten.
+    switch (unit) {
+    case Units::Unit::Inches:
+        return 8;
+    case Units::Unit::Picas:
+        return 6;
+    default:
+        return 10;
+    }
+}
+
+void Ruler::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.fillRect(rect(), token("surface-chrome", QColor("#eef1f4")));
+
+    if (!m_canvas->publication())
+        return;
+
+    const Units::Unit unit = m_canvas->publication()->unit();
+    const double origin = m_orientation == Qt::Horizontal ? m_canvas->rulerOrigin().x()
+                                                          : m_canvas->rulerOrigin().y();
+    const int extent = m_orientation == Qt::Horizontal ? width() : height();
+    const int thickness = m_orientation == Qt::Horizontal ? height() : width();
+
+    // The page's own extent, shaded so the sheet is distinguishable from the
+    // pasteboard at a glance.
+    const QRectF page = m_canvas->pageRect();
+    const double pageFrom = pixelAt(m_orientation == Qt::Horizontal ? page.left() : page.top());
+    const double pageTo = pixelAt(m_orientation == Qt::Horizontal ? page.right() : page.bottom());
+    p.setPen(Qt::NoPen);
+    p.setBrush(token("surface-raised", QColor("#ffffff")));
+    if (m_orientation == Qt::Horizontal)
+        p.drawRect(QRectF(pageFrom, 0, pageTo - pageFrom, thickness));
+    else
+        p.drawRect(QRectF(0, pageFrom, thickness, pageTo - pageFrom));
+
+    const double step = majorStep();
+    const int divisions = minorDivisions();
+    const double minor = step / divisions;
+
+    const double from = pageAt(0);
+    const double to = pageAt(extent);
+    // Walk from the first minor tick at or before the left edge.
+    double first = qFloor((from - origin) / minor) * minor + origin;
+
+    const QColor ink = token("text-muted", QColor("#5a646f"));
+    const QColor faint = token("text-faint", QColor("#8d97a1"));
+    QFont f = p.font();
+    f.setPixelSize(8);
+    p.setFont(f);
+
+    for (double at = first; at <= to; at += minor) {
+        const double px = pixelAt(at);
+        if (px < -40 || px > extent + 40)
+            continue;
+        // Is this a major tick? Compare in unit terms, where the step is round.
+        const double unitsFromOrigin = Units::fromPoints(at - origin, unit);
+        const double stepUnits = Units::fromPoints(step, unit);
+        const double remainder = qAbs(std::fmod(unitsFromOrigin + stepUnits / 2.0, stepUnits)
+                                      - stepUnits / 2.0);
+        const bool major = remainder < stepUnits / (divisions * 4.0);
+
+        // Three tick lengths: the labelled step, its half, and the rest. The
+        // half-step mark is what lets you read 2.5mm off a 5mm ruler.
+        const double halfStep = stepUnits / 2.0;
+        const double halfRemainder =
+            qAbs(std::fmod(unitsFromOrigin + halfStep / 2.0, halfStep) - halfStep / 2.0);
+        const bool half = !major && halfRemainder < stepUnits / (divisions * 4.0);
+        const int length = major ? thickness : (half ? thickness * 2 / 3 : thickness / 3);
+        p.setPen(major ? ink : faint);
+        if (m_orientation == Qt::Horizontal)
+            p.drawLine(QPointF(px, thickness - length), QPointF(px, thickness));
+        else
+            p.drawLine(QPointF(thickness - length, px), QPointF(thickness, px));
+
+        if (major) {
+            const QString text = Units::format(at - origin, unit, false);
+            p.setPen(ink);
+            if (m_orientation == Qt::Horizontal) {
+                p.drawText(QRectF(px + 2, 0, 44, thickness - 2),
+                           Qt::AlignLeft | Qt::AlignVCenter, text);
+            } else {
+                // The vertical ruler's numbers read up the page, as PagePlus's
+                // do, so the digits are not lying on their side to be read.
+                p.save();
+                p.translate(thickness - 2, px - 2);
+                p.rotate(-90);
+                p.drawText(QRectF(0, -thickness, 44, thickness),
+                           Qt::AlignLeft | Qt::AlignVCenter, text);
+                p.restore();
+            }
+        }
+    }
+
+    if (m_hasPointer) {
+        p.setPen(QPen(token("accent", QColor("#2f6fd0")), 1));
+        const double px = pixelAt(m_pointer);
+        if (m_orientation == Qt::Horizontal)
+            p.drawLine(QPointF(px, 0), QPointF(px, thickness));
+        else
+            p.drawLine(QPointF(0, px), QPointF(thickness, px));
+    }
+
+    p.setPen(token("border", QColor("#ced4da")));
+    if (m_orientation == Qt::Horizontal)
+        p.drawLine(0, height() - 1, width(), height() - 1);
+    else
+        p.drawLine(width() - 1, 0, width() - 1, height());
+}
+
+void Ruler::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton)
+        m_dragging = true;
+}
+
+void Ruler::mouseMoveEvent(QMouseEvent *event)
+{
+    const int pixel = m_orientation == Qt::Horizontal ? event->position().toPoint().x()
+                                                      : event->position().toPoint().y();
+    if (m_dragging)
+        Q_EMIT originMoved(m_orientation, pageAt(pixel));
+    else
+        setPointerPosition(pageAt(pixel));
+}
+
+void Ruler::mouseReleaseEvent(QMouseEvent *)
+{
+    m_dragging = false;
+}
+
+void Ruler::mouseDoubleClickEvent(QMouseEvent *)
+{
+    Q_EMIT originReset();
+}
