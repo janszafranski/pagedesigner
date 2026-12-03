@@ -344,8 +344,12 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
       redo reapplies it. The census is checked against the actions the window
       reports as live, so an operation added without a case **fails the
       test**; `everyCanvasGestureIsOneUndoEntry` does the same for the nine
-      gestures that are not commands. Edit ▸ Undo History shows the named
-      stack.
+      gestures that are not commands, and
+      `theModalObjectDialogsAreOneUndoEntryEach` for Replicate (§14.31) and
+      Rotate and Shear (§14.32), which the census loop cannot trigger-and-read
+      because they wait on `exec()`. Between the three there is no object
+      operation whose undo entry nothing asserts. Edit ▸ Undo History shows
+      the named stack.
 - [ ] Hyperlink any object; a panel listing every hyperlink in the publication `P8`
       <br>The Hyperlink tool is `P8` in section **B** and §9.32, and PDF is
       where a hyperlink goes, so this line is `P8`'s rather than this

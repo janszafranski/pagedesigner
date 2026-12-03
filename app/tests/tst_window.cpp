@@ -12,8 +12,10 @@
 #include "text/Placeholder.h"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QLineEdit>
 #include <QDockWidget>
 #include <QFile>
@@ -152,6 +154,7 @@ private Q_SLOTS:
     void sectionIRendersItsOwnPage();
     void theUndoCensusCoversEveryObjectOperation();
     void everyCanvasGestureIsOneUndoEntry();
+    void theModalObjectDialogsAreOneUndoEntryEach();
 
 private:
     /** The rail button for a tool id, as the user would click. */
@@ -3850,9 +3853,14 @@ void TestWindow::theUndoCensusCoversEveryObjectOperation()
         "edit.select.previous-object",  //      "
         "edit.copy",                   // puts the selection on the clipboard
     };
+    // The commands this loop cannot drive, because it triggers an action and
+    // reads the document straight back and a window waiting on exec() never
+    // returns from that. The two that change the document are proven to the
+    // same bar by theModalObjectDialogsAreOneUndoEntryEach instead; they are
+    // asserted live at the end of this test so neither can quietly disappear.
     static const char *const kModal[] = {
-        "edit.replicate",                            // §14.31
-        "arrange.rotate-and-shear",                  // §14.32
+        "edit.replicate",                            // §14.31, driven there
+        "arrange.rotate-and-shear",                  // §14.32, driven there
         "arrange.move-repeated-objects-to-master-page", // P2's own dialog
         "edit.undo-history",                            // shows the history
     };
@@ -4099,6 +4107,100 @@ void TestWindow::everyCanvasGestureIsOneUndoEntry()
         QVERIFY2(w.publication()->toJson() == before,
                  qPrintable(QStringLiteral("undoing \"%1\" did not restore the publication")
                                 .arg(gesture.name)));
+    }
+}
+
+void TestWindow::theModalObjectDialogsAreOneUndoEntryEach()
+{
+    // The last corner of the census. The two object operations that live in a
+    // modal window — Replicate (§14.31) and Rotate and Shear (§14.32) — are
+    // excluded from theUndoCensusCoversEveryObjectOperation's loop because
+    // that loop triggers an action and reads the result straight back, which a
+    // window waiting on exec() never returns from. They are not excluded from
+    // being proven: each is driven here from a timer, the way
+    // theUndoHistoryListsEveryNamedStep closes its dialog, and then held to
+    // exactly the same bar as every other operation — one named entry, an undo
+    // that restores the publication byte for byte, and a redo that reapplies
+    // it.
+    struct Dialog
+    {
+        const char *action;  //!< the command that opens it
+        const char *name;    //!< the dialog's objectName
+        const char *entry;   //!< the undo entry it has to push
+        /** Fills the form in with something that actually changes the page —
+         *  accepting a dialog unedited is correctly *not* an undo entry,
+         *  because UndoStack::commit drops a snapshot that did not change. */
+        std::function<void(QDialog *)> fill;
+    };
+    const Dialog dialogs[] = {
+        {"edit.replicate", "replicateDialog", "Replicate",
+         [](QDialog *d) {
+             auto *across = d->findChild<QSpinBox *>(QStringLiteral("replicateAcross"));
+             auto *down = d->findChild<QSpinBox *>(QStringLiteral("replicateDown"));
+             auto *stagger = d->findChild<QCheckBox *>(QStringLiteral("replicateStagger"));
+             QVERIFY(across && down && stagger);
+             // A grid rather than a row, and staggered, so that the step, the
+             // row count and the stagger all have to have been read.
+             across->setValue(3);
+             down->setValue(2);
+             stagger->setChecked(true);
+         }},
+        {"arrange.rotate-and-shear", "rotateAndShearDialog", "Rotate and Shear",
+         [](QDialog *d) {
+             auto *angle = d->findChild<QDoubleSpinBox *>(QStringLiteral("rotateAngle"));
+             auto *centre = d->findChild<QComboBox *>(QStringLiteral("rotateCentre"));
+             auto *shearX = d->findChild<QDoubleSpinBox *>(QStringLiteral("shearX"));
+             QVERIFY(angle && centre && shearX);
+             angle->setValue(30);
+             centre->setCurrentIndex(1); // Top Left, so the pivot is not the default
+             shearX->setValue(12);
+         }},
+    };
+
+    for (const Dialog &one : dialogs) {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString action = QLatin1String(one.action);
+        QVERIFY2(w.action(action), one.action);
+        QVERIFY2(w.isImplemented(action), one.action);
+
+        w.canvas()->setSelection({scene.shape(QStringLiteral("rectangle"),
+                                              QRectF(100, 100, 80, 60))});
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QLatin1String(one.name));
+            QVERIFY(dialog);
+            one.fill(dialog);
+            opened = true;
+            dialog->accept();
+        });
+        w.action(action)->trigger();
+        QApplication::processEvents();
+
+        QVERIFY2(opened, qPrintable(QStringLiteral("%1 never opened its dialog").arg(action)));
+        QVERIFY2(!w.findChild<QDialog *>(QLatin1String(one.name)),
+                 qPrintable(QStringLiteral("%1 left its dialog open").arg(action)));
+
+        const QJsonObject after = w.publication()->toJson();
+        QVERIFY2(after != before,
+                 qPrintable(QStringLiteral("%1 changed nothing").arg(action)));
+        QVERIFY2(w.undoStack()->count() == 1,
+                 qPrintable(QStringLiteral("%1 pushed %2 undo entries, not one")
+                                .arg(action)
+                                .arg(w.undoStack()->count())));
+        QCOMPARE(w.undoStack()->undoText(), QLatin1String(one.entry));
+
+        w.undoStack()->undo();
+        QVERIFY2(w.publication()->toJson() == before,
+                 qPrintable(QStringLiteral("undoing %1 did not restore the publication")
+                                .arg(action)));
+        w.undoStack()->redo();
+        QVERIFY2(w.publication()->toJson() == after,
+                 qPrintable(QStringLiteral("redoing %1 did not reapply it").arg(action)));
     }
 }
 
