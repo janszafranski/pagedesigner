@@ -99,6 +99,12 @@ void TextPanel::setCanvas(CanvasView *canvas)
     refresh();
 }
 
+Ink::Context TextPanel::inkContext() const
+{
+    const Doc::Publication *p = publication();
+    return p ? p->inkContext() : Ink::Context();
+}
+
 Doc::Publication *TextPanel::publication() const
 {
     return m_canvas ? m_canvas->publication() : nullptr;
@@ -252,11 +258,13 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     connect(m_language, &QComboBox::currentTextChanged, this, onChange);
     connect(m_colour, &QToolButton::clicked, this, [this] {
         const QColor chosen = QColorDialog::getColor(
-            m_colourValue.isValid() ? m_colourValue : QColor(Qt::black), this,
+            m_colourValue.isSet() ? Ink::display(m_colourValue, inkContext())
+                                  : QColor(Qt::black),
+            this,
             QStringLiteral("Text Colour"));
         if (!chosen.isValid())
             return;
-        m_colourValue = chosen;
+        m_colourValue = Ink::Colour::fromQColor(chosen);
         m_colour->setIcon(swatchIcon(chosen));
         apply();
     });
@@ -314,7 +322,7 @@ void CharacterPanel::refresh()
     m_underline->setChecked(resolved.underline);
     m_strikethrough->setChecked(resolved.strikethrough);
     m_colourValue = resolved.colour;
-    m_colour->setIcon(swatchIcon(resolved.colour));
+    m_colour->setIcon(swatchIcon(Ink::display(resolved.colour, inkContext())));
     m_tracking->setValue(resolved.tracking);
     m_kerning->setValue(resolved.kerning);
     m_gpos->setChecked(resolved.gposKerning);
@@ -351,7 +359,7 @@ void CharacterPanel::apply()
         format.underline = m_underline->isChecked();
     if (m_strikethrough->isChecked() != before.strikethrough)
         format.strikethrough = m_strikethrough->isChecked();
-    if (m_colourValue.isValid() && m_colourValue != before.colour)
+    if (m_colourValue.isSet() && m_colourValue != before.colour)
         format.colour = m_colourValue;
     if (!qFuzzyCompare(m_tracking->value() + 1.0, before.tracking + 1.0))
         format.tracking = m_tracking->value();

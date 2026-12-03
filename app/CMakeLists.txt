@@ -46,6 +46,8 @@ set(APP_SOURCES
     src/colour/Cms.h
     src/colour/Colour.cpp
     src/colour/Colour.h
+    src/colour/Fill.cpp
+    src/colour/Fill.h
     src/colour/Palette.cpp
     src/colour/Palette.h
     src/colour/Pipeline.cpp
@@ -53,12 +55,17 @@ set(APP_SOURCES
     src/colour/Scheme.cpp
     src/colour/Scheme.h
     src/doc/Arrange.cpp
+    src/doc/Colours.cpp
     src/doc/Curve.cpp
     src/doc/Curve.h
+    src/doc/Effects.cpp
+    src/doc/Effects.h
     src/doc/Imposition.cpp
     src/doc/Imposition.h
     src/doc/MeshWarp.cpp
     src/doc/MeshWarp.h
+    src/doc/ObjectStyle.cpp
+    src/doc/ObjectStyle.h
     src/doc/SmartShape.cpp
     src/doc/SmartShape.h
     src/doc/PagcFile.cpp
@@ -89,6 +96,8 @@ set(APP_SOURCES
     src/pic/PictureLibrary.h
     src/pic/QrCode.cpp
     src/pic/QrCode.h
+    src/pic/Texture.cpp
+    src/pic/Texture.h
     src/text/FindReplace.cpp
     src/text/FindReplace.h
     src/text/FontCatalogue.cpp
@@ -115,6 +124,8 @@ set(APP_SOURCES
     src/ui/CanvasView.h
     src/ui/Dialogs.cpp
     src/ui/Dialogs.h
+    src/ui/Filters.cpp
+    src/ui/Filters.h
     src/ui/ImagesPanel.cpp
     src/ui/ImagesPanel.h
     src/ui/LayersPanel.cpp
@@ -127,6 +138,8 @@ set(APP_SOURCES
     src/ui/ObjectPanels.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
+    src/ui/Paint.cpp
+    src/ui/Paint.h
     src/ui/TextDialogs.cpp
     src/ui/TextDialogs.h
     src/ui/TextPanels.cpp

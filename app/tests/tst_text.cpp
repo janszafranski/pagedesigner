@@ -247,7 +247,7 @@ void TestText::formattingARangeSplitsOnlyThatRange()
 {
     Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("one two three"));
     CharFormat red;
-    red.colour = QColor(QStringLiteral("#ff0000"));
+    red.colour = Ink::Colour::rgb8(255, 0, 0);
     story.applyCharFormat(Range(Caret{0, 4}, Caret{0, 7}), red);
 
     QCOMPARE(story.paragraphs.at(0).runs.size(), 3);
@@ -255,7 +255,7 @@ void TestText::formattingARangeSplitsOnlyThatRange()
     QCOMPARE(story.paragraphs.at(0).runs.at(1).length, 3);
     QCOMPARE(story.paragraphs.at(0).runs.at(2).length, 6);
     QVERIFY(!story.paragraphs.at(0).formatAt(0).colour.has_value());
-    QCOMPARE(*story.paragraphs.at(0).formatAt(5).colour, QColor(QStringLiteral("#ff0000")));
+    QVERIFY(*story.paragraphs.at(0).formatAt(5).colour == Ink::Colour::rgb8(255, 0, 0));
 
     // What the Character panel shows for a selection spanning both: nothing,
     // because they do not agree.
@@ -263,7 +263,7 @@ void TestText::formattingARangeSplitsOnlyThatRange()
     QVERIFY(!mixed.colour.has_value());
     // And for a selection inside the red run: the red.
     const CharFormat agreed = story.charFormatOf(Range(Caret{0, 4}, Caret{0, 7}));
-    QCOMPARE(*agreed.colour, QColor(QStringLiteral("#ff0000")));
+    QVERIFY(*agreed.colour == Ink::Colour::rgb8(255, 0, 0));
 }
 
 void TestText::clearFormattingLeavesAnAnchorAlone()

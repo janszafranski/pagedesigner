@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QSet>
 #include <QTransform>
 #include <QUuid>
@@ -498,12 +499,12 @@ bool PageObject::contains(const QPointF &point) const
         || !clip.isEmpty()) {
         QPainterPath path = localPath();
         path.translate(b.topLeft());
-        if (fill.isValid() && path.contains(point))
+        if (fill.isSet() && path.contains(point))
             return true;
         // An unfilled curve is its line and nothing else: clicking the hole in
         // the middle of an outlined ring must not select it.
         QPainterPathStroker stroker;
-        stroker.setWidth(qMax(4.0, lineWidth + 3.0));
+        stroker.setWidth(qMax(4.0, line.width + 3.0));
         return stroker.createStroke(path).contains(point);
     }
 
@@ -511,7 +512,7 @@ bool PageObject::contains(const QPointF &point) const
         if (type == ObjectType::Line) {
             // A line has no area, so a hit is "within a few points of it".
             const QLineF l(b.topLeft(), b.bottomRight());
-            const double tolerance = qMax(3.0, lineWidth);
+            const double tolerance = qMax(3.0, line.width);
             // The distance from the point to the line, with the foot of the
             // perpendicular clamped to the segment — so the ends of a line are
             // ends and not the start of an infinitely long hit area.
@@ -568,12 +569,21 @@ QJsonObject PageObject::toJson() const
         o[QStringLiteral("stuckTo")] = stringArray(stuckTo);
     if (field != Field::None)
         o[QStringLiteral("field")] = fieldToken(field);
-    if (fill.isValid())
-        o[QStringLiteral("fill")] = colourToJson(fill);
-    if (line.isValid())
-        o[QStringLiteral("line")] = colourToJson(line);
-    if (!qFuzzyIsNull(lineWidth))
-        o[QStringLiteral("lineWidth")] = lineWidth;
+    // The `P6` appearance (docs/FORMATS.md §2.6). `fill` and `line` are
+    // objects from version 3 on; a version 1 or 2 file's strings still read,
+    // which is why the keys did not have to change name when the model did.
+    if (fill.isSet())
+        o[QStringLiteral("fill")] = fill.toJson();
+    if (line.isSet())
+        o[QStringLiteral("line")] = line.toJson();
+    if (transparency.isSet())
+        o[QStringLiteral("transparency")] = transparency.toJson();
+    if (border.isSet())
+        o[QStringLiteral("border")] = border.toJson();
+    if (effects.isSet() || !effects.on)
+        o[QStringLiteral("effects")] = effects.toJson();
+    if (!objectStyle.isEmpty())
+        o[QStringLiteral("objectStyle")] = objectStyle;
     if (!qFuzzyIsNull(cornerRadius))
         o[QStringLiteral("cornerRadius")] = cornerRadius;
     if (!text.isEmpty())
@@ -635,7 +645,7 @@ QJsonObject PageObject::toJson() const
         if (style.underline)
             s[QStringLiteral("underline")] = true;
         s[QStringLiteral("lineHeight")] = style.lineHeight;
-        s[QStringLiteral("colour")] = colourToJson(style.colour);
+        s[QStringLiteral("colour")] = style.colour.toJson();
         s[QStringLiteral("align")] = alignToken(style.align);
         s[QStringLiteral("inset")] = style.inset;
         if (style.columns != 1) {
@@ -670,9 +680,22 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.layerId = o.value(QStringLiteral("layer")).toString();
     obj.stuckTo = stringList(o.value(QStringLiteral("stuckTo")));
     obj.field = fieldFromToken(o.value(QStringLiteral("field")).toString());
-    obj.fill = colourFromJson(o.value(QStringLiteral("fill")));
-    obj.line = colourFromJson(o.value(QStringLiteral("line")));
-    obj.lineWidth = o.value(QStringLiteral("lineWidth")).toDouble(0.0);
+    obj.fill = Ink::Fill::fromJson(o.value(QStringLiteral("fill")));
+    obj.line = Ink::Stroke::fromJson(o.value(QStringLiteral("line")));
+    // A version 1 or 2 file kept the line's width in a key of its own beside
+    // a line colour that was a string. Both are read here, and a line colour
+    // with no width is the half-pound rule those files meant by it.
+    if (o.value(QStringLiteral("line")).isString()) {
+        obj.line.width = o.value(QStringLiteral("lineWidth")).toDouble(0.0);
+        if (obj.line.fill.isSet() && qFuzzyIsNull(obj.line.width))
+            obj.line.width = 0.5;
+    }
+    obj.transparency =
+        Ink::Transparency::fromJson(o.value(QStringLiteral("transparency")).toObject());
+    obj.border = Ink::Border::fromJson(o.value(QStringLiteral("border")).toObject());
+    if (o.contains(QStringLiteral("effects")))
+        obj.effects = Effects::fromJson(o.value(QStringLiteral("effects")).toObject());
+    obj.objectStyle = o.value(QStringLiteral("objectStyle")).toString();
     obj.cornerRadius = o.value(QStringLiteral("cornerRadius")).toDouble(0.0);
     obj.text = o.value(QStringLiteral("text")).toString();
     obj.source = o.value(QStringLiteral("source")).toString();
@@ -710,8 +733,8 @@ PageObject PageObject::fromJson(const QJsonObject &o)
         st.italic = s.value(QStringLiteral("italic")).toBool(false);
         st.underline = s.value(QStringLiteral("underline")).toBool(false);
         st.lineHeight = s.value(QStringLiteral("lineHeight")).toDouble(st.lineHeight);
-        const QColor c = colourFromJson(s.value(QStringLiteral("colour")));
-        if (c.isValid())
+        const Ink::Colour c = Ink::Colour::fromJson(s.value(QStringLiteral("colour")));
+        if (c.isSet())
             st.colour = c;
         st.align = alignFromToken(s.value(QStringLiteral("align")).toString());
         st.inset = s.value(QStringLiteral("inset")).toDouble(st.inset);
@@ -2250,8 +2273,13 @@ QString repeatKey(const PageObject &o)
         .arg(qRound(o.box.y() * 10))
         .arg(qRound(o.box.width() * 10))
         .arg(qRound(o.box.height() * 10))
-        .arg(o.text, o.source, o.fill.isValid() ? o.fill.name() : QString(),
-             o.line.isValid() ? o.line.name() : QString());
+        .arg(o.text, o.source,
+             o.fill.isSet() ? QString::fromUtf8(QJsonDocument(o.fill.toJson()).toJson(
+                                  QJsonDocument::Compact))
+                            : QString(),
+             o.line.isSet() ? QString::fromUtf8(QJsonDocument(o.line.toJson()).toJson(
+                                  QJsonDocument::Compact))
+                            : QString());
 }
 
 } // namespace
@@ -2439,6 +2467,23 @@ QJsonObject Publication::toJson() const
         root[QStringLiteral("stories")] = stories;
     }
     root[QStringLiteral("textStyles")] = m_textStyles.toJson();
+
+    // --- colour (parity H, docs/FORMATS.md §2.6) ---
+    // The palette, the scheme and the object styles are the publication's,
+    // not a page's: a spot ink is an ink the *job* prints with, and a scheme
+    // that was per page would not be a scheme.
+    if (!m_palette.swatches().isEmpty() || !m_palette.inks().isEmpty())
+        root[QStringLiteral("palette")] = m_palette.toJson();
+    if (!m_scheme.isEmpty())
+        root[QStringLiteral("scheme")] = m_scheme.toJson();
+    if (!m_objectStyles.isEmpty()) {
+        QJsonArray styles;
+        for (const ObjectStyle &s : m_objectStyles)
+            styles.append(s.toJson());
+        root[QStringLiteral("objectStyles")] = styles;
+    }
+    if (m_cmsSettings != Ink::CmsSettings())
+        root[QStringLiteral("colourManagement")] = m_cmsSettings.toJson();
     return root;
 }
 
@@ -2585,6 +2630,22 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
     const QString editing = root.value(QStringLiteral("editingMaster")).toString();
     m_editingMaster = indexOfMaster(editing) >= 0 ? editing : QString();
     m_currentLayer = root.value(QStringLiteral("currentLayer")).toString();
+
+    // --- colour (parity H) ---
+    m_palette = root.contains(QStringLiteral("palette"))
+        ? Ink::Palette::fromJson(root.value(QStringLiteral("palette")).toObject())
+        : Ink::Palette::publicationPalette();
+    m_scheme = Ink::Scheme::fromJson(root.value(QStringLiteral("scheme")).toObject());
+    m_objectStyles.clear();
+    for (const QJsonValue &v : root.value(QStringLiteral("objectStyles")).toArray()) {
+        const ObjectStyle style = ObjectStyle::fromJson(v.toObject());
+        if (!style.name.isEmpty())
+            m_objectStyles.append(style);
+    }
+    m_cmsSettings =
+        Ink::CmsSettings::fromJson(root.value(QStringLiteral("colourManagement")).toObject());
+    // The engine is a cache of the settings, so it goes when they do.
+    m_cms.reset();
 
     Q_EMIT currentPageChanged(m_current);
     Q_EMIT editingMasterChanged(m_editingMaster);

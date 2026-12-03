@@ -202,7 +202,7 @@ void TestModel::hitTestingFollowsTheShape()
     PageObject line;
     line.type = ObjectType::Line;
     line.box = QRectF(0, 0, 100, 100);
-    line.lineWidth = 1;
+    line.line = Ink::Stroke::solid(Ink::Colour::grey(1.0), 1.0);
     QVERIFY(line.contains(QPointF(50, 50)));
     QVERIFY(!line.contains(QPointF(90, 10)));
 }
@@ -247,9 +247,8 @@ void TestModel::jsonRoundTripsEverything()
     o.rotation = 7.5;
     o.opacity = 0.8;
     o.locked = true;
-    o.fill = QColor(QStringLiteral("#ff0000"));
-    o.line = QColor(QStringLiteral("#00ff00"));
-    o.lineWidth = 1.5;
+    o.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 100, 100, 0));
+    o.line = Ink::Stroke::solid(Ink::Colour::rgb8(0, 255, 0), 1.5);
     o.cornerRadius = 3;
     o.text = QStringLiteral("Two\nlines");
     o.style.family = QStringLiteral("DejaVu Serif");
@@ -258,7 +257,7 @@ void TestModel::jsonRoundTripsEverything()
     o.style.italic = true;
     o.style.underline = true;
     o.style.lineHeight = 1.15;
-    o.style.colour = QColor(QStringLiteral("#0000ff"));
+    o.style.colour = Ink::Colour::rgb8(0, 0, 255);
     o.style.align = Qt::AlignHCenter;
     o.style.inset = 4;
     o.style.columns = 3;
@@ -290,9 +289,14 @@ void TestModel::jsonRoundTripsEverything()
     QCOMPARE(r->rotation, o.rotation);
     QCOMPARE(r->opacity, o.opacity);
     QCOMPARE(r->locked, true);
-    QCOMPARE(r->fill, o.fill);
-    QCOMPARE(r->line, o.line);
-    QCOMPARE(r->lineWidth, o.lineWidth);
+    QVERIFY(r->fill == o.fill);
+    QVERIFY(r->line == o.line);
+    // The CMYK fill came back as CMYK, with the numbers that were typed —
+    // which is the `P6` pipeline's whole claim, asserted here on the file
+    // round-trip as well as in tst_colour.
+    QCOMPARE(r->fill.colour().space, Ink::Space::Cmyk);
+    QCOMPARE(r->fill.colour().magenta(), 1.0);
+    QCOMPARE(r->line.width, 1.5);
     QCOMPARE(r->cornerRadius, o.cornerRadius);
     QCOMPARE(r->text, o.text);
     QVERIFY(r->style == o.style);

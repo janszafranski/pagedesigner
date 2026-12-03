@@ -1,5 +1,8 @@
 #include "Render.h"
 
+#include "Filters.h"
+#include "Paint.h"
+
 #include "../Tokens.h"
 #include "../pic/Mask.h"
 
@@ -72,7 +75,7 @@ void paintLine(QPainter &p, const Text::Line &line, const Options &options)
     const double scale = options.scale;
 
     if (!line.marker.isEmpty()) {
-        p.setPen(line.markerFormat.colour);
+        p.setPen(Ink::display(line.markerFormat.colour, options.ink));
         p.setFont(line.markerFormat.font(scale));
         p.drawText(options.map(QPointF(line.markerX,
                                        line.baseline + line.markerFormat.baselineOffset())),
@@ -101,7 +104,17 @@ void paintLine(QPainter &p, const Text::Line &line, const Options &options)
             continue;
         }
 
-        p.setPen(item.format.colour);
+        // The highlight behind the text, before the text: the Character
+        // panel's second swatch, and `X9` p. 94's "characters in text objects
+        // can have a background fill".
+        if (item.format.highlight.isSet()) {
+            const QFontMetricsF metrics(font);
+            const QRectF behind(origin.x(), origin.y() - metrics.ascent(),
+                                item.width * scale, metrics.height());
+            p.fillRect(behind, Ink::display(item.format.highlight, options.ink));
+        }
+
+        p.setPen(Ink::display(item.format.colour, options.ink));
         p.setFont(font);
         p.drawText(origin, item.text);
 
@@ -109,7 +122,7 @@ void paintLine(QPainter &p, const Text::Line &line, const Options &options)
         // specification lists seven underline styles and QFont has one.
         if (item.format.underline || item.format.strikethrough) {
             const QFontMetricsF metrics(font);
-            QPen pen(item.format.colour);
+            QPen pen(Ink::display(item.format.colour, options.ink));
             pen.setWidthF(qMax(1.0, item.format.effectiveSize() * scale / 14.0));
             const double width = item.width * scale;
             if (item.format.underline
@@ -264,7 +277,7 @@ void paintPathText(QPainter &p, const Doc::Publication *publication, const PageO
         const QPointF at = options.map(box.topLeft() + glyph.position);
         p.translate(at);
         p.rotate(glyph.angle);
-        p.setPen(glyph.format.colour);
+        p.setPen(Ink::display(glyph.format.colour, options.ink));
         p.setFont(glyph.format.font(options.scale));
         p.drawText(QPointF(0, 0), glyph.text);
         p.restore();
@@ -391,46 +404,36 @@ void drawWarpedImage(QPainter &p, const QImage &img, const QRectF &source, const
 
 } // namespace
 
-void paintObject(QPainter &p, const Doc::Publication *publication, const PageObject &o,
-                 const Options &options)
+namespace {
+
+/** The object's own appearance: its fill, its line and its content, drawn at
+ *  @a v in the painter's coordinates with the painter already carrying the
+ *  object's rotation, shear and flips.
+ *
+ *  Split out from paintObject() because the effects need it drawn into a layer
+ *  of their own rather than straight onto the page — and because the object's
+ *  own appearance is a different subject from what is done to it afterwards.
+ */
+void paintContent(QPainter &p, const Doc::Publication *publication, const PageObject &o,
+                  const Options &options, const QRectF &v)
 {
     const double scale = options.scale;
-    const QRectF v = options.map(o.box.normalized());
 
-    p.save();
-    if (o.opacity < 1.0)
-        p.setOpacity(qBound(0.0, o.opacity, 1.0));
-    // Rotation, shear and the two flips, about the object's centre. They are
-    // put on the painter rather than baked into each shape so that text and
-    // pictures turn with the outline rather than needing their own arithmetic
-    // (the object's own PageObject::transform() is the same thing in page
-    // coordinates, and the hit test uses that one).
-    {
-        const bool turned = !qFuzzyIsNull(o.rotation);
-        const bool sheared = !qFuzzyIsNull(o.shearX) || !qFuzzyIsNull(o.shearY);
-        if (turned || sheared || o.flipH || o.flipV) {
-            p.translate(v.center());
-            if (turned)
-                p.rotate(o.rotation);
-            if (sheared)
-                p.shear(qTan(qDegreesToRadians(qBound(-89.0, o.shearX, 89.0))),
-                        qTan(qDegreesToRadians(qBound(-89.0, o.shearY, 89.0))));
-            if (o.flipH || o.flipV)
-                p.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
-            p.translate(-v.center());
-        }
-    }
-
-    QPen pen = Qt::NoPen;
-    if (o.line.isValid() && o.lineWidth > 0) {
-        pen = QPen(o.line);
-        // A line width is a measurement, so it zooms with everything else —
-        // but it never disappears, or a hairline rule vanishes at Fit Page.
-        pen.setWidthF(qMax(1.0, o.lineWidth * scale));
-        pen.setJoinStyle(Qt::MiterJoin);
-    }
-    p.setPen(pen);
-    p.setBrush(o.fill.isValid() ? QBrush(o.fill) : Qt::NoBrush);
+    // The object's fill and its line, through the colour pipeline (parity H).
+    // The fill becomes a brush — solid, gradient or bitmap, with its own
+    // on-canvas path — and the line is drawn by Paint::strokePath(), which
+    // knows about the stroke alignment, the dash patterns, the double and
+    // calligraphic styles and the two line endings. Neither is a QColor until
+    // it reaches those two functions.
+    const QBrush brush = Paint::brushFor(o.fill, v, options.ink, publication);
+    const bool hasFill = o.fill.isSet();
+    const bool hasLine = o.line.isSet();
+    // Kept for the branches that only ask "is there a line": the picture, the
+    // QR code and the text frame draw their own rectangle round themselves.
+    QPen pen = hasLine ? Paint::penFor(o.line, v, options.ink, scale, publication)
+                       : QPen(Qt::NoPen);
+    p.setPen(Qt::NoPen);
+    p.setBrush(hasFill ? brush : QBrush(Qt::NoBrush));
 
     // The shape of a shape, in one place: its own outline scaled into the
     // painter's coordinates. A rectangle, an ellipse, a Smart Shape and a
@@ -443,50 +446,89 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
         t.scale(scale, scale);
         return t.map(path);
     };
+    const auto stroke = [&p, &o, &v, &options, scale, publication](const QPainterPath &path) {
+        Paint::strokePath(p, path, o.line, v, options.ink, scale, publication);
+    };
 
     switch (o.type) {
-    case ObjectType::Rectangle:
+    case ObjectType::Rectangle: {
+        QPainterPath path;
         if (o.cornerRadius > 0 || o.mesh.isOn() || !o.clip.isEmpty())
-            p.drawPath(shapePath());
+            path = shapePath();
         else
-            p.drawRect(v);
-        break;
-    case ObjectType::Ellipse:
-        if (o.mesh.isOn() || !o.clip.isEmpty())
-            p.drawPath(shapePath());
-        else
-            p.drawEllipse(v);
-        break;
-    case ObjectType::SmartShape:
-        p.drawPath(shapePath());
-        break;
-    case ObjectType::Curves: {
-        // A curve's line is drawn with the cap and join a drawn line wants,
-        // and an open curve with a fill is filled as though it were closed —
-        // which is what every drawing application does and what makes a
-        // half-drawn shape usable before it is finished.
-        QPen linePen = pen;
-        if (linePen.style() == Qt::NoPen && !o.fill.isValid()) {
-            linePen = QPen(o.line.isValid() ? o.line : token("fill-path", QColor("#1b2026")));
-            linePen.setWidthF(qMax(1.0, o.lineWidth * scale));
-        }
-        linePen.setJoinStyle(Qt::RoundJoin);
-        linePen.setCapStyle(Qt::RoundCap);
-        p.setPen(linePen);
-        p.drawPath(shapePath());
+            path.addRect(v);
+        if (hasFill)
+            p.fillPath(path, brush);
+        if (hasLine)
+            stroke(path);
         break;
     }
-    case ObjectType::Line:
-        if (pen.style() == Qt::NoPen) {
-            QPen fallback(o.line.isValid() ? o.line : token("fill-path", QColor("#1b2026")));
-            fallback.setWidthF(qMax(1.0, o.lineWidth * scale));
-            p.setPen(fallback);
-        }
-        if (o.mesh.isOn())
-            p.drawPath(shapePath());
+    case ObjectType::Ellipse: {
+        QPainterPath path;
+        if (o.mesh.isOn() || !o.clip.isEmpty())
+            path = shapePath();
         else
-            p.drawLine(v.topLeft(), v.bottomRight());
+            path.addEllipse(v);
+        if (hasFill)
+            p.fillPath(path, brush);
+        if (hasLine)
+            stroke(path);
         break;
+    }
+    case ObjectType::SmartShape: {
+        const QPainterPath path = shapePath();
+        if (hasFill)
+            p.fillPath(path, brush);
+        if (hasLine)
+            stroke(path);
+        break;
+    }
+    case ObjectType::Curves: {
+        // An open curve with a fill is filled as though it were closed — which
+        // is what every drawing application does and what makes a half-drawn
+        // shape usable before it is finished. A curve with neither fill nor
+        // line is still drawn, as a hairline: a stroke being edited has to be
+        // visible before it has been given a colour.
+        const QPainterPath path = shapePath();
+        if (hasFill)
+            p.fillPath(path, brush);
+        // A curve with no line *colour* and no fill is still drawn: a stroke
+        // being edited has to be visible before it has been given a colour.
+        // A curve whose line style is None is not — that is the user saying
+        // there is no line, which is a different thing from not having chosen
+        // one yet.
+        if (hasLine || (!hasFill && o.line.style != Ink::LineStyle::None)) {
+            Ink::Stroke line = o.line;
+            if (!hasLine) {
+                line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")),
+                                             qMax(0.25, o.line.width));
+            }
+            line.cap = Qt::RoundCap;
+            line.join = Qt::RoundJoin;
+            Paint::strokePath(p, path, line, v, options.ink, scale, publication);
+        }
+        break;
+    }
+    case ObjectType::Line: {
+        QPainterPath path;
+        if (o.mesh.isOn()) {
+            path = shapePath();
+        } else {
+            path.moveTo(v.topLeft());
+            path.lineTo(v.bottomRight());
+        }
+        // A line with no colour is still a line: it is drawn in the default
+        // ink rather than not at all, which is what the drawing tools' own
+        // default already is. A line style of None still draws nothing.
+        if (o.line.style == Ink::LineStyle::None)
+            break;
+        Ink::Stroke line = o.line;
+        if (!hasLine)
+            line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")),
+                                         qMax(0.25, o.line.width));
+        Paint::strokePath(p, path, line, v, options.ink, scale, publication);
+        break;
+    }
 
     case ObjectType::Picture:
     case ObjectType::Pdf: {
@@ -598,12 +640,13 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
                     p.drawImage(destination, img, QRectF(0, 0, img.width(), img.height()));
                 p.restore();
             }
-            if (pen.style() != Qt::NoPen) {
-                p.setBrush(Qt::NoBrush);
+            if (hasLine) {
+                QPainterPath outline;
                 if (!o.shapeId.isEmpty())
-                    p.drawPath(shapePath());
+                    outline = shapePath();
                 else
-                    p.drawRect(v);
+                    outline.addRect(v);
+                stroke(outline);
             }
         }
         break;
@@ -616,9 +659,10 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
         const Pic::QrCode code = o.qr.code();
         const double side = qMin(v.width(), v.height());
         const QRectF square(v.center() - QPointF(side / 2, side / 2), QSizeF(side, side));
-        if (o.qr.background.isValid()) {
+        const QColor background = Ink::display(o.qr.background, options.ink);
+        if (background.isValid()) {
             p.setPen(Qt::NoPen);
-            p.setBrush(o.qr.background);
+            p.setBrush(background);
             p.drawRect(square);
         }
         if (!code.isValid()) {
@@ -636,23 +680,26 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
         p.save();
         p.translate(square.topLeft());
         p.setPen(Qt::NoPen);
-        p.setBrush(o.qr.foreground.isValid() ? o.qr.foreground : QColor(Qt::black));
+        const QColor foreground = Ink::display(o.qr.foreground, options.ink);
+        p.setBrush(foreground.isValid() ? foreground : QColor(Qt::black));
         p.drawPath(Pic::qrPath(code, side, o.qr.quietZone));
         p.restore();
-        if (pen.style() != Qt::NoPen) {
-            p.setPen(pen);
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(v);
+        if (hasLine) {
+            QPainterPath outline;
+            outline.addRect(v);
+            stroke(outline);
         }
         break;
     }
 
     case ObjectType::TextFrame:
     case ObjectType::ArtisticText: {
-        if (o.fill.isValid()) {
-            p.setPen(Qt::NoPen);
-            p.drawRect(v);
-        }
+        // A text frame's own background: a solid colour, a gradient or a
+        // bitmap, exactly as a shape's (`X9` p. 94 — "text frames and table
+        // cells can have a background fill independent of the characters they
+        // contain").
+        if (hasFill)
+            p.fillRect(v, brush);
         if (o.type == ObjectType::TextFrame && options.frameEdges) {
             // The frame itself is a guide, not ink: visible on screen, never
             // on the press. The same convention as a margin.
@@ -663,10 +710,10 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
             p.setBrush(Qt::NoBrush);
             p.drawRect(v);
         }
-        if (pen.style() != Qt::NoPen) {
-            p.setPen(pen);
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(v);
+        if (hasLine) {
+            QPainterPath outline;
+            outline.addRect(v);
+            stroke(outline);
         }
 
         p.save();
@@ -689,7 +736,7 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
                 ? publication->fieldText(o.field, options.pageIndex)
                 : o.text;
             if (!content.isEmpty()) {
-                p.setPen(o.style.colour);
+                p.setPen(Ink::display(o.style.colour, options.ink));
                 p.setFont(fontFor(o, scale));
                 QTextOption option(o.style.align | Qt::AlignTop);
                 option.setWrapMode(o.type == ObjectType::TextFrame ? QTextOption::WordWrap
@@ -705,6 +752,135 @@ void paintObject(QPainter &p, const Doc::Publication *publication, const PageObj
         break;
     }
     }
+
+}
+
+} // namespace
+
+void paintObject(QPainter &p, const Doc::Publication *publication, const PageObject &o,
+                 const Options &options)
+{
+    const double scale = options.scale;
+    const QRectF v = options.map(o.box.normalized());
+
+    Options opts = options;
+    // The colour context, taken from the publication unless the caller has
+    // already supplied one. Every colour this object draws with resolves
+    // through it (parity H).
+    if (!opts.ink.palette && publication)
+        opts.ink = publication->inkContext();
+
+    p.save();
+    if (o.opacity < 1.0)
+        p.setOpacity(qBound(0.0, o.opacity, 1.0));
+    // Rotation, shear and the two flips, about the object's centre. They are
+    // put on the painter rather than baked into each shape so that text and
+    // pictures turn with the outline rather than needing their own arithmetic
+    // (the object's own PageObject::transform() is the same thing in page
+    // coordinates, and the hit test uses that one).
+    {
+        const bool turned = !qFuzzyIsNull(o.rotation);
+        const bool sheared = !qFuzzyIsNull(o.shearX) || !qFuzzyIsNull(o.shearY);
+        if (turned || sheared || o.flipH || o.flipV) {
+            p.translate(v.center());
+            if (turned)
+                p.rotate(o.rotation);
+            if (sheared)
+                p.shear(qTan(qDegreesToRadians(qBound(-89.0, o.shearX, 89.0))),
+                        qTan(qDegreesToRadians(qBound(-89.0, o.shearY, 89.0))));
+            if (o.flipH || o.flipV)
+                p.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1);
+            p.translate(-v.center());
+        }
+    }
+
+    // The photo border's inner half, under the object's contents (`X5` p. 197).
+    Paint::paintBorder(p, o.border, v, scale, opts.ink, true, publication);
+
+    // Does this object need a layer of its own? Three things want one: the
+    // filter effects, a transparency that varies across the object, and a
+    // blend mode. Everything else is drawn straight onto the page, which is
+    // both faster and sharper — a layer is resampled when the object is
+    // rotated and the page is not.
+    const bool varying = o.transparency.isSet()
+        && o.transparency.type != Ink::FillType::None
+        && o.transparency.type != Ink::FillType::Solid;
+    const bool blended = o.transparency.blend != Ink::BlendMode::Normal
+        && !Paint::isNonSeparable(o.transparency.blend);
+    const bool effects = o.effects.isActive();
+
+    if (!varying && !blended && !effects) {
+        if (o.transparency.type == Ink::FillType::Solid)
+            p.setOpacity(p.opacity() * qBound(0.0, o.transparency.opacity(), 1.0));
+        paintContent(p, publication, o, opts, v);
+    } else {
+        // The layer: the object's box, grown by how far its effects reach and
+        // by its border, rounded out to whole pixels.
+        QMarginsF room = Filters::reach(o.effects, scale);
+        if (const Doc::Effect *reflection =
+                o.effects.effect(Doc::EffectKind::Reflection)) {
+            if (reflection->on && o.effects.on)
+                room.setBottom(room.bottom() + v.height() * qBound(0.0, reflection->size, 1.0)
+                               + reflection->offsetY * scale + reflection->blur * scale);
+        }
+        const QRectF grown = v.marginsAdded(room);
+        const QRect area = grown.toAlignedRect();
+        QImage layer(area.size(), QImage::Format_ARGB32_Premultiplied);
+        if (layer.isNull()) {
+            paintContent(p, publication, o, opts, v);
+        } else {
+            layer.fill(Qt::transparent);
+            {
+                QPainter lp(&layer);
+                lp.setRenderHints(p.renderHints());
+                lp.translate(-area.topLeft());
+                paintContent(lp, publication, o, opts, v);
+            }
+
+            if (effects) {
+                QRectF localBox = v;
+                localBox.translate(-area.topLeft());
+                layer = Filters::apply(layer, localBox, o.effects, opts.ink, scale,
+                                       publication);
+            }
+
+            // The transparency, as a mask over the object's own box: the same
+            // gradient types as a fill, applied to opacity (`X9` p. 106).
+            if (varying) {
+                const QImage mask = Paint::transparencyMask(
+                    o.transparency, v.size().toSize(), v, publication);
+                if (!mask.isNull()) {
+                    const QPoint offset = v.topLeft().toPoint() - area.topLeft();
+                    for (int y = 0; y < layer.height(); ++y) {
+                        QRgb *line = reinterpret_cast<QRgb *>(layer.scanLine(y));
+                        const int my = qBound(0, y - offset.y(), mask.height() - 1);
+                        const uchar *m = mask.constScanLine(my);
+                        for (int x = 0; x < layer.width(); ++x) {
+                            const int mx = qBound(0, x - offset.x(), mask.width() - 1);
+                            const int a = m[mx];
+                            if (a == 255)
+                                continue;
+                            // Premultiplied, so every channel scales with it.
+                            line[x] = qRgba(qRed(line[x]) * a / 255,
+                                            qGreen(line[x]) * a / 255,
+                                            qBlue(line[x]) * a / 255,
+                                            qAlpha(line[x]) * a / 255);
+                        }
+                    }
+                }
+            } else if (o.transparency.type == Ink::FillType::Solid) {
+                p.setOpacity(p.opacity() * qBound(0.0, o.transparency.opacity(), 1.0));
+            }
+
+            p.save();
+            p.setCompositionMode(Paint::compositionFor(o.transparency.blend));
+            p.drawImage(area.topLeft(), layer);
+            p.restore();
+        }
+    }
+
+    // The rest of the border, over the contents.
+    Paint::paintBorder(p, o.border, v, scale, opts.ink, false, publication);
 
     if (options.masterTint) {
         // Objects from the master read as background: washed, and not

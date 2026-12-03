@@ -1050,9 +1050,9 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
                     return;
                 editCode([foreground, chosen](Pic::QrSettings &s) {
                     if (foreground)
-                        s.foreground = chosen;
+                        s.foreground = Ink::Colour::fromQColor(chosen);
                     else
-                        s.background = chosen;
+                        s.background = Ink::Colour::fromQColor(chosen);
                 }, QStringLiteral("QR Code Colour"));
             });
         }

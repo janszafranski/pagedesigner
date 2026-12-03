@@ -865,7 +865,7 @@ void TestWindow::clickingSelectsAndClickingAwayDeselects()
 
     PageObject a;
     a.type = ObjectType::Rectangle;
-    a.fill = Qt::red;
+    a.fill = Ink::Fill::solidRgb(Qt::red);
     a.box = QRectF(50, 50, 120, 90);
     PageObject b = a;
     b.box = QRectF(250, 50, 120, 90);
@@ -914,7 +914,7 @@ void TestWindow::draggingMovesTheSelectionAsOneUndoEntry()
 
     PageObject o;
     o.type = ObjectType::Rectangle;
-    o.fill = Qt::red;
+    o.fill = Ink::Fill::solidRgb(Qt::red);
     o.box = QRectF(100, 100, 150, 100);
     const QString id = w.publication()->addObject(o);
     w.undoStack()->clear();
@@ -944,7 +944,7 @@ void TestWindow::draggingAHandleResizesTheSelection()
 
     PageObject o;
     o.type = ObjectType::Rectangle;
-    o.fill = Qt::red;
+    o.fill = Ink::Fill::solidRgb(Qt::red);
     o.box = QRectF(60, 60, 120, 80);
     const QString id = w.publication()->addObject(o);
     w.undoStack()->clear();
@@ -1182,7 +1182,7 @@ void TestWindow::theWindowRendersALaidOutPage()
     PageObject rule;
     rule.type = ObjectType::Rectangle;
     rule.box = QRectF(42, 116, 510, 3);
-    rule.fill = QColor(QStringLiteral("#3d7ad6"));
+    rule.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#3d7ad6")));
     p->addObject(rule);
 
     PageObject body;
@@ -1198,16 +1198,14 @@ void TestWindow::theWindowRendersALaidOutPage()
     PageObject picture;
     picture.type = ObjectType::Picture;
     picture.box = QRectF(310, 140, 242, 180);
-    picture.line = QColor(QStringLiteral("#9aa4af"));
-    picture.lineWidth = 0.5;
+    picture.line = Ink::Stroke::solidRgb(QColor(QStringLiteral("#9aa4af")), 0.5);
     const QString pictureId = p->addObject(picture);
 
     PageObject disc;
     disc.type = ObjectType::Ellipse;
     disc.box = QRectF(430, 360, 120, 120);
-    disc.fill = QColor(QStringLiteral("#e4edfb"));
-    disc.line = QColor(QStringLiteral("#255ab0"));
-    disc.lineWidth = 1;
+    disc.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#e4edfb")));
+    disc.line = Ink::Stroke::solidRgb(QColor(QStringLiteral("#255ab0")), 1);
     p->addObject(disc);
 
     w.canvas()->setSelection({pictureId});
@@ -1253,7 +1251,7 @@ QString addRect(Publication *p, const QRectF &box)
     PageObject o;
     o.type = ObjectType::Rectangle;
     o.box = box;
-    o.fill = QColor(QStringLiteral("#e4edfb"));
+    o.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#e4edfb")));
     return p->addObject(o);
 }
 
@@ -2560,7 +2558,7 @@ void TestWindow::theFormatPainterCarriesTextAndObjectFormatting()
     // Dress the source up: a fill on the frame and bold on the text.
     {
         PageObject frame = *w.publication()->object(source);
-        frame.fill = QColor(QStringLiteral("#ffdd00"));
+        frame.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#ffdd00")));
         w.publication()->updateObject(frame);
         Text::Story story = *w.publication()->storyForFrame(source);
         Text::CharFormat bold;
@@ -2592,7 +2590,8 @@ void TestWindow::theFormatPainterCarriesTextAndObjectFormatting()
     QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, at);
     QApplication::processEvents();
 
-    QCOMPARE(w.publication()->object(target)->fill, QColor(QStringLiteral("#ffdd00")));
+    QCOMPARE(w.publication()->object(target)->fill.colour().rgbApproximation(),
+             QColor(QStringLiteral("#ffdd00")));
     const Text::Story *painted = w.publication()->storyForFrame(target);
     QVERIFY(painted->paragraphs.at(0).formatAt(0).bold.value_or(false));
     QCOMPARE(*painted->paragraphs.at(0).format.align, Text::Align::Centre);
@@ -2624,7 +2623,7 @@ void TestWindow::textWrapPushesTextAroundAnObject()
     PageObject picture;
     picture.type = ObjectType::Rectangle;
     picture.box = QRectF(200, 40, 140, 90);
-    picture.fill = QColor(Qt::lightGray);
+    picture.fill = Ink::Fill::solidRgb(QColor(Qt::lightGray));
     picture.wrap.mode = Text::WrapMode::Square;
     picture.wrap.insetLeft = 6;
     const QString pictureId = w.publication()->addObject(picture);
@@ -2906,7 +2905,7 @@ struct Scene
         o.shapeId = id;
         o.shapeParameters = Doc::Shapes::defaults(id);
         o.box = box;
-        o.fill = QColor(QStringLiteral("#e4edfb"));
+        o.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#e4edfb")));
         return w->publication()->addObject(o);
     }
     /** A picture object linked to @a path. */
@@ -2930,8 +2929,7 @@ struct Scene
         PageObject o;
         o.type = ObjectType::Curves;
         o.box = box;
-        o.line = Qt::black;
-        o.lineWidth = 1;
+        o.line = Ink::Stroke::solidRgb(Qt::black, 1);
         o.curve = Doc::Curve::polygon(QPolygonF() << QPointF(0, 0)
                                                   << QPointF(box.width(), 0)
                                                   << QPointF(box.width(), box.height())

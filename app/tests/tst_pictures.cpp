@@ -1739,7 +1739,7 @@ void TestPictures::aPictureSurvivesSaveAndReopen()
     qr.content.fields.insert(QStringLiteral("Address"), QStringLiteral("jan@example.com"));
     qr.ecc = QrEcc::High;
     qr.quietZone = 2;
-    qr.foreground = QColor(20, 40, 60);
+    qr.foreground = Ink::Colour::rgb8(20, 40, 60);
     qr.lockSquare = false;
     const QString qrId = publication.addQrCode(QRectF(0, 200, 120, 80), qr);
 
@@ -1765,7 +1765,7 @@ void TestPictures::aPictureSurvivesSaveAndReopen()
     QCOMPARE(code->qr.content.type, QrType::Email);
     QCOMPARE(code->qr.ecc, QrEcc::High);
     QCOMPARE(code->qr.quietZone, 2);
-    QCOMPARE(code->qr.foreground, QColor(20, 40, 60));
+    QVERIFY(code->qr.foreground == Ink::Colour::rgb8(20, 40, 60));
     QCOMPARE(code->qr.lockSquare, false);
     QCOMPARE(code->box.size(), QSizeF(120, 80));
     QVERIFY(code->qr.code().isValid());

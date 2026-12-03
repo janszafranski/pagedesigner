@@ -280,7 +280,7 @@ void Publication::adoptLooseText()
             base.italic = true;
         if (object->style.underline)
             base.underline = true;
-        if (object->style.colour.isValid())
+        if (object->style.colour.isSet())
             base.colour = object->style.colour;
         Text::ParaFormat para;
         para.align = Text::alignFromQt(object->style.align);

@@ -116,6 +116,11 @@ public:
     void setBaseChar(const ResolvedChar &base) { m_baseChar = base; }
     void setBasePara(const ResolvedPara &base) { m_basePara = base; }
 
+    /** Swap every use of @a from for @a to in the styles and in the base
+     *  properties — Replace Colour's share of the text (`X9` p. 96). Returns
+     *  how many uses changed. */
+    int replaceColour(const Ink::Colour &from, const Ink::Colour &to);
+
     QJsonObject toJson() const;
     static StyleSheet fromJson(const QJsonObject &o);
 

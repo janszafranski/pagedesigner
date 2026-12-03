@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../colour/Pipeline.h"
 #include "../doc/Publication.h"
 
 #include <QFont>
@@ -50,6 +51,13 @@ struct Options
      *  caller passes the ranges it has already checked, so that drawing a
      *  page never runs a spell check. Keyed by story id. */
     const QHash<QString, QVector<QPair<int, int>>> *misspellings = nullptr;
+    /** The publication's palette, scheme and colour management — what turns
+     *  the document's colours into screen colours. paintPage() and
+     *  paintObject() fill it in from the publication they are given; a caller
+     *  that draws a line by itself (the canvas, while a frame is being edited)
+     *  sets it, and an empty one draws unmanaged RGB, which is right for
+     *  furniture. */
+    Ink::Context ink;
 
     QPointF map(const QPointF &pagePoint) const;
     QRectF map(const QRectF &pageRect) const;

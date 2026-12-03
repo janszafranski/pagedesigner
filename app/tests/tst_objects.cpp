@@ -73,7 +73,7 @@ PageObject rect(const QRectF &box, const QColor &fill = Qt::red)
     PageObject o;
     o.type = ObjectType::Rectangle;
     o.box = box;
-    o.fill = fill;
+    o.fill = Ink::Fill::solidRgb(fill);
     return o;
 }
 
@@ -84,7 +84,7 @@ PageObject smartShape(const QString &id, const QRectF &box)
     o.shapeId = id;
     o.shapeParameters = Shapes::defaults(id);
     o.box = box;
-    o.fill = Qt::blue;
+    o.fill = Ink::Fill::solidRgb(Qt::blue);
     return o;
 }
 
@@ -1028,7 +1028,7 @@ void TestObjects::joinOutlinesAddsAndSubtracts()
     QCOMPARE(add->object(united)->type, ObjectType::Curves);
     QVERIFY(near(add->object(united)->bounds().width(), 150.0, 0.6));
     // The bottom object's properties survive, as they do in PagePlus.
-    QCOMPARE(add->object(united)->fill, QColor(Qt::red));
+    QVERIFY(add->object(united)->fill == Ink::Fill::solidRgb(Qt::red));
 
     QScopedPointer<Publication> cut(Publication::createDefault());
     ids = twoSquares(cut.data());
@@ -1124,8 +1124,7 @@ void TestObjects::everyP4FieldSurvivesAJsonRoundTrip()
     c.type = ObjectType::Curves;
     c.box = QRectF(0, 200, 60, 60);
     c.curve = Curve::polygon(QPolygonF() << QPointF(0, 0) << QPointF(60, 0) << QPointF(30, 60));
-    c.line = Qt::black;
-    c.lineWidth = 2;
+    c.line = Ink::Stroke::solidRgb(Qt::black, 2.0);
     const QString curveId = p->addObject(c);
     const QString groupId = p->groupObjects({shape, curveId});
     p->setGroupProperties(groupId, false, false);

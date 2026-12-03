@@ -477,6 +477,66 @@ where it belongs.
 }
 ```
 
+### 2.7 The `P6` appearance: fills, lines, transparency, effects and styles
+
+An object's `fill` and `line` are objects from version 3 on, and a string in
+every earlier file. The keys did not have to change name, because JSON can
+tell a string from an object and the reader takes both:
+
+```json
+"fill": { "type": "linear",
+          "stops": [ { "at": 0, "colour": { "space": "cmyk", "c": 0.8, "m": 0.2, "y": 0, "k": 0 } },
+                     { "at": 1, "colour": { "space": "spot", "ink": "House Gold", "tint": 30 } } ],
+          "path": [0.3, 0.4, 0.9, 0.4],
+          "rotation": 15 },
+"line": { "fill": { "type": "solid", "colour": { … } },
+          "width": 3.5, "style": "dash-dot", "cap": "round", "join": "bevel",
+          "alignment": "outside", "startEnding": "quill", "endEnding": "diamond-hollow",
+          "endingScale": 240, "transparency": { "type": "solid", "opacity": 0.75 } },
+"transparency": { "type": "radial", "stops": [ { "at": 0, "opacity": 1 },
+                                               { "at": 1, "opacity": 0.2 } ],
+                  "blend": "multiply" },
+"border": { "name": "border-deco", "width": 9, "left": false, "stretch": true,
+            "behindContents": true, "colour": { … } },
+"effects": { "effects": [ { "kind": "drop-shadow", "blur": 7, "offsetY": 9 } ],
+             "threeD": { "on": true, "bevel": "chisel", "depth": 14 } },
+"objectStyle": "House Panel"
+```
+
+The decisions worth knowing:
+
+- **A solid fill writes one `colour`**, not a one-entry `stops` list. It is the
+  commonest thing in any publication and it should read as what it is.
+- **The fill path is in the object's own unit box** — 0…1 across and 0…1 down
+  — and not in points. That is what makes a gradient survive a resize, a
+  rotation and a flip with no arithmetic of its own, and a handle outside 0…1
+  is a gradient that starts off the object. It is absent when the fill is
+  using the default path for its type, which is what §9.26's Reset Fill Path
+  restores.
+- **A line holds a fill**, because X9's gradients apply to an outline as
+  readily as to a shape, and a transparency of its own, because the
+  Transparency panel's Fill/Line pair says they are separate. The width is in
+  the line rather than beside it; a version 1 or 2 file's `lineWidth` is read
+  into it, and a line colour with no width at all becomes the half-point rule
+  those files meant by it.
+- **An effect writes only what differs from its own kind's defaults**, so a
+  drop shadow that was left alone is two keys rather than sixteen.
+- **An object stores its style's name**, not a copy of the style's attributes.
+  Changing the style's definition repaints every object using it, which is the
+  whole reason to have one (`x5` p. 214) — and a style says which attributes
+  it carries by which keys are present, so a style that is only a shadow
+  leaves an object's own fill alone.
+- **Transparency and `opacity` multiply.** `opacity` is §9.2's uniform figure
+  and `transparency` is §9.27's gradient or bitmap; neither can express the
+  other, and the specification has both.
+- **Bitmap fills, transparency bitmaps and photo borders name a texture** in
+  the library (`metal-brushed`, `halftone`, `border-deco`), or `asset:<key>`
+  or a path for one of the user's own pictures. The library's bitmaps are
+  **generated**, not stored: each is a closed-form function of position with a
+  fixed hash in place of a seed, so the same name is the same bitmap on every
+  machine, at every size, on screen and on the press. Nothing is shipped and
+  nothing is licensed.
+
 `primary` is the publication's primary colour mode from Publication Setup ▸
 Intent (`x9` p. 10) — what a new colour is authored in, not a conversion
 applied to anything. `convertImages` is `X5`'s "allow or ignore image colour

@@ -708,11 +708,13 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 if (!t || !t->isActive())
                     return;
                 const QColor chosen = QColorDialog::getColor(
-                    t->resolvedCharFormat().colour, this, QStringLiteral("Text Colour"));
+                    Ink::display(t->resolvedCharFormat().colour,
+                                 m_publication->inkContext()),
+                    this, QStringLiteral("Text Colour"));
                 if (!chosen.isValid())
                     return;
                 Text::CharFormat format;
-                format.colour = chosen;
+                format.colour = Ink::Colour::fromQColor(chosen);
                 t->applyCharFormat(format, QStringLiteral("Text Colour"));
             });
             return true;
@@ -3421,7 +3423,10 @@ void MainWindow::applyFormatPainter(const QString &objectId, const QPointF &page
         Doc::PageObject edited = *target;
         edited.fill = m_painterObject.fill;
         edited.line = m_painterObject.line;
-        edited.lineWidth = m_painterObject.lineWidth;
+        edited.transparency = m_painterObject.transparency;
+        edited.border = m_painterObject.border;
+        edited.effects = m_painterObject.effects;
+        edited.objectStyle = m_painterObject.objectStyle;
         edited.cornerRadius = m_painterObject.cornerRadius;
         edited.opacity = m_painterObject.opacity;
         edited.wrap = m_painterObject.wrap;

@@ -17,7 +17,11 @@ namespace PagcFile {
 
 namespace {
 
-constexpr int kVersion = 2;
+// Version 3 from `P6`: a colour is an object in the space it was authored in
+// rather than an `#rrggbb` string (docs/FORMATS.md §2.6). Version 2 still
+// reads — every colour in one is RGB, which is what it was — and version 1,
+// the Python app's, still reads too. Nothing is migrated away.
+constexpr int kVersion = 3;
 constexpr const char *kAppName = "just a... PAGEdesigner";
 
 /** The Python PAGEdesigner counted in CSS pixels at 96 dpi: an A4 page is
@@ -118,20 +122,24 @@ PageObject readLegacyObject(const QJsonObject &o, ObjectType type)
     obj.opacity = o.value(QStringLiteral("opacity")).toDouble(1.0);
     obj.locked = o.value(QStringLiteral("locked")).toBool(false);
     obj.hidden = o.value(QStringLiteral("hidden")).toBool(false);
-    obj.fill = colourOrNone(o, "fill");
+    // Version 1 is a web document: every colour in it is an `#rrggbb`, which
+    // is RGB and is read as RGB. Nothing is invented — see
+    // docs/FORMATS.md §2.6.
+    obj.fill = Ink::Fill::solidRgb(colourOrNone(o, "fill"));
     obj.cornerRadius = px(o.value(QStringLiteral("radius")).toDouble(0.0));
 
     // Version 1 always stored a stroke colour and used a zero width to mean
     // "no line", so the width is what decides whether there is one.
     const double strokeW = o.value(QStringLiteral("strokeW")).toDouble(0.0);
     if (type == ObjectType::Line) {
-        obj.line = colourOrNone(o, "stroke");
-        if (!obj.line.isValid())
-            obj.line = QColor(QStringLiteral("#2b3a42"));
-        obj.lineWidth = px(strokeW > 0 ? strokeW : 2.0);
+        QColor stroke = colourOrNone(o, "stroke");
+        if (!stroke.isValid())
+            stroke = QColor(QStringLiteral("#2b3a42"));
+        obj.line = Ink::Stroke::solidRgb(stroke, px(strokeW > 0 ? strokeW : 2.0));
     } else if (strokeW > 0) {
-        obj.line = colourOrNone(o, "stroke");
-        obj.lineWidth = px(strokeW);
+        obj.line = Ink::Stroke::solidRgb(colourOrNone(o, "stroke"), px(strokeW));
+    } else {
+        obj.line = Ink::Stroke::none();
     }
 
     if (isTextual(type)) {
@@ -147,7 +155,7 @@ PageObject readLegacyObject(const QJsonObject &o, ObjectType type)
         s.lineHeight = o.value(QStringLiteral("lh")).toDouble(1.5);
         const QColor c = colourOrNone(o, "color");
         if (c.isValid())
-            s.colour = c;
+            s.colour = Ink::Colour::fromQColor(c);
         s.align = legacyAlign(o.value(QStringLiteral("align")).toString());
         s.inset = px(o.value(QStringLiteral("pad")).toDouble(0.0));
         s.columns = qMax(1, o.value(QStringLiteral("cols")).toInt(1));
@@ -291,7 +299,7 @@ ReadResult read(const QString &path, Publication *publication)
 
     const QJsonObject root = doc.object();
 
-    // Version 2 says so outright. Version 1 is recognised by its `site`.
+    // Version 2 and 3 say so outright. Version 1 is recognised by its `site`.
     const QJsonObject format = root.value(QStringLiteral("format")).toObject();
     const int version = format.value(QStringLiteral("version")).toInt(
         root.contains(QStringLiteral("publication")) ? kVersion : 1);

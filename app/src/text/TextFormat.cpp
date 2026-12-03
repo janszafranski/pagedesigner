@@ -14,15 +14,16 @@ namespace Text {
 // section, and no operation can be forgotten.
 #define CHAR_FIELDS(F)                                                                            \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
-    F(colour) F(tracking) F(kerning) F(gposKerning) F(baselineShift) F(horizontalScale)           \
-    F(verticalScale) F(textCase) F(position) F(language) F(charStyle) F(anchoredObject)
+    F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
+    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(charStyle)          \
+    F(anchoredObject)
 
 // The subset ResolvedChar also has — everything but the style name, which is a
 // reference to a style rather than a property of the text.
 #define CHAR_VALUE_FIELDS(F)                                                                      \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
-    F(colour) F(tracking) F(kerning) F(gposKerning) F(baselineShift) F(horizontalScale)           \
-    F(verticalScale) F(textCase) F(position) F(language) F(anchoredObject)
+    F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
+    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(anchoredObject)
 
 #define PARA_FIELDS(F)                                                                            \
     F(align) F(indentLeft) F(indentRight) F(indentFirst) F(spaceBefore) F(spaceAfter)             \
@@ -146,10 +147,10 @@ void put(QJsonObject &o, const char *key, const std::optional<bool> &v)
     if (v)
         o[QLatin1String(key)] = *v;
 }
-void put(QJsonObject &o, const char *key, const std::optional<QColor> &v)
+void put(QJsonObject &o, const char *key, const std::optional<Ink::Colour> &v)
 {
-    if (v && v->isValid())
-        o[QLatin1String(key)] = v->name();
+    if (v && v->isSet())
+        o[QLatin1String(key)] = v->toJson();
 }
 void put(QJsonObject &o, const char *key, const std::optional<TextCase> &v)
 {
@@ -218,11 +219,13 @@ void take(const QJsonObject &o, const char *key, std::optional<bool> &v)
     if (o.contains(QLatin1String(key)))
         v = o.value(QLatin1String(key)).toBool();
 }
-void take(const QJsonObject &o, const char *key, std::optional<QColor> &v)
+void take(const QJsonObject &o, const char *key, std::optional<Ink::Colour> &v)
 {
+    // Ink::Colour::fromJson() takes both shapes — an object of this phase's
+    // model, and the "#rrggbb" string every file written before it holds.
     if (o.contains(QLatin1String(key))) {
-        const QColor c(o.value(QLatin1String(key)).toString());
-        if (c.isValid())
+        const Ink::Colour c = Ink::Colour::fromJson(o.value(QLatin1String(key)));
+        if (c.isSet())
             v = c;
     }
 }
@@ -555,6 +558,7 @@ QJsonObject CharFormat::toJson() const
     put(o, "underlineStyle", underlineStyle);
     put(o, "strikethrough", strikethrough);
     put(o, "colour", colour);
+    put(o, "highlight", highlight);
     put(o, "tracking", tracking);
     put(o, "kerning", kerning);
     put(o, "gposKerning", gposKerning);
@@ -580,6 +584,7 @@ CharFormat CharFormat::fromJson(const QJsonObject &o)
     take(o, "underlineStyle", f.underlineStyle);
     take(o, "strikethrough", f.strikethrough);
     take(o, "colour", f.colour);
+    take(o, "highlight", f.highlight);
     take(o, "tracking", f.tracking);
     take(o, "kerning", f.kerning);
     take(o, "gposKerning", f.gposKerning);

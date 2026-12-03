@@ -1530,8 +1530,8 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
         // A group may ask for its strokes and its type to scale with it
         // (§9.33's two toggles).
         if (const Doc::Group *group = m_publication->group(original.groupId)) {
-            if (group->scaleLineWidths && original.lineWidth > 0)
-                sized.lineWidth = original.lineWidth * qMin(sx, sy);
+            if (group->scaleLineWidths && original.line.width > 0)
+                sized.line.width = original.line.width * qMin(sx, sy);
         }
         if (sized.type == ObjectType::ArtisticText) {
             // Artistic text scales as artwork does — the type goes with the
@@ -1577,21 +1577,20 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
     if (m_tool == QLatin1String("frame-text")) {
         o.type = ObjectType::TextFrame;
         o.style.inset = 4.0;
-        o.line = token("frame-edge", QColor("#9aa4af"));
-        o.lineWidth = 0.0; // the frame edge is drawn as guide, not as a line
+        // The frame edge is drawn as a guide rather than as a line, so the
+        // object has the colour and no width (Render draws the dotted edge).
+        o.line = Ink::Stroke::solidRgb(token("frame-edge", QColor("#9aa4af")), 0.0);
     } else if (m_tool == QLatin1String("artistic-text")) {
         o.type = ObjectType::ArtisticText;
         o.style.size = qMax(8.0, o.box.height() * 0.7);
         o.style.inset = 0.0;
     } else if (m_tool == QLatin1String("straight-line")) {
         o.type = ObjectType::Line;
-        o.line = token("fill-path", QColor("#1b2026"));
-        o.lineWidth = 1.0;
+        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 1.0);
     } else if (m_tool == QLatin1String("picture-frame")
                || m_tool == QLatin1String("picture")) {
         o.type = ObjectType::Picture;
-        o.line = token("frame-edge", QColor("#9aa4af"));
-        o.lineWidth = 0.5;
+        o.line = Ink::Stroke::solidRgb(token("frame-edge", QColor("#9aa4af")), 0.5);
         // §9.16's fourteen frame shapes are the Smart Shape table's, so a
         // shaped frame is a picture frame with a `shapeId` (`P5`, parity G).
         if (m_tool == QLatin1String("picture-frame") && !m_frameShape.isEmpty()) {
@@ -1608,9 +1607,8 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.type = ObjectType::SmartShape;
         o.shapeId = m_shapeId;
         o.shapeParameters = Doc::Shapes::defaults(m_shapeId);
-        o.fill = token("accent-wash", QColor("#e4edfb"));
-        o.line = token("fill-path", QColor("#1b2026"));
-        o.lineWidth = 0.5;
+        o.fill = Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
+        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 0.5);
     }
     return o;
 }
@@ -1727,7 +1725,6 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
             frame.style = o.style;
             frame.fill = o.fill;
             frame.line = o.line;
-            frame.lineWidth = o.lineWidth;
             m_publication->updateObject(frame);
         } else {
             id = m_publication->addObject(o);

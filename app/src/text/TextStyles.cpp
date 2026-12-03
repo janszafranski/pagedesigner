@@ -78,7 +78,7 @@ StyleSheet StyleSheet::withDefaults()
         CharFormat character;
         character.family = QStringLiteral("Noto Serif");
         character.size = 11.0;
-        character.colour = QColor(QStringLiteral("#1b2026"));
+        character.colour = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
         ParaFormat paragraph;
         paragraph.align = Align::Left;
         paragraph.lineSpacingMode = LineSpacing::Multiple;
@@ -95,7 +95,7 @@ StyleSheet StyleSheet::withDefaults()
         character.family = QStringLiteral("Noto Sans");
         character.size = 27.0;
         character.bold = true;
-        character.colour = QColor(QStringLiteral("#1f2a30"));
+        character.colour = Ink::Colour::rgb8(0x1f, 0x2a, 0x30);
         ParaFormat paragraph;
         paragraph.spaceAfter = 8.0;
         paragraph.keepWithNext = true;
@@ -128,7 +128,7 @@ StyleSheet StyleSheet::withDefaults()
     {
         CharFormat character;
         character.size = 10.5;
-        character.colour = QColor(QStringLiteral("#2b2b2b"));
+        character.colour = Ink::Colour::rgb8(0x2b, 0x2b, 0x2b);
         ParaFormat paragraph;
         paragraph.spaceAfter = 6.0;
         paragraph.hyphenate = true;
@@ -141,7 +141,7 @@ StyleSheet StyleSheet::withDefaults()
         CharFormat character;
         character.size = 8.25;
         character.italic = true;
-        character.colour = QColor(QStringLiteral("#5d6a71"));
+        character.colour = Ink::Colour::rgb8(0x5d, 0x6a, 0x71);
         ParaFormat paragraph;
         paragraph.spaceAfter = 4.0;
         sheet.m_styles.append(paragraphStyle(QStringLiteral("Caption"), QStringLiteral("Normal"),
@@ -356,6 +356,33 @@ ResolvedChar StyleSheet::resolve(const Story &story, const Paragraph &paragraph,
             resolved.apply(style->character);
     resolved.apply(format);
     return resolved;
+}
+
+int StyleSheet::replaceColour(const Ink::Colour &from, const Ink::Colour &to)
+{
+    int changed = 0;
+    const auto swap = [&from, &to, &changed](std::optional<Ink::Colour> &c) {
+        if (c && *c == from) {
+            c = to;
+            ++changed;
+        }
+    };
+    for (Style &style : m_styles) {
+        swap(style.character.colour);
+        swap(style.character.highlight);
+    }
+    // The base properties, which are where the publication's body colour
+    // actually lives: a style that says nothing about colour inherits it from
+    // here, so a replace that missed this would miss most of the text.
+    if (m_baseChar.colour == from) {
+        m_baseChar.colour = to;
+        ++changed;
+    }
+    if (m_baseChar.highlight == from) {
+        m_baseChar.highlight = to;
+        ++changed;
+    }
+    return changed;
 }
 
 QJsonObject StyleSheet::toJson() const

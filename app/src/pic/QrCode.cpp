@@ -912,10 +912,10 @@ QJsonObject QrSettings::toJson() const
     o[QStringLiteral("content")] = content.toJson();
     o[QStringLiteral("ecc")] = qrEccToken(ecc);
     o[QStringLiteral("quietZone")] = quietZone;
-    if (foreground.isValid() && foreground != QColor(Qt::black))
-        o[QStringLiteral("foreground")] = foreground.name();
-    if (background.isValid() && background != QColor(Qt::white))
-        o[QStringLiteral("background")] = background.name();
+    if (foreground != Ink::Colour::cmykPercent(0, 0, 0, 100))
+        o[QStringLiteral("foreground")] = foreground.toJson();
+    if (background != Ink::Colour::rgb(1, 1, 1))
+        o[QStringLiteral("background")] = background.toJson();
     if (!lockSquare)
         o[QStringLiteral("lockSquare")] = false;
     return o;
@@ -927,12 +927,12 @@ QrSettings QrSettings::fromJson(const QJsonObject &o)
     settings.content = QrContent::fromJson(o.value(QStringLiteral("content")).toObject());
     settings.ecc = qrEccFromToken(o.value(QStringLiteral("ecc")).toString());
     settings.quietZone = qBound(0, o.value(QStringLiteral("quietZone")).toInt(4), 8);
-    const QString foreground = o.value(QStringLiteral("foreground")).toString();
-    if (!foreground.isEmpty())
-        settings.foreground = QColor(foreground);
-    const QString background = o.value(QStringLiteral("background")).toString();
-    if (!background.isEmpty())
-        settings.background = QColor(background);
+    // Both shapes read: an object of the colour model, and the "#rrggbb" a
+    // file written before `P6` holds.
+    if (o.contains(QStringLiteral("foreground")))
+        settings.foreground = Ink::Colour::fromJson(o.value(QStringLiteral("foreground")));
+    if (o.contains(QStringLiteral("background")))
+        settings.background = Ink::Colour::fromJson(o.value(QStringLiteral("background")));
     settings.lockSquare = o.value(QStringLiteral("lockSquare")).toBool(true);
     return settings;
 }

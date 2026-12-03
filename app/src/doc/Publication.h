@@ -1,10 +1,17 @@
 #pragma once
 
 #include "Curve.h"
+#include "Effects.h"
 #include "Imposition.h"
 #include "MeshWarp.h"
+#include "ObjectStyle.h"
 #include "SmartShape.h"
 #include "Units.h"
+#include "../colour/Cms.h"
+#include "../colour/Fill.h"
+#include "../colour/Palette.h"
+#include "../colour/Pipeline.h"
+#include "../colour/Scheme.h"
 #include "../pic/ImageStore.h"
 #include "../pic/QrCode.h"
 #include "../text/PathText.h"
@@ -65,7 +72,7 @@ struct TextStyle
     bool italic = false;
     bool underline = false;
     double lineHeight = 1.4; // multiple of the point size
-    QColor colour = QColor(QStringLiteral("#1b2026"));
+    Ink::Colour colour = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
     Qt::Alignment align = Qt::AlignLeft;
     double inset = 2.0; // points of air between the frame edge and the text
     int columns = 1;
@@ -196,9 +203,30 @@ struct PageObject
     /** Objects stuck to a guide move with it (`X5` p. 55's sticky guides). */
     QStringList stuckTo;
 
-    QColor fill;            // invalid == no fill
-    QColor line;            // invalid == no line
-    double lineWidth = 0.0; // points
+    // --- how the object looks (parity H, `P6`) ----------------------------
+    /** The fill: a solid colour, a gradient with its own on-canvas path, or a
+     *  bitmap. `Ink::FillType::None` is no fill, which is not the same as
+     *  white. */
+    Ink::Fill fill;
+    /** The line: its own fill (so an outline can take a gradient, as X9's
+     *  can), its width, its dash, its cap and join, and its two endings. */
+    Ink::Stroke line;
+    /** Gradient and bitmap transparency, and the blend mode. The uniform case
+     *  is `opacity` above; the two multiply, so a 50% transparent object with
+     *  a fade across it fades from 50% to clear. Two controls because the
+     *  specification has two — §9.2's Opacity and §9.27's Transparency — and
+     *  neither can be expressed by the other. */
+    Ink::Transparency transparency;
+    /** A photo-based border round the object (`X5` p. 196). */
+    Ink::Border border;
+    /** The non-destructive filter effects: the 2D stack, the 3D surface and
+     *  Instant 3D. */
+    Effects effects;
+    /** The named object style applied, or empty. The *name*, not a copy of
+     *  the style: changing the style's definition repaints every object using
+     *  it, which is the point of having one (`X5` p. 214). */
+    QString objectStyle;
+
     double cornerRadius = 0.0;
 
     QString text;
@@ -243,6 +271,15 @@ struct PageObject
     Pic::Settings picture;
     /** What a QR code says and how it is drawn, for ObjectType::QrCode. */
     Pic::QrSettings qr;
+
+    /** Every colour this object holds: its fill's key colours, its line's,
+     *  its effects', its text style's and a QR code's two. What the
+     *  publication palette collects (`X9` p. 95) and what Replace Colour
+     *  walks. */
+    QVector<Ink::Colour> colours() const;
+    /** Swap every use of @a from for @a to in this object. Returns how many
+     *  uses changed. */
+    int replaceColour(const Ink::Colour &from, const Ink::Colour &to);
 
     /** True for a picture frame with nothing in it — what §9.16's bar shows
      *  and what the preflight check flags. */
@@ -418,7 +455,9 @@ struct Layer
      *  home for notes to the printer. */
     bool printable = true;
     double opacity = 1.0;
-    /** The colour the Layers panel marks this layer's objects in. */
+    /** The colour the Layers panel marks this layer's objects in. A QColor
+     *  and not an Ink::Colour on purpose: it is screen furniture, it is never
+     *  ink, and it has no business in a separation. */
     QColor colour;
 
     QJsonObject toJson() const;
@@ -1046,6 +1085,119 @@ public:
     bool setQrSettings(const QString &id, const Pic::QrSettings &settings,
                        QString *error = nullptr);
 
+    // --- colour (parity H) ------------------------------------------------
+    // The implementation of this section is in Colours.cpp. It is the same
+    // class; Publication.cpp is long enough already.
+
+    /** The publication palette: its named swatches, the colours collected
+     *  from use, and the spot inks the job prints with. */
+    const Ink::Palette &palette() const { return m_palette; }
+    void setPalette(const Ink::Palette &palette);
+    /** Collect every colour the publication uses into the palette — the
+     *  Swatches panel's Add Used Colours, and what X9 does automatically
+     *  (`X9` p. 95). Returns how many were new. */
+    int collectUsedColours();
+    /** Every colour in the publication, deduplicated, in the order they are
+     *  met walking pages then masters: the objects, the text, and the named
+     *  text styles — which hold colour that is in the publication even where
+     *  nothing is using them yet, and which is what the Publication Palette
+     *  wants. */
+    QVector<Ink::Colour> coloursUsed() const;
+    /** The colours that are actually **on the page**: the objects, the text,
+     *  and the styles the text refers to, but not a style nothing uses. What
+     *  the plate list and `P8`'s separations are built from — an unused style
+     *  must not put a plate on the press. */
+    QVector<Ink::Colour> coloursOnPage() const;
+    /** Define or redefine a spot ink. Returns false for an ink with no
+     *  name. */
+    bool defineInk(const Ink::Spot &ink);
+    /** Turn an existing palette swatch into a spot colour (`X9` p. 96). */
+    bool makeSpot(const QString &swatchName);
+
+    /** Swap every use of @a from for @a to, through every object on every page
+     *  and master, every text run, the palette and the scheme — `X9` p. 96's
+     *  Replace Colour. Returns how many uses changed.
+     *
+     *  This is the operation that cannot be done at all by a pipeline that
+     *  stores colours as screen colours: "every use of this exact CMYK value"
+     *  is not a question an `#rrggbb` can answer. */
+    int replaceColour(const Ink::Colour &from, const Ink::Colour &to);
+
+    /** The publication's colour scheme — five numbered colours, applied
+     *  publication-wide (`X9` p. 97). */
+    const Ink::Scheme &scheme() const { return m_scheme; }
+    /** Apply @a scheme. Every object holding a scheme number is repainted by
+     *  this one call, because the object holds the number and not the colour.
+     *  Objects themselves are not touched, so this cannot be undone wrongly
+     *  and cannot drift. */
+    void setScheme(const Ink::Scheme &scheme);
+    /** Set one slot of the current scheme. */
+    void setSchemeColour(int slot, const Ink::Colour &colour);
+    /** Assign scheme numbers to a publication that was not built from a
+     *  template, by matching the colours already in use to the scheme's five
+     *  (`X9` p. 100's "how can you extend the current colour scheme to the new
+     *  objects"). The @a scheme's colours are matched to the publication's
+     *  most-used colours, nearest first. Returns how many uses were turned
+     *  into scheme references. */
+    int applySchemeToExistingColours(const Ink::Scheme &scheme);
+
+    /** Colour management: the profiles, the intent and the primary colour
+     *  mode. */
+    const Ink::CmsSettings &colourManagement() const { return m_cmsSettings; }
+    void setColourManagement(const Ink::CmsSettings &settings);
+    /** The engine the settings describe, built once and cached. */
+    const Ink::Cms &cms() const;
+    /** Everything a colour needs to be understood: this publication's
+     *  palette, its scheme and its colour management. Every call that draws or
+     *  separates a colour takes one of these. */
+    Ink::Context inkContext() const;
+
+    /** The plates this publication prints on: the process plates it actually
+     *  uses, then one per spot ink. What a separated print run and `P8`'s
+     *  preflight read. */
+    QStringList plates() const;
+
+    // --- object styles (parity H) -----------------------------------------
+    const QVector<ObjectStyle> &objectStyles() const { return m_objectStyles; }
+    const ObjectStyle *objectStyle(const QString &name) const;
+    /** Define or redefine a style. Redefining one **repaints every object
+     *  using it**, which is the whole reason an object stores a name. Returns
+     *  false for a style with no name. */
+    bool setObjectStyle(const ObjectStyle &style);
+    bool removeObjectStyle(const QString &name);
+    /** Apply the style called @a name to @a ids. Returns how many objects
+     *  changed. */
+    int applyObjectStyle(const QStringList &ids, const QString &name);
+    /** Save @a objectId's appearance as a style called @a name — the Styles
+     *  panel's Save Current as Style. */
+    bool saveObjectStyle(const QString &name, const QString &objectId,
+                         const QString &category = {});
+    /** Take the style off @a ids, leaving their appearance as it is — the
+     *  panel's Clear Style, and `X5` p. 215's Unlink. */
+    int clearObjectStyle(const QStringList &ids);
+    /** Re-read every object that uses @a name. Called by setObjectStyle();
+     *  public because the Styles panel's Update Style is the same operation.
+     *  Returns how many objects changed. */
+    int refreshObjectStyle(const QString &name);
+
+    // --- appearance, as operations on the selection ------------------------
+    /** Give @a ids this fill, line, transparency, border or effect stack.
+     *  Each returns how many objects changed. They are here rather than in
+     *  each surface that offers them because the Colour panel, the Swatches
+     *  panel, the Fill tool, the Format menu and the Styles panel all do the
+     *  same thing, and one of them doing it differently would be a bug nobody
+     *  would find. */
+    int setObjectFill(const QStringList &ids, const Ink::Fill &fill);
+    int setObjectStroke(const QStringList &ids, const Ink::Stroke &stroke);
+    int setObjectTransparency(const QStringList &ids, const Ink::Transparency &transparency);
+    int setObjectBorder(const QStringList &ids, const Ink::Border &border);
+    int setObjectEffects(const QStringList &ids, const Effects &effects);
+    /** Set the fill colour, keeping the fill's type — so applying a swatch to
+     *  an object with a gradient changes its start colour rather than
+     *  flattening it. */
+    int setObjectFillColour(const QStringList &ids, const Ink::Colour &colour);
+    int setObjectLineColour(const QStringList &ids, const Ink::Colour &colour);
+
     /** Run a composite operation as **one** change.
      *
      *  Between `beginBulk()` and `endBulk()` the change signals are held
@@ -1111,6 +1263,8 @@ private:
      *  the operations that are about frames rather than about one page. */
     QVector<PageObject *> allTextObjects();
     QVector<const PageObject *> allTextObjects() const;
+    /** The shared body of coloursUsed() and coloursOnPage(). */
+    QVector<Ink::Colour> colourSweep(bool includeUnusedStyles) const;
     /** The groups of the page or master being edited, to change. */
     QVector<Group> &mutableGroups();
     /** Drop groups nothing is in, free objects that name a group which is not
@@ -1126,6 +1280,18 @@ private:
     QVector<Page> m_pages;
     QVector<Master> m_masters;
     QHash<QString, QString> m_assets;
+
+    // --- colour (parity H) ------------------------------------------------
+    Ink::Palette m_palette = Ink::Palette::publicationPalette();
+    Ink::Scheme m_scheme;
+    QVector<ObjectStyle> m_objectStyles;
+    Ink::CmsSettings m_cmsSettings;
+    /** The engine, built from `m_cmsSettings` the first time a colour is
+     *  drawn and thrown away whenever the settings change. A cache, like the
+     *  text layouts: everything in it is derivable from the document, so undo
+     *  by snapshot still works. Behind a shared pointer because `cms()` hands
+     *  out a reference and a const method has to be able to build it. */
+    mutable std::shared_ptr<Ink::Cms> m_cms;
 
     // --- text -------------------------------------------------------------
     /** The stories, by id, and the order they were made in — so that a saved

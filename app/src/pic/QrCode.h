@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../colour/Colour.h"
+
 #include <QColor>
 #include <QJsonObject>
 #include <QMap>
@@ -137,8 +139,11 @@ struct QrSettings
     /** The light margin round the code, in modules. Four is the standard's
      *  minimum and §9.20's default. */
     int quietZone = 4;
-    QColor foreground = QColor(Qt::black);
-    QColor background = QColor(Qt::white);
+    /** The two colours a code is printed in. Ink::Colour and not QColor,
+     *  because a QR code on a two-colour job is printed in one of its two
+     *  inks like everything else on the page (parity H). */
+    Ink::Colour foreground = Ink::Colour::cmykPercent(0, 0, 0, 100);
+    Ink::Colour background = Ink::Colour::rgb(1, 1, 1);
     /** Keep the object square when it is resized. On by default, because a
      *  stretched QR code is one a scanner has to work at. */
     bool lockSquare = true;

@@ -239,15 +239,18 @@ void TestPagc::aLegacyFileOpens()
     QCOMPARE(text->style.columns, 2);
     QCOMPARE(text->style.family, QStringLiteral("Noto Sans"));
     // "" meant no fill, and a zero stroke width meant no line.
-    QVERIFY(!text->fill.isValid());
-    QVERIFY(!text->line.isValid());
+    QVERIFY(text->fill.isNone());
+    QVERIFY(text->line.isNone());
 
     const PageObject *shape = p->object(QStringLiteral("o2"));
     QVERIFY(shape);
     QCOMPARE(shape->type, ObjectType::Ellipse);
-    QCOMPARE(shape->fill, QColor(QStringLiteral("#9fc3d6")));
-    QCOMPARE(shape->line, QColor(QStringLiteral("#2b3a42")));
-    QVERIFY(shape->lineWidth > 0);
+    // A version 1 colour is an `#rrggbb`, so it reads as RGB and nothing is
+    // invented for it (docs/FORMATS.md §2.6).
+    QCOMPARE(shape->fill.colour().space, Ink::Space::Rgb);
+    QCOMPARE(shape->fill.colour().rgbApproximation(), QColor(QStringLiteral("#9fc3d6")));
+    QCOMPARE(shape->line.colour().rgbApproximation(), QColor(QStringLiteral("#2b3a42")));
+    QVERIFY(shape->line.width > 0);
 
     // An asset key became an `asset:` source, and the asset came with it, so
     // the picture is still there rather than an empty frame.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../colour/Pipeline.h"
 #include "../text/FontCatalogue.h"
 #include "../text/TextFormat.h"
 #include "../text/TextStyles.h"
@@ -55,6 +56,11 @@ public Q_SLOTS:
 protected:
     Doc::Publication *publication() const;
     TextEditor *editor() const;
+    /** The publication's palette, scheme and colour management, for drawing a
+     *  swatch of what the text actually is. An empty context when there is no
+     *  publication, which draws a named colour as the grey that says "no
+     *  palette" rather than crashing. */
+    Ink::Context inkContext() const;
     /** True while refresh() is running, so a control's valueChanged does not
      *  apply the value it was just given. */
     bool updating() const { return m_updating; }
@@ -100,7 +106,7 @@ private:
     QToolButton *m_underline = nullptr;
     QToolButton *m_strikethrough = nullptr;
     QToolButton *m_colour = nullptr;
-    QColor m_colourValue;
+    Ink::Colour m_colourValue;
     QDoubleSpinBox *m_tracking = nullptr;
     QDoubleSpinBox *m_kerning = nullptr;
     QCheckBox *m_gpos = nullptr;

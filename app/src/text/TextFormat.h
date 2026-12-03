@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../colour/Colour.h"
+
 #include <QColor>
 #include <QFont>
 #include <QJsonObject>
@@ -174,7 +176,14 @@ struct CharFormat
     std::optional<bool> underline;
     std::optional<UnderlineStyle> underlineStyle;
     std::optional<bool> strikethrough;
-    std::optional<QColor> colour;
+    /** The text's own colour, in whatever space it was authored in — an
+     *  Ink::Colour and not a QColor, because text is as much of a print
+     *  publication as a shape is and a headline set in a spot ink has to
+     *  separate onto that ink's plate (parity H, "Characters in text objects
+     *  can have a background fill, line, and text colour"). */
+    std::optional<Ink::Colour> colour;
+    /** The highlight behind the text — the Character panel's second swatch. */
+    std::optional<Ink::Colour> highlight;
     /** Tracking: thousandths of an em added between every character. */
     std::optional<double> tracking;
     /** Manual kerning for this run, thousandths of an em. Independent of
@@ -226,7 +235,9 @@ struct ResolvedChar
     bool underline = false;
     UnderlineStyle underlineStyle = UnderlineStyle::Single;
     bool strikethrough = false;
-    QColor colour = QColor(QStringLiteral("#1b2026"));
+    Ink::Colour colour = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
+    /** No colour means no highlight, which is the common case. */
+    Ink::Colour highlight;
     double tracking = 0;
     double kerning = 0;
     bool gposKerning = true;
