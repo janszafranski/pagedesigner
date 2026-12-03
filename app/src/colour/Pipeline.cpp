@@ -1,0 +1,249 @@
+#include "Pipeline.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace Ink {
+namespace {
+
+bool same(double a, double b)
+{
+    return std::abs(a - b) < 5e-7;
+}
+
+/** The ink a spot colour puts on its own plate, and the black it may add.
+ *
+ *  A tint of a spot ink is not a lighter ink: it is *less* of the same ink, and
+ *  the paper does the rest. That is why a spot's tint cannot be flattened in
+ *  Colour::tinted() — there is no channel to scale, only a coverage that
+ *  nothing but a separation knows about.
+ *
+ *  A negative tint — asking for a *darker* spot — cannot be done with one ink
+ *  at all. The honest answer is the printer's own: keep the ink at full
+ *  strength and add black over it, which is what @a addedBlack reports. */
+void spotCoverage(double tint, double *coverage, double *addedBlack)
+{
+    const double t = std::clamp(tint, -100.0, 100.0) / 100.0;
+    if (t >= 0) {
+        *coverage = 1.0 - t;
+        *addedBlack = 0.0;
+    } else {
+        *coverage = 1.0;
+        *addedBlack = -t;
+    }
+}
+
+} // namespace
+
+// ------------------------------------------------------------- separation
+
+double Separation::plate(const QString &name) const
+{
+    const QStringList process = processPlates();
+    const int at = process.indexOf(name);
+    if (at >= 0)
+        return this->process[at];
+    for (const auto &spot : spots)
+        if (spot.first == name)
+            return spot.second;
+    return 0.0;
+}
+
+double Separation::totalCoverage() const
+{
+    double total = 0;
+    for (double v : process)
+        total += v;
+    for (const auto &spot : spots)
+        total += spot.second;
+    return total;
+}
+
+bool Separation::isBlank() const
+{
+    return totalCoverage() < 5e-7 || alpha < 5e-7;
+}
+
+bool Separation::operator==(const Separation &o) const
+{
+    for (int i = 0; i < 4; ++i)
+        if (!same(process[i], o.process[i]))
+            return false;
+    if (spots.size() != o.spots.size())
+        return false;
+    for (int i = 0; i < spots.size(); ++i)
+        if (spots[i].first != o.spots[i].first || !same(spots[i].second, o.spots[i].second))
+            return false;
+    return same(alpha, o.alpha);
+}
+
+QStringList processPlates()
+{
+    return {QStringLiteral("Cyan"), QStringLiteral("Magenta"), QStringLiteral("Yellow"),
+            QStringLiteral("Black")};
+}
+
+QString processPlateName(int index)
+{
+    const QStringList plates = processPlates();
+    return index >= 0 && index < plates.size() ? plates.at(index) : QString();
+}
+
+// ---------------------------------------------------------------- resolve
+
+Colour resolve(const Colour &colour, const Context &context)
+{
+    if (colour.space != Space::Scheme)
+        return colour;
+    if (!context.scheme)
+        return Colour::none();
+
+    Colour slot = context.scheme->colourFor(colour.slot);
+    if (!slot.isSet())
+        return Colour::none();
+    // The slot's own tint and the reference's tint are both real: a scheme
+    // colour defined as a 20% tint, used at a further 50%, is both. They
+    // compose rather than one winning, which is what the two sliders in front
+    // of the user imply.
+    if (!qFuzzyIsNull(colour.tint)) {
+        if (slot.space == Space::Spot || slot.space == Space::Scheme) {
+            // A named colour in a slot keeps its name; the tints add, clamped.
+            slot.tint = std::clamp(slot.tint + colour.tint, -100.0, 100.0);
+        } else {
+            slot = slot.tinted().withTint(colour.tint);
+        }
+    }
+    if (!qFuzzyCompare(colour.alpha, 1.0))
+        slot = slot.withAlpha(slot.alpha * colour.alpha);
+    // A slot holding another slot is a file that has been hand-edited into a
+    // cycle. One level is resolved and that is the end of it.
+    if (slot.space == Space::Scheme)
+        return Colour::none();
+    return slot;
+}
+
+// ---------------------------------------------------------------- display
+
+QColor display(const Colour &colour, const Context &context)
+{
+    Colour c = resolve(colour, context);
+    if (!c.isSet())
+        return QColor();
+
+    if (c.space == Space::Spot) {
+        // The ink's fallback, at the coverage the tint asks for. A spot ink on
+        // screen is always a fallback: a monitor has no pot of gold ink.
+        const Spot *ink = context.palette ? context.palette->ink(c.spot) : nullptr;
+        if (!ink) {
+            // An ink the palette has never heard of — a file whose palette was
+            // edited away, or a publication opened beside a template that
+            // defined it. It is drawn in a mid grey that is obviously not a
+            // colour anyone chose, and it still separates onto its own plate:
+            // losing the swatch must not lose the plate.
+            QColor q(128, 128, 128);
+            q.setAlphaF(float(std::clamp(c.alpha, 0.0, 1.0)));
+            return q;
+        }
+        double coverage = 1.0;
+        double addedBlack = 0.0;
+        spotCoverage(c.tint, &coverage, &addedBlack);
+
+        Colour shown = ink->alternate;
+        // Less ink on paper is the fallback scaled towards the paper, which is
+        // what a positive tint on the fallback's own space already means.
+        if (!qFuzzyCompare(coverage, 1.0))
+            shown = shown.withTint((1.0 - coverage) * 100.0).tinted();
+        if (addedBlack > 0)
+            shown = shown.withTint(-addedBlack * 100.0).tinted();
+        shown = shown.withAlpha(shown.alpha * c.alpha);
+        return context.cms ? context.cms->displayColour(shown) : shown.rgbApproximation();
+    }
+
+    return context.cms ? context.cms->displayColour(c) : c.rgbApproximation();
+}
+
+// -------------------------------------------------------------- separate
+
+Separation separate(const Colour &colour, const Context &context)
+{
+    Separation out;
+    const Colour c = resolve(colour, context);
+    if (!c.isSet()) {
+        out.alpha = 0.0;
+        return out;
+    }
+    out.alpha = std::clamp(c.alpha, 0.0, 1.0);
+
+    if (c.space == Space::Spot) {
+        double coverage = 1.0;
+        double addedBlack = 0.0;
+        spotCoverage(c.tint, &coverage, &addedBlack);
+
+        if (!context.spotsToProcess) {
+            out.spots.append({c.spot, coverage});
+            if (addedBlack > 0)
+                out.process[3] = addedBlack;
+            return out;
+        }
+        // Converted on purpose: the ink's fallback, at that coverage, as
+        // process ink. The spot's identity is lost here *because the caller
+        // asked for it*, which is the only circumstance in which it is lost.
+        const Spot *ink = context.palette ? context.palette->ink(c.spot) : nullptr;
+        Colour flattened = ink ? ink->alternate : Colour::grey(0.5);
+        if (!qFuzzyCompare(coverage, 1.0))
+            flattened = flattened.withTint((1.0 - coverage) * 100.0);
+        Separation process = separate(flattened, Context{context.palette, context.scheme,
+                                                         context.cms, true});
+        process.alpha = out.alpha;
+        if (addedBlack > 0)
+            process.process[3] = std::min(1.0, process.process[3] + addedBlack);
+        return process;
+    }
+
+    if (context.cms) {
+        context.cms->toOutput(c, out.process);
+    } else {
+        // No management: Cms's own unmanaged path, without needing one built.
+        const Cms plain;
+        plain.toOutput(c, out.process);
+    }
+    return out;
+}
+
+QStringList platesFor(const QVector<Colour> &colours, const Context &context)
+{
+    bool used[4] = {false, false, false, false};
+    QStringList spots;
+    for (const Colour &colour : colours) {
+        const Separation s = separate(colour, context);
+        for (int i = 0; i < 4; ++i)
+            if (s.process[i] > 5e-7)
+                used[i] = true;
+        for (const auto &spot : s.spots)
+            if (spot.second > 5e-7 && !spots.contains(spot.first))
+                spots.append(spot.first);
+    }
+
+    QStringList out;
+    for (int i = 0; i < 4; ++i)
+        if (used[i])
+            out.append(processPlateName(i));
+
+    // Spot plates in the order the palette defines the inks, which is the
+    // order the printer was told about them in. An ink that is not in the
+    // palette still gets a plate, after the ones that are.
+    QStringList ordered;
+    if (context.palette) {
+        for (const QString &name : context.palette->inkNames())
+            if (spots.contains(name))
+                ordered.append(name);
+    }
+    QStringList unknown;
+    for (const QString &name : spots)
+        if (!ordered.contains(name))
+            unknown.append(name);
+    unknown.sort();
+    return out + ordered + unknown;
+}
+
+} // namespace Ink

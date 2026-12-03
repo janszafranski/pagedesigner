@@ -362,6 +362,129 @@ on. The seven content types each have their own field names
 to other people's conventions — `mailto:` is RFC 6068, a contact card is vCard
 3.0 and an event is an iCalendar `VEVENT`.
 
+### 2.6 The `P6` colour pipeline: a colour is not a string
+
+`format.version` is **3** from this phase on, and the reason is here. Up to
+version 2 a colour was `"#rrggbb"`. That is a screen colour, and this is a
+print application: it cannot hold "60% cyan, 25% magenta, 0% yellow, 8%
+black", and it cannot hold "House Gold at 40%" at all. A publication that
+stored its colours that way and converted them on the way out would have
+already thrown away the two things the printer needs — the author's own ink
+values, and the identity of every spot ink.
+
+So a colour is **an object, in the space it was authored in**:
+
+```json
+{ "space": "cmyk", "c": 0.6, "m": 0.25, "y": 0, "k": 0.08 }
+{ "space": "rgb",  "r": 0.106, "g": 0.125, "b": 0.149 }
+{ "space": "hsl",  "h": 205, "s": 0.7, "l": 0.42 }
+{ "space": "grey", "k": 0.4 }
+{ "space": "spot", "ink": "House Gold", "tint": 40 }
+{ "space": "scheme", "slot": 2 }
+{ "space": "registration" }
+"none"
+```
+
+Channels are fractions, 0…1, whatever the control in front of the user shows:
+60% cyan is `0.6`, and six decimal places are written, so the number that comes
+back out of the file is the number that was typed. Hue is in degrees. `tint`
+is −100…100 per cent, X9's shade/tint slider (`x9` p. 95), and `alpha` is
+written only when it is not 1.
+
+The rules that make the pipeline lossless, each of them tested in
+`app/tests/tst_colour.cpp`:
+
+- **The space is stored, never inferred.** A CMYK colour is CMYK in the file,
+  on the page and on the plate. Nothing converts it on the way.
+- **A tint is part of the colour**, not a second colour. It is applied in the
+  colour's own space — less ink for CMYK, more black for a shade — so a tinted
+  CMYK colour is still CMYK.
+- **A spot ink is a reference**, and its definition lives once, in the
+  palette. An ink the palette has lost still separates onto its own plate: a
+  missing swatch must not lose a plate.
+- **A scheme slot is a reference too.** The object holds the *number*, the
+  publication holds the scheme, and that indirection is the whole feature
+  (`x9` p. 97's paint-by-numbers). A resolved colour would be repainted once
+  and never again.
+- **RGB is display-time only.** `Ink::display()` is the only function in the
+  application that turns a publication's colour into a `QColor`, and nothing
+  stores what it returns.
+- **Separation is the other end**, not an export format: `Ink::separate()`
+  answers with coverage per plate — the four process plates, plus one per spot
+  ink.
+
+A **string** is still read, and is the only shape a version 1 or 2 file has:
+`"#rrggbb"` reads as `{"space": "rgb", …}` and `""` or `"none"` as no colour.
+It is marked RGB because that is what it was; no CMYK is invented for it,
+because an invented value would be indistinguishable from an authored one the
+next time the file was read.
+
+**The palette** is the publication's own, saved with it:
+
+```json
+"palette": {
+  "id": "publication", "name": "Publication Palette",
+  "swatches": [ { "name": "House Blue", "colour": { … }, "global": true },
+                { "colour": { "space": "cmyk", "c": 0.6, "m": 0, "y": 0.3, "k": 0.1 } } ],
+  "inks": [ { "name": "House Gold",
+              "alternate": { "space": "cmyk", "c": 0.2, "m": 0.3, "y": 0.8, "k": 0.1 },
+              "overprint": false } ]
+}
+```
+
+A swatch may be unnamed — that is a colour collected automatically from use,
+which is what X9's Publication Palette does (`x9` p. 95). An ink's
+`alternate` is what it falls back to where it cannot have a plate of its own:
+on screen, in an RGB export, and in a four-colour job whose printer asked for
+the spots to be converted. `overprint` is a property of the ink rather than of
+the object, because that is what it is — a varnish overprints and an opaque
+metallic does not.
+
+**No third-party ink book is shipped.** A commercial matching system's names
+and values are that company's data, and shipping them is exactly what
+`docs/CLEAN-ROOM.md` forbids. The application ships seven generic trade inks
+named by what they are — Gold, Silver, two fluorescents, Opaque White and two
+varnishes — and the user defines the rest.
+
+**The scheme** is five numbered colours, and the publication records which
+scheme it is on:
+
+```json
+"scheme": { "id": "harbour", "name": "Harbour",
+            "colours": [ { … }, { … }, { … }, { … }, { … } ] }
+```
+
+The guide describes eleven colours of which five are mainly used; the other
+six are PagePlus's hyperlink and visited-link colours, which belong to its web
+output and not to a page, so five is what the model carries. The preset
+schemes are **generated from a recipe** — a base hue, then a dark neutral, the
+base, a light wash, the complement and a muted neighbour — rather than listed,
+which keeps the set consistent and means no other product's palette was looked
+at to produce it.
+
+**Colour management** is a publication setting, and profiles are referred to by
+path rather than embedded: a profile is the printer's, it is often megabytes,
+and a publication carrying a copy would go stale the moment the printer sent a
+new one. `P8`'s PDF/X export embeds the output profile in the PDF, which is
+where it belongs.
+
+```json
+"colourManagement": {
+  "enabled": true, "primary": "cmyk",
+  "rgbProfile": "/usr/share/color/icc/sRGB.icc",
+  "cmykProfile": "/home/jan/profiles/press.icc",
+  "intent": "relative", "blackPointCompensation": true, "convertImages": true
+}
+```
+
+`primary` is the publication's primary colour mode from Publication Setup ▸
+Intent (`x9` p. 10) — what a new colour is authored in, not a conversion
+applied to anything. `convertImages` is `X5`'s "allow or ignore image colour
+conversion to the document's working space" (`x5` p. 680). Management is
+**off** by default and the textbook conversions in `Colour.cpp` are used
+instead; that is a real mode, not a failure, and `Ink::Cms::isManaged()` says
+which one is running so that nothing has to guess.
+
 ### 2.2 What is written where
 
 Objects live on a page or on a master. Master objects are drawn under the
@@ -518,10 +641,7 @@ own (section C) and belongs with PDF export in `P8`.
 
 ## 6. Still open
 
-**Colour.** `docs/STACK.md` lists CMYK, spot colour and ICC as parity
-requirements (section H, `P6`) and notes that `QColor` is RGB. This phase
-stores colours as `#rrggbb` and that is **not** the answer — it is what a phase
-with no colour model can honestly write. When `P6` lands the colour pipeline,
-an object's colour becomes an object rather than a string, `format.version`
-goes to 3, and a version 2 file reads as sRGB. That is a schema change and will
-be written here before it is written in code.
+**Colour** was open until `P6` and is now §2.6: a colour is an object in the
+space it was authored in, `format.version` is 3, and a version 1 or 2 file's
+`"#rrggbb"` reads as RGB. That is what this section said would happen, and it
+is what happened.

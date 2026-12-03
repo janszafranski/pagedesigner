@@ -42,6 +42,16 @@ set(APP_SOURCES
     src/Tokens.h
     src/UiSpec.cpp
     src/UiSpec.h
+    src/colour/Cms.cpp
+    src/colour/Cms.h
+    src/colour/Colour.cpp
+    src/colour/Colour.h
+    src/colour/Palette.cpp
+    src/colour/Palette.h
+    src/colour/Pipeline.cpp
+    src/colour/Pipeline.h
+    src/colour/Scheme.cpp
+    src/colour/Scheme.h
     src/doc/Arrange.cpp
     src/doc/Curve.cpp
     src/doc/Curve.h
@@ -159,6 +169,26 @@ else()
     message(STATUS "spell check: Hunspell not found, building without it\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed hunspell hunspell-en_gb\n"
                    "   Debian/Ubuntu: sudo apt install libhunspell-dev hunspell-en-gb")
+endif()
+
+# ---------------------------------------------------------------- littlecms
+# ICC colour management (parity H). Optional for the same reason Hunspell is:
+# a profile is a system file, LittleCMS is a system library, and a machine
+# without it is a machine where the application uses the textbook colour
+# conversions and says so — Ink::Cms::isSupported() reports which build this
+# is, and the Colour panel's out-of-gamut mark and the Options dialog both
+# read it. Nothing is vendored and no profile is shipped.
+find_path(LCMS2_INCLUDE_DIR lcms2.h)
+find_library(LCMS2_LIBRARY NAMES lcms2 lcms2_static)
+if(LCMS2_INCLUDE_DIR AND LCMS2_LIBRARY)
+    message(STATUS "colour management: LittleCMS at ${LCMS2_LIBRARY}")
+    target_include_directories(pagedesigner-core PRIVATE ${LCMS2_INCLUDE_DIR})
+    target_link_libraries(pagedesigner-core PRIVATE ${LCMS2_LIBRARY})
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_LCMS)
+else()
+    message(STATUS "colour management: LittleCMS not found, building without ICC support\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed lcms2\n"
+                   "   Debian/Ubuntu: sudo apt install liblcms2-dev")
 endif()
 
 qt_add_resources(pagedesigner-core "spec"
