@@ -2104,15 +2104,15 @@
       "items": [
         {
           "kind": "item",
-          "label": "Bring to Front `[Ctrl+Shift+]]`",
-          "id": "bring-to-front-ctrl-shift",
-          "shortcut": null
+          "label": "Bring to Front",
+          "id": "bring-to-front",
+          "shortcut": "Ctrl+Shift+]"
         },
         {
           "kind": "item",
-          "label": "Forward One `[Ctrl+]]`",
-          "id": "forward-one-ctrl",
-          "shortcut": null
+          "label": "Forward One",
+          "id": "forward-one",
+          "shortcut": "Ctrl+]"
         },
         {
           "kind": "item",
@@ -12905,6 +12905,20 @@
       "openedFrom": "Pages panel",
       "phase": "P2",
       "shape": "insert or delete several pages in one operation"
+    },
+    {
+      "section": "14.31",
+      "window": "Replicate",
+      "openedFrom": "Edit menu `[Ctrl+Shift+D]`",
+      "phase": "P4",
+      "shape": "step and repeat: how many across and down, the step or the gap between the copies, and a staggered row"
+    },
+    {
+      "section": "14.32",
+      "window": "Rotate and Shear",
+      "openedFrom": "Arrange menu",
+      "phase": "P4",
+      "shape": "the numeric form of the Rotate tool: angle, which of the nine points it turns about, and the two shears (`x5` p. 76)"
     }
   ],
   "counts": {

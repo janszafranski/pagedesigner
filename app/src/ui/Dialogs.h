@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 class QWidget;
 
@@ -42,5 +43,15 @@ bool headersAndFooters(QWidget *parent, Doc::Publication *publication, Doc::Undo
  *  finds the objects that repeat across pages and offers to promote them. */
 bool moveRepeatedObjectsToMaster(QWidget *parent, Doc::Publication *publication,
                                  Doc::UndoStack *undo);
+
+/** §14.31 Replicate: Edit ▸ Replicate's step and repeat — how many across and
+ *  down, the step or the gap between the copies, and a staggered row. */
+bool replicate(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+               const QStringList &selection);
+
+/** §14.32 Rotate and Shear: the numeric form of what the Rotate tool does on
+ *  the page (`X5` p. 76). @a centre is the pivot the canvas is using. */
+bool rotateAndShear(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                    const QStringList &selection);
 
 } // namespace Dialogs

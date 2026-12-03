@@ -250,6 +250,11 @@ struct PageObject
      *  what you see and the other is where the text goes (parity E). */
     Curve clip;
 
+    /** Scale the geometry the box does not describe — the curve's nodes, the
+     *  crop outline and the warp mesh — by the same factors a resize applies
+     *  to the box. Without it a resized curve keeps its old nodes inside a new
+     *  box, which is a shape that has come away from its handles. */
+    void scaleGeometry(double sx, double sy);
     /** The transform the object's own geometry sits under: its rotation, its
      *  shear and its flips, about the box's centre. Everything that has to
      *  agree about where an object is — the bounds, the hit test, the
@@ -829,12 +834,26 @@ public:
     };
     /** Align @a ids. Returns how many objects moved. */
     int alignObjects(const QStringList &ids, AlignEdge edge, AlignTo relativeTo);
+    /** What a distribution makes equal: the gaps between the objects, or the
+     *  distance between one of their edges or their centres. Space Evenly
+     *  Across is `Gaps`; the Align panel's Distribute Horizontally run is the
+     *  other three (UI spec §11.3). */
+    enum class DistributeBy {
+        Gaps,
+        LeadingEdges,
+        Centres,
+        TrailingEdges,
+    };
     /** Space @a ids evenly along @a axis. A @a spacing of less than zero
      *  divides the space they already occupy; zero or more sets an explicit
-     *  gap between them, which is the Align panel's Spacing field. Returns how
-     *  many moved. */
+     *  gap between them, which is the Align panel's Spacing field and which
+     *  only applies to `Gaps`. Returns how many moved. */
     int distributeObjects(const QStringList &ids, Qt::Orientation axis, AlignTo relativeTo,
-                          double spacing = -1.0);
+                          double spacing = -1.0, DistributeBy by = DistributeBy::Gaps);
+    /** Move @a ids by @a delta, leaving locked objects alone. Returns how many
+     *  moved. The arithmetic of "move this lot" belongs here rather than in
+     *  each surface that offers it. */
+    int moveObjects(const QStringList &ids, const QPointF &delta);
     /** The rectangle @a relativeTo names, for the current page. */
     QRectF alignmentRect(const QStringList &ids, AlignTo relativeTo) const;
     /** The bounding box of @a ids on the current page. */

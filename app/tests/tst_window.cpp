@@ -28,6 +28,8 @@
 #include <QSignalSpy>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QMouseEvent>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QSet>
 #include <QTest>
@@ -123,9 +125,34 @@ private Q_SLOTS:
     void artisticTextScalesItsTypeWithItsBox();
     void aHundredPageBookFlowsAndReopensIdentically();
 
+    // --- P4: objects, curves, Smart Shapes and the warp (parity B and I) ---
+    void thePencilDrawsACurveItFits();
+    void thePenPlacesNodesAndClosesTheCurve();
+    void theStraightLineToolConstrainsItsAngle();
+    void nodesDragOnTheCanvas();
+    void theCurveBarEditsTheNodes();
+    void aSmartShapeSliderHandleChangesTheShape();
+    void theRotateToolTurnsAndShearsTheSelection();
+    void theMeshWarpToolWarpsTheSelection();
+    void theArrangeMenuOrdersTheSelection();
+    void aGroupSelectsAsOneAndIsEnteredAndLeft();
+    void theArrangeMenuAlignsAndDistributes();
+    void theTransformPanelMovesAndSizesTheSelection();
+    void theAlignPanelAlignsTheSelection();
+    void tabStepsThroughTheObjects();
+    void theToolFeedbackReportsLiveValues();
+    void theContextToolbarSwapsToTheObjectBars();
+    void theUndoCensusCoversEveryObjectOperation();
+    void everyCanvasGestureIsOneUndoEntry();
+
 private:
     /** The rail button for a tool id, as the user would click. */
     QToolButton *railButton(MainWindow *w, const QString &id) const;
+    /** Choose a tool the way a person does: the rail button when the tool has
+     *  a slot of its own, and the flyout entry when it is a member of one
+     *  (§7.1 — the Pen, the Rotate tool and the 24 Smart Shapes are all
+     *  members rather than slots). */
+    void chooseTool(MainWindow *w, const QString &id) const;
     void dragOnCanvas(CanvasView *canvas, const QPointF &fromPage, const QPointF &toPage,
                       Qt::KeyboardModifiers modifiers = Qt::NoModifier) const;
 
@@ -160,6 +187,34 @@ QToolButton *TestWindow::railButton(MainWindow *w, const QString &id) const
     return w->findChild<QToolButton *>(QStringLiteral("tool:%1").arg(id));
 }
 
+void TestWindow::chooseTool(MainWindow *w, const QString &id) const
+{
+    if (QToolButton *b = railButton(w, id)) {
+        b->click();
+        QCOMPARE(w->activeTool(), id);
+        return;
+    }
+    const UiSpec::ToolSlot *slot = UiSpec::slotForTool(id);
+    QVERIFY2(slot, qPrintable(id));
+    QToolButton *b = railButton(w, slot->id);
+    QVERIFY2(b && b->menu(), qPrintable(slot->id));
+    QString label;
+    for (const UiSpec::ToolMember &m : slot->members) {
+        if (m.id == id)
+            label = m.label;
+    }
+    QVERIFY2(!label.isEmpty(), qPrintable(id));
+    for (QAction *a : b->menu()->actions()) {
+        if (a->text() != label)
+            continue;
+        QVERIFY2(a->isEnabled(), qPrintable(id));
+        a->trigger();
+        QCOMPARE(w->activeTool(), id);
+        return;
+    }
+    QFAIL(qPrintable(QStringLiteral("no flyout entry for %1").arg(id)));
+}
+
 void TestWindow::dragOnCanvas(CanvasView *canvas, const QPointF &fromPage,
                               const QPointF &toPage, Qt::KeyboardModifiers modifiers) const
 {
@@ -170,7 +225,17 @@ void TestWindow::dragOnCanvas(CanvasView *canvas, const QPointF &fromPage,
     // only interesting when there is something to coalesce.
     for (int step = 1; step <= 4; ++step) {
         const QPoint at = from + (to - from) * step / 4;
-        QTest::mouseMove(canvas->viewport(), at);
+        if (modifiers == Qt::NoModifier) {
+            QTest::mouseMove(canvas->viewport(), at);
+        } else {
+            // QTest::mouseMove sends no modifiers, and a Shift-drag is held
+            // down *during* the moves — so the move is posted the way the
+            // window system posts one.
+            QMouseEvent move(QEvent::MouseMove, QPointF(at),
+                             canvas->viewport()->mapToGlobal(QPointF(at)), Qt::NoButton,
+                             Qt::LeftButton, modifiers);
+            QApplication::sendEvent(canvas->viewport(), &move);
+        }
         QApplication::processEvents();
     }
     QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, modifiers, to);
@@ -719,13 +784,16 @@ void TestWindow::drawingAFrameMakesAnObject()
     w.action(QStringLiteral("edit.undo"))->trigger();
     QCOMPARE(w.publication()->objects().size(), 0);
 
-    // A shape tool draws a shape, not a text frame.
+    // A shape tool draws a shape, not a text frame — and since `P4` it draws
+    // a Smart Shape, which is a shape that is still a shape: its id and its
+    // parameters are what it is.
     w.action(QStringLiteral("edit.redo"))->trigger();
     w.canvas()->endTextEdit();
     railButton(&w, QStringLiteral("smart-shapes"))->click();
     dragOnCanvas(w.canvas(), QPointF(320, 300), QPointF(420, 400));
     QCOMPARE(w.publication()->objects().size(), 2);
-    QCOMPARE(w.publication()->objects().last().type, ObjectType::Rectangle);
+    QCOMPARE(w.publication()->objects().last().type, ObjectType::SmartShape);
+    QCOMPARE(w.publication()->objects().last().shapeId, QStringLiteral("rectangle"));
 }
 
 void TestWindow::clickingSelectsAndClickingAwayDeselects()
@@ -2748,6 +2816,1041 @@ void TestWindow::aHundredPageBookFlowsAndReopensIdentically()
             QCOMPARE(after.at(i)->start, before.at(i).first);
             QCOMPARE(after.at(i)->baseline, before.at(i).second);
         }
+    }
+}
+
+
+// --------------------------- P4: objects, curves, shapes and the warp -------
+// Everything in this section drives the running window with real events. The
+// rule in docs/FEATURE-PARITY.md is that a box is ticked when the behaviour
+// works in the running application — so the Pencil is tested by drawing with
+// it, and a node is tested by dragging it.
+
+namespace {
+
+/** A window with a page, fitted, ready to be drawn on. */
+struct Scene
+{
+    explicit Scene(MainWindow *window)
+        : w(window)
+    {
+        w->resize(1200, 900);
+        w->show();
+        w->canvas()->zoomToFitPage();
+    }
+    MainWindow *w;
+
+    QString shape(const QString &id, const QRectF &box)
+    {
+        PageObject o;
+        o.type = ObjectType::SmartShape;
+        o.shapeId = id;
+        o.shapeParameters = Doc::Shapes::defaults(id);
+        o.box = box;
+        o.fill = QColor(QStringLiteral("#e4edfb"));
+        return w->publication()->addObject(o);
+    }
+    QString curve(const QRectF &box)
+    {
+        PageObject o;
+        o.type = ObjectType::Curves;
+        o.box = box;
+        o.line = Qt::black;
+        o.lineWidth = 1;
+        o.curve = Doc::Curve::polygon(QPolygonF() << QPointF(0, 0)
+                                                  << QPointF(box.width(), 0)
+                                                  << QPointF(box.width(), box.height())
+                                                  << QPointF(0, box.height()));
+        return w->publication()->addObject(o);
+    }
+};
+
+} // namespace
+
+void TestWindow::thePencilDrawsACurveItFits()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    chooseTool(&w, QStringLiteral("pencil"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("pencil"));
+
+    // A freehand arc, drawn as a stream of moves the way a hand would.
+    CanvasView *canvas = w.canvas();
+    const QPoint from = canvas->toViewport(QPointF(80, 400)).toPoint();
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, from);
+    for (int i = 1; i <= 40; ++i) {
+        const double x = 80 + i * 6.0;
+        const double y = 400 - 60 * qSin(M_PI * i / 40.0);
+        QTest::mouseMove(canvas->viewport(), canvas->toViewport(QPointF(x, y)).toPoint());
+    }
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(QPointF(320, 400)).toPoint());
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject &drawn = w.publication()->objects().first();
+    QCOMPARE(drawn.type, ObjectType::Curves);
+    // The fit keeps the shape and drops the samples: forty moves do not become
+    // forty nodes.
+    QVERIFY2(drawn.curve.nodeCount() >= 3 && drawn.curve.nodeCount() <= 20,
+             qPrintable(QStringLiteral("%1 nodes").arg(drawn.curve.nodeCount())));
+    QVERIFY(drawn.curve.subpaths.first().nodes.first().type == Doc::NodeType::Smooth);
+    QVERIFY(drawn.box.width() > 180);
+    // The arc rose off the line it started on, so the curve has height.
+    QVERIFY(drawn.box.height() > 20);
+
+    // One undo entry, and the tool went back to Pointer as every creation
+    // tool does.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 0);
+}
+
+void TestWindow::thePenPlacesNodesAndClosesTheCurve()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+
+    chooseTool(&w, QStringLiteral("pen"));
+    QCOMPARE(canvas->tool(), QStringLiteral("pen"));
+
+    const auto click = [&](const QPointF &at) {
+        QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          canvas->toViewport(at).toPoint());
+        QApplication::processEvents();
+    };
+    click(QPointF(100, 500));
+    QVERIFY(canvas->isDrawingCurve());
+    // Nothing is on the page yet: the curve is being drawn, not drawn.
+    QCOMPARE(w.publication()->objects().size(), 0);
+    click(QPointF(220, 440));
+    click(QPointF(300, 540));
+
+    // Clicking the first node again closes the curve and finishes it.
+    click(QPointF(100, 500));
+    QVERIFY(!canvas->isDrawingCurve());
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject &pen = w.publication()->objects().first();
+    QCOMPARE(pen.type, ObjectType::Curves);
+    QCOMPARE(pen.curve.nodeCount(), 3);
+    QVERIFY(pen.curve.subpaths.first().closed);
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // Escape throws an unfinished curve away rather than leaving a stub.
+    chooseTool(&w, QStringLiteral("pen"));
+    click(QPointF(400, 500));
+    click(QPointF(460, 560));
+    QVERIFY(canvas->isDrawingCurve());
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    QApplication::processEvents();
+    QVERIFY(!canvas->isDrawingCurve());
+    QCOMPARE(w.publication()->objects().size(), 1);
+    QCOMPARE(w.undoStack()->count(), 1);
+}
+
+void TestWindow::theStraightLineToolConstrainsItsAngle()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    chooseTool(&w, QStringLiteral("straight-line"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("straight-line"));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    // A free drag follows the pointer.
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(300, 170));
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject &free = w.publication()->objects().first();
+    QCOMPARE(free.type, ObjectType::Curves);
+    QCOMPARE(free.curve.nodeCount(), 2);
+    QVERIFY(qAbs(free.box.height() - 70) < 6);
+
+    // Shift constrains to the 15° increment the bar's Constrain field names,
+    // so a drag that is nearly horizontal comes out exactly horizontal.
+    chooseTool(&w, QStringLiteral("straight-line"));
+    dragOnCanvas(w.canvas(), QPointF(100, 300), QPointF(300, 310), Qt::ShiftModifier);
+    QCOMPARE(w.publication()->objects().size(), 2);
+    QVERIFY2(w.publication()->objects().last().box.height() < 1.5,
+             qPrintable(QStringLiteral("height %1")
+                            .arg(w.publication()->objects().last().box.height())));
+
+    // Free lets the same drag be what it was.
+    w.canvas()->setConstrainAngle(0);
+    chooseTool(&w, QStringLiteral("straight-line"));
+    dragOnCanvas(w.canvas(), QPointF(100, 500), QPointF(300, 510), Qt::ShiftModifier);
+    QVERIFY(w.publication()->objects().last().box.height() > 5);
+}
+
+void TestWindow::nodesDragOnTheCanvas()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString id = scene.curve(QRectF(100, 100, 200, 200));
+    canvas->setSelection({id});
+    // One selected curve puts its nodes on the canvas — §7.1's decision that
+    // the Pointer does node editing, so there is nothing to switch into.
+    QCOMPARE(canvas->nodeEditTarget(), id);
+
+    // Click the top-left node, then drag it out to the left.
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(QPointF(100, 100)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(canvas->nodeSelection().size(), 1);
+    QCOMPARE(canvas->nodeSelection().first(), 0);
+
+    const int before = w.undoStack()->count();
+    dragOnCanvas(canvas, QPointF(100, 100), QPointF(40, 60));
+    const PageObject *edited = w.publication()->object(id);
+    QVERIFY(edited);
+    // The box followed the node, because the box is the curve's bounding box.
+    QVERIFY2(qAbs(edited->box.left() - 40) < 4 && qAbs(edited->box.top() - 60) < 4,
+             qPrintable(QStringLiteral("box at %1,%2")
+                            .arg(edited->box.left())
+                            .arg(edited->box.top())));
+    QCOMPARE(edited->curve.nodeCount(), 4);
+    // One drag, one undo entry — the whole drag coalesces.
+    QCOMPARE(w.undoStack()->count(), before + 1);
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QVERIFY(qAbs(w.publication()->object(id)->box.left() - 100) < 1);
+
+    // A double-click on a segment adds a node where it landed.
+    canvas->setSelection({id});
+    QTest::mouseDClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       canvas->toViewport(QPointF(200, 100)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->curve.nodeCount(), 5);
+}
+
+void TestWindow::theCurveBarEditsTheNodes()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+
+    const QString id = scene.curve(QRectF(100, 100, 200, 200));
+    canvas->setSelection({id});
+    canvas->setNodeSelection({0});
+
+    // Every operation on §9.25's zone C, through the canvas's own API — which
+    // is what the Curve bar's buttons call.
+    QVERIFY(canvas->setSelectedNodeType(Doc::NodeType::Smooth));
+    QCOMPARE(w.publication()->object(id)->curve.node(0)->type, Doc::NodeType::Smooth);
+    QVERIFY(canvas->setSelectedNodeType(Doc::NodeType::Symmetric));
+    QCOMPARE(w.publication()->object(id)->curve.node(0)->type, Doc::NodeType::Symmetric);
+
+    QVERIFY(canvas->addNodeToSelectedSegment());
+    QCOMPARE(w.publication()->object(id)->curve.nodeCount(), 5);
+    QCOMPARE(canvas->nodeSelection(), QVector<int>({1}));
+
+    QVERIFY(canvas->deleteSelectedNodes());
+    QCOMPARE(w.publication()->object(id)->curve.nodeCount(), 4);
+
+    // Breaking a closed curve opens it at the node; reversing and closing put
+    // it back together.
+    canvas->setNodeSelection({1});
+    QVERIFY(canvas->breakSelectedCurve());
+    QVERIFY(!w.publication()->object(id)->curve.subpaths.first().closed);
+    QVERIFY(canvas->reverseSelectedCurve());
+    QVERIFY(canvas->closeSelectedCurve());
+    QVERIFY(w.publication()->object(id)->curve.subpaths.first().closed);
+
+    QVERIFY(canvas->smoothSelectedNodes());
+    QVERIFY(w.publication()->object(id)->curve.node(1)->hasOut());
+
+    // Node X and Y move the node to a page position.
+    canvas->setNodeSelection({0});
+    const QPointF was = canvas->selectedNodePosition();
+    QVERIFY(canvas->moveSelectedNode(was + QPointF(0, -30)));
+    QVERIFY(qAbs(canvas->selectedNodePosition().y() - (was.y() - 30)) < 0.5);
+
+    canvas->selectAllNodes();
+    QCOMPARE(canvas->nodeSelection().size(),
+             w.publication()->object(id)->curve.nodeCount());
+
+    // Every one of those was its own undo entry, and undoing the lot gets
+    // back to the four-node square it started as.
+    while (w.undoStack()->canUndo())
+        w.undoStack()->undo();
+    QCOMPARE(w.publication()->object(id)->curve.nodeCount(), 4);
+    QVERIFY(w.publication()->object(id)->curve.subpaths.first().closed);
+}
+
+void TestWindow::aSmartShapeSliderHandleChangesTheShape()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 160));
+    canvas->setSelection({id});
+    QCOMPARE(w.publication()->object(id)->shapeParameters.value(0), 0.0);
+
+    // The corner-radius handle starts at the box's top left and slides half
+    // way across it. Dragging it a quarter of the way is a quarter of the
+    // parameter.
+    QPointF handle;
+    QVERIFY(Doc::Shapes::handle(QStringLiteral("rectangle"), QSizeF(200, 160),
+                                w.publication()->object(id)->shapeParameters, 0, &handle));
+    const QPointF origin(100, 100);
+    dragOnCanvas(canvas, origin + handle, origin + QPointF(50, 0));
+    const double value = w.publication()->object(id)->shapeParameters.value(0);
+    QVERIFY2(qAbs(value - 0.5) < 0.06, qPrintable(QStringLiteral("parameter %1").arg(value)));
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // The gallery swaps a selected shape in place, keeping its box — §9.24's
+    // own note, and the reason the shape stays a shape.
+    const QRectF box = w.publication()->object(id)->box;
+    QVERIFY(canvas->swapShape(QStringLiteral("star-5")));
+    QCOMPARE(w.publication()->object(id)->shapeId, QStringLiteral("star-5"));
+    QCOMPARE(w.publication()->object(id)->box, box);
+    // And the new shape's own parameters came with it.
+    QCOMPARE(w.publication()->object(id)->shapeParameters,
+             Doc::Shapes::defaults(QStringLiteral("star-5")));
+}
+
+void TestWindow::theRotateToolTurnsAndShearsTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(200, 200, 200, 100));
+    canvas->setSelection({id});
+    chooseTool(&w, QStringLiteral("rotate"));
+    QCOMPARE(canvas->tool(), QStringLiteral("rotate"));
+
+    // Dragging from the right of the centre round to below it is a quarter
+    // turn. The pivot starts at the selection's centre.
+    const QPointF centre(300, 250);
+    dragOnCanvas(canvas, centre + QPointF(80, 0), centre + QPointF(0, 80));
+    const double angle = w.publication()->object(id)->rotation;
+    QVERIFY2(qAbs(angle - 90) < 2, qPrintable(QStringLiteral("turned %1°").arg(angle)));
+    QCOMPARE(w.undoStack()->count(), 1);
+    // The box did not move: one object turns on the spot.
+    QVERIFY(qAbs(w.publication()->object(id)->box.center().x() - 300) < 1);
+
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->object(id)->rotation, 0.0);
+
+    // A side handle shears instead of turning — the Rotate tool's other
+    // gesture (`X5` p. 76).
+    const QRectF box = w.publication()->object(id)->box;
+    dragOnCanvas(canvas, QPointF(box.center().x(), box.top()),
+                 QPointF(box.center().x() + 40, box.top()));
+    QVERIFY2(qAbs(w.publication()->object(id)->shearX) > 10,
+             qPrintable(QStringLiteral("sheared %1°")
+                            .arg(w.publication()->object(id)->shearX)));
+    QCOMPARE(w.publication()->object(id)->rotation, 0.0);
+}
+
+void TestWindow::theMeshWarpToolWarpsTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 200));
+    canvas->setSelection({id});
+    chooseTool(&w, QStringLiteral("mesh-warp"));
+    QCOMPARE(canvas->warpTarget(), id);
+
+    // The first press on an unwarped object gives it a mesh to drag.
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(QPointF(200, 200)).toPoint());
+    QApplication::processEvents();
+    QVERIFY(w.publication()->object(id)->mesh.isSet());
+    QCOMPARE(w.publication()->object(id)->mesh.columns, 2);
+    QCOMPARE(w.publication()->object(id)->mesh.points.size(), 9);
+    const int afterMesh = w.undoStack()->count();
+
+    // Dragging the middle of the top edge upwards warps the shape out of its
+    // own box, which is what an envelope does.
+    dragOnCanvas(canvas, QPointF(200, 100), QPointF(200, 40));
+    const PageObject *warped = w.publication()->object(id);
+    QVERIFY(warped->mesh.isOn());
+    QCOMPARE(warped->mesh.preset, QStringLiteral("custom"));
+    QVERIFY2(warped->bounds().top() < 70,
+             qPrintable(QStringLiteral("top at %1").arg(warped->bounds().top())));
+    QCOMPARE(w.undoStack()->count(), afterMesh + 1);
+
+    // A preset replaces the envelope, and Remove Warp gives back exactly the
+    // shape that was there.
+    QVERIFY(canvas->applyWarpPreset(QStringLiteral("perspective-left")));
+    QCOMPARE(w.publication()->object(id)->mesh.preset, QStringLiteral("perspective-left"));
+    QVERIFY(canvas->setWarpEnabled(false));
+    QVERIFY(!w.publication()->object(id)->mesh.isOn());
+    QVERIFY(w.publication()->object(id)->mesh.isSet());
+    QVERIFY(canvas->removeWarp());
+    QVERIFY(!w.publication()->object(id)->mesh.isSet());
+    QCOMPARE(w.publication()->object(id)->bounds(), QRectF(100, 100, 200, 200));
+}
+
+void TestWindow::theArrangeMenuOrdersTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 100));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(150, 150, 100, 100));
+    const QString c = scene.shape(QStringLiteral("triangle"), QRectF(200, 200, 100, 100));
+    const auto order = [&w] {
+        QStringList ids;
+        for (const PageObject &o : w.publication()->objects())
+            ids.append(o.id);
+        return ids;
+    };
+    QCOMPARE(order(), QStringList({a, b, c}));
+
+    w.canvas()->setSelection({a});
+    w.action(QStringLiteral("arrange.bring-to-front"))->trigger();
+    QCOMPARE(order(), QStringList({b, c, a}));
+    w.action(QStringLiteral("arrange.back-one"))->trigger();
+    QCOMPARE(order(), QStringList({b, a, c}));
+    w.action(QStringLiteral("arrange.send-to-back"))->trigger();
+    QCOMPARE(order(), QStringList({a, b, c}));
+    w.action(QStringLiteral("arrange.forward-one"))->trigger();
+    QCOMPARE(order(), QStringList({b, a, c}));
+
+    // Four operations, four undo entries, and undoing them all gets the
+    // original order back.
+    QCOMPARE(w.undoStack()->count(), 4);
+    while (w.undoStack()->canUndo())
+        w.undoStack()->undo();
+    QCOMPARE(order(), QStringList({a, b, c}));
+
+    // The Arrange toolbar's buttons are the same commands, not a second copy
+    // of them.
+    QToolButton *front =
+        w.findChild<QToolButton *>(QStringLiteral("arrangeToolbar:Bring to Front"));
+    QVERIFY(front);
+    QCOMPARE(front->defaultAction(), w.action(QStringLiteral("arrange.bring-to-front")));
+}
+
+void TestWindow::aGroupSelectsAsOneAndIsEnteredAndLeft()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(220, 100, 80, 80));
+    canvas->setSelection({a, b});
+    w.action(QStringLiteral("arrange.group"))->trigger();
+    QCOMPARE(w.publication()->groups().size(), 1);
+    QCOMPARE(canvas->selection().size(), 2);
+
+    // Clicking one member selects the group: a group is one thing on the page.
+    canvas->clearSelection();
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(QPointF(140, 140)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(canvas->selection().size(), 2);
+
+    // Entering the group narrows it to the member that was clicked.
+    w.action(QStringLiteral("arrange.enter-group"))->trigger();
+    QVERIFY(!canvas->groupContext().isEmpty());
+    QCOMPARE(canvas->selection().size(), 1);
+    canvas->clearSelection();
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(QPointF(140, 140)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(canvas->selection(), QStringList({a}));
+
+    w.action(QStringLiteral("arrange.leave-group"))->trigger();
+    QVERIFY(canvas->groupContext().isEmpty());
+    QCOMPARE(canvas->selection().size(), 2);
+
+    // Moving the group moves both members as one drag and one undo entry.
+    const int before = w.undoStack()->count();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    dragOnCanvas(canvas, QPointF(140, 140), QPointF(190, 190));
+    QCOMPARE(w.undoStack()->count(), before + 1);
+    QVERIFY(qAbs(w.publication()->object(a)->box.left() - 150) < 4);
+    QVERIFY(qAbs(w.publication()->object(b)->box.left() - 270) < 4);
+
+    // Ungrouping leaves the objects where they are and the group gone.
+    w.action(QStringLiteral("arrange.ungroup"))->trigger();
+    QVERIFY(w.publication()->groups().isEmpty());
+    QCOMPARE(canvas->selection().size(), 2);
+}
+
+void TestWindow::theArrangeMenuAlignsAndDistributes()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 60, 40));
+    const QString b = scene.shape(QStringLiteral("rectangle"), QRectF(240, 300, 60, 40));
+    const QString c = scene.shape(QStringLiteral("rectangle"), QRectF(500, 200, 60, 40));
+    w.canvas()->setSelection({a, b, c});
+
+    w.action(QStringLiteral("arrange.align.top-edges"))->trigger();
+    QCOMPARE(w.publication()->object(b)->box.top(), 100.0);
+    QCOMPARE(w.publication()->object(c)->box.top(), 100.0);
+
+    w.action(QStringLiteral("arrange.distribute.space-evenly-across"))->trigger();
+    const double left = w.publication()->object(a)->box.right();
+    const double gapOne = w.publication()->object(b)->box.left() - left;
+    const double gapTwo = w.publication()->object(c)->box.left()
+        - w.publication()->object(b)->box.right();
+    QVERIFY2(qAbs(gapOne - gapTwo) < 0.5,
+             qPrintable(QStringLiteral("%1 then %2").arg(gapOne).arg(gapTwo)));
+
+    // Centre on Page moves the selection to the middle of the page and keeps
+    // the objects' places within it.
+    const double spread = w.publication()->boundsOf({a, b, c}).width();
+    w.action(QStringLiteral("arrange.align.centre-on-page"))->trigger();
+    const QRectF whole = w.publication()->boundsOf({a, b, c});
+    QVERIFY(qAbs(whole.width() - spread) < 0.5);
+    QVERIFY(qAbs(whole.center().x() - w.publication()->setup().width / 2) < 0.5);
+    QVERIFY(qAbs(whole.center().y() - w.publication()->setup().height / 2) < 0.5);
+
+    // Three operations, three undo entries.
+    QCOMPARE(w.undoStack()->count(), 3);
+
+    // Flip mirrors the arrangement: what was leftmost is now rightmost.
+    const double wasLeft = w.publication()->object(a)->box.left();
+    w.action(QStringLiteral("arrange.flip-horizontal"))->trigger();
+    QVERIFY(w.publication()->object(a)->box.left() > wasLeft);
+    QVERIFY(w.publication()->object(a)->flipH);
+}
+
+void TestWindow::theTransformPanelMovesAndSizesTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 100));
+    w.canvas()->setSelection({id});
+
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
+    QVERIFY(panel);
+    auto *x = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
+    auto *width = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
+    auto *rotation =
+        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:rotation"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:transform:apply"));
+    QVERIFY(x && width && rotation && apply);
+
+    // The panel reads the selection in the publication's own unit.
+    const Units::Unit unit = w.publication()->unit();
+    QVERIFY(qAbs(x->value() - Units::fromPoints(100, unit)) < 0.05);
+    QVERIFY(qAbs(width->value() - Units::fromPoints(200, unit)) < 0.05);
+
+    // And writes it back.
+    x->setValue(Units::fromPoints(250, unit));
+    rotation->setValue(30);
+    apply->click();
+    QVERIFY2(qAbs(w.publication()->object(id)->box.left() - 250) < 0.5,
+             qPrintable(QStringLiteral("left is %1")
+                            .arg(w.publication()->object(id)->box.left())));
+    QCOMPARE(w.publication()->object(id)->rotation, 30.0);
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // The lock keeps the aspect: a width of 400 on a 200 × 100 box gives 200
+    // of height.
+    rotation->setValue(0);
+    width->setValue(Units::fromPoints(400, unit));
+    apply->click();
+    const QRectF box = w.publication()->object(id)->box;
+    QVERIFY2(qAbs(box.width() - 400) < 1 && qAbs(box.height() - 200) < 1,
+             qPrintable(QStringLiteral("%1 × %2").arg(box.width()).arg(box.height())));
+
+    // Undo takes the whole transform back in one step.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QVERIFY(qAbs(w.publication()->object(id)->box.width() - 200) < 1);
+}
+
+void TestWindow::theAlignPanelAlignsTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 60, 40));
+    const QString b = scene.shape(QStringLiteral("rectangle"), QRectF(300, 300, 60, 40));
+    w.canvas()->setSelection({a, b});
+
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:align"));
+    QVERIFY(panel);
+    auto *left = panel->findChild<QToolButton *>(QStringLiteral("panel:align:h-0"));
+    auto *relative = panel->findChild<QComboBox *>(QStringLiteral("panel:align:relative-to"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:align:apply"));
+    QVERIFY(left && relative && apply);
+
+    left->setChecked(true);
+    apply->click();
+    QCOMPARE(w.publication()->object(b)->box.left(), 100.0);
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // Relative To ▸ Margins measures against the margins instead, so the same
+    // alignment lands somewhere else.
+    relative->setCurrentIndex(3);
+    apply->click();
+    QVERIFY(qAbs(w.publication()->object(a)->box.left()
+                 - w.publication()->setup().marginRect().left())
+            < 0.5);
+
+    // Spacing sets an explicit gap rather than evening out what there is.
+    auto *spacing = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:align:spacing"));
+    QVERIFY(spacing);
+    spacing->setValue(Units::fromPoints(20, w.publication()->unit()));
+    auto *across = panel->findChild<QPushButton *>(QStringLiteral("panel:align:space-across"));
+    QVERIFY(across);
+    across->click();
+    const double gap =
+        w.publication()->object(b)->box.left() - w.publication()->object(a)->box.right();
+    QVERIFY2(qAbs(gap - 20) < 0.5, qPrintable(QStringLiteral("gap %1").arg(gap)));
+}
+
+void TestWindow::tabStepsThroughTheObjects()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 60, 40));
+    const QString b = scene.shape(QStringLiteral("rectangle"), QRectF(300, 300, 60, 40));
+
+    w.action(QStringLiteral("edit.select.next-object"))->trigger();
+    QCOMPARE(w.canvas()->selection(), QStringList({a}));
+    w.action(QStringLiteral("edit.select.next-object"))->trigger();
+    QCOMPARE(w.canvas()->selection(), QStringList({b}));
+    // And round the end, which is what makes Tab a way through the page
+    // rather than a way off it.
+    w.action(QStringLiteral("edit.select.next-object"))->trigger();
+    QCOMPARE(w.canvas()->selection(), QStringList({a}));
+    w.action(QStringLiteral("edit.select.previous-object"))->trigger();
+    QCOMPARE(w.canvas()->selection(), QStringList({b}));
+
+    // Stepping through a selection is not an edit.
+    QCOMPARE(w.undoStack()->count(), 0);
+}
+
+void TestWindow::theToolFeedbackReportsLiveValues()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 100));
+    canvas->setSelection({id});
+    QVERIFY(canvas->toolFeedback().isEmpty());
+
+    // Resizing reports the size as it changes (X9's tool feedback, §13.4).
+    const QPoint handle = canvas->toViewport(QPointF(300, 200)).toPoint();
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, handle);
+    QTest::mouseMove(canvas->viewport(), canvas->toViewport(QPointF(360, 240)).toPoint());
+    QApplication::processEvents();
+    const QString sizing = canvas->toolFeedback();
+    QVERIFY2(sizing.contains(QChar(0x00D7)), qPrintable(sizing));
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(QPointF(360, 240)).toPoint());
+    QApplication::processEvents();
+    // And stops when the drag does.
+    QVERIFY(canvas->toolFeedback().isEmpty());
+
+    // Rotating reports the angle.
+    chooseTool(&w, QStringLiteral("rotate"));
+    const QRectF box = w.publication()->object(id)->box;
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(box.center() + QPointF(60, 0)).toPoint());
+    QTest::mouseMove(canvas->viewport(),
+                     canvas->toViewport(box.center() + QPointF(40, 40)).toPoint());
+    QApplication::processEvents();
+    QVERIFY2(canvas->toolFeedback().endsWith(QStringLiteral("°")),
+             qPrintable(canvas->toolFeedback()));
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(box.center() + QPointF(40, 40)).toPoint());
+    QApplication::processEvents();
+    QVERIFY(canvas->toolFeedback().isEmpty());
+}
+
+void TestWindow::theContextToolbarSwapsToTheObjectBars()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    const auto title = [bar] { return bar->windowTitle(); };
+
+    const QString shape = scene.shape(QStringLiteral("star-5"), QRectF(100, 100, 120, 120));
+    w.canvas()->setSelection({shape});
+    QCOMPARE(title(), QStringLiteral("Pointer — one object selected"));
+
+    // §9.24: the Smart Shapes bar, with the shape's own parameter slider live.
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QCOMPARE(title(), QStringLiteral("Smart Shapes"));
+    auto *parameter = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Shape "
+                                                                      "Parameter 1"));
+    QVERIFY(parameter);
+    QVERIFY(parameter->isEnabled());
+    parameter->setValue(20);
+    QVERIFY(qAbs(w.publication()->object(shape)->shapeParameters.value(0) - 0.2) < 0.01);
+
+    // §9.21–§9.23: a bar per drawing tool, each with its own live control.
+    chooseTool(&w, QStringLiteral("pencil"));
+    QCOMPARE(title(), QStringLiteral("Pencil"));
+    auto *smoothness = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Smoothness"));
+    QVERIFY(smoothness && smoothness->isEnabled());
+    smoothness->setValue(80);
+    QVERIFY(qAbs(w.canvas()->pencilSmoothness() - 0.8) < 0.01);
+
+    chooseTool(&w, QStringLiteral("straight-line"));
+    QCOMPARE(title(), QStringLiteral("Straight Line"));
+    chooseTool(&w, QStringLiteral("pen"));
+    QCOMPARE(title(), QStringLiteral("Pen"));
+    chooseTool(&w, QStringLiteral("rotate"));
+    QCOMPARE(title(), QStringLiteral("Rotate"));
+    chooseTool(&w, QStringLiteral("mesh-warp"));
+    QCOMPARE(title(), QStringLiteral("Mesh Warp"));
+    auto *enable = bar->findChild<QToolButton *>(QStringLiteral("context:Enable Warp"));
+    QVERIFY(enable && enable->isEnabled());
+
+    // §9.25: the Curve bar, under the Pointer, with a node selected.
+    chooseTool(&w, QStringLiteral("pointer"));
+    const QString curve = scene.curve(QRectF(300, 300, 100, 100));
+    w.canvas()->setSelection({curve});
+    w.canvas()->setNodeSelection({0});
+    w.canvas()->setTool(QStringLiteral("pointer"));
+    QVERIFY(!w.canvas()->nodeEditTarget().isEmpty());
+}
+
+void TestWindow::theUndoCensusCoversEveryObjectOperation()
+{
+    // The census: every object operation the window has, performed on the
+    // running window, each one asserted to push exactly one undo entry whose
+    // undo restores the publication **byte for byte** and whose redo puts it
+    // back the same way.
+    //
+    // The list is not hand-maintained. It is checked against the actions the
+    // window reports as live, so an operation that is added without a census
+    // case fails this test — which is what "no operation is missing from the
+    // stack" has to mean to be worth asserting.
+    enum Setup {
+        TwoShapes,   //!< two Smart Shapes, both selected
+        ThreeShapes, //!< three, unevenly spaced — a distribution needs a middle
+        OneShape,    //!< one Smart Shape
+        AGroup,      //!< two shapes grouped, the group selected
+        ACombined,   //!< one curve of two subpaths
+        Locked,      //!< one locked shape
+    };
+    struct Case
+    {
+        const char *id;
+        Setup setup;
+    };
+    static const Case cases[] = {
+        {"arrange.bring-to-front", TwoShapes},
+        {"arrange.forward-one", TwoShapes},
+        {"arrange.back-one", TwoShapes},
+        {"arrange.send-to-back", TwoShapes},
+        {"arrange.align.left-edges", TwoShapes},
+        {"arrange.align.centres-horizontally", TwoShapes},
+        {"arrange.align.right-edges", TwoShapes},
+        {"arrange.align.top-edges", TwoShapes},
+        {"arrange.align.middles-vertically", TwoShapes},
+        {"arrange.align.bottom-edges", TwoShapes},
+        {"arrange.align.centre-on-page", TwoShapes},
+        {"arrange.distribute.space-evenly-across", ThreeShapes},
+        {"arrange.distribute.space-evenly-down", ThreeShapes},
+        {"arrange.group", TwoShapes},
+        {"arrange.ungroup", AGroup},
+        {"arrange.lock-object", OneShape},
+        {"arrange.unlock-all", Locked},
+        {"arrange.rotate-left", OneShape},
+        {"arrange.rotate-right", OneShape},
+        {"arrange.rotate-180", OneShape},
+        {"arrange.flip-horizontal", TwoShapes},
+        {"arrange.flip-vertical", TwoShapes},
+        {"arrange.convert-to-curves", OneShape},
+        {"arrange.combine-curves", TwoShapes},
+        {"arrange.join-outlines.add", TwoShapes},
+        {"arrange.join-outlines.subtract", TwoShapes},
+        {"arrange.join-outlines.intersect", TwoShapes},
+        {"arrange.join-outlines.exclude", TwoShapes},
+        {"arrange.crop-to-shape", TwoShapes},
+        {"arrange.split", ACombined},
+        {"edit.duplicate", OneShape},
+        {"edit.delete", OneShape},
+    };
+
+    // The commands that are deliberately *not* in the census, each with the
+    // reason. A command may only be here because it does not change the
+    // document or because it cannot be driven without a modal window.
+    static const char *const kNotDocumentChanges[] = {
+        "arrange.align-and-distribute", // shows the Align panel
+        "arrange.enter-group",          // changes the selection
+        "arrange.leave-group",          // changes the selection
+        "edit.select.objects-on-page",  // changes the selection
+        "edit.select.objects-on-layer", //      "
+        "edit.select.within-group",     //      "
+        "edit.select.next-object",      //      "
+        "edit.select.previous-object",  //      "
+    };
+    static const char *const kModal[] = {
+        "edit.replicate",                            // §14.31
+        "arrange.rotate-and-shear",                  // §14.32
+        "arrange.move-repeated-objects-to-master-page", // P2's own dialog
+    };
+
+    int ran = 0;
+    for (const Case &one : cases) {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString id = QLatin1String(one.id);
+        QAction *action = w.action(id);
+        QVERIFY2(action, qPrintable(id));
+        QVERIFY2(w.isImplemented(id), qPrintable(QStringLiteral("%1 is not wired").arg(id)));
+
+        QStringList selection;
+        switch (one.setup) {
+        case TwoShapes:
+            // A shape below and another above, so that the four order
+            // commands all have somewhere to move the selection to.
+            scene.shape(QStringLiteral("rectangle"), QRectF(40, 40, 60, 60));
+            selection << scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 120));
+            selection << scene.shape(QStringLiteral("ellipse"), QRectF(180, 160, 150, 120));
+            scene.shape(QStringLiteral("rectangle"), QRectF(420, 420, 60, 60));
+            break;
+        case ThreeShapes:
+            // Unevenly spaced on both axes: the outermost two of a
+            // distribution stay where they are, so with only two there is
+            // nothing between them to even out.
+            selection << scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 60, 40));
+            selection << scene.shape(QStringLiteral("rectangle"), QRectF(200, 300, 60, 40));
+            selection << scene.shape(QStringLiteral("rectangle"), QRectF(460, 420, 60, 40));
+            break;
+        case OneShape:
+            selection << scene.shape(QStringLiteral("star-5"), QRectF(100, 100, 150, 120));
+            break;
+        case AGroup: {
+            const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+            const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(220, 100, 80, 80));
+            w.publication()->groupObjects({a, b});
+            selection << a << b;
+            break;
+        }
+        case ACombined: {
+            const QString a = scene.shape(QStringLiteral("ellipse"), QRectF(100, 100, 80, 80));
+            const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(260, 100, 80, 80));
+            selection << w.publication()->combineCurves({a, b});
+            break;
+        }
+        case Locked:
+            selection << scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+            w.publication()->setObjectsLocked(selection, true);
+            break;
+        }
+        w.canvas()->setSelection(selection);
+        w.undoStack()->clear();
+
+        const QJsonObject before = w.publication()->toJson();
+        // A checkable action toggles itself when it is triggered, so it is
+        // not set first: that would turn it on and then straight back off.
+        action->trigger();
+        QApplication::processEvents();
+
+        const QJsonObject after = w.publication()->toJson();
+        QVERIFY2(after != before,
+                 qPrintable(QStringLiteral("%1 changed nothing").arg(id)));
+        QVERIFY2(w.undoStack()->count() == 1,
+                 qPrintable(QStringLiteral("%1 pushed %2 undo entries, not one")
+                                .arg(id)
+                                .arg(w.undoStack()->count())));
+        QVERIFY2(!w.undoStack()->undoText().isEmpty(),
+                 qPrintable(QStringLiteral("%1 pushed an unnamed entry").arg(id)));
+
+        w.undoStack()->undo();
+        QVERIFY2(w.publication()->toJson() == before,
+                 qPrintable(QStringLiteral("undoing %1 did not restore the publication")
+                                .arg(id)));
+        w.undoStack()->redo();
+        QVERIFY2(w.publication()->toJson() == after,
+                 qPrintable(QStringLiteral("redoing %1 did not reapply it").arg(id)));
+        ++ran;
+    }
+    QCOMPARE(ran, int(std::size(cases)));
+
+    // Zero gaps: every live Arrange or object-editing action is either in the
+    // census or declared above with its reason.
+    MainWindow probe;
+    probe.resize(1200, 900);
+    probe.show();
+    QStringList missing;
+    for (const QString &id : probe.actionIds()) {
+        const bool isObjectCommand = id.startsWith(QLatin1String("arrange."))
+            || id == QLatin1String("edit.duplicate") || id == QLatin1String("edit.replicate")
+            || id == QLatin1String("edit.delete") || id.startsWith(QLatin1String("edit.select."));
+        if (!isObjectCommand || !probe.isImplemented(id))
+            continue;
+        bool covered = false;
+        for (const Case &one : cases)
+            covered = covered || QLatin1String(one.id) == id;
+        for (const char *const excluded : kNotDocumentChanges)
+            covered = covered || QLatin1String(excluded) == id;
+        for (const char *const excluded : kModal)
+            covered = covered || QLatin1String(excluded) == id;
+        if (!covered)
+            missing.append(id);
+    }
+    QVERIFY2(missing.isEmpty(),
+             qPrintable(QStringLiteral("not in the undo census: %1")
+                            .arg(missing.join(QStringLiteral(", ")))));
+
+    // And the two modal ones are there and live, so the census knows about
+    // them even though it cannot drive a modal window.
+    for (const char *const id : kModal) {
+        QVERIFY2(probe.action(QLatin1String(id)), id);
+        QVERIFY2(probe.isImplemented(QLatin1String(id)), id);
+    }
+}
+
+void TestWindow::everyCanvasGestureIsOneUndoEntry()
+{
+    // The other half of the census: the operations that are gestures rather
+    // than commands. Each is driven on the canvas and each has to be one
+    // entry that undoes exactly.
+    struct Gesture
+    {
+        const char *name;
+        /** What has to be on the page first. The snapshot is taken after this
+         *  and before the gesture, or an operation on an object would be
+         *  compared against a page that did not have the object on it. */
+        std::function<QString(MainWindow &, Scene &)> setup;
+        std::function<void(MainWindow &, const QString &)> run;
+    };
+    const Gesture gestures[] = {
+        {"draw a shape", nullptr,
+         [this](MainWindow &w, const QString &) {
+             chooseTool(&w, QStringLiteral("smart-shapes"));
+             dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(240, 220));
+         }},
+        {"draw with the Pencil", nullptr,
+         [this](MainWindow &w, const QString &) {
+             chooseTool(&w, QStringLiteral("pencil"));
+             dragOnCanvas(w.canvas(), QPointF(100, 400), QPointF(300, 480));
+         }},
+        {"draw a straight line", nullptr,
+         [this](MainWindow &w, const QString &) {
+             chooseTool(&w, QStringLiteral("straight-line"));
+             dragOnCanvas(w.canvas(), QPointF(100, 600), QPointF(300, 660));
+         }},
+        {"move an object",
+         [](MainWindow &w, Scene &scene) {
+             const QString id =
+                 scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 120, 80));
+             w.canvas()->setSelection({id});
+             return id;
+         },
+         [this](MainWindow &w, const QString &) {
+             dragOnCanvas(w.canvas(), QPointF(160, 140), QPointF(260, 240));
+         }},
+        {"resize an object",
+         [](MainWindow &w, Scene &scene) {
+             const QString id =
+                 scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 120, 80));
+             w.canvas()->setSelection({id});
+             return id;
+         },
+         [this](MainWindow &w, const QString &) {
+             dragOnCanvas(w.canvas(), QPointF(220, 180), QPointF(320, 260));
+         }},
+        {"drag a node",
+         [](MainWindow &w, Scene &scene) {
+             const QString id = scene.curve(QRectF(100, 100, 200, 200));
+             w.canvas()->setSelection({id});
+             w.canvas()->setNodeSelection({0});
+             return id;
+         },
+         [this](MainWindow &w, const QString &) {
+             dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(60, 70));
+         }},
+        {"drag a shape's slider",
+         [](MainWindow &w, Scene &scene) {
+             const QString id =
+                 scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 160));
+             w.canvas()->setSelection({id});
+             return id;
+         },
+         [this](MainWindow &w, const QString &) {
+             dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(150, 100));
+         }},
+        {"rotate by dragging",
+         [this](MainWindow &w, Scene &scene) {
+             const QString id =
+                 scene.shape(QStringLiteral("rectangle"), QRectF(200, 200, 200, 100));
+             w.canvas()->setSelection({id});
+             chooseTool(&w, QStringLiteral("rotate"));
+             return id;
+         },
+         [this](MainWindow &w, const QString &) {
+             dragOnCanvas(w.canvas(), QPointF(380, 250), QPointF(300, 330));
+         }},
+        {"warp by dragging a mesh node",
+         [this](MainWindow &w, Scene &scene) {
+             const QString id =
+                 scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 200));
+             w.canvas()->setSelection({id});
+             chooseTool(&w, QStringLiteral("mesh-warp"));
+             w.canvas()->applyWarpPreset(QString(), 2, 2);
+             return id;
+         },
+         [this](MainWindow &w, const QString &) {
+             dragOnCanvas(w.canvas(), QPointF(200, 100), QPointF(200, 50));
+         }},
+    };
+
+    for (const Gesture &gesture : gestures) {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+        QString subject;
+        if (gesture.setup)
+            subject = gesture.setup(w, scene);
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        gesture.run(w, subject);
+        QApplication::processEvents();
+
+        QVERIFY2(w.publication()->toJson() != before,
+                 qPrintable(QStringLiteral("%1 changed nothing").arg(gesture.name)));
+        QVERIFY2(w.undoStack()->count() == 1,
+                 qPrintable(QStringLiteral("%1 pushed %2 undo entries, not one")
+                                .arg(QLatin1String(gesture.name))
+                                .arg(w.undoStack()->count())));
+        w.undoStack()->undo();
+        QVERIFY2(w.publication()->toJson() == before,
+                 qPrintable(QStringLiteral("undoing \"%1\" did not restore the publication")
+                                .arg(gesture.name)));
     }
 }
 

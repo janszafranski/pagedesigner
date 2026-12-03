@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QSet>
 
+class AlignPanel;
 class CanvasView;
 class CharacterPanel;
 class FontsPanel;
@@ -17,6 +18,7 @@ class LayersPanel;
 class PagesPanel;
 class ParagraphPanel;
 class TextStylesPanel;
+class TransformPanel;
 class Ruler;
 class RulerCorner;
 class QAction;
@@ -58,6 +60,12 @@ public:
     /** Every action id the window built, for the test that proves the window
      *  covers the specification. */
     QStringList actionIds() const;
+    /** Whether @a id is wired to something that works, rather than created
+     *  and disabled with the phase that owns it. The undo census iterates over
+     *  these: an operation that is live and not in the census fails the
+     *  test, which is what makes "no operation is missing from the stack" an
+     *  assertion rather than a hope. */
+    bool isImplemented(const QString &id) const { return m_implemented.contains(id); }
 
     /** Load @a path, picking the reader by extension: `.pagc` opens, `.ppp`
      *  imports onto a new publication. Returns false having told the user why. */
@@ -120,6 +128,19 @@ private:
      *  half the menu bar and a function that wired all of it would be
      *  unreadable. */
     void connectTextActions();
+    /** The Arrange menu, the Arrange toolbar, the Edit menu's object commands
+     *  and the Transform and Align panels — section I. Defined in
+     *  MainWindowObjects.cpp for the same reason: a menu's worth of commands
+     *  is its own subject. */
+    void connectObjectActions();
+    /** Enable or disable the object commands for what is selected, and put the
+     *  checkable ones in step with it. */
+    void refreshObjectActions();
+    /** The §9.2–§9.5, §9.21–§9.25, §9.29 and §9.33 context-toolbar controls:
+     *  the object, rotate, drawing, curve, shape, warp and group bars. */
+    bool wireObjectControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** The objects the Arrange commands act on — the canvas's selection. */
+    QStringList objectTargets() const;
     /** Enable or disable the text actions for where the caret is and what is
      *  selected, and put the checkable ones in step with it. */
     void refreshTextActions();
@@ -221,6 +242,8 @@ private:
     ParagraphPanel *m_paragraphPanel = nullptr;
     TextStylesPanel *m_textStylesPanel = nullptr;
     FontsPanel *m_fontsPanel = nullptr;
+    TransformPanel *m_transformPanel = nullptr;
+    AlignPanel *m_alignPanel = nullptr;
 
     // --- the Format Painter (X9 new feature) ------------------------------
     /** Armed, and what it is carrying: the object formatting of the object it

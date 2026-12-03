@@ -81,7 +81,11 @@ json::Value parseMenuItem(const std::string& raw)
 {
     std::string s = trim(stripEmphasis(raw));
     std::string shortcut;
-    static const std::regex key("`\\[([^\\]]+)\\]`\\s*$");
+    // Greedy, so that a shortcut which *is* a bracket parses: Bring to Front
+    // is `[Ctrl+Shift+]]`, and "anything but a bracket" cannot match it. The
+    // greedy form backtracks to the last "]`" in the cell, which is the one
+    // that closes the shortcut.
+    static const std::regex key("`\\[(.+)\\]`\\s*$");
     std::smatch m;
     if (std::regex_search(s, m, key)) {
         shortcut = m[1];

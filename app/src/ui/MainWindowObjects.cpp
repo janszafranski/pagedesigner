@@ -1,0 +1,1027 @@
+#include "MainWindow.h"
+
+#include "../IconLoader.h"
+#include "../Tokens.h"
+#include "../doc/UndoStack.h"
+#include "CanvasView.h"
+#include "Dialogs.h"
+#include "ObjectPanels.h"
+
+#include <QAction>
+#include <QComboBox>
+#include <QListWidgetItem>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QSignalBlocker>
+#include <QToolButton>
+
+#include <functional>
+
+// Section I's half of the window: the Arrange menu, the Arrange toolbar, the
+// Edit menu's object commands, and the context toolbars for the object, the
+// Rotate tool, the drawing tools, the curve, the Smart Shapes, the warp and a
+// group.
+//
+// This is MainWindow's third file, after MainWindow.cpp and the text wiring
+// inside it. Every command here is one undo entry and goes through the
+// publication's own operations or the canvas's, which is what the undo census
+// in tst_window.cpp relies on.
+using Doc::PageObject;
+using Doc::Publication;
+
+namespace {
+
+/** The eight edges and centres, by the label §9.3 and the Arrange menu give
+ *  them. */
+struct AlignRow
+{
+    const char *label;
+    Publication::AlignEdge edge;
+};
+
+/** The Arrange ▸ Align menu's six ids, in the same order as the rows below,
+ *  so that the menu item and the context-toolbar button are one command. */
+const char *const kAlignIds[] = {
+    "arrange.align.left-edges",         "arrange.align.centres-horizontally",
+    "arrange.align.right-edges",        "arrange.align.top-edges",
+    "arrange.align.middles-vertically", "arrange.align.bottom-edges",
+};
+
+const AlignRow kAlignRows[] = {
+    {"Align Left Edges", Publication::AlignEdge::Left},
+    {"Align Centres Horizontally", Publication::AlignEdge::HorizontalCentre},
+    {"Align Right Edges", Publication::AlignEdge::Right},
+    {"Align Top Edges", Publication::AlignEdge::Top},
+    {"Align Middles Vertically", Publication::AlignEdge::VerticalCentre},
+    {"Align Bottom Edges", Publication::AlignEdge::Bottom},
+};
+
+} // namespace
+
+QStringList MainWindow::objectTargets() const
+{
+    return m_canvas ? m_canvas->selection() : QStringList();
+}
+
+// ------------------------------------------------------------- the commands ---
+
+void MainWindow::connectObjectActions()
+{
+    const auto wire = [this](const QString &id, auto &&handler) {
+        QAction *a = m_actions.value(id);
+        if (!a) {
+            qWarning("the specification names no action \"%s\"", qPrintable(id));
+            return;
+        }
+        connect(a, &QAction::triggered, this, handler);
+        m_implemented.insert(id);
+    };
+
+    /** One operation on the selection, as one undo entry. The body says
+     *  whether anything happened; nothing happening pushes nothing, so an
+     *  Arrange command that could not apply does not leave an empty step in
+     *  the undo history. */
+    const auto operation = [this](const QString &name, const std::function<bool()> &body) {
+        if (!m_publication || !m_undo || objectTargets().isEmpty())
+            return;
+        m_undo->begin();
+        if (body()) {
+            m_undo->commit(name);
+            m_undo->breakMerge();
+        } else {
+            m_undo->abandon();
+        }
+        refreshContextToolbar();
+    };
+
+    // --- order ---
+    const auto order = [this, operation](const QString &name, Publication::Order which) {
+        operation(name, [this, which] {
+            return m_publication->reorderObjects(objectTargets(), which);
+        });
+    };
+    wire(QStringLiteral("arrange.bring-to-front"), [order] {
+        order(QStringLiteral("Bring to Front"), Publication::Order::Front);
+    });
+    wire(QStringLiteral("arrange.forward-one"), [order] {
+        order(QStringLiteral("Forward One"), Publication::Order::Forward);
+    });
+    wire(QStringLiteral("arrange.back-one"), [order] {
+        order(QStringLiteral("Back One"), Publication::Order::Backward);
+    });
+    wire(QStringLiteral("arrange.send-to-back"), [order] {
+        order(QStringLiteral("Send to Back"), Publication::Order::Back);
+    });
+
+    // --- align and distribute, through the Align panel so that the menu and
+    //     the panel cannot disagree about what "relative to" means ---
+    wire(QStringLiteral("arrange.align-and-distribute"), [this] {
+        showPanel(m_panels.value(QStringLiteral("align")));
+    });
+    for (int i = 0; i < 6; ++i) {
+        const Publication::AlignEdge edge = kAlignRows[i].edge;
+        wire(QLatin1String(kAlignIds[i]), [this, edge] {
+            if (m_alignPanel)
+                m_alignPanel->alignTo(edge);
+        });
+    }
+    wire(QStringLiteral("arrange.align.centre-on-page"), [this] {
+        if (m_alignPanel)
+            m_alignPanel->centreOnPage();
+    });
+    wire(QStringLiteral("arrange.distribute.space-evenly-across"), [this] {
+        if (m_alignPanel)
+            m_alignPanel->spaceEvenly(Qt::Horizontal);
+    });
+    wire(QStringLiteral("arrange.distribute.space-evenly-down"), [this] {
+        if (m_alignPanel)
+            m_alignPanel->spaceEvenly(Qt::Vertical);
+    });
+
+    // --- groups ---
+    wire(QStringLiteral("arrange.group"), [this, operation] {
+        const QStringList ids = objectTargets();
+        QString made;
+        operation(QStringLiteral("Group"), [this, ids, &made] {
+            made = m_publication->groupObjects(ids);
+            return !made.isEmpty();
+        });
+        if (!made.isEmpty())
+            m_canvas->setSelection(m_publication->objectsInGroup(made));
+    });
+    wire(QStringLiteral("arrange.ungroup"), [this, operation] {
+        const QString group = m_publication
+            ? m_publication->outermostGroup(objectTargets().value(0))
+            : QString();
+        if (group.isEmpty())
+            return;
+        QStringList freed;
+        operation(QStringLiteral("Ungroup"), [this, group, &freed] {
+            freed = m_publication->ungroup(group);
+            return !freed.isEmpty();
+        });
+        if (!freed.isEmpty())
+            m_canvas->setSelection(freed);
+    });
+    wire(QStringLiteral("arrange.enter-group"), [this] { m_canvas->enterGroup(); });
+    wire(QStringLiteral("arrange.leave-group"), [this] { m_canvas->leaveGroup(); });
+
+    // --- lock ---
+    QAction *lock = m_actions.value(QStringLiteral("arrange.lock-object"));
+    if (lock) {
+        lock->setCheckable(true);
+        connect(lock, &QAction::triggered, this, [this](bool on) {
+            const QStringList ids = objectTargets();
+            if (ids.isEmpty() || !m_undo)
+                return;
+            m_undo->begin();
+            m_publication->setObjectsLocked(ids, on);
+            m_undo->commit(on ? QStringLiteral("Lock Object") : QStringLiteral("Unlock Object"));
+            m_undo->breakMerge();
+            refreshContextToolbar();
+        });
+        m_implemented.insert(QStringLiteral("arrange.lock-object"));
+    }
+    wire(QStringLiteral("arrange.unlock-all"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        m_undo->begin();
+        const int freed = m_publication->unlockAll();
+        if (freed > 0) {
+            m_undo->commit(QStringLiteral("Unlock All"));
+            m_undo->breakMerge();
+        } else {
+            m_undo->abandon();
+        }
+        showHint(freed > 0 ? QStringLiteral("Unlocked %1 object%2.")
+                                 .arg(freed)
+                                 .arg(freed == 1 ? QString() : QStringLiteral("s"))
+                           : QStringLiteral("Nothing on this page is locked."));
+    });
+
+    // --- rotate and flip ---
+    const auto turn = [this, operation](const QString &name, double degrees) {
+        operation(name, [this, degrees] {
+            return m_publication->rotateObjects(objectTargets(), degrees) > 0;
+        });
+    };
+    wire(QStringLiteral("arrange.rotate-left"),
+         [turn] { turn(QStringLiteral("Rotate Left"), -90); });
+    wire(QStringLiteral("arrange.rotate-right"),
+         [turn] { turn(QStringLiteral("Rotate Right"), 90); });
+    wire(QStringLiteral("arrange.rotate-180"),
+         [turn] { turn(QStringLiteral("Rotate 180°"), 180); });
+    wire(QStringLiteral("arrange.flip-horizontal"), [this, operation] {
+        operation(QStringLiteral("Flip Horizontal"), [this] {
+            return m_publication->flipObjects(objectTargets(), Qt::Horizontal) > 0;
+        });
+    });
+    wire(QStringLiteral("arrange.flip-vertical"), [this, operation] {
+        operation(QStringLiteral("Flip Vertical"), [this] {
+            return m_publication->flipObjects(objectTargets(), Qt::Vertical) > 0;
+        });
+    });
+    wire(QStringLiteral("arrange.rotate-and-shear"), [this] {
+        Dialogs::rotateAndShear(this, m_publication, m_undo, objectTargets());
+    });
+
+    // --- curves ---
+    wire(QStringLiteral("arrange.convert-to-curves"), [this, operation] {
+        operation(QStringLiteral("Convert to Curves"), [this] {
+            int done = 0;
+            for (const QString &id : objectTargets())
+                done += m_publication->convertToCurves(id) ? 1 : 0;
+            if (done == 0)
+                showHint(QStringLiteral("Only shapes and lines convert to curves — text has "
+                                        "words rather than an outline."));
+            return done > 0;
+        });
+    });
+    wire(QStringLiteral("arrange.combine-curves"), [this, operation] {
+        const QStringList ids = objectTargets();
+        QString merged;
+        operation(QStringLiteral("Combine Curves"), [this, ids, &merged] {
+            merged = m_publication->combineCurves(ids);
+            return !merged.isEmpty();
+        });
+        if (!merged.isEmpty())
+            m_canvas->setSelection({merged});
+    });
+    static const struct
+    {
+        const char *id;
+        const char *name;
+        Doc::BooleanOp op;
+    } kJoins[] = {
+        {"arrange.join-outlines.add", "Add", Doc::BooleanOp::Add},
+        {"arrange.join-outlines.subtract", "Subtract", Doc::BooleanOp::Subtract},
+        {"arrange.join-outlines.intersect", "Intersect", Doc::BooleanOp::Intersect},
+        {"arrange.join-outlines.exclude", "Exclude", Doc::BooleanOp::Exclude},
+    };
+    for (const auto &join : kJoins) {
+        const Doc::BooleanOp op = join.op;
+        const QString name = QStringLiteral("Join Outlines: %1").arg(QLatin1String(join.name));
+        wire(QLatin1String(join.id), [this, operation, op, name] {
+            const QStringList ids = objectTargets();
+            QString result;
+            bool ran = false;
+            operation(name, [this, ids, op, &result, &ran] {
+                if (ids.size() < 2)
+                    return false;
+                result = m_publication->joinOutlines(ids, op);
+                ran = true;
+                // Subtracting everything away leaves nothing, which is a real
+                // outcome and still an undo entry.
+                return true;
+            });
+            if (ran)
+                m_canvas->setSelection(result.isEmpty() ? QStringList() : QStringList{result});
+        });
+    }
+    wire(QStringLiteral("arrange.crop-to-shape"), [this, operation] {
+        const QStringList ids = objectTargets();
+        operation(QStringLiteral("Crop to Shape"), [this, ids] {
+            if (ids.size() < 2) {
+                showHint(QStringLiteral("Select the objects and the shape to crop them to — "
+                                        "the topmost one is the shape."));
+                return false;
+            }
+            return m_publication->cropToShape(ids) > 0;
+        });
+    });
+    wire(QStringLiteral("arrange.split"), [this, operation] {
+        const QStringList ids = objectTargets();
+        QStringList pieces;
+        operation(QStringLiteral("Split"), [this, ids, &pieces] {
+            for (const QString &id : ids)
+                pieces += m_publication->splitCurve(id);
+            if (pieces.isEmpty())
+                showHint(QStringLiteral("Only a curve of several outlines can be split. "
+                                        "Combine Curves makes one."));
+            return !pieces.isEmpty();
+        });
+        if (!pieces.isEmpty())
+            m_canvas->setSelection(pieces);
+    });
+
+    // --- Edit menu ---
+    wire(QStringLiteral("edit.replicate"), [this] {
+        Dialogs::replicate(this, m_publication, m_undo, objectTargets());
+    });
+    wire(QStringLiteral("edit.select.objects-on-page"), [this] { m_canvas->selectAll(); });
+    wire(QStringLiteral("edit.select.objects-on-layer"), [this] {
+        if (!m_publication)
+            return;
+        const QString layer = m_publication->currentLayer();
+        QStringList ids;
+        for (const PageObject &o : m_publication->objects()) {
+            if (o.layerId == layer && !o.hidden)
+                ids.append(o.id);
+        }
+        m_canvas->setSelection(ids);
+    });
+    wire(QStringLiteral("edit.select.within-group"), [this] { m_canvas->enterGroup(); });
+    wire(QStringLiteral("edit.select.next-object"), [this] {
+        m_canvas->selectNextObject(false);
+    });
+    wire(QStringLiteral("edit.select.previous-object"), [this] {
+        m_canvas->selectNextObject(true);
+    });
+
+    if (m_canvas) {
+        connect(m_canvas, &CanvasView::selectionChanged, this,
+                &MainWindow::refreshObjectActions);
+    }
+    refreshObjectActions();
+}
+
+void MainWindow::refreshObjectActions()
+{
+    if (!m_canvas || !m_publication)
+        return;
+    const QStringList ids = m_canvas->selection();
+    const bool any = !ids.isEmpty();
+    const bool several = ids.size() > 1;
+    const QString group = any ? m_publication->outermostGroup(ids.first()) : QString();
+
+    const auto enable = [this](const QString &id, bool on) {
+        if (QAction *a = m_actions.value(id))
+            a->setEnabled(on);
+    };
+    for (const QString &id : {QStringLiteral("arrange.bring-to-front"),
+                              QStringLiteral("arrange.forward-one"),
+                              QStringLiteral("arrange.back-one"),
+                              QStringLiteral("arrange.send-to-back"),
+                              QStringLiteral("arrange.rotate-left"),
+                              QStringLiteral("arrange.rotate-right"),
+                              QStringLiteral("arrange.rotate-180"),
+                              QStringLiteral("arrange.flip-horizontal"),
+                              QStringLiteral("arrange.flip-vertical"),
+                              QStringLiteral("arrange.rotate-and-shear"),
+                              QStringLiteral("arrange.convert-to-curves"),
+                              QStringLiteral("arrange.lock-object"),
+                              QStringLiteral("arrange.split"),
+                              QStringLiteral("edit.replicate")})
+        enable(id, any);
+
+    for (const QString &id : {QStringLiteral("arrange.group"),
+                              QStringLiteral("arrange.combine-curves"),
+                              QStringLiteral("arrange.crop-to-shape"),
+                              QStringLiteral("arrange.join-outlines.add"),
+                              QStringLiteral("arrange.join-outlines.subtract"),
+                              QStringLiteral("arrange.join-outlines.intersect"),
+                              QStringLiteral("arrange.join-outlines.exclude"),
+                              QStringLiteral("arrange.align-and-distribute"),
+                              QStringLiteral("arrange.distribute.space-evenly-across"),
+                              QStringLiteral("arrange.distribute.space-evenly-down")})
+        enable(id, several);
+    for (const char *const id : kAlignIds)
+        enable(QLatin1String(id), several);
+    enable(QStringLiteral("arrange.align.centre-on-page"), any);
+
+    enable(QStringLiteral("arrange.ungroup"), !group.isEmpty());
+    enable(QStringLiteral("arrange.enter-group"),
+           any && !m_publication->groupWithin(ids.first(), m_canvas->groupContext()).isEmpty());
+    enable(QStringLiteral("arrange.leave-group"), !m_canvas->groupContext().isEmpty());
+
+    if (QAction *a = m_actions.value(QStringLiteral("arrange.lock-object"))) {
+        const QSignalBlocker block(a);
+        const PageObject *first = any ? m_publication->object(ids.first()) : nullptr;
+        a->setChecked(first && first->locked);
+    }
+    if (m_alignPanel)
+        m_alignPanel->refresh();
+}
+
+// --------------------------------------------- the object context toolbars ---
+
+bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, QWidget *widget)
+{
+    if (!m_publication || !m_undo || !m_canvas)
+        return false;
+
+    const auto asButton = [widget] { return qobject_cast<QToolButton *>(widget); };
+    const auto asCombo = [widget] { return qobject_cast<QComboBox *>(widget); };
+    const auto asSpin = [widget] { return qobject_cast<QDoubleSpinBox *>(widget); };
+    const auto asList = [widget] { return qobject_cast<QListWidget *>(widget); };
+    const auto asLabel = [widget] { return qobject_cast<QLabel *>(widget); };
+
+    const auto button = [&](auto &&handler) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        connect(b, &QToolButton::clicked, this, handler);
+        return true;
+    };
+    /** A control that is the same command as a menu item takes the menu's
+     *  action, so the two cannot disagree and the button follows the menu's
+     *  enabled state. */
+    const auto fromAction = [&](const QString &id) {
+        QAction *a = m_actions.value(id);
+        QToolButton *b = asButton();
+        if (!a || !b || !m_implemented.contains(id))
+            return false;
+        b->setDefaultAction(a);
+        b->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
+                        Tokens::px(QStringLiteral("btn"), 26));
+        return true;
+    };
+    /** A radio run of @a values collapsed onto one button that steps through
+     *  them, the convention §9.9's Align run already follows here. */
+    const auto cycle = [&](const QStringList &values, int current,
+                           const std::function<void(int)> &set) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        b->setToolTip(QStringLiteral("%1 — %2").arg(label, values.value(qMax(0, current))));
+        b->setCheckable(false);
+        connect(b, &QToolButton::clicked, this, [values, current, set] {
+            set((qMax(0, current) + 1) % values.size());
+        });
+        return true;
+    };
+
+    const QStringList ids = objectTargets();
+    const PageObject *first = ids.isEmpty() ? nullptr : m_publication->object(ids.value(0));
+    const Units::Unit unit = m_publication->unit();
+
+    // --- the geometry fields, shared by §9.2, §9.3 and §9.33 --------------
+    const auto geometry = [&]() -> int {
+        if (!first)
+            return -1;
+        if (label == QLatin1String("X") || label == QLatin1String("Y")
+            || label == QLatin1String("Width") || label == QLatin1String("Height")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return -1;
+            const QRectF box = m_publication->boundsOf(ids);
+            s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+            s->setDecimals(Units::decimals(unit));
+            const double value = label == QLatin1String("X")
+                ? box.left()
+                : (label == QLatin1String("Y") ? box.top()
+                                               : (label == QLatin1String("Width")
+                                                      ? box.width()
+                                                      : box.height()));
+            s->setValue(Units::fromPoints(value, unit));
+            const QString which = label;
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, which, ids, unit] {
+                const double want = Units::pointsFrom(s->value(), unit);
+                const QRectF box = m_publication->boundsOf(ids);
+                m_undo->begin();
+                if (which == QLatin1String("X") || which == QLatin1String("Y")) {
+                    const QPointF delta = which == QLatin1String("X")
+                        ? QPointF(want - box.left(), 0)
+                        : QPointF(0, want - box.top());
+                    for (const QString &id : ids) {
+                        const PageObject *o = m_publication->object(id);
+                        if (!o || o->locked)
+                            continue;
+                        PageObject next = *o;
+                        next.box.translate(delta);
+                        m_publication->updateObject(next);
+                    }
+                    m_undo->commit(QStringLiteral("Move Object"));
+                } else {
+                    const bool horizontal = which == QLatin1String("Width");
+                    const double from = horizontal ? box.width() : box.height();
+                    if (from <= 0) {
+                        m_undo->abandon();
+                        return;
+                    }
+                    const double factor = qMax(0.01, want / from);
+                    for (const QString &id : ids) {
+                        const PageObject *o = m_publication->object(id);
+                        if (!o || o->locked)
+                            continue;
+                        PageObject next = *o;
+                        const QRectF b = next.box.normalized();
+                        if (horizontal) {
+                            next.box = QRectF(box.left() + (b.left() - box.left()) * factor,
+                                              b.top(), b.width() * factor, b.height());
+                            next.scaleGeometry(factor, 1.0);
+                        } else {
+                            next.box = QRectF(b.left(),
+                                              box.top() + (b.top() - box.top()) * factor,
+                                              b.width(), b.height() * factor);
+                            next.scaleGeometry(1.0, factor);
+                        }
+                        m_publication->updateObject(next);
+                    }
+                    m_undo->commit(QStringLiteral("Resize Object"));
+                }
+                m_undo->breakMerge();
+            });
+            return 1;
+        }
+        if (label == QLatin1String("Lock Aspect")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return -1;
+            b->setCheckable(true);
+            b->setChecked(true);
+            return 1;
+        }
+        if (label == QLatin1String("Rotation")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return -1;
+            s->setRange(-360, 360);
+            s->setSuffix(QStringLiteral("°"));
+            s->setValue(first->rotation);
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, ids] {
+                const PageObject *o = m_publication->object(ids.value(0));
+                if (!o)
+                    return;
+                m_undo->begin();
+                m_publication->rotateObjects(ids, s->value() - o->rotation);
+                m_undo->commit(QStringLiteral("Rotate Object"));
+                m_undo->breakMerge();
+            });
+            return 1;
+        }
+        return 0;
+    };
+
+    // --- §9.2 and §9.3: the object bars ----------------------------------
+    if (rowId == QLatin1String("pointer-one-object-selected")
+        || rowId == QLatin1String("pointer-several-objects-selected")
+        || rowId == QLatin1String("group")) {
+        const int handled = geometry();
+        if (handled != 0)
+            return handled > 0;
+
+        if (QLabel *l = asLabel()) {
+            if (label != QLatin1String("Objects") && label != QLatin1String("Group"))
+                return false;
+            if (label == QLatin1String("Group")) {
+                const QString group = first ? m_publication->outermostGroup(first->id)
+                                            : QString();
+                l->setText(QStringLiteral("Group of %1")
+                               .arg(m_publication->objectsInGroup(group).size()));
+            } else {
+                l->setText(QStringLiteral("%1 objects selected").arg(ids.size()));
+            }
+            return true;
+        }
+        if (label == QLatin1String("Bring to Front"))
+            return fromAction(QStringLiteral("arrange.bring-to-front"));
+        if (label == QLatin1String("Send to Back"))
+            return fromAction(QStringLiteral("arrange.send-to-back"));
+        if (label == QLatin1String("Group"))
+            return fromAction(QStringLiteral("arrange.group"));
+        if (label == QLatin1String("Ungroup"))
+            return fromAction(QStringLiteral("arrange.ungroup"));
+        if (label == QLatin1String("Enter Group"))
+            return fromAction(QStringLiteral("arrange.enter-group"));
+        if (label == QLatin1String("Lock Object"))
+            return fromAction(QStringLiteral("arrange.lock-object"));
+        if (label == QLatin1String("Combine Curves"))
+            return fromAction(QStringLiteral("arrange.combine-curves"));
+        if (label == QLatin1String("Crop to Shape"))
+            return fromAction(QStringLiteral("arrange.crop-to-shape"));
+        if (label == QLatin1String("Join Outlines"))
+            return fromAction(QStringLiteral("arrange.join-outlines.add"));
+        if (label == QLatin1String("Align and Distribute"))
+            return fromAction(QStringLiteral("arrange.align-and-distribute"));
+        if (label == QLatin1String("Space Evenly Across"))
+            return fromAction(QStringLiteral("arrange.distribute.space-evenly-across"));
+        if (label == QLatin1String("Space Evenly Down"))
+            return fromAction(QStringLiteral("arrange.distribute.space-evenly-down"));
+        for (const AlignRow &row : kAlignRows) {
+            if (label != QLatin1String(row.label))
+                continue;
+            const Publication::AlignEdge edge = row.edge;
+            return button([this, edge] {
+                if (m_alignPanel)
+                    m_alignPanel->alignTo(edge);
+            });
+        }
+        if (label == QLatin1String("Relative To")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (const QString &name :
+                 {QStringLiteral("Selection"), QStringLiteral("Page"), QStringLiteral("Spread"),
+                  QStringLiteral("Margins"), QStringLiteral("First Object"),
+                  QStringLiteral("Last Object")})
+                c->addItem(name);
+            // The Align panel owns this choice; the bar's copy is a second
+            // view of it rather than a second setting.
+            connect(c, &QComboBox::activated, this, [this](int index) {
+                if (!m_alignPanel)
+                    return;
+                if (auto *panelCombo = m_alignPanel->findChild<QComboBox *>(
+                        QStringLiteral("panel:align:relative-to")))
+                    panelCombo->setCurrentIndex(index);
+            });
+            return true;
+        }
+        if (label == QLatin1String("Transform"))
+            return button([this] { showPanel(m_panels.value(QStringLiteral("transform"))); });
+        if (label == QLatin1String("Convert To")) {
+            return button([this] {
+                const QStringList targets = objectTargets();
+                m_undo->begin();
+                int done = 0;
+                for (const QString &id : targets)
+                    done += m_publication->convertToCurves(id) ? 1 : 0;
+                if (done > 0) {
+                    m_undo->commit(QStringLiteral("Convert to Curves"));
+                    m_undo->breakMerge();
+                } else {
+                    m_undo->abandon();
+                    showHint(QStringLiteral("Curves is the conversion this phase brings; a "
+                                            "picture, a table or a text frame is P5 or P7."));
+                }
+                refreshContextToolbar();
+            });
+        }
+        if (label == QLatin1String("Scale Line Widths") || label == QLatin1String("Scale Text")) {
+            QToolButton *b = asButton();
+            const QString group = first ? m_publication->outermostGroup(first->id) : QString();
+            const Doc::Group *g = m_publication->group(group);
+            if (!b || !g)
+                return false;
+            const bool widths = label == QLatin1String("Scale Line Widths");
+            b->setCheckable(true);
+            b->setChecked(widths ? g->scaleLineWidths : g->scaleText);
+            connect(b, &QToolButton::toggled, this, [this, group, widths](bool on) {
+                const Doc::Group *current = m_publication->group(group);
+                if (!current)
+                    return;
+                m_undo->begin();
+                m_publication->setGroupProperties(group, widths ? on : current->scaleLineWidths,
+                                                  widths ? current->scaleText : on);
+                m_undo->commit(QStringLiteral("Group Properties"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        return false;
+    }
+
+    // --- §9.5: the Rotate tool -------------------------------------------
+    if (rowId == QLatin1String("rotate")) {
+        if (label == QLatin1String("Angle")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s || !first)
+                return false;
+            s->setRange(-360, 360);
+            s->setSuffix(QStringLiteral("°"));
+            s->setValue(first->rotation);
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, ids] {
+                const PageObject *o = m_publication->object(ids.value(0));
+                if (!o)
+                    return;
+                m_undo->begin();
+                m_publication->rotateObjects(ids, s->value() - o->rotation);
+                m_undo->commit(QStringLiteral("Rotate Object"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (label == QLatin1String("Constrain")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->addItem(QStringLiteral("Free"), 0.0);
+            c->addItem(QStringLiteral("15°"), 15.0);
+            c->addItem(QStringLiteral("45°"), 45.0);
+            c->addItem(QStringLiteral("90°"), 90.0);
+            c->setCurrentIndex(c->findData(m_canvas->constrainAngle()));
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                m_canvas->setConstrainAngle(c->itemData(index).toDouble());
+            });
+            return true;
+        }
+        if (label == QLatin1String("Shear X") || label == QLatin1String("Shear Y")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s || !first)
+                return false;
+            const bool horizontal = label == QLatin1String("Shear X");
+            s->setRange(-89, 89);
+            s->setSuffix(QStringLiteral("°"));
+            s->setValue(horizontal ? first->shearX : first->shearY);
+            connect(s, &QDoubleSpinBox::editingFinished, this,
+                    [this, s, ids, horizontal] {
+                        const PageObject *o = m_publication->object(ids.value(0));
+                        if (!o)
+                            return;
+                        m_undo->begin();
+                        m_publication->shearObjects(ids, horizontal ? s->value() : o->shearX,
+                                                    horizontal ? o->shearY : s->value());
+                        m_undo->commit(QStringLiteral("Shear Object"));
+                        m_undo->breakMerge();
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Rotate Left"))
+            return fromAction(QStringLiteral("arrange.rotate-left"));
+        if (label == QLatin1String("Rotate Right"))
+            return fromAction(QStringLiteral("arrange.rotate-right"));
+        if (label == QLatin1String("Reset Rotation")) {
+            return button([this] {
+                const QStringList targets = objectTargets();
+                const PageObject *o = m_publication->object(targets.value(0));
+                if (!o)
+                    return;
+                m_undo->begin();
+                m_publication->rotateObjects(targets, -o->rotation);
+                m_publication->shearObjects(targets, 0, 0);
+                m_undo->commit(QStringLiteral("Reset Rotation"));
+                m_undo->breakMerge();
+            });
+        }
+        return false;
+    }
+
+    // --- §9.21–§9.23: the three drawing tools ----------------------------
+    if (rowId == QLatin1String("pencil") || rowId == QLatin1String("pen")
+        || rowId == QLatin1String("straight-line")) {
+        if (label == QLatin1String("Smoothness")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(0, 100);
+            s->setDecimals(0);
+            s->setSuffix(QStringLiteral("%"));
+            s->setValue(m_canvas->pencilSmoothness() * 100.0);
+            connect(s, &QDoubleSpinBox::valueChanged, this,
+                    [this](double value) { m_canvas->setPencilSmoothness(value / 100.0); });
+            return true;
+        }
+        if (label == QLatin1String("Segment Type")) {
+            static const QStringList modes = {QStringLiteral("straight"),
+                                              QStringLiteral("bezier"),
+                                              QStringLiteral("smooth")};
+            const QStringList names = {QStringLiteral("Straight"), QStringLiteral("Bézier"),
+                                       QStringLiteral("Smooth")};
+            return cycle(names, modes.indexOf(m_canvas->penSegment()),
+                         [this](int index) {
+                             m_canvas->setPenSegment(modes.at(index));
+                             refreshContextToolbar();
+                         });
+        }
+        if (label == QLatin1String("Constrain")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->addItem(QStringLiteral("Free"), 0.0);
+            c->addItem(QStringLiteral("15°"), 15.0);
+            c->addItem(QStringLiteral("45°"), 45.0);
+            c->addItem(QStringLiteral("90°"), 90.0);
+            c->setCurrentIndex(c->findData(m_canvas->constrainAngle()));
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                m_canvas->setConstrainAngle(c->itemData(index).toDouble());
+            });
+            return true;
+        }
+        if (label == QLatin1String("Close Curve"))
+            return button([this] { m_canvas->closeSelectedCurve(); });
+        if (label == QLatin1String("Smooth"))
+            return button([this] { m_canvas->smoothSelectedNodes(); });
+        if (label == QLatin1String("Break Curve"))
+            return button([this] { m_canvas->breakSelectedCurve(); });
+        return false;
+    }
+
+    // --- §9.24: the Smart Shapes bar -------------------------------------
+    if (rowId == QLatin1String("smart-shapes")) {
+        if (label == QLatin1String("Shape")) {
+            QListWidget *list = asList();
+            if (!list)
+                return false;
+            list->setViewMode(QListView::ListMode);
+            list->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+            list->setFlow(QListView::LeftToRight);
+            for (const Doc::Shapes::Definition &d : Doc::Shapes::all()) {
+                auto *item = new QListWidgetItem(d.name, list);
+                item->setData(Qt::UserRole, d.id);
+                const QIcon icon = Icons::icon(QStringLiteral("shape-") + d.id);
+                if (!icon.isNull())
+                    item->setIcon(icon);
+            }
+            const QString current = first && first->type == Doc::ObjectType::SmartShape
+                ? first->shapeId
+                : m_canvas->shapeId();
+            for (int i = 0; i < list->count(); ++i) {
+                if (list->item(i)->data(Qt::UserRole).toString() == current)
+                    list->setCurrentRow(i);
+            }
+            // Choosing a shape with something selected swaps it in place,
+            // which is §9.24's own note and the reason the gallery is here
+            // rather than only on the rail.
+            connect(list, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
+                const QString id = item->data(Qt::UserRole).toString();
+                m_canvas->setShapeId(id);
+                m_canvas->swapShape(id);
+            });
+            connect(list, &QListWidget::currentItemChanged, this,
+                    [this](QListWidgetItem *item) {
+                        if (!item)
+                            return;
+                        const QString id = item->data(Qt::UserRole).toString();
+                        m_canvas->setShapeId(id);
+                        m_canvas->swapShape(id);
+                    });
+            return true;
+        }
+        if (label.startsWith(QLatin1String("Shape Parameter"))) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            const int which = label.endsWith(QLatin1Char('2')) ? 1 : 0;
+            const QString shape = first && first->type == Doc::ObjectType::SmartShape
+                ? first->shapeId
+                : m_canvas->shapeId();
+            const Doc::Shapes::Definition *definition = Doc::Shapes::find(shape);
+            if (!definition || which >= definition->parameters.size())
+                return false;
+            s->setRange(0, 100);
+            s->setDecimals(0);
+            s->setSuffix(QStringLiteral("%"));
+            s->setToolTip(definition->parameters.at(which).label);
+            const double value = first && which < first->shapeParameters.size()
+                ? first->shapeParameters.at(which)
+                : definition->parameters.at(which).value;
+            s->setValue(value * 100.0);
+            connect(s, &QDoubleSpinBox::valueChanged, this, [this, which](double v) {
+                m_canvas->setShapeParameter(which, v / 100.0);
+            });
+            return true;
+        }
+        if (label == QLatin1String("Convert to Curves"))
+            return fromAction(QStringLiteral("arrange.convert-to-curves"));
+        return false;
+    }
+
+    // --- §9.25: the Curve bar --------------------------------------------
+    if (rowId == QLatin1String("curve-a-node-or-segment-selected")) {
+        const QString target = m_canvas->nodeEditTarget();
+        const PageObject *curve = target.isEmpty() ? nullptr : m_publication->object(target);
+        const QVector<int> nodes = m_canvas->nodeSelection();
+        if (!curve)
+            return false;
+
+        if (label == QLatin1String("Nodes")) {
+            QLabel *l = asLabel();
+            if (!l)
+                return false;
+            l->setText(QStringLiteral("%1 of %2 nodes")
+                           .arg(nodes.size())
+                           .arg(curve->curve.nodeCount()));
+            return true;
+        }
+        if (label == QLatin1String("Node Type")) {
+            const QStringList names = {QStringLiteral("Sharp"), QStringLiteral("Smooth"),
+                                       QStringLiteral("Symmetric")};
+            const Doc::CurveNode *node = nodes.isEmpty() ? nullptr
+                                                         : curve->curve.node(nodes.first());
+            return cycle(names, node ? int(node->type) : 0, [this](int index) {
+                m_canvas->setSelectedNodeType(Doc::NodeType(index));
+                refreshContextToolbar();
+            });
+        }
+        if (label == QLatin1String("Segment Type")) {
+            const QStringList names = {QStringLiteral("Straight"), QStringLiteral("Curved")};
+            return cycle(names, 0, [this](int index) {
+                m_canvas->setSelectedSegmentStraight(index == 0);
+                refreshContextToolbar();
+            });
+        }
+        if (label == QLatin1String("Node X") || label == QLatin1String("Node Y")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s || nodes.isEmpty())
+                return false;
+            const bool horizontal = label == QLatin1String("Node X");
+            const QPointF at = m_canvas->selectedNodePosition();
+            s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+            s->setDecimals(Units::decimals(unit));
+            s->setValue(Units::fromPoints(horizontal ? at.x() : at.y(), unit));
+            connect(s, &QDoubleSpinBox::editingFinished, this,
+                    [this, s, horizontal, unit] {
+                        const QPointF was = m_canvas->selectedNodePosition();
+                        const double want = Units::pointsFrom(s->value(), unit);
+                        m_canvas->moveSelectedNode(horizontal ? QPointF(want, was.y())
+                                                              : QPointF(was.x(), want));
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Add Node"))
+            return button([this] { m_canvas->addNodeToSelectedSegment(); });
+        if (label == QLatin1String("Delete Node"))
+            return button([this] { m_canvas->deleteSelectedNodes(); });
+        if (label == QLatin1String("Join Nodes"))
+            return button([this] { m_canvas->joinSelectedNodes(); });
+        if (label == QLatin1String("Break Curve"))
+            return button([this] { m_canvas->breakSelectedCurve(); });
+        if (label == QLatin1String("Close Curve"))
+            return button([this] { m_canvas->closeSelectedCurve(); });
+        if (label == QLatin1String("Reverse Curve"))
+            return button([this] { m_canvas->reverseSelectedCurve(); });
+        if (label == QLatin1String("Smooth Selection"))
+            return button([this] { m_canvas->smoothSelectedNodes(); });
+        if (label == QLatin1String("Select All Nodes"))
+            return button([this] { m_canvas->selectAllNodes(); });
+        return false;
+    }
+
+    // --- §9.29: the Mesh Warp bar ----------------------------------------
+    if (rowId == QLatin1String("mesh-warp")) {
+        const QString target = m_canvas->warpTarget();
+        const PageObject *warped = target.isEmpty() ? nullptr : m_publication->object(target);
+
+        if (label == QLatin1String("Preset Warp")) {
+            QListWidget *list = asList();
+            if (!list)
+                return false;
+            list->setViewMode(QListView::ListMode);
+            list->setFlow(QListView::LeftToRight);
+            list->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+            for (const QString &preset : Doc::Mesh::presets()) {
+                auto *item = new QListWidgetItem(Doc::Mesh::presetName(preset), list);
+                item->setData(Qt::UserRole, preset);
+            }
+            if (warped && warped->mesh.isSet()) {
+                const int at = Doc::Mesh::presets().indexOf(warped->mesh.preset);
+                if (at >= 0)
+                    list->setCurrentRow(at);
+            }
+            connect(list, &QListWidget::currentItemChanged, this,
+                    [this](QListWidgetItem *item) {
+                        if (item)
+                            m_canvas->applyWarpPreset(item->data(Qt::UserRole).toString());
+                    });
+            return true;
+        }
+        if (label == QLatin1String("Mesh")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (int cells : {2, 3, 4})
+                c->addItem(QStringLiteral("%1 × %1").arg(cells), cells);
+            c->setCurrentIndex(warped && warped->mesh.isSet()
+                                   ? qMax(0, c->findData(warped->mesh.columns))
+                                   : 0);
+            connect(c, &QComboBox::activated, this, [this, c](int index) {
+                const int cells = c->itemData(index).toInt();
+                m_canvas->applyWarpPreset(QString(), cells, cells);
+            });
+            return true;
+        }
+        if (label == QLatin1String("Enable Warp")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(!warped || !warped->mesh.isSet() || warped->mesh.enabled);
+            connect(b, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setWarpEnabled(on); });
+            return true;
+        }
+        if (label == QLatin1String("Warp Fills")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(!warped || !warped->mesh.isSet() || warped->mesh.warpFills);
+            connect(b, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setWarpFills(on); });
+            return true;
+        }
+        if (label == QLatin1String("Node Type")) {
+            const QStringList names = {QStringLiteral("Sharp"), QStringLiteral("Smooth")};
+            const bool smooth = !warped || !warped->mesh.isSet() || warped->mesh.smooth;
+            return cycle(names, smooth ? 1 : 0, [this](int index) {
+                m_canvas->setWarpNodesSmooth(index == 1);
+                refreshContextToolbar();
+            });
+        }
+        if (label == QLatin1String("Reset Mesh"))
+            return button([this] { m_canvas->resetWarpMesh(); });
+        if (label == QLatin1String("Reattach Warp"))
+            return button([this] { m_canvas->applyWarpPreset(QString()); });
+        if (label == QLatin1String("Remove Warp"))
+            return button([this] { m_canvas->removeWarp(); });
+        return false;
+    }
+
+    // --- §9.4: the Lasso -------------------------------------------------
+    if (rowId == QLatin1String("lasso")) {
+        if (label == QLatin1String("Cross Layers")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_publication->editAllLayers());
+            connect(b, &QToolButton::toggled, this,
+                    [this](bool on) { m_publication->setEditAllLayers(on); });
+            return true;
+        }
+        return false;
+    }
+
+    return false;
+}

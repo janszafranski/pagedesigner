@@ -359,6 +359,18 @@ bool TextStyle::operator==(const TextStyle &o) const
 
 // ---------------------------------------------------------------- PageObject
 
+void PageObject::scaleGeometry(double sx, double sy)
+{
+    if (qFuzzyCompare(sx, 1.0) && qFuzzyCompare(sy, 1.0))
+        return;
+    if (type == ObjectType::Curves)
+        curve.scale(sx, sy);
+    if (!clip.isEmpty())
+        clip.scale(sx, sy);
+    for (QPointF &point : mesh.points)
+        point = QPointF(point.x() * sx, point.y() * sy);
+}
+
 QTransform PageObject::transform() const
 {
     QTransform t;

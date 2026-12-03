@@ -619,8 +619,19 @@ void CanvasView::setTool(const QString &id)
     if (m_tool == id)
         return;
     endTextEdit();
+    // A curve part way through the Pen is kept, not thrown away: changing
+    // tool is not a cancellation, and PagePlus keeps it too.
+    finishCurve(true);
     m_tool = id;
     m_drag = Drag::None;
+    m_stroke.clear();
+    m_lasso.clear();
+    m_dragNode = -1;
+    m_dragSlider = -1;
+    m_dragMeshNode = -1;
+    m_pivotSet = false;
+    setFeedback(QString());
+    setNodeSelection({});
     if (id != QLatin1String("guide") && !m_guideSelection.isEmpty()) {
         m_guideSelection.clear();
         Q_EMIT guideSelectionChanged();
@@ -666,6 +677,11 @@ void CanvasView::setSelection(const QStringList &ids)
     if (live == m_selection)
         return;
     m_selection = live;
+    // The nodes on show belong to the object that was selected, so they go
+    // when it does.
+    m_nodeSelection.clear();
+    m_dragNode = -1;
+    m_pivotSet = false;
     viewport()->update();
     Q_EMIT selectionChanged();
 }
@@ -1019,7 +1035,10 @@ void CanvasView::handleRects(const QRectF &pageBounds, QRectF *out) const
 
 CanvasView::Handle CanvasView::handleAt(const QPoint &viewportPoint) const
 {
-    if (m_selection.isEmpty() || m_tool != QLatin1String("pointer"))
+    // The Rotate tool has handles too — its side ones shear (§9.5) — so it
+    // asks the same question the Pointer does.
+    if (m_selection.isEmpty()
+        || (m_tool != QLatin1String("pointer") && m_tool != QLatin1String("rotate")))
         return NoHandle;
     const QRectF bounds = selectionBounds();
     if (bounds.isNull())
@@ -1132,6 +1151,11 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // The `P4` tools: the Pencil, the Pen, the Straight Line, the Lasso, the
+    // Rotate tool and the Mesh Warp tool (CanvasTools.cpp).
+    if (toolPress(event, page))
+        return;
+
     if (m_tool == QLatin1String("frame-text") || m_tool == QLatin1String("artistic-text")) {
         // Clicking an existing text frame with a text tool puts a caret in it;
         // dragging on empty paper draws a new one. That is what PagePlus does
@@ -1185,6 +1209,11 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         endTextEdit();
     }
 
+    // A node, a node's handle or a Smart Shape's slider, which all sit on top
+    // of the object and so get the press before the resize handles do.
+    if (overlayPress(event, page))
+        return;
+
     const Handle handle = handleAt(vp);
     if (handle != NoHandle) {
         m_drag = Drag::Resize;
@@ -1226,15 +1255,20 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // Clicking one member of a group selects the group, unless the canvas has
+    // stepped inside it (parity I, "enter a group to edit one member").
+    const QStringList picked = pickFor(hit);
     if (additive) {
         QStringList next = m_selection;
-        if (next.contains(hit))
-            next.removeAll(hit);
-        else
-            next.append(hit);
+        if (next.contains(hit)) {
+            for (const QString &id : picked)
+                next.removeAll(id);
+        } else {
+            next += picked;
+        }
         setSelection(next);
     } else if (!m_selection.contains(hit)) {
-        setSelection({hit});
+        setSelection(picked);
     }
     Q_EMIT objectClicked(hit, at);
 
@@ -1252,6 +1286,9 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
+
+    if (toolMove(event, page))
+        return;
 
     if (m_drag == Drag::WrapNode && m_publication && m_wrapNode >= 0) {
         const PageObject *object = m_publication->object(m_wrapOutlineId);
@@ -1388,6 +1425,11 @@ void CanvasView::applyMove(const QPointF &pagePoint, bool constrainAxis)
     updateStickiness(moved);
     m_undo->commit(QStringLiteral("Move Object"),
                    QStringLiteral("move:") + m_selection.join(QLatin1Char(',')));
+    setFeedback(QStringLiteral("%1, %2")
+                    .arg(Units::format(m_dragOriginalBounds.left() + delta.x(),
+                                       m_publication->unit(), false),
+                         Units::format(m_dragOriginalBounds.top() + delta.y(),
+                                       m_publication->unit())));
     viewport()->update();
 }
 
@@ -1471,6 +1513,13 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
             want.left() + (original.box.left() - m_dragOriginalBounds.left()) * sx,
             want.top() + (original.box.top() - m_dragOriginalBounds.top()) * sy,
             original.box.width() * sx, original.box.height() * sy);
+        sized.scaleGeometry(sx, sy);
+        // A group may ask for its strokes and its type to scale with it
+        // (§9.33's two toggles).
+        if (const Doc::Group *group = m_publication->group(original.groupId)) {
+            if (group->scaleLineWidths && original.lineWidth > 0)
+                sized.lineWidth = original.lineWidth * qMin(sx, sy);
+        }
         if (sized.type == ObjectType::ArtisticText) {
             // Artistic text scales as artwork does — the type goes with the
             // box (parity B, "scales as artwork when resized"). The sizes are
@@ -1500,6 +1549,10 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
     updateStickiness(sizedIds);
     m_undo->commit(QStringLiteral("Resize Object"),
                    QStringLiteral("resize:") + m_selection.join(QLatin1Char(',')));
+    // X9's tool feedback: the size as it changes, on the object (§13.4).
+    setFeedback(QStringLiteral("%1 × %2")
+                    .arg(Units::format(want.width(), m_publication->unit(), false),
+                         Units::format(want.height(), m_publication->unit())));
     viewport()->update();
 }
 
@@ -1527,7 +1580,12 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.line = token("frame-edge", QColor("#9aa4af"));
         o.lineWidth = 0.5;
     } else {
-        o.type = m_shapeKind;
+        // A Smart Shape stays a shape: its id and its parameters are what it
+        // is, so a rectangle's corner radius is a number to go back and
+        // change rather than nodes to redraw (`X5` p. 202).
+        o.type = ObjectType::SmartShape;
+        o.shapeId = m_shapeId;
+        o.shapeParameters = Doc::Shapes::defaults(m_shapeId);
         o.fill = token("accent-wash", QColor("#e4edfb"));
         o.line = token("fill-path", QColor("#1b2026"));
         o.lineWidth = 0.5;
@@ -1537,6 +1595,11 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (toolRelease(event, toPage(event->position()))) {
+        applyCursor();
+        return;
+    }
+
     const Drag was = m_drag;
     m_drag = Drag::None;
     m_handle = NoHandle;
@@ -1597,8 +1660,12 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
             QStringList hit;
             for (const PageObject &o : m_publication->objects()) {
                 if (!o.hidden && m_publication->isSelectable(o)
-                    && m_marquee.intersects(o.bounds()))
-                    hit.append(o.id);
+                    && m_marquee.intersects(o.bounds())) {
+                    for (const QString &id : pickFor(o.id)) {
+                        if (!hit.contains(id))
+                            hit.append(id);
+                    }
+                }
             }
             if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))
                 hit = m_selection + hit;
@@ -1691,6 +1758,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     case Drag::Resize:
         // The drag is over, so the next one is its own undo entry even though
         // it carries the same merge key.
+        setFeedback(QString());
         m_snappedX = m_snappedY = false;
         if (m_undo)
             m_undo->breakMerge();
@@ -1720,7 +1788,34 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
             m_text->selectParagraphAt(at);
         return;
     }
+    // A double-click on the curve being edited adds a node where it landed,
+    // which is the gesture PagePlus uses and the only one that does not need a
+    // modifier nobody can guess.
+    const QString curveTarget = nodeEditTarget();
+    if (!curveTarget.isEmpty() && m_undo) {
+        const Doc::PageObject *o = m_publication->object(curveTarget);
+        Doc::Curve edit = o->curve;
+        const double tolerance = Tokens::px(QStringLiteral("handle-hit"), 11)
+            / qMax(0.01, scale());
+        const int added = edit.addNodeNear(at - o->box.normalized().topLeft(), tolerance);
+        if (added >= 0) {
+            if (commitCurve(edit, QStringLiteral("Add Node"))) {
+                m_undo->breakMerge();
+                setNodeSelection({added});
+            }
+            return;
+        }
+    }
+
     const QString hit = objectAt(at);
+    // A double-click on a group steps inside it, which is how one member of a
+    // group is reached without taking the group apart.
+    if (!hit.isEmpty() && m_publication && !m_publication->outermostGroup(hit).isEmpty()
+        && m_publication->groupWithin(hit, m_groupContext) != QString()) {
+        setSelection({hit});
+        if (enterGroup())
+            return;
+    }
     if (hit.isEmpty()) {
         // Nothing of the page's own here: a double-click on a master object is
         // the gesture that takes an editable copy of it onto this page, which
@@ -1813,17 +1908,36 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Backspace:
         if (m_tool == QLatin1String("guide") && !m_guideSelection.isEmpty())
             deleteSelectedGuides();
+        else if (!m_nodeSelection.isEmpty() && !nodeEditTarget().isEmpty())
+            deleteSelectedNodes();
         else
             deleteSelection();
         event->accept();
         return;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        // The Pen's curve is finished by Enter and thrown away by Escape,
+        // which is the pair of keys every Bézier tool uses.
+        if (m_penActive) {
+            finishCurve(true);
+            Q_EMIT toolFinished();
+            event->accept();
+            return;
+        }
+        break;
     case Qt::Key_Escape:
-        if (!m_wrapOutlineId.isEmpty())
+        if (m_penActive)
+            finishCurve(false);
+        else if (!m_wrapOutlineId.isEmpty())
             endWrapOutlineEdit();
         else if (isEditingText())
             endTextEdit();
         else if (m_tool == QLatin1String("guide"))
             setGuideSelection({});
+        else if (!m_nodeSelection.isEmpty())
+            setNodeSelection({});
+        else if (!m_groupContext.isEmpty())
+            leaveGroup();
         else
             clearSelection();
         event->accept();
@@ -2142,6 +2256,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
 
     paintSelection(p);
     paintWrapOutline(p);
+    paintTools(p);
     paintSnapFeedback(p);
 
     if (!m_marquee.isNull() && (m_drag == Drag::Marquee || m_drag == Drag::ZoomMarquee

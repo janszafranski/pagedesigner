@@ -253,6 +253,23 @@ QRectF Publication::boundsOf(const QStringList &ids) const
     return box;
 }
 
+int Publication::moveObjects(const QStringList &ids, const QPointF &delta)
+{
+    if (qFuzzyIsNull(delta.x()) && qFuzzyIsNull(delta.y()))
+        return 0;
+    int moved = 0;
+    for (const QString &id : ids) {
+        const PageObject *current = object(id);
+        if (!current || current->locked)
+            continue;
+        PageObject next = *current;
+        next.box.translate(delta);
+        updateObject(next);
+        ++moved;
+    }
+    return moved;
+}
+
 QRectF Publication::alignmentRect(const QStringList &ids, AlignTo relativeTo) const
 {
     switch (relativeTo) {
@@ -341,7 +358,7 @@ int Publication::alignObjects(const QStringList &ids, AlignEdge edge, AlignTo re
 }
 
 int Publication::distributeObjects(const QStringList &ids, Qt::Orientation axis,
-                                   AlignTo relativeTo, double spacing)
+                                   AlignTo relativeTo, double spacing, DistributeBy by)
 {
     // Three is the fewest that can be spaced: with two there is nothing
     // between them to even out.
@@ -368,6 +385,45 @@ int Publication::distributeObjects(const QStringList &ids, Qt::Orientation axis,
     for (const QString &id : movable) {
         const QRectF b = object(id)->bounds();
         total += horizontal ? b.width() : b.height();
+    }
+
+    if (by != DistributeBy::Gaps) {
+        // Equal distance between one edge, or between the centres — rather
+        // than equal *gaps*, which is what Space Evenly means. With objects of
+        // different sizes the two are different answers, and the Align panel
+        // offers both on purpose.
+        const QRectF first = object(movable.first())->bounds();
+        const QRectF last = object(movable.last())->bounds();
+        const auto anchorOf = [horizontal, by](const QRectF &b) {
+            switch (by) {
+            case DistributeBy::LeadingEdges:
+                return horizontal ? b.left() : b.top();
+            case DistributeBy::TrailingEdges:
+                return horizontal ? b.right() : b.bottom();
+            case DistributeBy::Centres:
+            case DistributeBy::Gaps:
+                break;
+            }
+            return horizontal ? b.center().x() : b.center().y();
+        };
+        const double from = anchorOf(first);
+        const double to = anchorOf(last);
+        const double step = (to - from) / (movable.size() - 1);
+        int shifted = 0;
+        for (int i = 0; i < movable.size(); ++i) {
+            const PageObject *current = object(movable.at(i));
+            if (!current)
+                continue;
+            const double want = from + step * i;
+            const double have = anchorOf(current->bounds());
+            if (qFuzzyCompare(want + 1.0, have + 1.0))
+                continue;
+            PageObject next = *current;
+            next.box.translate(horizontal ? QPointF(want - have, 0) : QPointF(0, want - have));
+            updateObject(next);
+            ++shifted;
+        }
+        return shifted;
     }
 
     double gap = spacing;

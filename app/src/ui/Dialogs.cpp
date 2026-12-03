@@ -668,4 +668,170 @@ bool moveRepeatedObjectsToMaster(QWidget *parent, Doc::Publication *publication,
     return moved > 0;
 }
 
+// ------------------------------------------------------- replicate (§14.31)
+
+bool replicate(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+               const QStringList &selection)
+{
+    if (!publication || !undo || selection.isEmpty())
+        return false;
+    const Units::Unit unit = publication->unit();
+    const QRectF bounds = publication->boundsOf(selection);
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("replicateDialog"));
+    dialog.setWindowTitle(QStringLiteral("Replicate"));
+    auto *form = new QFormLayout(&dialog);
+
+    auto *across = new QSpinBox(&dialog);
+    across->setObjectName(QStringLiteral("replicateAcross"));
+    across->setRange(1, 200);
+    across->setValue(3);
+    auto *down = new QSpinBox(&dialog);
+    down->setObjectName(QStringLiteral("replicateDown"));
+    down->setRange(1, 200);
+    down->setValue(1);
+
+    auto *mode = new QComboBox(&dialog);
+    mode->setObjectName(QStringLiteral("replicateMode"));
+    mode->addItem(QStringLiteral("Step between copies"), false);
+    mode->addItem(QStringLiteral("Gap between copies"), true);
+
+    // The step starts at the object's own size, so the default replication is
+    // a row of copies touching each other rather than a stack in one place.
+    auto *stepX = new QDoubleSpinBox(&dialog);
+    stepX->setObjectName(QStringLiteral("replicateStepX"));
+    stepX->setDecimals(Units::decimals(unit));
+    stepX->setRange(-100000, 100000);
+    stepX->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+    stepX->setValue(Units::fromPoints(bounds.width(), unit));
+    auto *stepY = new QDoubleSpinBox(&dialog);
+    stepY->setObjectName(QStringLiteral("replicateStepY"));
+    stepY->setDecimals(Units::decimals(unit));
+    stepY->setRange(-100000, 100000);
+    stepY->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+    stepY->setValue(Units::fromPoints(bounds.height(), unit));
+
+    auto *stagger = new QCheckBox(QStringLiteral("Stagger alternate rows"), &dialog);
+    stagger->setObjectName(QStringLiteral("replicateStagger"));
+
+    auto *count = new QLabel(&dialog);
+    count->setObjectName(QStringLiteral("replicateCount"));
+    const auto describe = [&] {
+        const int total = across->value() * down->value();
+        count->setText(QStringLiteral("%1 copies in all, the original included.").arg(total));
+    };
+    describe();
+    QObject::connect(across, &QSpinBox::valueChanged, &dialog, describe);
+    QObject::connect(down, &QSpinBox::valueChanged, &dialog, describe);
+    QObject::connect(mode, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
+        // Switching between a step and a gap keeps the copies where they are:
+        // the gap is the step less the object's own size.
+        const double offset = index == 1 ? -1.0 : 1.0;
+        stepX->setValue(stepX->value() + offset * Units::fromPoints(bounds.width(), unit));
+        stepY->setValue(stepY->value() + offset * Units::fromPoints(bounds.height(), unit));
+    });
+
+    form->addRow(QStringLiteral("Across"), across);
+    form->addRow(QStringLiteral("Down"), down);
+    form->addRow(QStringLiteral("Measure"), mode);
+    form->addRow(QStringLiteral("Horizontally"), stepX);
+    form->addRow(QStringLiteral("Vertically"), stepY);
+    form->addRow(QString(), stagger);
+    form->addRow(count);
+    form->addRow(okCancel(&dialog));
+
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+
+    Doc::Publication::Replication setup;
+    setup.across = across->value();
+    setup.down = down->value();
+    setup.offsetX = Units::pointsFrom(stepX->value(), unit);
+    setup.offsetY = Units::pointsFrom(stepY->value(), unit);
+    setup.useGap = mode->currentData().toBool();
+    setup.stagger = stagger->isChecked();
+    if (setup.across * setup.down <= 1)
+        return false;
+
+    undo->begin();
+    const QStringList made = publication->replicateObjects(selection, setup);
+    undo->commit(QStringLiteral("Replicate"));
+    undo->breakMerge();
+    return !made.isEmpty();
+}
+
+// -------------------------------------------------- rotate and shear (§14.32)
+
+bool rotateAndShear(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                    const QStringList &selection)
+{
+    if (!publication || !undo || selection.isEmpty())
+        return false;
+    const Doc::PageObject *first = publication->object(selection.first());
+    if (!first)
+        return false;
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("rotateAndShearDialog"));
+    dialog.setWindowTitle(QStringLiteral("Rotate and Shear"));
+    auto *form = new QFormLayout(&dialog);
+
+    auto *angle = new QDoubleSpinBox(&dialog);
+    angle->setObjectName(QStringLiteral("rotateAngle"));
+    angle->setRange(-360, 360);
+    angle->setDecimals(1);
+    angle->setSuffix(QStringLiteral("°"));
+    angle->setValue(first->rotation);
+
+    auto *centre = new QComboBox(&dialog);
+    centre->setObjectName(QStringLiteral("rotateCentre"));
+    for (const QString &name :
+         {QStringLiteral("Centre"), QStringLiteral("Top Left"), QStringLiteral("Top"),
+          QStringLiteral("Top Right"), QStringLiteral("Left"), QStringLiteral("Right"),
+          QStringLiteral("Bottom Left"), QStringLiteral("Bottom"),
+          QStringLiteral("Bottom Right")})
+        centre->addItem(name);
+
+    auto *shearX = new QDoubleSpinBox(&dialog);
+    shearX->setObjectName(QStringLiteral("shearX"));
+    shearX->setRange(-89, 89);
+    shearX->setDecimals(1);
+    shearX->setSuffix(QStringLiteral("°"));
+    shearX->setValue(first->shearX);
+    auto *shearY = new QDoubleSpinBox(&dialog);
+    shearY->setObjectName(QStringLiteral("shearY"));
+    shearY->setRange(-89, 89);
+    shearY->setDecimals(1);
+    shearY->setSuffix(QStringLiteral("°"));
+    shearY->setValue(first->shearY);
+
+    form->addRow(QStringLiteral("Rotation"), angle);
+    form->addRow(QStringLiteral("About"), centre);
+    form->addRow(QStringLiteral("Shear X"), shearX);
+    form->addRow(QStringLiteral("Shear Y"), shearY);
+    form->addRow(okCancel(&dialog));
+
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+
+    // The dialog's angle is where the object should end up, and rotateObjects
+    // turns by a difference — so the difference is what it is asked for.
+    const double by = angle->value() - first->rotation;
+    const QRectF bounds = publication->boundsOf(selection);
+    const double x[3] = {bounds.left(), bounds.center().x(), bounds.right()};
+    const double y[3] = {bounds.top(), bounds.center().y(), bounds.bottom()};
+    static const int kColumn[9] = {1, 0, 1, 2, 0, 2, 0, 1, 2};
+    static const int kRow[9] = {1, 0, 0, 0, 1, 1, 2, 2, 2};
+    const int which = qBound(0, centre->currentIndex(), 8);
+    const QPointF pivot(x[kColumn[which]], y[kRow[which]]);
+
+    undo->begin();
+    publication->rotateObjects(selection, by, pivot, true);
+    publication->shearObjects(selection, shearX->value(), shearY->value());
+    undo->commit(QStringLiteral("Rotate and Shear"));
+    undo->breakMerge();
+    return true;
+}
+
 } // namespace Dialogs

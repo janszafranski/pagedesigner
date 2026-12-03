@@ -1976,6 +1976,8 @@ panel and what is not, and each has its own task in a later phase.
 | 14.28 | Headers and Footers | Insert menu | P2 | a header and a footer, with a page-number field, put on a master page rather than on the page (`x5` p. 58) |
 | 14.29 | Page Number Format | Format menu | P2 | the section this page starts, where its numbering begins, its style and its prefix (`x5` p. 59) |
 | 14.30 | Page Manager | Pages panel | P2 | insert or delete several pages in one operation |
+| 14.31 | Replicate | Edit menu `[Ctrl+Shift+D]` | P4 | step and repeat: how many across and down, the step or the gap between the copies, and a staggered row |
+| 14.32 | Rotate and Shear | Arrange menu | P4 | the numeric form of the Rotate tool: angle, which of the nine points it turns about, and the two shears (`x5` p. 76) |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog
 

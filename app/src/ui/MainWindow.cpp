@@ -15,6 +15,7 @@
 #include "../text/Placeholder.h"
 #include "../text/SpellChecker.h"
 #include "LayersPanel.h"
+#include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
 
@@ -307,6 +308,14 @@ QAction *MainWindow::actionForControl(const QString &label) const
         {QStringLiteral("Group"), QStringLiteral("arrange.group")},
         {QStringLiteral("Ungroup"), QStringLiteral("arrange.ungroup")},
         {QStringLiteral("Lock Object"), QStringLiteral("arrange.lock-object")},
+        // The two split buttons take the first item of what they drop down,
+        // which is what clicking the button itself means (§6).
+        {QStringLiteral("Align Objects"), QStringLiteral("arrange.align-and-distribute")},
+        {QStringLiteral("Join Outlines"), QStringLiteral("arrange.join-outlines.add")},
+        {QStringLiteral("Rotate Left"), QStringLiteral("arrange.rotate-left")},
+        {QStringLiteral("Rotate Right"), QStringLiteral("arrange.rotate-right")},
+        {QStringLiteral("Flip Horizontal"), QStringLiteral("arrange.flip-horizontal")},
+        {QStringLiteral("Flip Vertical"), QStringLiteral("arrange.flip-vertical")},
     };
     const QString id = byLabel.value(label);
     return id.isEmpty() ? nullptr : m_actions.value(id);
@@ -1417,7 +1426,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
-    return false;
+    return wireObjectControl(rowId, label, widget);
 }
 
 // ---------------------------------------------------------------- tools rail
@@ -1434,15 +1443,21 @@ void MainWindow::buildToolsRail()
 
     // The tools this phase implements. The rest are on the rail — the rail is
     // the specified rail — but disabled with the phase that brings them.
-    static const QSet<QString> implemented = {
+    QSet<QString> implemented = {
         QStringLiteral("pointer"),       QStringLiteral("pan"),
         QStringLiteral("zoom"),          QStringLiteral("guide"),
-        QStringLiteral("frame-text"),
-        QStringLiteral("artistic-text"), QStringLiteral("smart-shapes"),
-        QStringLiteral("rectangle"),     QStringLiteral("ellipse"),
-        QStringLiteral("pencil"),        QStringLiteral("straight-line"),
-        QStringLiteral("picture-frame"), QStringLiteral("rectangle-frame"),
+        QStringLiteral("frame-text"),    QStringLiteral("artistic-text"),
+        QStringLiteral("smart-shapes"),  QStringLiteral("pencil"),
+        QStringLiteral("pen"),           QStringLiteral("straight-line"),
+        QStringLiteral("lasso"),         QStringLiteral("rotate"),
+        QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
+        QStringLiteral("rectangle-frame"),
     };
+    // The Smart Shapes flyout's 24 members are all live, because they are one
+    // tool drawing a different shape — so the list comes from the shape table
+    // rather than being written out again here.
+    for (const Doc::Shapes::Definition &d : Doc::Shapes::all())
+        implemented.insert(d.id);
 
     for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
         if (slot.separator) {
@@ -1482,7 +1497,7 @@ void MainWindow::buildToolsRail()
         const QString id = slot.id;
         b->setEnabled(implemented.contains(id)
                       || std::any_of(slot.members.cbegin(), slot.members.cend(),
-                                     [](const UiSpec::ToolMember &m) {
+                                     [&implemented](const UiSpec::ToolMember &m) {
                                          return implemented.contains(m.id);
                                      }));
         if (!b->isEnabled())
@@ -1512,22 +1527,22 @@ void MainWindow::setTool(const QString &id)
     // the two are mapped.
     m_tool = id;
     QString canvasTool = id;
-    ObjectType shape = ObjectType::Rectangle;
+    QString shapeId;
 
-    if (id == QLatin1String("smart-shapes") || id == QLatin1String("rectangle")) {
+    // The Smart Shapes slot's 24 flyout members are all the same canvas tool
+    // drawing a different shape, which is why the rail's id and the shape's id
+    // are the same string here (§7, docs/ICONS.md's shape set).
+    if (Doc::Shapes::find(id) || id == QLatin1String("smart-shapes")) {
         canvasTool = QStringLiteral("smart-shapes");
-    } else if (id == QLatin1String("ellipse")) {
-        canvasTool = QStringLiteral("smart-shapes");
-        shape = ObjectType::Ellipse;
-    } else if (id == QLatin1String("pencil") || id == QLatin1String("straight-line")) {
-        canvasTool = QStringLiteral("straight-line");
+        shapeId = id == QLatin1String("smart-shapes") ? QStringLiteral("rectangle") : id;
     } else if (id == QLatin1String("picture-frame")
                || id == QLatin1String("rectangle-frame")) {
         canvasTool = QStringLiteral("picture-frame");
     }
 
     if (m_canvas) {
-        m_canvas->setShapeKind(shape);
+        if (!shapeId.isEmpty())
+            m_canvas->setShapeId(shapeId);
         m_canvas->setTool(canvasTool);
     }
 
@@ -1600,6 +1615,12 @@ void MainWindow::buildStudio()
                 connect(m_fontsPanel, &FontsPanel::previewRequested, this,
                         [this](const QString &family) { previewFont(family); });
                 built = m_fontsPanel;
+            } else if (name == QLatin1String("Transform")) {
+                m_transformPanel = new TransformPanel(tabs);
+                built = m_transformPanel;
+            } else if (name == QLatin1String("Align")) {
+                m_alignPanel = new AlignPanel(tabs);
+                built = m_alignPanel;
             }
             if (built) {
                 const int index = tabs->addTab(built, name);
@@ -2482,6 +2503,7 @@ void MainWindow::connectActions()
     });
 
     connectTextActions();
+    connectObjectActions();
 
     refreshEditActions();
     if (m_undo) {
@@ -2491,6 +2513,7 @@ void MainWindow::connectActions()
 
 void MainWindow::refreshEditActions()
 {
+    refreshObjectActions();
     const bool hasSelection = m_canvas && !m_canvas->selection().isEmpty();
     for (const QString &id : {QStringLiteral("edit.delete"), QStringLiteral("edit.duplicate"),
                               QStringLiteral("view.zoom-selection")}) {
@@ -3560,6 +3583,14 @@ void MainWindow::adopt(Doc::Publication *publication)
                              static_cast<TextPanel *>(m_fontsPanel)})
         if (panel)
             panel->setCanvas(m_canvas);
+    if (m_transformPanel) {
+        m_transformPanel->setCanvas(m_canvas);
+        m_transformPanel->setPublication(m_publication, m_undo);
+    }
+    if (m_alignPanel) {
+        m_alignPanel->setCanvas(m_canvas);
+        m_alignPanel->setPublication(m_publication, m_undo);
+    }
     if (m_publication) {
         connect(m_publication, &Doc::Publication::storiesChanged, this, [this] {
             refreshTextActions();

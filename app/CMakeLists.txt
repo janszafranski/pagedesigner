@@ -84,6 +84,7 @@ set(APP_SOURCES
     src/text/TextLayout.h
     src/text/TextStyles.cpp
     src/text/TextStyles.h
+    src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h
     src/ui/Dialogs.cpp
@@ -91,7 +92,10 @@ set(APP_SOURCES
     src/ui/LayersPanel.cpp
     src/ui/LayersPanel.h
     src/ui/MainWindow.cpp
+    src/ui/MainWindowObjects.cpp
     src/ui/MainWindow.h
+    src/ui/ObjectPanels.cpp
+    src/ui/ObjectPanels.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
     src/ui/TextDialogs.cpp

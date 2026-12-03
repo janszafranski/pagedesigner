@@ -42,12 +42,94 @@ public:
 
     // --- tools -----------------------------------------------------------
     /** The active tool, by its id in the Tools rail: "pointer", "pan",
-     *  "zoom", "guide", "frame-text", "artistic-text", "smart-shapes". */
+     *  "zoom", "guide", "frame-text", "artistic-text", "smart-shapes",
+     *  "pencil", "pen", "straight-line", "rotate", "mesh-warp", "lasso". */
     QString tool() const { return m_tool; }
     void setTool(const QString &id);
     /** For the shape tools: which shape the next drag draws. */
     void setShapeKind(Doc::ObjectType type);
     Doc::ObjectType shapeKind() const { return m_shapeKind; }
+    /** Which Smart Shape the Smart Shapes tool draws, by its id in the rail's
+     *  flyout — "rectangle", "star-5", "speech-bubble" (`P4`). */
+    void setShapeId(const QString &id);
+    QString shapeId() const { return m_shapeId; }
+    /** Change the selected Smart Shape into another one without redrawing it —
+     *  the gallery in §9.24's zone A, and the reason PagePlus calls these
+     *  always at hand. */
+    bool swapShape(const QString &id);
+    /** Set parameter @a index of the selected Smart Shapes. */
+    bool setShapeParameter(int index, double value);
+
+    /** The Pencil's curve fit, 0…1: how hard it pulls (§9.21). */
+    void setPencilSmoothness(double smoothness);
+    double pencilSmoothness() const { return m_pencilSmoothness; }
+    /** The Pen's segment mode: "straight", "bezier" or "smooth" (§9.22). */
+    void setPenSegment(const QString &mode);
+    QString penSegment() const { return m_penSegment; }
+    /** The angle a Shift-drag constrains to, in degrees; zero is free. Shared
+     *  by the Straight Line tool and the Rotate tool (§9.23, §9.5). */
+    void setConstrainAngle(double degrees);
+    double constrainAngle() const { return m_constrain; }
+
+    /** True while the Pen is part way through a curve. Enter keeps it, Escape
+     *  throws it away, and so does changing tool. */
+    bool isDrawingCurve() const { return m_penActive; }
+    void finishCurve(bool keep);
+
+    // --- node editing (the Curve bar, §9.25; there is no Node tool) -------
+    /** The curve whose nodes are on show, or empty. One selected curve puts
+     *  its nodes on the canvas: UI spec §7.1's decision is that the Pointer
+     *  does node editing, so there is nothing to switch into. */
+    QString nodeEditTarget() const;
+    QVector<int> nodeSelection() const { return m_nodeSelection; }
+    void setNodeSelection(const QVector<int> &nodes);
+    void selectAllNodes();
+    /** The operations on §9.25's zone C. Each is one undo entry, and each
+     *  returns false when the selection is not the right shape for it — two
+     *  end nodes for a join, an interior node for a break. */
+    bool setSelectedNodeType(Doc::NodeType type);
+    bool addNodeToSelectedSegment();
+    bool deleteSelectedNodes();
+    bool joinSelectedNodes();
+    bool breakSelectedCurve();
+    bool closeSelectedCurve();
+    bool reverseSelectedCurve();
+    bool smoothSelectedNodes();
+    /** The selected node's position in page points, and moving it there —
+     *  §9.25's Node X and Node Y. */
+    QPointF selectedNodePosition() const;
+    bool moveSelectedNode(const QPointF &pagePoint);
+    /** Make the selected segment straight or curved (§9.25's Segment Type). */
+    bool setSelectedSegmentStraight(bool straight);
+
+    // --- mesh warp (§9.29) -----------------------------------------------
+    /** The object being warped — the selection, while the Mesh Warp tool is
+     *  active. */
+    QString warpTarget() const;
+    /** Put @a preset's envelope on the warp target, making a mesh if it has
+     *  none. An empty preset keeps the mesh it has. */
+    bool applyWarpPreset(const QString &preset, int columns = 0, int rows = 0);
+    bool setWarpEnabled(bool on);
+    bool setWarpFills(bool on);
+    bool setWarpNodesSmooth(bool smooth);
+    /** Put the mesh back to a regular grid, keeping its size. */
+    bool resetWarpMesh();
+    bool removeWarp();
+
+    // --- groups ----------------------------------------------------------
+    /** Step inside the selected group, so a click picks one member rather
+     *  than the whole thing (parity I, "enter a group to edit one member"). */
+    bool enterGroup();
+    bool leaveGroup();
+    /** The group the canvas is inside, or empty. */
+    QString groupContext() const { return m_groupContext; }
+    /** Select the next object in the page's z-order, or the previous one —
+     *  Edit ▸ Select ▸ Next Object, which is Tab. */
+    void selectNextObject(bool backwards);
+    /** The live readout a drag shows on the object (parity A's tool feedback,
+     *  an X9 feature): the size while resizing, the angle while rotating, the
+     *  parameter while a shape slider moves. Empty when nothing is dragging. */
+    QString toolFeedback() const { return m_feedback; }
 
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
@@ -256,6 +338,25 @@ private:
         WrapNode,
         /** The selected text, being dragged to somewhere else in the story. */
         DragText,
+        // --- the `P4` drags ---
+        /** A freehand stroke, being drawn with the Pencil. */
+        Freehand,
+        /** The handle of the node the Pen has just put down. */
+        PenHandle,
+        /** A node of the curve being edited, or one of its two handles. */
+        CurveNode,
+        CurveHandle,
+        /** A Smart Shape's on-canvas slider handle. */
+        ShapeSlider,
+        /** A control point of a mesh warp. */
+        MeshNode,
+        /** The Rotate tool: turning the selection, shearing it, or moving the
+         *  centre it turns about. */
+        Rotate,
+        Shear,
+        Pivot,
+        /** The Lasso's freehand marquee. */
+        Lasso,
     };
 
     /** The eight resize handles, in the order they are drawn. */
@@ -383,4 +484,73 @@ private:
     /** A press landed inside the text selection: the release either drops the
      *  text somewhere else or puts the caret where it was pressed. */
     bool m_textDragPending = false;
+
+    // --- `P4`: drawing and editing geometry -------------------------------
+    // The implementation of this section is in CanvasTools.cpp rather than in
+    // CanvasView.cpp, which is long enough already. It is the same class.
+
+    /** The P4 tools' share of a press, a drag and a release: the Pencil, the
+     *  Pen, the Straight Line, the Smart Shapes' sliders, node editing, the
+     *  mesh warp, the Rotate tool and the Lasso. Each returns true when it
+     *  took the event, and false to let the ordinary pointer behaviour have
+     *  it. */
+    bool toolPress(QMouseEvent *event, const QPointF &page);
+    bool toolMove(QMouseEvent *event, const QPointF &page);
+    bool toolRelease(QMouseEvent *event, const QPointF &page);
+    /** The press on a node, a handle, a shape slider or a mesh point, under
+     *  the Pointer. Separate from toolPress() because it has to come after
+     *  the wrap outline and the text caret have had their refusal. */
+    bool overlayPress(QMouseEvent *event, const QPointF &page);
+    /** The nodes, the sliders, the mesh, the pen's pending curve, the lasso,
+     *  the rotation centre and the live readout. */
+    void paintTools(QPainter &p);
+    /** The object whose on-canvas overlay is live: one selected curve, Smart
+     *  Shape or warped object. */
+    QString overlayObject() const;
+    /** What a click on @a id selects: the object alone when the canvas is
+     *  inside its group, and every member of the group from outside it. */
+    QStringList pickFor(const QString &id);
+    /** Put the selected curve into @a edit, as one undo entry named @a name.
+     *  Every node operation goes through here, so none of them can forget to
+     *  keep the box on the curve or to push an undo entry. */
+    bool commitCurve(const Doc::Curve &edit, const QString &name);
+    /** @a page snapped, and the readout set, for a node being dragged. */
+    QPointF snapPoint(const QPointF &page);
+    void setFeedback(const QString &text);
+
+    QString m_shapeId = QStringLiteral("rectangle");
+    QString m_penSegment = QStringLiteral("bezier");
+    double m_pencilSmoothness = 0.5;
+    double m_constrain = 15.0;
+
+    /** The freehand stroke being drawn, in page points. */
+    QVector<QPointF> m_stroke;
+    /** The curve the Pen is building, and where the pointer is — so the
+     *  segment that is not finished yet can be drawn. */
+    Doc::Curve m_penCurve;
+    bool m_penActive = false;
+    QPointF m_penCursor;
+
+    /** Which of the edited curve's nodes are selected, and which one — and
+     *  which of its handles — is being dragged. */
+    QVector<int> m_nodeSelection;
+    int m_dragNode = -1;
+    bool m_dragHandleOut = false;
+    /** Which shape slider, and which mesh point, is being dragged. */
+    int m_dragSlider = -1;
+    int m_dragMeshNode = -1;
+
+    /** The Rotate tool's centre, in page points, and whether it has been
+     *  moved off the selection's own centre. */
+    QPointF m_pivot;
+    bool m_pivotSet = false;
+    /** The angle from the pivot to the pointer when the drag started, and the
+     *  rotations the objects had then. */
+    double m_dragAngle = 0;
+    QPolygonF m_lasso;
+
+    /** The group the canvas has stepped inside, or empty. */
+    QString m_groupContext;
+    /** The live readout the current drag is showing, or empty. */
+    QString m_feedback;
 };
