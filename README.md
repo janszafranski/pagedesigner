@@ -11,17 +11,25 @@ check, and publish a press-ready PDF.
 
 ## Status
 
-**P3 is done: it sets type.** On top of P2's page-layout application there is
-now a typesetting engine. You can pour a manuscript into a frame, let AutoFlow
-make a hundred pages for it, flow it through the chain, justify it, hyphenate
-it, style it, wrap it round a photograph, anchor a picture into a sentence so
-it follows the line it belongs to — and reopen the file to find every line in
-the same place.
+**P4 is done: it draws, and it arranges.** On top of P3's typesetting
+application there is now a drawing and object-handling layer. You can pull a
+freehand line with the Pencil, place a Bézier by hand with the Pen, drag a
+Smart Shape's slider handle, turn and shear a selection, bulge a picture
+through a mesh warp, align and distribute a row of objects against six
+references, combine two outlines into one, group them, step inside the group,
+cut them and paste them back — and take every one of those off the page again
+in one undo.
 
-The thing that makes the rest of it possible: **the story is held apart from
-the frames that show it.** A text frame holds a story id and nothing else about
-the text. Delete a frame from the middle of a chain and no character moves,
-because the characters were never in the frame.
+The thing that makes the rest of it possible: **a rectangle, an ellipse, a
+Smart Shape and a hand-drawn curve differ only in the path they produce.** One
+`localPath()` and one `transform()` are what the bounds, the hit test, the
+renderer and the handles all agree about, so an operation written once works on
+every kind of object.
+
+P3's foundation holds under it: **the story is held apart from the frames that
+show it.** A text frame holds a story id and nothing else about the text.
+Delete a frame from the middle of a chain and no character moves, because the
+characters were never in the frame.
 
 What works, in one list:
 
@@ -86,15 +94,50 @@ What works, in one list:
 - **font substitution on open**, and a **Fonts panel** with recents,
   favourites, hover preview in the text on the page and swap-all-instances;
 - **Fill with Placeholder Text** (`F5`) and **Import Text File** (plain text
-  and RTF), carried over from the Python app.
+  and RTF), carried over from the Python app;
+- **curves**: nodes with a handle either side and several subpaths to one
+  object, and the whole of node editing — sharp, smooth and symmetric nodes,
+  add without changing the shape, delete, join, break, close, reverse,
+  smooth — with the **Pencil**'s freehand fit, the **Pen**, the **Straight
+  Line** and its constrain increment, and the four boolean operations behind
+  **Join Outlines**;
+- **Smart Shapes**: all 24 of the rail's shapes, each with up to two
+  parameters and an on-canvas slider handle travelling along a line in its own
+  box — one slider, one handle and one JSON field for all 24;
+- **mesh warp**: a grid of control points over an object, eleven presets and
+  Custom, bilinear or Catmull-Rom, extrapolating past its own edges so an
+  undragged smooth mesh is exactly the identity rather than nearly it;
+- the **Arrange menu** entire: order, align and distribute against six
+  references, groups, lock, rotate, shear, flip, duplicate, **Replicate**,
+  **Convert to Curves**, **Combine**, **Join Outlines**, **Crop to Shape** and
+  **Split** — with the **Transform** and **Align** panels beside it;
+- **groups behave as one thing**: a click takes the group, a double-click or
+  **Enter Group** steps inside it, Escape steps back out, and the z-order
+  gathers a group's members so nothing can sit between them;
+- the **Rotate tool** (corners turn, sides shear, a draggable centre), the
+  **Mesh Warp tool**, node editing under the Pointer, and the **Lasso** with
+  Replace/Add/Subtract, Enclose Entirely and Include Locked — plus X9's **tool
+  feedback**, the live readout beside the pointer while something is being
+  resized, turned, warped or modified;
+- an **object clipboard** in a MIME type of our own, holding a fragment of a
+  publication rather than text or a picture: a copied text frame brings its
+  story, a copied shape the group it was in, two frames of one linked story
+  paste as two frames of *one* story, and everything arrives with a fresh id;
+- **Edit ▸ Undo History**, a view over the real stack rather than a second
+  copy of it that could drift.
 
 A command the specification names but this phase does not implement is present
 and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
+Parity sections A, B, C, D, E and I — the ones P1 through P4 own — are complete
+apart from individual lines that honestly belong to a later phase and name it
+in place. Sections F, G, H, J and K are P5 through P9, still to come.
+
 The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
 [JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167), P2 is
-[JAN-168](/JAN/issues/JAN-168) and P3 is [JAN-169](/JAN/issues/JAN-169).
+[JAN-168](/JAN/issues/JAN-168), P3 is [JAN-169](/JAN/issues/JAN-169) and P4 is
+[JAN-170](/JAN/issues/JAN-170).
 
 Read, in this order:
 
@@ -194,14 +237,18 @@ just-a-pagedesigner/
 │   │   ├── doc/          Units, Publication, UndoStack, PagcFile, PppImport,
 │   │   │                 Imposition, Snapping                      (P2)
 │   │   │                 TextFlow — the publication's half of the text (P3)
+│   │   │                 Curve, SmartShape, MeshWarp, Arrange      (P4)
 │   │   ├── text/         Story, TextFormat, TextStyles, TextLayout,
 │   │   │                 Hyphenator, SpellChecker, FindReplace,
 │   │   │                 PathText, Placeholder, FontCatalogue      (P3)
 │   │   ├── ui/           MainWindow, CanvasView, Ruler, Render,
 │   │   │                 PagesPanel, LayersPanel, Dialogs          (P2)
 │   │   │                 TextEditor, TextPanels, TextDialogs       (P3)
+│   │   │                 CanvasTools, ObjectPanels,
+│   │   │                 MainWindowObjects                         (P4)
 │   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
-│   └── tests/            units, model, imposition, format, text, the window
+│   └── tests/            units, model, imposition, format, text, objects,
+│                         the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)
