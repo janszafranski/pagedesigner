@@ -6,7 +6,7 @@ settled below — colour, the last of them, was settled by `P6` and is §2.6.
 
 | | Extension | Read | Write |
 | --- | --- | --- | --- |
-| Our publication | `.pagc` | yes, versions 1, 2 and 3 | version 3 |
+| Our publication | `.pagc` | yes, versions 1, 2, 3 and 4 | version 4 |
 | Serif PagePlus | `.ppp` | yes, read-only | **never** |
 | PDF | `.pdf` | placed on a page | `P8` |
 
@@ -32,7 +32,7 @@ as PagePlus's does. Objects are in page coordinates; the pasteboard is simply
 negative coordinates and coordinates past the page size, and is not a
 coordinate system of its own.
 
-## 2. `.pagc`, version 3 — what we write
+## 2. `.pagc`, version 4 — what we write
 
 UTF-8 JSON, indented, one object at the root. Written atomically (`QSaveFile`:
 a temporary beside the target, renamed on commit), so an interrupted save
@@ -41,7 +41,7 @@ leaves the previous publication intact rather than half a new one.
 ```json
 {
   "app": "just a... PAGEdesigner",
-  "format": { "name": "pagc", "version": 3 },
+  "format": { "name": "pagc", "version": 4 },
   "publication": {
     "name": "Olivish Menu",
     "unit": "mm",
@@ -366,8 +366,8 @@ to other people's conventions — `mailto:` is RFC 6068, a contact card is vCard
 
 ### 2.6 The `P6` colour pipeline: a colour is not a string
 
-`format.version` is **3** from this phase on, and the reason is here. Up to
-version 2 a colour was `"#rrggbb"`. That is a screen colour, and this is a
+`format.version` went to **3** in this phase, and the reason is here (it is
+**4** now — see §2.8). Up to version 2 a colour was `"#rrggbb"`. That is a screen colour, and this is a
 print application: it cannot hold "60% cyan, 25% magenta, 0% yellow, 8%
 black", and it cannot hold "House Gold at 40%" at all. A publication that
 stored its colours that way and converted them on the way out would have
@@ -585,7 +585,51 @@ is absent for a custom size. `sheetWidth`/`sheetHeight`, `across`/`down`,
 `gapX`/`gapY` and `panels` are written only when they are not the defaults.
 
 `assets` is sorted by key when written, so two saves of the same publication
-are the same bytes.
+are the same bytes. So are `designs` and `variables` (§2.8).
+
+### 2.8 The `P9` publication: its own designs and its own variables
+
+Two optional top-level keys, and the reason `format.version` is **4** from
+this phase on.
+
+```json
+{
+  "designs": {
+    "house-logo": {
+      "name": "House Logo",
+      "design": { "w": 280, "h": 68, "objects": [ { "type": "smart-shape", … } ] }
+    }
+  },
+  "variables": { "Client": "Harbour & Co.", "Job Number": "2026-114" }
+}
+```
+
+**`designs`** is the Assets panel's *Add to This Publication* (`X9` p. 36, and
+parity K's Asset Browser). A design kept here travels with the file; one kept
+in **My Designs** — `<app data>/assets/my-designs.json`, the same shape
+without the publication round it — travels with the machine. That is the whole
+difference between the two buttons, and it is why the publication carries the
+geometry rather than a reference to a library the next machine may not have.
+
+A design is `{ "w", "h", "objects": [ … ] }` where each object is §2.1's
+object with one addition: an optional `"words"` of
+`{ "text", "character", "paragraph" }`, which is the text a text object holds
+and the formats it is set in. The words are beside the object rather than in
+it because a frame's text belongs to a *story* (§2.2) and a story belongs to a
+publication — so a design holds the words and `Asset::place()` makes the story
+at the moment the design lands on a page.
+
+**`variables`** is Insert ▸ Variable, and the publication half of §14.12's
+User Details. The global details live in the preferences, because "my own
+address" belongs to the machine; these live in the file, because "the client's
+name" belongs to the job.
+
+Both are omitted entirely when empty, so a publication that uses neither is
+byte-identical to the version 3 file it would have been — which is what makes
+the version bump about readers rather than about writers. A build that reads
+only version 3 would open such a file, drop both keys and lose them on the
+next save; refusing the file is the honest outcome, and the version number is
+the only thing that produces it (§2.3).
 
 ### 2.3 The version number is the only thing a reader may branch on
 

@@ -42,6 +42,18 @@ set(APP_SOURCES
     src/Tokens.h
     src/UiSpec.cpp
     src/UiSpec.h
+    src/asset/Assets.cpp
+    src/asset/Assets.h
+    src/asset/Design.cpp
+    src/asset/Design.h
+    src/asset/Gallery.cpp
+    src/asset/Gallery.h
+    src/asset/HowTo.cpp
+    src/asset/HowTo.h
+    src/asset/PagePlusPack.cpp
+    src/asset/PagePlusPack.h
+    src/asset/Templates.cpp
+    src/asset/Templates.h
     src/colour/Cms.cpp
     src/colour/Cms.h
     src/colour/Colour.cpp

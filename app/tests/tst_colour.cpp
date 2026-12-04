@@ -1055,8 +1055,11 @@ void TestColour::aVersionTwoFileReadsAsRgbAndIsNotInvented()
     QVERIFY(Doc::PageObject::fromJson(empty).line.isNone());
 
     // And the format version went up, which is what says all this is a
-    // schema change rather than an accident.
-    QCOMPARE(Doc::PagcFile::currentVersion(), 3);
+    // schema change rather than an accident. It has gone up again since
+    // (version 4 added the publication's own designs and variables in `P9`),
+    // so the assertion is that version 3 is behind us rather than that it is
+    // the current one.
+    QVERIFY(Doc::PagcFile::currentVersion() >= 3);
 }
 
 void TestColour::theLineStylesAndEndingsAreAllNamed()
@@ -2057,7 +2060,7 @@ void TestColour::aCmykDocumentWithTwoSpotsSeparatesWithNoDrift()
     QScopedPointer<Doc::Publication> read(new Doc::Publication());
     const Doc::PagcFile::ReadResult result = Doc::PagcFile::read(path, read.data());
     QVERIFY2(result.ok, qPrintable(result.error));
-    QCOMPARE(result.version, 3);
+    QCOMPARE(result.version, Doc::PagcFile::currentVersion());
     QVERIFY(!result.converted);
 
     // Both inks came back, with their fallbacks and their overprint flag.

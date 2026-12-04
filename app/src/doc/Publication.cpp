@@ -2106,6 +2106,34 @@ void Publication::setAsset(const QString &key, const QString &dataUri)
     touch();
 }
 
+void Publication::setDesign(const QString &key, const QJsonObject &design)
+{
+    if (key.isEmpty() || m_designs.value(key) == design)
+        return;
+    m_designs.insert(key, design);
+    touch();
+}
+
+void Publication::removeDesign(const QString &key)
+{
+    if (m_designs.remove(key) > 0)
+        touch();
+}
+
+void Publication::setVariable(const QString &name, const QString &value)
+{
+    if (name.isEmpty() || m_variables.value(name) == value)
+        return;
+    m_variables.insert(name, value);
+    touch();
+}
+
+void Publication::removeVariable(const QString &name)
+{
+    if (m_variables.remove(name) > 0)
+        touch();
+}
+
 int Publication::spreadCount() const
 {
     if (!m_setup.facingPages)
@@ -2569,6 +2597,25 @@ QJsonObject Publication::toJson() const
         root[QStringLiteral("assets")] = assets;
     }
 
+    // The publication's own designs and variables, both sorted for the same
+    // reason the assets are (`P9`, docs/FORMATS.md §2.8).
+    if (!m_designs.isEmpty()) {
+        QJsonObject designs;
+        QStringList keys = m_designs.keys();
+        keys.sort();
+        for (const QString &k : keys)
+            designs[k] = m_designs.value(k);
+        root[QStringLiteral("designs")] = designs;
+    }
+    if (!m_variables.isEmpty()) {
+        QJsonObject variables;
+        QStringList names = m_variables.keys();
+        names.sort();
+        for (const QString &n : names)
+            variables[n] = m_variables.value(n);
+        root[QStringLiteral("variables")] = variables;
+    }
+
     // The stories, in the order they were made, and the style sheet. They are
     // publication-level and not page-level because a story is not on a page —
     // its frames are, and they can be on any number of them.
@@ -2732,6 +2779,16 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
     const QJsonObject assets = root.value(QStringLiteral("assets")).toObject();
     for (auto it = assets.constBegin(); it != assets.constEnd(); ++it)
         m_assets.insert(it.key(), it.value().toString());
+
+    m_designs.clear();
+    const QJsonObject designs = root.value(QStringLiteral("designs")).toObject();
+    for (auto it = designs.constBegin(); it != designs.constEnd(); ++it)
+        m_designs.insert(it.key(), it.value().toObject());
+
+    m_variables.clear();
+    const QJsonObject variables = root.value(QStringLiteral("variables")).toObject();
+    for (auto it = variables.constBegin(); it != variables.constEnd(); ++it)
+        m_variables.insert(it.key(), it.value().toString());
 
     m_stories.clear();
     m_storyOrder.clear();

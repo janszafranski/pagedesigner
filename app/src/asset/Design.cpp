@@ -1,0 +1,292 @@
+#include "Design.h"
+
+#include "../ui/Render.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPainter>
+
+namespace Asset {
+
+namespace {
+
+/** The scale that maps @a from onto @a to, uniformly, never enlarging past
+ *  the asked-for size. Uniform rather than per-axis because a logo stretched
+ *  to a page's aspect ratio is a broken logo. */
+double fitScale(const QSizeF &from, const QSizeF &to)
+{
+    if (from.width() <= 0 || from.height() <= 0 || !to.isValid() || to.isEmpty())
+        return 1.0;
+    return qMin(to.width() / from.width(), to.height() / from.height());
+}
+
+/** @a object moved to @a at and scaled by @a s about the design's origin. The
+ *  geometry a box does not describe — a curve's nodes, a crop outline, a warp
+ *  mesh — is scaled with it, which is `scaleGeometry()`'s whole job. */
+Doc::PageObject transformed(const Doc::PageObject &object, const QPointF &at, double s)
+{
+    Doc::PageObject o = object;
+    o.box = QRectF(at + o.box.topLeft() * s, o.box.size() * s);
+    if (!qFuzzyCompare(s, 1.0)) {
+        o.scaleGeometry(s, s);
+        o.style.size *= s;
+        o.cornerRadius *= s;
+        o.line.width *= s;
+    }
+    return o;
+}
+
+/** @a words as a story's paragraphs, each carrying the design's formats. */
+QVector<Text::Paragraph> paragraphsFor(const Words &words)
+{
+    QVector<Text::Paragraph> out;
+    const QStringList lines = words.text.split(QLatin1Char('\n'));
+    out.reserve(lines.size());
+    for (const QString &line : lines) {
+        Text::Paragraph p;
+        p.text = line;
+        p.format = words.paragraph;
+        if (!words.character.isEmpty()) {
+            Text::Run run;
+            run.length = line.size();
+            run.format = words.character;
+            p.runs.append(run);
+        }
+        p.normalise();
+        out.append(p);
+    }
+    return out;
+}
+
+} // namespace
+
+int Design::add(const Doc::PageObject &object, const Words &words)
+{
+    const int index = objects.size();
+    objects.append(object);
+    if (!words.text.isEmpty() && Doc::isTextual(object.type))
+        text.insert(index, words);
+    return index;
+}
+
+QStringList place(Doc::Publication *publication, const Design &design, const QPointF &at,
+                  const QSizeF &size, bool group)
+{
+    QStringList ids;
+    if (!publication || design.isEmpty())
+        return ids;
+
+    const double s = fitScale(design.box, size);
+    for (int i = 0; i < design.objects.size(); ++i) {
+        const Doc::PageObject source = transformed(design.objects.at(i), at, s);
+        Doc::PageObject o = source;
+        // A text object's story is made first and the frame points at it:
+        // addObject() takes the object as it is, and a frame that named a
+        // story that did not exist yet would be dropped by the loader's own
+        // consistency pass.
+        const auto words = design.text.constFind(i);
+        if (words != design.text.cend() && Doc::isTextual(o.type)) {
+            const QString storyId = publication->addStory();
+            o.storyId = storyId;
+            o.text.clear();
+        }
+        const QString id = publication->addObject(o);
+        if (id.isEmpty())
+            continue;
+        ids.append(id);
+        if (words != design.text.cend() && !o.storyId.isEmpty()) {
+            if (const Text::Story *existing = publication->story(o.storyId)) {
+                Text::Story story = *existing;
+                story.paragraphs = paragraphsFor(*words);
+                // The scale went onto the character format, not onto the
+                // story's fit scale: a design placed at half size is set in
+                // half-size type, and Autofit is still free to do its own job
+                // afterwards.
+                if (!qFuzzyCompare(s, 1.0)) {
+                    for (Text::Paragraph &p : story.paragraphs) {
+                        for (Text::Run &run : p.runs) {
+                            if (run.format.size)
+                                run.format.size = *run.format.size * s;
+                        }
+                    }
+                }
+                publication->setStory(story);
+            }
+        }
+    }
+
+    if (group && ids.size() > 1)
+        publication->groupObjects(ids);
+    return ids;
+}
+
+Doc::Publication *publicationFrom(const Design &design, const Doc::PageSetup &setup,
+                                  QObject *parent)
+{
+    auto *publication = new Doc::Publication(parent);
+    publication->setSetup(setup);
+
+    // Inside the margins when the design is bigger than the page, at its own
+    // size when it fits. A template drawn for A4 placed on A5 should be the
+    // same layout smaller, not the same layout with its edges off the paper.
+    const QRectF margins = setup.marginRect();
+    QPointF at(0, 0);
+    QSizeF into;
+    if (design.box.width() > setup.width || design.box.height() > setup.height) {
+        at = margins.topLeft();
+        into = margins.size();
+    }
+    place(publication, design, at, into, /*group=*/false);
+    publication->setModified(true);
+    return publication;
+}
+
+QImage preview(const Design &design, const QSize &size, bool paper)
+{
+    if (design.isEmpty() || size.isEmpty())
+        return {};
+
+    // The design on a page of its own size, drawn by the page renderer. A
+    // preview that painted the objects itself would be a second renderer, and
+    // the first thing it would get wrong is the one thing a preview is for.
+    Doc::PageSetup setup;
+    setup.width = qMax(1.0, design.box.width());
+    setup.height = qMax(1.0, design.box.height());
+    Doc::Publication scratch;
+    scratch.setSetup(setup);
+    place(&scratch, design, QPointF(0, 0), QSizeF(), /*group=*/false);
+
+    QImage image = Render::thumbnail(&scratch, 0, size);
+    if (paper || image.isNull())
+        return image;
+
+    // Without paper: the same drawing over nothing, which is what an asset
+    // swatch wants. Render::thumbnail() fills the page, so the page is drawn
+    // again transparently and the objects over it.
+    QImage bare(image.size(), QImage::Format_ARGB32_Premultiplied);
+    bare.fill(Qt::transparent);
+    const double scale = qMin(double(image.width()) / setup.width,
+                              double(image.height()) / setup.height);
+    QPainter p(&bare);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    Render::Options options;
+    options.scale = scale;
+    options.origin = QPointF((image.width() - setup.width * scale) / 2.0,
+                             (image.height() - setup.height * scale) / 2.0);
+    options.frameEdges = false;
+    options.flowIndicators = false;
+    Render::paintPage(p, &scratch, 0, options);
+    p.end();
+    return bare;
+}
+
+QJsonObject toJson(const Design &design)
+{
+    QJsonObject root;
+    root[QStringLiteral("w")] = design.box.width();
+    root[QStringLiteral("h")] = design.box.height();
+    QJsonArray objects;
+    for (int i = 0; i < design.objects.size(); ++i) {
+        QJsonObject o = design.objects.at(i).toJson();
+        const auto words = design.text.constFind(i);
+        if (words != design.text.cend()) {
+            QJsonObject w;
+            w[QStringLiteral("text")] = words->text;
+            if (!words->character.isEmpty())
+                w[QStringLiteral("character")] = words->character.toJson();
+            if (!words->paragraph.isEmpty())
+                w[QStringLiteral("paragraph")] = words->paragraph.toJson();
+            o[QStringLiteral("words")] = w;
+        }
+        objects.append(o);
+    }
+    root[QStringLiteral("objects")] = objects;
+    return root;
+}
+
+Design fromJson(const QJsonObject &o)
+{
+    Design design;
+    design.box = QSizeF(o.value(QStringLiteral("w")).toDouble(),
+                        o.value(QStringLiteral("h")).toDouble());
+    const QJsonArray objects = o.value(QStringLiteral("objects")).toArray();
+    for (const QJsonValue &v : objects) {
+        const QJsonObject entry = v.toObject();
+        Words words;
+        if (entry.contains(QStringLiteral("words"))) {
+            const QJsonObject w = entry.value(QStringLiteral("words")).toObject();
+            words.text = w.value(QStringLiteral("text")).toString();
+            words.character =
+                Text::CharFormat::fromJson(w.value(QStringLiteral("character")).toObject());
+            words.paragraph =
+                Text::ParaFormat::fromJson(w.value(QStringLiteral("paragraph")).toObject());
+        }
+        design.add(Doc::PageObject::fromJson(entry), words);
+    }
+    if (design.box.isEmpty()) {
+        // A design stored without a box — or hand-written — takes the bounding
+        // box of what is in it, so it still places and still previews.
+        QRectF bounds;
+        for (const Doc::PageObject &object : design.objects)
+            bounds = bounds.isNull() ? object.bounds() : bounds.united(object.bounds());
+        design.box = bounds.size();
+    }
+    return design;
+}
+
+Design fromPage(const Doc::Publication *publication, int pageIndex, const QStringList &ids)
+{
+    Design design;
+    if (!publication || pageIndex < 0 || pageIndex >= publication->pageCount())
+        return design;
+
+    const Doc::Page &page = publication->page(pageIndex);
+    QVector<const Doc::PageObject *> taken;
+    for (const Doc::PageObject &object : page.objects) {
+        if (!ids.isEmpty() && !ids.contains(object.id))
+            continue;
+        taken.append(&object);
+    }
+    if (taken.isEmpty())
+        return design;
+
+    // A selection is captured relative to its own bounding box, so it can be
+    // dropped anywhere; a whole page is captured relative to the page, so the
+    // layout survives.
+    QPointF origin;
+    if (!ids.isEmpty()) {
+        QRectF bounds;
+        for (const Doc::PageObject *object : taken)
+            bounds = bounds.isNull() ? object->bounds() : bounds.united(object->bounds());
+        origin = bounds.topLeft();
+        design.box = bounds.size();
+    } else {
+        design.box = publication->setup().size();
+    }
+
+    for (const Doc::PageObject *object : taken) {
+        Doc::PageObject o = *object;
+        o.id.clear();   // a placed copy is a new object, not the same one twice
+        o.groupId.clear();
+        o.box.translate(-origin);
+        Words words;
+        if (Doc::isTextual(o.type) && !o.storyId.isEmpty()) {
+            if (const Text::Story *story = publication->story(o.storyId)) {
+                words.text = story->plainText();
+                // The formatting of the first run is the design's: a captured
+                // design is a starting point to edit, not a transcript of
+                // every run in the story.
+                if (!story->paragraphs.isEmpty()) {
+                    words.paragraph = story->paragraphs.first().format;
+                    if (!story->paragraphs.first().runs.isEmpty())
+                        words.character = story->paragraphs.first().runs.first().format;
+                }
+            }
+        }
+        o.storyId.clear();
+        design.add(o, words);
+    }
+    return design;
+}
+
+} // namespace Asset

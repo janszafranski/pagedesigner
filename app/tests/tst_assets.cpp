@@ -1,0 +1,882 @@
+#include "asset/Assets.h"
+#include "asset/Design.h"
+#include "asset/Gallery.h"
+#include "asset/HowTo.h"
+#include "asset/PagePlusPack.h"
+#include "asset/Templates.h"
+#include "doc/PagcFile.h"
+#include "doc/Publication.h"
+
+#include <QDir>
+#include <QStandardPaths>
+#include <QTest>
+
+using namespace Asset;
+
+/** The asset, gallery and template model — parity section K's first half.
+ *
+ *  The running window's half (the Startup Assistant, the three rail overlays,
+ *  the Options dialog, the Help menu) is in tst_window. This file is the
+ *  model: what is in the browsers, what a design puts on a page, what a
+ *  template makes, and what survives being written down and read back.
+ *
+ *  Every design in the application is **generated** (docs/CLEAN-ROOM.md), so
+ *  "the same name gives the same design" is an assertion here rather than a
+ *  property of a resource file, and it is asserted.
+ */
+class TestAssets : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase();
+
+    // --- the design, which all four browsers are made of ---
+    void aDesignPlacesItsObjectsAndItsWords();
+    void aPlacedDesignIsOneGroup();
+    void aDesignScalesWholeIntoABox();
+    void aDesignSurvivesBeingWrittenDownAndReadBack();
+    void aPageBecomesADesignAndGoesBackOnAPage();
+    void aPreviewIsDrawnByThePageRenderer();
+
+    // --- the Asset Browser ---
+    void everyCategoryHasItemsAndEveryItemAPack();
+    void everyAssetResolvesToADesignOrIsAStyle();
+    void anAssetIsTheSameDesignEveryTime();
+    void searchFindsByNameByPackAndByKeyword();
+    void aBackgroundCoversThePageAndGoesToTheBack();
+    void aStyleIsAppliedRatherThanPlaced();
+    void myDesignsAreKeptOnDiskAndComeBack();
+    void aPublicationCarriesItsOwnDesigns();
+
+    // --- the Gallery ---
+    void theGalleryOffersLogosFlashesAndFrames();
+    void aGalleryItemIsSeveralObjectsGrouped();
+    void theUsersOwnGalleryItemsRoundTrip();
+
+    // --- design templates ---
+    void theEighteenTemplatesAreAllThere();
+    void everyTemplateMakesAPublicationAtItsOwnSize();
+    void aTemplateCarriesItsOwnSchemeAndObjectsUseNumbers();
+    void templateSearchReachesNamesKindsAndPageSizes();
+    void aTemplateWithPicturesHasPlaceholdersToFill();
+
+    // --- theme layouts ---
+    void everySchemeIsAThemeWithATypePairing();
+    void severalLayoutsBecomeSeveralPagesInOneTheme();
+    void aThemeRepaintsALayoutWithoutRedrawingIt();
+
+    // --- the user's own templates ---
+    void savingATemplateMakesOneThatOpens();
+
+    // --- the 698 ---
+    void thePagePlusPackIsReadFromTheArchiveAndNeverShipped();
+    void thePagePlusCatalogueTreeAndSearchWork();
+
+    // --- How To ---
+    void everyHowToTopicHasStepsAndMostHaveAnAction();
+    void howToSearchFindsATopicByWhatItIsFor();
+
+private:
+    /** A scratch home, so the tests that write My Designs, the gallery and the
+     *  user's templates cannot touch Jan's own. */
+    QString m_home;
+};
+
+void TestAssets::initTestCase()
+{
+    m_home = QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/assets-home");
+    QDir(m_home).removeRecursively();
+    QVERIFY(QDir().mkpath(m_home));
+    // Both, because QStandardPaths::AppDataLocation is built out of
+    // XDG_DATA_HOME on this platform and out of HOME where that is unset — and
+    // Jan's own session sets XDG_CONFIG_HOME to something unusual, which is
+    // exactly the mistake JAN-78 was about.
+    QStandardPaths::setTestModeEnabled(false);
+    qputenv("XDG_DATA_HOME", (m_home + QStringLiteral("/share")).toUtf8());
+    qputenv("XDG_CONFIG_HOME", (m_home + QStringLiteral("/config")).toUtf8());
+    QVERIFY(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                .startsWith(m_home));
+}
+
+// ------------------------------------------------------------------ design
+
+void TestAssets::aDesignPlacesItsObjectsAndItsWords()
+{
+    Design design;
+    design.box = QSizeF(200, 100);
+
+    Doc::PageObject panel;
+    panel.type = Doc::ObjectType::Rectangle;
+    panel.box = QRectF(0, 0, 200, 40);
+    design.add(panel);
+
+    Doc::PageObject text;
+    text.type = Doc::ObjectType::TextFrame;
+    text.box = QRectF(10, 50, 180, 40);
+    Words words;
+    words.text = QStringLiteral("One\nTwo");
+    words.character.size = 18;
+    words.character.bold = true;
+    design.add(text, words);
+
+    Doc::Publication p;
+    const QStringList ids = place(&p, design, QPointF(72, 144));
+    QCOMPARE(ids.size(), 2);
+
+    const Doc::PageObject *placedPanel = p.object(ids.first());
+    QVERIFY(placedPanel);
+    QCOMPARE(placedPanel->box, QRectF(72, 144, 200, 40));
+
+    // The words became a story of their own, two paragraphs, set in the
+    // design's formats. A text frame with its words in `PageObject::text`
+    // would not be editable or reflowable, which is why `place()` makes a
+    // story instead.
+    const Doc::PageObject *placedText = p.object(ids.at(1));
+    QVERIFY(placedText);
+    QVERIFY(!placedText->storyId.isEmpty());
+    const Text::Story *story = p.story(placedText->storyId);
+    QVERIFY(story);
+    QCOMPARE(story->paragraphCount(), 2);
+    QCOMPARE(story->paragraphs.first().text, QStringLiteral("One"));
+    QVERIFY(!story->paragraphs.first().runs.isEmpty());
+    QCOMPARE(story->paragraphs.first().runs.first().format.size.value_or(0), 18.0);
+    QCOMPARE(story->paragraphs.first().runs.first().format.bold.value_or(false), true);
+}
+
+void TestAssets::aPlacedDesignIsOneGroup()
+{
+    const Design logo = galleryDesign(galleryItem(QStringLiteral("logos/mark-and-name")));
+    QVERIFY(logo.objects.size() > 1);
+
+    Doc::Publication p;
+    const QStringList ids = place(&p, logo, QPointF(20, 20));
+    QCOMPARE(ids.size(), logo.objects.size());
+
+    // Dropping a logo onto a page has to give you a logo and not three loose
+    // shapes, so the objects arrive grouped.
+    const Doc::PageObject *first = p.object(ids.first());
+    QVERIFY(first);
+    QVERIFY(!first->groupId.isEmpty());
+    for (const QString &id : ids)
+        QCOMPARE(p.object(id)->groupId, first->groupId);
+}
+
+void TestAssets::aDesignScalesWholeIntoABox()
+{
+    Design design;
+    design.box = QSizeF(200, 100);
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(20, 10, 160, 80);
+    design.add(o);
+
+    Doc::Publication p;
+    // Half the width and a quarter the height: the fit is uniform, so the
+    // scale is the smaller of the two and a logo is never stretched.
+    const QStringList ids = place(&p, design, QPointF(0, 0), QSizeF(100, 100));
+    const Doc::PageObject *placed = p.object(ids.first());
+    QVERIFY(placed);
+    QCOMPARE(placed->box, QRectF(10, 5, 80, 40));
+}
+
+void TestAssets::aDesignSurvivesBeingWrittenDownAndReadBack()
+{
+    const Design before = templateDesign(QStringLiteral("card-classic"));
+    QVERIFY(!before.isEmpty());
+
+    const Design after = fromJson(toJson(before));
+    QCOMPARE(after.objects.size(), before.objects.size());
+    QCOMPARE(after.box, before.box);
+    QCOMPARE(after.text.size(), before.text.size());
+    for (int i = 0; i < before.objects.size(); ++i) {
+        QCOMPARE(after.objects.at(i).type, before.objects.at(i).type);
+        QCOMPARE(after.objects.at(i).box, before.objects.at(i).box);
+    }
+    for (auto it = before.text.cbegin(); it != before.text.cend(); ++it)
+        QCOMPARE(after.text.value(it.key()).text, it->text);
+}
+
+void TestAssets::aPageBecomesADesignAndGoesBackOnAPage()
+{
+    Doc::Publication source;
+    const QString frame = source.addTextFrame(QRectF(40, 60, 200, 80));
+    QVERIFY(!frame.isEmpty());
+    Text::Story story = *source.storyForFrame(frame);
+    story.paragraphs = {Text::Paragraph()};
+    story.paragraphs[0].text = QStringLiteral("Captured");
+    source.setStory(story);
+
+    // A selection is captured relative to its own bounding box, so it can be
+    // dropped anywhere.
+    const Design captured = fromPage(&source, 0, {frame});
+    QCOMPARE(captured.objects.size(), 1);
+    QCOMPARE(captured.objects.first().box, QRectF(0, 0, 200, 80));
+    QCOMPARE(captured.text.value(0).text, QStringLiteral("Captured"));
+
+    Doc::Publication target;
+    const QStringList ids = place(&target, captured, QPointF(10, 10));
+    QCOMPARE(ids.size(), 1);
+    const Doc::PageObject *placed = target.object(ids.first());
+    QVERIFY(placed);
+    QCOMPARE(placed->box, QRectF(10, 10, 200, 80));
+    QCOMPARE(target.storyForFrame(ids.first())->plainText(), QStringLiteral("Captured"));
+
+    // A whole page keeps its own coordinates, because a page layout's layout
+    // is where things are on the page.
+    const Design whole = fromPage(&source, 0);
+    QCOMPARE(whole.box, source.setup().size());
+    QCOMPARE(whole.objects.first().box, QRectF(40, 60, 200, 80));
+}
+
+void TestAssets::aPreviewIsDrawnByThePageRenderer()
+{
+    const Design design = templateDesign(QStringLiteral("poster-event"));
+    QVERIFY(!design.isEmpty());
+
+    const QImage withPaper = preview(design, QSize(90, 120), true);
+    QCOMPARE(withPaper.size(), QSize(90, 120));
+    QVERIFY(!withPaper.isNull());
+
+    // And it is not a blank rectangle: something was actually drawn.
+    QSet<QRgb> colours;
+    for (int y = 0; y < withPaper.height(); y += 3) {
+        for (int x = 0; x < withPaper.width(); x += 3)
+            colours.insert(withPaper.pixel(x, y));
+    }
+    QVERIFY2(colours.size() > 3, qPrintable(QStringLiteral("only %1 colours").arg(colours.size())));
+
+    // Without paper the background is transparent, which is what an asset
+    // swatch wants over a panel of any colour.
+    const QImage bare = preview(design, QSize(90, 120), false);
+    QVERIFY(bare.hasAlphaChannel());
+    QCOMPARE(qAlpha(bare.pixel(0, 0)), 0);
+}
+
+// ----------------------------------------------------------- asset browser
+
+void TestAssets::everyCategoryHasItemsAndEveryItemAPack()
+{
+    QCOMPARE(categories().size(), 7);
+    for (Category category : categories()) {
+        QVERIFY(!categoryName(category).isEmpty());
+        QCOMPARE(categoryFromToken(categoryToken(category)), category);
+        if (category == Category::Pictures || category == Category::MyDesigns)
+            continue; // both are whatever the user has, which may be nothing
+        const QVector<Item> list = items(category);
+        QVERIFY2(!list.isEmpty(), qPrintable(categoryName(category)));
+        for (const Item &item : list) {
+            QVERIFY2(!item.name.isEmpty(), qPrintable(item.key));
+            QVERIFY2(!item.pack.isEmpty(), qPrintable(item.key));
+            QCOMPARE(item.category, category);
+            // The key round-trips, which is what lets a publication or a
+            // preference name an asset.
+            QCOMPARE(Asset::item(item.key).key, item.key);
+        }
+    }
+    QVERIFY(packs().size() > 5);
+}
+
+void TestAssets::everyAssetResolvesToADesignOrIsAStyle()
+{
+    for (Category category : categories()) {
+        if (category == Category::Pictures || category == Category::MyDesigns)
+            continue;
+        for (const Item &item : items(category)) {
+            const Design one = design(item);
+            QVERIFY2(!one.isEmpty(), qPrintable(item.key));
+            QVERIFY2(one.box.width() > 0 && one.box.height() > 0, qPrintable(item.key));
+            // And it draws: a cell in the grid that came out blank would be a
+            // generated asset whose generator does not work.
+            QVERIFY2(!thumbnail(item, QSize(64, 64)).isNull(), qPrintable(item.key));
+        }
+    }
+}
+
+void TestAssets::anAssetIsTheSameDesignEveryTime()
+{
+    // Nothing is a resource file, so this is the property that replaces "the
+    // file on disk does not change".
+    for (const Item &item : items(Category::Graphics)) {
+        const QByteArray first = QJsonDocument(toJson(design(item))).toJson();
+        const QByteArray second = QJsonDocument(toJson(design(item))).toJson();
+        QCOMPARE(first, second);
+    }
+}
+
+void TestAssets::searchFindsByNameByPackAndByKeyword()
+{
+    // Nothing typed is not a search.
+    QVERIFY(search(QString()).isEmpty());
+    QVERIFY(search(QStringLiteral("   ")).isEmpty());
+
+    // By name.
+    const QVector<Item> ribbons = search(QStringLiteral("ribbon"));
+    QVERIFY(!ribbons.isEmpty());
+    for (const Item &item : ribbons) {
+        QVERIFY((item.name + item.pack + item.keywords.join(QString())).toLower().contains(
+            QStringLiteral("ribbon")));
+    }
+
+    // By keyword that is not in the name — "pointer" is a keyword of Arrow
+    // Right, which does not say "pointer" anywhere a person can see.
+    bool foundArrow = false;
+    for (const Item &item : search(QStringLiteral("pointer"))) {
+        if (item.key == QStringLiteral("graphics/arrow-right"))
+            foundArrow = true;
+    }
+    QVERIFY(foundArrow);
+
+    // Every word has to match, so two words narrow rather than widen.
+    QVERIFY(search(QStringLiteral("arrow badge")).size()
+            < search(QStringLiteral("arrow")).size());
+}
+
+void TestAssets::aBackgroundCoversThePageAndGoesToTheBack()
+{
+    Doc::Publication p;
+    const QString existing = p.addObject([] {
+        Doc::PageObject o;
+        o.type = Doc::ObjectType::Rectangle;
+        o.box = QRectF(10, 10, 50, 50);
+        return o;
+    }());
+
+    const Item background = Asset::item(QStringLiteral("backgrounds/gradient-wash-down"));
+    QVERIFY(!background.isNull());
+    const QStringList ids = insert(&p, background, QPointF(300, 300));
+    QCOMPARE(ids.size(), 1);
+
+    const Doc::PageObject *placed = p.object(ids.first());
+    QVERIFY(placed);
+    // Where the pointer was is irrelevant: a background is the page.
+    QCOMPARE(placed->box, QRectF(QPointF(0, 0), p.setup().size()));
+    QCOMPARE(p.currentPage().objects.first().id, ids.first());
+    QCOMPARE(p.currentPage().objects.last().id, existing);
+}
+
+void TestAssets::aStyleIsAppliedRatherThanPlaced()
+{
+    Doc::Publication p;
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(0, 0, 100, 100);
+    const QString id = p.addObject(o);
+
+    const QVector<Item> styles = items(Category::Styles);
+    QVERIFY(!styles.isEmpty());
+    const Item style = styles.first();
+
+    // With nothing selected it is not an insertion and nothing is placed.
+    QVERIFY(insert(&p, style, QPointF(0, 0)).isEmpty());
+    QCOMPARE(p.currentPage().objects.size(), 1);
+
+    // With a selection it applies, by name — so redefining the style would
+    // repaint the object (parity H).
+    const QStringList changed = insert(&p, style, QPointF(0, 0), {id});
+    QCOMPARE(changed, QStringList{id});
+    QCOMPARE(p.object(id)->objectStyle, style.payload);
+    QCOMPARE(p.currentPage().objects.size(), 1);
+}
+
+void TestAssets::myDesignsAreKeptOnDiskAndComeBack()
+{
+    QVERIFY(myDesigns().isEmpty());
+
+    const Design design = galleryDesign(galleryItem(QStringLiteral("flashes/starburst-sale")));
+    QVERIFY(!design.isEmpty());
+    QString error;
+    const QString key = addToMyDesigns(QStringLiteral("My Flash"), design, &error);
+    QVERIFY2(!key.isEmpty(), qPrintable(error));
+
+    const QVector<Item> mine = myDesigns();
+    QCOMPARE(mine.size(), 1);
+    QCOMPARE(mine.first().name, QStringLiteral("My Flash"));
+    QCOMPARE(mine.first().key, key);
+    QCOMPARE(myDesign(key).objects.size(), design.objects.size());
+
+    // Two designs of the same name do not collide.
+    const QString second = addToMyDesigns(QStringLiteral("My Flash"), design, &error);
+    QVERIFY(!second.isEmpty());
+    QVERIFY(second != key);
+    QCOMPARE(myDesigns().size(), 2);
+
+    QVERIFY(removeFromMyDesigns(second));
+    QCOMPARE(myDesigns().size(), 1);
+    QVERIFY(!removeFromMyDesigns(second));
+}
+
+void TestAssets::aPublicationCarriesItsOwnDesigns()
+{
+    Doc::Publication p;
+    const Design design = galleryDesign(galleryItem(QStringLiteral("logos/stacked-round")));
+    const QString key = addToPublication(&p, QStringLiteral("House Logo"), design);
+    QVERIFY(!key.isEmpty());
+    QVERIFY(isPublicationDesign(key));
+
+    const QVector<Item> theirs = publicationDesigns(&p);
+    QCOMPARE(theirs.size(), 1);
+    QCOMPARE(theirs.first().name, QStringLiteral("House Logo"));
+    QCOMPARE(Asset::design(theirs.first(), &p).objects.size(), design.objects.size());
+
+    // And it travels with the file, which is what distinguishes it from My
+    // Designs — the version 4 key docs/FORMATS.md §2.8 describes.
+    const QString path =
+        QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/designs.pagc");
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(path, &p, &error), qPrintable(error));
+    Doc::Publication read;
+    QVERIFY(Doc::PagcFile::read(path, &read).ok);
+    QCOMPARE(publicationDesigns(&read).size(), 1);
+    QCOMPARE(Asset::design(publicationDesigns(&read).first(), &read).objects.size(),
+             design.objects.size());
+}
+
+// ----------------------------------------------------------------- gallery
+
+void TestAssets::theGalleryOffersLogosFlashesAndFrames()
+{
+    QCOMPARE(galleryCategories().size(), 4);
+    for (GalleryCategory category : galleryCategories()) {
+        QVERIFY(!galleryCategoryName(category).isEmpty());
+        if (category == GalleryCategory::MyDesigns)
+            continue;
+        const QVector<GalleryItem> list = galleryItems(category);
+        QVERIFY2(!list.isEmpty(), qPrintable(galleryCategoryName(category)));
+        for (const GalleryItem &item : list) {
+            QVERIFY(!item.name.isEmpty());
+            QCOMPARE(galleryItem(item.key).key, item.key);
+            QVERIFY2(!galleryDesign(item).isEmpty(), qPrintable(item.key));
+            QVERIFY2(!galleryThumbnail(item, QSize(72, 72)).isNull(), qPrintable(item.key));
+        }
+    }
+}
+
+void TestAssets::aGalleryItemIsSeveralObjectsGrouped()
+{
+    Doc::Publication p;
+    const GalleryItem frame = galleryItem(QStringLiteral("gallery-frames/plate"));
+    QVERIFY(!frame.isNull());
+    const QStringList ids = insertGalleryItem(&p, frame, QPointF(30, 30));
+    QVERIFY(ids.size() >= 4);
+
+    // A plate frame is a picture frame plus its furniture, so one of the
+    // objects is an empty picture frame waiting for a photograph.
+    int emptyFrames = 0;
+    for (const QString &id : ids) {
+        if (p.object(id)->isEmptyPictureFrame())
+            ++emptyFrames;
+    }
+    QCOMPARE(emptyFrames, 1);
+}
+
+void TestAssets::theUsersOwnGalleryItemsRoundTrip()
+{
+    QVERIFY(myGalleryItems().isEmpty());
+    const Design design = templateDesign(QStringLiteral("card-bold"));
+    QString error;
+    const QString key = addToGallery(QStringLiteral("House Card"), design, &error);
+    QVERIFY2(!key.isEmpty(), qPrintable(error));
+
+    const QVector<GalleryItem> mine = myGalleryItems();
+    QCOMPARE(mine.size(), 1);
+    QCOMPARE(mine.first().name, QStringLiteral("House Card"));
+    QCOMPARE(galleryDesign(mine.first()).objects.size(), design.objects.size());
+    QCOMPARE(galleryItem(key).key, key);
+
+    QVERIFY(removeFromGallery(key));
+    QVERIFY(myGalleryItems().isEmpty());
+}
+
+// --------------------------------------------------------------- templates
+
+void TestAssets::theEighteenTemplatesAreAllThere()
+{
+    // The eighteen `page_templates.py` holds, every one ported.
+    QCOMPARE(templates().size(), 18);
+    QStringList ids;
+    for (const Template &one : templates()) {
+        QVERIFY(!one.id.isEmpty());
+        QVERIFY(!one.name.isEmpty());
+        QVERIFY(!one.family.isEmpty());
+        QVERIFY(!one.kind.isEmpty());
+        QVERIFY(!one.keywords.isEmpty());
+        QVERIFY(one.page.width() > 0 && one.page.height() > 0);
+        QVERIFY2(!ids.contains(one.id), qPrintable(one.id));
+        ids.append(one.id);
+        QCOMPARE(templateFor(one.id).name, one.name);
+    }
+    QCOMPARE(templateFamilies().size(), 5);
+    QVERIFY(templateKinds().size() >= 10);
+    QVERIFY(templateKinds(QStringLiteral("Stationery"))
+                .contains(QStringLiteral("Business Card")));
+}
+
+void TestAssets::everyTemplateMakesAPublicationAtItsOwnSize()
+{
+    for (const Template &one : templates()) {
+        QScopedPointer<Doc::Publication> p(createFromTemplate(one.id));
+        QVERIFY2(!p.isNull(), qPrintable(one.id));
+        QCOMPARE(p->pageCount(), 1);
+        QCOMPARE(p->setup().size(), one.page);
+        QVERIFY2(!p->currentPage().objects.isEmpty(), qPrintable(one.id));
+        // A publication started from a template is unsaved: the first Ctrl+S
+        // has to ask where to put it.
+        QVERIFY(p->isModified());
+        QCOMPARE(p->name(), one.name);
+        // The words came across as stories, not as `PageObject::text`.
+        int textObjects = 0;
+        for (const Doc::PageObject &o : p->currentPage().objects) {
+            if (!Doc::isTextual(o.type))
+                continue;
+            ++textObjects;
+            QVERIFY2(!o.storyId.isEmpty(), qPrintable(one.id));
+            QVERIFY(p->story(o.storyId));
+        }
+        QVERIFY2(textObjects > 0, qPrintable(one.id));
+    }
+}
+
+void TestAssets::aTemplateCarriesItsOwnSchemeAndObjectsUseNumbers()
+{
+    const Template poster = templateFor(QStringLiteral("poster-event"));
+    QVERIFY(!poster.isNull());
+    QVERIFY(!poster.scheme.isEmpty());
+
+    QScopedPointer<Doc::Publication> p(createFromTemplate(poster.id));
+    QVERIFY(!p.isNull());
+    QCOMPARE(p->scheme().name, poster.scheme.name);
+
+    // The objects hold scheme *numbers*, which is the whole point: a theme
+    // swap repaints them (`X9` p. 97) and a resolved colour would not be
+    // reached.
+    int schemeColours = 0;
+    for (const Doc::PageObject &o : p->currentPage().objects) {
+        for (const Ink::Colour &colour : o.colours()) {
+            if (colour.space == Ink::Space::Scheme)
+                ++schemeColours;
+        }
+    }
+    QVERIFY2(schemeColours > 2, qPrintable(QStringLiteral("%1 scheme colours").arg(schemeColours)));
+}
+
+void TestAssets::templateSearchReachesNamesKindsAndPageSizes()
+{
+    QVERIFY(searchTemplates(QString()).isEmpty());
+
+    // By name.
+    QVERIFY(!searchTemplates(QStringLiteral("menu")).isEmpty());
+    // By kind.
+    QVERIFY(!searchTemplates(QStringLiteral("business card")).isEmpty());
+    // By keyword.
+    QVERIFY(!searchTemplates(QStringLiteral("festival")).isEmpty());
+    // And by page size, which is what parity K asks for by name: A4 is
+    // 210 × 297 mm, and typing the number finds the A4 layouts.
+    const QVector<Template> a4 = searchTemplates(QStringLiteral("210 297"));
+    QVERIFY(!a4.isEmpty());
+    for (const Template &one : a4) {
+        // Either way up: the landscape certificate is 297 × 210, and someone
+        // typing the two numbers means A4 rather than A4 portrait.
+        const int shorter = qRound(qMin(one.page.width(), one.page.height()) * 25.4 / 72.0);
+        const int longer = qRound(qMax(one.page.width(), one.page.height()) * 25.4 / 72.0);
+        QCOMPARE(shorter, 210);
+        QCOMPARE(longer, 297);
+    }
+    // Orientation too.
+    for (const Template &one : searchTemplates(QStringLiteral("landscape")))
+        QVERIFY(one.isLandscape());
+}
+
+void TestAssets::aTemplateWithPicturesHasPlaceholdersToFill()
+{
+    QScopedPointer<Doc::Publication> p(createFromTemplate(QStringLiteral("flyer-sale")));
+    QVERIFY(!p.isNull());
+
+    int placeholders = 0;
+    for (const Doc::PageObject &o : p->currentPage().objects) {
+        if (o.isEmptyPictureFrame())
+            ++placeholders;
+    }
+    QCOMPARE(placeholders, 2);
+
+    // And they can be filled from files — "fill picture placeholders with your
+    // own pictures". A file that is not a picture fills nothing rather than
+    // leaving a frame pointing at rubbish.
+    const QString notAPicture =
+        QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/not-a-picture.png");
+    QFile f(notAPicture);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("this is not a PNG");
+    f.close();
+    QCOMPARE(fillPicturePlaceholders(p.data(), {notAPicture}), 0);
+
+    QImage real(40, 30, QImage::Format_RGB32);
+    real.fill(Qt::red);
+    const QString path =
+        QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/placeholder.png");
+    QVERIFY(real.save(path));
+    QCOMPARE(fillPicturePlaceholders(p.data(), {path}), 1);
+
+    int stillEmpty = 0;
+    for (const Doc::PageObject &o : p->currentPage().objects) {
+        if (o.isEmptyPictureFrame())
+            ++stillEmpty;
+    }
+    QCOMPARE(stillEmpty, 1);
+}
+
+// ------------------------------------------------------------ theme layouts
+
+void TestAssets::everySchemeIsAThemeWithATypePairing()
+{
+    QCOMPARE(themes().size(), Ink::presetSchemes().size());
+    QStringList ids;
+    for (const Theme &theme : themes()) {
+        QVERIFY(!theme.id.isEmpty());
+        QVERIFY(!theme.name.isEmpty());
+        QVERIFY(!theme.scheme.isEmpty());
+        QVERIFY(!theme.headingFamily.isEmpty());
+        QVERIFY(!theme.bodyFamily.isEmpty());
+        QVERIFY(!ids.contains(theme.id));
+        ids.append(theme.id);
+        QCOMPARE(themeFor(theme.id).name, theme.name);
+    }
+
+    // The layouts a theme offers can be narrowed to the publication types the
+    // user picked, which is the second half of X9's theme-layout wizard.
+    const Theme theme = themes().first();
+    QCOMPARE(layoutsFor(theme).size(), templates().size());
+    const QVector<Template> posters = layoutsFor(theme, {QStringLiteral("Poster")});
+    QVERIFY(!posters.isEmpty());
+    QVERIFY(posters.size() < templates().size());
+    for (const Template &one : posters)
+        QCOMPARE(one.kind, QStringLiteral("Poster"));
+}
+
+void TestAssets::severalLayoutsBecomeSeveralPagesInOneTheme()
+{
+    const Theme theme = themeFor(QStringLiteral("seagrass"));
+    QVERIFY(!theme.id.isEmpty());
+
+    const QStringList chosen = {QStringLiteral("poster-event"),
+                                QStringLiteral("flyer-sale"),
+                                QStringLiteral("card-classic")};
+    QScopedPointer<Doc::Publication> p(createFromTheme(theme, chosen));
+    QVERIFY(!p.isNull());
+    QCOMPARE(p->pageCount(), 3);
+    QCOMPARE(p->scheme().name, theme.scheme.name);
+    QCOMPARE(p->currentPageIndex(), 0);
+
+    // Every layout is fitted to the publication's own page, so a business
+    // card in an A4 theme is the card layout bigger rather than a stamp in the
+    // corner.
+    for (int page = 0; page < p->pageCount(); ++page) {
+        QVERIFY2(!p->page(page).objects.isEmpty(), qPrintable(QString::number(page)));
+        for (const Doc::PageObject &o : p->page(page).objects) {
+            QVERIFY(o.box.left() >= -1);
+            QVERIFY(o.box.top() >= -1);
+            QVERIFY(o.box.right() <= p->setup().width + 1);
+        }
+    }
+    QVERIFY(createFromTheme(theme, {}) == nullptr);
+}
+
+void TestAssets::aThemeRepaintsALayoutWithoutRedrawingIt()
+{
+    QScopedPointer<Doc::Publication> p(createFromTemplate(QStringLiteral("menu-cafe")));
+    QVERIFY(!p.isNull());
+
+    const QJsonObject before = p->toJson();
+    const Theme theme = themeFor(QStringLiteral("plum"));
+    p->setScheme(theme.scheme);
+    const QJsonObject after = p->toJson();
+
+    // The scheme changed and the objects did not: that is what paint-by-
+    // numbers buys, and it is why the templates hold numbers.
+    QVERIFY(before != after);
+    QCOMPARE(before.value(QStringLiteral("pages")), after.value(QStringLiteral("pages")));
+    QVERIFY(before.value(QStringLiteral("scheme"))
+            != after.value(QStringLiteral("scheme")));
+}
+
+// --------------------------------------------------------- user templates
+
+void TestAssets::savingATemplateMakesOneThatOpens()
+{
+    QVERIFY(userTemplates().isEmpty());
+
+    QScopedPointer<Doc::Publication> source(
+        createFromTemplate(QStringLiteral("stationery-letterhead")));
+    QVERIFY(!source.isNull());
+
+    QString error;
+    const QString path =
+        saveAsTemplate(source.data(), QStringLiteral("House Letterhead"), &error);
+    QVERIFY2(!path.isEmpty(), qPrintable(error));
+    QVERIFY(path.startsWith(userTemplateDirectory()));
+
+    const QVector<Template> mine = userTemplates();
+    QCOMPARE(mine.size(), 1);
+    QCOMPARE(mine.first().name, QStringLiteral("House Letterhead"));
+    QVERIFY(isUserTemplate(mine.first().id));
+    QCOMPARE(mine.first().page, source->setup().size());
+
+    // It opens, and what comes out is a new publication rather than the
+    // template file itself — the same rule the `.ppp` import follows.
+    QScopedPointer<Doc::Publication> opened(createFromTemplate(mine.first().id));
+    QVERIFY(!opened.isNull());
+    QCOMPARE(opened->currentPage().objects.size(), source->currentPage().objects.size());
+    QVERIFY(opened->isModified());
+
+    // And it is searchable beside the built-in ones.
+    QVERIFY(!searchTemplates(QStringLiteral("letterhead")).isEmpty());
+    QVERIFY(!templateDesign(mine.first().id).isEmpty());
+}
+
+// ------------------------------------------------------------------- the 698
+
+void TestAssets::thePagePlusPackIsReadFromTheArchiveAndNeverShipped()
+{
+    // Nothing from the pack is in the repository or in the binary
+    // (docs/CLEAN-ROOM.md): it is read from the archive on disk, and the
+    // search path is the whole of how it is found.
+    const QStringList path = PagePlus::searchPath();
+    QVERIFY(!path.isEmpty());
+    for (const QString &candidate : path)
+        QVERIFY2(!candidate.startsWith(QLatin1Char(':')), qPrintable(candidate));
+
+    // Not compiled in as a resource, and not committed to the source tree —
+    // the catalogue included, which is metadata but is still Serif-derived.
+    QVERIFY(!QFile::exists(QStringLiteral(":/pageplus-templates.json")));
+    QVERIFY(!QFile::exists(QStringLiteral(":/assets/pageplus-templates.json")));
+    const QDir source(QStringLiteral(PAGEDESIGNER_SOURCE_DIR));
+    QVERIFY(!source.exists(QStringLiteral("assets/pageplus-templates")));
+    QVERIFY(!source.exists(QStringLiteral("assets/pageplus-templates.json")));
+    QVERIFY(!source.exists(QStringLiteral("pageplus-templates.json")));
+
+    if (!PagePlus::available()) {
+        // A machine without the archive has no PagePlus section at all, which
+        // is the behaviour the clean-room rules require — not a section full
+        // of templates that cannot be opened.
+        QVERIFY(PagePlus::archive().isEmpty());
+        QVERIFY(PagePlus::entries().isEmpty());
+        QVERIFY(PagePlus::families().isEmpty());
+        QVERIFY(PagePlus::search(QStringLiteral("brochure")).isEmpty());
+        QSKIP("the PagePlus X8 template archive is not on this machine");
+    }
+
+    QVERIFY(!PagePlus::archive().isEmpty());
+    // Jan's pack is 698 (JAN-159). The assertion is that the catalogue and the
+    // files agree, not the exact number — a differently restored archive is
+    // still a valid archive.
+    QVERIFY(PagePlus::entries().size() > 100);
+    for (const PagePlus::Entry &entry : PagePlus::entries()) {
+        QVERIFY(!entry.key.isEmpty());
+        QVERIFY(!entry.name.isEmpty());
+        QVERIFY(!entry.family.isEmpty());
+        QVERIFY(!entry.ppp.isEmpty());
+        QVERIFY(entry.millimetres.width() > 0);
+        QCOMPARE(PagePlus::entry(entry.key).name, entry.name);
+    }
+
+    // The label inside a pack drops the pack's own name, which is the
+    // difference between a readable list and "Alpine — Alpine — Brochure".
+    PagePlus::Entry sample;
+    sample.pack = QStringLiteral("Alpine");
+    sample.name = QStringLiteral("Alpine — Brochure");
+    QCOMPARE(sample.labelInPack(), QStringLiteral("Brochure"));
+    sample.name = QStringLiteral("Happy Birthday Dad");
+    QCOMPARE(sample.labelInPack(), QStringLiteral("Happy Birthday Dad"));
+}
+
+void TestAssets::thePagePlusCatalogueTreeAndSearchWork()
+{
+    if (!PagePlus::available())
+        QSKIP("the PagePlus X8 template archive is not on this machine");
+
+    const QStringList families = PagePlus::families();
+    QVERIFY(!families.isEmpty());
+
+    int reachable = 0;
+    for (const QString &family : families) {
+        const QStringList packs = PagePlus::packs(family);
+        QVERIFY2(!packs.isEmpty(), qPrintable(family));
+        for (const QString &pack : packs) {
+            for (const QString &group : PagePlus::groups(family, pack))
+                reachable += PagePlus::entriesIn(family, pack, group).size();
+        }
+    }
+    // Every row in the catalogue is reachable through the tree — a template
+    // the tree cannot show is a template that is not offered.
+    QCOMPARE(reachable, PagePlus::entries().size());
+
+    QVERIFY(PagePlus::search(QString()).isEmpty());
+    const QVector<PagePlus::Entry> hits = PagePlus::search(families.first().toLower());
+    QVERIFY(!hits.isEmpty());
+
+    // At least one entry resolves to a file that is really there, and to its
+    // preview JPEG — "with the preview already generated for every one".
+    int withFiles = 0;
+    int withPreviews = 0;
+    for (const PagePlus::Entry &entry : PagePlus::entries()) {
+        if (!PagePlus::pppPath(entry).isEmpty())
+            ++withFiles;
+        if (!PagePlus::previewPath(entry).isEmpty())
+            ++withPreviews;
+    }
+    QCOMPARE(withFiles, PagePlus::entries().size());
+    QCOMPARE(withPreviews, PagePlus::entries().size());
+}
+
+// ------------------------------------------------------------------ How To
+
+void TestAssets::everyHowToTopicHasStepsAndMostHaveAnAction()
+{
+    QVERIFY(howToTopics().size() >= 20);
+    QStringList ids;
+    int withAction = 0;
+    for (const HowToTopic &topic : howToTopics()) {
+        QVERIFY(!topic.id.isEmpty());
+        QVERIFY(!topic.title.isEmpty());
+        QVERIFY(!topic.group.isEmpty());
+        QVERIFY2(topic.steps.size() >= 2, qPrintable(topic.id));
+        for (const QString &step : topic.steps)
+            QVERIFY(!step.isEmpty());
+        QVERIFY2(!ids.contains(topic.id), qPrintable(topic.id));
+        ids.append(topic.id);
+        QCOMPARE(howToTopic(topic.id).title, topic.title);
+        if (!topic.action.isEmpty())
+            ++withAction;
+    }
+    // The Do It button is the reason the panel is worth having over a page of
+    // the manual, so most topics name the action they are about. That the
+    // actions are real is asserted in tst_window, which has a window to ask.
+    QVERIFY(withAction > howToTopics().size() / 2);
+
+    const QStringList groups = howToGroups();
+    QVERIFY(groups.size() >= 5);
+    int reachable = 0;
+    for (const QString &group : groups)
+        reachable += howToTopicsIn(group).size();
+    QCOMPARE(reachable, howToTopics().size());
+}
+
+void TestAssets::howToSearchFindsATopicByWhatItIsFor()
+{
+    QVERIFY(searchHowTo(QString()).isEmpty());
+
+    // By a word in the steps rather than in the title: nobody looks up
+    // "Fill a frame with placeholder text", they look up "lorem".
+    bool found = false;
+    for (const HowToTopic &topic : searchHowTo(QStringLiteral("lorem"))) {
+        if (topic.id == QStringLiteral("placeholder-text"))
+            found = true;
+    }
+    QVERIFY(found);
+
+    QVERIFY(!searchHowTo(QStringLiteral("booklet")).isEmpty());
+    QVERIFY(!searchHowTo(QStringLiteral("spot colour")).isEmpty());
+}
+
+QTEST_MAIN(TestAssets)
+#include "tst_assets.moc"

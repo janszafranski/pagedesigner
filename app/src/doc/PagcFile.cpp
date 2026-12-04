@@ -17,11 +17,19 @@ namespace PagcFile {
 
 namespace {
 
-// Version 3 from `P6`: a colour is an object in the space it was authored in
-// rather than an `#rrggbb` string (docs/FORMATS.md §2.6). Version 2 still
-// reads — every colour in one is RGB, which is what it was — and version 1,
-// the Python app's, still reads too. Nothing is migrated away.
-constexpr int kVersion = 3;
+// Version 4 from `P9`: a publication carries its own designs and its own
+// variables (docs/FORMATS.md §2.8). Version 3 from `P6` is where a colour
+// became an object in the space it was authored in rather than an `#rrggbb`
+// string (§2.6); version 2 still reads — every colour in one is RGB, which is
+// what it was — and version 1, the Python app's, still reads too. Nothing is
+// migrated away.
+//
+// The bump is for the sake of the two new keys and not a change to the old
+// ones: a build that reads only version 3 would open a version 4 file, drop
+// the designs and the variables it did not know about, and lose them on the
+// next save. Refusing the file is the honest outcome, and the version number
+// is the only thing that produces it (§2.3).
+constexpr int kVersion = 4;
 constexpr const char *kAppName = "just a... PAGEdesigner";
 
 /** The Python PAGEdesigner counted in CSS pixels at 96 dpi: an A4 page is
@@ -299,7 +307,8 @@ ReadResult read(const QString &path, Publication *publication)
 
     const QJsonObject root = doc.object();
 
-    // Version 2 and 3 say so outright. Version 1 is recognised by its `site`.
+    // Versions 2 and up say so outright. Version 1 is recognised by its
+    // `site`.
     const QJsonObject format = root.value(QStringLiteral("format")).toObject();
     const int version = format.value(QStringLiteral("version")).toInt(
         root.contains(QStringLiteral("publication")) ? kVersion : 1);

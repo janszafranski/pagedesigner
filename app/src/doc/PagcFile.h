@@ -12,17 +12,19 @@ class Publication;
  *  The extension does not change and is not migrated away: every publication
  *  Jan has saved out of the Python PAGEdesigner is named with it, and an
  *  extension is a compatibility promise (docs/CARRY-OVER.md §4). So this reader
- *  takes three shapes of file:
+ *  takes four shapes of file:
  *
- *  - **version 3**, what we write: geometry in points, `publication` at the
- *    root, and a colour as an object in the space it was authored in
+ *  - **version 4**, what we write: version 3 plus the publication's own
+ *    designs and variables (docs/FORMATS.md §2.8).
+ *  - **version 3**: geometry in points, `publication` at the root, and a
+ *    colour as an object in the space it was authored in
  *    (docs/FORMATS.md §2.6).
  *  - **version 2**, the same document with every colour as an `#rrggbb`
  *    string. Those read as RGB, which is what they were.
  *  - **version 1**, what the Python app wrote: geometry in 96-dpi pixels,
  *    `site` at the root, a web document model underneath. It is converted on
  *    the way in; the file on disk is not touched until the user saves, and
- *    saving writes version 3.
+ *    saving writes version 4.
  */
 namespace PagcFile {
 

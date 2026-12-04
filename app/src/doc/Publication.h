@@ -802,6 +802,26 @@ public:
     void setAsset(const QString &key, const QString &dataUri);
     QString asset(const QString &key) const { return m_assets.value(key); }
 
+    /** The publication's own designs — the Assets panel's "Add to This
+     *  Publication" (`P9`, parity K). A design kept here travels with the
+     *  file, which is what distinguishes it from My Designs: one is the
+     *  publication's furniture, the other is the machine's. The value is an
+     *  `Asset::Design` as JSON; this class knows nothing about what is in it,
+     *  which is why it is stored opaquely rather than modelled here. */
+    const QHash<QString, QJsonObject> &designs() const { return m_designs; }
+    QJsonObject design(const QString &key) const { return m_designs.value(key); }
+    void setDesign(const QString &key, const QJsonObject &design);
+    void removeDesign(const QString &key);
+
+    /** The publication's own variables — Insert ▸ Variable, and the
+     *  publication half of §14.12's User Details (`P9`, parity E). Global
+     *  details live in the preferences; these live in the file, because "the
+     *  client's name" belongs to the job and not to the machine. */
+    const QHash<QString, QString> &variables() const { return m_variables; }
+    QString variable(const QString &name) const { return m_variables.value(name); }
+    void setVariable(const QString &name, const QString &value);
+    void removeVariable(const QString &name);
+
     /** Spreads: with facing pages on, page 1 stands alone on the right and the
      *  rest pair up, which is how a bound publication actually reads. Returns
      *  the page indices in the spread that contains @a pageIndex. */
@@ -1520,6 +1540,8 @@ private:
     QVector<Page> m_pages;
     QVector<Master> m_masters;
     QHash<QString, QString> m_assets;
+    QHash<QString, QJsonObject> m_designs;
+    QHash<QString, QString> m_variables;
 
     // --- colour (parity H) ------------------------------------------------
     // --- structured content (parity F) ------------------------------------

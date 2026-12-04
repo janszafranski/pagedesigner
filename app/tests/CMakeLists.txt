@@ -18,6 +18,7 @@ set(APP_TESTS
     tst_pagc       # our format, and the Python app's files
     tst_publish    # preflight, the print job, separations, marks, PDF and export
     tst_text       # the story, the styles, hyphenation and the flow
+    tst_assets     # assets, the gallery, templates, theme layouts, How To
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_ppp)       # Serif .ppp, read-only
 
