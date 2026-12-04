@@ -79,10 +79,11 @@ add_custom_target(spec ALL DEPENDS ${SPEC_DIR}/ui-spec.json)
 option(PAGEDESIGNER_BUILD_APP "Build the Qt application (needs Qt 6)" ON)
 
 if(PAGEDESIGNER_BUILD_APP)
-    find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Svg PrintSupport Pdf Test)
+    find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Svg PrintSupport Pdf Test)
     if(NOT Qt6_FOUND)
         message(FATAL_ERROR
-            "Qt 6.5 or newer with the Widgets, Svg, PrintSupport, Pdf and Test modules "
+            "Qt 6.5 or newer with the Widgets, Network, Svg, PrintSupport, Pdf and Test "
+            "modules "
             "is needed to build the application.\n"
             "  Arch/CachyOS:       sudo pacman -S --needed qt6-base qt6-svg\n"
             "  Debian/Ubuntu:      sudo apt install qt6-base-dev libqt6svg6-dev\n"

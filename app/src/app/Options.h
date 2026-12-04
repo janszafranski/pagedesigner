@@ -1,0 +1,154 @@
+#pragma once
+
+#include "../colour/Cms.h"
+#include "../doc/Publication.h"
+#include "../doc/Units.h"
+
+#include <QMap>
+#include <QString>
+#include <QStringList>
+
+// The preferences — UI spec §14.26's Options dialog, §14.12's User Details, and
+// everything else the application remembers between runs.
+//
+// One struct and two functions, not a settings class with a getter per key.
+// The reason is the dialog: Options has eight pages of controls and a Cancel
+// button, which means it has to be able to edit a *copy* of every preference
+// and throw it away. A getter-per-key design cannot do that without a second
+// copy of every key, and the second copy is where the two drift apart.
+//
+// Where they live is settled and is not ours to choose (docs/CARRY-OVER.md §4):
+// the organisation is `justapagecreator` and the application `PAGEdesigner`,
+// so this writes `$XDG_CONFIG_HOME/justapagecreator/PAGEdesigner.conf` — the
+// file Jan already has. Renaming either would bring the application up
+// factory-fresh with his preferences still on disk and no longer found.
+namespace App {
+
+/** The twelve details §14.12 collects, in its three groups. A global detail
+ *  is the machine's — "my own address" — and is substituted into a
+ *  publication wherever `«Detail»` appears. The publication's own variables
+ *  are in `Doc::Publication::variables()` and win over these. */
+struct UserDetails
+{
+    /** Business: name, job title, company, address, telephone, email, web. */
+    /** Home: name, address, telephone, email. */
+    /** Calendars: whose birthdays and holidays a calendar shows. */
+    QMap<QString, QString> fields;
+
+    /** The field names, in the order the dialog shows them, grouped. */
+    static QStringList groups();
+    static QStringList fieldsIn(const QString &group);
+    /** Every field name, in dialog order. */
+    static QStringList allFields();
+
+    QString value(const QString &field) const { return fields.value(field); }
+    bool isEmpty() const;
+};
+
+/** Where new work starts from, and how it behaves — the whole of what is
+ *  remembered. */
+struct Preferences
+{
+    // --- General ---------------------------------------------------------
+    /** The unit a new publication counts in. An open publication's own unit
+     *  is the publication's and is not changed by this. */
+    Units::Unit unit = Units::Unit::Millimetres;
+    /** "Show this when PAGEdesigner opens" — the Startup Assistant's own
+     *  checkbox, carried over from the Python app (docs/CARRY-OVER.md §1). */
+    bool showStartupAssistant = true;
+    /** Reopen what was open last time (parity A). */
+    bool restoreLastSession = false;
+    /** How many files Open Recent remembers. */
+    int recentCount = 10;
+    /** Offer the How To panel on the first run of a new version. */
+    bool showHowTo = true;
+
+    // --- Saving ----------------------------------------------------------
+    bool autosave = true;
+    /** Minutes between autosaves. §14.26's "autosave interval". */
+    int autosaveMinutes = 10;
+    /** Keep a `.bak` of the previous save beside a saved publication. */
+    bool keepBackup = false;
+
+    // --- Layout ----------------------------------------------------------
+    /** How close a dragged edge has to come before it snaps, in points. */
+    double snapTolerance = 6.0;
+    bool dynamicGuides = true;
+    bool crosshairCursor = false;
+
+    // --- Appearance ------------------------------------------------------
+    /** "system", "light" or "dark". Anything else is read as "system". */
+    QString theme = QStringLiteral("system");
+    /** 16, 20 or 24 — the Tools rail's and the toolbars' icon size. */
+    int iconSize = 16;
+    bool showTooltips = true;
+    bool showHintBar = true;
+
+    // --- Accessibility ---------------------------------------------------
+    /** Multiplies the specified metrics — a 26px button at 1.25 is 33px. */
+    double uiScale = 1.0;
+    /** Fatter on-canvas handles, for a shaky hand or a touchscreen. */
+    bool largeHandles = false;
+    bool highContrastSelection = false;
+
+    // --- Colour management (§14.40) --------------------------------------
+    /** What a *new* publication is given. An open one carries its own. */
+    Ink::CmsSettings colour;
+
+    // --- Updates ---------------------------------------------------------
+    /** The repository Check for Updates asks. Empty takes the built-in
+     *  default, which is this application's own repository — the mechanism
+     *  carries over from the Python app, the source does not
+     *  (docs/CARRY-OVER.md §1). */
+    QString updateRepository;
+    QString updateBranch;
+    bool checkForUpdatesOnLaunch = true;
+    /** The version the last check saw, so "Update Available" can be shown
+     *  without going to the network again. */
+    QString lastSeenVersion;
+
+    // --- New publication -------------------------------------------------
+    /** The page setup File ▸ New starts from. Defaults to A4 portrait with
+     *  15mm margins, which is what `Publication::createDefault()` gives. */
+    Doc::PageSetup newPublication = Doc::PageSetup::a4Portrait();
+
+    // --- Details and variables -------------------------------------------
+    UserDetails details;
+
+    bool operator==(const Preferences &o) const;
+    bool operator!=(const Preferences &o) const { return !(*this == o); }
+};
+
+/** Read the preferences from disk. Every key that is not there takes the
+ *  struct's own default, so a fresh machine and a machine whose settings file
+ *  has been hand-edited behave the same. */
+Preferences loadPreferences();
+/** Write them. Only what differs from the defaults is written, so the
+ *  settings file stays readable and a default that changes in a later version
+ *  reaches a user who never touched it. */
+void savePreferences(const Preferences &preferences);
+
+/** The process's current preferences, loaded on first use. The window reads
+ *  this; the Options dialog edits a copy and hands it to `setPreferences()`. */
+const Preferences &preferences();
+/** Replace them, write them to disk, and tell everything that asked. */
+void setPreferences(const Preferences &preferences);
+
+/** Where the settings file is. §14.26 shows it, and so does the installer's
+ *  `--where`, which is the JAN-78 fix: Jan's session sets
+ *  `XDG_CONFIG_HOME=/home/jan/.config-ii`, so an installer that assumes
+ *  `~/.config` installs an application that comes up factory-fresh. */
+QString preferencesPath();
+
+/** Substitute `«Field»` for each of @a publication's variables and then each
+ *  global detail, in @a text. The publication wins, because a variable set in
+ *  the job is set deliberately. Unknown fields are left alone rather than
+ *  emptied: a leftover `«Client»` is a question, an empty space is a
+ *  mystery. */
+QString expandFields(const QString &text, const Doc::Publication *publication);
+
+/** The date and time formats Insert ▸ Date and Time offers, as
+ *  `QDateTime::toString()` patterns, in the order the dialog lists them. */
+QStringList dateTimeFormats();
+
+} // namespace App

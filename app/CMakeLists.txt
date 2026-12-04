@@ -5,7 +5,7 @@
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport Pdf Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Svg PrintSupport Pdf Test)
 qt_standard_project_setup()
 
 # ------------------------------------------------------------------ resources
@@ -54,6 +54,16 @@ set(APP_SOURCES
     src/asset/PagePlusPack.h
     src/asset/Templates.cpp
     src/asset/Templates.h
+    src/app/Collection.cpp
+    src/app/Collection.h
+    src/app/Fonts.cpp
+    src/app/Fonts.h
+    src/app/Options.cpp
+    src/app/Options.h
+    src/app/Session.cpp
+    src/app/Session.h
+    src/app/Update.cpp
+    src/app/Update.h
     src/colour/Cms.cpp
     src/colour/Cms.h
     src/colour/Colour.cpp
@@ -239,7 +249,8 @@ target_include_directories(pagedesigner-core PUBLIC src)
 find_package(ZLIB REQUIRED)
 
 target_link_libraries(pagedesigner-core
-    PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::PrintSupport Qt6::Pdf
+    PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::PrintSupport
+           Qt6::Pdf
     PRIVATE ZLIB::ZLIB)
 target_compile_definitions(pagedesigner-core PUBLIC
     PAGEDESIGNER_VERSION="${PAGEDESIGNER_VERSION}"
@@ -316,6 +327,26 @@ qt_add_resources(pagedesigner-core "icons"
     PREFIX "/"
     BASE ${CMAKE_SOURCE_DIR}
     FILES ${ICON_FILES})
+
+# The bundled typefaces (assets/fonts/). Compiled in rather than installed,
+# for the reason app/src/app/Fonts.h gives: a publication carries a family
+# *name*, so a poster set in a face this machine has not got reflows and
+# nothing says why. The installer puts a copy in the session font directory as
+# well, which is a different thing — that is for the rest of the desktop.
+#
+# All OFL-1.1 or Apache-2.0 (assets/fonts/README.txt, docs/THIRD-PARTY.md).
+file(GLOB FONT_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/fonts/*.ttf
+                                       ${CMAKE_SOURCE_DIR}/assets/fonts/*.otf)
+list(LENGTH FONT_FILES FONT_COUNT)
+if(FONT_COUNT LESS 1)
+    message(FATAL_ERROR "assets/fonts/ is empty — the bundled typefaces are missing.")
+endif()
+message(STATUS "embedding ${FONT_COUNT} fonts")
+
+qt_add_resources(pagedesigner-core "fonts"
+    PREFIX "/"
+    BASE ${CMAKE_SOURCE_DIR}
+    FILES ${FONT_FILES})
 
 qt_add_resources(pagedesigner-core "brand"
     PREFIX "/"

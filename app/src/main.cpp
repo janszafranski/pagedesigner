@@ -1,6 +1,7 @@
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "app/Fonts.h"
 #include "ui/MainWindow.h"
 
 #include <QApplication>
@@ -65,6 +66,12 @@ int main(int argc, char *argv[])
                               QStringLiteral("This build is incomplete.\n\n%1").arg(error));
         return 2;
     }
+
+    // The bundled typefaces, before any window exists: every family drop-down
+    // and the Fonts panel are filled from QFontDatabase as they are built, and
+    // a face registered after that is simply not in the list
+    // (app/src/app/Fonts.h).
+    App::Fonts::loadBundled();
 
     Tokens::followPalette();
     Icons::themeChanged();
