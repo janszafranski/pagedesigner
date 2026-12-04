@@ -31,6 +31,14 @@ bool layoutGuides(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
 /** The Pages panel's Page Manager: insert or delete several pages at once. */
 bool pageManager(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
 
+/** The Pages panel's Page Properties: the current page's name, and nothing
+ *  else. The Python PAGEdesigner's Format ▸ Page Properties… put a per-page
+ *  height and a background colour beside it; neither belongs here. A print
+ *  publication's pages are all one size, and a background in PagePlus is an
+ *  object on the page or on its master rather than a colour field. The master
+ *  is assigned from the panel itself. So the name is what is left. */
+bool pageProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
 /** Page Number Format (`X5` p. 59): the section this page starts, where its
  *  numbering begins and how the numbers are written. */
 bool pageNumberFormat(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);

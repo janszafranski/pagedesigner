@@ -1940,6 +1940,9 @@ void MainWindow::buildStudio()
                 connect(m_pagesPanel, &PagesPanel::pageManagerRequested, this, [this] {
                     Dialogs::pageManager(this, m_publication, m_undo);
                 });
+                connect(m_pagesPanel, &PagesPanel::pagePropertiesRequested, this, [this] {
+                    Dialogs::pageProperties(this, m_publication, m_undo);
+                });
                 connect(m_pagesPanel, &PagesPanel::masterEditRequested, this,
                         [this](const QString &id) { editMaster(id); });
                 built = m_pagesPanel;
@@ -3079,6 +3082,15 @@ void MainWindow::refreshStatusBar()
         const QSignalBlocker block(m_statusPage);
         m_statusPage->setMaximum(qMax(1, m_publication->pageCount()));
         m_statusPage->setValue(m_publication->currentPageIndex() + 1);
+        // §13.5 gives the page's *number* a segment and its name none, so the
+        // name is on the field the number is typed into. It is the only place
+        // on the bar a renamed page can show, and it has to show somewhere:
+        // the name is a property of the page the user is looking at.
+        const QString title = m_publication->page(m_publication->currentPageIndex()).title;
+        m_statusPage->setToolTip(
+            title.isEmpty()
+                ? QStringLiteral("Type a page number to go to it")
+                : QStringLiteral("%1 (type a page number to go to it)").arg(title));
     }
     if (m_statusPageOf)
         m_statusPageOf->setText(QStringLiteral("/ %1").arg(m_publication->pageCount()));

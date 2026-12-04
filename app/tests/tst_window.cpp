@@ -162,6 +162,7 @@ private Q_SLOTS:
 
     // --- P2: pages, masters, layers, guides and snapping ---
     void thePagesPanelIsAReadWritePanel();
+    void aPageIsRenamedFromThePagesPanel();
     void theLayersPanelShowsLocksAndReordersLayers();
     void draggingFromARulerMakesAGuide();
     void theGuideToolSelectsMovesAndDeletesGuides();
@@ -1943,6 +1944,111 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     w.action(QStringLiteral("edit.undo"))->trigger();
     QApplication::processEvents();
     QCOMPARE(w.publication()->masterForPage(0)->id, w.publication()->masters().first().id);
+}
+
+void TestWindow::aPageIsRenamedFromThePagesPanel()
+{
+    // A page keeps the name it was created with unless something can change it,
+    // and until now nothing in this build reached `setPageTitle()` — the model
+    // has carried the name, saved it and shown it since the pages work landed,
+    // and no window wrote to it — the Python-vs-Qt gap audit's finding G2.
+    // This drives the rename the way a person does: the Pages panel's context
+    // item, the dialog it opens, and then the two places the name shows.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
+    QVERIFY(pages);
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    QVERIFY(newPage);
+    newPage->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->pageCount(), 2);
+    QCOMPARE(w.publication()->currentPageIndex(), 1);
+
+    // The strip offers it on a right-click: Qt builds that menu out of the
+    // widget's own actions, so the policy and the action are the menu.
+    QCOMPARE(pages->contextMenuPolicy(), Qt::ActionsContextMenu);
+    auto *properties = w.findChild<QAction *>(QStringLiteral("panel:pages:pageProperties"));
+    QVERIFY(properties);
+    QVERIFY(pages->actions().contains(properties));
+
+    const QString was = w.publication()->page(1).title;
+    QVERIFY(!was.isEmpty());
+    QCOMPARE(pages->item(1)->toolTip(), was);
+
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("pagePropertiesName"));
+        QVERIFY(name);
+        QCOMPARE(name->text(), was);
+        name->setText(QStringLiteral("Contents"));
+        opened = true;
+        dialog->accept();
+    });
+    properties->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Page Properties never opened");
+    QCOMPARE(w.publication()->page(1).title, QStringLiteral("Contents"));
+
+    // The panel's strip is where the name is shown, so it follows. The row
+    // label is still the page number and its master's badge — a rename changes
+    // no page id, which is the branch of refresh() this exercises.
+    QCOMPARE(pages->item(1)->toolTip(), QStringLiteral("Contents"));
+    QVERIFY2(pages->item(1)->text().startsWith(w.publication()->pageNumberText(1)),
+             qPrintable(pages->item(1)->text()));
+    QVERIFY(!pages->item(1)->text().contains(QStringLiteral("Contents")));
+
+    // And §13's bar follows, on the field the page number is typed into: the
+    // status bar has no segment of its own for a page's name.
+    auto *number = w.findChild<QSpinBox *>(QStringLiteral("statusPageNumber"));
+    QVERIFY(number);
+    QVERIFY2(number->toolTip().contains(QStringLiteral("Contents")),
+             qPrintable(number->toolTip()));
+
+    // One named undo entry, like every other model change.
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rename Page"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->page(1).title, was);
+    QCOMPARE(pages->item(1)->toolTip(), was);
+    QVERIFY2(number->toolTip().contains(was), qPrintable(number->toolTip()));
+
+    // Cancelling changes nothing, and neither does emptying the field: every
+    // page has a name from the moment it is added.
+    opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("pagePropertiesName"));
+        QVERIFY(name);
+        name->clear();
+        opened = true;
+        dialog->accept();
+    });
+    const int entries = w.undoStack()->count();
+    properties->trigger();
+    QApplication::processEvents();
+    QVERIFY(opened);
+    QCOMPARE(w.publication()->page(1).title, was);
+    QCOMPARE(w.undoStack()->count(), entries);
+
+    // Double-clicking a page row opens the same window, the way
+    // double-clicking a master edits the master.
+    opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        opened = true;
+        dialog->reject();
+    });
+    Q_EMIT pages->itemDoubleClicked(pages->item(1));
+    QApplication::processEvents();
+    QVERIFY2(opened, "double-clicking a page opened nothing");
 }
 
 void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
