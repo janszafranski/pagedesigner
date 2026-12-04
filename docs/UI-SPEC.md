@@ -2035,7 +2035,7 @@ in §2 because it is a different window layout:
 
 | Region | Contents |
 | --- | --- |
-| Top row | Imposition toolbar: imposition mode and the options for that mode |
+| Top row | Imposition toolbar: the imposition setup, the sheet it is imposed onto, and the options for that setup |
 | Top row | Page Marks toolbar: crop marks, registration marks, colour bars, page information |
 | Top row | Margins toolbar: printer margins |
 | Top row | Printer toolbar: printer, print range, Print, Publish PDF |
@@ -2048,6 +2048,30 @@ context toolbar by another name: Standard, Book, Booklet, N-up, Tiled,
 Gatefold, Z-fold, Business Card, Label. This is the one place in the
 application where a second context toolbar exists, and it is why the
 `ContextBar` widget must not assume there is only one of it.
+
+Those nine are X9's named setups and they do not reach every imposition the
+page setup can hold, so the bar offers four more after them: Booklet top fold,
+Book top fold, Step and repeat, Half fold. The list is one table,
+`Doc::Impose::printPresets()`, and §14.22's Layout tab is built from the same
+one — the dialog and the preview offering different impositions would be two
+answers to one question.
+
+Which options each setup shows:
+
+| Setup | Options |
+| --- | --- |
+| Standard | none; the sheet alone |
+| Book, Booklet, and the two top folds | none; the sheet alone |
+| N-up, Step and repeat, Business card, Label | across, down, the gap between columns and between rows, and how many regions of the first sheet to skip (`x5` p. 251's part-used label sheet) |
+| Tiled | the tile overlap |
+| Gatefold, Z-fold, Half fold | none; the fold is the setup |
+
+The sheet is every setup's business and is always shown. A setup whose grid is
+the paper's arithmetic — a card, a label — fills the grid in from the page size
+and the sheet rather than asking for it, and re-fills it when either changes.
+An imposition that cannot be done replaces the sheet count with the reason, so
+that "3 × 3 of this page does not fit the sheet" is not shown as an empty
+preview.
 
 ---
 

@@ -245,6 +245,15 @@ const Doc::Publication *printable(const Doc::Publication *publication, const Job
  *  control. Zero when there is no merge data. */
 int mergeRecordCount(const Doc::Publication *publication);
 
+/** Why this job's imposition cannot be done, or empty when it can.
+ *
+ *  `sheets()` returns nothing for an imposition that will not work — three
+ *  cards across a sheet two of them fit on — and nothing is also what an empty
+ *  page range returns. Which of the two it was matters to whoever is looking at
+ *  the dialog, so the reason is available separately rather than printed as
+ *  silence. */
+QString impositionError(const Doc::Publication *publication, const Job &job);
+
 /** How many sheets of paper, counting a front and its back as one. */
 int paperCount(const QVector<Sheet> &sheets);
 

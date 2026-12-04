@@ -8178,8 +8178,15 @@ void TestWindow::thePrintPreviewIsAModeWithItsOwnToolbars()
     // explicit is allowed: N-up prints the same eight pages on fewer sheets.
     auto *mode = preview->findChild<QComboBox *>(QStringLiteral("previewImposition"));
     QVERIFY(mode);
+    // The named setups §14.27 lists, not the modes behind them, and the one
+    // showing is the publication's own.
+    QCOMPARE(mode->currentData().toString(), QStringLiteral("booklet"));
+    for (const QString &name : {QStringLiteral("Standard"), QStringLiteral("Tiled"),
+                                QStringLiteral("Business card"), QStringLiteral("Label"),
+                                QStringLiteral("Gatefold"), QStringLiteral("Z-fold")})
+        QVERIFY2(mode->findText(name) >= 0, qPrintable(name));
     QVERIFY(!preview->findChild<QAction *>(QStringLiteral("previewAcrossSlot"))->isVisible());
-    mode->setCurrentIndex(int(Doc::Impose::Mode::NUp));
+    mode->setCurrentIndex(mode->findData(QStringLiteral("n-up")));
     auto *across = preview->findChild<QSpinBox *>(QStringLiteral("previewAcross"));
     auto *down = preview->findChild<QSpinBox *>(QStringLiteral("previewDown"));
     // The grid controls belong to N-up and step-and-repeat and to nothing
@@ -8191,6 +8198,43 @@ void TestWindow::thePrintPreviewIsAModeWithItsOwnToolbars()
     across->setValue(2);
     down->setValue(2);
     QCOMPARE(preview->sheetCount(), 2); // eight pages, four to a sheet
+    // The gutters and the part-used label sheet belong to a grid too, and to
+    // nothing else; the tile overlap belongs to tiling alone.
+    QVERIFY(preview->findChild<QAction *>(QStringLiteral("previewGapXSlot"))->isVisible());
+    QVERIFY(preview->findChild<QAction *>(QStringLiteral("previewSkipSlot"))->isVisible());
+    QVERIFY(!preview->findChild<QAction *>(QStringLiteral("previewOverlapSlot"))->isVisible());
+
+    // Large publications, which is the other half of the parity line: an A4
+    // page tiled onto smaller paper. Tiling is the one imposition that cannot
+    // work a sheet out for itself, so choosing it takes the default paper
+    // rather than leaving the preview with nothing on it, and the Sheet
+    // control is where other paper is named.
+    auto *sheetBox = preview->findChild<QComboBox *>(QStringLiteral("previewSheet"));
+    QVERIFY(sheetBox);
+    mode->setCurrentIndex(mode->findData(QStringLiteral("tiled")));
+    QVERIFY(preview->findChild<QAction *>(QStringLiteral("previewOverlapSlot"))->isVisible());
+    QVERIFY(!preview->findChild<QAction *>(QStringLiteral("previewAcrossSlot"))->isVisible());
+    QCOMPARE(sheetBox->currentText(), QStringLiteral("A4"));
+    QCOMPARE(preview->sheetCount(), 8); // A4 onto A4 is one tile a page
+    sheetBox->setCurrentIndex(sheetBox->findText(QStringLiteral("A5")));
+    QCOMPARE(preview->sheetCount(), 32); // four tiles of each of the eight pages
+    // Four *different* tiles: a preview that showed the same sheet four times
+    // would be a printer that did.
+    QVERIFY(!preview->renderSheet(0, 200).isNull());
+    QVERIFY(preview->renderSheet(0, 200) != preview->renderSheet(1, 200));
+
+    // An imposition that cannot be done says so where the sheet count goes,
+    // rather than leaving "nothing to print" to be read as an empty range.
+    mode->setCurrentIndex(mode->findData(QStringLiteral("n-up")));
+    sheetBox->setCurrentIndex(sheetBox->findText(QStringLiteral("A4")));
+    across->setValue(3);
+    down->setValue(3);
+    QCOMPARE(preview->sheetCount(), 0);
+    QVERIFY2(preview->caption().contains(QStringLiteral("does not fit")),
+             qPrintable(preview->caption()));
+    mode->setCurrentIndex(mode->findData(QStringLiteral("booklet")));
+    sheetBox->setCurrentIndex(0);
+    QCOMPARE(preview->sheetCount(), 4);
 
     // Separations: one sheet per plate, and the plate is in the caption.
     auto *colour = preview->findChild<QComboBox *>(QStringLiteral("previewColour"));

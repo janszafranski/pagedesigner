@@ -470,6 +470,24 @@ Result impose(const Setup &setup, int pageCount)
     return imposeNone(setup, pageCount);
 }
 
+QSize gridThatFits(const QSizeF &page, const QSizeF &sheet, double gapX, double gapY,
+                   double marginX, double marginY)
+{
+    if (!page.isValid() || page.isEmpty() || !sheet.isValid() || sheet.isEmpty())
+        return {};
+    // n of them fit when n pages and n−1 gaps fit, so the arithmetic is over
+    // (page + gap) with one gap added back. Half a point of slack: a sheet
+    // described in millimetres and a page described in inches will not divide
+    // exactly, and a label sheet is measured to a tenth of a millimetre.
+    const auto fit = [](double usable, double size, double gap) {
+        if (size <= 0 || usable + 0.5 < size)
+            return 0;
+        return int((usable + gap + 0.5) / (size + gap));
+    };
+    return QSize(fit(sheet.width() - 2 * marginX, page.width(), gapX),
+                 fit(sheet.height() - 2 * marginY, page.height(), gapY));
+}
+
 // ------------------------------------------------------------------- stock
 
 namespace {
@@ -657,6 +675,155 @@ Setup setupFor(const Stock &entry)
     s.gapX = entry.gapX;
     s.gapY = entry.gapY;
     s.panels = entry.panels;
+    return s;
+}
+
+// ----------------------------------------------------------------- presets
+
+namespace {
+
+Preset preset(const char *id, const char *name, Mode mode, int panels = 2,
+              double overlap = 0, double gapX = 0)
+{
+    Preset p;
+    p.id = QLatin1String(id);
+    p.name = QLatin1String(name);
+    p.mode = mode;
+    p.panels = panels;
+    p.overlap = overlap;
+    p.gapX = gapX;
+    return p;
+}
+
+/** The kind a preset implies. A preset is chosen at print time, when the
+ *  publication's own kind is already settled, so this is only what the
+ *  imposition *acts* as — and `imposeX()` reads the mode, not the kind. */
+Kind kindOf(Mode mode)
+{
+    switch (mode) {
+    case Mode::SideFoldBooklet:
+    case Mode::SideFoldBook:
+    case Mode::TopFoldBooklet:
+    case Mode::TopFoldBook:
+        return Kind::Booklet;
+    case Mode::NUp:
+    case Mode::StepRepeat:
+        return Kind::Small;
+    case Mode::Tiled:
+        return Kind::Large;
+    case Mode::Folded:
+        return Kind::Folded;
+    case Mode::None:
+        break;
+    }
+    return Kind::Regular;
+}
+
+} // namespace
+
+const QVector<Preset> &printPresets()
+{
+    static QVector<Preset> presets;
+    if (!presets.isEmpty())
+        return presets;
+
+    // §14.27's nine, in its order, first. A poster butts its tiles together,
+    // so each one gives up 10 mm to the one before it (`X5` p. 250's Tile
+    // Overlap); a label sheet has a gutter between its columns and none
+    // between its rows, which is what every Avery sheet in the stock table
+    // measures; and a sheet of business cards is cut, so it has neither.
+    presets = {
+        preset("standard", "Standard", Mode::None),
+        preset("book", "Book", Mode::SideFoldBook),
+        preset("booklet", "Booklet", Mode::SideFoldBooklet),
+        preset("n-up", "N-up", Mode::NUp),
+        preset("tiled", "Tiled", Mode::Tiled, 2, mm(10)),
+        preset("gatefold", "Gatefold", Mode::Folded, 4),
+        preset("z-fold", "Z-fold", Mode::Folded, 3),
+        preset("business-card", "Business card", Mode::NUp),
+        preset("label", "Label", Mode::NUp, 2, 0, mm(2.5)),
+        // Four more, because the nine are X9's list of *named* setups and the
+        // modes behind them are not all reachable from it: a top fold is a
+        // different imposition from a side fold rather than an option on it,
+        // step-and-repeat is what a sheet of one card is (`X5` p. 251), and a
+        // half fold is the fold the stock table offers that the nine do not.
+        preset("booklet-top", "Booklet, top fold", Mode::TopFoldBooklet),
+        preset("book-top", "Book, top fold", Mode::TopFoldBook),
+        preset("step-and-repeat", "Step and repeat", Mode::StepRepeat),
+        preset("half-fold", "Half fold", Mode::Folded, 2),
+    };
+    return presets;
+}
+
+const QVector<QPair<QString, QSizeF>> &sheetChoices()
+{
+    static QVector<QPair<QString, QSizeF>> choices;
+    if (!choices.isEmpty())
+        return choices;
+    for (const Stock &size : paperSizes()) {
+        choices.append({size.name, QSizeF(size.width, size.height)});
+        if (!qFuzzyCompare(size.width, size.height))
+            choices.append({size.name + QStringLiteral(", landscape"),
+                            QSizeF(size.height, size.width)});
+    }
+    return choices;
+}
+
+const Preset *printPreset(const QString &id)
+{
+    for (const Preset &p : printPresets()) {
+        if (p.id == id)
+            return &p;
+    }
+    return nullptr;
+}
+
+QString presetIdFor(const Setup &setup)
+{
+    if (setup.mode == Mode::Folded) {
+        const int panels = qMax(2, setup.panels);
+        if (panels >= 4)
+            return QStringLiteral("gatefold");
+        return panels == 3 ? QStringLiteral("z-fold") : QStringLiteral("half-fold");
+    }
+    // The first preset with this mode. Business card and Label are N-up with
+    // different gaps, so N-up — the one a person typed a grid into — answers
+    // for all three: nothing downstream can tell them apart once the grid is
+    // settled, and claiming otherwise would put a name on the toolbar that the
+    // sheet does not bear out.
+    for (const Preset &p : printPresets()) {
+        if (p.mode == setup.mode)
+            return p.id;
+    }
+    return {};
+}
+
+Setup setupFor(const Preset &entry, const QSizeF &pageSize, const QSizeF &sheetSize)
+{
+    Setup s;
+    s.kind = kindOf(entry.mode);
+    s.mode = entry.mode;
+    s.pageSize = pageSize;
+    s.sheetSize = sheetSize;
+    s.gapX = entry.gapX;
+    s.gapY = entry.gapY;
+    s.panels = qMax(2, entry.panels);
+    s.overlap = entry.overlap;
+    s.across = qMax(1, entry.across);
+    s.down = qMax(1, entry.down);
+    if (entry.fitsGridToSheet()
+        && (entry.mode == Mode::NUp || entry.mode == Mode::StepRepeat)) {
+        const QSize grid = gridThatFits(pageSize, sheetSize, s.gapX, s.gapY);
+        // Not even one fits: leave the 1 × 1 and let the sheet be the page, so
+        // that a card ganged onto paper it is bigger than prints one to a
+        // sheet rather than nothing at all.
+        if (grid.width() > 0 && grid.height() > 0) {
+            s.across = grid.width();
+            s.down = grid.height();
+        } else {
+            s.sheetSize = {};
+        }
+    }
     return s;
 }
 

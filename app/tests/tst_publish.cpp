@@ -61,6 +61,8 @@ private Q_SLOTS:
     void aPageListIsReadAndWrittenBack();
     void aPageRangeChoosesSheetsNotPages();
     void aThirtyTwoPageBookletPrintsSixteenSidesOfEightSheets();
+    void plainPagesAreGangedUpOntoTheSheetChosenAtPrintTime();
+    void aPosterIsTiledOntoTheSheetChosenAtPrintTime();
     void separationsProduceOnePlatePerInkIncludingTheSpot();
     void aPlateCarriesOnlyItsOwnInk();
     void overprintingBlackLeavesTheTintUnderItAlone();
@@ -598,6 +600,137 @@ void TestPublish::aThirtyTwoPageBookletPrintsSixteenSidesOfEightSheets()
     const double room = press.marks.room();
     QCOMPARE(qRound(marked.first().paperSize.width()), qRound(mm(296) + 2 * room));
     QCOMPARE(qRound(marked.first().sheetRect.width()), qRound(mm(296)));
+}
+
+void TestPublish::plainPagesAreGangedUpOntoTheSheetChosenAtPrintTime()
+{
+    // Card-sized pages with no imposition of their own — the publication a
+    // person makes by typing a page size in rather than picking a card off the
+    // stock list. `X5` p. 249 is explicit that print time can impose it
+    // anyway, and this is the only route from such a publication to a sheet of
+    // cards.
+    QScopedPointer<Publication> p(Publication::createDefault());
+    PageSetup setup = p->setup();
+    setup.width = mm(85);
+    setup.height = mm(55);
+    p->setSetup(setup);
+    p->addPages(3);
+    QCOMPARE(p->pageCount(), 4);
+    for (int page = 0; page < p->pageCount(); ++page) {
+        p->setCurrentPageIndex(page);
+        PageObject block;
+        block.type = ObjectType::Rectangle;
+        block.name = QStringLiteral("Card %1").arg(page + 1);
+        block.box = QRectF(mm(5), mm(5), mm(75), mm(45));
+        block.fill = Ink::Fill::solid(Ink::Colour::cmyk(0, 0, 0, 0.8));
+        p->addObject(block);
+    }
+    p->setCurrentPageIndex(0);
+
+    Out::Job job;
+    QCOMPARE(Out::sheets(p.data(), job).size(), 4); // as set up: one card a sheet
+
+    const Impose::Preset *card = Impose::printPreset(QStringLiteral("business-card"));
+    QVERIFY(card);
+    job.overrideImposition = true;
+    job.imposition = Impose::setupFor(*card, p->setup().size(), QSizeF(mm(210), mm(297)));
+
+    const QVector<Out::Sheet> sheets = Out::sheets(p.data(), job);
+    QCOMPARE(sheets.size(), 1);
+    QCOMPARE(qRound(sheets.first().paperSize.width()), qRound(mm(210)));
+    QCOMPARE(qRound(sheets.first().paperSize.height()), qRound(mm(297)));
+
+    const Impose::Sheet &layout = sheets.first().layout;
+    QCOMPARE(layout.places.size(), 10); // two across, five down
+    QCOMPARE(layout.pages().mid(0, 4), QVector<int>({0, 1, 2, 3}));
+
+    // And the imposed sheet is what comes out: ink in the four regions the
+    // four pages landed in, and clean paper in the other six. Drawn by
+    // `Out::paintSheet()`, which is the function the printer calls.
+    const double scale = 2.0;
+    const QImage image = renderSheet(p.data(), job, sheets.first(), scale);
+    for (int region = 0; region < layout.places.size(); ++region) {
+        const QRectF rect = layout.places.at(region).rect;
+        // Two pixels in from the region's edge, so that a neighbour's
+        // antialiasing cannot be counted as this region's ink.
+        const QRect pixels(qCeil(rect.left() * scale) + 2, qCeil(rect.top() * scale) + 2,
+                           qFloor(rect.width() * scale) - 4,
+                           qFloor(rect.height() * scale) - 4);
+        const int ink = inkedPixels(image.copy(pixels));
+        if (region < 4)
+            QVERIFY2(ink > 100, qPrintable(QStringLiteral("region %1 has no card on it")
+                                               .arg(region + 1)));
+        else
+            QVERIFY2(ink == 0, qPrintable(QStringLiteral("region %1 is not blank: %2 px")
+                                              .arg(region + 1)
+                                              .arg(ink)));
+    }
+}
+
+void TestPublish::aPosterIsTiledOntoTheSheetChosenAtPrintTime()
+{
+    // An A2 poster and an A4 printer, which is the whole of parity C's "large
+    // publications": what comes out of the printer is a tile of the page, and
+    // the tiles overlap so that they can be butted together.
+    QScopedPointer<Publication> p(Publication::createDefault());
+    PageSetup setup = p->setup();
+    setup.width = mm(420);
+    setup.height = mm(594);
+    p->setSetup(setup);
+
+    PageObject wash;
+    wash.type = ObjectType::Rectangle;
+    wash.name = QStringLiteral("Poster");
+    wash.box = QRectF(0, 0, setup.width, setup.height);
+    wash.fill = Ink::Fill::solid(Ink::Colour::cmyk(0.6, 0.1, 0, 0));
+    p->addObject(wash);
+    PageObject corner;
+    corner.type = ObjectType::Rectangle;
+    corner.name = QStringLiteral("Corner square");
+    corner.box = QRectF(mm(10), mm(10), mm(80), mm(80));
+    corner.fill = Ink::Fill::solid(Ink::Colour::cmyk(0, 0, 0, 1));
+    p->addObject(corner);
+
+    Out::Job job;
+    job.overrideImposition = true;
+    job.imposition = Impose::setupFor(*Impose::printPreset(QStringLiteral("tiled")),
+                                      p->setup().size(), QSizeF(mm(210), mm(297)));
+    QVERIFY(job.imposition.overlap > 0);
+    QVERIFY(Out::impositionError(p.data(), job).isEmpty());
+
+    const QVector<Out::Sheet> sheets = Out::sheets(p.data(), job);
+    QCOMPARE(sheets.size(), 9); // three across, three down
+    for (const Out::Sheet &sheet : sheets) {
+        QCOMPARE(qRound(sheet.paperSize.width()), qRound(mm(210)));
+        QCOMPARE(qRound(sheet.paperSize.height()), qRound(mm(297)));
+    }
+
+    // Every tile carries part of the poster, and the black square in the
+    // poster's top corner is on the first tile and on no other — which is the
+    // difference between nine tiles and nine copies.
+    QVector<int> square;
+    for (const Out::Sheet &sheet : sheets) {
+        const QImage image = renderSheet(p.data(), job, sheet, 0.5);
+        QVERIFY2(inkedPixels(image) > 100, qPrintable(sheet.label));
+        int dark = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (qGray(image.pixel(x, y)) < 60)
+                    ++dark;
+        square.append(dark);
+    }
+    QVERIFY2(square.first() > 100, "the corner square is not on the first tile");
+    for (int i = 1; i < square.size(); ++i)
+        QVERIFY2(square.at(i) == 0,
+                 qPrintable(QStringLiteral("tile %1 has the corner square on it too")
+                                .arg(i + 1)));
+
+    // With no sheet to tile onto there is no guess: the job says why, so that
+    // the dialog and the preview have something to show instead of silence.
+    job.imposition.sheetSize = {};
+    QVERIFY(Out::sheets(p.data(), job).isEmpty());
+    const QString why = Out::impositionError(p.data(), job);
+    QVERIFY2(why.contains(QStringLiteral("sheet")), qPrintable(why));
 }
 
 void TestPublish::separationsProduceOnePlatePerInkIncludingTheSpot()

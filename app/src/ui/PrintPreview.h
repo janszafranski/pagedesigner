@@ -10,6 +10,7 @@
 
 class QAction;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
 class QScrollArea;
@@ -86,6 +87,18 @@ private:
     void refreshImpositionBar();
     void refreshThumbnails();
     void updateCaption();
+    /** The whole Imposition toolbar read into the job: the chosen setup, the
+     *  sheet it imposes onto, and whichever options that setup uses. */
+    void readImpositionBar();
+    /** The chosen setup's own options, written into the option controls — the
+     *  grid a card ganged onto this sheet comes out as, the gutter a label
+     *  sheet has, a poster's overlap. What a person then types over. */
+    void showImpositionDefaults();
+    /** The preset the toolbar is showing. */
+    Doc::Impose::Preset currentPreset() const;
+    /** The sheet the toolbar names, or the publication's own when it names
+     *  none. Empty when neither has one. */
+    QSizeF impositionSheet() const;
 
     Doc::Publication *m_publication = nullptr;
     /** The publication actually shown: the one above, or the merge of it.
@@ -106,10 +119,19 @@ private:
     QLabel *m_caption = nullptr;
     QSpinBox *m_sheetNumber = nullptr;
     QComboBox *m_impositionMode = nullptr;
+    QComboBox *m_sheet = nullptr;
     QSpinBox *m_across = nullptr;
     QSpinBox *m_down = nullptr;
+    QDoubleSpinBox *m_gapX = nullptr;
+    QDoubleSpinBox *m_gapY = nullptr;
+    QSpinBox *m_skip = nullptr;
+    QDoubleSpinBox *m_overlap = nullptr;
     QAction *m_acrossAction = nullptr;
     QAction *m_downAction = nullptr;
+    QAction *m_gapXAction = nullptr;
+    QAction *m_gapYAction = nullptr;
+    QAction *m_skipAction = nullptr;
+    QAction *m_overlapAction = nullptr;
     QComboBox *m_colour = nullptr;
     QComboBox *m_plate = nullptr;
     QSpinBox *m_record = nullptr;

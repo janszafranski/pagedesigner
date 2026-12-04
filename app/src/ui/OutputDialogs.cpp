@@ -1,6 +1,7 @@
 #include "OutputDialogs.h"
 
 #include "../doc/Publication.h"
+#include "../doc/Units.h"
 #include "../out/Pdf.h"
 
 #include <QCheckBox>
@@ -261,25 +262,55 @@ ColourControls addColourControls(QFormLayout *form, QWidget *parent,
 }
 
 /** The imposition controls, which are §14.27's Imposition toolbar in a
- *  column. */
+ *  column — the same named setups, read through the same functions, so that
+ *  the dialog and the preview cannot offer two different impositions. */
 struct ImpositionControls
 {
     QCheckBox *override = nullptr;
-    QComboBox *mode = nullptr;
+    QComboBox *setup = nullptr;
+    QComboBox *sheet = nullptr;
     QSpinBox *across = nullptr;
     QSpinBox *down = nullptr;
+    QDoubleSpinBox *gapX = nullptr;
+    QDoubleSpinBox *gapY = nullptr;
+    QSpinBox *skip = nullptr;
     QDoubleSpinBox *overlap = nullptr;
     QDoubleSpinBox *scale = nullptr;
     QCheckBox *fit = nullptr;
 
+    Doc::Impose::Preset preset() const
+    {
+        const Doc::Impose::Preset *entry =
+            Doc::Impose::printPreset(setup->currentData().toString());
+        return entry ? *entry : Doc::Impose::Preset();
+    }
+
+    /** The sheet named, or the publication's own when none is. */
+    QSizeF sheetSize(Doc::Publication *publication) const
+    {
+        const QSizeF chosen = sheet->currentData().toSizeF();
+        return chosen.isEmpty() ? publication->setup().impositionSetup().sheetSize : chosen;
+    }
+
+    /** The setup the controls describe, for @a publication's page size. */
+    Doc::Impose::Setup imposition(Doc::Publication *publication) const
+    {
+        Doc::Impose::Setup built = Doc::Impose::setupFor(
+            preset(), publication->setup().size(), sheetSize(publication));
+        built.across = across->value();
+        built.down = down->value();
+        built.gapX = Units::pointsFrom(gapX->value(), Units::Unit::Millimetres);
+        built.gapY = Units::pointsFrom(gapY->value(), Units::Unit::Millimetres);
+        built.skip = skip->value();
+        built.overlap = Units::pointsFrom(overlap->value(), Units::Unit::Millimetres);
+        return built;
+    }
+
     void readInto(Out::Job *job, Doc::Publication *publication) const
     {
         job->overrideImposition = override->isChecked();
-        job->imposition = publication->setup().impositionSetup();
-        job->imposition.mode = Doc::Impose::Mode(mode->currentData().toInt());
-        job->imposition.across = across->value();
-        job->imposition.down = down->value();
-        job->imposition.overlap = overlap->value();
+        job->imposition = override->isChecked() ? imposition(publication)
+                                                : publication->setup().impositionSetup();
         job->scale = scale->value() / 100.0;
         job->fitToSheet = fit->isChecked();
     }
@@ -297,32 +328,65 @@ ImpositionControls addImpositionControls(QFormLayout *form, QWidget *parent,
     controls.override->setChecked(job.overrideImposition);
     form->addRow(QString(), controls.override);
 
-    controls.mode = new QComboBox(parent);
-    controls.mode->setObjectName(QStringLiteral("impositionMode"));
-    for (int i = 0; i <= int(Doc::Impose::Mode::Folded); ++i)
-        controls.mode->addItem(Doc::Impose::modeName(Doc::Impose::Mode(i)), i);
-    controls.mode->setCurrentIndex(
-        int(job.overrideImposition ? job.imposition.mode
-                                   : publication->setup().imposition));
-    form->addRow(QStringLiteral("Layout"), controls.mode);
+    const Doc::Impose::Setup opening = job.overrideImposition
+                                           ? job.imposition
+                                           : publication->setup().impositionSetup();
+
+    controls.setup = new QComboBox(parent);
+    controls.setup->setObjectName(QStringLiteral("impositionSetup"));
+    for (const Doc::Impose::Preset &preset : Doc::Impose::printPresets())
+        controls.setup->addItem(preset.name, preset.id);
+    controls.setup->setCurrentIndex(
+        qMax(0, controls.setup->findData(Doc::Impose::presetIdFor(opening))));
+    form->addRow(QStringLiteral("Layout"), controls.setup);
+
+    controls.sheet = new QComboBox(parent);
+    controls.sheet->setObjectName(QStringLiteral("impositionSheet"));
+    controls.sheet->addItem(QStringLiteral("As the page setup has it"),
+                            QVariant::fromValue(QSizeF()));
+    for (const auto &choice : Doc::Impose::sheetChoices())
+        controls.sheet->addItem(choice.first, QVariant::fromValue(choice.second));
+    controls.sheet->setCurrentIndex(
+        qMax(0, controls.sheet->findData(QVariant::fromValue(opening.sheetSize))));
+    form->addRow(QStringLiteral("Sheet"), controls.sheet);
+
+    const auto millimetres = [parent](const QString &name, double most, double value) {
+        auto *box = new QDoubleSpinBox(parent);
+        box->setObjectName(name);
+        box->setRange(0, most);
+        box->setDecimals(1);
+        box->setSuffix(QStringLiteral(" mm"));
+        box->setValue(Units::fromPoints(value, Units::Unit::Millimetres));
+        return box;
+    };
 
     controls.across = new QSpinBox(parent);
     controls.across->setObjectName(QStringLiteral("impositionAcross"));
     controls.across->setRange(1, 20);
-    controls.across->setValue(qMax(1, job.imposition.across));
+    controls.across->setValue(qMax(1, opening.across));
     form->addRow(QStringLiteral("Across"), controls.across);
 
     controls.down = new QSpinBox(parent);
     controls.down->setObjectName(QStringLiteral("impositionDown"));
     controls.down->setRange(1, 20);
-    controls.down->setValue(qMax(1, job.imposition.down));
+    controls.down->setValue(qMax(1, opening.down));
     form->addRow(QStringLiteral("Down"), controls.down);
 
-    controls.overlap = new QDoubleSpinBox(parent);
-    controls.overlap->setObjectName(QStringLiteral("tileOverlap"));
-    controls.overlap->setRange(0, 144);
-    controls.overlap->setSuffix(QStringLiteral(" pt"));
-    controls.overlap->setValue(job.imposition.overlap);
+    controls.gapX = millimetres(QStringLiteral("impositionGapX"), 100, opening.gapX);
+    form->addRow(QStringLiteral("Gap between columns"), controls.gapX);
+    controls.gapY = millimetres(QStringLiteral("impositionGapY"), 100, opening.gapY);
+    form->addRow(QStringLiteral("Gap between rows"), controls.gapY);
+
+    controls.skip = new QSpinBox(parent);
+    controls.skip->setObjectName(QStringLiteral("impositionSkip"));
+    controls.skip->setRange(0, 400);
+    controls.skip->setValue(opening.skip);
+    controls.skip->setToolTip(QStringLiteral("Leave this many regions of the first sheet "
+                                             "empty — the label sheet already partly "
+                                             "peeled off (`X5` p. 251)"));
+    form->addRow(QStringLiteral("Skip regions"), controls.skip);
+
+    controls.overlap = millimetres(QStringLiteral("tileOverlap"), 200, opening.overlap);
     form->addRow(QStringLiteral("Tile overlap"), controls.overlap);
 
     controls.scale = new QDoubleSpinBox(parent);
@@ -338,19 +402,45 @@ ImpositionControls addImpositionControls(QFormLayout *form, QWidget *parent,
     form->addRow(QString(), controls.fit);
 
     const auto update = [controls] {
-        const auto mode = Doc::Impose::Mode(controls.mode->currentData().toInt());
+        const Doc::Impose::Mode mode = controls.preset().mode;
+        const bool on = controls.override->isChecked();
         const bool grid = mode == Doc::Impose::Mode::NUp
             || mode == Doc::Impose::Mode::StepRepeat;
-        controls.mode->setEnabled(controls.override->isChecked());
-        controls.across->setEnabled(controls.override->isChecked() && grid);
-        controls.down->setEnabled(controls.override->isChecked() && grid);
-        controls.overlap->setEnabled(controls.override->isChecked()
-                                     && mode == Doc::Impose::Mode::Tiled);
+        controls.setup->setEnabled(on);
+        controls.sheet->setEnabled(on);
+        for (QWidget *w : {static_cast<QWidget *>(controls.across),
+                           static_cast<QWidget *>(controls.down),
+                           static_cast<QWidget *>(controls.gapX),
+                           static_cast<QWidget *>(controls.gapY),
+                           static_cast<QWidget *>(controls.skip)})
+            w->setEnabled(on && grid);
+        controls.overlap->setEnabled(on && mode == Doc::Impose::Mode::Tiled);
         controls.scale->setEnabled(!controls.fit->isChecked());
     };
+    // Choosing a setup, or the paper it is imposed onto, fills in the options
+    // that setup works out for itself — the grid a card gangs up in, a label
+    // sheet's gutter, a poster's overlap. Typed over afterwards, they stay.
+    const auto showDefaults = [controls, publication] {
+        if (!controls.override->isChecked())
+            return;
+        const Doc::Impose::Setup setup = Doc::Impose::setupFor(
+            controls.preset(), publication->setup().size(), controls.sheetSize(publication));
+        controls.across->setValue(qMax(1, setup.across));
+        controls.down->setValue(qMax(1, setup.down));
+        controls.gapX->setValue(Units::fromPoints(setup.gapX, Units::Unit::Millimetres));
+        controls.gapY->setValue(Units::fromPoints(setup.gapY, Units::Unit::Millimetres));
+        controls.overlap->setValue(
+            Units::fromPoints(setup.overlap, Units::Unit::Millimetres));
+        controls.skip->setValue(0);
+    };
     QObject::connect(controls.override, &QCheckBox::toggled, parent, [update] { update(); });
-    QObject::connect(controls.mode, &QComboBox::currentIndexChanged, parent,
-                     [update] { update(); });
+    QObject::connect(controls.setup, &QComboBox::currentIndexChanged, parent,
+                     [update, showDefaults] {
+                         update();
+                         showDefaults();
+                     });
+    QObject::connect(controls.sheet, &QComboBox::currentIndexChanged, parent,
+                     [showDefaults] { showDefaults(); });
     QObject::connect(controls.fit, &QCheckBox::toggled, parent, [update] { update(); });
     update();
     return controls;
@@ -595,7 +685,12 @@ PrintChoice print(QWidget *parent, Doc::Publication *publication, const Out::Job
         const Out::Job built = rebuild();
         const QVector<Out::Sheet> sheets = Out::sheets(publication, built, selection);
         if (sheets.isEmpty()) {
-            summary->setText(QStringLiteral("That range does not select any pages."));
+            // No sheets is either an empty range or an imposition that will
+            // not work, and the second one has a reason worth reading.
+            const QString why = Out::impositionError(publication, built);
+            summary->setText(why.isEmpty()
+                                 ? QStringLiteral("That range does not select any pages.")
+                                 : QStringLiteral("This cannot be imposed: %1.").arg(why));
             return;
         }
         const QSizeF paper = sheets.first().paperSize;

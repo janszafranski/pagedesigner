@@ -35,6 +35,9 @@ private Q_SLOTS:
     void theStockTableIsSaneAndComplete();
     void anImpossibleImpositionSaysWhy();
     void thePublicationImposesItself();
+    void theGridIsWorkedOutFromThePaper();
+    void everyPrintTimeSetupIsOneThatImposes();
+    void aPrintTimeSetupTakesItsGridFromTheSheet();
 };
 
 namespace {
@@ -420,6 +423,121 @@ void TestImposition::thePublicationImposesItself()
     QCOMPARE(reopened.setup().stockId, QStringLiteral("card-a5-side"));
     QCOMPARE(reopened.setup().imposition, Mode::SideFoldBooklet);
     QCOMPARE(reopened.imposition().sheets.at(0).pages(), QVector<int>({3, 0}));
+}
+
+void TestImposition::theGridIsWorkedOutFromThePaper()
+{
+    const QSizeF a4(mm(210), mm(297));
+
+    // Ten business cards to a sheet of A4, which is the grid the stock table
+    // writes down by hand — worked out here from the two measurements instead.
+    QCOMPARE(gridThatFits(QSizeF(mm(85), mm(55)), a4), QSize(2, 5));
+    // An Avery L7160 sheet: 2.5 mm between the columns and nothing between the
+    // rows, and that gutter is what makes it three across rather than two.
+    QCOMPARE(gridThatFits(QSizeF(mm(63.5), mm(38.1)), a4, mm(2.5)), QSize(3, 7));
+
+    // A page the size of the sheet is one up, and a page bigger than the sheet
+    // is none: nothing fits, which the caller has to be told rather than given
+    // a grid of zero regions.
+    QCOMPARE(gridThatFits(a4, a4), QSize(1, 1));
+    QCOMPARE(gridThatFits(QSizeF(mm(297), mm(420)), a4), QSize(0, 0));
+    // Margins take paper away from the grid.
+    QCOMPARE(gridThatFits(QSizeF(mm(85), mm(55)), a4, 0, 0, mm(30), 0), QSize(1, 5));
+}
+
+void TestImposition::everyPrintTimeSetupIsOneThatImposes()
+{
+    // §14.27's list, in its order, is the first nine entries. The toolbar and
+    // the Print dialog both build themselves out of this table, so a name
+    // missing here is a name missing from both.
+    const QStringList specified = {QStringLiteral("Standard"),   QStringLiteral("Book"),
+                                   QStringLiteral("Booklet"),    QStringLiteral("N-up"),
+                                   QStringLiteral("Tiled"),      QStringLiteral("Gatefold"),
+                                   QStringLiteral("Z-fold"),     QStringLiteral("Business card"),
+                                   QStringLiteral("Label")};
+    QVERIFY(printPresets().size() >= specified.size());
+    for (int i = 0; i < specified.size(); ++i)
+        QCOMPARE(printPresets().at(i).name, specified.at(i));
+
+    // One page size and one sheet that every setup in the list can do
+    // something with: a gate fold's panel, on A4 turned sideways.
+    const QSizeF panel(mm(74.25), mm(210));
+    const QSizeF sheet(mm(297), mm(210));
+
+    QSet<QString> ids;
+    for (const Preset &preset : printPresets()) {
+        QVERIFY2(!preset.id.isEmpty(), qPrintable(preset.name));
+        QVERIFY2(!ids.contains(preset.id), qPrintable(preset.id));
+        ids.insert(preset.id);
+        QVERIFY2(printPreset(preset.id) != nullptr, qPrintable(preset.id));
+
+        // A grid and a tiling need a sheet named. A booklet or a fold works
+        // its own out from the page, which is what "sheet as set up" leaves
+        // them to do, and a top fold's sheet is not the side fold's.
+        const bool needsSheet = preset.mode == Mode::NUp || preset.mode == Mode::StepRepeat
+            || preset.mode == Mode::Tiled;
+        const Setup setup = setupFor(preset, panel, needsSheet ? sheet : QSizeF());
+        const Result r = impose(setup, 8);
+        QVERIFY2(r.ok(), qPrintable(QStringLiteral("%1: %2").arg(preset.id, r.error)));
+        QVERIFY2(!r.sheets.isEmpty(), qPrintable(preset.id));
+
+        // A setup the toolbar can show again: the imposition it produced is
+        // recognised as one of these, and as the same mode and fold it asked
+        // for. Without that, reopening the preview would show the wrong name
+        // against the sheets on screen.
+        const Preset *back = printPreset(presetIdFor(setup));
+        QVERIFY2(back != nullptr, qPrintable(preset.id));
+        QCOMPARE(back->mode, preset.mode);
+        if (preset.mode == Mode::Folded)
+            QCOMPARE(back->panels, preset.panels);
+    }
+
+    // A label sheet has a gutter between its columns; a sheet of business
+    // cards is cut, so it has none.
+    const Setup label = setupFor(*printPreset(QStringLiteral("label")), panel, sheet);
+    const Setup card = setupFor(*printPreset(QStringLiteral("business-card")), panel, sheet);
+    QVERIFY(label.gapX > 0);
+    QCOMPARE(card.gapX, 0.0);
+    // And a poster's tiles overlap, or there is nothing to line them up on.
+    QVERIFY(setupFor(*printPreset(QStringLiteral("tiled")), panel, sheet).overlap > 0);
+}
+
+void TestImposition::aPrintTimeSetupTakesItsGridFromTheSheet()
+{
+    const Preset *card = printPreset(QStringLiteral("business-card"));
+    QVERIFY(card);
+    const QSizeF a4(mm(210), mm(297));
+
+    // Nobody types 2 × 5: the grid is what fits the paper that was chosen.
+    const Setup onA4 = setupFor(*card, QSizeF(mm(85), mm(55)), a4);
+    QCOMPARE(onA4.across, 2);
+    QCOMPARE(onA4.down, 5);
+    QCOMPARE(onA4.sheetSize, a4);
+    const Result r = impose(onA4, 10);
+    QVERIFY2(r.ok(), qPrintable(r.error));
+    QCOMPARE(r.sheets.size(), 1);
+    QCOMPARE(r.sheets.first().places.size(), 10);
+
+    // Sideways paper is a different grid, and the same arithmetic.
+    const Setup sideways =
+        setupFor(*card, QSizeF(mm(85), mm(55)), QSizeF(a4.height(), a4.width()));
+    QCOMPARE(sideways.across, 3);
+    QCOMPARE(sideways.down, 3);
+
+    // A page too big for the chosen sheet keeps the sheet out of it rather
+    // than asking for a grid of nothing: one page per sheet, printed.
+    const Setup tooBig = setupFor(*card, QSizeF(mm(297), mm(420)), a4);
+    QCOMPARE(tooBig.across, 1);
+    QCOMPARE(tooBig.down, 1);
+    QVERIFY(tooBig.sheetSize.isEmpty());
+    QVERIFY2(impose(tooBig, 2).ok(), "a page bigger than the paper still prints");
+
+    // Tiling is the one setup that cannot work a sheet out for itself, and it
+    // says so rather than guessing one.
+    const Setup untiled = setupFor(*printPreset(QStringLiteral("tiled")), a4, QSizeF());
+    const Result refused = impose(untiled, 1);
+    QVERIFY(!refused.ok());
+    QVERIFY2(refused.error.contains(QStringLiteral("sheet")), qPrintable(refused.error));
 }
 
 QTEST_MAIN(TestImposition)
