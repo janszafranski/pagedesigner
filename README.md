@@ -275,9 +275,10 @@ A command the specification names but this phase does not implement is present
 and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
-Parity sections A, B, C, D, E, F, G, H, I and J — the ones P1 through P8 own
-— are complete apart from individual lines that honestly belong to a later
-phase and name it in place. Section K is P9, still to come.
+Every parity section — A through L — is owned by a phase that has landed:
+A, B, C, D, E, F, G, H, I and J by P1 to P8, and K and L by P9. They are
+complete apart from the individual lines §M lists, each of which says in
+place why it is still owed.
 
 One section J line is owed and says why in place: **text in a published PDF
 is written as outlines rather than as text.** The marks on the page are
@@ -297,7 +298,8 @@ The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
 [JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167), P2 is
 [JAN-168](/JAN/issues/JAN-168), P3 is [JAN-169](/JAN/issues/JAN-169), P4 is
 [JAN-170](/JAN/issues/JAN-170), P5 is [JAN-171](/JAN/issues/JAN-171), P6 is
-[JAN-172](/JAN/issues/JAN-172) and P8 is [JAN-174](/JAN/issues/JAN-174).
+[JAN-172](/JAN/issues/JAN-172), P7 is [JAN-173](/JAN/issues/JAN-173), P8 is
+[JAN-174](/JAN/issues/JAN-174) and P9 is [JAN-175](/JAN/issues/JAN-175).
 
 Read, in this order:
 
