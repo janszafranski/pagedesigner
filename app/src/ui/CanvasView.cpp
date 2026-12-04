@@ -31,6 +31,10 @@ constexpr double kZoomMax = 32.0;
 
 /** How far apart the sheets are in booklet view, in points. */
 constexpr double kSheetGap = 36.0;
+/** The gutter between pages in multi-page view. Narrower than the gap between
+ *  sheets of paper, because these are pages of one publication and not
+ *  separate sheets. */
+constexpr double kPageGap = 18.0;
 
 QColor token(const char *name, const QColor &fallback)
 {
@@ -204,6 +208,8 @@ QString CanvasView::viewModeName(ViewMode mode)
         return QStringLiteral("Spread");
     case ViewMode::Booklet:
         return QStringLiteral("Booklet");
+    case ViewMode::Multi:
+        return QStringLiteral("Multi-page");
     case ViewMode::Page:
         break;
     }
@@ -236,6 +242,30 @@ void CanvasView::setViewMode(ViewMode mode)
         else
             zoomToFitSpread();
     }
+    if (mode == ViewMode::Multi)
+        zoomToFitSpread();
+    viewport()->update();
+    Q_EMIT viewChanged();
+}
+
+void CanvasView::setMultiPageGrid(int columns, int rows)
+{
+    const int wantColumns = qMax(1, columns);
+    const int wantRows = qMax(1, rows);
+    const bool sameGrid = wantColumns == m_multiColumns && wantRows == m_multiRows;
+    m_multiColumns = wantColumns;
+    m_multiRows = wantRows;
+    if (m_viewMode != ViewMode::Multi) {
+        // setViewMode() invalidates the layout and fits the block, so the grid
+        // only has to be set before it is asked for.
+        setViewMode(ViewMode::Multi);
+        return;
+    }
+    if (sameGrid)
+        return;
+    invalidateLayout();
+    updateScrollBars();
+    zoomToFitSpread();
     viewport()->update();
     Q_EMIT viewChanged();
 }
@@ -316,6 +346,25 @@ void CanvasView::rebuildLayout() const
         one.page = m_publication->currentPageIndex();
         one.size = size;
         m_placements.append(one);
+    } else if (m_viewMode == ViewMode::Multi) {
+        // X9's multi-page view (`X5` p. 47). The grid shows the **block** the
+        // current page is in rather than every page of the publication: "four
+        // pages at a time" is the whole point of it, and a 100-page scroll
+        // would be the Pages panel with the wrong zoom.
+        const int perBlock = m_multiColumns * m_multiRows;
+        const int block = m_publication->currentPageIndex() / perBlock;
+        const double stepX = size.width() + kPageGap;
+        const double stepY = size.height() + kPageGap;
+        for (int i = 0; i < perBlock; ++i) {
+            const int page = block * perBlock + i;
+            if (page >= m_publication->pageCount())
+                break;
+            Placement place;
+            place.page = page;
+            place.size = size;
+            place.origin = QPointF((i % m_multiColumns) * stepX, (i / m_multiColumns) * stepY);
+            m_placements.append(place);
+        }
     } else if (m_viewMode == ViewMode::Spread) {
         const QVector<int> pages =
             m_publication->spreadFor(m_publication->currentPageIndex());
@@ -1276,9 +1325,11 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
-    // A spread shows two pages; clicking the other one makes it current, which
-    // is what PagePlus does and what makes a spread editable at all.
-    if (m_viewMode == ViewMode::Spread && !m_publication->isEditingMaster()) {
+    // A spread shows two pages and multi-page view a grid of them; clicking
+    // another one makes it current, which is what PagePlus does and what makes
+    // either of them editable at all.
+    if ((m_viewMode == ViewMode::Spread || m_viewMode == ViewMode::Multi)
+        && !m_publication->isEditingMaster()) {
         const Placement under = placementAt(page + currentPageOrigin());
         if (under.page >= 0 && under.page != m_publication->currentPageIndex()) {
             m_publication->setCurrentPageIndex(under.page);

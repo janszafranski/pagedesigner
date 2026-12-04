@@ -103,6 +103,17 @@ been through them:
 - [x] Measurement units and publication scale, per publication
       <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Section **M** landed the **publication scale** beside it: §14.2's Scale field, chosen from the draughtsman's list or typed as a ratio, and a *second lens* in front of the unit — `Units::fromPoints()` and its three siblings take it, so a 1:50 drawing's rulers count in 500mm steps and the status bar, the Transform panel, §9.2's geometry fields and the tool feedback all report the building rather than the paper. Nothing moves when it changes, exactly as with the unit, and the page size and margins stay the paper's because the paper is the paper.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
+- [x] X9's **multi-page view** — 1 × 2, 2 × 2, 2 × 3, 3 × 3 and a custom grid
+      <br>Section **M**: a fourth `CanvasView::ViewMode`, laying out the
+      **block** the current page falls in rather than every page of the
+      publication — "four pages at a time" is the point of it, and a 100-page
+      scroll would be the Pages panel with the wrong zoom. Every page in the
+      grid is editable: clicking one makes it current, the way clicking the
+      other page of a spread does. §3's View menu has the five grids and
+      §9.7's control 10 drops down the same five, so the bar and the menu are
+      one set of commands. §13's view-mode run is Page / Spread / Booklet and
+      shows **none** of the three while the canvas is in the fourth, rather
+      than claiming a mode it is not in.
 - [x] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
       <br>`P9`: three built-in arrangements — Default, Typography, Layout — and
       as many of the user's own as they save. A built-in is a **preset the
@@ -782,7 +793,6 @@ section it belongs to.
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| X9's **multi-page view** (1×2 … 3×3) | §3's View menu | Several pages on screen at once. A change to how `CanvasView` lays the page out, not a menu item. |
 | The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
 | Format ▸ **OpenType Features** | §3, §11.3's Character panel | Needs `QFont::setFeature` (Qt 6.7), a field on `Text::CharFormat` and a renderer that passes it through — a format change rather than a menu. Its submenu says so rather than being empty. |
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |

@@ -40,6 +40,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
@@ -1528,6 +1529,73 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
+    // --- §9.7, the Zoom tool's bar ----------------------------------------
+    // Every control here is the View menu's own command, so the bar and the
+    // menu are one set of commands rather than two that can disagree. The
+    // Multi-page View split button is the one with no single menu item behind
+    // it: it drops down the five the menu has.
+    if (rowId == QLatin1String("zoom")) {
+        static const QHash<QString, QString> kZoomActions = {
+            {QStringLiteral("Zoom Out"), QStringLiteral("view.zoom-out")},
+            {QStringLiteral("Zoom In"), QStringLiteral("view.zoom-in")},
+            {QStringLiteral("Actual Size"), QStringLiteral("view.actual-size")},
+            {QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
+            {QStringLiteral("Fit Page Width"), QStringLiteral("view.fit-page-width")},
+            {QStringLiteral("Fit Spread"), QStringLiteral("view.fit-spread")},
+            {QStringLiteral("Zoom Selection"), QStringLiteral("view.zoom-selection")},
+            {QStringLiteral("Previous Zoom"), QStringLiteral("view.previous-zoom")},
+        };
+        if (label == QLatin1String("Zoom")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (int percent : {25, 50, 75, 100, 150, 200, 400, 800, 2000})
+                c->addItem(QStringLiteral("%1%").arg(percent), percent);
+            c->setCurrentText(QStringLiteral("%1%").arg(qRound(m_canvas->zoom() * 100.0)));
+            const auto take = [this, c] {
+                const QString text = c->currentText().remove(QLatin1Char('%')).trimmed();
+                bool ok = false;
+                const double percent = text.toDouble(&ok);
+                if (ok && percent > 0)
+                    m_canvas->setZoom(percent / 100.0);
+            };
+            connect(c, &QComboBox::activated, this, take);
+            connect(c->lineEdit(), &QLineEdit::returnPressed, this, take);
+            return true;
+        }
+        if (const QString id = kZoomActions.value(label); !id.isEmpty()) {
+            QAction *a = m_actions.value(id);
+            QToolButton *b = asButton();
+            if (!a || !b || !m_implemented.contains(id))
+                return false;
+            b->setDefaultAction(a);
+            b->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
+                            Tokens::px(QStringLiteral("btn"), 26));
+            return true;
+        }
+        if (label == QLatin1String("Multi-page View")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            auto *menu = new QMenu(b);
+            for (const QString &id : {QStringLiteral("view.multi-page-view.1-2"),
+                                      QStringLiteral("view.multi-page-view.2-2"),
+                                      QStringLiteral("view.multi-page-view.2-3"),
+                                      QStringLiteral("view.multi-page-view.3-3"),
+                                      QStringLiteral("view.multi-page-view.custom")}) {
+                if (QAction *a = m_actions.value(id))
+                    menu->addAction(a);
+            }
+            b->setMenu(menu);
+            b->setPopupMode(QToolButton::MenuButtonPopup);
+            // Clicking the button itself takes the first of what it drops
+            // down, which is what §6 says a split button means.
+            connect(b, &QToolButton::clicked, this, [this] { showMultiPageGrid(2, 1); });
+            return true;
+        }
+        return false;
+    }
+
     if (wireContentControl(rowId, label, widget))
         return true;
 
@@ -2516,6 +2584,22 @@ void MainWindow::refreshStatusBar()
     }
 }
 
+void MainWindow::showMultiPageGrid(int columns, int rows)
+{
+    if (!m_canvas || !m_publication)
+        return;
+    m_canvas->setMultiPageGrid(columns, rows);
+    refreshViewActions();
+    refreshStatusBar();
+    const int shown = m_canvas->placements().size();
+    showHint(QStringLiteral("Multi-page view, %1 × %2: %3 page%4 on screen. Click a page to "
+                            "work on it.")
+                 .arg(columns)
+                 .arg(rows)
+                 .arg(shown)
+                 .arg(shown == 1 ? QString() : QStringLiteral("s")));
+}
+
 void MainWindow::refreshViewActions()
 {
     if (!m_canvas)
@@ -2536,6 +2620,31 @@ void MainWindow::refreshViewActions()
     if (QAction *booklet = m_actions.value(QStringLiteral("view.booklet-view"))) {
         const QSignalBlocker block(booklet);
         booklet->setChecked(m_canvas->viewMode() == CanvasView::ViewMode::Booklet);
+    }
+    // The multi-page grid that is showing carries the tick, and Custom… does
+    // when the grid is one the menu does not name.
+    {
+        const bool multi = m_canvas->viewMode() == CanvasView::ViewMode::Multi;
+        const QString showing = QStringLiteral("%1-%2")
+                                    .arg(m_canvas->multiPageRows())
+                                    .arg(m_canvas->multiPageColumns());
+        bool named = false;
+        for (const QString &id : {QStringLiteral("view.multi-page-view.1-2"),
+                                  QStringLiteral("view.multi-page-view.2-2"),
+                                  QStringLiteral("view.multi-page-view.2-3"),
+                                  QStringLiteral("view.multi-page-view.3-3")}) {
+            QAction *a = m_actions.value(id);
+            if (!a)
+                continue;
+            const QSignalBlocker block(a);
+            const bool on = multi && id.endsWith(showing);
+            a->setChecked(on);
+            named = named || on;
+        }
+        if (QAction *custom = m_actions.value(QStringLiteral("view.multi-page-view.custom"))) {
+            const QSignalBlocker block(custom);
+            custom->setChecked(multi && !named);
+        }
     }
     if (QToolButton *b = m_statusSnap.value(QStringLiteral("snap"))) {
         const QSignalBlocker block(b);
@@ -2679,6 +2788,53 @@ void MainWindow::connectActions()
             }
         });
         m_implemented.insert(QStringLiteral("view.booklet-view"));
+    }
+
+    // X9's multi-page view (§3's View menu, §9.7's control 10, `X5` p. 47):
+    // several pages on screen at once, in a grid, editable — clicking a page
+    // in the grid makes it current the way clicking the other page of a
+    // spread does. The four named grids plus Custom…, which asks.
+    struct MultiGrid
+    {
+        const char *id;
+        int columns;
+        int rows;
+    };
+    static const MultiGrid grids[] = {
+        {"view.multi-page-view.1-2", 2, 1},
+        {"view.multi-page-view.2-2", 2, 2},
+        {"view.multi-page-view.2-3", 3, 2},
+        {"view.multi-page-view.3-3", 3, 3},
+    };
+    for (const MultiGrid &grid : grids) {
+        QAction *a = m_actions.value(QLatin1String(grid.id));
+        if (!a)
+            continue;
+        a->setCheckable(true);
+        const int columns = grid.columns;
+        const int rows = grid.rows;
+        connect(a, &QAction::triggered, this, [this, columns, rows] {
+            showMultiPageGrid(columns, rows);
+        });
+        m_implemented.insert(QLatin1String(grid.id));
+    }
+    if (QAction *custom = m_actions.value(QStringLiteral("view.multi-page-view.custom"))) {
+        custom->setCheckable(true);
+        connect(custom, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const int columns = QInputDialog::getInt(
+                this, QStringLiteral("Multi-page View"), QStringLiteral("Pages across:"),
+                m_canvas->multiPageColumns(), 1, 8, 1, &ok);
+            if (!ok)
+                return;
+            const int rows = QInputDialog::getInt(
+                this, QStringLiteral("Multi-page View"), QStringLiteral("Pages down:"),
+                m_canvas->multiPageRows(), 1, 8, 1, &ok);
+            if (!ok)
+                return;
+            showMultiPageGrid(columns, rows);
+        });
+        m_implemented.insert(QStringLiteral("view.multi-page-view.custom"));
     }
 
     QAction *rulers = m_actions.value(QStringLiteral("view.rulers"));

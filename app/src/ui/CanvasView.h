@@ -285,10 +285,25 @@ public:
         Page,
         Spread,
         Booklet,
+        /** X9's multi-page view: a grid of pages on screen at once
+         *  (§3's View menu, §9.7's control 10, `X5` p. 47). The grid is
+         *  `multiPageColumns()` × `multiPageRows()` and it shows the **block**
+         *  the current page falls in, so turning past the last page of the
+         *  block moves the whole grid on — which is what makes "four pages at
+         *  a time" mean something rather than being a long strip. */
+        Multi,
     };
     ViewMode viewMode() const { return m_viewMode; }
     void setViewMode(ViewMode mode);
     static QString viewModeName(ViewMode mode);
+
+    /** The multi-page grid. Setting it switches to `ViewMode::Multi` and fits
+     *  the block, which is the only useful thing to do with a grid of pages.
+     *  Both are clamped to at least one; 1 × 1 is page view with extra steps
+     *  and is allowed rather than special-cased. */
+    void setMultiPageGrid(int columns, int rows);
+    int multiPageColumns() const { return m_multiColumns; }
+    int multiPageRows() const { return m_multiRows; }
 
     /** One page on screen: which page, where its top left corner is in scene
      *  coordinates, and how it is turned. */
@@ -586,6 +601,9 @@ private:
     QPointer<Doc::UndoStack> m_undo;
 
     QString m_tool = QStringLiteral("pointer");
+    /** The multi-page grid, §3's View menu's default of 1 × 2. */
+    int m_multiColumns = 2;
+    int m_multiRows = 1;
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
     QPointF m_rulerOrigin;

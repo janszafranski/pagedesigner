@@ -190,6 +190,10 @@ private:
     /** Refill §9.32's Target with the targets of the kind its Target Kind
      *  names — the one control on that bar whose contents are not fixed. */
     void refreshHyperlinkBar();
+    /** X9's multi-page view at @a columns × @a rows (§3's View menu, §9.7's
+     *  control 10): the canvas lays the block out, the menu's tick follows and
+     *  the hint bar says how many pages are on screen. */
+    void showMultiPageGrid(int columns, int rows);
 
     // --- pictures (section G, `P5`; MainWindowPictures.cpp) ---------------
     /** The Insert, Edit, File and Tools menu items that act on a picture or a

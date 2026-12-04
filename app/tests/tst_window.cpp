@@ -159,6 +159,7 @@ private Q_SLOTS:
     void objectsSnapToGuidesMarginsAndObjects();
     void theViewMenuDrawsAndSnapsWhatItSays();
     void theDotGridAndGuidesAreDrawn();
+    void multiPageViewLaysAGridOutAndEachPageIsEditable();
     void editingAMasterPageSwapsTheCanvasAndTheBar();
     void aPageNumberFieldNumbersEveryPage();
     void spreadAndBookletViewShowSeveralPages();
@@ -1832,6 +1833,139 @@ void TestWindow::theViewMenuDrawsAndSnapsWhatItSays()
     QVERIFY(w.publication()->guidesLocked());
     lock->click();
     QVERIFY(!w.publication()->guidesLocked());
+}
+
+void TestWindow::multiPageViewLaysAGridOutAndEachPageIsEditable()
+{
+    // X9's multi-page view (§3's View menu, §9.7's control 10, `X5` p. 47):
+    // several pages on screen at once. A change to how CanvasView lays the
+    // page out, which is why it is driven here rather than asserted on a
+    // menu item.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(7) > 0);
+    QCOMPARE(p->pageCount(), 8);
+    p->setCurrentPageIndex(0);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 1);
+
+    struct Grid
+    {
+        const char *id;
+        int columns;
+        int rows;
+        int pages;
+    };
+    static const Grid grids[] = {
+        {"view.multi-page-view.1-2", 2, 1, 2},
+        {"view.multi-page-view.2-2", 2, 2, 4},
+        {"view.multi-page-view.2-3", 3, 2, 6},
+        {"view.multi-page-view.3-3", 3, 3, 8}, // the publication has eight
+    };
+    for (const Grid &grid : grids) {
+        const QString id = QLatin1String(grid.id);
+        QAction *a = w.action(id);
+        QVERIFY2(a, grid.id);
+        QVERIFY2(a->isEnabled(), grid.id);
+        QVERIFY2(w.isImplemented(id), grid.id);
+        a->trigger();
+        QApplication::processEvents();
+
+        QCOMPARE(w.canvas()->viewMode(), CanvasView::ViewMode::Multi);
+        QCOMPARE(w.canvas()->multiPageColumns(), grid.columns);
+        QCOMPARE(w.canvas()->multiPageRows(), grid.rows);
+        const QVector<CanvasView::Placement> places = w.canvas()->placements();
+        QCOMPARE(places.size(), grid.pages);
+        // Pages in reading order, left to right and then down.
+        for (int i = 0; i < places.size(); ++i)
+            QCOMPARE(places.at(i).page, i);
+        // A grid and not a strip: the second row is below the first.
+        if (grid.rows > 1)
+            QVERIFY(places.at(grid.columns).origin.y() > places.at(0).origin.y() + 1);
+        // The menu's tick follows the grid that is showing.
+        QCOMPARE(a->isChecked(), true);
+        QVERIFY(w.hintText().contains(QStringLiteral("Multi-page view")));
+        // §13's view-mode run is Page / Spread / Booklet, so none of its three
+        // is on while the canvas is in a fourth mode — a radio run showing a
+        // mode the canvas is not in is worse than one showing none.
+        for (const QString &mode : {QStringLiteral("Page"), QStringLiteral("Spread"),
+                                    QStringLiteral("Booklet")}) {
+            auto *b = w.findChild<QToolButton *>(
+                QStringLiteral("statusViewMode:%1").arg(mode));
+            QVERIFY2(b && !b->isChecked(), qPrintable(mode));
+        }
+    }
+
+    // The grid shows the **block** the current page is in, so turning to a
+    // page in the next block moves the whole grid on. 2 × 2 is four a time,
+    // so page 6 is in the second block.
+    w.action(QStringLiteral("view.multi-page-view.2-2"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().first().page, 0);
+    p->setCurrentPageIndex(5);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 4);
+    QCOMPARE(w.canvas()->placements().first().page, 4);
+    QCOMPARE(w.canvas()->placements().last().page, 7);
+
+    // Every page in the grid is editable: clicking one makes it current, the
+    // way clicking the other page of a spread does.
+    const CanvasView::Placement second = w.canvas()->placements().at(1);
+    QCOMPARE(second.page, 5);
+    const CanvasView::Placement third = w.canvas()->placements().at(2);
+    QCOMPARE(third.page, 6);
+    // Page coordinates are the *current* page's, so a point on another page in
+    // the grid is that page's origin less the current one's.
+    QPointF currentOrigin;
+    for (const CanvasView::Placement &place : w.canvas()->placements())
+        if (place.page == p->currentPageIndex())
+            currentOrigin = place.origin;
+    const QPointF intoThird = third.origin - currentOrigin + QPointF(40, 40);
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(intoThird).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 6);
+    // And the block did not move, because page 6 was already in it.
+    QCOMPARE(w.canvas()->placements().first().page, 4);
+
+    // Something drawn on the page that was clicked lands on *that* page.
+    const QString id = p->addTextFrame(QRectF(30, 30, 120, 40));
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(p->objectsOfPage(6).size(), 1);
+    QCOMPARE(p->objectsOfPage(5).size(), 0);
+
+    // Custom… is live and its tick is the one that shows for a grid the menu
+    // does not name.
+    QVERIFY(w.isImplemented(QStringLiteral("view.multi-page-view.custom")));
+    w.canvas()->setMultiPageGrid(4, 2);
+    w.action(QStringLiteral("view.fit-spread"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 8);
+    QCOMPARE(w.canvas()->multiPageColumns(), 4);
+
+    // §9.7's control 10: the Zoom tool's bar carries the same five commands
+    // as a split button, so the bar and the menu cannot disagree.
+    chooseTool(&w, QStringLiteral("zoom"));
+    QApplication::processEvents();
+    auto *split = w.findChild<QToolButton *>(QStringLiteral("context:Multi-page View"));
+    QVERIFY(split);
+    QVERIFY(split->isEnabled());
+    QVERIFY(split->menu());
+    QCOMPARE(split->menu()->actions().size(), 5);
+    // Clicking the button itself takes the first of what it drops down (§6).
+    split->click();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->multiPageColumns(), 2);
+    QCOMPARE(w.canvas()->multiPageRows(), 1);
+
+    // Back to one page, and the layout is one page again.
+    w.canvas()->setViewMode(CanvasView::ViewMode::Page);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 1);
 }
 
 void TestWindow::theDotGridAndGuidesAreDrawn()
@@ -8308,13 +8442,6 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
     // is now short enough to write down — and writing it down is what stops it
     // growing again.
     const QStringList owed = {
-        // X9's multi-page view: several pages on screen at once. A canvas
-        // change rather than a menu one.
-        QStringLiteral("view.multi-page-view.1-2"),
-        QStringLiteral("view.multi-page-view.2-2"),
-        QStringLiteral("view.multi-page-view.2-3"),
-        QStringLiteral("view.multi-page-view.3-3"),
-        QStringLiteral("view.multi-page-view.custom"),
         // The Publications toolbar, which §4-§6 do not specify the contents
         // of — only the View menu names it.
         QStringLiteral("view.toolbars.publications"),
