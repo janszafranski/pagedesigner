@@ -513,6 +513,11 @@ private:
     QHash<QString, QWidget *> m_statusSegments;
     QLabel *m_statusTool = nullptr;
     QLabel *m_statusPointer = nullptr;
+    /** Where the pointer last was, in page points, for §13's cursor readout.
+     *  Kept here rather than read back off the ruler because the status bar is
+     *  rebuilt from the specification and the ruler is not its model. */
+    QPointF m_pointerPage;
+    bool m_hasPointerPage = false;
     QLabel *m_statusSelection = nullptr;
     QToolButton *m_statusLayer = nullptr;
     QToolButton *m_statusMaster = nullptr;

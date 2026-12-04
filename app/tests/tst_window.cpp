@@ -11,6 +11,7 @@
 #include "ui/ContentPanels.h"
 #include "ui/MergeDialogs.h"
 #include "ui/OutputDialogs.h"
+#include "ui/ObjectPanels.h"
 #include "ui/PreflightPanel.h"
 #include "ui/PrintPreview.h"
 #include "out/PdfExport.h"
@@ -145,6 +146,7 @@ private Q_SLOTS:
 
     // --- units and pages through the window ---
     void changingTheUnitChangesTheReadout();
+    void thePublicationScaleIsSetInSetupAndReadEverywhere();
     void pageNavigationWorks();
 
     void theWindowRendersALaidOutPage();
@@ -1215,6 +1217,98 @@ void TestWindow::changingTheUnitChangesTheReadout()
     QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("141.7")),
              qPrintable(w.statusText(QStringLiteral("Selection size"))));
     QCOMPARE(w.publication()->object(id)->box, o.box);
+}
+
+void TestWindow::thePublicationScaleIsSetInSetupAndReadEverywhere()
+{
+    // Parity A's "Measurement units and publication scale, per publication".
+    // The scale has been in the model and in the file since `P1` with nowhere
+    // to set it and nothing reading it. §14.2 is where it is set, and it is a
+    // *lens*: it changes what the rulers, the status bar and the Transform
+    // panel say and moves nothing on the page, exactly as the unit does.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    QCOMPARE(p->scale(), 1.0);
+
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.box = QRectF(Units::pointsFrom(20, Units::Unit::Millimetres),
+                   Units::pointsFrom(20, Units::Unit::Millimetres),
+                   Units::pointsFrom(50, Units::Unit::Millimetres),
+                   Units::pointsFrom(25, Units::Unit::Millimetres));
+    const QString id = p->addObject(o);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("50.00")));
+
+    // --- §14.2's Scale field ---------------------------------------------
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("publicationSetupDialog"));
+        QVERIFY(dialog);
+        auto *scale = dialog->findChild<QComboBox *>(QStringLiteral("setupScale"));
+        QVERIFY(scale);
+        QCOMPARE(scale->currentText(), QStringLiteral("1:1"));
+        // Typed rather than chosen, because the draughtsman's list is not
+        // every ratio anyone will want.
+        scale->setCurrentText(QStringLiteral("1:50"));
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("file.publication-setup"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Publication Setup never opened");
+    QCOMPARE(Units::scaleText(p->scale()), QStringLiteral("1:50"));
+    // Nothing moved: the geometry is exactly what it was.
+    QCOMPARE(p->object(id)->box, o.box);
+
+    // --- and every readout is the drawing's -------------------------------
+    // 50mm of paper at 1:50 is a 2500mm wall.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("2500.00")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+
+    auto *transform = w.findChild<TransformPanel *>();
+    QVERIFY(transform);
+    transform->refresh();
+    auto *width = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
+    auto *x = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
+    QVERIFY(width && x);
+    QCOMPARE(qRound(width->value()), 2500);
+    QCOMPARE(qRound(x->value()), 1000);
+
+    // Typing into the panel reads through the same lens, so 5000 is a 5m
+    // wall and the object on the paper is 100mm wide.
+    width->setValue(5000);
+    transform->apply();
+    QApplication::processEvents();
+    QCOMPARE(qRound(Units::fromPoints(p->object(id)->box.width(), Units::Unit::Millimetres)),
+             100);
+
+    // §13's cursor readout, which is where the scale is read most often.
+    QTest::mouseMove(w.canvas()->viewport(),
+                     w.canvas()->toViewport(QPointF(Units::pointsFrom(
+                                                        20, Units::Unit::Millimetres),
+                                                    Units::pointsFrom(
+                                                        20, Units::Unit::Millimetres)))
+                         .toPoint());
+    QApplication::processEvents();
+    QVERIFY2(w.statusText(QStringLiteral("Pointer position")).contains(QStringLiteral("1000")),
+             qPrintable(QStringLiteral("cursor readout was \"%1\"")
+                            .arg(w.statusText(QStringLiteral("Pointer position")))));
+
+    // And it survives a save and a reopen, because it is in the file.
+    const QString file = m_dir.filePath(QStringLiteral("scaled.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    Doc::Publication reopened;
+    const Doc::PagcFile::ReadResult read = Doc::PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    QCOMPARE(Units::scaleText(reopened.scale()), QStringLiteral("1:50"));
 }
 
 void TestWindow::pageNavigationWorks()

@@ -49,11 +49,14 @@ QColor colourForNode(NodeType type)
     return token("node-sharp", QColor("#d8453c"));
 }
 
-/** A point as the status bar would read it, for the live feedback label. */
-QString readout(const QPointF &at, Units::Unit unit)
+/** A point as the status bar would read it, for the live feedback label.
+ *  @a scale is the publication's, so a 1:50 drawing's feedback is the
+ *  drawing's measurement and not the paper's. */
+QString readout(const QPointF &at, Units::Unit unit, double scale = 1.0)
 {
     return QStringLiteral("%1, %2")
-        .arg(Units::format(at.x(), unit, false), Units::format(at.y(), unit));
+        .arg(Units::format(at.x(), unit, false, scale),
+             Units::format(at.y(), unit, true, scale));
 }
 
 /** @a degrees rounded to the nearest multiple of @a increment. Zero is free. */
@@ -923,7 +926,8 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
             // show. Qt measures angles anticlockwise and the page counts them
             // the other way, so the sign is flipped.
             setFeedback(QStringLiteral("%1 · %2°")
-                            .arg(Units::format(line.length(), m_publication->unit()))
+                            .arg(Units::format(line.length(), m_publication->unit(), true,
+                                               m_publication->scale()))
                             .arg(qRound(line.angle() > 180 ? 360 - line.angle()
                                                            : -line.angle())));
         } else {
@@ -970,7 +974,7 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
         if (!m_nodeSelection.contains(m_dragNode))
             edit.moveNode(m_dragNode, to);
         commitCurve(edit, QStringLiteral("Move Node"));
-        setFeedback(readout(origin + to, m_publication->unit()));
+        setFeedback(readout(origin + to, m_publication->unit(), m_publication->scale()));
         m_dragMoved = true;
         return true;
     }
@@ -1020,7 +1024,7 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
         m_undo->begin();
         m_publication->setMesh(target, mesh);
         m_undo->commit(QStringLiteral("Warp Object"), QStringLiteral("mesh:") + target);
-        setFeedback(readout(snapPoint(page), m_publication->unit()));
+        setFeedback(readout(snapPoint(page), m_publication->unit(), m_publication->scale()));
         m_dragMoved = true;
         viewport()->update();
         return true;
@@ -1030,7 +1034,7 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
         m_pivot = snapPoint(page);
         m_pivotSet = true;
         m_dragMoved = true;
-        setFeedback(readout(m_pivot, m_publication->unit()));
+        setFeedback(readout(m_pivot, m_publication->unit(), m_publication->scale()));
         viewport()->update();
         return true;
 

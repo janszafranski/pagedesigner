@@ -12715,7 +12715,7 @@
       "window": "Publication Setup",
       "openedFrom": "Standard toolbar, §9.1",
       "phase": "P1",
-      "shape": "three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8)"
+      "shape": "three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, **publication scale**, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8)"
     },
     {
       "section": "14.3",

@@ -70,6 +70,9 @@ been through them:
   position, the selection size, the current layer, the current master, page
   navigation, the view mode, the three snapping toggles, the unit picker and
   the zoom. The preflight dot is `P8`, and the line is ticked when it lights.
+  **Audited in section M**: the cursor-position segment was built and never
+  written to — the note above had been claiming it since `P2`. It now reports
+  the pointer in the publication's unit *and* its scale, and a test reads it.
 - *Tool feedback*: every drag reports its value since `P4`; the table half of
   the line waits for tables (`P7`).
 - *Workspace layouts, High-DPI, restore last session*: landed with `P9`.
@@ -97,8 +100,8 @@ been through them:
       Smart Shape all report their value beside the pointer as they change
       (§13.4's live feedback). Table row and column insertion is section **F**
       (`P7`), which is the one quarter of this line still owed.
-- [ ] Measurement units and publication scale, per publication
-      <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Publication scale is in the model and in the file but has no control yet.
+- [x] Measurement units and publication scale, per publication
+      <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Section **M** landed the **publication scale** beside it: §14.2's Scale field, chosen from the draughtsman's list or typed as a ratio, and a *second lens* in front of the unit — `Units::fromPoints()` and its three siblings take it, so a 1:50 drawing's rulers count in 500mm steps and the status bar, the Transform panel, §9.2's geometry fields and the tool feedback all report the building rather than the paper. Nothing moves when it changes, exactly as with the unit, and the page size and margins stay the paper's because the paper is the paper.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
 - [x] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
       <br>`P9`: three built-in arrangements — Default, Typography, Layout — and
@@ -785,5 +788,4 @@ section it belongs to.
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
 | **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
-| **Publication scale** control | A | The scale is in the model and in the file; §14.2 has nowhere to set it yet. |
 | The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

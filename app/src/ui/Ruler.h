@@ -60,6 +60,8 @@ private:
     /** The spacing between labelled ticks, in points, chosen so labels never
      *  collide at the current zoom. */
     double majorStep() const;
+    /** The publication's own scale, or full size when there is none. */
+    double publicationScale() const;
     int minorDivisions() const;
     /** The distance between this widget's origin and the canvas viewport's. */
     double viewportOffset() const;

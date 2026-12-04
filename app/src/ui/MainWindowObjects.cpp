@@ -890,10 +890,10 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
                                                : (label == QLatin1String("Width")
                                                       ? box.width()
                                                       : box.height()));
-            s->setValue(Units::fromPoints(value, unit));
+            s->setValue(Units::fromPoints(value, unit, m_publication->scale()));
             const QString which = label;
             connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, which, ids, unit] {
-                const double want = Units::pointsFrom(s->value(), unit);
+                const double want = Units::pointsFrom(s->value(), unit, m_publication->scale());
                 const QRectF box = m_publication->boundsOf(ids);
                 m_undo->begin();
                 if (which == QLatin1String("X") || which == QLatin1String("Y")) {
@@ -1325,11 +1325,13 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             const QPointF at = m_canvas->selectedNodePosition();
             s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
             s->setDecimals(Units::decimals(unit));
-            s->setValue(Units::fromPoints(horizontal ? at.x() : at.y(), unit));
+            s->setValue(
+                Units::fromPoints(horizontal ? at.x() : at.y(), unit, m_publication->scale()));
             connect(s, &QDoubleSpinBox::editingFinished, this,
                     [this, s, horizontal, unit] {
                         const QPointF was = m_canvas->selectedNodePosition();
-                        const double want = Units::pointsFrom(s->value(), unit);
+                        const double want =
+                            Units::pointsFrom(s->value(), unit, m_publication->scale());
                         m_canvas->moveSelectedNode(horizontal ? QPointF(want, was.y())
                                                               : QPointF(was.x(), want));
                     });

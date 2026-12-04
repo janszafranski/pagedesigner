@@ -1495,9 +1495,11 @@ void CanvasView::applyMove(const QPointF &pagePoint, bool constrainAxis)
                    QStringLiteral("move:") + m_selection.join(QLatin1Char(',')));
     setFeedback(QStringLiteral("%1, %2")
                     .arg(Units::format(m_dragOriginalBounds.left() + delta.x(),
-                                       m_publication->unit(), false),
+                                       m_publication->unit(), false,
+                                       m_publication->scale()),
                          Units::format(m_dragOriginalBounds.top() + delta.y(),
-                                       m_publication->unit())));
+                                       m_publication->unit(), true,
+                                       m_publication->scale())));
     viewport()->update();
 }
 
@@ -1619,8 +1621,10 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
                    QStringLiteral("resize:") + m_selection.join(QLatin1Char(',')));
     // X9's tool feedback: the size as it changes, on the object (§13.4).
     setFeedback(QStringLiteral("%1 × %2")
-                    .arg(Units::format(want.width(), m_publication->unit(), false),
-                         Units::format(want.height(), m_publication->unit())));
+                    .arg(Units::format(want.width(), m_publication->unit(), false,
+                                       m_publication->scale()),
+                         Units::format(want.height(), m_publication->unit(), true,
+                                       m_publication->scale())));
     viewport()->update();
 }
 

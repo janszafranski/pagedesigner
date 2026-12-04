@@ -1271,11 +1271,12 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             spin->setRange(-100000, 100000);
             if (!one)
                 return false;
-            spin->setValue(Units::fromPoints(one->position, unit));
+            spin->setValue(Units::fromPoints(one->position, unit, m_publication->scale()));
             const QString id = one->id;
             connect(spin, &QDoubleSpinBox::editingFinished, this, [this, spin, id, unit] {
                 m_undo->begin();
-                m_publication->moveGuide(id, Units::pointsFrom(spin->value(), unit));
+                m_publication->moveGuide(
+                    id, Units::pointsFrom(spin->value(), unit, m_publication->scale()));
                 m_undo->commit(QStringLiteral("Move Guide"));
                 m_undo->breakMerge();
             });
@@ -2011,11 +2012,15 @@ void MainWindow::buildCanvasArea()
     connect(m_canvas, &CanvasView::pointerMoved, this, [this](const QPointF &page) {
         m_hRuler->setPointerPosition(page.x());
         m_vRuler->setPointerPosition(page.y());
+        m_pointerPage = page;
+        m_hasPointerPage = true;
         refreshStatusBar();
     });
     connect(m_canvas, &CanvasView::pointerLeft, this, [this] {
         m_hRuler->clearPointerPosition();
         m_vRuler->clearPointerPosition();
+        m_hasPointerPage = false;
+        refreshStatusBar();
     });
     connect(m_canvas, &CanvasView::selectionChanged, this, [this] {
         refreshContextToolbar();
@@ -2425,6 +2430,7 @@ void MainWindow::refreshStatusBar()
     if (!m_publication)
         return;
     const Units::Unit unit = m_publication->unit();
+    const double drawing = m_publication->scale();
 
     if (m_statusTool) {
         const UiSpec::ToolSlot *slot = UiSpec::slotForTool(m_tool);
@@ -2436,6 +2442,18 @@ void MainWindow::refreshStatusBar()
         m_statusTool->setText(name);
     }
 
+    if (m_statusPointer) {
+        // §13's "cursor position in ruler units", which is where the
+        // publication scale is read most often: on a 1:50 plan the pointer
+        // reports the wall it is over and not the millimetre of paper.
+        m_statusPointer->setText(
+            m_hasPointerPage
+                ? QStringLiteral("%1, %2")
+                      .arg(Units::format(m_pointerPage.x(), unit, false, drawing),
+                           Units::format(m_pointerPage.y(), unit, true, drawing))
+                : QString());
+    }
+
     if (m_statusSelection) {
         const QStringList selection = m_canvas->selection();
         if (selection.isEmpty()) {
@@ -2443,8 +2461,9 @@ void MainWindow::refreshStatusBar()
         } else if (selection.size() == 1) {
             const QRectF b = m_canvas->selectionBounds();
             m_statusSelection->setText(QStringLiteral("⤢ %1 × %2")
-                                           .arg(Units::format(b.width(), unit, false),
-                                                Units::format(b.height(), unit)));
+                                           .arg(Units::format(b.width(), unit, false, drawing),
+                                                Units::format(b.height(), unit, true,
+                                                              drawing)));
         } else {
             m_statusSelection->setText(QStringLiteral("%1 objects").arg(selection.size()));
         }

@@ -125,6 +125,23 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     dual->setEnabled(setup.facingPages);
     QObject::connect(facing, &QCheckBox::toggled, dual, &QCheckBox::setEnabled);
 
+    // Publication scale (parity A, §14.2). A lens and not a transform: it
+    // changes what the rulers, the status bar's cursor and selection
+    // readouts, the Transform panel, §9.2's geometry fields and the tool
+    // feedback *say*, and it moves nothing on the page — exactly as the
+    // measurement unit does. Editable, because the draughtsman's list is not
+    // every ratio anyone will want.
+    auto *scale = new QComboBox(&dialog);
+    scale->setObjectName(QStringLiteral("setupScale"));
+    scale->setEditable(true);
+    for (double one : Units::commonScales())
+        scale->addItem(Units::scaleText(one), one);
+    const int atScale = scale->findText(Units::scaleText(publication->scale()));
+    if (atScale >= 0)
+        scale->setCurrentIndex(atScale);
+    else
+        scale->setCurrentText(Units::scaleText(publication->scale()));
+
     auto *summary = new QLabel(&dialog);
     summary->setObjectName(QStringLiteral("setupSummary"));
     summary->setWordWrap(true);
@@ -143,6 +160,7 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     paperForm->addRow(QStringLiteral("Orientation"), orientation);
     paperForm->addRow(QStringLiteral("Page width"), width);
     paperForm->addRow(QStringLiteral("Page height"), height);
+    paperForm->addRow(QStringLiteral("Scale"), scale);
     paperForm->addRow(QString(), facing);
     paperForm->addRow(QString(), dual);
     paperForm->addRow(summary);
@@ -319,6 +337,12 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     undo->begin();
     publication->setName(name->text());
     publication->setSetup(setup);
+    // A ratio typed as something unreadable leaves the scale as it was rather
+    // than quietly resetting the drawing to full size.
+    bool readable = false;
+    const double ratio = Units::parseScale(scale->currentText(), &readable);
+    if (readable)
+        publication->setScale(ratio);
     // The primary colour mode goes with the setup: it is what a new colour is
     // authored in, and it is a property of the publication rather than of a
     // page (`X9` p. 8).
