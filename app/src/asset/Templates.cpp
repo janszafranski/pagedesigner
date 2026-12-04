@@ -426,12 +426,12 @@ Doc::PageObject objectFor(const Elem &elem, Words *words)
         o.type = Doc::ObjectType::QrCode;
         o.qr.content.type = Pic::QrType::InternetPage;
         o.qr.content.fields.insert(QStringLiteral("Address"),
-                                   QString::fromLatin1(elem.text));
+                                   QString::fromUtf8(elem.text));
         o.fill = Ink::Fill::none();
         o.line = Ink::Stroke::none();
     } else if (kind == QLatin1String("table")) {
         o.type = Doc::ObjectType::Table;
-        o.table = tableFrom(QString::fromLatin1(elem.text), box.size(), elem);
+        o.table = tableFrom(QString::fromUtf8(elem.text), box.size(), elem);
         o.box = QRectF(box.topLeft(), o.table.size());
         // A table's cells carry its own borders and fills, so the object has
         // neither — the same rule Publication::addTable() follows.
@@ -448,7 +448,7 @@ Doc::PageObject objectFor(const Elem &elem, Words *words)
         o.style.size = elem.size * kPx;
         o.style.family = QStringLiteral("Noto Sans");
         if (words) {
-            words->text = QString::fromLatin1(elem.text);
+            words->text = QString::fromUtf8(elem.text);
             words->character.size = elem.size * kPx;
             words->character.bold = elem.bold;
             words->character.colour = slotColour(elem.ink, 0);
@@ -475,11 +475,11 @@ Design designFrom(const Recipe &recipe)
 Template templateFrom(const Recipe &recipe)
 {
     Template t;
-    t.id = QString::fromLatin1(recipe.id);
-    t.name = QString::fromLatin1(recipe.name);
-    t.family = QString::fromLatin1(recipe.family);
-    t.kind = QString::fromLatin1(recipe.kind);
-    t.keywords = QString::fromLatin1(recipe.keywords).split(QLatin1Char(' '),
+    t.id = QString::fromUtf8(recipe.id);
+    t.name = QString::fromUtf8(recipe.name);
+    t.family = QString::fromUtf8(recipe.family);
+    t.kind = QString::fromUtf8(recipe.kind);
+    t.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '),
                                                             Qt::SkipEmptyParts);
     t.page = QSizeF(recipe.w * kPx, recipe.h * kPx);
     t.scheme = Ink::schemeFromHue(t.id, t.name, recipe.hue);
@@ -672,8 +672,8 @@ const QVector<Theme> &themes()
             theme.id = schemes.at(i).id;
             theme.name = schemes.at(i).name;
             theme.scheme = schemes.at(i);
-            theme.headingFamily = QString::fromLatin1(pairing.heading);
-            theme.bodyFamily = QString::fromLatin1(pairing.body);
+            theme.headingFamily = QString::fromUtf8(pairing.heading);
+            theme.bodyFamily = QString::fromUtf8(pairing.body);
             out.append(theme);
         }
         return out;

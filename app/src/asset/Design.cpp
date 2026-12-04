@@ -97,6 +97,20 @@ QStringList place(Doc::Publication *publication, const Design &design, const QPo
         if (words != design.text.cend() && !o.storyId.isEmpty()) {
             if (const Text::Story *existing = publication->story(o.storyId)) {
                 Text::Story story = *existing;
+                // The frame has to be *in* the story, not merely pointed at
+                // it. The flow lays a story out through the frames it lists,
+                // so a story with none lays nothing out — which is how the
+                // first screenshots came out with every template's words
+                // missing and its panels present.
+                if (!story.frames.contains(id))
+                    story.addFrame(id);
+                // Artistic text shrinks rather than overflowing. It is the
+                // thing X9 says artistic text does — it "scales as artwork" —
+                // and in a design it is what keeps a two-line headline a
+                // two-line headline when the design is placed smaller than it
+                // was drawn, instead of clipping the second line.
+                if (o.type == Doc::ObjectType::ArtisticText)
+                    story.autofit = Text::Autofit::ShrinkOnOverflow;
                 story.paragraphs = paragraphsFor(*words);
                 // The scale went onto the character format, not onto the
                 // story's fit scale: a design placed at half size is set in
@@ -111,6 +125,8 @@ QStringList place(Doc::Publication *publication, const Design &design, const QPo
                     }
                 }
                 publication->setStory(story);
+                if (story.autofit != Text::Autofit::None)
+                    publication->applyAutofit(story.id);
             }
         }
     }
@@ -141,7 +157,7 @@ Doc::Publication *publicationFrom(const Design &design, const Doc::PageSetup &se
     return publication;
 }
 
-QImage preview(const Design &design, const QSize &size, bool paper)
+QImage preview(const Design &design, const QSize &size, bool paper, const Ink::Scheme &scheme)
 {
     if (design.isEmpty() || size.isEmpty())
         return {};
@@ -154,6 +170,11 @@ QImage preview(const Design &design, const QSize &size, bool paper)
     setup.height = qMax(1.0, design.box.height());
     Doc::Publication scratch;
     scratch.setSetup(setup);
+    // **And a scheme.** Everything in a design is painted in scheme *numbers*
+    // so that a theme change reaches it, and a number means nothing without a
+    // scheme to look it up in — a scratch publication without one draws every
+    // asset blank, which is exactly what the first screenshots showed.
+    scratch.setScheme(scheme.isEmpty() ? Ink::presetSchemes().first() : scheme);
     place(&scratch, design, QPointF(0, 0), QSizeF(), /*group=*/false);
 
     QImage image = Render::thumbnail(&scratch, 0, size);

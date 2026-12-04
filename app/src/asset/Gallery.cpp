@@ -102,16 +102,16 @@ Design logoDesign(const LogoRecipe &recipe)
         design.box = QSizeF(200, 150);
         design.objects.append(shapeObject(mark, QRectF(70, 0, 60, 60), 2, 0, recipe.outline));
         addText(&design, QRectF(0, 72, 200, 36), 26, 1, true, Text::Align::Centre,
-                QString::fromLatin1(recipe.wordmark));
+                QString::fromUtf8(recipe.wordmark));
         addText(&design, QRectF(0, 112, 200, 20), 10, 2, false, Text::Align::Centre,
-                QString::fromLatin1(recipe.strapline));
+                QString::fromUtf8(recipe.strapline));
     } else {
         design.box = QSizeF(280, 68);
         design.objects.append(shapeObject(mark, QRectF(0, 4, 60, 60), 2, 0, recipe.outline));
         addText(&design, QRectF(74, 8, 206, 32), 26, 1, true, Text::Align::Left,
-                QString::fromLatin1(recipe.wordmark));
+                QString::fromUtf8(recipe.wordmark));
         addText(&design, QRectF(74, 44, 206, 18), 10, 2, false, Text::Align::Left,
-                QString::fromLatin1(recipe.strapline));
+                QString::fromUtf8(recipe.strapline));
     }
     return design;
 }
@@ -155,12 +155,12 @@ Design flashDesign(const FlashRecipe &recipe)
     const bool wide = QLatin1String(recipe.shape) == QLatin1String("ribbon");
     design.box = wide ? QSizeF(220, 70) : QSizeF(130, 130);
     design.objects.append(
-        shapeObject(QString::fromLatin1(recipe.shape), QRectF(QPointF(0, 0), design.box),
+        shapeObject(QString::fromUtf8(recipe.shape), QRectF(QPointF(0, 0), design.box),
                     recipe.slot));
     const QRectF textBox = wide ? QRectF(20, 20, 180, 32)
                                 : QRectF(20, design.box.height() / 2 - 26, 90, 52);
     addText(&design, textBox, recipe.size, 0, true, Text::Align::Centre,
-            QString::fromLatin1(recipe.text), /*artistic=*/false);
+            QString::fromUtf8(recipe.text), /*artistic=*/false);
     return design;
 }
 
@@ -334,8 +334,8 @@ QVector<GalleryItem> galleryItems(GalleryCategory category)
             GalleryItem item;
             item.category = category;
             item.key = prefix + QLatin1String(recipe.key);
-            item.name = QString::fromLatin1(recipe.name);
-            item.keywords = QString::fromLatin1(recipe.keywords).split(QLatin1Char(' '));
+            item.name = QString::fromUtf8(recipe.name);
+            item.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '));
             out.append(item);
         }
         return out;
@@ -344,8 +344,8 @@ QVector<GalleryItem> galleryItems(GalleryCategory category)
             GalleryItem item;
             item.category = category;
             item.key = prefix + QLatin1String(recipe.key);
-            item.name = QString::fromLatin1(recipe.name);
-            item.keywords = QString::fromLatin1(recipe.keywords).split(QLatin1Char(' '));
+            item.name = QString::fromUtf8(recipe.name);
+            item.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '));
             out.append(item);
         }
         return out;
@@ -354,8 +354,8 @@ QVector<GalleryItem> galleryItems(GalleryCategory category)
             GalleryItem item;
             item.category = category;
             item.key = prefix + QLatin1String(recipe.key);
-            item.name = QString::fromLatin1(recipe.name);
-            item.keywords = QString::fromLatin1(recipe.keywords).split(QLatin1Char(' '));
+            item.name = QString::fromUtf8(recipe.name);
+            item.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '));
             out.append(item);
         }
         return out;

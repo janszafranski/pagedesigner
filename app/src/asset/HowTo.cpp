@@ -209,10 +209,10 @@ HowToTopic topicFrom(const Recipe &recipe)
 {
     HowToTopic topic;
     topic.id = QString::fromLatin1(recipe.id);
-    topic.group = QString::fromLatin1(recipe.group);
-    topic.title = QString::fromLatin1(recipe.title);
+    topic.group = QString::fromUtf8(recipe.group);
+    topic.title = QString::fromUtf8(recipe.title);
     topic.action = QString::fromLatin1(recipe.action);
-    topic.keywords = QString::fromLatin1(recipe.keywords).split(QLatin1Char(' '),
+    topic.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '),
                                                                 Qt::SkipEmptyParts);
     for (const char *step : recipe.steps) {
         if (!step)

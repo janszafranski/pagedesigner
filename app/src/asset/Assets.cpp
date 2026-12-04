@@ -491,9 +491,9 @@ QVector<Item> items(Category category)
             Item item;
             item.category = category;
             item.key = QStringLiteral("graphics/%1").arg(QLatin1String(recipe.key));
-            item.name = QString::fromLatin1(recipe.name);
-            item.pack = QString::fromLatin1(recipe.pack);
-            item.keywords = QString::fromLatin1(recipe.keywords).split(QLatin1Char(' '));
+            item.name = QString::fromUtf8(recipe.name);
+            item.pack = QString::fromUtf8(recipe.pack);
+            item.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '));
             out.append(item);
         }
         return out;
@@ -503,7 +503,7 @@ QVector<Item> items(Category category)
             Item item;
             item.category = category;
             item.key = QStringLiteral("backgrounds/gradient-%1").arg(QLatin1String(recipe.key));
-            item.name = QString::fromLatin1(recipe.name);
+            item.name = QString::fromUtf8(recipe.name);
             item.pack = QStringLiteral("Gradients");
             item.keywords = {QStringLiteral("gradient"), QStringLiteral("background"),
                              QStringLiteral("wash")};
@@ -736,7 +736,12 @@ QImage thumbnail(const Item &item, const QSize &size)
     }
     const bool paper = item.category == Category::Pages
         || item.category == Category::Backgrounds;
-    return preview(design(item), size, paper);
+    // A page layout is shown in its own colours, because those are the point
+    // of it; everything else takes the browser's default scheme.
+    Ink::Scheme scheme;
+    if (item.category == Category::Pages)
+        scheme = templateFor(item.payload).scheme;
+    return preview(design(item), size, paper, scheme);
 }
 
 QStringList insert(Doc::Publication *publication, const Item &item, const QPointF &at,

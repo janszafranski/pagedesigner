@@ -17,6 +17,7 @@
 #include <QPixmap>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <QImage>
 #include <QTextStream>
 
 namespace {
@@ -83,6 +84,17 @@ int main(int argc, char *argv[])
                        "given as <size>:<path>. For install.sh."),
         QStringLiteral("size:path"));
     parser.addOption(iconOption);
+    // And one for a person who needs a picture of the window — a review, a
+    // report, the collection's site. `<surface>:<path>`, where surface is
+    // `window`, `startup`, `assets`, `gallery` or `howto`. It works offscreen,
+    // which is the whole point: a screenshot should not need a display.
+    const QCommandLineOption shotOption(
+        QStringLiteral("screenshot"),
+        QStringLiteral("Write a PNG of <surface> to <path>, given as "
+                       "<surface>:<path>. Surfaces: window, startup, assets, gallery, "
+                       "howto."),
+        QStringLiteral("surface:path"));
+    parser.addOption(shotOption);
     parser.process(app);
 
     if (parser.isSet(pathsOption)) {
@@ -156,10 +168,38 @@ int main(int argc, char *argv[])
     window->show();
 
     const QStringList files = parser.positionalArguments();
-    if (!files.isEmpty()) {
+    if (!files.isEmpty())
         window->openFile(QFileInfo(files.first()).absoluteFilePath());
-        return app.exec();
+
+    if (parser.isSet(shotOption)) {
+        const QString value = parser.value(shotOption);
+        const int colon = value.indexOf(QLatin1Char(':'));
+        const QString surface = colon > 0 ? value.left(colon) : QString();
+        const QString path = colon > 0 ? value.mid(colon + 1) : QString();
+        if (surface.isEmpty() || path.isEmpty()) {
+            QTextStream(stderr) << "--screenshot takes <surface>:<path>\n";
+            return 2;
+        }
+        window->resize(1440, 900);
+        // A template, so the page has something on it: a screenshot of an empty
+        // A4 says nothing about the application.
+        if (files.isEmpty()) {
+            if (Doc::Publication *p =
+                    Asset::createFromTemplate(QStringLiteral("poster-event"), QString(), window))
+                window->adoptForScreenshot(p);
+        }
+        const QImage shot = window->screenshot(surface);
+        if (shot.isNull() || !shot.save(path, "PNG")) {
+            QTextStream(stderr) << "could not write " << path
+                                << " (is \"" << surface << "\" a surface?)\n";
+            return 1;
+        }
+        QTextStream(stdout) << path << '\n';
+        return 0;
     }
+
+    if (!files.isEmpty())
+        return app.exec();
 
     // Nothing named on the command line, so the launch sequence runs, in this
     // order and for these reasons:

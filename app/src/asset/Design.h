@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../colour/Scheme.h"
 #include "../doc/Publication.h"
 
 #include <QHash>
@@ -86,8 +87,16 @@ Doc::Publication *publicationFrom(const Design &design, const Doc::PageSetup &se
 
 /** @a design drawn to fit @a size. With @a paper, on a white page with a thin
  *  edge — which is what a template thumbnail is; without, on nothing, which is
- *  what an asset swatch is. */
-QImage preview(const Design &design, const QSize &size, bool paper = true);
+ *  what an asset swatch is.
+ *
+ *  @a scheme is what the design's scheme *numbers* mean. It matters: every
+ *  colour in a design is a number rather than an ink, so that a theme change
+ *  reaches it — and a number drawn without a scheme to resolve it is nothing
+ *  at all. An empty @a scheme takes the first preset, which is the right
+ *  default for a browser swatch and wrong for a template whose own colours are
+ *  the point, so a template passes its own. */
+QImage preview(const Design &design, const QSize &size, bool paper = true,
+               const Ink::Scheme &scheme = {});
 
 /** @a design as JSON, and back — what My Designs and a publication's own
  *  designs are stored as. The objects' own `toJson()` does the work; this adds

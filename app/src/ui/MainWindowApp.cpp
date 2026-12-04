@@ -114,6 +114,42 @@ QList<MainWindow *> MainWindow::openWindows()
     return out;
 }
 
+QImage MainWindow::screenshot(const QString &surface)
+{
+    // Laid out and painted once before anything is grabbed: a window that has
+    // never had an event loop has widgets at their constructed geometry, and a
+    // picture of that is a picture of nothing in the right place.
+    const auto settle = [] {
+        QApplication::processEvents();
+        QApplication::sendPostedEvents();
+        QApplication::processEvents();
+    };
+    settle();
+
+    if (surface == QLatin1String("startup")) {
+        // Built but not exec()'d — a modal dialog that ran its own loop would
+        // never come back to be grabbed.
+        StartupAssistant assistant(this, {});
+        assistant.showRoute(QStringLiteral("Templates"));
+        assistant.resize(1100, 700);
+        assistant.show();
+        settle();
+        return assistant.grab().toImage();
+    }
+
+    if (surface == QLatin1String("assets")) {
+        showAssets(Asset::Category::Graphics);
+    } else if (surface == QLatin1String("gallery")) {
+        showGallery(Asset::GalleryCategory::Logos);
+    } else if (surface == QLatin1String("howto")) {
+        showHowTo(QStringLiteral("flow-text"));
+    } else if (surface != QLatin1String("window")) {
+        return {};
+    }
+    settle();
+    return grab().toImage();
+}
+
 // ------------------------------------------------------------- rail overlays
 
 void MainWindow::buildRailOverlays()

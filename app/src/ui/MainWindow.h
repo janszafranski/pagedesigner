@@ -420,6 +420,18 @@ public:
     /** Every open window, oldest first — what the Window menu acts on. */
     static QList<MainWindow *> openWindows();
 
+    /** A picture of @a surface — "window", "startup", "assets", "gallery" or
+     *  "howto" — for `--screenshot`. A null image for a name that is not one
+     *  of those.
+     *
+     *  Here rather than in a test because a screenshot is a thing a person
+     *  asks the application for: for a review, a report, or the collection's
+     *  site. It works offscreen, which is the point. */
+    QImage screenshot(const QString &surface);
+    /** Replace the publication for a screenshot: like `adopt()` but it does
+     *  not ask to save, because there is nothing to lose and nobody to ask. */
+    void adoptForScreenshot(Doc::Publication *publication) { adopt(publication); }
+
 private:
     void saveAsTemplate();
     void insertAsset();

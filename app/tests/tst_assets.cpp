@@ -34,6 +34,7 @@ private Q_SLOTS:
     // --- the design, which all four browsers are made of ---
     void aDesignPlacesItsObjectsAndItsWords();
     void aPlacedDesignIsOneGroup();
+    void placedWordsAreInTheirStoryAndLayOut();
     void aDesignScalesWholeIntoABox();
     void aDesignSurvivesBeingWrittenDownAndReadBack();
     void aPageBecomesADesignAndGoesBackOnAPage();
@@ -162,6 +163,47 @@ void TestAssets::aPlacedDesignIsOneGroup()
         QCOMPARE(p.object(id)->groupId, first->groupId);
 }
 
+void TestAssets::placedWordsAreInTheirStoryAndLayOut()
+{
+    // Two faults that a "the story exists and has the right paragraphs" test
+    // cannot see, and that the first screenshots of this phase showed at once:
+    // every template's panels were there and none of its words were.
+    QScopedPointer<Doc::Publication> p(createFromTemplate(QStringLiteral("poster-event")));
+    QVERIFY(!p.isNull());
+
+    int laidOut = 0;
+    for (const Doc::PageObject &o : p->currentPage().objects) {
+        if (!Doc::isTextual(o.type) || o.storyId.isEmpty())
+            continue;
+        const Text::Story *story = p->story(o.storyId);
+        QVERIFY(story);
+        // 1. The frame has to be **in** the story, not merely pointing at it.
+        //    The flow lays a story out through the frames it lists, so a story
+        //    with none lays nothing out and the words are invisible.
+        QVERIFY2(story->frames.contains(o.id), qPrintable(o.id));
+        // 2. And it has to come out as lines with something in them.
+        const Text::Result &result = p->layoutFor(o.storyId);
+        QVERIFY2(!result.allLines().isEmpty(), qPrintable(story->plainText().left(30)));
+        ++laidOut;
+    }
+    QVERIFY2(laidOut >= 4, qPrintable(QString::number(laidOut)));
+
+    // Artistic text shrinks rather than overflowing — "scales as artwork".
+    // The poster's headline is two lines in a box that one line of its
+    // authored size fills, so the second line only survives because of it.
+    for (const Doc::PageObject &o : p->currentPage().objects) {
+        if (o.type != Doc::ObjectType::ArtisticText || o.storyId.isEmpty())
+            continue;
+        const Text::Story *story = p->story(o.storyId);
+        if (story->paragraphCount() < 2)
+            continue;
+        QCOMPARE(story->autofit, Text::Autofit::ShrinkOnOverflow);
+        QVERIFY2(p->layoutFor(o.storyId).allLines().size() >= story->paragraphCount(),
+                 qPrintable(story->plainText()));
+        QVERIFY(!p->storyOverflows(o.storyId));
+    }
+}
+
 void TestAssets::aDesignScalesWholeIntoABox()
 {
     Design design;
@@ -251,6 +293,27 @@ void TestAssets::aPreviewIsDrawnByThePageRenderer()
     const QImage bare = preview(design, QSize(90, 120), false);
     QVERIFY(bare.hasAlphaChannel());
     QCOMPARE(qAlpha(bare.pixel(0, 0)), 0);
+
+    // And a design painted entirely in **scheme numbers** still draws. The
+    // scratch publication a preview is rendered on has to be given a scheme,
+    // because a number means nothing without one — without it every generated
+    // asset's swatch came out blank, which is what the first screenshots of
+    // this phase showed.
+    const Design graphic =
+        Asset::design(Asset::item(QStringLiteral("graphics/ribbon-plain")));
+    QVERIFY(!graphic.isEmpty());
+    const QImage swatch = preview(graphic, QSize(72, 72), false);
+    int painted = 0;
+    for (int y = 0; y < swatch.height(); ++y) {
+        for (int x = 0; x < swatch.width(); ++x) {
+            if (qAlpha(swatch.pixel(x, y)) > 8)
+                ++painted;
+        }
+    }
+    QVERIFY2(painted > swatch.width() * swatch.height() / 10,
+             qPrintable(QStringLiteral("only %1 pixels of %2 were painted")
+                            .arg(painted)
+                            .arg(swatch.width() * swatch.height())));
 }
 
 // ----------------------------------------------------------- asset browser
@@ -286,9 +349,19 @@ void TestAssets::everyAssetResolvesToADesignOrIsAStyle()
             const Design one = design(item);
             QVERIFY2(!one.isEmpty(), qPrintable(item.key));
             QVERIFY2(one.box.width() > 0 && one.box.height() > 0, qPrintable(item.key));
-            // And it draws: a cell in the grid that came out blank would be a
-            // generated asset whose generator does not work.
-            QVERIFY2(!thumbnail(item, QSize(64, 64)).isNull(), qPrintable(item.key));
+            // And it draws *something*: a cell in the grid that came out blank
+            // is a generated asset whose generator does not work, or a scheme
+            // colour with no scheme to resolve it.
+            const QImage cell = thumbnail(item, QSize(64, 64));
+            QVERIFY2(!cell.isNull(), qPrintable(item.key));
+            int painted = 0;
+            for (int y = 0; y < cell.height(); y += 2) {
+                for (int x = 0; x < cell.width(); x += 2) {
+                    if (qAlpha(cell.pixel(x, y)) > 8)
+                        ++painted;
+                }
+            }
+            QVERIFY2(painted > 16, qPrintable(item.key));
         }
     }
 }
