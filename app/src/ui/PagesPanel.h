@@ -41,6 +41,9 @@ Q_SIGNALS:
     /** The user asked for a window this panel does not own. */
     void publicationSetupRequested();
     void pageManagerRequested();
+    /** Page Properties for the current page — the panel's context item and its
+     *  double-click both ask for it. */
+    void pagePropertiesRequested();
     /** A master was chosen for editing — the canvas follows. */
     void masterEditRequested(const QString &masterId);
 
@@ -59,6 +62,9 @@ private:
     /** The page's row label: its number, and its master's letter badged after
      *  it. */
     QString pageLabel(int index) const;
+    /** The page's row tooltip, which is where its *name* is shown — the label
+     *  has no room for it and the strip is 212px wide. */
+    QString pageTooltip(int index) const;
 
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
