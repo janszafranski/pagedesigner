@@ -4,6 +4,7 @@
 #include "../doc/UndoStack.h"
 #include "../pic/ImageStore.h"
 #include "../pic/Texture.h"
+#include "Dialogs.h"
 #include "Paint.h"
 #include "Render.h"
 
@@ -641,7 +642,7 @@ bool fill(QWidget *parent, Publication *publication, Doc::UndoStack *undo,
             // picture is linked by path, as a placed picture is.
             const QString path = QFileDialog::getOpenFileName(
                 &dialog, QStringLiteral("Bitmap Fill"), QString(),
-                QStringLiteral("Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)"));
+                Dialogs::pictureFilter());
             if (path.isEmpty()) {
                 show();
                 return;
@@ -1160,7 +1161,7 @@ bool lineAndBorder(QWidget *parent, Publication *publication, Doc::UndoStack *un
     QObject::connect(saveBorder, &QPushButton::clicked, &dialog, [&] {
         const QString path = QFileDialog::getOpenFileName(
             &dialog, QStringLiteral("Border from a Picture"), QString(),
-            QStringLiteral("Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)"));
+            Dialogs::pictureFilter());
         if (path.isEmpty())
             return;
         const Pic::Bits bits = Pic::read(path);
