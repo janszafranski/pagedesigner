@@ -94,6 +94,56 @@ grep -q "^Exec=$WORK/bin/pagedesigner" "$WORK/share/applications/pagedesigner.de
     || fail "the menu entry does not run the installed command by absolute path"
 ok "the menu entry names the installed command"
 
+# --- the name collision --------------------------------------------------
+# "just a... PAGEdesigner" is already in Jan's menu, pointing at the Python
+# build. Two entries with one name is worse than no entry at all, so by default
+# this one is labelled and the Python one is left alone.
+grep -q '^Name=just a\.\.\. PAGEdesigner (rebuild)$' \
+    "$WORK/share/applications/pagedesigner.desktop" \
+    || fail "the default install does not distinguish itself from the Python build"
+
+# A Python entry under the name, as Jan's machine has.
+cat > "$WORK/share/applications/pagecreator.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=just a... PAGEdesigner
+Exec=pagecreator %f
+ENTRY
+# --check must not complain while the two names differ.
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --check \
+    >"$WORK/check-name.log" 2>&1 || { cat "$WORK/check-name.log" >&2; fail "--check objected to a labelled install beside the Python build"; }
+
+# --replace takes the name over and *hides* the Python entry rather than
+# deleting it: it is another repository's file.
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace \
+    >"$WORK/replace.log" 2>&1 || { cat "$WORK/replace.log" >&2; fail "--replace failed"; }
+grep -q '^Name=just a\.\.\. PAGEdesigner$' \
+    "$WORK/share/applications/pagedesigner.desktop" \
+    || fail "--replace did not take the plain name"
+grep -q '^NoDisplay=true$' "$WORK/share/applications/pagecreator.desktop" \
+    || fail "--replace did not hide the Python entry"
+grep -q '^Exec=pagecreator' "$WORK/share/applications/pagecreator.desktop" \
+    || fail "--replace damaged the Python entry instead of hiding it"
+ok "--replace takes the name and hides the Python entry rather than deleting it"
+
+# --restore puts it back.
+bash "$SRC/install.sh" --restore >"$WORK/restore.log" 2>&1 || fail "--restore failed"
+grep -q '^NoDisplay=true$' "$WORK/share/applications/pagecreator.desktop" \
+    && fail "--restore left the Python entry hidden"
+ok "--restore shows the Python entry again"
+
+# And now the two names *do* collide, which is what --check has to notice.
+if PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace --check \
+        >"$WORK/check-collide.log" 2>&1; then
+    fail "--check passed with two menu entries of the same name"
+fi
+grep -q 'two entries called' "$WORK/check-collide.log" \
+    || { cat "$WORK/check-collide.log" >&2; fail "--check did not name the collision"; }
+ok "--check notices two menu entries with one name"
+rm -f "$WORK/share/applications/pagecreator.desktop"
+# Back to the labelled install for the checks that follow.
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" >/dev/null 2>&1
+
 # And the installed binary agrees about where its settings go — the question
 # every other check would pass without.
 settings="$(QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$WORK/config" \

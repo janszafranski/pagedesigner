@@ -325,12 +325,21 @@ Or, the supported way, which puts it where your desktop session will find it:
 
 ```sh
 cmake -S . -B build && cmake --build build
-./install.sh                # install or upgrade
+./install.sh                # install or upgrade, as "… PAGEdesigner (rebuild)"
+./install.sh --replace      # take the plain name over from the Python build
+./install.sh --restore      # give it back
 ./install.sh --where        # print the destinations, and where each came from
 ./install.sh --check        # does the install match this checkout, and is it
                             # where your session looks?
 ./uninstall.sh              # take it away, and leave your work
 ```
+
+**The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
+Python build. Two entries with one name is worse than no entry at all, so this
+one installs as *"(rebuild)"* and leaves the Python one exactly as it is until
+told otherwise. `--replace` takes the name and **hides** the Python entry rather
+than deleting it — it belongs to another repository — and `--restore` puts it
+back. `--check` measures the collision rather than trusting it.
 
 The destinations are resolved from the desktop **session's** environment and
 never from the shell the installer runs in, by the collection's own

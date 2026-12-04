@@ -2,12 +2,25 @@
 # install.sh — just a... PAGEdesigner into the directories your session reads.
 # No root.
 #
-#   ./install.sh              install or upgrade
+#   ./install.sh              install or upgrade, as "just a... PAGEdesigner (rebuild)"
+#   ./install.sh --replace     install under the plain name and take the menu
+#                              entry over from the Python build
+#   ./install.sh --restore     put the Python build's menu entry back
 #   ./install.sh --where      print the destinations, and where each came from
 #   ./install.sh --check      report whether the install matches this checkout
 #                             AND whether it is where your session will find it
 #   ./install.sh --uninstall  remove everything this script installs
 #   ./install.sh --help       this text
+#
+# The name. "just a... PAGEdesigner" is already in Jan's menu, pointing at the
+# Python build in just-a-collection-of-apps. **Two entries with one name is
+# worse than no entry at all**, so by default this one is labelled "(rebuild)"
+# and the Python one is left exactly as it is. `--replace` is the other answer:
+# the plain name here, and the Python entry *hidden* rather than deleted — it is
+# another repository's file — so `--restore` can put it back and `pagecreator`
+# still runs from a terminal either way. `--check` measures it rather than
+# trusting it: whatever else is true, your menu must not offer two entries
+# reading the same thing.
 #
 # Build first — this installs `build/app/pagedesigner`, it does not compile it:
 #
@@ -31,12 +44,16 @@ die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 CHECK=0
 WHERE=0
 UNINSTALL=0
+REPLACE=0
+RESTORE=0
 for arg in "$@"; do
     case "$arg" in
         --check) CHECK=1 ;;
         --where) WHERE=1 ;;
         --uninstall) UNINSTALL=1 ;;
-        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --replace|--replace-pagecreator) REPLACE=1 ;;
+        --restore|--restore-pagecreator) RESTORE=1 ;;
+        -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $arg (try --help)" ;;
     esac
 done
@@ -54,7 +71,14 @@ pd_resolve_session_paths "$SRC" || exit 1
 # running window to the file by that name, and a mismatch is a window with the
 # wrong icon in its own taskbar group.
 ID=pagedesigner
-LABEL="just a... PAGEdesigner"
+# Pre-release beside a Python build that is the one opening Jan's publications
+# today. The parenthesis is the whole distinction, so it goes in the Name rather
+# than only in the Comment, where a menu would never show it.
+if [ "$REPLACE" = 1 ]; then
+    LABEL="just a... PAGEdesigner"
+else
+    LABEL="just a... PAGEdesigner (rebuild)"
+fi
 BIN="$XDGS_BIN_DIR"
 DATA="$XDGS_DATA_HOME/$ID"
 APPS="$XDGS_DATA_HOME/applications"
@@ -62,6 +86,10 @@ MIME="$XDGS_DATA_HOME/mime"
 ICONS="$XDGS_DATA_HOME/icons/hicolor"
 DESKTOP="$APPS/$ID.desktop"
 FONTDIR="$XDGS_DATA_HOME/fonts/just-a-pagedesigner"
+# The Python build's entry, which --replace hides and --restore shows. Hidden,
+# not deleted: it belongs to another repository.
+PYTHON_DESKTOP="$APPS/pagecreator.desktop"
+HIDDEN_BY="X-PAGEdesigner-Hidden-By=pagedesigner"
 SIZES=(32 48 64 128 256)
 VERSION="$(cat "$SRC/VERSION")"
 EXE="$SRC/build/app/$ID"
@@ -78,6 +106,26 @@ app_paths() {
 }
 app_path_of() { app_paths | sed -n "s/^$1\\t//p"; }
 
+# -------------------------------------------------------------------- --restore
+
+if [ "$RESTORE" = 1 ]; then
+    if [ ! -f "$PYTHON_DESKTOP" ]; then
+        log "There is no Python PAGEdesigner entry at $PYTHON_DESKTOP."
+        exit 0
+    fi
+    if ! grep -q "^$HIDDEN_BY$" "$PYTHON_DESKTOP"; then
+        log "The Python PAGEdesigner entry is already showing."
+        exit 0
+    fi
+    grep -v -e '^NoDisplay=true$' -e "^$HIDDEN_BY$" "$PYTHON_DESKTOP" > "$PYTHON_DESKTOP.tmp"
+    mv "$PYTHON_DESKTOP.tmp" "$PYTHON_DESKTOP"
+    chmod 644 "$PYTHON_DESKTOP"
+    command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+    log "The Python PAGEdesigner is back in your menu."
+    log "Run ./install.sh to put this one back under its own name."
+    exit 0
+fi
+
 # --------------------------------------------------------------------- --where
 
 if [ "$WHERE" = 1 ]; then
@@ -87,6 +135,7 @@ if [ "$WHERE" = 1 ]; then
     printf '  %-14s %s\n' 'command'   "$BIN/$ID"
     printf '  %-14s %s\n' 'payload'   "$DATA"
     printf '  %-14s %s\n' 'menu'      "$DESKTOP"
+    printf '  %-14s %s\n' 'label'     "$LABEL"
     printf '  %-14s %s\n' 'file types' "$MIME/packages/$ID.xml"
     printf '  %-14s %s\n' 'icons'     "$ICONS/<size>/apps/$ID.png"
     printf '  %-14s %s\n' 'fonts'     "$FONTDIR"
@@ -229,6 +278,18 @@ if [ "$CHECK" = 1 ]; then
         STALE+=("the $ID command is not at $BIN/$ID")
     fi
 
+    # --- the name collision, measured rather than remembered ----------------
+    # Whatever else is true, your menu must not offer two entries reading the
+    # same thing. This is the one check that is about the *other* repository's
+    # file, and it is here because nothing else looks.
+    if [ -f "$DESKTOP" ] && [ -f "$PYTHON_DESKTOP" ]; then
+        mine="$(sed -n 's/^Name=//p' "$DESKTOP" | head -1)"
+        theirs="$(sed -n 's/^Name=//p' "$PYTHON_DESKTOP" | head -1)"
+        if [ "$mine" = "$theirs" ] && ! grep -q '^NoDisplay=true$' "$PYTHON_DESKTOP"; then
+            STALE+=("your menu has two entries called \"$mine\" ($DESKTOP and $PYTHON_DESKTOP) — run ./install.sh, or ./install.sh --replace to take the name over")
+        fi
+    fi
+
     # --- the resolver question ----------------------------------------------
     # The negative control lives in the resolver, which is the collection's
     # file; this adds the one question that is about *this* repository — that
@@ -352,8 +413,18 @@ install -d "$APPS"
 # your shell. The absolute path goes in, the way every other installer here
 # does it.
 sed -e "s|^Exec=$ID|Exec=$BIN/$ID|" -e "s|^TryExec=$ID|TryExec=$BIN/$ID|" \
+    -e "s|^Name=.*|Name=$LABEL|" \
     "$SRC/packaging/$ID.desktop" > "$DESKTOP"
 chmod 644 "$DESKTOP"
+
+# --replace: take the plain name, and hide the Python build's entry rather than
+# deleting it. Not in a reference build, which must not touch the real menu.
+if [ "$REPLACE" = 1 ] && [ -z "$REFERENCE" ] && [ -f "$PYTHON_DESKTOP" ]; then
+    if ! grep -q "^$HIDDEN_BY$" "$PYTHON_DESKTOP"; then
+        log "Hiding the Python PAGEdesigner's menu entry (./install.sh --restore undoes it)"
+        printf 'NoDisplay=true\n%s\n' "$HIDDEN_BY" >> "$PYTHON_DESKTOP"
+    fi
+fi
 install -Dm644 "$SRC/packaging/$ID-mime.xml" "$MIME/packages/$ID.xml"
 if [ -z "$REFERENCE" ]; then
     command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
