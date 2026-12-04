@@ -677,6 +677,11 @@ void CanvasView::setSelection(const QStringList &ids)
     if (live == m_selection)
         return;
     m_selection = live;
+    // A cell selection is a sub-selection of one table, so it goes when the
+    // object selection changes — the same rule the nodes follow (parity F).
+    if (m_cellEditing)
+        endCellEdit();
+    m_cellRow = m_cellColumn = m_cellRowTo = m_cellColumnTo = -1;
     // The nodes on show belong to the object that was selected, so they go
     // when it does.
     m_nodeSelection.clear();
@@ -1172,6 +1177,13 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     if (toolPress(event, page))
         return;
 
+    // §9.13's cell selection, the Connector tool's drag and the Connection
+    // Point tool's click (CanvasContent.cpp). Before the Pointer's own press
+    // for the same reason the crop tools are: a press inside a selected table
+    // chooses a cell rather than starting a move.
+    if (contentPress(event, page))
+        return;
+
     if (m_tool == QLatin1String("frame-text") || m_tool == QLatin1String("artistic-text")) {
         // Clicking an existing text frame with a text tool puts a caret in it;
         // dragging on empty paper draws a new one. That is what PagePlus does
@@ -1302,6 +1314,9 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
+
+    if (contentMove(event, page))
+        return;
 
     if (pictureMove(event, page))
         return;
@@ -1624,6 +1639,11 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (contentRelease(event, toPage(event->position()))) {
+        applyCursor();
+        return;
+    }
+
     if (pictureRelease(event, toPage(event->position()))) {
         return;
     }
@@ -1726,6 +1746,28 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
                 : QSizeF(200, 120);
             box = QRectF(m_dragStartPage, fallback);
         }
+        // The Table, Chart and Calendar tools are made by the publication
+        // rather than by a bare object: a table arrives with a grid in it and
+        // a calendar with a month (parity F).
+        if (m_tool == QLatin1String("table") || m_tool == QLatin1String("chart")
+            || m_tool == QLatin1String("calendar")) {
+            m_undo->begin();
+            const QString id = createContentObject(box);
+            if (id.isEmpty()) {
+                m_undo->abandon();
+                m_marquee = QRectF();
+                break;
+            }
+            m_undo->commit(QStringLiteral("Insert %1")
+                               .arg(Doc::typeName(m_publication->object(id)->type)));
+            m_undo->breakMerge();
+            m_marquee = QRectF();
+            m_snappedX = m_snappedY = false;
+            setSelection({id});
+            Q_EMIT toolFinished();
+            break;
+        }
+
         PageObject o = newObjectFor(box);
         m_undo->begin();
         QString id;
@@ -1822,6 +1864,10 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
         return;
     }
     const QPointF at = toPage(event->position());
+    // A double-click inside a selected table puts the caret in the cell —
+    // the same gesture that puts one in a text frame (parity F).
+    if (contentDoubleClick(at))
+        return;
     if (m_text && m_text->isActive() && !m_text->frameAt(at).isEmpty()) {
         // A double-click in text selects a word, a triple-click the
         // paragraph — the behaviour every text surface on the desktop has.
@@ -1944,6 +1990,14 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
             event->accept();
             return;
         }
+    }
+
+    // With a cell selected, the keyboard belongs to the table: typing goes
+    // into the cell, Tab and Return move on, and the arrows walk the grid
+    // (parity F).
+    if (contentKey(event)) {
+        event->accept();
+        return;
     }
 
     switch (event->key()) {
@@ -2302,6 +2356,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     paintTools(p);
     paintPictureTools(p);
     paintColourTools(p);
+    paintContentTools(p);
     paintSnapFeedback(p);
 
     if (!m_marquee.isNull() && (m_drag == Drag::Marquee || m_drag == Drag::ZoomMarquee

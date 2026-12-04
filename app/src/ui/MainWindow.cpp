@@ -16,6 +16,7 @@
 #include "TextPanels.h"
 #include "../text/Placeholder.h"
 #include "../text/SpellChecker.h"
+#include "ContentPanels.h"
 #include "ImagesPanel.h"
 #include "LayersPanel.h"
 #include "ColourDialogs.h"
@@ -497,6 +498,12 @@ void MainWindow::refreshContextToolbar()
         }
     }
 
+    // The Connection Point tool's own bar (§9.31): the tool's, because adding
+    // a point is a gesture with the tool rather than a property of what is
+    // selected.
+    if (m_tool == QLatin1String("connection-point"))
+        id = QStringLiteral("connection-point");
+
     // §8's rule: a sub-selection wins over the tool. A caret in a story is a
     // sub-selection, so the Text bar replaces whatever the tool would have
     // shown — including the Artistic Text bar, which §9.9 says the Text bar
@@ -529,6 +536,21 @@ void MainWindow::refreshContextToolbar()
             const Doc::PageObject *one = m_publication->object(m_canvas->selection().first());
             if (one && one->type == Doc::ObjectType::QrCode)
                 id = QStringLiteral("qr-code");
+            // §8's rule again: a selected cell is a sub-selection, and it
+            // brings §9.13's Table bar — which §9.13 says is "shown for a
+            // selected table *and* for a cell selection within one". A
+            // calendar's cells take the same bar on top of §9.15's, so the
+            // cell selection wins while there is one (parity F).
+            else if (one && one->hasTable() && m_canvas->hasCellSelection())
+                id = QStringLiteral("table");
+            else if (one && one->type == Doc::ObjectType::Table)
+                id = QStringLiteral("table");
+            else if (one && one->type == Doc::ObjectType::Calendar)
+                id = QStringLiteral("calendar");
+            else if (one && one->type == Doc::ObjectType::Chart)
+                id = QStringLiteral("chart");
+            else if (one && one->type == Doc::ObjectType::Connector)
+                id = QStringLiteral("connector");
             else if (one && one->isEmptyPictureFrame())
                 id = QStringLiteral("picture-frame");
             else if (one
@@ -1486,6 +1508,9 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
+    if (wireContentControl(rowId, label, widget))
+        return true;
+
     return wireObjectControl(rowId, label, widget);
 }
 
@@ -1516,6 +1541,11 @@ void MainWindow::buildToolsRail()
         // `P6`'s three (§16.3: Fill, Transparency and Shadow are on the rail).
         QStringLiteral("fill"),          QStringLiteral("transparency"),
         QStringLiteral("shadow"),
+        // `P7`'s six: §7.1's Table flyout and its Connector flyout, all drawn
+        // out on the canvas by CanvasContent.cpp (parity F).
+        QStringLiteral("table"),         QStringLiteral("chart"),
+        QStringLiteral("calendar"),      QStringLiteral("connector"),
+        QStringLiteral("elbow-connector"), QStringLiteral("connection-point"),
     };
     // §9.16's fourteen frame shapes are all live, because they are one tool
     // drawing a different outline — so the list comes from the frame table
@@ -1864,9 +1894,15 @@ void MainWindow::buildBottomDock()
                 connect(m_imagesPanel, &ImagesPanel::updateRequested, this,
                         &MainWindow::updateChangedPictures);
                 built = m_imagesPanel;
+            } else if (name == QLatin1String("Chart Data")) {
+                m_chartDataPanel = new ChartDataPanel(tabs);
+                built = m_chartDataPanel;
+            } else if (name == QLatin1String("Charts")) {
+                m_chartsPanel = new ChartsPanel(tabs);
+                built = m_chartsPanel;
             }
             if (!built) {
-                // Chart Data and Charts are `P7`'s: the specified controls,
+                // A panel no phase has built yet: the specified controls,
                 // built and disabled, which is the rule the whole window
                 // follows.
                 auto *page = new QWidget(tabs);
@@ -2727,6 +2763,7 @@ void MainWindow::connectActions()
     connectObjectActions();
     connectPictureActions();
     connectColourActions();
+    connectContentActions();
     connectAttributeControls();
 
     refreshEditActions();
@@ -3807,6 +3844,14 @@ void MainWindow::adopt(Doc::Publication *publication)
     if (m_imagesPanel) {
         m_imagesPanel->setCanvas(m_canvas);
         m_imagesPanel->setPublication(m_publication, m_undo);
+    }
+    if (m_chartDataPanel) {
+        m_chartDataPanel->setCanvas(m_canvas);
+        m_chartDataPanel->setPublication(m_publication, m_undo);
+    }
+    if (m_chartsPanel) {
+        m_chartsPanel->setCanvas(m_canvas);
+        m_chartsPanel->setPublication(m_publication, m_undo);
     }
     for (TextPanel *panel : {static_cast<TextPanel *>(m_characterPanel),
                              static_cast<TextPanel *>(m_paragraphPanel),

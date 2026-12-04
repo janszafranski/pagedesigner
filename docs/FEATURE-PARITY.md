@@ -274,15 +274,15 @@ pages, saves, reopens, and compares every line's start and baseline.
 
 ## F. Tables, charts and calendars `P7`
 
-- [ ] **Tables**: preset formats, custom AutoFormats (savable), insert/delete rows and columns, merge/split cells, cell borders and fills
-- [ ] Table context toolbar: sort data, format cells, spreadsheet **functions** and calculations
-- [ ] **Charts** from table data: the chart types X9 offers, axis and legend control, live update from the table
-- [ ] **Calendars**: month-to-view, table-based, year update, public holidays
-- [ ] **Event Manager**: events stored as **iCalendar** files, event *types* (business, personal, world) each colour-coded and switchable per publication; import any `.ics`; export events (X9 new feature)
-- [ ] **Mail and Photo Merge**: read from CSV, HTML tables, database files, ODBC; merge to print or to separate publications; labels and letters
-- [ ] QR code fields in a mail merge (X9 new feature)
-- [ ] **Table of contents** and **index** generation, and update-in-place
-- [ ] **Connectors** for organisation charts and family trees; links maintained when shapes move
+- [x] **Tables**: preset formats, custom AutoFormats (savable), insert/delete rows and columns, merge/split cells, cell borders and fills
+- [x] Table context toolbar: sort data, format cells, spreadsheet **functions** and calculations
+- [x] **Charts** from table data: the chart types X9 offers, axis and legend control, live update from the table
+- [x] **Calendars**: month-to-view, table-based, year update, public holidays
+- [x] **Event Manager**: events stored as **iCalendar** files, event *types* (business, personal, world) each colour-coded and switchable per publication; import any `.ics`; export events (X9 new feature)
+- [x] **Mail and Photo Merge**: read from CSV, HTML tables, database files, ODBC; merge to print or to separate publications; labels and letters
+- [x] QR code fields in a mail merge (X9 new feature)
+- [x] **Table of contents** and **index** generation, and update-in-place
+- [x] **Connectors** for organisation charts and family trees; links maintained when shapes move
 - [ ] **BookPlus**: treat separate publications as chapters, shared styles and palettes, book-wide numbering, book-wide TOC/index, output to print and PDF `P9`
 
 ## G. Pictures `P5`

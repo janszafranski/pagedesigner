@@ -180,6 +180,73 @@ public:
      *  links the crop outline and the wrap outline. */
     bool copyCropToWrapOutline();
 
+    // --- structured content (§9.13–§9.15, §9.30, §9.31; parity F) --------
+    /** The selected table or calendar, or empty. What every control on
+     *  §9.13's and §9.15's bars acts on. */
+    QString tableTarget() const;
+    QString chartTarget() const;
+    QString calendarTarget() const;
+    QString connectorTarget() const;
+
+    /** The cell selection inside the selected table — §8's "a selected table
+     *  cell" sub-selection, which is what brings §9.13's `sub` controls to
+     *  life. A rectangle, because a merge, a sort key and a border apply to
+     *  one. */
+    bool hasCellSelection() const { return m_cellRow >= 0 && m_cellColumn >= 0; }
+    int cellRow() const { return m_cellRow; }
+    int cellColumn() const { return m_cellColumn; }
+    int cellRowTo() const { return m_cellRowTo < 0 ? m_cellRow : m_cellRowTo; }
+    int cellColumnTo() const { return m_cellColumnTo < 0 ? m_cellColumn : m_cellColumnTo; }
+    void setCellSelection(int row, int column, int toRow = -1, int toColumn = -1);
+    void clearCellSelection();
+    /** Every selected cell, as (row, column) pairs with the covered ones left
+     *  out. */
+    QVector<QPair<int, int>> selectedCells() const;
+
+    /** Change the selected table as one undo entry named @a name. The one way
+     *  §9.13's controls reach the document, so none of them can forget to
+     *  push an entry or to put the object's box back round the table. */
+    bool editTable(const std::function<void(Content::Table &)> &change, const QString &name);
+    /** The same, applied to every selected cell. */
+    bool editCells(const std::function<void(Content::Cell &)> &change, const QString &name);
+
+    /** The in-cell caret. Typing goes into the selected cell, Tab and Return
+     *  move on, and Escape puts the cell back as it was. */
+    bool isEditingCell() const { return m_cellEditing; }
+    void beginCellEdit();
+    void endCellEdit(bool keep = true);
+
+    /** §9.31's Show Connection Points: draw every object's points, so a
+     *  connector can be dragged onto one. */
+    bool showConnectionPoints() const { return m_showPoints; }
+    void setShowConnectionPoints(bool on);
+    /** The connection-point sub-selection: which object, and which of its
+     *  points. */
+    QString pointObject() const { return m_pointObject; }
+    int pointIndex() const { return m_pointIndex; }
+    void setPointSelection(const QString &objectId, int index);
+    /** §9.31's four commands. Each is one undo entry. */
+    bool addConnectionPointAt(const QPointF &page);
+    bool setSelectedConnectionPoint(double x, double y, Content::PointDirection direction);
+    bool deleteSelectedConnectionPoint();
+    bool resetConnectionPoints();
+
+    /** Which kind of connector the Connector tool draws next (§9.30's three
+     *  radio buttons, and the rail's own Connector and Elbow Connector). */
+    void setConnectorKind(Content::ConnectorKind kind);
+    Content::ConnectorKind connectorKind() const { return m_connectorKind; }
+    /** Change the selected connector as one undo entry. */
+    bool editConnector(const std::function<void(Content::Connector &)> &change,
+                       const QString &name);
+    /** §9.30's Reroute: work the route out again from the two shapes. */
+    bool rerouteConnector();
+    bool detachConnector();
+
+    /** Which chart the Chart Data panel is editing — the selection, or the
+     *  panel's own choice when nothing is selected. */
+    void setChartDataTarget(const QString &id);
+    QString chartDataTarget() const;
+
     // --- groups ----------------------------------------------------------
     /** Step inside the selected group, so a click picks one member rather
      *  than the whole thing (parity I, "enter a group to edit one member"). */
@@ -653,6 +720,25 @@ private:
     /** The picture tools' share of a press, a drag and a release: placing a
      *  picture, the two crop tools, and panning a picture inside its frame.
      *  Each returns true when it took the event. */
+    // --- structured content (CanvasContent.cpp) ---------------------------
+    /** The Connection Point tool's click, a press inside a table — which
+     *  selects a cell — and the start of a connector drag. */
+    bool contentPress(QMouseEvent *event, const QPointF &page);
+    bool contentMove(QMouseEvent *event, const QPointF &page);
+    bool contentRelease(QMouseEvent *event, const QPointF &page);
+    /** Typing into a cell, and Tab and Return moving between them. True when
+     *  the key was ours. */
+    bool contentKey(QKeyEvent *event);
+    /** A double-click inside a selected table puts the caret in the cell. */
+    bool contentDoubleClick(const QPointF &page);
+    /** The Table, Chart, Calendar, Connector and Connection Point tools'
+     *  share of Drag::Create. Returns the new object's id, or empty when the
+     *  tool is not one of them. */
+    QString createContentObject(const QRectF &box);
+    /** The cell selection's wash, the in-cell caret, and the connection
+     *  points when they are on. */
+    void paintContentTools(QPainter &p);
+
     bool picturePress(QMouseEvent *event, const QPointF &page);
     bool pictureMove(QMouseEvent *event, const QPointF &page);
     bool pictureRelease(QMouseEvent *event, const QPointF &page);
@@ -726,6 +812,33 @@ private:
     SelectionMode m_selectionMode = SelectionMode::Replace;
     bool m_encloseEntirely = true;
     bool m_includeLocked = false;
+
+    // --- structured content (parity F) -----------------------------------
+    /** The cell selection: the anchor and the far corner, or -1 for none. */
+    int m_cellRow = -1;
+    int m_cellColumn = -1;
+    int m_cellRowTo = -1;
+    int m_cellColumnTo = -1;
+    /** The in-cell caret: whether it is on, where it is in the cell's plain
+     *  text, and what the cell held when editing started — so Escape can put
+     *  it back. */
+    bool m_cellEditing = false;
+    int m_cellCaret = 0;
+    QString m_cellBefore;
+    bool m_showPoints = false;
+    QString m_pointObject;
+    int m_pointIndex = -1;
+    Content::ConnectorKind m_connectorKind = Content::ConnectorKind::Elbow;
+    /** While a connector is being dragged out: where it started, and what it
+     *  started on. */
+    QString m_connectorFromObject;
+    int m_connectorFromPoint = -1;
+    QPointF m_connectorFrom;
+    bool m_connectorDragging = false;
+    QPointF m_connectorTo;
+    /** The chart the Chart Data panel edits when nothing is selected. */
+    QString m_chartData;
+
     /** The live readout the current drag is showing, or empty. */
     QString m_feedback;
 };

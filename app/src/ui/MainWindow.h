@@ -8,12 +8,16 @@
 #include <QHash>
 #include <QMainWindow>
 
+#include "MergeDialogs.h"
+
 #include <functional>
 #include <QPointer>
 #include <QSet>
 
 class AlignPanel;
 class CanvasView;
+class ChartDataPanel;
+class ChartsPanel;
 class InkColourPanel;
 class InkTransparencyPanel;
 class LinePanel;
@@ -116,6 +120,11 @@ public:
     /** Link the selected frames into one chain, in selection order. Returns
      *  how many links were made. */
     int linkSelectedFrames();
+    /** Regenerate every contents list and index in the publication — the
+     *  Update command `X5` p. 165 describes as running the wizard again.
+     *  Returns how many were rebuilt. Public because the test drives it. */
+    int updateGeneratedText();
+
     /** Arm the Format Painter with the formatting of the selection, or apply
      *  it when it is already armed. X9's painter carries object formatting
      *  *and* text formatting and stays armed until dismissed (`X9` p. 66). */
@@ -172,6 +181,50 @@ private:
     bool wirePictureControl(const QString &rowId, const QString &label, QWidget *widget);
     /** The selected picture, or empty. What every picture command acts on. */
     QString pictureTarget() const;
+
+    // --- structured content (section F, `P7`; MainWindowContent.cpp) ------
+    /** The whole Table menu, the Insert and Tools items that make a chart, a
+     *  calendar, a contents list, an index or a merge, and the Chart Data and
+     *  Charts panels. Its own method for the same reason the text, object,
+     *  picture and colour ones are. */
+    void connectContentActions();
+    /** Enable or disable them for what is selected, and for whether a cell is
+     *  the sub-selection — §9.13's `sub` controls act on one. */
+    void refreshContentActions();
+    /** The §9.13, §9.14, §9.15, §9.30 and §9.31 context-toolbar controls. */
+    bool wireContentControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** The selected table or calendar — what every Table command acts on. */
+    QString tableTarget() const;
+
+    void insertTable();
+    void insertChart();
+    void insertCalendar();
+    void insertContents();
+    void insertIndex();
+    void insertTableRows(bool above);
+    void insertTableColumns(bool left);
+    void deleteTableRows();
+    void deleteTableColumns();
+    void selectTableRow();
+    void selectTableColumn();
+    void selectWholeTable();
+    void mergeTableCells();
+    void splitTableCells();
+    void autoFitTable();
+    void chooseTableFormat();
+    void saveTableFormat();
+    /** §9.13's Insert Function split: the dialog, and the nine it names
+     *  straight from the menu. */
+    void insertFunction();
+    void insertNamedFunction(const QString &name);
+    void recalculateTables();
+    void convertTextToTable();
+    void convertTableToText();
+    /** Insert ▸ Mail and Photo Merge Field. An empty @a field asks which. */
+    void insertMergeField(const QString &field, MergeDialogs::FieldKind kind);
+    /** Tools ▸ Mail and Photo Merge's three items: the dialog, then whatever
+     *  it was asked for. */
+    void runMerge(MergeDialogs::Action action);
 
     // --- colour, fills and effects (section H, `P6`; MainWindowColour.cpp) -
     /** The Format and Tools menu items that colour an object, and the Styles,
@@ -337,6 +390,8 @@ private:
     InkTransparencyPanel *m_transparencyPanel = nullptr;
     StylesPanel *m_stylesPanel = nullptr;
     SchemesPanel *m_schemesPanel = nullptr;
+    ChartDataPanel *m_chartDataPanel = nullptr;
+    ChartsPanel *m_chartsPanel = nullptr;
 
     // --- the Format Painter (X9 new feature) ------------------------------
     /** Armed, and what it is carrying: the object formatting of the object it

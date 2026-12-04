@@ -136,6 +136,7 @@ set(APP_SOURCES
     src/text/TextStyles.cpp
     src/text/TextStyles.h
     src/ui/CanvasColour.cpp
+    src/ui/CanvasContent.cpp
     src/ui/CanvasPictures.cpp
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
@@ -144,6 +145,10 @@ set(APP_SOURCES
     src/ui/ColourDialogs.h
     src/ui/ColourPanels.cpp
     src/ui/ColourPanels.h
+    src/ui/ContentDialogs.cpp
+    src/ui/ContentDialogs.h
+    src/ui/ContentPanels.cpp
+    src/ui/ContentPanels.h
     src/ui/Dialogs.cpp
     src/ui/Dialogs.h
     src/ui/Filters.cpp
@@ -154,9 +159,12 @@ set(APP_SOURCES
     src/ui/LayersPanel.h
     src/ui/MainWindow.cpp
     src/ui/MainWindowColour.cpp
+    src/ui/MainWindowContent.cpp
     src/ui/MainWindowObjects.cpp
     src/ui/MainWindowPictures.cpp
     src/ui/MainWindow.h
+    src/ui/MergeDialogs.cpp
+    src/ui/MergeDialogs.h
     src/ui/ObjectPanels.cpp
     src/ui/ObjectPanels.h
     src/ui/PagesPanel.cpp
