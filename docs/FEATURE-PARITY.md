@@ -234,8 +234,11 @@ context toolbar, which is where `P3` put it.
 - [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
 - [ ] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
       <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
-      canvas renders it. Pass-through belongs with PDF export in `P8` —
-      see `docs/FORMATS.md` §5.
+      canvas renders it — driven from the running window since section **M**,
+      file chooser and all
+      (`tst_window::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize`, which
+      also counts the placed page's own ink on the canvas). **Pass-through**
+      is the half still owed; see `docs/FORMATS.md` §5 and section **M**.
 - [ ] Import word-processor text: RTF, DOCX, ODT, plain text
       <br>`P3`: Insert ▸ **Text File** reads plain text — UTF-8 or the local
       encoding, whichever the file actually is — and **RTF**, unwrapped to its
@@ -288,10 +291,15 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [x] **AutoFlow** — fill a chain of frames in one operation
 - [x] **Auto-flowing text frames**: frames and pages are created or removed as content grows or shrinks, word-processor style (X9 new feature)
 - [x] **Fitting text to frames**: autofit, shrink-on-overflow, scale-to-fit
-- [ ] **Artistic text** — scales as artwork; takes fills, transparency and effects
+- [x] **Artistic text** — scales as artwork; takes fills, transparency and effects
       <br>`P3`: it scales as artwork, it is set from the story model like
-      everything else, and it takes a fill. Transparency and filter effects are
-      section **H** (`P6`), so the line is not ticked.
+      everything else, and it takes a fill. `P6` landed transparency and
+      filter effects for every object, and section **M** ticked the line by
+      driving them on artistic text specifically —
+      `tst_window::artisticTextTakesAFillTransparencyAndEffects` sets the fill,
+      fades it with the Transparency panel's gradient and **counts the ink on
+      the canvas** before and after, adds an Outer Glow from Format ▸ Filter
+      Effects, and reopens the saved file with both still on it.
 - [x] **Text on a path**, with intelligent text fitting
 - [x] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
 - [x] Text properties: font, size, weight, colour, case, tracking, **GPOS kerning** (X9 new feature), baseline shift, scale
@@ -303,9 +311,15 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [x] **Anchored objects**: anchor pictures, shapes, tables, artistic text and nested frames into text, with horizontal/vertical positioning relative to the anchor, column, frame, margin or page
 - [x] Bulleted and numbered lists, multi-level schemes, list formats in text styles
 - [x] **Format Painter**, copying object formatting *and* text formatting (X9 new feature)
-- [ ] **Convert frame text to table** by detected delimiter (comma, tab, …) (X9 new feature)
-      <br>Tables are section **F** (`P7`). The delimiter detection has nothing
-      to convert into until there is a table to put it in.
+- [x] **Convert frame text to table** by detected delimiter (comma, tab, …) (X9 new feature)
+      <br>`P7` landed `Content::detectDelimiter()`, the conversion and both
+      menu routes — Table ▸ Convert Text to Table and Tools ▸ Convert to ▸
+      Table — and section **M** ticked the line by driving them:
+      `tst_window::frameTextConvertsToATableAtTheDetectedDelimiter` asserts
+      the dialog **arrives with the delimiter the text actually uses**, that
+      Columns is live only for a paragraph list (every other separator already
+      says where a row ends), and that the conversion is one undo entry that
+      gives the frame back.
 - [x] Insert: cross-references, user details, variables, special characters, date/time
       <br>`P3` landed the eight **special characters** and the column, frame
       and page breaks beside them; `P7` the contents list a cross-reference
@@ -703,10 +717,12 @@ each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 - [x] Open a `.ppp` publication `P1`
       <br>Ticked here now that `tst_ppp` drives it; section C has carried the
       tick since `P1`.
-- [ ] Place a PDF `P1`
-      <br>`P1` built it and nothing drives it from the running window yet, so
-      it stays unticked — the rule is the rule. Section C's line says the same
-      and names PDF pass-through as the other half.
+- [x] Place a PDF `P1`
+      <br>`P1` built it and nothing drove it from the running window, so it
+      stayed unticked — the rule is the rule. Section **M** drove it: Insert ▸
+      Place PDF…, the window's own file chooser, the page at its true size in
+      points, one undo entry, and the placed page's ink counted on the canvas.
+      Section C's line carries the other half, PDF pass-through.
 - [x] Import **from Canva** (PowerPoint / PDF / image) `P8`
 - [x] Export **for Canva** (PowerPoint / PDF / images) `P8`
 - [x] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
@@ -767,10 +783,7 @@ section it belongs to.
 | The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
 | Format ▸ **OpenType Features** | §3, §11.3's Character panel | Needs `QFont::setFeature` (Qt 6.7), a field on `Text::CharFormat` and a renderer that passes it through — a format change rather than a menu. Its submenu says so rather than being empty. |
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
-| **Place a PDF**, driven from the window | L | `P1` built it; nothing drives it from the running window, so the box stays unticked. A test, not a feature. |
 | **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
-| **Convert frame text to table** by delimiter | E, F | `P7` landed `convertTextToTable()`; the detection of the delimiter and the menu route are what is left. |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
 | **Publication scale** control | A | The scale is in the model and in the file; §14.2 has nowhere to set it yet. |
-| **Artistic text** taking transparency and effects | E | `P6` landed both for every object; this line wants a test that drives them on artistic text specifically. |
 | The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

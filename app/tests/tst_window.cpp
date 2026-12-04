@@ -52,6 +52,7 @@
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QDockWidget>
+#include <QFileDialog>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -60,6 +61,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QScrollBar>
+#include <QSlider>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStatusBar>
@@ -175,6 +177,7 @@ private Q_SLOTS:
     void textWrapPushesTextAroundAnObject();
     void aFrameSaysWhenItsTextOverflows();
     void artisticTextScalesItsTypeWithItsBox();
+    void artisticTextTakesAFillTransparencyAndEffects();
     void aHundredPageBookFlowsAndReopensIdentically();
 
     // --- P4: objects, curves, Smart Shapes and the warp (parity B and I) ---
@@ -203,6 +206,7 @@ private Q_SLOTS:
     void theModalObjectDialogsAreOneUndoEntryEach();
     void theHyperlinkToolBarAndManagerGiveAndListEveryLink();
     void everyHyperlinkKindReachesThePublishedPdf();
+    void insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize();
 
     // --- pictures (parity G) ---
     void theToolsRailOffersThePictureTools();
@@ -230,6 +234,7 @@ private Q_SLOTS:
     void theContextToolbarSwapsToTheContentBars();
     void aTableIsInsertedAndItsCellsCalculate();
     void theTableBarAndMenuReshapeTheGrid();
+    void frameTextConvertsToATableAtTheDetectedDelimiter();
     void theChartPanelsDriveTheSelectedChart();
     void aCalendarAndItsEventsReachThePage();
     void aContentsListAndAnIndexGenerateAndUpdate();
@@ -2867,6 +2872,139 @@ void TestWindow::artisticTextScalesItsTypeWithItsBox()
     QCOMPARE(*w.publication()->story(frameStory)->paragraphs.at(0).formatAt(0).size, 11.0);
 }
 
+void TestWindow::artisticTextTakesAFillTransparencyAndEffects()
+{
+    // Parity E's artistic-text line: "scales as artwork; takes fills,
+    // transparency and effects". `P3` landed the scaling and the fill and
+    // `P6` landed transparency and effects for every object — so what this
+    // line was still owed was the proof that artistic text is one of them,
+    // driven through the window's own surfaces and read off the canvas.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(80, 80, 320, 90), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("SUMMER"));
+        Text::CharFormat format;
+        format.size = 54.0;
+        format.family = QStringLiteral("DejaVu Sans");
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    // A fill of its own, which is the half of the line `P3` landed: artistic
+    // text is artwork, so the object's fill is what its glyphs are painted
+    // with.
+    Doc::PageObject art = *p->object(id);
+    art.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#1430c8")));
+    p->updateObject(art);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // How much strong blue ink is on the canvas. Transparency is a fraction
+    // of the ink, so the count is the measurement that matters rather than any
+    // one pixel.
+    const auto bluePixels = [&w] {
+        const QImage shot = w.canvas()->viewport()->grab().toImage();
+        int count = 0;
+        for (int y = 0; y < shot.height(); ++y)
+            for (int x = 0; x < shot.width(); ++x) {
+                const QColor c = shot.pixelColor(x, y);
+                if (c.blue() > 150 && c.red() < 110 && c.green() < 110)
+                    ++count;
+            }
+        return count;
+    };
+    const int opaque = bluePixels();
+    QVERIFY2(opaque > 200, "artistic text did not draw with its own fill");
+
+    // --- transparency, from the Transparency panel ------------------------
+    const auto showPanel = [&w](const QString &name) {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(name));
+        QVERIFY2(panel, qPrintable(name));
+        bool raised = false;
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>()) {
+            for (int i = 0; i < tabs->count() && !raised; ++i) {
+                QWidget *page = tabs->widget(i);
+                if (page == panel || page->isAncestorOf(panel)) {
+                    tabs->setCurrentIndex(i);
+                    raised = true;
+                }
+            }
+        }
+        QVERIFY2(raised, qPrintable(name));
+        QApplication::processEvents();
+    };
+    showPanel(QStringLiteral("transparency"));
+    auto *gradient = w.findChild<QListWidget *>(QStringLiteral("panel:transparency:Gradient"));
+    auto *endOpacity = w.findChild<QSlider *>(QStringLiteral("panel:transparency:Stops"));
+    QVERIFY(gradient && endOpacity);
+    // Opaque at one end and gone at the other, which is what a transparency
+    // gradient is for. The panel reads End Opacity off the selection, so for
+    // an object with no transparency yet it starts at 100 and there would be
+    // nothing to see.
+    endOpacity->setValue(0);
+    gradient->setCurrentRow(0);
+    Q_EMIT gradient->itemClicked(gradient->item(0));
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->transparency.type, Ink::FillType::Linear);
+    // A gradient transparency fades the glyphs across the object, so there is
+    // strictly less full-strength ink than there was — which is the thing a
+    // renderer that ignored transparency on artistic text would fail.
+    const int faded = bluePixels();
+    QVERIFY2(faded < opaque * 9 / 10,
+             qPrintable(QStringLiteral("transparency changed nothing: %1 then %2")
+                            .arg(opaque)
+                            .arg(faded)));
+
+    // --- a filter effect, from Format ▸ Filter Effects --------------------
+    w.undoStack()->clear();
+    bool filled = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("filterEffectsDialog"));
+        QVERIFY(dialog);
+        auto *list = dialog->findChild<QListWidget *>(QStringLiteral("effectsList"));
+        QVERIFY(list);
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->item(i)->data(Qt::UserRole).toInt() != int(Doc::EffectKind::OuterGlow))
+                continue;
+            list->setCurrentRow(i);
+            list->item(i)->setCheckState(Qt::Checked);
+            filled = true;
+        }
+        QVERIFY(filled);
+        dialog->accept();
+    });
+    w.action(QStringLiteral("format.filter-effects"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(filled, "Format ▸ Filter Effects did not open on artistic text");
+    QVERIFY(p->object(id)->effects.effect(Doc::EffectKind::OuterGlow));
+    QVERIFY(p->object(id)->effects.isActive());
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // Both survive a save and a reopen, because an effect on artistic text is
+    // stored the way it is on every other object.
+    const QString file = m_dir.filePath(QStringLiteral("artistic.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    Doc::Publication reopened;
+    const Doc::PagcFile::ReadResult read = Doc::PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    const Doc::PageObject *back = reopened.object(id);
+    QVERIFY(back);
+    QCOMPARE(back->type, ObjectType::ArtisticText);
+    QCOMPARE(back->transparency.type, Ink::FillType::Linear);
+    QVERIFY(back->effects.effect(Doc::EffectKind::OuterGlow));
+    QCOMPARE(qRound(back->fill.colour().red() * 255), 0x14);
+    QCOMPARE(qRound(back->fill.colour().green() * 255), 0x30);
+    QCOMPARE(qRound(back->fill.colour().blue() * 255), 0xc8);
+}
+
 void TestWindow::aHundredPageBookFlowsAndReopensIdentically()
 {
     // The phase's own "done when", in the running application: a hundred-page
@@ -4572,6 +4710,103 @@ void TestWindow::everyHyperlinkKindReachesThePublishedPdf()
     QVERIFY(!pdf.contains("/URI (@"));
 }
 
+void TestWindow::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize()
+{
+    // Parity L's "Place a PDF". `P1` built it and nothing drove it from the
+    // running window, so the box stayed unticked — the rule is the rule.
+    // This is the route a person takes: Insert ▸ Place PDF…, the file
+    // chooser, the page. The chooser is the window's own QFileDialog here
+    // because the offscreen platform has no native one, which is exactly the
+    // dialog the menu item opens.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.place-pdf")));
+
+    // Something to place: a PDF this application wrote, so the test owns
+    // every byte of what it then reads back.
+    const QString source = m_dir.filePath(QStringLiteral("to-place.pdf"));
+    {
+        Doc::Publication inner;
+        Doc::PageSetup setup = inner.setup();
+        setup.width = 300;
+        setup.height = 200;
+        inner.setSetup(setup);
+        Doc::PageObject mark;
+        mark.type = Doc::ObjectType::Rectangle;
+        mark.box = QRectF(20, 20, 260, 160);
+        mark.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#c83232")));
+        inner.addObject(mark);
+        const Out::PdfResult made = Out::publishPdf(
+            &inner, Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), source);
+        QVERIFY2(made.ok, qPrintable(made.error));
+    }
+
+    Doc::Publication *p = w.publication();
+    const int before = p->objects().size();
+
+    // How much of the placed page's own red is on the canvas. Counted over
+    // the whole viewport rather than sampled at one point, because where the
+    // canvas happens to be scrolled to is not what this test is about.
+    const auto redPixels = [&w] {
+        const QImage shot = w.canvas()->viewport()->grab().toImage();
+        int count = 0;
+        for (int y = 0; y < shot.height(); y += 2)
+            for (int x = 0; x < shot.width(); x += 2) {
+                const QColor c = shot.pixelColor(x, y);
+                // The placed page's own #c83232 and nothing else: a loose
+                // "redder than it is blue" also catches the canvas's warm
+                // greys.
+                if (c.red() > 150 && c.green() < 110 && c.blue() < 110)
+                    ++count;
+            }
+        return count;
+    };
+    QCOMPARE(redPixels(), 0);
+
+    bool chose = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *chooser = w.findChild<QFileDialog *>();
+        QVERIFY(chooser);
+        chooser->selectFile(source);
+        chose = true;
+        // QFileDialog makes accept() protected so that it can do the
+        // selection work; it is still the slot QDialog declares, so this is
+        // the same call pressing Open makes.
+        QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+    });
+    w.action(QStringLiteral("insert.place-pdf"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(chose, "Insert ▸ Place PDF never opened a file chooser");
+
+    QCOMPARE(p->objects().size(), before + 1);
+    const QStringList selection = w.canvas()->selection();
+    QCOMPARE(selection.size(), 1);
+    const Doc::PageObject *placed = p->object(selection.first());
+    QVERIFY(placed);
+    QCOMPARE(placed->type, Doc::ObjectType::Pdf);
+    QCOMPARE(placed->source, source);
+    QCOMPARE(placed->sourcePage, 1);
+    // A PDF page is already in points, which is what this application counts
+    // in, so it arrives at its true size — 300 × 200 and not fitted, because
+    // it is smaller than the margins.
+    QCOMPARE(qRound(placed->box.width()), 300);
+    QCOMPARE(qRound(placed->box.height()), 200);
+    // One named undo entry, as every operation on the page is.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Place PDF"));
+    QVERIFY(w.hintText().contains(QStringLiteral("to-place.pdf")));
+
+    // And the canvas draws it: the placed page's own red block is on screen,
+    // which is what "the canvas renders it" has to mean.
+    QVERIFY2(redPixels() > 500, "the placed PDF did not draw on the canvas");
+
+    w.undoStack()->undo();
+    QCOMPARE(p->objects().size(), before);
+    QApplication::processEvents();
+    QCOMPARE(redPixels(), 0);
+}
+
 
 // ------------------------------------------------- pictures (parity G, `P5`)
 
@@ -6128,6 +6363,123 @@ void TestWindow::aTableIsInsertedAndItsCellsCalculate()
     w.action(QStringLiteral("table.recalculate"))->trigger();
     QApplication::processEvents();
     QCOMPARE(w.publication()->tableOf(id)->displayText(3, 1), QStringLiteral("42"));
+}
+
+void TestWindow::frameTextConvertsToATableAtTheDetectedDelimiter()
+{
+    // Parity E and F's "Convert frame text to table by detected delimiter".
+    // `P7` landed the conversion and the detection; what this drives is the
+    // route a person takes — a frame of tab-separated lines selected, Table ▸
+    // Convert Text to Table, and the dialog arriving with the delimiter the
+    // text actually uses already chosen.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("table.convert-text-to-table")));
+    QVERIFY(w.isImplemented(QStringLiteral("tools.convert-to.table")));
+
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 400, 160));
+    const QString storyId = p->object(frame)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.paragraphs.clear();
+        for (const QString &line : {QStringLiteral("Item\tQty\tPrice"),
+                                    QStringLiteral("Pencil\t12\t1.20"),
+                                    QStringLiteral("Pad\t4\t3.50")}) {
+            Text::Paragraph paragraph;
+            paragraph.text = line;
+            paragraph.normalise();
+            story.paragraphs.append(paragraph);
+        }
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+
+    Content::Delimiter offered = Content::Delimiter::Paragraph;
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog =
+            w.findChild<QDialog *>(QStringLiteral("dialog:Convert Text to Table"));
+        QVERIFY(dialog);
+        auto *box = dialog->findChild<QComboBox *>(QStringLiteral("delimiter"));
+        auto *columns = dialog->findChild<QSpinBox *>(QStringLiteral("columns"));
+        QVERIFY(box && columns);
+        offered = Content::Delimiter(box->currentData().toInt());
+        // Columns is for a paragraph-separated list only: every other
+        // separator already says where a row ends.
+        QVERIFY(!columns->isEnabled());
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("table.convert-text-to-table"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Convert Text to Table never opened its dialog");
+    // Tab, detected from the text rather than defaulted to.
+    QCOMPARE(offered, Content::Delimiter::Tab);
+
+    const QStringList selection = w.canvas()->selection();
+    QCOMPARE(selection.size(), 1);
+    const Doc::PageObject *table = p->object(selection.first());
+    QVERIFY(table);
+    QCOMPARE(table->type, Doc::ObjectType::Table);
+    QCOMPARE(table->table.rows(), 3);
+    QCOMPARE(table->table.columns(), 3);
+    QCOMPARE(table->table.cell(0, 1).text(), QStringLiteral("Qty"));
+    QCOMPARE(table->table.cell(2, 2).text(), QStringLiteral("3.50"));
+    // The frame it came from has gone, and it is one named undo entry.
+    QVERIFY(!p->object(frame));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Convert Text to Table"));
+    w.undoStack()->undo();
+    QVERIFY(p->object(frame));
+    QVERIFY(!p->object(selection.first()));
+
+    // A list with no delimiter in it is a paragraph list, and then the column
+    // count is the thing that matters — which is the other half of X9's
+    // behaviour and the reason the field exists.
+    w.undoStack()->redo();
+    w.undoStack()->undo();
+    const QString list = p->addTextFrame(QRectF(60, 300, 300, 120));
+    {
+        Text::Story story = *p->story(p->object(list)->storyId);
+        story.paragraphs.clear();
+        for (const QString &line : {QStringLiteral("North"), QStringLiteral("South"),
+                                    QStringLiteral("East"), QStringLiteral("West")}) {
+            Text::Paragraph paragraph;
+            paragraph.text = line;
+            paragraph.normalise();
+            story.paragraphs.append(paragraph);
+        }
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({list});
+    QApplication::processEvents();
+
+    bool second = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog =
+            w.findChild<QDialog *>(QStringLiteral("dialog:Convert Text to Table"));
+        QVERIFY(dialog);
+        auto *box = dialog->findChild<QComboBox *>(QStringLiteral("delimiter"));
+        auto *columns = dialog->findChild<QSpinBox *>(QStringLiteral("columns"));
+        QVERIFY(box && columns);
+        QCOMPARE(Content::Delimiter(box->currentData().toInt()), Content::Delimiter::Paragraph);
+        QVERIFY(columns->isEnabled());
+        columns->setValue(2);
+        second = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("tools.convert-to.table"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(second);
+    const Doc::PageObject *grid = p->object(w.canvas()->selection().value(0));
+    QVERIFY(grid);
+    QCOMPARE(grid->table.rows(), 2);
+    QCOMPARE(grid->table.columns(), 2);
+    QCOMPARE(grid->table.cell(1, 0).text(), QStringLiteral("East"));
 }
 
 void TestWindow::theTableBarAndMenuReshapeTheGrid()
