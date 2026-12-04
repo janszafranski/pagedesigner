@@ -2,6 +2,7 @@
 
 #include "../IconLoader.h"
 #include "../Tokens.h"
+#include "../doc/Hyperlink.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
 #include "Dialogs.h"
@@ -21,8 +22,10 @@
 #include <QListWidgetItem>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QSignalBlocker>
+#include <QToolBar>
 #include <QToolButton>
 
 #include <functional>
@@ -330,6 +333,15 @@ void MainWindow::connectObjectActions()
             m_canvas->setSelection(pieces);
     });
 
+    // --- hyperlinks (parity I, §9.32, §14.41) -----------------------------
+    // Insert ▸ Hyperlink… and the Hyperlink tool are the same command: the
+    // tool chooses what to link by clicking it, the menu item takes what is
+    // already selected, and both open one dialog.
+    wire(QStringLiteral("insert.hyperlink"), [this] { editHyperlink(); });
+    if (m_canvas) {
+        connect(m_canvas, &CanvasView::hyperlinkRequested, this, [this] { editHyperlink(); });
+    }
+
     // --- Edit menu ---
     wire(QStringLiteral("edit.replicate"), [this] {
         Dialogs::replicate(this, m_publication, m_undo, objectTargets());
@@ -541,6 +553,101 @@ void MainWindow::pasteObjects()
     m_canvas->setSelection(made);
 }
 
+// ----------------------------------------------------------- hyperlinks ---
+
+void MainWindow::editHyperlink()
+{
+    if (!m_publication || !m_undo)
+        return;
+    const QStringList ids = objectTargets();
+    if (ids.isEmpty()) {
+        showHint(QStringLiteral("Select the object the link should be on — or click one "
+                                "with the Hyperlink tool."));
+        return;
+    }
+    if (Dialogs::hyperlink(this, m_publication, m_undo, ids)) {
+        const Doc::PageObject *one = m_publication->object(ids.first());
+        showHint(one && !one->link.isEmpty()
+                     ? QStringLiteral("Linked to %1.").arg(Doc::linkDescription(one->link))
+                     : QStringLiteral("The link is gone."));
+        refreshContextToolbar();
+        refreshObjectActions();
+    }
+}
+
+void MainWindow::refreshHyperlinkBar()
+{
+    if (!m_contextBar || !m_publication)
+        return;
+    auto *kind = m_contextBar->findChild<QComboBox *>(QStringLiteral("context:Target Kind"));
+    auto *target = m_contextBar->findChild<QComboBox *>(QStringLiteral("context:Target"));
+    auto *openIn = m_contextBar->findChild<QComboBox *>(QStringLiteral("context:Open In"));
+    if (!kind || !target)
+        return;
+
+    const Doc::LinkKind which = Doc::LinkKind(kind->currentData().toInt());
+    const QStringList ids = objectTargets();
+    const PageObject *first = ids.isEmpty() ? nullptr : m_publication->object(ids.first());
+    const QString existing = first ? first->link : QString();
+
+    const QSignalBlocker block(target);
+    target->clear();
+    switch (which) {
+    case Doc::LinkKind::Page:
+        target->setEditable(false);
+        for (int page = 0; page < m_publication->pageCount(); ++page)
+            target->addItem(QStringLiteral("Page %1").arg(m_publication->pageNumberText(page)),
+                            QString::number(page + 1));
+        break;
+    case Doc::LinkKind::Anchor:
+        target->setEditable(false);
+        for (const Publication::ObjectSite &site : m_publication->anchorTargets())
+            target->addItem(site.name, site.objectId);
+        break;
+    case Doc::LinkKind::PdfAction:
+        target->setEditable(false);
+        for (const QString &token : Doc::pdfActionTokens())
+            target->addItem(Doc::pdfActionLabel(token), token);
+        break;
+    case Doc::LinkKind::Internet:
+    case Doc::LinkKind::Email:
+    case Doc::LinkKind::File:
+        // Typed rather than chosen: there is no list of every address in the
+        // world, which is what §9.32 means by `combo` rather than `drop`.
+        target->setEditable(true);
+        target->setCurrentText(Doc::linkKind(existing) == which ? Doc::linkTarget(existing)
+                                                                : QString());
+        break;
+    case Doc::LinkKind::None:
+        break;
+    }
+    if (!target->isEditable() && Doc::linkKind(existing) == which) {
+        const int at = target->findData(Doc::linkTarget(existing));
+        if (at >= 0)
+            target->setCurrentIndex(at);
+    }
+    if (openIn)
+        openIn->setEnabled(which == Doc::LinkKind::Internet || which == Doc::LinkKind::File);
+}
+
+void MainWindow::openHyperlinkManager()
+{
+    if (!m_publication || !m_undo)
+        return;
+    int page = -1;
+    const QString id = Dialogs::hyperlinkManager(this, m_publication, m_undo, &page);
+    refreshContextToolbar();
+    refreshObjectActions();
+    if (id.isEmpty())
+        return;
+    // A link on a master has no page of its own; Go To selects nothing rather
+    // than turning to a page the object is not on.
+    if (page >= 0)
+        goToObject(id, page);
+    else
+        showHint(QStringLiteral("That link is on a master page. Edit the master to reach it."));
+}
+
 void MainWindow::refreshObjectActions()
 {
     if (!m_canvas || !m_publication)
@@ -567,7 +674,8 @@ void MainWindow::refreshObjectActions()
                               QStringLiteral("arrange.convert-to-curves"),
                               QStringLiteral("arrange.lock-object"),
                               QStringLiteral("arrange.split"),
-                              QStringLiteral("edit.replicate")})
+                              QStringLiteral("edit.replicate"),
+                              QStringLiteral("insert.hyperlink")})
         enable(id, any);
 
     for (const QString &id : {QStringLiteral("arrange.group"),
@@ -650,6 +758,119 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
     const QStringList ids = objectTargets();
     const PageObject *first = ids.isEmpty() ? nullptr : m_publication->object(ids.value(0));
     const Units::Unit unit = m_publication->unit();
+
+    // --- §9.32, the Hyperlink bar -----------------------------------------
+    // The bar is the dialog's four fields on one row. Apply reads the row
+    // rather than the dialog, so the two routes to a link are the same
+    // operation on the same model and neither is a shortcut to the other.
+    if (rowId == QLatin1String("hyperlink")) {
+        const auto sibling = [this](const char *label) {
+            return m_contextBar ? m_contextBar->findChild<QWidget *>(
+                                      QStringLiteral("context:%1").arg(QLatin1String(label)))
+                                : nullptr;
+        };
+        if (label == QLatin1String("Target Kind")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            static const Doc::LinkKind kKinds[] = {
+                Doc::LinkKind::Page,  Doc::LinkKind::Anchor, Doc::LinkKind::Internet,
+                Doc::LinkKind::Email, Doc::LinkKind::File,   Doc::LinkKind::PdfAction,
+            };
+            for (Doc::LinkKind one : kKinds)
+                c->addItem(Doc::linkKindLabel(one), int(one));
+            const Doc::LinkKind current =
+                first ? Doc::linkKind(first->link) : Doc::LinkKind::None;
+            c->setCurrentIndex(qMax(0, c->findData(int(current == Doc::LinkKind::None
+                                                            ? Doc::LinkKind::Page
+                                                            : current))));
+            // Changing the kind refills Target, which is the one control on
+            // the bar whose contents are not fixed.
+            connect(c, &QComboBox::currentIndexChanged, this,
+                    [this] { refreshHyperlinkBar(); });
+            return true;
+        }
+        if (label == QLatin1String("Target"))
+            return asCombo() != nullptr; // filled by refreshHyperlinkBar()
+        if (label == QLatin1String("Tooltip")) {
+            auto *e = qobject_cast<QLineEdit *>(widget);
+            if (!e)
+                return false;
+            e->setText(first ? first->linkTooltip : QString());
+            return true;
+        }
+        if (label == QLatin1String("Open In")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->setEditable(false);
+            c->addItem(QStringLiteral("Same Window"), false);
+            c->addItem(QStringLiteral("New Window"), true);
+            c->setCurrentIndex(first && first->linkNewWindow ? 1 : 0);
+            return true;
+        }
+        if (label == QLatin1String("Apply")) {
+            return button([this, sibling] {
+                const QStringList targets = objectTargets();
+                if (targets.isEmpty()) {
+                    showHint(QStringLiteral("Click an object with the Hyperlink tool first."));
+                    return;
+                }
+                auto *kind = qobject_cast<QComboBox *>(sibling("Target Kind"));
+                auto *target = qobject_cast<QComboBox *>(sibling("Target"));
+                auto *tooltip = qobject_cast<QLineEdit *>(sibling("Tooltip"));
+                auto *openIn = qobject_cast<QComboBox *>(sibling("Open In"));
+                if (!kind || !target)
+                    return;
+                const QVariant data = target->currentData();
+                const QString value = data.isValid() && !target->isEditable()
+                    ? data.toString()
+                    : target->currentText();
+                const QString link =
+                    Doc::makeLink(Doc::LinkKind(kind->currentData().toInt()), value);
+                if (link.isEmpty()) {
+                    showHint(QStringLiteral("Give the link somewhere to go first."));
+                    return;
+                }
+                m_undo->begin();
+                int changed = 0;
+                for (const QString &id : targets)
+                    if (m_publication->setHyperlink(id, link,
+                                                    tooltip ? tooltip->text().trimmed()
+                                                            : QString(),
+                                                    openIn && openIn->currentData().toBool()))
+                        ++changed;
+                if (changed == 0) {
+                    m_undo->abandon();
+                    return;
+                }
+                m_undo->commit(QStringLiteral("Hyperlink"));
+                m_undo->breakMerge();
+                showHint(QStringLiteral("Linked to %1.").arg(Doc::linkDescription(link)));
+            });
+        }
+        if (label == QLatin1String("Remove Hyperlink")) {
+            return button([this] {
+                const QStringList targets = objectTargets();
+                m_undo->begin();
+                int changed = 0;
+                for (const QString &id : targets)
+                    if (m_publication->removeHyperlink(id))
+                        ++changed;
+                if (changed == 0) {
+                    m_undo->abandon();
+                    showHint(QStringLiteral("Nothing selected has a link."));
+                    return;
+                }
+                m_undo->commit(QStringLiteral("Remove Hyperlink"));
+                m_undo->breakMerge();
+                refreshContextToolbar();
+            });
+        }
+        if (label == QLatin1String("Hyperlink Manager"))
+            return button([this] { openHyperlinkManager(); });
+        return false;
+    }
 
     // --- the geometry fields, shared by §9.2, §9.3 and §9.33 --------------
     const auto geometry = [&]() -> int {

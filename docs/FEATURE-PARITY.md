@@ -176,7 +176,7 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 | Shadow | P6 | on-canvas drop-shadow handles, basic and skewed |
 | Mesh Warp | P4 | perspective, slant and bulge envelopes |
 | Connector | P7 | links shapes; links survive repositioning |
-| Hyperlink | P8 | |
+| Hyperlink | P8 | landed in section **M**: click an object to give it a link (§9.32) |
 | QR Code | P5 | X9 new feature |
 
 `P1` landed Pointer, Pan and Zoom; `P2` the Guide tool; `P3` Artistic Text,
@@ -186,9 +186,10 @@ editing and Mesh Warp. **`P5` landed Picture Frame with all fourteen of its
 shapes, Picture, Square Crop, Irregular Crop and QR Code** — eighteen of the
 twenty-six rows above have now landed, and the eight that have not are on the
 rail, disabled, each saying the phase that brings it. A tool's own context
-toolbar landed with it. The eight still owed are Table, Chart, Calendar and
+toolbar landed with it. The eight still owed were Table, Chart, Calendar and
 Connector (`P7`), Fill, Transparency and Shadow (`P6`), and Hyperlink
-(`P8`).
+(`P8`) — **all twenty-six have landed now**, Hyperlink last, in section
+**M**.
 
 Rows and rail slots are not the same count: the rail is 19 slots because
 eight of them are flyouts, and Smart Shapes alone holds 24 members. Text on a
@@ -523,10 +524,19 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
       because they wait on `exec()`. Between the three there is no object
       operation whose undo entry nothing asserts. Edit ▸ Undo History shows
       the named stack.
-- [ ] Hyperlink any object; a panel listing every hyperlink in the publication `P8`
-      <br>The Hyperlink tool is `P8` in section **B** and §9.32, and PDF is
-      where a hyperlink goes, so this line is `P8`'s rather than this
-      section's phase.
+- [x] Hyperlink any object; a panel listing every hyperlink in the publication `P8`
+      <br>`P8` tagged this line and landed only the PDF end of it. Section
+      **M** finished it: `Doc::linkKind()` reads one stored string as §9.32's
+      six kinds of target — a page, a named object, a web page, an email
+      address, a file or one of PDF's own named actions — the Hyperlink tool
+      gives a link to whatever it is clicked on, §9.32's bar and §14.41's
+      dialog are the same operation on the same model, and §14.42's
+      **Hyperlink Manager** lists every link in the publication in page order
+      with Edit, Remove and a Go To that turns to the object. The writer emits
+      the right PDF for each kind rather than a URI with one of our prefixes
+      in it, the Tooltip becomes the annotation's `/Contents`, and an anchor
+      whose object has gone produces no annotation rather than a hole in the
+      page.
 
 ## J. Publishing and sharing `P8`
 
@@ -740,18 +750,19 @@ saying so on JAN-163.
 ## M. What is still owed after `P9`
 
 `P9` was the last planned phase, so this is the list — written down, because a
-list of fourteen boxes at the bottom of a 700-line document is a list nobody
-reads, and because writing it down is what stops it growing. **None of these
+list of boxes at the bottom of a 700-line document is a list nobody reads, and
+because writing it down is what stops it growing. **None of these
 belongs to section K or L**; every one is a line an earlier phase tagged and
 did not land, or one that is waiting on a decision.
 
 `tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt` asserts that the
-window's disabled commands are **exactly** the first four of these, so this
-list cannot drift from the application without a test failing.
+window's disabled commands are **exactly** the ones named here as still
+disabled, so this list cannot drift from the application without a test
+failing. A line that lands comes out of this table and is ticked in the
+section it belongs to.
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| **Hyperlink** any object, and the panel listing them | I, B, §9.32 | `P8` tagged it and did not land it. The PDF writer already emits link annotations and `PageObject::link` already carries the target; the tool, the dialog and the panel are missing. The nearest thing to finished of these four. |
 | X9's **multi-page view** (1×2 … 3×3) | §3's View menu | Several pages on screen at once. A change to how `CanvasView` lays the page out, not a menu item. |
 | The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
 | Format ▸ **OpenType Features** | §3, §11.3's Character panel | Needs `QFont::setFeature` (Qt 6.7), a field on `Text::CharFormat` and a renderer that passes it through — a format change rather than a menu. Its submenu says so rather than being empty. |

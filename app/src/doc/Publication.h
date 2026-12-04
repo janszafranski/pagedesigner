@@ -332,9 +332,18 @@ struct PageObject
 
     /** Where this object links to, for a PDF link annotation and for the
      *  hyperlinked contents list `Content::TocSettings::hyperlinks` asks for.
-     *  A `#` and a page number — "#4" — is a link within the publication;
-     *  anything else is a URL. */
+     *  One string, six readings — see `Doc::linkKind()` in Hyperlink.h. A `#`
+     *  and a page number — "#4" — is a link within the publication, as it has
+     *  been since `P1`; anything with no prefix is a URL, as it also has
+     *  been. */
     QString link;
+    /** §9.32's Tooltip: what the PDF viewer shows over the link. Written as
+     *  the annotation's `/Contents`, which is the key viewers read for it. */
+    QString linkTooltip;
+    /** §9.32's Open In, for the kinds where the format has somewhere to put
+     *  it — a File link becomes a `/Launch` action, which is the one PDF
+     *  action with a `/NewWindow` entry. */
+    bool linkNewWindow = false;
 
     /** What generated this object's text, for a text frame that holds a
      *  contents list or an index rather than something a person typed. The
@@ -1416,6 +1425,53 @@ public:
      *  uses, then one per spot ink. What a separated print run and `P8`'s
      *  preflight read. */
     QStringList plates() const;
+
+    // --- hyperlinks (parity I, UI spec §9.32) -----------------------------
+    // Implemented in Hyperlink.cpp with the encoding of a target, because
+    // Publication.cpp is long enough already. It is the same class.
+
+    /** Where an object is, for the two operations that are about the whole
+     *  publication rather than about the page being edited. */
+    struct ObjectSite
+    {
+        QString objectId;
+        QString name;
+        /** The page index, or -1 for an object on a master. */
+        int page = -1;
+        /** The master's id, for an object on one. */
+        QString masterId;
+        /** The right-hand component of a dual master. */
+        bool masterRight = false;
+        /** Where it is, in words: "Page 4", "Master A", "Master A (right)". */
+        QString where;
+    };
+    struct LinkSite : ObjectSite
+    {
+        QString link;
+        QString tooltip;
+        bool newWindow = false;
+    };
+
+    /** Every hyperlink in the publication, the pages in order and then the
+     *  masters — what the Hyperlink Manager lists (parity I). */
+    QVector<LinkSite> hyperlinks() const;
+    /** The objects a §9.32 Anchor target may name: every **named** object,
+     *  anywhere in the publication. An object has a name when a person has
+     *  given it one, which is exactly the set worth offering as a target. */
+    QVector<ObjectSite> anchorTargets() const;
+    /** Give @a id the link @a link, with §9.32's tooltip and Open In. An
+     *  empty @a link takes the link away. Searches the whole publication
+     *  rather than the page being edited, so the Hyperlink Manager can edit a
+     *  link on a page the window is not on. False when @a id is not there, or
+     *  when nothing changed. */
+    bool setHyperlink(const QString &id, const QString &link, const QString &tooltip = QString(),
+                      bool newWindow = false);
+    bool removeHyperlink(const QString &id) { return setHyperlink(id, QString()); }
+    /** The one-based page a `@objectId` anchor resolves to, or 0 for an
+     *  anchor whose object has gone. An object on a master resolves to the
+     *  first page that master is on: a master is not somewhere a reader can
+     *  be sent. */
+    int pageForAnchor(const QString &objectId) const;
 
     // --- object styles (parity H) -----------------------------------------
     const QVector<ObjectStyle> &objectStyles() const { return m_objectStyles; }

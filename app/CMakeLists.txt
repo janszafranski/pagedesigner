@@ -101,6 +101,8 @@ set(APP_SOURCES
     src/doc/Curve.h
     src/doc/Effects.cpp
     src/doc/Effects.h
+    src/doc/Hyperlink.cpp
+    src/doc/Hyperlink.h
     src/doc/Imposition.cpp
     src/doc/Imposition.h
     src/doc/MeshWarp.cpp

@@ -1943,7 +1943,11 @@ to leave empty. Every control in §4 to §11 has a string, and
 ## 14. Modal studios and dialogs
 
 Not panels. Each is a window, each is listed here so `P1` knows what is a
-panel and what is not, and each has its own task in a later phase.
+panel and what is not, and each has its own task in a later phase. A phase of
+`M` is a window that was not specified until the work in
+`docs/FEATURE-PARITY.md` section **M** needed it — `P9` was the last planned
+phase, so what came after it is named after the list rather than after a
+phase.
 
 | # | Window | Opened from | Phase | Shape |
 | --- | --- | --- | --- | --- |
@@ -1986,6 +1990,8 @@ panel and what is not, and each has its own task in a later phase.
 | 14.38 | Replace Colour | Format and Tools menus, Swatches panel | P6 | the colour to replace, the colour to replace it with, and how many uses will change (`x9` p. 96) |
 | 14.39 | Object Style | Format ▸ Object Style ▸ Save as Style… | P6 | the style's name and category, and which attributes it carries — fill, line, transparency, effects, border (`x5` p. 216) |
 | 14.40 | Colour Management | Tools ▸ Options, Publication Setup ▸ Intent | P6 | whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space |
+| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink |
+| 14.42 | Hyperlink Manager | §9.32 | M | every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I) |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog
 

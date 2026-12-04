@@ -180,6 +180,16 @@ private:
     bool wireObjectControl(const QString &rowId, const QString &label, QWidget *widget);
     /** The objects the Arrange commands act on — the canvas's selection. */
     QStringList objectTargets() const;
+    /** Insert ▸ Hyperlink…, the Hyperlink tool's click and §9.32's Apply:
+     *  §14.41's dialog over the selection, with a hint when there is nothing
+     *  selected to link. */
+    void editHyperlink();
+    /** §9.32's Hyperlink Manager: the list of every link in the publication,
+     *  which turns the window to the one chosen (parity I). */
+    void openHyperlinkManager();
+    /** Refill §9.32's Target with the targets of the kind its Target Kind
+     *  names — the one control on that bar whose contents are not fixed. */
+    void refreshHyperlinkBar();
 
     // --- pictures (section G, `P5`; MainWindowPictures.cpp) ---------------
     /** The Insert, Edit, File and Tools menu items that act on a picture or a

@@ -598,6 +598,11 @@ void MainWindow::refreshContextToolbar()
         m_contextBar->addWidget(w);
     }
     m_contextBar->setWindowTitle(row->title);
+    // §9.32's Target and Open In both depend on its Target Kind, which is the
+    // control before them — so they are put in step once the whole row
+    // exists rather than as each is built.
+    if (row->id == QLatin1String("hyperlink"))
+        refreshHyperlinkBar();
 }
 
 bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
@@ -1560,6 +1565,10 @@ void MainWindow::buildToolsRail()
         QStringLiteral("table"),         QStringLiteral("chart"),
         QStringLiteral("calendar"),      QStringLiteral("connector"),
         QStringLiteral("elbow-connector"), QStringLiteral("connection-point"),
+        // §9.32's Hyperlink tool: a click gives the object it hits a link
+        // (parity I). It draws nothing, which is why it is the one tool here
+        // with no gesture of its own.
+        QStringLiteral("hyperlink"),
     };
     // §9.16's fourteen frame shapes are all live, because they are one tool
     // drawing a different outline — so the list comes from the frame table

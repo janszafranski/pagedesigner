@@ -12975,6 +12975,20 @@
       "openedFrom": "Tools ▸ Options, Publication Setup ▸ Intent",
       "phase": "P6",
       "shape": "whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space"
+    },
+    {
+      "section": "14.41",
+      "window": "Hyperlink",
+      "openedFrom": "Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32",
+      "phase": "M",
+      "shape": "§9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink"
+    },
+    {
+      "section": "14.42",
+      "window": "Hyperlink Manager",
+      "openedFrom": "§9.32",
+      "phase": "M",
+      "shape": "every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I)"
     }
   ],
   "counts": {

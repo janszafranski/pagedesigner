@@ -1159,6 +1159,22 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // The Hyperlink tool (§9.32, parity I): a click on an object selects it
+    // and asks for the link. It has no drag — a hyperlink is a property of
+    // something that is already on the page, not a thing that is drawn.
+    if (m_tool == QLatin1String("hyperlink")) {
+        m_drag = Drag::None;
+        const QString hit = objectAt(page);
+        if (hit.isEmpty()) {
+            setSelection({});
+            Q_EMIT hint(QStringLiteral("Click an object to give it a link."));
+            return;
+        }
+        setSelection({hit});
+        Q_EMIT hyperlinkRequested(hit);
+        return;
+    }
+
     // The `P5` picture tools: the two crop tools, and panning a picture
     // inside its frame (CanvasPictures.cpp). They come before the `P4` tools
     // because a crop tool's press on a resize handle is a crop and not a
@@ -1430,6 +1446,21 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         break;
     }
     case Drag::None:
+        break;
+
+    // The sixteen remaining drags never reach this switch, because each is
+    // claimed and returned true for by one of the four handlers at the top of
+    // this function: toolMove() takes Freehand, PenHandle, CurveNode,
+    // CurveHandle, ShapeSlider, MeshNode, Rotate, Shear, Pivot and Lasso;
+    // pictureMove() takes CropHandle, CropNode and PanPicture; colourMove()
+    // takes FillHandle, FillPath and ShadowHandle. (WrapNode and DragText are
+    // the two that return from the explicit ifs above.)
+    //
+    // So this is a documented default rather than a silent fall-through, and
+    // deliberately not sixteen empty cases: a handler is where a new drag kind
+    // gets added, and if one ever declines a drag it started, doing nothing
+    // with the pointer is the right answer.
+    default:
         break;
     }
 }
@@ -1852,6 +1883,18 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 
     case Drag::Pan:
     case Drag::None:
+        break;
+
+    // The release path's half of the same split documented in
+    // mouseMoveEvent(): the sixteen drags missing from this switch are each
+    // claimed by one of the four handlers above, which return true for their
+    // own and leave `was` alone otherwise. toolRelease() takes Freehand,
+    // PenHandle, CurveNode, CurveHandle, ShapeSlider, MeshNode, Rotate, Shear,
+    // Pivot and Lasso; pictureRelease() takes CropHandle, CropNode and
+    // PanPicture; colourRelease() takes FillHandle, FillPath and ShadowHandle.
+    // Each of those does its own breakMerge() and cursor reset, which is why
+    // there is nothing left here to do for them.
+    default:
         break;
     }
     m_dragOriginals.clear();

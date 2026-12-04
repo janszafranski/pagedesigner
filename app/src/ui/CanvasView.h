@@ -440,6 +440,10 @@ Q_SIGNALS:
      *  by a click on the canvas, and a click is the only thing that tells the
      *  two apart from an ordinary selection. */
     void objectClicked(const QString &id, const QPointF &pagePoint);
+    /** The Hyperlink tool was clicked on @a id (§9.32). The window opens the
+     *  dialog: the canvas knows what was clicked and the window knows what a
+     *  dialog is, and this is the line between them. */
+    void hyperlinkRequested(const QString &id);
     /** The Guide tool's selection changed. */
     void guideSelectionChanged();
     /** The pointer moved to @a pagePoint — the status bar's cursor readout. */
