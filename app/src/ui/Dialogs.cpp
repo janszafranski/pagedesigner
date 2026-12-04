@@ -3,6 +3,7 @@
 #include "../doc/Hyperlink.h"
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
+#include "../pic/ImageStore.h"
 #include "ColourDialogs.h"
 
 #include <QCheckBox>
@@ -68,6 +69,13 @@ QString describe(const Doc::PageSetup &setup, int pageCount)
 }
 
 } // namespace
+
+// ------------------------------------------------------ the picture filter
+
+QString pictureFilter()
+{
+    return Pic::openFilter();
+}
 
 // ------------------------------------------------------- §14.2 page setup
 

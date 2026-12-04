@@ -18,7 +18,21 @@ class UndoStack;
 // else, and because a dialog written inside MainWindow is a dialog nobody can
 // find. Each returns true when it changed the publication — as one undo entry,
 // which it pushes itself.
+//
+// `pictureFilter()` is the one thing here that is not a dialog: it is the file
+// filter every dialog that asks the user for a picture puts in its Open box,
+// and it lives in this header because a dialog in some other file needs it too.
 namespace Dialogs {
+
+/** The file filter for any dialog that asks the user to choose a picture —
+ *  Insert ▸ Picture, but also the Bitmap Fill picker and Border from a Picture.
+ *
+ *  It is `Pic::openFilter()` and nothing else, on purpose: `Pic::formats()` is
+ *  the one answer to "what can this installation place", so a dialog that
+ *  spells its own shorter list out would offer the user less than the reader
+ *  behind it can read, and would quietly leave out a format that arrives with
+ *  a new plug-in (JAN-259). */
+QString pictureFilter();
 
 /** §14.2 Publication Setup: the publication type, the stock size, orientation,
  *  facing and dual master pages, bleed, and the margins. */

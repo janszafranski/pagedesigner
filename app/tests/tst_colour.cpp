@@ -10,6 +10,7 @@
 #include "doc/Publication.h"
 #include "pic/ImageStore.h"
 #include "pic/Texture.h"
+#include "ui/Dialogs.h"
 #include "ui/Filters.h"
 #include "ui/Paint.h"
 #include "ui/Render.h"
@@ -18,6 +19,7 @@
 #include <QSet>
 #include <QFile>
 #include <QJsonDocument>
+#include <QTemporaryDir>
 #include <QTest>
 
 using Ink::Colour;
@@ -105,6 +107,7 @@ private Q_SLOTS:
 
     void instantThreeDWorksOnArtisticTextToo();
     void aBorderFromTheUsersOwnPictureKeepsItsColours();
+    void thePicturePickersAskTheFormatTable();
 
     // --- what the phase was set ---
     void aCmykDocumentWithTwoSpotsSeparatesWithNoDrift();
@@ -1991,6 +1994,60 @@ void TestColour::aBorderFromTheUsersOwnPictureKeepsItsColours()
         }
     }
     QVERIFY(anyBlue);
+}
+
+void TestColour::thePicturePickersAskTheFormatTable()
+{
+    // JAN-259. The Bitmap Fill picker and Border from a Picture each spelled
+    // out "*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp" of their own, so a
+    // GIF logo or an SVG mark that Insert ▸ Picture places happily could not
+    // be chosen as a fill or a border — although `Pic::read()`, the reader
+    // both dialogs hand the chosen path to, reads them. Both now ask one
+    // filter, and that filter is the format table.
+    const QString filter = Dialogs::pictureFilter();
+    QCOMPARE(filter, Pic::openFilter());
+    for (const Pic::Format &format : Pic::formats()) {
+        const QString glob = QStringLiteral("*.%1").arg(format.suffixes.first());
+        QCOMPARE(filter.contains(glob), format.canRead);
+    }
+    // The two the literal left out, named rather than left to the loop.
+    QVERIFY(filter.contains(QStringLiteral("*.gif")));
+    QVERIFY(filter.contains(QStringLiteral("*.svg")));
+
+    // And an SVG the picker now offers really does become a border: what the
+    // dialog does with the chosen path is read it and embed it, which is this.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("mark.svg"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"8\" "
+               "viewBox=\"0 0 16 8\">"
+               "<rect width=\"16\" height=\"8\" fill=\"#c82828\"/></svg>");
+    file.close();
+
+    const Pic::Bits bits = Pic::read(path);
+    QVERIFY2(!bits.image.isNull(), qPrintable(bits.error));
+
+    QScopedPointer<Doc::Publication> p(blank());
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(40, 40, 120, 60);
+    o.fill = Ink::Fill::solid(Colour::rgb(1, 1, 1));
+    o.border.name = QStringLiteral("asset:%1").arg(p->addAsset(Pic::toDataUri(bits.image)));
+    o.border.width = 10;
+    o.border.colour = Colour::none();
+    const QString id = p->addObject(o);
+
+    const QImage image = renderObject(p.data(), id, 1.0, 14);
+    bool red = false;
+    for (int y = 0; y < image.height() && !red; ++y) {
+        for (int x = 0; x < image.width() && !red; ++x) {
+            const QColor c = image.pixelColor(x, y);
+            red = c.red() > 150 && c.green() < 100 && c.blue() < 100;
+        }
+    }
+    QVERIFY(red);
 }
 
 // -------------------------------------------------- what the phase was set
