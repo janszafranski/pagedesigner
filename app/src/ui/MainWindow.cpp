@@ -19,6 +19,7 @@
 #include "ContentPanels.h"
 #include "ImagesPanel.h"
 #include "LayersPanel.h"
+#include "PreflightPanel.h"
 #include "ColourDialogs.h"
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
@@ -56,6 +57,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QToolBar>
@@ -1698,6 +1700,13 @@ void MainWindow::buildStudio()
             } else if (name == QLatin1String("Layers")) {
                 m_layersPanel = new LayersPanel(tabs);
                 built = m_layersPanel;
+            } else if (name == QLatin1String("Preflight")) {
+                m_preflightPanel = new PreflightPanel(tabs);
+                connect(m_preflightPanel, &PreflightPanel::goToObject, this,
+                        &MainWindow::goToObject);
+                connect(m_preflightPanel, &PreflightPanel::fullReportRequested, this,
+                        [this] { showPreflight(); });
+                built = m_preflightPanel;
 
             } else if (name == QLatin1String("Character")) {
                 m_characterPanel = new CharacterPanel(tabs);
@@ -1968,7 +1977,15 @@ void MainWindow::buildCanvasArea()
     grid->addWidget(m_canvas, 1, 1);
     grid->setRowStretch(1, 1);
     grid->setColumnStretch(1, 1);
-    setCentralWidget(m_canvasArea);
+
+    // The canvas and §14.27's Print/PDF Preview, one at a time. The preview
+    // is a *mode* and not a window, so it replaces the canvas here rather
+    // than floating over it — which is what lets it have toolbars of its own
+    // above the sheet.
+    m_centre = new QStackedWidget(this);
+    m_centre->setObjectName(QStringLiteral("centre"));
+    m_centre->addWidget(m_canvasArea);
+    setCentralWidget(m_centre);
 
     connect(m_canvas, &CanvasView::pointerMoved, this, [this](const QPointF &page) {
         m_hRuler->setPointerPosition(page.x());
@@ -2762,6 +2779,7 @@ void MainWindow::connectActions()
     connectTextActions();
     connectObjectActions();
     connectPictureActions();
+    connectOutputActions();
     connectColourActions();
     connectContentActions();
     connectAttributeControls();
@@ -3840,6 +3858,8 @@ void MainWindow::adopt(Doc::Publication *publication)
     if (m_layersPanel) {
         m_layersPanel->setCanvas(m_canvas);
         m_layersPanel->setPublication(m_publication, m_undo);
+    if (m_preflightPanel)
+        m_preflightPanel->setPublication(m_publication, m_undo);
     }
     if (m_imagesPanel) {
         m_imagesPanel->setCanvas(m_canvas);

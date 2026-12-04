@@ -1,0 +1,348 @@
+#include "PreflightPanel.h"
+
+#include "../IconLoader.h"
+#include "../doc/UndoStack.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QMessageBox>
+#include <QScrollArea>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+namespace {
+
+QToolButton *button(QWidget *parent, const QString &name, const QString &text,
+                    const QString &icon, const QString &tip)
+{
+    auto *b = new QToolButton(parent);
+    b->setObjectName(name);
+    b->setText(text);
+    b->setToolTip(tip);
+    b->setIcon(Icons::icon(icon));
+    b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    b->setAutoRaise(true);
+    return b;
+}
+
+} // namespace
+
+QString PreflightPanel::fixDescription(const QString &code)
+{
+    // The specification's "the kinds with one obvious fix", read strictly.
+    // A kind is here only when there is exactly one thing a reasonable
+    // person would do; everything else is left to a person who can see the
+    // page.
+    if (code == QLatin1String("picture.out-of-date"))
+        return QStringLiteral("Re-read the pictures that have changed on disk");
+    if (code == QLatin1String("text.generated-stale"))
+        return QStringLiteral("Build the contents list and the index");
+    if (code == QLatin1String("geometry.short-bleed"))
+        return QStringLiteral("Extend the object out to the bleed");
+    if (code == QLatin1String("geometry.hairline"))
+        return QStringLiteral("Make the line a hairline, so it prints as thin as the "
+                              "device can manage");
+    if (code == QLatin1String("document.booklet-page-count"))
+        return QStringLiteral("Add blank pages to make a multiple of four");
+    return QString();
+}
+
+PreflightPanel::PreflightPanel(QWidget *parent) : QWidget(parent)
+{
+    setObjectName(QStringLiteral("preflightPanel"));
+    for (const Out::Check &check : Out::checks())
+        m_enabled.insert(check.code);
+    build();
+}
+
+void PreflightPanel::build()
+{
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
+
+    auto *top = new QHBoxLayout;
+    m_severity = new QComboBox(this);
+    m_severity->setObjectName(QStringLiteral("preflightSeverity"));
+    m_severity->addItem(QStringLiteral("Errors"), int(Out::Severity::Error));
+    m_severity->addItem(QStringLiteral("Warnings"), int(Out::Severity::Warning));
+    m_severity->addItem(QStringLiteral("All"), -1);
+    m_severity->setCurrentIndex(2);
+    m_severity->setToolTip(QStringLiteral("Which severities to list"));
+    top->addWidget(m_severity, 1);
+    auto *checkNow = button(this, QStringLiteral("preflightCheckNow"),
+                            QStringLiteral("Check Now"), QStringLiteral("act-check-now"),
+                            QStringLiteral("Run the checks again"));
+    top->addWidget(checkNow);
+    layout->addLayout(top);
+
+    m_tree = new QTreeWidget(this);
+    m_tree->setObjectName(QStringLiteral("preflightPanelTree"));
+    m_tree->setColumnCount(2);
+    m_tree->setHeaderLabels({QStringLiteral("Issue"), QStringLiteral("Page")});
+    m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_tree->header()->setStretchLastSection(false);
+    m_tree->header()->resizeSection(1, 64);
+    layout->addWidget(m_tree, 1);
+
+    m_summary = new QLabel(this);
+    m_summary->setObjectName(QStringLiteral("preflightPanelSummary"));
+    m_summary->setWordWrap(true);
+    m_summary->setStyleSheet(QStringLiteral("color: palette(placeholder-text)"));
+    layout->addWidget(m_summary);
+
+    auto *row = new QHBoxLayout;
+    m_goTo = button(this, QStringLiteral("preflightGoToObject"),
+                    QStringLiteral("Go to Object"), QStringLiteral("act-go-to-object"),
+                    QStringLiteral("Turn to the page and select the object"));
+    m_fix = button(this, QStringLiteral("preflightFix"), QStringLiteral("Fix"),
+                   QStringLiteral("act-fix"),
+                   QStringLiteral("Only for the kinds with one obvious fix"));
+    m_help = button(this, QStringLiteral("preflightHelp"), QStringLiteral("Help"),
+                    QStringLiteral("act-help"),
+                    QStringLiteral("What this check looks for, and what to do"));
+    auto *checks = button(this, QStringLiteral("preflightChecks"),
+                          QStringLiteral("Checks"), QStringLiteral("act-checks"),
+                          QStringLiteral("Which checks run, and against which profile"));
+    row->addWidget(m_goTo);
+    row->addWidget(m_fix);
+    row->addWidget(m_help);
+    row->addWidget(checks);
+    row->addStretch();
+    layout->addLayout(row);
+
+    const auto activate = [this] {
+        if (const Out::Issue *issue = currentIssue())
+            if (!issue->objectId.isEmpty() && issue->page >= 0)
+                Q_EMIT goToObject(issue->objectId, issue->page);
+    };
+    connect(m_tree, &QTreeWidget::itemActivated, this, [activate] { activate(); });
+    connect(m_goTo, &QToolButton::clicked, this, [activate] { activate(); });
+    connect(m_tree, &QTreeWidget::currentItemChanged, this,
+            [this] { refreshButtons(); });
+    connect(checkNow, &QToolButton::clicked, this, &PreflightPanel::refresh);
+    connect(m_severity, &QComboBox::currentIndexChanged, this, [this] { fill(); });
+    connect(m_fix, &QToolButton::clicked, this, &PreflightPanel::applyFix);
+    connect(m_help, &QToolButton::clicked, this, [this] {
+        const Out::Issue *issue = currentIssue();
+        if (!issue)
+            return;
+        const Out::Check *check = Out::check(issue->code);
+        QMessageBox::information(
+            this, QStringLiteral("Preflight"),
+            QStringLiteral("<b>%1</b><p>%2</p><p>%3</p>")
+                .arg(issue->message,
+                     issue->detail.isEmpty() ? QStringLiteral("—") : issue->detail,
+                     check ? QStringLiteral("This check looks for: %1.").arg(check->what)
+                           : QString()));
+    });
+    connect(checks, &QToolButton::clicked, this, &PreflightPanel::chooseChecks);
+
+    refreshButtons();
+}
+
+void PreflightPanel::setPublication(Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (m_publication)
+        disconnect(m_publication, nullptr, this, nullptr);
+    m_publication = publication;
+    m_undo = undo;
+    if (m_publication)
+        connect(m_publication, &Doc::Publication::changed, this,
+                &PreflightPanel::refresh);
+    refresh();
+}
+
+void PreflightPanel::refresh()
+{
+    if (!m_publication) {
+        m_report = Out::Report();
+        fill();
+        return;
+    }
+    m_report = Out::run(m_publication, Out::Profile::byId(m_profileId), m_enabled);
+    fill();
+}
+
+void PreflightPanel::fill()
+{
+    m_tree->clear();
+    m_issues.clear();
+    const int wanted = m_severity->currentData().toInt();
+
+    QTreeWidgetItem *group = nullptr;
+    Out::Severity groupSeverity = Out::Severity::Error;
+    for (const Out::Issue &issue : m_report.issues) {
+        if (wanted >= 0 && int(issue.severity) != wanted)
+            continue;
+        // Grouped by severity, then by kind, which is what the specification
+        // asks for and is also the order a person fixes them in.
+        if (!group || groupSeverity != issue.severity) {
+            group = new QTreeWidgetItem(m_tree);
+            groupSeverity = issue.severity;
+            group->setFirstColumnSpanned(true);
+            group->setExpanded(true);
+        }
+        auto *item = new QTreeWidgetItem(group);
+        item->setText(0, issue.message);
+        item->setText(1, issue.page >= 0 ? m_publication->pageNumberText(issue.page)
+                                         : QStringLiteral("—"));
+        item->setToolTip(0, issue.detail.isEmpty() ? issue.message : issue.detail);
+        item->setData(0, Qt::UserRole, m_issues.size());
+        m_issues.append(issue);
+    }
+    // The headings are written after the loop, so each knows how many it has.
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *heading = m_tree->topLevelItem(i);
+        if (heading->childCount() == 0)
+            continue;
+        const Out::Issue &first = m_issues.at(heading->child(0)->data(0, Qt::UserRole).toInt());
+        heading->setText(0, QStringLiteral("%1 (%2)")
+                                .arg(Out::severityName(first.severity))
+                                .arg(heading->childCount()));
+    }
+
+    m_summary->setText(m_report.summary());
+    refreshButtons();
+}
+
+const Out::Issue *PreflightPanel::currentIssue() const
+{
+    QTreeWidgetItem *item = m_tree->currentItem();
+    if (!item || item->parent() == nullptr)
+        return nullptr;
+    const int index = item->data(0, Qt::UserRole).toInt();
+    return index >= 0 && index < m_issues.size() ? &m_issues.at(index) : nullptr;
+}
+
+void PreflightPanel::refreshButtons()
+{
+    const Out::Issue *issue = currentIssue();
+    m_goTo->setEnabled(issue && !issue->objectId.isEmpty() && issue->page >= 0);
+    m_help->setEnabled(issue != nullptr);
+    const QString fix = issue ? fixDescription(issue->code) : QString();
+    m_fix->setEnabled(!fix.isEmpty() && m_undo);
+    m_fix->setToolTip(fix.isEmpty()
+                          ? QStringLiteral("This one has no single obvious fix — it needs "
+                                           "a decision that only you can make.")
+                          : fix);
+}
+
+void PreflightPanel::applyFix()
+{
+    const Out::Issue *issue = currentIssue();
+    if (!issue || !m_publication || !m_undo)
+        return;
+    const QString code = issue->code;
+    const QString objectId = issue->objectId;
+    const QString fix = fixDescription(code);
+    if (fix.isEmpty())
+        return;
+
+    m_undo->begin();
+    bool changed = false;
+    if (code == QLatin1String("picture.out-of-date")) {
+        changed = m_publication->updateChangedPictures() > 0;
+    } else if (code == QLatin1String("text.generated-stale")) {
+        changed = m_publication->updateGeneratedText() > 0;
+    } else if (code == QLatin1String("document.booklet-page-count")) {
+        const int padded = Doc::Impose::paddedBookletPages(m_publication->pageCount());
+        changed = m_publication->addPages(padded - m_publication->pageCount()) >= 0;
+    } else if (const Doc::PageObject *object = m_publication->object(objectId)) {
+        Doc::PageObject edited = *object;
+        if (code == QLatin1String("geometry.hairline")) {
+            edited.line.hairline = true;
+            changed = true;
+        } else if (code == QLatin1String("geometry.short-bleed")) {
+            // Out to the bleed on whichever sides it already crosses, and no
+            // further: an object that bleeds off the top should not be made
+            // to bleed off the foot as well.
+            const Doc::PageSetup setup = m_publication->setup();
+            const double bleed = setup.bleed > 0 ? setup.bleed : 3.0;
+            QRectF box = edited.box;
+            if (box.left() < 0)
+                box.setLeft(-bleed);
+            if (box.top() < 0)
+                box.setTop(-bleed);
+            if (box.right() > setup.width)
+                box.setRight(setup.width + bleed);
+            if (box.bottom() > setup.height)
+                box.setBottom(setup.height + bleed);
+            edited.box = box;
+            changed = box != object->box;
+        }
+        if (changed)
+            m_publication->updateObject(edited);
+    }
+
+    if (changed)
+        m_undo->commit(fix);
+    else
+        m_undo->abandon();
+    refresh();
+}
+
+void PreflightPanel::chooseChecks()
+{
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("preflightChecksDialog"));
+    dialog.setWindowTitle(QStringLiteral("Preflight Checks"));
+    dialog.resize(520, 560);
+    auto *layout = new QVBoxLayout(&dialog);
+
+    auto *profile = new QComboBox(&dialog);
+    profile->setObjectName(QStringLiteral("preflightPanelProfile"));
+    for (const Out::Profile &entry : Out::Profile::builtIn()) {
+        profile->addItem(entry.name, entry.id);
+        profile->setItemData(profile->count() - 1, entry.what, Qt::ToolTipRole);
+        if (entry.id == m_profileId)
+            profile->setCurrentIndex(profile->count() - 1);
+    }
+    layout->addWidget(new QLabel(QStringLiteral("Check against:"), &dialog));
+    layout->addWidget(profile);
+
+    auto *scroll = new QScrollArea(&dialog);
+    scroll->setWidgetResizable(true);
+    auto *inner = new QWidget(scroll);
+    auto *list = new QVBoxLayout(inner);
+    QHash<QString, QCheckBox *> boxes;
+    QString category;
+    for (const Out::Check &check : Out::checks()) {
+        if (check.category != category) {
+            category = check.category;
+            auto *heading = new QLabel(QStringLiteral("<b>%1</b>").arg(category), inner);
+            list->addWidget(heading);
+        }
+        auto *box = new QCheckBox(check.what, inner);
+        box->setObjectName(QStringLiteral("check:") + check.code);
+        box->setChecked(m_enabled.contains(check.code));
+        box->setToolTip(QStringLiteral("%1 — %2")
+                            .arg(check.code, Out::severityName(check.severity)));
+        boxes.insert(check.code, box);
+        list->addWidget(box);
+    }
+    list->addStretch();
+    scroll->setWidget(inner);
+    layout->addWidget(scroll, 1);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                         &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_profileId = profile->currentData().toString();
+    m_enabled.clear();
+    for (auto it = boxes.constBegin(); it != boxes.constEnd(); ++it)
+        if (it.value()->isChecked())
+            m_enabled.insert(it.key());
+    refresh();
+}

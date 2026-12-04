@@ -9,6 +9,8 @@
 #include <QMainWindow>
 
 #include "MergeDialogs.h"
+#include "OutputDialogs.h"
+#include "PrintPreview.h"
 
 #include <functional>
 #include <QPointer>
@@ -29,6 +31,7 @@ class FontsPanel;
 class ImagesPanel;
 class LayersPanel;
 class PagesPanel;
+class PreflightPanel;
 class ParagraphPanel;
 class TextStylesPanel;
 class TransformPanel;
@@ -40,6 +43,7 @@ class QComboBox;
 class QLabel;
 class QSpinBox;
 class QToolBar;
+class QStackedWidget;
 class QToolButton;
 
 /** The application window.
@@ -319,6 +323,36 @@ private:
     /** Connect the View menu's toggles to the canvas's view options. */
     void connectViewOptions();
 
+    // --- the output (section J, `P8`; MainWindowOutput.cpp) --------------
+    /** The File menu's Preflight, Print, Print/PDF Preview, the five exports,
+     *  Collect for Output and Send by Email, and the Canva import. Its own
+     *  method for the same reason the text, object, picture, content and
+     *  colour ones are: a menu's worth of commands is its own subject. */
+    void connectOutputActions();
+    /** §14.21, shown beside the page rather than over it so an issue can be
+     *  clicked through to and then fixed. */
+    void showPreflight();
+    /** §14.22, and the run that follows it. */
+    void printDialog();
+    /** Send @a job to the printer it names. Returns false having said why. */
+    bool runPrint(const Out::Job &job);
+    /** §14.27's mode: the canvas is swapped out for the preview. */
+    void enterPrintPreview(const Out::Job &job);
+    void leavePrintPreview();
+    bool isPreviewing() const;
+    /** §14.23. */
+    void publishPdfDialog();
+    void exportPictureDialog();
+    void exportEbookDialog();
+    void exportEpsDialog();
+    void exportForCanvaDialog();
+    void importFromCanvaDialog();
+    void collectForOutputDialog();
+    void sendByEmail();
+    /** The job the dialogs open on: the publication's own imposition, the
+     *  bleed it has, and press marks when it is a CMYK job. */
+    Out::Job defaultJob() const;
+
     void newPublication();
     void openDialog();
     void importPagePlus();
@@ -348,6 +382,12 @@ private:
     Ruler *m_hRuler = nullptr;
     Ruler *m_vRuler = nullptr;
     QWidget *m_canvasArea = nullptr;
+    /** The canvas and §14.27's preview, one at a time. The preview is a mode
+     *  rather than a window (UI spec §14.27), so it replaces the canvas in
+     *  the central widget rather than floating over it. */
+    QStackedWidget *m_centre = nullptr;
+    PrintPreview *m_preview = nullptr;
+    QPointer<OutputDialogs::PreflightDialog> m_preflight;
 
     QToolBar *m_standardBar = nullptr;
     QToolBar *m_attributesBar = nullptr;
@@ -377,6 +417,7 @@ private:
     QHash<QString, QWidget *> m_panels;
     PagesPanel *m_pagesPanel = nullptr;
     LayersPanel *m_layersPanel = nullptr;
+    PreflightPanel *m_preflightPanel = nullptr;
     ImagesPanel *m_imagesPanel = nullptr;
     CharacterPanel *m_characterPanel = nullptr;
     ParagraphPanel *m_paragraphPanel = nullptr;

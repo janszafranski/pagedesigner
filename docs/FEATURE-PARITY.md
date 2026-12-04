@@ -472,17 +472,17 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
 
 ## J. Publishing and sharing `P8`
 
-- [ ] **Preflight check**: the problems X9 reports — overflowing text, missing or low-resolution pictures, objects off the page or in the bleed, RGB in a CMYK job, missing fonts, overprint issues — each one clickable through to the object
-- [ ] **Interactive Print/PDF Preview**: imposition, tiling, scaling, fit-to-page, thumbnails, mail-merge record stepping, print/PDF from inside the preview
-- [ ] **Printing**: printer selection, page range, copies, collation, scale, tile, print selection, separations, crop and registration marks, bleed
-- [ ] **Publish PDF**: profiles and options including **PDF/X-1**, **PDF/X-1a**, **PDF/X-3**, and X9's **PDF/X-4** and **PDF/X-5** (which carry transparency)
-- [ ] PDF **bookmarks** from the TOC or outline; PDF **slideshow**
-- [ ] **PDF forms**: form fields, submit, collect data (`X5` ch. 10)
-- [ ] **eBook publishing**: EPUB and the Kindle route X9 offers
-- [ ] **EPS export** with compatibility, colour and overprint settings (X9 new feature)
-- [ ] Export as a picture: PNG, JPEG, TIFF, GIF, BMP, WebP, SVG — selection / page / whole publication / custom area, with DPI and transparency control
-- [ ] Share by email
-- [ ] Collect-for-output: gather linked pictures and fonts beside the publication
+- [x] **Preflight check**: the problems X9 reports — overflowing text, missing or low-resolution pictures, objects off the page or in the bleed, RGB in a CMYK job, missing fonts, overprint issues — each one clickable through to the object
+- [x] **Interactive Print/PDF Preview**: imposition, tiling, scaling, fit-to-page, thumbnails, mail-merge record stepping, print/PDF from inside the preview
+- [x] **Printing**: printer selection, page range, copies, collation, scale, tile, print selection, separations, crop and registration marks, bleed
+- [x] **Publish PDF**: profiles and options including **PDF/X-1**, **PDF/X-1a**, **PDF/X-3**, and X9's **PDF/X-4** and **PDF/X-5** (which carry transparency)
+- [x] PDF **bookmarks** from the TOC or outline; PDF **slideshow**
+- [x] **PDF forms**: form fields, submit, collect data (`X5` ch. 10)
+- [x] **eBook publishing**: EPUB and the Kindle route X9 offers
+- [x] **EPS export** with compatibility, colour and overprint settings (X9 new feature)
+- [x] Export as a picture: PNG, JPEG, TIFF, GIF, BMP, WebP, SVG — selection / page / whole publication / custom area, with DPI and transparency control
+- [x] Share by email
+- [x] Collect-for-output: gather linked pictures and fonts beside the publication
 
 ## K. Assets, templates and the way in `P9`
 
@@ -511,8 +511,8 @@ each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 - [ ] The 65 bundled typefaces `P9`
 - [ ] Open a `.ppp` publication `P1`
 - [ ] Place a PDF `P1`
-- [ ] Import **from Canva** (PowerPoint / PDF / image) `P8`
-- [ ] Export **for Canva** (PowerPoint / PDF / images) `P8`
+- [x] Import **from Canva** (PowerPoint / PDF / image) `P8`
+- [x] Export **for Canva** (PowerPoint / PDF / images) `P8`
 - [x] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
 - [x] Fill with placeholder text (F5) `P3`
 - [ ] Insert → Chart, Calendar, Mail Merge, Table of Contents, Asset `P7` — QR Code landed with `P5`

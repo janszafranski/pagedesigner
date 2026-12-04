@@ -242,7 +242,7 @@ struct ResolvedChar
     bool underline = false;
     UnderlineStyle underlineStyle = UnderlineStyle::Single;
     bool strikethrough = false;
-    Ink::Colour colour = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
+    Ink::Colour colour = Ink::Colour::defaultInk();
     /** No colour means no highlight, which is the common case. */
     Ink::Colour highlight;
     double tracking = 0;

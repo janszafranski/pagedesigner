@@ -196,6 +196,12 @@ Colour Colour::schemeSlot(int slot, double tint)
     return c;
 }
 
+Colour Colour::defaultInk()
+{
+    // 85% black: the same darkness as the #1b2026 this replaced, on one plate.
+    return grey(0.85);
+}
+
 Colour Colour::registration()
 {
     Colour c;

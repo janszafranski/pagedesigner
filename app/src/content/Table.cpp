@@ -1395,7 +1395,7 @@ TableFormat makeFormat(const char *name, const Ink::Colour &headerFill,
     f.headerText = headerText;
     f.bodyFill = bodyFill;
     f.bandFill = bandFill;
-    f.bodyText = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
+    f.bodyText = Ink::Colour::defaultInk();
     f.gridColour = grid;
     f.outerColour = outer;
     f.insideHorizontal = insideHorizontal;
@@ -1422,11 +1422,11 @@ const QVector<TableFormat> &presetTableFormats()
         list.append(plain);
 
         list.append(makeFormat("Plain Heading", Ink::Colour::grey(0.9),
-                               Ink::Colour::rgb8(0x1b, 0x20, 0x26), Ink::Colour::none(),
+                               Ink::Colour::defaultInk(), Ink::Colour::none(),
                                Ink::Colour::none(), Ink::Colour::grey(0.65),
                                Ink::Colour::grey(0.35)));
         list.append(makeFormat("Banded Grey", Ink::Colour::grey(0.82),
-                               Ink::Colour::rgb8(0x1b, 0x20, 0x26), Ink::Colour::none(),
+                               Ink::Colour::defaultInk(), Ink::Colour::none(),
                                Ink::Colour::grey(0.96), Ink::Colour::grey(0.7),
                                Ink::Colour::grey(0.4)));
         list.append(makeFormat("Blue Heading",
@@ -1449,15 +1449,15 @@ const QVector<TableFormat> &presetTableFormats()
         // A ledger rules its rows and not its columns, which is what makes a
         // list of figures readable across.
         list.append(makeFormat("Ledger", Ink::Colour::none(),
-                               Ink::Colour::rgb8(0x1b, 0x20, 0x26), Ink::Colour::none(),
+                               Ink::Colour::defaultInk(), Ink::Colour::none(),
                                Ink::Colour::none(), Ink::Colour::grey(0.75),
                                Ink::Colour::grey(0.3), true, false));
         list.append(makeFormat("Columns Only", Ink::Colour::none(),
-                               Ink::Colour::rgb8(0x1b, 0x20, 0x26), Ink::Colour::none(),
+                               Ink::Colour::defaultInk(), Ink::Colour::none(),
                                Ink::Colour::none(), Ink::Colour::grey(0.75),
                                Ink::Colour::grey(0.3), false, true));
         TableFormat open = makeFormat("Open", Ink::Colour::none(),
-                                      Ink::Colour::rgb8(0x1b, 0x20, 0x26),
+                                      Ink::Colour::defaultInk(),
                                       Ink::Colour::none(), Ink::Colour::none(),
                                       Ink::Colour::none(), Ink::Colour::grey(0.3), false, false);
         open.outerWidth = 0.75;
@@ -1487,7 +1487,7 @@ const QVector<TableFormat> &presetCalendarFormats()
         list.append(plain);
 
         TableFormat quiet = makeFormat("Quiet", Ink::Colour::grey(0.93),
-                                       Ink::Colour::rgb8(0x1b, 0x20, 0x26),
+                                       Ink::Colour::defaultInk(),
                                        Ink::Colour::none(), Ink::Colour::none(),
                                        Ink::Colour::grey(0.82), Ink::Colour::grey(0.6));
         quiet.headerRows = 2;
@@ -1503,7 +1503,7 @@ const QVector<TableFormat> &presetCalendarFormats()
         list.append(bold);
 
         TableFormat wide = makeFormat("Room to Write", Ink::Colour::grey(0.88),
-                                      Ink::Colour::rgb8(0x1b, 0x20, 0x26),
+                                      Ink::Colour::defaultInk(),
                                       Ink::Colour::none(), Ink::Colour::none(),
                                       Ink::Colour::grey(0.8), Ink::Colour::grey(0.5));
         wide.headerRows = 2;

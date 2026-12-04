@@ -185,15 +185,22 @@ set(APP_SOURCES
     src/ui/MainWindowColour.cpp
     src/ui/MainWindowContent.cpp
     src/ui/MainWindowObjects.cpp
+    src/ui/MainWindowOutput.cpp
     src/ui/MainWindowPictures.cpp
     src/ui/MainWindow.h
     src/ui/MergeDialogs.cpp
     src/ui/MergeDialogs.h
     src/ui/ObjectPanels.cpp
     src/ui/ObjectPanels.h
+    src/ui/OutputDialogs.cpp
+    src/ui/OutputDialogs.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
     src/ui/Paint.cpp
+    src/ui/PreflightPanel.cpp
+    src/ui/PreflightPanel.h
+    src/ui/PrintPreview.cpp
+    src/ui/PrintPreview.h
     src/ui/Paint.h
     src/ui/TextDialogs.cpp
     src/ui/TextDialogs.h

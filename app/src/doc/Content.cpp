@@ -455,7 +455,7 @@ QString Publication::addConnector(const Content::Connector &connector)
     // A connector's default appearance is §9.30's: a one-point black line with
     // an arrow on the end.
     object.fill = Ink::Fill::none();
-    object.line = Ink::Stroke::solid(Ink::Colour::rgb8(0x1b, 0x20, 0x26), 1.0);
+    object.line = Ink::Stroke::solid(Ink::Colour::defaultInk(), 1.0);
     object.line.endEnding = Ink::Ending::Arrow;
 
     Content::ConnectorEnd from;

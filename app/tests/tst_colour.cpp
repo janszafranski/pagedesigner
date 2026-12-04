@@ -37,6 +37,7 @@ class TestColour : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void theDefaultInkSeparatesOntoBlackAlone();
     // --- the value ---
     void aColourKnowsWhatSpaceItIsIn();
     void everySpaceRoundTripsThroughJson_data();
@@ -2120,6 +2121,29 @@ void TestColour::aCmykDocumentWithTwoSpotsSeparatesWithNoDrift()
     QFile::remove(path);
 }
 
+
+void TestColour::theDefaultInkSeparatesOntoBlackAlone()
+{
+    // The near-black everything is drawn in before anybody chooses a colour.
+    // It has to be greyscale rather than RGB: `P8`'s preflight correctly
+    // reports an RGB colour as foreign in a CMYK job, so an RGB default
+    // would open every publication with a warning per text frame — and
+    // converting it would make a rich black that no small type should be
+    // set in.
+    const Ink::Colour ink = Ink::Colour::defaultInk();
+    QCOMPARE(ink.space, Ink::Space::Grey);
+
+    const Ink::Separation separation = Ink::separate(ink, Ink::Context());
+    QCOMPARE(separation.process[0], 0.0);
+    QCOMPARE(separation.process[1], 0.0);
+    QCOMPARE(separation.process[2], 0.0);
+    QVERIFY(separation.process[3] > 0.8);
+    QCOMPARE(separation.spots.size(), 0);
+
+    // And it still looks like the near-black it replaced.
+    const QColor shown = Ink::display(ink, Ink::Context()).toRgb();
+    QVERIFY(qAbs(qGray(shown.rgb()) - 32) < 16);
+}
 
 QTEST_MAIN(TestColour)
 #include "tst_colour.moc"

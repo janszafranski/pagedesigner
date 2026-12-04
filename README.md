@@ -11,6 +11,46 @@ check, and publish a press-ready PDF.
 
 ## Status
 
+**P8 is done: the output.** For a page-layout application this is not an
+afterthought, it is the product, and the test of it is a file a printer
+accepts.
+
+- A **preflight check with 43 checks** against the Python app's four, across
+  Document, Text, Pictures, Colour, Geometry and Output. Every issue carries
+  the object and the page it is about, so double-clicking a row turns to the
+  page and selects the thing at fault. The thresholds are a *profile* — 150
+  dpi for a press and 96 for a laser, 300% ink on coated stock and 240% on
+  newsprint — so the checks never change and the job decides what counts.
+- **A PDF writer of our own**, because `QPdfWriter` cannot write the file this
+  application owes its users: PDF/X needs an OutputIntent, XMP and a TrimBox,
+  and a spot ink needs a `/Separation` colour space that Qt has no way to
+  emit. It is a `QPaintEngine`, so `Render::paintPage()` — the renderer the
+  canvas uses — writes the PDF, and a page in the file cannot differ from the
+  page on screen. Nine profiles, five of them standards: **PDF/X-1, X-1a,
+  X-3, X-4 and X-5.** Bookmarks, slideshows, hyperlinks and AcroForm fields.
+- **Printing**: page ranges, copies, collation, scale, fit, tiling, every
+  imposition, separations with the spot plates intact, crop and registration
+  marks, colour bars, page information, bleed, negative and mirror.
+- **A Print/PDF Preview that is the print job** rather than a picture of one:
+  it calls the same `Out::sheets()` and `Out::paintSheet()` the printer and
+  the PDF writer call, which is the only way a preview can be trusted.
+- **EPUB** reflowable or fixed-layout, **EPS** with spot separations and a
+  preview, picture export in seven formats, **collect for output** that
+  relinks the copy it makes, and the **Canva bridge both ways**.
+
+The acceptance test is a press-ready PDF/X-4 of a bled, spot-coloured 32-page
+booklet, and three external tools agree about it: `qpdf --check` finds no
+errors, `pdfinfo` reads it as PDF/X-4 (ISO 15930-7), and Ghostscript both
+interprets every content stream with errors fatal and separates it into five
+plates — Cyan, Magenta, Yellow, Black and the spot.
+
+**P7 is done: tables, charts, calendars and the merge.** A table with a
+working spreadsheet in it, charts that are a live view of table data rather
+than a copy, calendars that are tables (because `X9` p. 74 says they are),
+an event store in iCalendar, connectors that keep hold when their shapes
+move, a contents list and an index that rebuild, and a mail and photo merge
+that reads CSV, HTML tables, database files and ODBC.
+
 **P6 is done: the application knows what ink is.** A colour is stored in the
 space it was authored in — RGB, CMYK, HSL, greyscale, registration, a named
 spot ink or a scheme number — and it stays that way from the moment it is typed
@@ -196,9 +236,17 @@ A command the specification names but this phase does not implement is present
 and **disabled**, with the phase that brings it in its tooltip. The window is
 the specified window from the first phase; what is not built says so.
 
-Parity sections A, B, C, D, E, G, H and I — the ones P1 through P6 own — are
-complete apart from individual lines that honestly belong to a later phase and
-name it in place. Sections F, J and K are P7 through P9, still to come.
+Parity sections A, B, C, D, E, F, G, H, I and J — the ones P1 through P8 own
+— are complete apart from individual lines that honestly belong to a later
+phase and name it in place. Section K is P9, still to come.
+
+One section J line is owed and says why in place: **text in a published PDF
+is written as outlines rather than as text.** The marks on the page are
+exactly right and the PDF/X font clause is satisfied trivially, which is why
+every DTP application offers it as "text as curves" — but the text cannot be
+searched or copied. Real glyphs need the glyph indices Qt only exposes
+through private API, so it is a text-engine change rather than a PDF one.
+The Publish PDF dialog says so rather than leaving it to be discovered.
 
 One section G line is owed and says why in place: **placing a GRAPHICartist
 `.jai` design** needs that application to be able to export a picture from a
@@ -209,8 +257,8 @@ something can render one.
 The umbrella task is [JAN-163](/JAN/issues/JAN-163); P0 is
 [JAN-166](/JAN/issues/JAN-166), P1 is [JAN-167](/JAN/issues/JAN-167), P2 is
 [JAN-168](/JAN/issues/JAN-168), P3 is [JAN-169](/JAN/issues/JAN-169), P4 is
-[JAN-170](/JAN/issues/JAN-170), P5 is [JAN-171](/JAN/issues/JAN-171) and P6 is
-[JAN-172](/JAN/issues/JAN-172).
+[JAN-170](/JAN/issues/JAN-170), P5 is [JAN-171](/JAN/issues/JAN-171), P6 is
+[JAN-172](/JAN/issues/JAN-172) and P8 is [JAN-174](/JAN/issues/JAN-174).
 
 Read, in this order:
 
@@ -315,6 +363,12 @@ just-a-pagedesigner/
 │   │   │                 Effects, ObjectStyle, Colours             (P6)
 │   │   ├── colour/       Colour, Palette, Scheme, Pipeline, Cms, Fill
 │   │   │                 — the print colour pipeline               (P6)
+│   │   ├── content/      Table, Formula, Chart, Calendar, Events, Toc,
+│   │   │                 Connector, Merge                          (P7)
+│   │   │                 Form — PDF form fields                    (P8)
+│   │   ├── out/          Preflight, PrintJob, Pdf, PdfDevice, PdfExport,
+│   │   │                 Epub, Eps, PictureExport, Collect, Canva,
+│   │   │                 Zip — everything that leaves the app      (P8)
 │   │   ├── pic/          ImageStore, Picture, PhotoFilter, Cutout,
 │   │   │                 Mask, QrCode, PictureLibrary              (P5)
 │   │   │                 Texture — generated fills and borders     (P6)
@@ -330,9 +384,13 @@ just-a-pagedesigner/
 │   │   │                 ImagesPanel, MainWindowPictures           (P5)
 │   │   │                 Paint, Filters, CanvasColour, ColourPanels,
 │   │   │                 ColourDialogs, MainWindowColour           (P6)
+│   │   │                 ContentPanels, ContentDialogs, MergeDialogs,
+│   │   │                 CanvasContent, MainWindowContent          (P7)
+│   │   │                 OutputDialogs, PrintPreview,
+│   │   │                 MainWindowOutput                          (P8)
 │   │   └── *.cpp         Tokens, UiSpec, IconLoader — the spec, loaded
 │   └── tests/            units, model, imposition, format, text, objects,
-│                         pictures, colour, the window
+│                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
 │   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)

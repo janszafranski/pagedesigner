@@ -929,7 +929,7 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
                 menu->addAction(Content::borderEdgesName(edges), this, [this, edges] {
                     const Ink::Stroke stroke = edges == Content::BorderEdges::None
                         ? Ink::Stroke::none()
-                        : Ink::Stroke::solid(Ink::Colour::rgb8(0x1b, 0x20, 0x26), 0.5);
+                        : Ink::Stroke::solid(Ink::Colour::defaultInk(), 0.5);
                     m_canvas->editCells(
                         [edges, stroke](Content::Cell &c) { c.setBorder(edges, stroke); },
                         QStringLiteral("Cell Border"));

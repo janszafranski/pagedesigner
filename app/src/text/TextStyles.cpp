@@ -78,7 +78,7 @@ StyleSheet StyleSheet::withDefaults()
         CharFormat character;
         character.family = QStringLiteral("Noto Serif");
         character.size = 11.0;
-        character.colour = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
+        character.colour = Ink::Colour::defaultInk();
         ParaFormat paragraph;
         paragraph.align = Align::Left;
         paragraph.lineSpacingMode = LineSpacing::Multiple;

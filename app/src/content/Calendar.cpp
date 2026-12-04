@@ -78,7 +78,7 @@ QVector<Text::Paragraph> dayParagraphs(const QDate &date, bool adjacent, double 
 {
     QVector<Text::Paragraph> out;
     const Ink::Colour dateColour = adjacent ? Ink::Colour::grey(0.6)
-                                            : Ink::Colour::rgb8(0x1b, 0x20, 0x26);
+                                            : Ink::Colour::defaultInk();
     out.append(paragraph(QString::number(date.day()), points, !adjacent, dateColour));
     if (adjacent || !events)
         return out;

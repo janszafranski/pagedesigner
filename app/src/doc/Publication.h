@@ -92,7 +92,7 @@ struct TextStyle
     bool italic = false;
     bool underline = false;
     double lineHeight = 1.4; // multiple of the point size
-    Ink::Colour colour = Ink::Colour::rgb8(0x1b, 0x20, 0x26);
+    Ink::Colour colour = Ink::Colour::defaultInk();
     Qt::Alignment align = Qt::AlignLeft;
     double inset = 2.0; // points of air between the frame edge and the text
     int columns = 1;

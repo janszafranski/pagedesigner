@@ -145,6 +145,19 @@ struct Colour
     static Colour spotInk(const QString &name, double tint = 0, double alpha = 1.0);
     static Colour schemeSlot(int slot, double tint = 0);
     static Colour registration();
+    /** The application's own near-black: what text, a table rule and a
+     *  connector are drawn in before anybody chooses a colour.
+     *
+     *  It is **greyscale and not RGB**, and that is the whole point of
+     *  naming it. A near-black authored in RGB is a colour the preflight
+     *  check correctly reports as foreign in a CMYK job — every publication
+     *  would open with a warning per text frame — and converting it would
+     *  make a rich black that no small type should be set in. Grey separates
+     *  onto the black plate alone and is right in either kind of job.
+     *
+     *  Found by `P8`'s preflight panel on a publication that had nothing
+     *  wrong with it. */
+    static Colour defaultInk();
     /** A QColor taken in. The only way one gets into the model, and it is
      *  marked `Space::Rgb` because that is what it is: a screen colour from a
      *  colour dialog or an old file. Used by the version 1 and version 2 file
