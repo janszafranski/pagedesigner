@@ -113,7 +113,7 @@ bool unpredictPng(const QByteArray &in, int columns, QByteArray *out)
     QByteArray previous(rowBytes, '\0');
     QByteArray result;
     int at = 0;
-    while (at + 1 <= in.size() - 1) {
+    while (at < in.size()) {
         const int filter = uchar(in.at(at));
         ++at;
         if (at + rowBytes > in.size())
@@ -530,10 +530,10 @@ bool Document::load(const QString &path, QString *error)
     if (!d->data.startsWith("%PDF-"))
         return fail(QStringLiteral("that file does not begin %PDF-"));
 
-    // `startxref` is in the last kilobyte or so of every conforming file.
-    const int tailFrom = qMax(0, int(d->data.size()) - 2048);
-    const int marker = d->data.lastIndexOf("startxref", -1);
-    if (marker < tailFrom - 1 || marker < 0)
+    // The **last** `startxref` is the current one: an incrementally updated
+    // file has one per update and the newest is at the end.
+    const int marker = d->data.lastIndexOf("startxref");
+    if (marker < 0)
         return fail(QStringLiteral("that PDF has no startxref"));
     Parser tail(d->data, marker + 9);
     bool ok = false;
