@@ -753,13 +753,14 @@
 <p><b>Tools ▸ Options</b>, in nine pages: General, Saving, Layout, Appearance, Accessibility, Colour, Details, Updates and <b>Where</b> — which lists every path below, on the machine, so you never have to guess.</p>
 <table>
 <tr><th>What</th><th>Where</th></tr>
-<tr><td>Settings</td><td><code>/tmp/paperclip-ai-e09016e9-2b96-4f9b-896a-4228c50f893c-24714fb4-164d-4a92-90bb-2668dfb389e9-vplM3X/config/justapagecreator/PAGEdesigner.conf</code></td></tr>
-<tr><td>Recovery copies</td><td><code>/tmp/paperclip-ai-e09016e9-2b96-4f9b-896a-4228c50f893c-24714fb4-164d-4a92-90bb-2668dfb389e9-vplM3X/data/justapagecreator/PAGEdesigner/recovery</code></td></tr>
-<tr><td>Your templates</td><td><code>/tmp/paperclip-ai-e09016e9-2b96-4f9b-896a-4228c50f893c-24714fb4-164d-4a92-90bb-2668dfb389e9-vplM3X/data/justapagecreator/PAGEdesigner/templates</code></td></tr>
-<tr><td>My Designs</td><td><code>/tmp/paperclip-ai-e09016e9-2b96-4f9b-896a-4228c50f893c-24714fb4-164d-4a92-90bb-2668dfb389e9-vplM3X/data/justapagecreator/PAGEdesigner/assets/my-designs.json</code></td></tr>
-<tr><td>Bundled typefaces</td><td><code>/tmp/paperclip-ai-e09016e9-2b96-4f9b-896a-4228c50f893c-24714fb4-164d-4a92-90bb-2668dfb389e9-vplM3X/data/fonts/just-a-pagedesigner</code></td></tr>
+<tr><td>Settings</td><td><code>$XDG_CONFIG_HOME/justapagecreator/PAGEdesigner.conf</code></td></tr>
+<tr><td>Recovery copies</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/recovery</code></td></tr>
+<tr><td>Your templates</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/templates</code></td></tr>
+<tr><td>My Designs</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/assets/my-designs.json</code></td></tr>
+<tr><td>Bundled typefaces</td><td><code>$XDG_DATA_HOME/fonts/just-a-pagedesigner</code></td></tr>
 </table>
-<div class="note">These follow your session's XDG directories rather than <code>$HOME</code>. That is not pedantry: a session that sets <code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would otherwise get an application that starts, looks right, and silently has defaults.</div>
+<div class="note">These follow your session's XDG directories rather than <code>$HOME</code>. That is not pedantry: a session that sets <code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would otherwise get an application that starts, looks right, and silently has defaults. The roots are <code>$XDG_CONFIG_HOME</code> (<code>~/.config</code> when your session does not set it) and <code>$XDG_DATA_HOME</code> (<code>~/.local/share</code> when your session does not set it).</div>
+<p>For the resolved paths on <i>this</i> machine, in <i>this</i> session, the application is the one to ask: <b>Tools ▸ Options ▸ Where</b> lists them, and <code>pagedesigner --paths</code> prints them. The guide prints the roots rather than one machine's answer, because a printed path from somebody else's session is worse than no path at all.</p>
 <h3>Updates</h3>
 <p><b>Help ▸ Check for Updates</b> reads <code>https://raw.githubusercontent.com/janszafranski/pagedesigner/main/VERSION</code> and compares it with this build (2.612-03). When there is an update and you are running out of a checkout, it gives you the command that applies it.</p>
 <h2 id="credits-and-licences">Credits and licences</h2>

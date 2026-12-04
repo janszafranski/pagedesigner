@@ -260,6 +260,33 @@ void MainWindow::buildRailOverlays()
         if (QAction *action = m_actions.value(QStringLiteral("help.user-guide")))
             action->trigger();
     });
+
+    // §16.7's three are panels of the 21 like any other, so View ▸ Studio
+    // lists them beside the eighteen in the docks. They have no tab strip, so
+    // showing one is showing the overlay.
+    struct OverlayPanel
+    {
+        const char *id;
+        RailOverlay *overlay;
+        QWidget *panel;
+    };
+    const OverlayPanel overlays[] = {
+        {"assets", m_assetsOverlay, m_assetsPanel},
+        {"gallery", m_galleryOverlay, m_galleryPanel},
+        {"how-to", m_howToOverlay, m_howToPanel},
+    };
+    for (const OverlayPanel &one : overlays) {
+        if (!one.overlay || !one.panel)
+            continue;
+        one.panel->setObjectName(QStringLiteral("panel:%1").arg(QLatin1String(one.id)));
+        const UiSpec::Panel *spec = UiSpec::panel(QString::fromLatin1(one.id));
+        PanelSite site;
+        site.page = one.panel;
+        site.overlay = one.overlay;
+        site.name = spec ? spec->name : QString::fromLatin1(one.id);
+        site.icon = spec ? spec->tabIcon : QString();
+        m_panelSites.insert(QString::fromLatin1(one.id), site);
+    }
 }
 
 void MainWindow::showAssets(Asset::Category category)
@@ -670,29 +697,34 @@ void MainWindow::rebuildAppMenus()
         }
         action->setEnabled(true);
         m_implemented.insert(QStringLiteral("window.open-publications"));
+        // §6.1's Publications toolbar shows the same list, so it is put in
+        // step from here rather than from a second place that could fall
+        // behind this one.
+        refreshPublicationsToolbar();
         if (!menu->property("rebuilds").toBool()) {
             menu->setProperty("rebuilds", true);
             connect(menu, &QMenu::aboutToShow, this, [this] { rebuildAppMenus(); });
         }
     }
 
-    // Format ▸ OpenType Features. The features a font offers are read by
-    // `QFont::setFeature`, which is Qt 6.7, and applying one needs a field on
-    // `Text::CharFormat` and a renderer that passes it through — a format
-    // change rather than a menu. So the submenu says so, which is the rule
-    // every unbuilt command in this window follows: never absent, and never
-    // present and silently doing nothing.
+    // Format ▸ OpenType Features. The features the font **actually offers**,
+    // which is a question about its GSUB and GPOS tables that Qt does not
+    // answer — so `Text::featuresOffered()` answers it the way a person would,
+    // by setting each feature on and off over a sample and seeing whether the
+    // face draws anything differently. Applying one is `QFont::setFeature`
+    // (Qt 6.7) through `Text::ResolvedChar::font()`, which is the one place a
+    // font is built for story text and therefore the one place the renderer
+    // and the *measurement* can agree.
     if (QAction *action = m_actions.value(QStringLiteral("format.opentype-features"))) {
         QMenu *menu = action->menu();
         if (!menu) {
             menu = new QMenu(this);
             action->setMenu(menu);
         }
-        if (menu->isEmpty()) {
-            QAction *note = menu->addAction(
-                QStringLiteral("Not in this build — needs Qt 6.7's font features"));
-            note->setEnabled(false);
-        }
+        connect(menu, &QMenu::aboutToShow, this, [this, menu] { rebuildOpenTypeMenu(menu); });
+        rebuildOpenTypeMenu(menu);
+        if (Text::featuresAvailable())
+            m_implemented.insert(QStringLiteral("format.opentype-features"));
     }
 
     // View ▸ Workspace's three built-ins stay as they are specified; the

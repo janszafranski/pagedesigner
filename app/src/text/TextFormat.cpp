@@ -16,14 +16,15 @@ namespace Text {
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
     F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
     F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(charStyle)          \
-    F(anchoredObject) F(indexEntry)
+    F(anchoredObject) F(indexEntry) F(features)
 
 // The subset ResolvedChar also has — everything but the style name, which is a
 // reference to a style rather than a property of the text.
 #define CHAR_VALUE_FIELDS(F)                                                                      \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
     F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
-    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(anchoredObject)
+    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(anchoredObject)   \
+    F(features)
 
 #define PARA_FIELDS(F)                                                                            \
     F(align) F(indentLeft) F(indentRight) F(indentFirst) F(spaceBefore) F(spaceAfter)             \
@@ -197,6 +198,26 @@ void put(QJsonObject &o, const char *key, const std::optional<QVector<TabStop>> 
         array.append(t);
     }
     o[QLatin1String(key)] = array;
+}
+
+void put(QJsonObject &o, const char *key, const std::optional<QStringList> &v)
+{
+    if (!v)
+        return;
+    QJsonArray array;
+    for (const QString &tag : *v)
+        array.append(tag);
+    o[QLatin1String(key)] = array;
+}
+
+void take(const QJsonObject &o, const char *key, std::optional<QStringList> &v)
+{
+    if (!o.contains(QLatin1String(key)))
+        return;
+    QStringList tags;
+    for (const QJsonValue &one : o.value(QLatin1String(key)).toArray())
+        tags.append(one.toString());
+    v = tags;
 }
 
 void take(const QJsonObject &o, const char *key, std::optional<QString> &v)
@@ -571,6 +592,7 @@ QJsonObject CharFormat::toJson() const
     put(o, "charStyle", charStyle);
     put(o, "anchor", anchoredObject);
     put(o, "index", indexEntry);
+    put(o, "features", features);
     return o;
 }
 
@@ -598,6 +620,7 @@ CharFormat CharFormat::fromJson(const QJsonObject &o)
     take(o, "charStyle", f.charStyle);
     take(o, "anchor", f.anchoredObject);
     take(o, "index", f.indexEntry);
+    take(o, "features", f.features);
     return f;
 }
 
@@ -668,6 +691,10 @@ QFont ResolvedChar::font(double scale) const
                                                        * thousandths / 1000.0);
     if (textCase == TextCase::SmallCaps)
         f.setCapitalization(QFont::SmallCaps);
+    // The OpenType features last, because they are the font's own switches
+    // rather than anything this function computes — and here rather than in
+    // the renderer, so the layout measures the text it draws.
+    applyFeatures(&f, features);
     return f;
 }
 

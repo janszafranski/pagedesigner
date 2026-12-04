@@ -18,6 +18,7 @@ std::string slab(const std::string& cls, double y) { return r(cls, 3.5, y, 9, 3,
 
 static void addAttributes(Table& t);
 static void addArrange(Table& t);
+static void addPublications(Table& t);
 
 void addStandard(Table& t)
 {
@@ -96,6 +97,7 @@ void addStandard(Table& t)
 
     addAttributes(t);
     addArrange(t);
+    addPublications(t);
 }
 
 static void addAttributes(Table& t)
@@ -175,6 +177,31 @@ static void addArrange(Table& t)
     I(t, "arr-flip-v", "arr", "Flip Vertical", "Mirror the object top to bottom.",
       {l("b", 1.6, 8, 14.4, 8, DASH), p("bf", "M4 1.6h8v5H4z"),
        p("af", "M4 14.4h8v-5z")});
+}
+
+// The Publications toolbar (UI-SPEC §6.1). Four icons, and the family is a
+// page with something done to it -- which is the right silhouette, because
+// every command on that bar is about a whole publication rather than about
+// anything on a page. Properties reuses `act-properties`: the bar supplies
+// the noun, which is the `act-` convention (docs/ICONS.md).
+static void addPublications(Table& t)
+{
+    I(t, "pub-previous", "pub", "Previous Publication",
+      "Bring the publication before this one to the front.",
+      {page("b"), arrowLeft("a", 5, 8)});
+
+    I(t, "pub-next", "pub", "Next Publication",
+      "Bring the publication after this one to the front.",
+      {page("b"), arrowRight("a", 11, 8)});
+
+    I(t, "pub-close", "pub", "Close Publication",
+      "Close this publication, asking what to do with unsaved work.",
+      {page("b"), cross("a")});
+
+    I(t, "pub-book", "pub", "BookPlus",
+      "Several publications as the chapters of one book.",
+      {r("b", 2.5, 2.5, 7, 11, 0.5), l("b", 6, 2.5, 6, 13.5),
+       p("af", "M11 3.5h3v11h-3z")});
 }
 
 } // namespace icons

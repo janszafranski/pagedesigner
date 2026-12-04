@@ -1,5 +1,7 @@
 #pragma once
 
+#include "OpenType.h"
+
 #include "../colour/Colour.h"
 
 #include <QColor>
@@ -191,6 +193,13 @@ struct CharFormat
     std::optional<double> kerning;
     /** X9's GPOS kerning (`X9` p. 10): use the font's OpenType pair table. */
     std::optional<bool> gposKerning;
+    /** The OpenType features this run asks the font for, as four-character
+     *  tags — Format ▸ OpenType Features, §9.12's control 27 and the
+     *  Character panel's OpenType tree. Unset means the font's own defaults;
+     *  set means *exactly* this list, so a run that has had Ligatures turned
+     *  off carries a list without `liga` in it rather than nothing at all.
+     *  See Text::applyFeatures(). */
+    std::optional<QStringList> features;
     std::optional<double> baselineShift; // points, positive is up
     /** Horizontal and vertical scale, as a percentage. */
     std::optional<double> horizontalScale;
@@ -248,6 +257,9 @@ struct ResolvedChar
     double tracking = 0;
     double kerning = 0;
     bool gposKerning = true;
+    /** The OpenType feature tags in force. `Text::defaultFeatures()` for text
+     *  nobody has changed — the features a font applies unasked. */
+    QStringList features = defaultFeatures();
     double baselineShift = 0;
     double horizontalScale = 100;
     double verticalScale = 100;

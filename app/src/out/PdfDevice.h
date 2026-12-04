@@ -127,6 +127,25 @@ public:
      *  builder owns the painter; it is valid until endPage(). */
     QPainter *beginPage(const PageGeometry &geometry);
     void endPage();
+
+    /** Put a **Form XObject** on the page being drawn, under @a transform.
+     *
+     *  This is PDF pass-through's one hook into the drawing (parity C): a
+     *  placed PDF is written as the vector form it is rather than rasterised.
+     *  @a transform maps the form's own coordinate space — points, y **up**
+     *  from the bottom left of its `/BBox`, which is PDF's own convention —
+     *  into the page's **device** space, which is what
+     *  `QPainter::worldTransform()` maps into. A caller composes its own
+     *  mapping with the painter's world transform and hands the result in,
+     *  which is how the sheet's imposition and the object's own rotation come
+     *  along without this method knowing about either.
+     *
+     *  Called from inside the drawing, between two of the renderer's
+     *  primitives, so the form lands in **paint order**: a placed PDF with a
+     *  caption over it comes out with the caption over it. That is the whole
+     *  reason this is a method on the builder rather than something the
+     *  caller does after endPage(). */
+    void drawForm(Pdf::Ref form, const QTransform &transform);
     int pageCount() const;
     /** The object reference of page @a index, for a bookmark or a link to
      *  name. Valid after the page has been ended. */

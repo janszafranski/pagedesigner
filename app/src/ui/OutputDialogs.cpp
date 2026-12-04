@@ -759,6 +759,16 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
     forms->setObjectName(QStringLiteral("pdfForms"));
     forms->setChecked(options.forms);
     optionsForm->addRow(QString(), forms);
+    auto *passThrough = new QCheckBox(
+        QStringLiteral("Pass a placed PDF through, rather than drawing it"), optionsPage);
+    passThrough->setObjectName(QStringLiteral("pdfPassThrough"));
+    passThrough->setChecked(options.passThrough);
+    passThrough->setToolTip(QStringLiteral(
+        "A placed PDF is copied in as the vector artwork it is, at full "
+        "fidelity. Switched off, or in any of the PDF/X profiles, it is drawn "
+        "— because a PDF/X file makes claims about what is in it that copied "
+        "objects have not been checked against."));
+    optionsForm->addRow(QString(), passThrough);
     auto *slideshow = new QCheckBox(QStringLiteral("Open as a slideshow"), optionsPage);
     slideshow->setObjectName(QStringLiteral("pdfSlideshow"));
     optionsForm->addRow(QString(), slideshow);
@@ -840,6 +850,7 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
     choice.options.bookmarks = bookmarks->isChecked();
     choice.options.links = links->isChecked();
     choice.options.forms = forms->isChecked();
+    choice.options.passThrough = passThrough->isChecked();
     choice.options.slideshow = slideshow->isChecked();
     choice.options.slideSeconds = seconds->value();
     choice.options.transition = Out::Transition(transition->currentData().toInt());

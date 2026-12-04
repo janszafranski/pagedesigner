@@ -1,5 +1,7 @@
 #include "PdfExport.h"
 
+#include "../doc/Hyperlink.h"
+#include "PdfPassThrough.h"
 #include "../ui/Render.h"
 
 #include <QDateTime>
@@ -366,9 +368,31 @@ Pdf::Ref writeFormField(Pdf::Writer &writer, const Doc::PageObject &object,
     return writer.add(Pdf::dictionary(annotation));
 }
 
-Pdf::Ref writeLink(Pdf::Writer &writer, const QString &link, const QRectF &pdfRect,
+/** §9.32's PDF Action tokens as PDF's own named actions. PDF names them in
+ *  CamelCase and defines exactly these; a token that is not one of them gets
+ *  no annotation rather than an action no viewer knows. */
+QString namedAction(const QString &token)
+{
+    if (token == QLatin1String("first-page"))
+        return QStringLiteral("FirstPage");
+    if (token == QLatin1String("previous-page"))
+        return QStringLiteral("PrevPage");
+    if (token == QLatin1String("next-page"))
+        return QStringLiteral("NextPage");
+    if (token == QLatin1String("last-page"))
+        return QStringLiteral("LastPage");
+    if (token == QLatin1String("close"))
+        return QStringLiteral("Close");
+    return {};
+}
+
+Pdf::Ref writeLink(Pdf::Writer &writer, const Doc::PageObject &object, const QRectF &pdfRect,
                    const QVector<Pdf::Ref> &pages)
 {
+    // An anchor — a link to a named object — has already been resolved to the
+    // page that object is on by the caller, because this function has the
+    // pages and not the publication.
+    const QString link = object.link;
     if (link.isEmpty())
         return 0;
     QList<QPair<QString, Pdf::Value>> annotation{
@@ -380,19 +404,64 @@ Pdf::Ref writeLink(Pdf::Writer &writer, const QString &link, const QRectF &pdfRe
         {QStringLiteral("Border"), Pdf::numbers({0, 0, 0})},
         {QStringLiteral("F"), Pdf::integer(4)},
     };
-    if (link.startsWith(QLatin1Char('#'))) {
-        const int page = link.mid(1).toInt() - 1;
-        if (page < 0 || page >= pages.size())
+    // §9.32's Tooltip. `/Contents` is the key a viewer shows for an
+    // annotation with no appearance of its own, which is what a link is.
+    if (!object.linkTooltip.isEmpty())
+        annotation.append({QStringLiteral("Contents"), Pdf::string(object.linkTooltip)});
+
+    const QString target = Doc::linkTarget(link);
+    switch (Doc::linkKind(link)) {
+    case Doc::LinkKind::None:
+        return 0;
+    case Doc::LinkKind::Anchor:
+        // Unresolved: the object it named has gone. A link annotation with no
+        // destination is a hole in the page, so there is no annotation.
+        return 0;
+    case Doc::LinkKind::Page: {
+        const int page = target.toInt() - 1;
+        if (page < 0 || page >= pages.size() || pages.at(page) == 0)
             return 0;
         annotation.append({QStringLiteral("Dest"),
                            Pdf::array({Pdf::reference(pages.at(page)),
                                        Pdf::name(QStringLiteral("Fit"))})});
-    } else {
+        break;
+    }
+    case Doc::LinkKind::PdfAction: {
+        const QString action = namedAction(target);
+        if (action.isEmpty())
+            return 0;
+        annotation.append(
+            {QStringLiteral("A"),
+             Pdf::dictionary({{QStringLiteral("Type"), Pdf::name(QStringLiteral("Action"))},
+                              {QStringLiteral("S"), Pdf::name(QStringLiteral("Named"))},
+                              {QStringLiteral("N"), Pdf::name(action)}})});
+        break;
+    }
+    case Doc::LinkKind::File: {
+        // A `/Launch` action, which is the one PDF action with a `/NewWindow`
+        // entry — so §9.32's Open In has somewhere to go for this kind.
+        QList<QPair<QString, Pdf::Value>> action{
+            {QStringLiteral("Type"), Pdf::name(QStringLiteral("Action"))},
+            {QStringLiteral("S"), Pdf::name(QStringLiteral("Launch"))},
+            {QStringLiteral("F"), Pdf::string(target)},
+        };
+        if (object.linkNewWindow)
+            action.append({QStringLiteral("NewWindow"), Pdf::boolean(true)});
+        annotation.append({QStringLiteral("A"), Pdf::dictionary(action)});
+        break;
+    }
+    case Doc::LinkKind::Email:
+    case Doc::LinkKind::Internet:
+        // Both are a URI action: `mailto:` is a URI, and PDF has no separate
+        // email action. PDF defines no "new window" for a URI, so Open In is
+        // stored and the viewer decides — which is what every PDF reader does
+        // with an external link anyway.
         annotation.append(
             {QStringLiteral("A"),
              Pdf::dictionary({{QStringLiteral("Type"), Pdf::name(QStringLiteral("Action"))},
                               {QStringLiteral("S"), Pdf::name(QStringLiteral("URI"))},
                               {QStringLiteral("URI"), Pdf::string(link)}})});
+        break;
     }
     return writer.add(Pdf::dictionary(annotation));
 }
@@ -636,6 +705,59 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     };
     QVector<Annotated> annotated;
 
+    // PDF pass-through (parity C, `docs/FORMATS.md` §5). A placed PDF is
+    // written as the vector form it is rather than rasterised, in paint order,
+    // so what is over it stays over it.
+    //
+    // **Off for the PDF/X profiles**, deliberately. A PDF/X file makes claims
+    // about what is in it — no transparency for X-1a, every font embedded,
+    // every colour in the output intent's space — and copying an arbitrary
+    // PDF's objects into one is copying claims nobody has checked. The rule
+    // this writer has followed since `P8` is that it does not write a file
+    // claiming a conformance it does not have, so for those profiles a placed
+    // PDF is drawn, as it has been all along.
+    PassThrough::Forms forms(builder.writer());
+    const bool allowPassThrough = options.passThrough && !isPdfX(options.profile);
+    PassThroughHook hook;
+    if (allowPassThrough) {
+        hook = [&](QPainter &painter, const Doc::PageObject &object,
+                   const QRectF &box) -> bool {
+            if (object.source.isEmpty())
+                return false;
+            // What pass-through cannot also do: bytes copied through are not
+            // cropped, warped, faded or filtered. Every one of these falls
+            // back to the raster the renderer would have drawn anyway.
+            const bool plain = object.clip.isEmpty() && !object.effects.isActive()
+                && object.transparency.type == Ink::FillType::None
+                && qFuzzyCompare(object.opacity + 1.0, 2.0) && !object.mesh.isSet()
+                && object.border.name.isEmpty()
+                && qFuzzyIsNull(object.picture.straighten)
+                && object.picture.pan.isNull()
+                && qFuzzyCompare(object.picture.zoom, 1.0);
+            if (!plain)
+                return false;
+
+            const int page = qMax(1, object.sourcePage);
+            const Pdf::Ref form = forms.form(object.source, page);
+            if (form == 0)
+                return false;
+            const QSizeF media = forms.boxSize(object.source, page);
+            if (media.isEmpty() || box.isEmpty())
+                return false;
+
+            // The form's own space is points, y **up** from its BBox's lower
+            // left; `box` is the object's rectangle in the painter's, y down.
+            // The painter's world transform carries the sheet's imposition
+            // and the object's own rotation and flips, so composing with it is
+            // all that is needed for either.
+            const double sx = box.width() / media.width();
+            const double sy = box.height() / media.height();
+            const QTransform toPainter(sx, 0, 0, -sy, box.left(), box.bottom());
+            builder.drawForm(form, toPainter * painter.worldTransform());
+            return true;
+        };
+    }
+
     for (int i = 0; i < sheets.size(); ++i) {
         const Sheet &sheet = sheets.at(i);
         PageGeometry geometry;
@@ -653,7 +775,7 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
         // carrying the spot registry, and a sheet drawn without it has had
         // its spot inks flattened before the writer ever sees them.
         const Ink::Context pageInk = builder.ink();
-        paintSheet(*painter, source, sheetJob, sheet, selection, &pageInk);
+        paintSheet(*painter, source, sheetJob, sheet, selection, &pageInk, hook);
         builder.endPage();
 
         if (!options.forms && !options.links)
@@ -685,6 +807,8 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
 
     result.pages = builder.pageCount();
     result.spotInks = builder.spotInksUsed();
+    // Every placed PDF that could not be passed through says so, once.
+    result.warnings += forms.reasons();
 
     // --- the things that go in the catalogue ------------------------------
     Pdf::Writer &writer = *builder.writer();
@@ -804,7 +928,17 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
             if (ref)
                 allFields.append(Pdf::reference(ref));
         } else if (options.links && !object.link.isEmpty()) {
-            ref = writeLink(writer, object.link, entry.inPdf, linkTargets);
+            // An anchor names an object; the page that object is on is what
+            // PDF can be told about, so it is resolved to a page link here
+            // where the publication is still in hand.
+            Doc::PageObject resolved = object;
+            if (Doc::linkKind(object.link) == Doc::LinkKind::Anchor) {
+                const int page = source->pageForAnchor(Doc::linkTarget(object.link));
+                resolved.link = page > 0 ? Doc::makeLink(Doc::LinkKind::Page,
+                                                         QString::number(page))
+                                         : QString();
+            }
+            ref = writeLink(writer, resolved, entry.inPdf, linkTargets);
         }
         if (ref)
             annotationsPerPage[entry.sheet].append(Pdf::reference(ref));

@@ -82,22 +82,31 @@ double Ruler::pixelAt(double pagePoints) const
     return (m_orientation == Qt::Horizontal ? v.x() : v.y()) + viewportOffset();
 }
 
+double Ruler::publicationScale() const
+{
+    // Parity A's publication scale: at 1:50 the ruler counts in the drawing's
+    // measurements, so a round step is 500mm rather than 10mm and the label
+    // under it says 500.
+    return m_canvas->publication() ? m_canvas->publication()->scale() : 1.0;
+}
+
 double Ruler::majorStep() const
 {
     const Units::Unit unit = m_canvas->publication() ? m_canvas->publication()->unit()
                                                      : Units::Unit::Millimetres;
+    const double drawing = publicationScale();
     const double scale = m_canvas->scale();
     if (scale <= 0)
-        return Units::pointsFrom(10, unit);
+        return Units::pointsFrom(10, unit, drawing);
 
     // A label needs about 44px of room; take the first round step that gives
     // it, so the ruler never prints numbers on top of each other.
     const double wanted = 44.0;
     for (double step : kSteps) {
-        if (Units::pointsFrom(step, unit) * scale >= wanted)
-            return Units::pointsFrom(step, unit);
+        if (Units::pointsFrom(step, unit, drawing) * scale >= wanted)
+            return Units::pointsFrom(step, unit, drawing);
     }
-    return Units::pointsFrom(kSteps[sizeof(kSteps) / sizeof(kSteps[0]) - 1], unit);
+    return Units::pointsFrom(kSteps[sizeof(kSteps) / sizeof(kSteps[0]) - 1], unit, drawing);
 }
 
 int Ruler::minorDivisions() const
@@ -161,8 +170,8 @@ void Ruler::paintEvent(QPaintEvent *)
         if (px < -40 || px > extent + 40)
             continue;
         // Is this a major tick? Compare in unit terms, where the step is round.
-        const double unitsFromOrigin = Units::fromPoints(at - origin, unit);
-        const double stepUnits = Units::fromPoints(step, unit);
+        const double unitsFromOrigin = Units::fromPoints(at - origin, unit, publicationScale());
+        const double stepUnits = Units::fromPoints(step, unit, publicationScale());
         const double remainder = qAbs(std::fmod(unitsFromOrigin + stepUnits / 2.0, stepUnits)
                                       - stepUnits / 2.0);
         const bool major = remainder < stepUnits / (divisions * 4.0);
@@ -181,7 +190,7 @@ void Ruler::paintEvent(QPaintEvent *)
             p.drawLine(QPointF(thickness - length, px), QPointF(thickness, px));
 
         if (major) {
-            const QString text = Units::format(at - origin, unit, false);
+            const QString text = Units::format(at - origin, unit, false, publicationScale());
             p.setPen(ink);
             if (m_orientation == Qt::Horizontal) {
                 p.drawText(QRectF(px + 2, 0, 44, thickness - 2),

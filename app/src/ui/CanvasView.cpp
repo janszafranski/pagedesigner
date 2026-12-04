@@ -31,6 +31,10 @@ constexpr double kZoomMax = 32.0;
 
 /** How far apart the sheets are in booklet view, in points. */
 constexpr double kSheetGap = 36.0;
+/** The gutter between pages in multi-page view. Narrower than the gap between
+ *  sheets of paper, because these are pages of one publication and not
+ *  separate sheets. */
+constexpr double kPageGap = 18.0;
 
 QColor token(const char *name, const QColor &fallback)
 {
@@ -204,6 +208,8 @@ QString CanvasView::viewModeName(ViewMode mode)
         return QStringLiteral("Spread");
     case ViewMode::Booklet:
         return QStringLiteral("Booklet");
+    case ViewMode::Multi:
+        return QStringLiteral("Multi-page");
     case ViewMode::Page:
         break;
     }
@@ -236,6 +242,30 @@ void CanvasView::setViewMode(ViewMode mode)
         else
             zoomToFitSpread();
     }
+    if (mode == ViewMode::Multi)
+        zoomToFitSpread();
+    viewport()->update();
+    Q_EMIT viewChanged();
+}
+
+void CanvasView::setMultiPageGrid(int columns, int rows)
+{
+    const int wantColumns = qMax(1, columns);
+    const int wantRows = qMax(1, rows);
+    const bool sameGrid = wantColumns == m_multiColumns && wantRows == m_multiRows;
+    m_multiColumns = wantColumns;
+    m_multiRows = wantRows;
+    if (m_viewMode != ViewMode::Multi) {
+        // setViewMode() invalidates the layout and fits the block, so the grid
+        // only has to be set before it is asked for.
+        setViewMode(ViewMode::Multi);
+        return;
+    }
+    if (sameGrid)
+        return;
+    invalidateLayout();
+    updateScrollBars();
+    zoomToFitSpread();
     viewport()->update();
     Q_EMIT viewChanged();
 }
@@ -316,6 +346,25 @@ void CanvasView::rebuildLayout() const
         one.page = m_publication->currentPageIndex();
         one.size = size;
         m_placements.append(one);
+    } else if (m_viewMode == ViewMode::Multi) {
+        // X9's multi-page view (`X5` p. 47). The grid shows the **block** the
+        // current page is in rather than every page of the publication: "four
+        // pages at a time" is the whole point of it, and a 100-page scroll
+        // would be the Pages panel with the wrong zoom.
+        const int perBlock = m_multiColumns * m_multiRows;
+        const int block = m_publication->currentPageIndex() / perBlock;
+        const double stepX = size.width() + kPageGap;
+        const double stepY = size.height() + kPageGap;
+        for (int i = 0; i < perBlock; ++i) {
+            const int page = block * perBlock + i;
+            if (page >= m_publication->pageCount())
+                break;
+            Placement place;
+            place.page = page;
+            place.size = size;
+            place.origin = QPointF((i % m_multiColumns) * stepX, (i / m_multiColumns) * stepY);
+            m_placements.append(place);
+        }
     } else if (m_viewMode == ViewMode::Spread) {
         const QVector<int> pages =
             m_publication->spreadFor(m_publication->currentPageIndex());
@@ -1159,6 +1208,22 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // The Hyperlink tool (§9.32, parity I): a click on an object selects it
+    // and asks for the link. It has no drag — a hyperlink is a property of
+    // something that is already on the page, not a thing that is drawn.
+    if (m_tool == QLatin1String("hyperlink")) {
+        m_drag = Drag::None;
+        const QString hit = objectAt(page);
+        if (hit.isEmpty()) {
+            setSelection({});
+            Q_EMIT hint(QStringLiteral("Click an object to give it a link."));
+            return;
+        }
+        setSelection({hit});
+        Q_EMIT hyperlinkRequested(hit);
+        return;
+    }
+
     // The `P5` picture tools: the two crop tools, and panning a picture
     // inside its frame (CanvasPictures.cpp). They come before the `P4` tools
     // because a crop tool's press on a resize handle is a crop and not a
@@ -1260,9 +1325,11 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
-    // A spread shows two pages; clicking the other one makes it current, which
-    // is what PagePlus does and what makes a spread editable at all.
-    if (m_viewMode == ViewMode::Spread && !m_publication->isEditingMaster()) {
+    // A spread shows two pages and multi-page view a grid of them; clicking
+    // another one makes it current, which is what PagePlus does and what makes
+    // either of them editable at all.
+    if ((m_viewMode == ViewMode::Spread || m_viewMode == ViewMode::Multi)
+        && !m_publication->isEditingMaster()) {
         const Placement under = placementAt(page + currentPageOrigin());
         if (under.page >= 0 && under.page != m_publication->currentPageIndex()) {
             m_publication->setCurrentPageIndex(under.page);
@@ -1431,6 +1498,21 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     }
     case Drag::None:
         break;
+
+    // The sixteen remaining drags never reach this switch, because each is
+    // claimed and returned true for by one of the four handlers at the top of
+    // this function: toolMove() takes Freehand, PenHandle, CurveNode,
+    // CurveHandle, ShapeSlider, MeshNode, Rotate, Shear, Pivot and Lasso;
+    // pictureMove() takes CropHandle, CropNode and PanPicture; colourMove()
+    // takes FillHandle, FillPath and ShadowHandle. (WrapNode and DragText are
+    // the two that return from the explicit ifs above.)
+    //
+    // So this is a documented default rather than a silent fall-through, and
+    // deliberately not sixteen empty cases: a handler is where a new drag kind
+    // gets added, and if one ever declines a drag it started, doing nothing
+    // with the pointer is the right answer.
+    default:
+        break;
     }
 }
 
@@ -1464,9 +1546,11 @@ void CanvasView::applyMove(const QPointF &pagePoint, bool constrainAxis)
                    QStringLiteral("move:") + m_selection.join(QLatin1Char(',')));
     setFeedback(QStringLiteral("%1, %2")
                     .arg(Units::format(m_dragOriginalBounds.left() + delta.x(),
-                                       m_publication->unit(), false),
+                                       m_publication->unit(), false,
+                                       m_publication->scale()),
                          Units::format(m_dragOriginalBounds.top() + delta.y(),
-                                       m_publication->unit())));
+                                       m_publication->unit(), true,
+                                       m_publication->scale())));
     viewport()->update();
 }
 
@@ -1588,8 +1672,10 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
                    QStringLiteral("resize:") + m_selection.join(QLatin1Char(',')));
     // X9's tool feedback: the size as it changes, on the object (§13.4).
     setFeedback(QStringLiteral("%1 × %2")
-                    .arg(Units::format(want.width(), m_publication->unit(), false),
-                         Units::format(want.height(), m_publication->unit())));
+                    .arg(Units::format(want.width(), m_publication->unit(), false,
+                                       m_publication->scale()),
+                         Units::format(want.height(), m_publication->unit(), true,
+                                       m_publication->scale())));
     viewport()->update();
 }
 
@@ -1852,6 +1938,18 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 
     case Drag::Pan:
     case Drag::None:
+        break;
+
+    // The release path's half of the same split documented in
+    // mouseMoveEvent(): the sixteen drags missing from this switch are each
+    // claimed by one of the four handlers above, which return true for their
+    // own and leave `was` alone otherwise. toolRelease() takes Freehand,
+    // PenHandle, CurveNode, CurveHandle, ShapeSlider, MeshNode, Rotate, Shear,
+    // Pivot and Lasso; pictureRelease() takes CropHandle, CropNode and
+    // PanPicture; colourRelease() takes FillHandle, FillPath and ShadowHandle.
+    // Each of those does its own breakMerge() and cursor reset, which is why
+    // there is nothing left here to do for them.
+    default:
         break;
     }
     m_dragOriginals.clear();

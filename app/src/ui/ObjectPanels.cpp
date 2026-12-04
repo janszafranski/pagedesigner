@@ -189,8 +189,10 @@ void TransformPanel::build()
             return;
         m_undo->begin();
         for (const QString &id : guides)
-            m_publication->moveGuide(id, Units::pointsFrom(m_guide->value(),
-                                                           m_publication->unit()));
+            m_publication->moveGuide(id,
+                                     Units::pointsFrom(m_guide->value(),
+                                                       m_publication->unit(),
+                                                       m_publication->scale()));
         m_undo->commit(QStringLiteral("Move Guide"));
         m_undo->breakMerge();
     });
@@ -313,10 +315,13 @@ void TransformPanel::refresh()
         const QRectF box = selectionBox();
         const QRectF against = reference();
         const QPointF at = referencePoint(box) - against.topLeft();
-        m_x->setValue(Units::fromPoints(at.x(), unit));
-        m_y->setValue(Units::fromPoints(at.y(), unit));
-        m_width->setValue(Units::fromPoints(box.width(), unit));
-        m_height->setValue(Units::fromPoints(box.height(), unit));
+        // Parity A's publication scale: the panel is where a measurement is
+        // read and typed, so a 1:50 drawing's numbers are the drawing's.
+        const double drawing = m_publication->scale();
+        m_x->setValue(Units::fromPoints(at.x(), unit, drawing));
+        m_y->setValue(Units::fromPoints(at.y(), unit, drawing));
+        m_width->setValue(Units::fromPoints(box.width(), unit, drawing));
+        m_height->setValue(Units::fromPoints(box.height(), unit, drawing));
         const PageObject *first = m_publication->object(ids.first());
         m_rotation->setValue(first ? first->rotation : 0.0);
         m_shearX->setValue(first ? first->shearX : 0.0);
@@ -332,7 +337,7 @@ void TransformPanel::refresh()
     m_guide->setEnabled(!guides.isEmpty());
     if (!guides.isEmpty()) {
         if (const Doc::Guide *g = m_publication->guide(guides.first()))
-            m_guide->setValue(Units::fromPoints(g->position, unit));
+            m_guide->setValue(Units::fromPoints(g->position, unit, m_publication->scale()));
     }
     m_refreshing = false;
 }
@@ -352,12 +357,15 @@ void TransformPanel::apply()
     // Where the reference point is being asked to go, and how much bigger the
     // selection is being asked to be — the two together are one operation, so
     // they are one undo entry.
-    const QPointF want(against.left() + Units::pointsFrom(m_x->value(), unit),
-                       against.top() + Units::pointsFrom(m_y->value(), unit));
+    const double drawing = m_publication->scale();
+    const QPointF want(against.left() + Units::pointsFrom(m_x->value(), unit, drawing),
+                       against.top() + Units::pointsFrom(m_y->value(), unit, drawing));
     const QPointF delta = want - referencePoint(box);
 
-    double width = Units::pointsFrom(m_width->value(), unit) * m_scaleX->value() / 100.0;
-    double height = Units::pointsFrom(m_height->value(), unit) * m_scaleY->value() / 100.0;
+    double width =
+        Units::pointsFrom(m_width->value(), unit, drawing) * m_scaleX->value() / 100.0;
+    double height =
+        Units::pointsFrom(m_height->value(), unit, drawing) * m_scaleY->value() / 100.0;
     if (m_lockAspect->isChecked() && box.width() > 0 && box.height() > 0) {
         // The field the user actually changed wins, which is the one that no
         // longer matches the selection.
@@ -565,7 +573,8 @@ int AlignPanel::spaceEvenly(Qt::Orientation axis)
     const QStringList ids = selection();
     const double spacing = m_spacing->value() < 0
         ? -1.0
-        : Units::pointsFrom(m_spacing->value(), m_publication->unit());
+        : Units::pointsFrom(m_spacing->value(), m_publication->unit(),
+                            m_publication->scale());
     return run(axis == Qt::Horizontal ? QStringLiteral("Space Evenly Across")
                                       : QStringLiteral("Space Evenly Down"),
                [this, ids, axis, spacing] {

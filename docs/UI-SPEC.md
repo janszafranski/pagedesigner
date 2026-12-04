@@ -330,6 +330,40 @@ Row 2, right-aligned, separated from Attributes by the flexible gap.
 | 12 | Flip Horizontal | `btn` | `arr-flip-h` | — |
 | 13 | Flip Vertical | `btn` | `arr-flip-v` | — |
 
+### 6.1 The Publications toolbar
+
+§3's View ▸ Toolbars names **five** toolbars — Standard, Attributes, Arrange,
+Tools, Publications — and §4 to §6 specified three of them. This is the fourth,
+and it is here rather than in a section of its own because the numbering has
+nowhere between §6 and §7 to put one; §7 is the Tools rail and every
+cross-reference in this document to §6 means the Arrange table above.
+
+It is the one toolbar that is about **publications** rather than about what is
+on a page: which ones are open, moving between them, and the book they form.
+Everything on it is a command the Window, File and Tools menus already have,
+so the bar and the menus are one set of commands.
+
+Hidden by default, below the Arrange toolbar's row when shown. A person with
+one publication open has nothing to switch between, which is why it is not on
+until asked for.
+
+| # | Control | Type | Icon | Shortcut |
+| --- | --- | --- | --- | --- |
+| 1 | Publication | `drop` | — | — |
+| 2 | Previous Publication | `btn` | `pub-previous` | — |
+| 3 | Next Publication | `btn` | `pub-next` | — |
+| | `sep` | `sep` | | |
+| 4 | Close Publication | `btn` | `pub-close` | — |
+| 5 | Properties | `btn` | `act-properties` | — |
+| | `sep` | `sep` | | |
+| 6 | BookPlus | `btn` | `pub-book` | — |
+
+The Publication `drop` lists every open publication by name, with the current
+one chosen; picking another brings its window to the front. Previous and Next
+step through the same list, and are disabled when there is only one — which is
+the honest state of a toolbar about a set of one, and better than two buttons
+that do nothing.
+
 ## 7. Tools rail
 
 ### 7.1 Order and grouping
@@ -1943,12 +1977,16 @@ to leave empty. Every control in §4 to §11 has a string, and
 ## 14. Modal studios and dialogs
 
 Not panels. Each is a window, each is listed here so `P1` knows what is a
-panel and what is not, and each has its own task in a later phase.
+panel and what is not, and each has its own task in a later phase. A phase of
+`M` is a window that was not specified until the work in
+`docs/FEATURE-PARITY.md` section **M** needed it — `P9` was the last planned
+phase, so what came after it is named after the list rather than after a
+phase.
 
 | # | Window | Opened from | Phase | Shape |
 | --- | --- | --- | --- | --- |
 | 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14) |
-| 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
+| 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, **publication scale**, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
 | 14.5 | Story Editor | §9.11, Edit ▸ Edit Story | P3 | the whole story as flowing text, independent of the frames showing it |
@@ -1986,6 +2024,8 @@ panel and what is not, and each has its own task in a later phase.
 | 14.38 | Replace Colour | Format and Tools menus, Swatches panel | P6 | the colour to replace, the colour to replace it with, and how many uses will change (`x9` p. 96) |
 | 14.39 | Object Style | Format ▸ Object Style ▸ Save as Style… | P6 | the style's name and category, and which attributes it carries — fill, line, transparency, effects, border (`x5` p. 216) |
 | 14.40 | Colour Management | Tools ▸ Options, Publication Setup ▸ Intent | P6 | whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space |
+| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink |
+| 14.42 | Hyperlink Manager | §9.32 | M | every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I) |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog
 

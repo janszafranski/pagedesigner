@@ -40,9 +40,10 @@ layouts, the 698, the preferences, the Help menu, the bundled typefaces,
 autosave and crash recovery, workspace layouts, the guides, Check for Updates,
 the installer, keyboard parity and the 100-page performance line.
 
-**`P9` was the last planned phase, so section M at the foot of this document is
-the list of what is still owed** — and a test asserts the window's disabled
-commands are exactly the first four of them.
+**`P9` was the last planned phase, so section M at the foot of this document
+is the list of what was still owed** — and JAN-209 closed eleven of its twelve
+lines, leaving the one that is blocked on another board. The test that used to
+assert which commands were disabled now asserts that **none** is.
 
 Every tick is held up by a test in `app/tests/` that drives the running window
 or the running model — `ctest` fails if one stops being true.
@@ -57,49 +58,118 @@ or the running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 21 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (398 since `P9` added §16.7's two overlay buttons).
+> and `docs/ICONS.md` the icon set it names (402 since section **M** added §6.1's four Publications-toolbar icons).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
 > driven by a test.
 
-**What this section's unticked lines still owe**, now that `P1` to `P9` have
-been through them:
+**This section's notes were audited in section M** and
+`tst_window::parityAsOwnNotesAreStillTrue` is the audit, written as a test so
+they cannot go stale again. It asserts that every control the Standard,
+Attributes, Arrange and Publications toolbars specify has something behind it
+and carries no "— P6" tooltip; that every one of the 21 Studio panels is a
+real panel and not the specification built and disabled; that every one of
+§13's eleven segments is built and live; and that the tool feedback covers all
+four of its quarters.
 
-- *Status bar*: eleven of its twelve live controls work — the tool, the cursor
-  position, the selection size, the current layer, the current master, page
-  navigation, the view mode, the three snapping toggles, the unit picker and
-  the zoom. The preflight dot is `P8`, and the line is ticked when it lights.
-- *Tool feedback*: every drag reports its value since `P4`; the table half of
-  the line waits for tables (`P7`).
-- *Workspace layouts, High-DPI, restore last session*: landed with `P9`.
+**It found eight faults**, every one of them a control the notes below had
+been claiming for phases:
+
+1. §13's **cursor-position** segment was built and never written to. The note
+   had claimed it since `P2`.
+2. §13's **preflight dot** was a disabled label saying "Preflight — P8", and
+   `P8` landed long ago.
+3. The **Preflight panel** re-ran a whole-publication preflight on *every*
+   `changed()` signal — one per keystroke, over every object on every page.
+4. §4's **Zoom** combo, **Workspace** drop-down and **Find** field were built
+   and disabled, because `actionForControl()` can only adopt an action for a
+   button and none of the three is one. The note had claimed the zoom controls
+   since `P1` and Find since `P3`.
+5. §4's **Studio** split button and **View ▸ Studio** itself were dead: §3
+   specifies Studio as a *submenu* with its contents filled in at run time,
+   `buildMenus()` disables a submenu with no items, and the window had wired
+   `view.studio` as a checkable toggle — which a submenu's action never
+   triggers. §11.2's "View ▸ Studio re-adds it" had nothing behind it.
+6. §4's **Format Painter** had no action behind it at all (`actionForControl`
+   had no entry), and `format.format-painter` was never made checkable
+   although `toggleFormatPainter()` has always set a checked state on it.
+7. §5's **Text Wrap** mapped to `format.text-wrap`, which is not an id this
+   window has — it is `text.text-wrap`. Disabled since `P3`.
+8. §5's **Crop** and **Warp** split buttons were disabled with "— P6" in
+   their tooltips, and so were the eleven §5 controls that `P6` *did* wire:
+   `connectAttributeControls()` enables them and never took the phase tooltip
+   off.
+
+All eight are fixed. *Workspace layouts, High-DPI and restore last session*
+landed with `P9`.
 
 - [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
-- [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
-      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. `P3` added **Find** and made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. Print and Publish PDF are `P8`; every control that is not live is disabled and says which phase brings it.
-- [ ] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
-      <br>`P1`: present, in the specified order, and every control disabled. `P5` landed the crop tools themselves — they are on the Tools rail and on §9.17's Picture bar; the Attributes bar's own crop split button still waits with fill, line and effects for section H (`P6`), because those four share one row and are wired together.
+- [x] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
+      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo and Redo are live and share the menu's actions. `P3` made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. `P8` brought Print, Preflight, Preview and Publish PDF.
+      <br>Section **M** closed the four this note had been claiming without them working: the **zoom** combo (which now also follows the canvas, so it and the status bar's zoom cannot show two different numbers), the **Workspace** drop-down, the **Find** field — the first match anywhere in the publication, turned to and selected, with Edit ▸ Find and Replace still there for replacing — and the **Studio** split button, which is dead if View ▸ Studio is. **Format Painter** had no action behind it and is now the menu's own, checkable, so the tick shows while the painter is loaded.
+- [x] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
+      <br>`P1`: present, in the specified order, and every control disabled. `P6` wired the appearance run — fill, both line colours, width, style, ends, transparency, shadow, Instant 3D and the object style.
+      <br>Section **M** closed the rest: §5's **Crop** split button arms the Square Crop tool and offers the other three (`X5` p. 80), **Warp** arms the Mesh Warp tool and offers §9.29's preset envelopes, and **Text Wrap** was pointing at an action id this window does not have. The eleven controls `P6` did wire were still showing "— P6" in their tooltips, because enabling a control does not take the builder's phase tooltip off it; `tidyToolbarTooltips()` now does, for every toolbar, and the audit test refuses a live control that still claims to be waiting.
 - [x] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
       <br>`P4`: every one of its thirteen controls is live and shares the Arrange menu's actions, so the bar and the menu cannot disagree.
+- [x] **Publications** toolbar (§3's View ▸ Toolbars names five; §4–§6
+      specified three)
+      <br>Section **M** specified it — **`docs/UI-SPEC.md` §6.1**, written
+      before any code, which is what the note in section M asked for — and
+      then built it. It is the one toolbar about *publications* rather than
+      about what is on a page: which ones are open, moving between them, and
+      the book they form. Hidden by default, because a person with one
+      publication open has nothing to switch between; its two stepping buttons
+      are disabled rather than inert when there is only one. Close, Properties
+      and BookPlus take the File and Tools menus' own actions, and the
+      publication list is put in step by Window ▸ Open Publications' own
+      rebuild so the menu and the bar cannot fall out of step. Four new icons,
+      `pub-*` (`docs/ICONS.md`), taking the set to 402.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
-- [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts**, **Transform**, **Align** and — since `P5` — **Images** are real panels; the rest are built from the specification and disabled until the phase that owns each. Every panel scrolls, so a tall one shrinks with its dock instead of making the three groups overlap each other (JAN-200), and each group opens at the height §11 gives it. `P9` added the three §16.7 **rail
+- [x] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
+      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. Every panel scrolls, so a tall one shrinks with its dock instead of making the three groups overlap each other (JAN-200), and each group opens at the height §11 gives it. `P9` added the three §16.7 **rail
       overlays** — Assets, Gallery and How To — which open over the canvas
       rather than in the dock, because three browsers each wanting 320-420px
       would make a 272px dock too wide for the canvas; and the layout is
       remembered, per the saved workspace layouts above.
-- [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
-      <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
+      <br>Section **M** audited it and ticked it: **all 21 panels are real
+      panels**, which the audit asserts by class rather than by whether a
+      control happens to be enabled. It also built **View ▸ Studio**, which
+      §3 specifies as a submenu and §11.2 relies on — one checkable item per
+      panel, taking its tab away and putting it back *where it was*, plus Show
+      All Panels and Hide the Studio. It had been wired as a toggle and so was
+      dead, and the Standard toolbar's Studio button with it. The seven panels
+      that named themselves `imagesPanel`, `preflightPanel` and so on now
+      carry `panel:<id>` like the other fourteen, so "which panel is this" has
+      one answer however the panel was made.
+- [x] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
+      <br>`P2`: the tool name, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls, and the layer and master segments click through to the Layers panel and to editing that master.
+      <br>Section **M** closed the two that were not: the **cursor position**, which was built and never written to, and now reports the pointer in the publication's unit *and* its scale; and §13's **preflight dot**, which was a disabled label saying "— P8". The dot lights `--ok`, `--warn` or `--danger` from the Preflight panel's last report and goes **dim** when the publication changes, because a check that is out of date is worse than none; clicking it runs one and opens the panel. It deliberately does not run a check of its own — `refreshStatusBar()` is called on every pointer move. The audit also found the panel re-running a whole-publication preflight on every `changed()` signal, which is one per keystroke; it now coalesces them.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
-- [ ] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
+- [x] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
       <br>`P4`: resizing, moving, rotating, shearing, warping and modifying a
       Smart Shape all report their value beside the pointer as they change
-      (§13.4's live feedback). Table row and column insertion is section **F**
-      (`P7`), which is the one quarter of this line still owed.
-- [ ] Measurement units and publication scale, per publication
-      <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Publication scale is in the model and in the file but has no control yet.
+      (§13.4's live feedback). Section **M** added the fourth quarter: row and
+      column insertion is a *command* rather than a drag, so it reports what
+      the grid has **become** the moment it becomes it — "+2 rows · 6 × 3",
+      where every other drag's readout appears. Deletion reports the same way,
+      with a minus, because the same question is being answered.
+- [x] Measurement units and publication scale, per publication
+      <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Section **M** landed the **publication scale** beside it: §14.2's Scale field, chosen from the draughtsman's list or typed as a ratio, and a *second lens* in front of the unit — `Units::fromPoints()` and its three siblings take it, so a 1:50 drawing's rulers count in 500mm steps and the status bar, the Transform panel, §9.2's geometry fields and the tool feedback all report the building rather than the paper. Nothing moves when it changes, exactly as with the unit, and the page size and margins stay the paper's because the paper is the paper.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
+- [x] X9's **multi-page view** — 1 × 2, 2 × 2, 2 × 3, 3 × 3 and a custom grid
+      <br>Section **M**: a fourth `CanvasView::ViewMode`, laying out the
+      **block** the current page falls in rather than every page of the
+      publication — "four pages at a time" is the point of it, and a 100-page
+      scroll would be the Pages panel with the wrong zoom. Every page in the
+      grid is editable: clicking one makes it current, the way clicking the
+      other page of a spread does. §3's View menu has the five grids and
+      §9.7's control 10 drops down the same five, so the bar and the menu are
+      one set of commands. §13's view-mode run is Page / Spread / Booklet and
+      shows **none** of the three while the canvas is in the fourth, rather
+      than claiming a mode it is not in.
 - [x] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
       <br>`P9`: three built-in arrangements — Default, Typography, Layout — and
       as many of the user's own as they save. A built-in is a **preset the
@@ -176,7 +246,7 @@ build if a row here stops resolving to a Tools-rail slot or a context toolbar.
 | Shadow | P6 | on-canvas drop-shadow handles, basic and skewed |
 | Mesh Warp | P4 | perspective, slant and bulge envelopes |
 | Connector | P7 | links shapes; links survive repositioning |
-| Hyperlink | P8 | |
+| Hyperlink | P8 | landed in section **M**: click an object to give it a link (§9.32) |
 | QR Code | P5 | X9 new feature |
 
 `P1` landed Pointer, Pan and Zoom; `P2` the Guide tool; `P3` Artistic Text,
@@ -186,9 +256,10 @@ editing and Mesh Warp. **`P5` landed Picture Frame with all fourteen of its
 shapes, Picture, Square Crop, Irregular Crop and QR Code** — eighteen of the
 twenty-six rows above have now landed, and the eight that have not are on the
 rail, disabled, each saying the phase that brings it. A tool's own context
-toolbar landed with it. The eight still owed are Table, Chart, Calendar and
+toolbar landed with it. The eight still owed were Table, Chart, Calendar and
 Connector (`P7`), Fill, Transparency and Shadow (`P6`), and Hyperlink
-(`P8`).
+(`P8`) — **all twenty-six have landed now**, Hyperlink last, in section
+**M**.
 
 Rows and rail slots are not the same count: the rail is 19 slots because
 eight of them are flyouts, and Smart Shapes alone holds 24 members. Text on a
@@ -231,17 +302,45 @@ context toolbar, which is where `P3` put it.
 - [x] Multiple publications open at once, Window menu
 - [x] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
 - [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
-- [ ] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
+- [x] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
       <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
-      canvas renders it. Pass-through belongs with PDF export in `P8` —
-      see `docs/FORMATS.md` §5.
-- [ ] Import word-processor text: RTF, DOCX, ODT, plain text
+      canvas renders it — driven from the running window since section **M**,
+      file chooser and all
+      (`tst_window::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize`, which
+      also counts the placed page's own ink on the canvas).
+      <br>Section **M** landed **pass-through** (`docs/FORMATS.md` §5.1): the
+      source page becomes a Form XObject in the exported PDF, its content and
+      the transitive closure of its resources copied in, every stream but the
+      content **byte for byte with its filters on** — a JPEG in the source is
+      the same JPEG out. Qt could not do it, so `app/src/out/PdfRead.cpp` is a
+      PDF *reader*: a lexer, a cross-reference table of both kinds — the
+      classic `xref` and the 1.5 stream, with object streams and the hybrid
+      `/XRefStm` — and a page tree walk that resolves what a page inherits.
+      The form lands in **paint order**, so a placed PDF with a caption over
+      it comes out with the caption over it. It falls back to the raster
+      rather than being wrong: an object that is cropped, warped, faded or
+      filtered, or a source this build cannot decode, is drawn the way `P1`
+      drew it and the export says which in its warnings. Off for the five
+      **PDF/X** profiles, because copying an arbitrary PDF's objects into a
+      file that claims a conformance is copying claims nobody has checked.
+- [x] Import word-processor text: RTF, DOCX, ODT, plain text
       <br>`P3`: Insert ▸ **Text File** reads plain text — UTF-8 or the local
       encoding, whichever the file actually is — and **RTF**, unwrapped to its
       words. It goes into the frame being edited, or into a new frame inside
-      the margins which AutoFlow then fills. DOCX and ODT are zipped XML and
-      Qt has no public zip reader, so they need a decision about a dependency
-      rather than more text code: the line stays unticked until that is made.
+      the margins which AutoFlow then fills.
+      <br>Section **M** added **DOCX** and **ODT**, and the decision the note
+      here used to ask for turned out to have been made already: `out/Zip.cpp`
+      has *read* a ZIP's central directory and inflated its entries since `P8`
+      put the Canva bridge's `.pptx` import through it, so neither needed a
+      dependency. Both are the **words**, in paragraphs, which is the same
+      bargain the RTF reader strikes: a word processor's styles, numbering and
+      sections are a model of their own and reading one in properly is a
+      different job from reading the manuscript in. Namespaces are ignored on
+      purpose — a `.docx` from Word, from LibreOffice and from Pages prefixes
+      differently and all three mean `w:p` — and whole subtrees that are not
+      text are skipped, because DOCX keeps its tab **stops** in
+      `w:pPr/w:tabs/w:tab` and they would otherwise read as tab characters in
+      the manuscript.
 
 ## D. Pages `P2`
 
@@ -287,13 +386,34 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [x] **AutoFlow** — fill a chain of frames in one operation
 - [x] **Auto-flowing text frames**: frames and pages are created or removed as content grows or shrinks, word-processor style (X9 new feature)
 - [x] **Fitting text to frames**: autofit, shrink-on-overflow, scale-to-fit
-- [ ] **Artistic text** — scales as artwork; takes fills, transparency and effects
+- [x] **Artistic text** — scales as artwork; takes fills, transparency and effects
       <br>`P3`: it scales as artwork, it is set from the story model like
-      everything else, and it takes a fill. Transparency and filter effects are
-      section **H** (`P6`), so the line is not ticked.
+      everything else, and it takes a fill. `P6` landed transparency and
+      filter effects for every object, and section **M** ticked the line by
+      driving them on artistic text specifically —
+      `tst_window::artisticTextTakesAFillTransparencyAndEffects` sets the fill,
+      fades it with the Transparency panel's gradient and **counts the ink on
+      the canvas** before and after, adds an Outer Glow from Format ▸ Filter
+      Effects, and reopens the saved file with both still on it.
 - [x] **Text on a path**, with intelligent text fitting
 - [x] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
 - [x] Text properties: font, size, weight, colour, case, tracking, **GPOS kerning** (X9 new feature), baseline shift, scale
+- [x] **OpenType features** — Format ▸ OpenType Features, §9.12's control 27
+      <br>Section **M**. A `features` field on `Text::CharFormat`, applied in
+      `ResolvedChar::font()` through Qt 6.7's `QFont::setFeature` — which is
+      the one place a font is built for story text, so the layout **measures**
+      the text it draws. Which features a font offers is a question about its
+      GSUB and GPOS tables that Qt does not answer, so
+      `Text::featuresOffered()` answers it the way a person would: set each
+      feature on and off over a sample the feature would change, and see
+      whether the face draws anything differently. A face that does not
+      implement small caps draws the sample identically either way and is
+      reported as not offering them, which is a true answer to the question
+      the menu is really asking. The table is `X5` p. 128's list and
+      deliberately **omits `kern`**: GPOS kerning has a control of its own,
+      and one property set from two places disagrees with itself. Built
+      against a Qt older than 6.7 the submenu says so rather than offering
+      features that would do nothing.
 - [x] Paragraph properties: alignment, indents, space before/after, line spacing, keeps, widow/orphan control, hyphenation
 - [x] X9's **spacing options**: suppress spacing between paragraphs of the same style; remove suppression of "space before" at the start of a frame/column; combine "space after" and "space before" between adjacent paragraphs (X9 new feature)
 - [x] **Baseline grid**, and lock-to-baseline
@@ -302,9 +422,15 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [x] **Anchored objects**: anchor pictures, shapes, tables, artistic text and nested frames into text, with horizontal/vertical positioning relative to the anchor, column, frame, margin or page
 - [x] Bulleted and numbered lists, multi-level schemes, list formats in text styles
 - [x] **Format Painter**, copying object formatting *and* text formatting (X9 new feature)
-- [ ] **Convert frame text to table** by detected delimiter (comma, tab, …) (X9 new feature)
-      <br>Tables are section **F** (`P7`). The delimiter detection has nothing
-      to convert into until there is a table to put it in.
+- [x] **Convert frame text to table** by detected delimiter (comma, tab, …) (X9 new feature)
+      <br>`P7` landed `Content::detectDelimiter()`, the conversion and both
+      menu routes — Table ▸ Convert Text to Table and Tools ▸ Convert to ▸
+      Table — and section **M** ticked the line by driving them:
+      `tst_window::frameTextConvertsToATableAtTheDetectedDelimiter` asserts
+      the dialog **arrives with the delimiter the text actually uses**, that
+      Columns is live only for a paragraph list (every other separator already
+      says where a row ends), and that the conversion is one undo entry that
+      gives the frame back.
 - [x] Insert: cross-references, user details, variables, special characters, date/time
       <br>`P3` landed the eight **special characters** and the column, frame
       and page breaks beside them; `P7` the contents list a cross-reference
@@ -523,10 +649,19 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
       because they wait on `exec()`. Between the three there is no object
       operation whose undo entry nothing asserts. Edit ▸ Undo History shows
       the named stack.
-- [ ] Hyperlink any object; a panel listing every hyperlink in the publication `P8`
-      <br>The Hyperlink tool is `P8` in section **B** and §9.32, and PDF is
-      where a hyperlink goes, so this line is `P8`'s rather than this
-      section's phase.
+- [x] Hyperlink any object; a panel listing every hyperlink in the publication `P8`
+      <br>`P8` tagged this line and landed only the PDF end of it. Section
+      **M** finished it: `Doc::linkKind()` reads one stored string as §9.32's
+      six kinds of target — a page, a named object, a web page, an email
+      address, a file or one of PDF's own named actions — the Hyperlink tool
+      gives a link to whatever it is clicked on, §9.32's bar and §14.41's
+      dialog are the same operation on the same model, and §14.42's
+      **Hyperlink Manager** lists every link in the publication in page order
+      with Edit, Remove and a Go To that turns to the object. The writer emits
+      the right PDF for each kind rather than a URI with one of our prefixes
+      in it, the Tooltip becomes the annotation's `/Contents`, and an anchor
+      whose object has gone produces no annotation rather than a hole in the
+      page.
 
 ## J. Publishing and sharing `P8`
 
@@ -534,6 +669,13 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
 - [x] **Interactive Print/PDF Preview**: imposition, tiling, scaling, fit-to-page, thumbnails, mail-merge record stepping, print/PDF from inside the preview
 - [x] **Printing**: printer selection, page range, copies, collation, scale, tile, print selection, separations, crop and registration marks, bleed
 - [x] **Publish PDF**: profiles and options including **PDF/X-1**, **PDF/X-1a**, **PDF/X-3**, and X9's **PDF/X-4** and **PDF/X-5** (which carry transparency)
+      <br>Section **M** added **pass-through** for a placed PDF to the writer
+      (parity C, `docs/FORMATS.md` §5.1) and the checkbox the Publish PDF
+      dialog offers it with. It is off for the five PDF/X profiles: a PDF/X
+      file makes claims about what is in it and copied objects have not been
+      checked against them, and the rule this writer has followed since `P8`
+      is that it does not produce a file claiming a conformance it does not
+      have.
 - [x] PDF **bookmarks** from the TOC or outline; PDF **slideshow**
 - [x] **PDF forms**: form fields, submit, collect data (`X5` ch. 10)
 - [x] **eBook publishing**: EPUB and the Kindle route X9 offers
@@ -693,10 +835,12 @@ each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 - [x] Open a `.ppp` publication `P1`
       <br>Ticked here now that `tst_ppp` drives it; section C has carried the
       tick since `P1`.
-- [ ] Place a PDF `P1`
-      <br>`P1` built it and nothing drives it from the running window yet, so
-      it stays unticked — the rule is the rule. Section C's line says the same
-      and names PDF pass-through as the other half.
+- [x] Place a PDF `P1`
+      <br>`P1` built it and nothing drove it from the running window, so it
+      stayed unticked — the rule is the rule. Section **M** drove it: Insert ▸
+      Place PDF…, the window's own file chooser, the page at its true size in
+      points, one undo entry, and the placed page's ink counted on the canvas.
+      Section C's line carries the other half, PDF pass-through.
 - [x] Import **from Canva** (PowerPoint / PDF / image) `P8`
 - [x] Export **for Canva** (PowerPoint / PDF / images) `P8`
 - [x] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
@@ -739,27 +883,33 @@ saying so on JAN-163.
 
 ## M. What is still owed after `P9`
 
-`P9` was the last planned phase, so this is the list — written down, because a
-list of fourteen boxes at the bottom of a 700-line document is a list nobody
-reads, and because writing it down is what stops it growing. **None of these
-belongs to section K or L**; every one is a line an earlier phase tagged and
-did not land, or one that is waiting on a decision.
+`P9` was the last planned phase, so this was the list — twelve lines, written
+down because a list of boxes at the bottom of a 700-line document is a list
+nobody reads, and because writing it down is what stops it growing. **Eleven
+of the twelve have landed** (JAN-209). What is left is the one that was never
+this board's to land.
 
-`tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt` asserts that the
-window's disabled commands are **exactly** the first four of these, so this
-list cannot drift from the application without a test failing.
+`tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt`'s list of owed
+commands is now **empty**: every command `spec/ui-spec.json` names does
+something. The list stays in that test rather than being deleted with its last
+entry — an empty list that is asserted against is the only way "nothing is
+owed" is a test rather than a claim.
+
+And `tst_window::parityAsOwnNotesAreStillTrue` is the audit section A's notes
+asked for, written as a test so they cannot go stale again: every toolbar
+control has something behind it and carries no phase tooltip, all 21 Studio
+panels are real panels, all eleven status segments are live, and the tool
+feedback covers its four quarters. It found eight faults; section **A** lists
+them and they are fixed.
+
+**What landed where**, so this table can be empty without the record going
+with it: Hyperlink and its Manager in **I** (and §14.41, §14.42); place a PDF
+in **C** and **L**; convert text to table and artistic text's transparency and
+effects in **E**; publication scale, the multi-page view, the Publications
+toolbar (§6.1) and the five audited notes in **A**; OpenType features in
+**E**; DOCX and ODT in **C**; PDF pass-through in **C** (`docs/FORMATS.md`
+§5.1).
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| **Hyperlink** any object, and the panel listing them | I, B, §9.32 | `P8` tagged it and did not land it. The PDF writer already emits link annotations and `PageObject::link` already carries the target; the tool, the dialog and the panel are missing. The nearest thing to finished of these four. |
-| X9's **multi-page view** (1×2 … 3×3) | §3's View menu | Several pages on screen at once. A change to how `CanvasView` lays the page out, not a menu item. |
-| The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
-| Format ▸ **OpenType Features** | §3, §11.3's Character panel | Needs `QFont::setFeature` (Qt 6.7), a field on `Text::CharFormat` and a renderer that passes it through — a format change rather than a menu. Its submenu says so rather than being empty. |
-| **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
-| **Place a PDF**, driven from the window | L | `P1` built it; nothing drives it from the running window, so the box stays unticked. A test, not a feature. |
-| **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
-| **Convert frame text to table** by delimiter | E, F | `P7` landed `convertTextToTable()`; the detection of the delimiter and the menu route are what is left. |
-| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
-| **Publication scale** control | A | The scale is in the model and in the file; §14.2 has nowhere to set it yet. |
-| **Artistic text** taking transparency and effects | E | `P6` landed both for every object; this line wants a test that drives them on artistic text specifically. |
-| The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |
+| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. This side is [JAN-207](/JAN/issues/JAN-207), blocked on [JAN-215](/JAN/issues/JAN-215) — the export command, on GRAPHICartist's board, where it belongs. Owner: Coding Colin, there. |

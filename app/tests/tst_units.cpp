@@ -25,6 +25,7 @@ private Q_SLOTS:
     void parseRefusesRubbish_data();
     void parseRefusesRubbish();
     void tokensNameEveryUnit();
+    void thePublicationScaleIsASecondLens();
 };
 
 void TestUnits::conversionsAreExact()
@@ -170,6 +171,50 @@ void TestUnits::tokensNameEveryUnit()
     }
     bool ok = true;
     Units::fromToken(QStringLiteral("cubits"), &ok);
+    QVERIFY(!ok);
+}
+
+void TestUnits::thePublicationScaleIsASecondLens()
+{
+    // Parity A's publication scale. It is a *display* factor in front of the
+    // unit: 1.0 is full size, 0.02 is 1:50, and a measurement read at 1:50
+    // is fifty times the paper's.
+    const double tenMillimetres = Units::pointsFrom(10, Unit::Millimetres);
+    QCOMPARE(qRound(Units::fromPoints(tenMillimetres, Unit::Millimetres, 1.0 / 50)), 500);
+    QCOMPARE(qRound(Units::fromPoints(tenMillimetres, Unit::Millimetres, 2.0)), 5);
+    // And it reads back: what is typed at a scale is the inverse of what is
+    // shown at it, which is what makes a field editable without drift.
+    QCOMPARE(qRound(Units::pointsFrom(500, Unit::Millimetres, 1.0 / 50)), qRound(tenMillimetres));
+    // A file with a nonsensical scale reads as full size rather than dividing
+    // by zero.
+    QCOMPARE(Units::fromPoints(tenMillimetres, Unit::Millimetres, 0.0),
+             Units::fromPoints(tenMillimetres, Unit::Millimetres));
+    QCOMPARE(Units::fromPoints(tenMillimetres, Unit::Millimetres, -4.0),
+             Units::fromPoints(tenMillimetres, Unit::Millimetres));
+
+    // Picas carry the scale too, which they would not if the pica branch
+    // returned before applying it.
+    QCOMPARE(Units::format(Units::pointsFrom(1, Unit::Picas), Unit::Picas, true, 1.0 / 2),
+             QStringLiteral("2p0.0"));
+
+    // A ratio a person writes, both ways round.
+    QCOMPARE(Units::scaleText(1.0), QStringLiteral("1:1"));
+    QCOMPARE(Units::scaleText(1.0 / 50), QStringLiteral("1:50"));
+    QCOMPARE(Units::scaleText(2.0), QStringLiteral("2:1"));
+    bool ok = false;
+    QCOMPARE(Units::scaleText(Units::parseScale(QStringLiteral("1:50"), &ok)),
+             QStringLiteral("1:50"));
+    QVERIFY(ok);
+    QCOMPARE(Units::scaleText(Units::parseScale(QStringLiteral("2:1"))), QStringLiteral("2:1"));
+    QCOMPARE(Units::scaleText(Units::parseScale(QStringLiteral("1/25"))), QStringLiteral("1:25"));
+    // A bare number in a scale box means a reduction: "50" is 1:50, because
+    // nobody writing 50 there means a fifty-fold enlargement.
+    QCOMPARE(Units::scaleText(Units::parseScale(QStringLiteral("50"))), QStringLiteral("1:50"));
+    ok = true;
+    Units::parseScale(QStringLiteral("half size"), &ok);
+    QVERIFY(!ok);
+    ok = true;
+    Units::parseScale(QStringLiteral("1:0"), &ok);
     QVERIFY(!ok);
 }
 

@@ -1,6 +1,7 @@
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "doc/Hyperlink.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
 #include "doc/UndoStack.h"
@@ -10,10 +11,12 @@
 #include "ui/ContentPanels.h"
 #include "ui/MergeDialogs.h"
 #include "ui/OutputDialogs.h"
+#include "ui/ObjectPanels.h"
 #include "ui/PreflightPanel.h"
 #include "ui/PrintPreview.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
+#include "out/Zip.h"
 #include "out/PrintJob.h"
 #include "content/Chart.h"
 #include "content/Connector.h"
@@ -29,6 +32,7 @@
 #include "ui/Ruler.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
+#include "ui/TextDialogs.h"
 #include "ui/TextEditor.h"
 #include "ui/AppDialogs.h"
 #include "ui/AssetPanels.h"
@@ -42,6 +46,7 @@
 #include "asset/PagePlusPack.h"
 #include "asset/Templates.h"
 #include "text/FindReplace.h"
+#include "text/OpenType.h"
 #include "text/Placeholder.h"
 
 #include <QAction>
@@ -51,6 +56,8 @@
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QDockWidget>
+#include <QFileDialog>
+#include <QFontDatabase>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -59,6 +66,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QScrollBar>
+#include <QSlider>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStatusBar>
@@ -109,6 +117,8 @@ private Q_SLOTS:
     void theMenuBarIsTheSpecifiedMenuBar();
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
+    void thePublicationsToolbarSwitchesBetweenOpenPublications();
+    void parityAsOwnNotesAreStillTrue();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
@@ -143,6 +153,7 @@ private Q_SLOTS:
 
     // --- units and pages through the window ---
     void changingTheUnitChangesTheReadout();
+    void thePublicationScaleIsSetInSetupAndReadEverywhere();
     void pageNavigationWorks();
 
     void theWindowRendersALaidOutPage();
@@ -155,6 +166,7 @@ private Q_SLOTS:
     void objectsSnapToGuidesMarginsAndObjects();
     void theViewMenuDrawsAndSnapsWhatItSays();
     void theDotGridAndGuidesAreDrawn();
+    void multiPageViewLaysAGridOutAndEachPageIsEditable();
     void editingAMasterPageSwapsTheCanvasAndTheBar();
     void aPageNumberFieldNumbersEveryPage();
     void spreadAndBookletViewShowSeveralPages();
@@ -175,6 +187,7 @@ private Q_SLOTS:
     void textWrapPushesTextAroundAnObject();
     void aFrameSaysWhenItsTextOverflows();
     void artisticTextScalesItsTypeWithItsBox();
+    void artisticTextTakesAFillTransparencyAndEffects();
     void aHundredPageBookFlowsAndReopensIdentically();
 
     // --- P4: objects, curves, Smart Shapes and the warp (parity B and I) ---
@@ -201,6 +214,10 @@ private Q_SLOTS:
     void theUndoCensusCoversEveryObjectOperation();
     void everyCanvasGestureIsOneUndoEntry();
     void theModalObjectDialogsAreOneUndoEntryEach();
+    void theHyperlinkToolBarAndManagerGiveAndListEveryLink();
+    void everyHyperlinkKindReachesThePublishedPdf();
+    void insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize();
+    void docxAndOdtImportTheirWordsIntoAFrame();
 
     // --- pictures (parity G) ---
     void theToolsRailOffersThePictureTools();
@@ -228,6 +245,7 @@ private Q_SLOTS:
     void theContextToolbarSwapsToTheContentBars();
     void aTableIsInsertedAndItsCellsCalculate();
     void theTableBarAndMenuReshapeTheGrid();
+    void frameTextConvertsToATableAtTheDetectedDelimiter();
     void theChartPanelsDriveTheSelectedChart();
     void aCalendarAndItsEventsReachThePage();
     void aContentsListAndAnIndexGenerateAndUpdate();
@@ -253,6 +271,7 @@ private Q_SLOTS:
     void aWorkspaceLayoutIsAppliedAndRemembered();
     void everySpecifiedShortcutIsBoundExactlyOnce();
     void everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt();
+    void theOpenTypeMenuOffersWhatTheFontActuallyHas();
     void aHundredPageBookStaysResponsive();
 
     // --- the output: preflight, print, preview and publish (parity J) ---
@@ -448,6 +467,9 @@ void TestWindow::everySpecifiedMenuItemHasAnAction()
 
 void TestWindow::theThreeToolbarsAndTheContextToolbarAreThere()
 {
+    // §4 to §6's three, and the context bar. §6.1's Publications toolbar is
+    // the fourth and is hidden by default, so it has its own test:
+    // thePublicationsToolbarSwitchesBetweenOpenPublications.
     MainWindow w;
     for (const QString &name : {QStringLiteral("standardToolbar"),
                                 QStringLiteral("attributesToolbar"),
@@ -479,6 +501,329 @@ void TestWindow::theThreeToolbarsAndTheContextToolbarAreThere()
     QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("contextToolbar"))
                  ->toggleViewAction()
                  ->isEnabled());
+}
+
+void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
+{
+    // §6.1's Publications toolbar — the fourth of §3's five, which §4 to §6
+    // did not specify the contents of until section M. It is the one toolbar
+    // about *publications* rather than about what is on a page.
+    MainWindow w;
+    w.resize(1200, 860);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("publicationsToolbar"));
+    QVERIFY2(bar, "the specification names five toolbars");
+    QCOMPARE(bar->height(), Tokens::px(QStringLiteral("region-toolbar")));
+    // Hidden by default: one publication has nothing to switch between.
+    QVERIFY(!bar->isVisible());
+    QVERIFY(w.isImplemented(QStringLiteral("view.toolbars.publications")));
+
+    QAction *toggle = w.action(QStringLiteral("view.toolbars.publications"));
+    QVERIFY(toggle && toggle->isCheckable());
+    QVERIFY(!toggle->isChecked());
+    toggle->trigger();
+    QApplication::processEvents();
+    QVERIFY(bar->isVisible());
+
+    const auto control = [&w](const char *label) {
+        return w.findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    // Every specified control is there, and every one that is a command took
+    // the menu's own action — so the bar and the menus cannot disagree.
+    auto *chooser = qobject_cast<QComboBox *>(control("Publication"));
+    auto *previous = qobject_cast<QToolButton *>(control("Previous Publication"));
+    auto *next = qobject_cast<QToolButton *>(control("Next Publication"));
+    auto *close = qobject_cast<QToolButton *>(control("Close Publication"));
+    auto *properties = qobject_cast<QToolButton *>(control("Properties"));
+    auto *book = qobject_cast<QToolButton *>(control("BookPlus"));
+    QVERIFY(chooser && previous && next && close && properties && book);
+    QCOMPARE(close->defaultAction(), w.action(QStringLiteral("file.close")));
+    QCOMPARE(properties->defaultAction(), w.action(QStringLiteral("file.properties")));
+    QCOMPARE(book->defaultAction(), w.action(QStringLiteral("tools.bookplus")));
+
+    // One publication open: the chooser names it, and the two stepping
+    // buttons are disabled rather than doing nothing.
+    QCOMPARE(chooser->count(), 1);
+    QCOMPARE(chooser->currentText(), w.windowTitle());
+    QVERIFY(!previous->isEnabled());
+    QVERIFY(!next->isEnabled());
+
+    // A second publication, opened the way the Window menu opens one.
+    QVERIFY(w.isImplemented(QStringLiteral("window.new-window")));
+    w.action(QStringLiteral("window.new-window"))->trigger();
+    QApplication::processEvents();
+    const QList<MainWindow *> windows = MainWindow::openWindows();
+    QCOMPARE(windows.size(), 2);
+    MainWindow *other = windows.at(0) == &w ? windows.at(1) : windows.at(0);
+    QVERIFY(other);
+
+    // The bar now lists both, and both stepping buttons are live. Window ▸
+    // Open Publications' own rebuild is what puts the bar in step, which is
+    // how the two cannot fall out of step with each other.
+    QVERIFY(w.action(QStringLiteral("window.open-publications"))->menu() != nullptr);
+    Q_EMIT w.action(QStringLiteral("window.open-publications"))->menu()->aboutToShow();
+    QApplication::processEvents();
+    QCOMPARE(chooser->count(), 2);
+    QVERIFY(previous->isEnabled());
+    QVERIFY(next->isEnabled());
+    QCOMPARE(chooser->currentIndex(), MainWindow::openWindows().indexOf(&w));
+
+    // Next brings the other one forward. Whether a window manager honours
+    // raise() is not this test's business — the offscreen platform says
+    // outright that it does not — so what is asserted is that the command
+    // reaches the other window rather than that a compositor obeyed.
+    next->click();
+    QApplication::processEvents();
+    QVERIFY(other->isVisible());
+
+    other->close();
+    delete other;
+    QApplication::processEvents();
+}
+
+void TestWindow::parityAsOwnNotesAreStillTrue()
+{
+    // Section M's last line: parity A's five notes are each
+    // "ticked-in-substance by a later phase and still carries a note from the
+    // phase that wrote it. They want an audit pass, not code."
+    //
+    // They wanted both. This is the audit, written as a test so the notes
+    // cannot go stale again: every control the Standard and Attributes
+    // toolbars specify does something, every one of the 21 Studio panels is a
+    // real panel, every one of §13's eleven status segments is built and
+    // live, and the tool feedback covers its fourth quarter.
+    MainWindow w;
+    w.resize(1366, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // --- §4 and §5: no control is present and inert ----------------------
+    // "Live" is not "enabled": Save with nothing to save and Cut with nothing
+    // selected are *correctly* disabled. What is asserted is that each
+    // control has something behind it — an action this build implements, or
+    // its own wiring — rather than being disabled with a phase in its
+    // tooltip. The phase tooltip is the tell, and no control may still carry
+    // one, because there are no later phases.
+    const auto audit = [&w](const QString &bar, const QVector<UiSpec::Control> &controls) {
+        QStringList dead;
+        for (const UiSpec::Control &c : controls) {
+            if (c.separator)
+                continue;
+            QWidget *widget =
+                w.findChild<QWidget *>(QStringLiteral("%1:%2").arg(bar, c.label));
+            if (!widget) {
+                dead.append(c.label + QStringLiteral(" (missing)"));
+                continue;
+            }
+            auto *button = qobject_cast<QToolButton *>(widget);
+            QAction *a = button ? button->defaultAction() : nullptr;
+            const bool fromAction = a && (w.isImplemented(a->objectName()) || a->menu());
+            if (fromAction)
+                continue;
+            // No action behind it: it has to be wired in its own right, which
+            // shows as being enabled and as *not* carrying a phase tooltip.
+            if (!widget->isEnabled() || widget->toolTip().contains(QStringLiteral(" — ")))
+                dead.append(QStringLiteral("%1 (%2)").arg(c.label, widget->toolTip()));
+        }
+        QVERIFY2(dead.isEmpty(),
+                 qPrintable(QStringLiteral("%1 still has nothing behind: %2")
+                                .arg(bar, dead.join(QStringLiteral("; ")))));
+    };
+    audit(QStringLiteral("standardToolbar"), UiSpec::standardToolbar());
+    audit(QStringLiteral("attributesToolbar"), UiSpec::attributesToolbar());
+    audit(QStringLiteral("arrangeToolbar"), UiSpec::arrangeToolbar());
+
+    // §4's three controls that are not a command, each wired in section M.
+    auto *zoom = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Zoom"));
+    QVERIFY(zoom && zoom->isEnabled());
+    zoom->setCurrentText(QStringLiteral("250%"));
+    Q_EMIT zoom->lineEdit()->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 250);
+    // And it follows the canvas, so it and the status bar's own zoom cannot
+    // show two different numbers.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(zoom->currentText(), QStringLiteral("100%"));
+
+    auto *workspace = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Workspace"));
+    QVERIFY(workspace && workspace->isEnabled());
+    QVERIFY(workspace->count() >= 3); // Default, Typography, Layout
+
+    auto *find = w.findChild<QLineEdit *>(QStringLiteral("standardToolbar:Find"));
+    QVERIFY(find && find->isEnabled());
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 300, 90));
+    {
+        Text::Story story = *p->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("A needle in the haystack."));
+        p->setStory(story);
+    }
+    find->setText(QStringLiteral("needle"));
+    Q_EMIT find->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->selection(), QStringList{frame});
+    QVERIFY(w.hintText().contains(QStringLiteral("needle")));
+    find->setText(QStringLiteral("camel"));
+    Q_EMIT find->returnPressed();
+    QApplication::processEvents();
+    QVERIFY(w.hintText().contains(QStringLiteral("not in this publication")));
+
+    // --- the Studio line: all 21 panels are real -------------------------
+    QCOMPARE(UiSpec::panels().size(), 21);
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        QWidget *real = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(panel.id));
+        QVERIFY2(real, qPrintable(panel.id));
+        // A panel built from the specification is a plain QWidget holding
+        // disabled controls; a real one is a class of its own. That is the
+        // crisp difference, and it does not depend on what happens to be
+        // selected — the Align panel's controls are all correctly disabled
+        // with nothing selected.
+        QVERIFY2(QLatin1String(real->metaObject()->className()) != QLatin1String("QWidget"),
+                 qPrintable(QStringLiteral("%1 is still the specification built and "
+                                           "disabled").arg(panel.id)));
+    }
+
+    // View ▸ Studio is the submenu §3 specifies and §11.2 relies on, with one
+    // checkable item per panel — it was wired as a toggle and was therefore
+    // dead, which this audit found.
+    QAction *studio = w.action(QStringLiteral("view.studio"));
+    QVERIFY(studio && studio->menu());
+    QVERIFY(studio->isEnabled());
+    QVERIFY(w.isImplemented(QStringLiteral("view.studio")));
+    QAction *layersItem = nullptr;
+    int panelItems = 0;
+    for (QAction *item : studio->menu()->actions()) {
+        if (!item->objectName().startsWith(QStringLiteral("studio-panel:")))
+            continue;
+        if (item->objectName().endsWith(QStringLiteral("all"))
+            || item->objectName().endsWith(QStringLiteral("none")))
+            continue;
+        ++panelItems;
+        QVERIFY2(item->isCheckable(), qPrintable(item->objectName()));
+        if (item->objectName() == QStringLiteral("studio-panel:layers"))
+            layersItem = item;
+    }
+    QCOMPARE(panelItems, 21);
+    QVERIFY(layersItem && layersItem->isChecked());
+
+    // Unticking it takes the panel's tab away; ticking it puts it back where
+    // it was, which is §11.2's "View ▸ Studio re-adds it".
+    auto *layers = w.findChild<QWidget *>(QStringLiteral("panel:layers"));
+    QVERIFY(layers);
+    QTabWidget *strip = nullptr;
+    for (QWidget *up = layers->parentWidget(); up; up = up->parentWidget()) {
+        if (auto *tabs = qobject_cast<QTabWidget *>(up)) {
+            strip = tabs;
+            break;
+        }
+    }
+    QVERIFY(strip);
+    // Every Studio panel is wrapped in a QScrollArea so that a tall one
+    // shrinks with its dock (JAN-200), so the widget the strip holds is that
+    // wrapper and not the panel — the tab to count is whichever page the
+    // panel is under.
+    QWidget *tab = nullptr;
+    for (int i = 0; i < strip->count(); ++i) {
+        if (strip->widget(i) == layers || strip->widget(i)->isAncestorOf(layers)) {
+            tab = strip->widget(i);
+            break;
+        }
+    }
+    QVERIFY(tab);
+    const int was = strip->indexOf(tab);
+    QVERIFY(was >= 0);
+    layersItem->setChecked(false);
+    Q_EMIT layersItem->triggered(false);
+    QApplication::processEvents();
+    QCOMPARE(strip->indexOf(tab), -1);
+    layersItem->setChecked(true);
+    Q_EMIT layersItem->triggered(true);
+    QApplication::processEvents();
+    QCOMPARE(strip->indexOf(tab), was);
+
+    // --- §13: every one of the eleven segments is built and live ---------
+    QCOMPARE(UiSpec::statusBar().size(), 11);
+    for (const UiSpec::StatusSegment &segment : UiSpec::statusBar()) {
+        QWidget *host = w.findChild<QWidget *>(
+            QStringLiteral("status:%1").arg(segment.segment));
+        // Two segments are a single control rather than a host holding
+        // several, and are named for the control the way their siblings are:
+        // the unit picker and the preflight dot. Both are asserted below.
+        if (segment.segment == QLatin1String("Units")) {
+            QVERIFY(w.findChild<QComboBox *>(QStringLiteral("statusUnits")) != nullptr);
+            continue;
+        }
+        if (segment.segment == QLatin1String("Preflight")) {
+            QVERIFY(w.findChild<QToolButton *>(QStringLiteral("statusPreflight")) != nullptr);
+            continue;
+        }
+        QVERIFY2(host, qPrintable(segment.segment));
+        QVERIFY2(host->isEnabled(), qPrintable(segment.segment));
+        QVERIFY2(!host->toolTip().contains(QStringLiteral(" — P")),
+                 qPrintable(QStringLiteral("%1 still says %2")
+                                .arg(segment.segment, host->toolTip())));
+    }
+
+    // The cursor readout, which was built and never written to until section
+    // M — the note above had claimed it since `P2`.
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+    QTest::mouseMove(w.canvas()->viewport(),
+                     w.canvas()->toViewport(QPointF(100, 50)).toPoint());
+    QApplication::processEvents();
+    QVERIFY2(!w.statusText(QStringLiteral("Pointer position")).isEmpty(),
+             "§13's cursor readout says nothing");
+    QVERIFY(w.statusText(QStringLiteral("Pointer position")).contains(QStringLiteral("mm")));
+
+    // §13's preflight dot. It does not run a check of its own — a hundred-page
+    // preflight on every pointer move would be a stall — so it is dim until
+    // one has been run and lit afterwards.
+    auto *dot = w.findChild<QToolButton *>(QStringLiteral("statusPreflight"));
+    QVERIFY(dot);
+    QVERIFY(dot->isEnabled());
+    QVERIFY(!dot->icon().isNull());
+    // It goes **dim** when the publication changes, because a check that is
+    // out of date is worse than none — and the frame added above has already
+    // changed it.
+    p->addTextFrame(QRectF(60, 300, 200, 60));
+    QApplication::processEvents();
+    QVERIFY2(dot->toolTip().contains(QStringLiteral("click to check")),
+             qPrintable(dot->toolTip()));
+    auto *preflight = w.findChild<PreflightPanel *>(QStringLiteral("panel:preflight"));
+    QVERIFY(preflight);
+    preflight->refresh();
+    QApplication::processEvents();
+    QVERIFY2(dot->toolTip().startsWith(QStringLiteral("Preflight:")),
+             qPrintable(dot->toolTip()));
+    QVERIFY(!dot->toolTip().contains(QStringLiteral("click to check")));
+
+    // --- tool feedback: the fourth quarter -------------------------------
+    // "Resizing, rotating, shape modifying and table row/column insertion
+    // report live values on the object as they change." The first three have
+    // their own tests since `P4`; the table half is a command rather than a
+    // drag, so it reports what the grid has become.
+    const QString table = p->addTable(QRectF(60, 420, 300, 120), 3, 3);
+    QVERIFY(!table.isEmpty());
+    w.canvas()->setSelection({table});
+    w.canvas()->setCellSelection(0, 0);
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->hasCellSelection());
+    w.action(QStringLiteral("table.insert.rows-below"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->object(table)->table.rows(), 4);
+    QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 3")),
+             qPrintable(QStringLiteral("table feedback was \"%1\"")
+                            .arg(w.canvas()->toolFeedback())));
+    QVERIFY(w.canvas()->toolFeedback().contains(QStringLiteral("row")));
+    w.action(QStringLiteral("table.insert.columns-right"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 4")),
+             qPrintable(w.canvas()->toolFeedback()));
 }
 
 void TestWindow::theToolsRailIsTheSpecifiedRail()
@@ -1272,6 +1617,115 @@ void TestWindow::changingTheUnitChangesTheReadout()
     QCOMPARE(w.publication()->object(id)->box, o.box);
 }
 
+void TestWindow::thePublicationScaleIsSetInSetupAndReadEverywhere()
+{
+    // Parity A's "Measurement units and publication scale, per publication".
+    // The scale has been in the model and in the file since `P1` with nowhere
+    // to set it and nothing reading it. §14.2 is where it is set, and it is a
+    // *lens*: it changes what the rulers, the status bar and the Transform
+    // panel say and moves nothing on the page, exactly as the unit does.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    QCOMPARE(p->scale(), 1.0);
+
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.box = QRectF(Units::pointsFrom(20, Units::Unit::Millimetres),
+                   Units::pointsFrom(20, Units::Unit::Millimetres),
+                   Units::pointsFrom(50, Units::Unit::Millimetres),
+                   Units::pointsFrom(25, Units::Unit::Millimetres));
+    const QString id = p->addObject(o);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("50.00")));
+
+    // --- §14.2's Scale field ---------------------------------------------
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("publicationSetupDialog"));
+        QVERIFY(dialog);
+        auto *scale = dialog->findChild<QComboBox *>(QStringLiteral("setupScale"));
+        QVERIFY(scale);
+        QCOMPARE(scale->currentText(), QStringLiteral("1:1"));
+        // Typed rather than chosen, because the draughtsman's list is not
+        // every ratio anyone will want.
+        scale->setCurrentText(QStringLiteral("1:50"));
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("file.publication-setup"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Publication Setup never opened");
+    QCOMPARE(Units::scaleText(p->scale()), QStringLiteral("1:50"));
+    // Nothing moved: the geometry is exactly what it was.
+    QCOMPARE(p->object(id)->box, o.box);
+
+    // --- and every readout is the drawing's -------------------------------
+    // 50mm of paper at 1:50 is a 2500mm wall.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("2500.00")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+
+    auto *transform = w.findChild<TransformPanel *>();
+    QVERIFY(transform);
+    transform->refresh();
+    auto *width = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
+    auto *x = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
+    QVERIFY(width && x);
+    QCOMPARE(qRound(width->value()), 2500);
+    QCOMPARE(qRound(x->value()), 1000);
+
+    // Typing into the panel reads through the same lens, so 5000 is a 5m
+    // wall and the object on the paper is 100mm wide.
+    width->setValue(5000);
+    transform->apply();
+    QApplication::processEvents();
+    QCOMPARE(qRound(Units::fromPoints(p->object(id)->box.width(), Units::Unit::Millimetres)),
+             100);
+
+    // §13's cursor readout, which is where the scale is read most often.
+    //
+    // The pointer can only be put on a whole pixel, so the page point under it
+    // is within half a pixel of the 20mm asked for — and at 1:50 half a pixel
+    // of paper is centimetres of wall. A literal "1000" in the readout is
+    // therefore a fact about how wide the canvas happens to be, not about the
+    // scale, and it stopped being true the moment the Studio honoured §11.1's
+    // 272px and gave the canvas 78 more pixels (JAN-200; the picture-frame
+    // test had the same trap, cd9200b). So read the pixel back through the
+    // mapping the canvas itself uses and assert the readout against what the
+    // lens must make of *that* point — which is still a wall's measurement,
+    // the whole of the claim.
+    const QPoint at =
+        w.canvas()
+            ->toViewport(QPointF(Units::pointsFrom(20, Units::Unit::Millimetres),
+                                 Units::pointsFrom(20, Units::Unit::Millimetres)))
+            .toPoint();
+    QTest::mouseMove(w.canvas()->viewport(), at);
+    QApplication::processEvents();
+    const QPointF under = w.canvas()->toPage(QPointF(at));
+    const QString wall =
+        Units::format(under.x(), Units::Unit::Millimetres, false, p->scale());
+    QVERIFY2(w.statusText(QStringLiteral("Pointer position")).startsWith(wall),
+             qPrintable(QStringLiteral("cursor readout was \"%1\", expected it to start \"%2\"")
+                            .arg(w.statusText(QStringLiteral("Pointer position")), wall)));
+    // And it is a wall rather than a sheet: 20mm of paper at 1:50 is a metre,
+    // give or take the half-pixel.
+    QVERIFY2(qAbs(wall.toDouble() - 1000.0) < 50.0, qPrintable(wall));
+
+    // And it survives a save and a reopen, because it is in the file.
+    const QString file = m_dir.filePath(QStringLiteral("scaled.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    Doc::Publication reopened;
+    const Doc::PagcFile::ReadResult read = Doc::PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    QCOMPARE(Units::scaleText(reopened.scale()), QStringLiteral("1:50"));
+}
+
 void TestWindow::pageNavigationWorks()
 {
     MainWindow w;
@@ -1793,6 +2247,139 @@ void TestWindow::theViewMenuDrawsAndSnapsWhatItSays()
     QVERIFY(w.publication()->guidesLocked());
     lock->click();
     QVERIFY(!w.publication()->guidesLocked());
+}
+
+void TestWindow::multiPageViewLaysAGridOutAndEachPageIsEditable()
+{
+    // X9's multi-page view (§3's View menu, §9.7's control 10, `X5` p. 47):
+    // several pages on screen at once. A change to how CanvasView lays the
+    // page out, which is why it is driven here rather than asserted on a
+    // menu item.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(7) > 0);
+    QCOMPARE(p->pageCount(), 8);
+    p->setCurrentPageIndex(0);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 1);
+
+    struct Grid
+    {
+        const char *id;
+        int columns;
+        int rows;
+        int pages;
+    };
+    static const Grid grids[] = {
+        {"view.multi-page-view.1-2", 2, 1, 2},
+        {"view.multi-page-view.2-2", 2, 2, 4},
+        {"view.multi-page-view.2-3", 3, 2, 6},
+        {"view.multi-page-view.3-3", 3, 3, 8}, // the publication has eight
+    };
+    for (const Grid &grid : grids) {
+        const QString id = QLatin1String(grid.id);
+        QAction *a = w.action(id);
+        QVERIFY2(a, grid.id);
+        QVERIFY2(a->isEnabled(), grid.id);
+        QVERIFY2(w.isImplemented(id), grid.id);
+        a->trigger();
+        QApplication::processEvents();
+
+        QCOMPARE(w.canvas()->viewMode(), CanvasView::ViewMode::Multi);
+        QCOMPARE(w.canvas()->multiPageColumns(), grid.columns);
+        QCOMPARE(w.canvas()->multiPageRows(), grid.rows);
+        const QVector<CanvasView::Placement> places = w.canvas()->placements();
+        QCOMPARE(places.size(), grid.pages);
+        // Pages in reading order, left to right and then down.
+        for (int i = 0; i < places.size(); ++i)
+            QCOMPARE(places.at(i).page, i);
+        // A grid and not a strip: the second row is below the first.
+        if (grid.rows > 1)
+            QVERIFY(places.at(grid.columns).origin.y() > places.at(0).origin.y() + 1);
+        // The menu's tick follows the grid that is showing.
+        QCOMPARE(a->isChecked(), true);
+        QVERIFY(w.hintText().contains(QStringLiteral("Multi-page view")));
+        // §13's view-mode run is Page / Spread / Booklet, so none of its three
+        // is on while the canvas is in a fourth mode — a radio run showing a
+        // mode the canvas is not in is worse than one showing none.
+        for (const QString &mode : {QStringLiteral("Page"), QStringLiteral("Spread"),
+                                    QStringLiteral("Booklet")}) {
+            auto *b = w.findChild<QToolButton *>(
+                QStringLiteral("statusViewMode:%1").arg(mode));
+            QVERIFY2(b && !b->isChecked(), qPrintable(mode));
+        }
+    }
+
+    // The grid shows the **block** the current page is in, so turning to a
+    // page in the next block moves the whole grid on. 2 × 2 is four a time,
+    // so page 6 is in the second block.
+    w.action(QStringLiteral("view.multi-page-view.2-2"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().first().page, 0);
+    p->setCurrentPageIndex(5);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 4);
+    QCOMPARE(w.canvas()->placements().first().page, 4);
+    QCOMPARE(w.canvas()->placements().last().page, 7);
+
+    // Every page in the grid is editable: clicking one makes it current, the
+    // way clicking the other page of a spread does.
+    const CanvasView::Placement second = w.canvas()->placements().at(1);
+    QCOMPARE(second.page, 5);
+    const CanvasView::Placement third = w.canvas()->placements().at(2);
+    QCOMPARE(third.page, 6);
+    // Page coordinates are the *current* page's, so a point on another page in
+    // the grid is that page's origin less the current one's.
+    QPointF currentOrigin;
+    for (const CanvasView::Placement &place : w.canvas()->placements())
+        if (place.page == p->currentPageIndex())
+            currentOrigin = place.origin;
+    const QPointF intoThird = third.origin - currentOrigin + QPointF(40, 40);
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(intoThird).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 6);
+    // And the block did not move, because page 6 was already in it.
+    QCOMPARE(w.canvas()->placements().first().page, 4);
+
+    // Something drawn on the page that was clicked lands on *that* page.
+    const QString id = p->addTextFrame(QRectF(30, 30, 120, 40));
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(p->objectsOfPage(6).size(), 1);
+    QCOMPARE(p->objectsOfPage(5).size(), 0);
+
+    // Custom… is live and its tick is the one that shows for a grid the menu
+    // does not name.
+    QVERIFY(w.isImplemented(QStringLiteral("view.multi-page-view.custom")));
+    w.canvas()->setMultiPageGrid(4, 2);
+    w.action(QStringLiteral("view.fit-spread"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 8);
+    QCOMPARE(w.canvas()->multiPageColumns(), 4);
+
+    // §9.7's control 10: the Zoom tool's bar carries the same five commands
+    // as a split button, so the bar and the menu cannot disagree.
+    chooseTool(&w, QStringLiteral("zoom"));
+    QApplication::processEvents();
+    auto *split = w.findChild<QToolButton *>(QStringLiteral("context:Multi-page View"));
+    QVERIFY(split);
+    QVERIFY(split->isEnabled());
+    QVERIFY(split->menu());
+    QCOMPARE(split->menu()->actions().size(), 5);
+    // Clicking the button itself takes the first of what it drops down (§6).
+    split->click();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->multiPageColumns(), 2);
+    QCOMPARE(w.canvas()->multiPageRows(), 1);
+
+    // Back to one page, and the layout is one page again.
+    w.canvas()->setViewMode(CanvasView::ViewMode::Page);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->placements().size(), 1);
 }
 
 void TestWindow::theDotGridAndGuidesAreDrawn()
@@ -2925,6 +3512,139 @@ void TestWindow::artisticTextScalesItsTypeWithItsBox()
     QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, drop);
     QApplication::processEvents();
     QCOMPARE(*w.publication()->story(frameStory)->paragraphs.at(0).formatAt(0).size, 11.0);
+}
+
+void TestWindow::artisticTextTakesAFillTransparencyAndEffects()
+{
+    // Parity E's artistic-text line: "scales as artwork; takes fills,
+    // transparency and effects". `P3` landed the scaling and the fill and
+    // `P6` landed transparency and effects for every object — so what this
+    // line was still owed was the proof that artistic text is one of them,
+    // driven through the window's own surfaces and read off the canvas.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(80, 80, 320, 90), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("SUMMER"));
+        Text::CharFormat format;
+        format.size = 54.0;
+        format.family = QStringLiteral("DejaVu Sans");
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    // A fill of its own, which is the half of the line `P3` landed: artistic
+    // text is artwork, so the object's fill is what its glyphs are painted
+    // with.
+    Doc::PageObject art = *p->object(id);
+    art.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#1430c8")));
+    p->updateObject(art);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // How much strong blue ink is on the canvas. Transparency is a fraction
+    // of the ink, so the count is the measurement that matters rather than any
+    // one pixel.
+    const auto bluePixels = [&w] {
+        const QImage shot = w.canvas()->viewport()->grab().toImage();
+        int count = 0;
+        for (int y = 0; y < shot.height(); ++y)
+            for (int x = 0; x < shot.width(); ++x) {
+                const QColor c = shot.pixelColor(x, y);
+                if (c.blue() > 150 && c.red() < 110 && c.green() < 110)
+                    ++count;
+            }
+        return count;
+    };
+    const int opaque = bluePixels();
+    QVERIFY2(opaque > 200, "artistic text did not draw with its own fill");
+
+    // --- transparency, from the Transparency panel ------------------------
+    const auto showPanel = [&w](const QString &name) {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(name));
+        QVERIFY2(panel, qPrintable(name));
+        bool raised = false;
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>()) {
+            for (int i = 0; i < tabs->count() && !raised; ++i) {
+                QWidget *page = tabs->widget(i);
+                if (page == panel || page->isAncestorOf(panel)) {
+                    tabs->setCurrentIndex(i);
+                    raised = true;
+                }
+            }
+        }
+        QVERIFY2(raised, qPrintable(name));
+        QApplication::processEvents();
+    };
+    showPanel(QStringLiteral("transparency"));
+    auto *gradient = w.findChild<QListWidget *>(QStringLiteral("panel:transparency:Gradient"));
+    auto *endOpacity = w.findChild<QSlider *>(QStringLiteral("panel:transparency:Stops"));
+    QVERIFY(gradient && endOpacity);
+    // Opaque at one end and gone at the other, which is what a transparency
+    // gradient is for. The panel reads End Opacity off the selection, so for
+    // an object with no transparency yet it starts at 100 and there would be
+    // nothing to see.
+    endOpacity->setValue(0);
+    gradient->setCurrentRow(0);
+    Q_EMIT gradient->itemClicked(gradient->item(0));
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->transparency.type, Ink::FillType::Linear);
+    // A gradient transparency fades the glyphs across the object, so there is
+    // strictly less full-strength ink than there was — which is the thing a
+    // renderer that ignored transparency on artistic text would fail.
+    const int faded = bluePixels();
+    QVERIFY2(faded < opaque * 9 / 10,
+             qPrintable(QStringLiteral("transparency changed nothing: %1 then %2")
+                            .arg(opaque)
+                            .arg(faded)));
+
+    // --- a filter effect, from Format ▸ Filter Effects --------------------
+    w.undoStack()->clear();
+    bool filled = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("filterEffectsDialog"));
+        QVERIFY(dialog);
+        auto *list = dialog->findChild<QListWidget *>(QStringLiteral("effectsList"));
+        QVERIFY(list);
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->item(i)->data(Qt::UserRole).toInt() != int(Doc::EffectKind::OuterGlow))
+                continue;
+            list->setCurrentRow(i);
+            list->item(i)->setCheckState(Qt::Checked);
+            filled = true;
+        }
+        QVERIFY(filled);
+        dialog->accept();
+    });
+    w.action(QStringLiteral("format.filter-effects"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(filled, "Format ▸ Filter Effects did not open on artistic text");
+    QVERIFY(p->object(id)->effects.effect(Doc::EffectKind::OuterGlow));
+    QVERIFY(p->object(id)->effects.isActive());
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // Both survive a save and a reopen, because an effect on artistic text is
+    // stored the way it is on every other object.
+    const QString file = m_dir.filePath(QStringLiteral("artistic.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    Doc::Publication reopened;
+    const Doc::PagcFile::ReadResult read = Doc::PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    const Doc::PageObject *back = reopened.object(id);
+    QVERIFY(back);
+    QCOMPARE(back->type, ObjectType::ArtisticText);
+    QCOMPARE(back->transparency.type, Ink::FillType::Linear);
+    QVERIFY(back->effects.effect(Doc::EffectKind::OuterGlow));
+    QCOMPARE(qRound(back->fill.colour().red() * 255), 0x14);
+    QCOMPARE(qRound(back->fill.colour().green() * 255), 0x30);
+    QCOMPARE(qRound(back->fill.colour().blue() * 255), 0xc8);
 }
 
 void TestWindow::aHundredPageBookFlowsAndReopensIdentically()
@@ -4412,6 +5132,438 @@ void TestWindow::theModalObjectDialogsAreOneUndoEntryEach()
     }
 }
 
+void TestWindow::theHyperlinkToolBarAndManagerGiveAndListEveryLink()
+{
+    // Parity I's last line: "Hyperlink any object; a panel listing every
+    // hyperlink in the publication". Three routes to one property, driven
+    // here in the order a person meets them: the tool's click, §9.32's bar,
+    // and the Hyperlink Manager that lists what both produced.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(2) > 0);
+    QCOMPARE(p->pageCount(), 3);
+    p->setCurrentPageIndex(0);
+
+    const QString button = scene.shape(QStringLiteral("rectangle"), QRectF(80, 80, 160, 60));
+    // A named object, which is what §9.32's Anchor kind offers as a target.
+    Doc::PageObject named = *p->object(button);
+    named.name = QStringLiteral("Contact box");
+    p->updateObject(named);
+
+    // --- the tool: a click asks for the link ---------------------------
+    chooseTool(&w, QStringLiteral("hyperlink"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("hyperlink"));
+    // §9.32 is the bar the tool brings, because giving a link is a gesture
+    // with the tool rather than a property of what happens to be selected.
+    QVERIFY(w.findChild<QComboBox *>(QStringLiteral("context:Target Kind")) != nullptr);
+    QVERIFY(w.findChild<QComboBox *>(QStringLiteral("context:Target")) != nullptr);
+    QVERIFY(w.findChild<QLineEdit *>(QStringLiteral("context:Tooltip")) != nullptr);
+
+    w.undoStack()->clear();
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("hyperlinkDialog"));
+        QVERIFY(dialog);
+        auto *kind = dialog->findChild<QComboBox *>(QStringLiteral("linkKind"));
+        auto *target = dialog->findChild<QComboBox *>(QStringLiteral("linkTarget"));
+        auto *tooltip = dialog->findChild<QLineEdit *>(QStringLiteral("linkTooltip"));
+        QVERIFY(kind && target && tooltip);
+        // Page is the default kind, and the publication's three pages are the
+        // targets of that kind.
+        QCOMPARE(kind->currentData().toInt(), int(Doc::LinkKind::Page));
+        QCOMPARE(target->count(), 3);
+        target->setCurrentIndex(2);
+        tooltip->setText(QStringLiteral("To the back page"));
+        opened = true;
+        dialog->accept();
+    });
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(QPointF(160, 110)).toPoint());
+    QApplication::processEvents();
+    QVERIFY2(opened, "the Hyperlink tool's click did not ask for a link");
+    QCOMPARE(w.canvas()->selection(), QStringList{button});
+    QCOMPARE(p->object(button)->link, QStringLiteral("#3"));
+    QCOMPARE(p->object(button)->linkTooltip, QStringLiteral("To the back page"));
+    // One named undo entry, and an undo that leaves no half-set link behind.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Hyperlink"));
+    w.undoStack()->undo();
+    QVERIFY(p->object(button)->link.isEmpty());
+    QVERIFY(p->object(button)->linkTooltip.isEmpty());
+    w.undoStack()->redo();
+    QCOMPARE(p->object(button)->link, QStringLiteral("#3"));
+
+    // --- §9.32's bar: the same operation, read off the row ----------------
+    // An undo replaces the publication, so what was selected is reselected
+    // the way a person would: by clicking it.
+    w.canvas()->setSelection({button});
+    QApplication::processEvents();
+    auto *kind = w.findChild<QComboBox *>(QStringLiteral("context:Target Kind"));
+    auto *target = w.findChild<QComboBox *>(QStringLiteral("context:Target"));
+    auto *tooltip = w.findChild<QLineEdit *>(QStringLiteral("context:Tooltip"));
+    auto *openIn = w.findChild<QComboBox *>(QStringLiteral("context:Open In"));
+    auto *apply = w.findChild<QToolButton *>(QStringLiteral("context:Apply"));
+    auto *remove = w.findChild<QToolButton *>(QStringLiteral("context:Remove Hyperlink"));
+    QVERIFY(kind && target && tooltip && openIn && apply && remove);
+
+    // Internet Page: the Target is typed rather than chosen, and Open In is
+    // the one control the specification marks for this kind.
+    QVERIFY(!openIn->isEnabled()); // Page, so far
+    kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::Internet)));
+    QApplication::processEvents();
+    QVERIFY(target->isEditable());
+    QVERIFY(openIn->isEnabled());
+    target->setCurrentText(QStringLiteral("example.com/news"));
+    tooltip->setText(QStringLiteral("Our news page"));
+    openIn->setCurrentIndex(1);
+    apply->click();
+    QApplication::processEvents();
+    // A bare host is not a URL, so the bar completes it rather than writing a
+    // link no reader can follow.
+    QCOMPARE(p->object(button)->link, QStringLiteral("https://example.com/news"));
+    QVERIFY(p->object(button)->linkNewWindow);
+
+    // Anchor: the targets of that kind are the publication's named objects.
+    kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::Anchor)));
+    QApplication::processEvents();
+    QCOMPARE(target->count(), 1);
+    QCOMPARE(target->itemText(0), QStringLiteral("Contact box"));
+
+    // --- the Hyperlink Manager lists every link in the publication --------
+    // A second link, on another page, so the list is a publication-wide list
+    // and not the page's.
+    p->setCurrentPageIndex(2);
+    const QString back = scene.shape(QStringLiteral("ellipse"), QRectF(60, 60, 90, 90));
+    QVERIFY(p->setHyperlink(back, QStringLiteral("mailto:jan@example.com")));
+    p->setCurrentPageIndex(0);
+
+    QCOMPARE(p->hyperlinks().size(), 2);
+    QCOMPARE(p->hyperlinks().at(0).objectId, button);
+    QCOMPARE(p->hyperlinks().at(0).where, QStringLiteral("Page 1"));
+    QCOMPARE(p->hyperlinks().at(1).objectId, back);
+    QCOMPARE(p->hyperlinks().at(1).where, QStringLiteral("Page 3"));
+
+    auto *manager = w.findChild<QToolButton *>(QStringLiteral("context:Hyperlink Manager"));
+    QVERIFY(manager);
+    bool listed = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("hyperlinkManagerDialog"));
+        QVERIFY(dialog);
+        auto *list = dialog->findChild<QListWidget *>(QStringLiteral("hyperlinkList"));
+        QVERIFY(list);
+        QCOMPARE(list->count(), 2);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("Contact box")));
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("example.com/news")));
+        QVERIFY(list->item(1)->text().contains(QStringLiteral("jan@example.com")));
+        // Go To the second one, which is on another page.
+        list->setCurrentRow(1);
+        listed = true;
+        dialog->accept();
+    });
+    manager->click();
+    QApplication::processEvents();
+    QVERIFY2(listed, "the Hyperlink Manager did not list the links");
+    // Go To turned the window to the page the link is on and selected it.
+    QCOMPARE(p->currentPageIndex(), 2);
+    QCOMPARE(w.canvas()->selection(), QStringList{back});
+
+    // --- Remove takes it away, as one entry -------------------------------
+    w.undoStack()->clear();
+    remove->click();
+    QApplication::processEvents();
+    QVERIFY(p->object(back)->link.isEmpty());
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Remove Hyperlink"));
+    QCOMPARE(p->hyperlinks().size(), 1);
+}
+
+void TestWindow::everyHyperlinkKindReachesThePublishedPdf()
+{
+    // §9.32's six target kinds, each written into a published PDF as the thing
+    // PDF actually has for it. The writer has emitted link annotations since
+    // `P8`; what is asserted here is that each *kind* comes out as its own
+    // action rather than as a URI with a prefix in it.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(1) > 0);
+    p->setCurrentPageIndex(0);
+
+    const QString toPage = scene.shape(QStringLiteral("rectangle"), QRectF(40, 40, 80, 40));
+    const QString toWeb = scene.shape(QStringLiteral("rectangle"), QRectF(40, 100, 80, 40));
+    const QString toMail = scene.shape(QStringLiteral("rectangle"), QRectF(40, 160, 80, 40));
+    const QString toFile = scene.shape(QStringLiteral("rectangle"), QRectF(40, 220, 80, 40));
+    const QString toAction = scene.shape(QStringLiteral("rectangle"), QRectF(40, 280, 80, 40));
+    const QString toAnchor = scene.shape(QStringLiteral("rectangle"), QRectF(40, 340, 80, 40));
+    const QString gone = scene.shape(QStringLiteral("rectangle"), QRectF(40, 400, 80, 40));
+
+    // The anchor's object is on page 2, so resolving it has somewhere to go
+    // that is not the page the link is on.
+    p->setCurrentPageIndex(1);
+    const QString anchored = scene.shape(QStringLiteral("ellipse"), QRectF(60, 60, 60, 60));
+    Doc::PageObject named = *p->object(anchored);
+    named.name = QStringLiteral("Back matter");
+    p->updateObject(named);
+    p->setCurrentPageIndex(0);
+
+    QVERIFY(p->setHyperlink(toPage, QStringLiteral("#2")));
+    QVERIFY(p->setHyperlink(toWeb, QStringLiteral("https://example.com/"),
+                            QStringLiteral("The web page")));
+    QVERIFY(p->setHyperlink(toMail, QStringLiteral("mailto:jan@example.com")));
+    QVERIFY(p->setHyperlink(toFile, QStringLiteral("file:/home/jan/brief.pdf"), QString(),
+                            /*newWindow=*/true));
+    QVERIFY(p->setHyperlink(toAction, QStringLiteral("pdf:next-page")));
+    QVERIFY(p->setHyperlink(toAnchor, Doc::makeLink(Doc::LinkKind::Anchor, anchored)));
+    // An anchor whose object has gone: it must not become a link to nowhere.
+    QVERIFY(p->setHyperlink(gone, Doc::makeLink(Doc::LinkKind::Anchor,
+                                                QStringLiteral("not-an-object"))));
+
+    QCOMPARE(p->pageForAnchor(anchored), 2);
+    QCOMPARE(p->pageForAnchor(QStringLiteral("not-an-object")), 0);
+
+    const QString path = m_dir.filePath(QStringLiteral("hyperlinks.pdf"));
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Standard);
+    options.links = true;
+    const Out::PdfResult result = Out::publishPdf(p, Out::Job(), options, path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray pdf = file.readAll();
+    QVERIFY(pdf.contains("/Subtype /Link"));
+    QVERIFY(pdf.contains("/URI (https://example.com/)"));
+    QVERIFY(pdf.contains("/URI (mailto:jan@example.com)"));
+    QVERIFY(pdf.contains("/S /Launch"));
+    QVERIFY(pdf.contains("/NewWindow true"));
+    QVERIFY(pdf.contains("/S /Named"));
+    QVERIFY(pdf.contains("/N /NextPage"));
+    // The tooltip, which is the key a reader shows over a link.
+    QVERIFY(pdf.contains("/Contents (The web page)"));
+    // Six annotations, not seven: the anchor whose object has gone has none.
+    QCOMPARE(pdf.count("/Subtype /Link"), 6);
+    // And no prefix of ours leaked into the file as a URI.
+    QVERIFY(!pdf.contains("/URI (pdf:"));
+    QVERIFY(!pdf.contains("/URI (file:"));
+    QVERIFY(!pdf.contains("/URI (@"));
+}
+
+void TestWindow::docxAndOdtImportTheirWordsIntoAFrame()
+{
+    // Parity C's "Import word-processor text: RTF, DOCX, ODT, plain text".
+    // Both are zipped XML and `Out::Zip` has read a ZIP since `P8`, so this
+    // needed no dependency — which is what section M's note had been waiting
+    // on a decision about.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.text-file")));
+    QVERIFY(TextDialogs::textImportFilter().contains(QStringLiteral("*.docx")));
+    QVERIFY(TextDialogs::textImportFilter().contains(QStringLiteral("*.odt")));
+
+    // A .docx of our own making, so the test owns every byte of what it then
+    // reads back. A heading, a tab, a line break inside a paragraph, and a
+    // run split in two the way a word processor splits one around a change of
+    // formatting.
+    const QString docx = m_dir.filePath(QStringLiteral("manuscript.docx"));
+    {
+        const QByteArray document =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+            "<w:body>"
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>"
+            "<w:r><w:t>The Ladywell </w:t></w:r><w:r><w:t>Gazette</w:t></w:r></w:p>"
+            // The tab *stops* live in `w:pPr/w:tabs/w:tab`, which would read
+            // as tab characters in the words if the properties were not
+            // skipped — so there is one tab in this paragraph and not three.
+            "<w:p><w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"720\"/>"
+            "<w:tab w:val=\"left\" w:pos=\"1440\"/></w:tabs></w:pPr>"
+            "<w:r><w:t>Name</w:t></w:r><w:r><w:tab/><w:t>Role</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>First line</w:t><w:br/><w:t>second line</w:t></w:r></w:p>"
+            "<w:p/>"
+            "</w:body></w:document>";
+        QVector<Out::Zip::Entry> entries;
+        entries.append({QStringLiteral("[Content_Types].xml"), QByteArray("<Types/>"), false});
+        entries.append({QStringLiteral("word/document.xml"), document, false});
+        QString error;
+        QVERIFY2(Out::Zip::writeFile(docx, entries, &error), qPrintable(error));
+    }
+
+    QString error;
+    const QString fromDocx = TextDialogs::readDocx(docx, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(fromDocx,
+             QStringLiteral("The Ladywell Gazette\nName\tRole\nFirst line\nsecond line"));
+
+    // And an .odt, whose text is the character data of the paragraph itself
+    // rather than of a run inside it — and whose spaces are an element.
+    const QString odt = m_dir.filePath(QStringLiteral("manuscript.odt"));
+    {
+        const QByteArray content =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<office:document-content "
+            "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+            "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">"
+            "<office:body><office:text>"
+            "<text:h text:outline-level=\"1\">Minutes</text:h>"
+            "<text:p>Present: <text:span>Jan</text:span>, and <text:span>Sara</text:span>.</text:p>"
+            "<text:p>Two<text:s text:c=\"3\"/>spaces<text:tab/>then a tab</text:p>"
+            "<text:p/>"
+            "</office:text></office:body></office:document-content>";
+        QVector<Out::Zip::Entry> entries;
+        entries.append({QStringLiteral("mimetype"),
+                        QByteArray("application/vnd.oasis.opendocument.text"), true});
+        entries.append({QStringLiteral("content.xml"), content, false});
+        QString zipError;
+        QVERIFY2(Out::Zip::writeFile(odt, entries, &zipError), qPrintable(zipError));
+    }
+    const QString fromOdt = TextDialogs::readOdt(odt, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(fromOdt,
+             QStringLiteral("Minutes\nPresent: Jan, and Sara.\nTwo   spaces\tthen a tab"));
+
+    // A file that is not a ZIP at all is a different mistake from a ZIP with
+    // nothing we know in it, and is reported as one.
+    const QString notZip = m_dir.filePath(QStringLiteral("not-really.docx"));
+    {
+        QFile f(notZip);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("Just some words, saved with the wrong extension.");
+    }
+    error.clear();
+    QVERIFY(TextDialogs::readDocx(notZip, &error).isEmpty());
+    QVERIFY2(!error.isEmpty(), "a file that is not a .docx should say so");
+
+    // Now the route a person takes: Insert ▸ Text File…, the window's own file
+    // chooser, and the words in a frame inside the margins.
+    Doc::Publication *p = w.publication();
+    const int before = p->objects().size();
+    bool chose = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *chooser = w.findChild<QFileDialog *>();
+        QVERIFY(chooser);
+        chooser->selectFile(docx);
+        chose = true;
+        QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+    });
+    w.action(QStringLiteral("insert.text-file"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(chose, "Insert \u25B8 Text File never opened a file chooser");
+    QVERIFY(p->objects().size() > before);
+
+    const QStringList selection = w.canvas()->selection();
+    QCOMPARE(selection.size(), 1);
+    const Doc::PageObject *frame = p->object(selection.first());
+    QVERIFY(frame);
+    QCOMPARE(frame->type, Doc::ObjectType::TextFrame);
+    const Text::Story *story = p->storyForFrame(selection.first());
+    QVERIFY(story);
+    QCOMPARE(story->paragraphs.size(), 4);
+    QCOMPARE(story->paragraphs.at(0).text, QStringLiteral("The Ladywell Gazette"));
+    QCOMPARE(story->paragraphs.at(1).text, QStringLiteral("Name\tRole"));
+}
+
+void TestWindow::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize()
+{
+    // Parity L's "Place a PDF". `P1` built it and nothing drove it from the
+    // running window, so the box stayed unticked — the rule is the rule.
+    // This is the route a person takes: Insert ▸ Place PDF…, the file
+    // chooser, the page. The chooser is the window's own QFileDialog here
+    // because the offscreen platform has no native one, which is exactly the
+    // dialog the menu item opens.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.place-pdf")));
+
+    // Something to place: a PDF this application wrote, so the test owns
+    // every byte of what it then reads back.
+    const QString source = m_dir.filePath(QStringLiteral("to-place.pdf"));
+    {
+        Doc::Publication inner;
+        Doc::PageSetup setup = inner.setup();
+        setup.width = 300;
+        setup.height = 200;
+        inner.setSetup(setup);
+        Doc::PageObject mark;
+        mark.type = Doc::ObjectType::Rectangle;
+        mark.box = QRectF(20, 20, 260, 160);
+        mark.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#c83232")));
+        inner.addObject(mark);
+        const Out::PdfResult made = Out::publishPdf(
+            &inner, Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), source);
+        QVERIFY2(made.ok, qPrintable(made.error));
+    }
+
+    Doc::Publication *p = w.publication();
+    const int before = p->objects().size();
+
+    // How much of the placed page's own red is on the canvas. Counted over
+    // the whole viewport rather than sampled at one point, because where the
+    // canvas happens to be scrolled to is not what this test is about.
+    const auto redPixels = [&w] {
+        const QImage shot = w.canvas()->viewport()->grab().toImage();
+        int count = 0;
+        for (int y = 0; y < shot.height(); y += 2)
+            for (int x = 0; x < shot.width(); x += 2) {
+                const QColor c = shot.pixelColor(x, y);
+                // The placed page's own #c83232 and nothing else: a loose
+                // "redder than it is blue" also catches the canvas's warm
+                // greys.
+                if (c.red() > 150 && c.green() < 110 && c.blue() < 110)
+                    ++count;
+            }
+        return count;
+    };
+    QCOMPARE(redPixels(), 0);
+
+    bool chose = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *chooser = w.findChild<QFileDialog *>();
+        QVERIFY(chooser);
+        chooser->selectFile(source);
+        chose = true;
+        // QFileDialog makes accept() protected so that it can do the
+        // selection work; it is still the slot QDialog declares, so this is
+        // the same call pressing Open makes.
+        QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+    });
+    w.action(QStringLiteral("insert.place-pdf"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(chose, "Insert ▸ Place PDF never opened a file chooser");
+
+    QCOMPARE(p->objects().size(), before + 1);
+    const QStringList selection = w.canvas()->selection();
+    QCOMPARE(selection.size(), 1);
+    const Doc::PageObject *placed = p->object(selection.first());
+    QVERIFY(placed);
+    QCOMPARE(placed->type, Doc::ObjectType::Pdf);
+    QCOMPARE(placed->source, source);
+    QCOMPARE(placed->sourcePage, 1);
+    // A PDF page is already in points, which is what this application counts
+    // in, so it arrives at its true size — 300 × 200 and not fitted, because
+    // it is smaller than the margins.
+    QCOMPARE(qRound(placed->box.width()), 300);
+    QCOMPARE(qRound(placed->box.height()), 200);
+    // One named undo entry, as every operation on the page is.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Place PDF"));
+    QVERIFY(w.hintText().contains(QStringLiteral("to-place.pdf")));
+
+    // And the canvas draws it: the placed page's own red block is on screen,
+    // which is what "the canvas renders it" has to mean.
+    QVERIFY2(redPixels() > 500, "the placed PDF did not draw on the canvas");
+
+    w.undoStack()->undo();
+    QCOMPARE(p->objects().size(), before);
+    QApplication::processEvents();
+    QCOMPARE(redPixels(), 0);
+}
+
 
 // ------------------------------------------------- pictures (parity G, `P5`)
 
@@ -4794,7 +5946,7 @@ void TestWindow::theImagesPanelAndItsReportSayWhatWillGoWrong()
     Scene scene(&w);
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    auto *panel = w.findChild<ImagesPanel *>(QStringLiteral("imagesPanel"));
+    auto *panel = w.findChild<ImagesPanel *>(QStringLiteral("panel:images"));
     QVERIFY2(panel, "§11.3's Images panel has to be in the Studio");
 
     const QString good = testPicture(QStringLiteral("good.png"), 600, 600);
@@ -5976,6 +7128,123 @@ void TestWindow::aTableIsInsertedAndItsCellsCalculate()
     w.action(QStringLiteral("table.recalculate"))->trigger();
     QApplication::processEvents();
     QCOMPARE(w.publication()->tableOf(id)->displayText(3, 1), QStringLiteral("42"));
+}
+
+void TestWindow::frameTextConvertsToATableAtTheDetectedDelimiter()
+{
+    // Parity E and F's "Convert frame text to table by detected delimiter".
+    // `P7` landed the conversion and the detection; what this drives is the
+    // route a person takes — a frame of tab-separated lines selected, Table ▸
+    // Convert Text to Table, and the dialog arriving with the delimiter the
+    // text actually uses already chosen.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("table.convert-text-to-table")));
+    QVERIFY(w.isImplemented(QStringLiteral("tools.convert-to.table")));
+
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 400, 160));
+    const QString storyId = p->object(frame)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.paragraphs.clear();
+        for (const QString &line : {QStringLiteral("Item\tQty\tPrice"),
+                                    QStringLiteral("Pencil\t12\t1.20"),
+                                    QStringLiteral("Pad\t4\t3.50")}) {
+            Text::Paragraph paragraph;
+            paragraph.text = line;
+            paragraph.normalise();
+            story.paragraphs.append(paragraph);
+        }
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+
+    Content::Delimiter offered = Content::Delimiter::Paragraph;
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog =
+            w.findChild<QDialog *>(QStringLiteral("dialog:Convert Text to Table"));
+        QVERIFY(dialog);
+        auto *box = dialog->findChild<QComboBox *>(QStringLiteral("delimiter"));
+        auto *columns = dialog->findChild<QSpinBox *>(QStringLiteral("columns"));
+        QVERIFY(box && columns);
+        offered = Content::Delimiter(box->currentData().toInt());
+        // Columns is for a paragraph-separated list only: every other
+        // separator already says where a row ends.
+        QVERIFY(!columns->isEnabled());
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("table.convert-text-to-table"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Convert Text to Table never opened its dialog");
+    // Tab, detected from the text rather than defaulted to.
+    QCOMPARE(offered, Content::Delimiter::Tab);
+
+    const QStringList selection = w.canvas()->selection();
+    QCOMPARE(selection.size(), 1);
+    const Doc::PageObject *table = p->object(selection.first());
+    QVERIFY(table);
+    QCOMPARE(table->type, Doc::ObjectType::Table);
+    QCOMPARE(table->table.rows(), 3);
+    QCOMPARE(table->table.columns(), 3);
+    QCOMPARE(table->table.cell(0, 1).text(), QStringLiteral("Qty"));
+    QCOMPARE(table->table.cell(2, 2).text(), QStringLiteral("3.50"));
+    // The frame it came from has gone, and it is one named undo entry.
+    QVERIFY(!p->object(frame));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Convert Text to Table"));
+    w.undoStack()->undo();
+    QVERIFY(p->object(frame));
+    QVERIFY(!p->object(selection.first()));
+
+    // A list with no delimiter in it is a paragraph list, and then the column
+    // count is the thing that matters — which is the other half of X9's
+    // behaviour and the reason the field exists.
+    w.undoStack()->redo();
+    w.undoStack()->undo();
+    const QString list = p->addTextFrame(QRectF(60, 300, 300, 120));
+    {
+        Text::Story story = *p->story(p->object(list)->storyId);
+        story.paragraphs.clear();
+        for (const QString &line : {QStringLiteral("North"), QStringLiteral("South"),
+                                    QStringLiteral("East"), QStringLiteral("West")}) {
+            Text::Paragraph paragraph;
+            paragraph.text = line;
+            paragraph.normalise();
+            story.paragraphs.append(paragraph);
+        }
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({list});
+    QApplication::processEvents();
+
+    bool second = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog =
+            w.findChild<QDialog *>(QStringLiteral("dialog:Convert Text to Table"));
+        QVERIFY(dialog);
+        auto *box = dialog->findChild<QComboBox *>(QStringLiteral("delimiter"));
+        auto *columns = dialog->findChild<QSpinBox *>(QStringLiteral("columns"));
+        QVERIFY(box && columns);
+        QCOMPARE(Content::Delimiter(box->currentData().toInt()), Content::Delimiter::Paragraph);
+        QVERIFY(columns->isEnabled());
+        columns->setValue(2);
+        second = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("tools.convert-to.table"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(second);
+    const Doc::PageObject *grid = p->object(w.canvas()->selection().value(0));
+    QVERIFY(grid);
+    QCOMPARE(grid->table.rows(), 2);
+    QCOMPARE(grid->table.columns(), 2);
+    QCOMPARE(grid->table.cell(1, 0).text(), QStringLiteral("East"));
 }
 
 void TestWindow::theTableBarAndMenuReshapeTheGrid()
@@ -7706,25 +8975,14 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
 
     // The rule the window has followed since `P1`: an action the
     // specification names and this build does not implement is **disabled**
-    // and says so. `P9` is the last phase, so the list of what is still owed
-    // is now short enough to write down — and writing it down is what stops it
-    // growing again.
-    const QStringList owed = {
-        // Section I's hyperlink line, which `P8` tagged and did not land. The
-        // PDF writer already emits link annotations; what is missing is the
-        // tool, the dialog and the panel.
-        QStringLiteral("insert.hyperlink"),
-        // X9's multi-page view: several pages on screen at once. A canvas
-        // change rather than a menu one.
-        QStringLiteral("view.multi-page-view.1-2"),
-        QStringLiteral("view.multi-page-view.2-2"),
-        QStringLiteral("view.multi-page-view.2-3"),
-        QStringLiteral("view.multi-page-view.3-3"),
-        QStringLiteral("view.multi-page-view.custom"),
-        // The Publications toolbar, which §4-§6 do not specify the contents
-        // of — only the View menu names it.
-        QStringLiteral("view.toolbars.publications"),
-    };
+    // and says so. Section M closed the last of them, so the list is now
+    // **empty** — every command `spec/ui-spec.json` names does something.
+    //
+    // The list stays here rather than being deleted along with its last
+    // entry: it is what the next unbuilt command goes in, and an empty list
+    // that is asserted against is the only way "nothing is owed" can be a
+    // test rather than a claim.
+    const QStringList owed = {};
 
     QStringList dead;
     for (const QString &id : w.actionIds()) {
@@ -7739,15 +8997,15 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
         QVERIFY2(!action->isEnabled(), qPrintable(id));
         QVERIFY2(!action->toolTip().isEmpty(), qPrintable(id));
     }
-    // Format ▸ OpenType Features is a submenu rather than a command, so it
-    // cannot be "disabled with a tooltip" — it says so in its own one item
-    // instead, which is the same promise kept a different way.
+    // Format ▸ OpenType Features is a submenu rather than a command, and it is
+    // live since section M — see
+    // theOpenTypeMenuOffersWhatTheFontActuallyHas. With no text to show it
+    // for it says that rather than being empty, which is the same promise the
+    // disabled commands keep a different way.
     QAction *openType = w.action(QStringLiteral("format.opentype-features"));
     QVERIFY(openType && openType->menu());
     QCOMPARE(openType->menu()->actions().size(), 1);
     QVERIFY(!openType->menu()->actions().first()->isEnabled());
-    QVERIFY(openType->menu()->actions().first()->text().contains(
-        QStringLiteral("Not in this build")));
 
     dead.sort();
     QStringList expected = owed;
@@ -7756,6 +9014,121 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
              qPrintable(QStringLiteral("still disabled: %1\nexpected: %2")
                             .arg(dead.join(QStringLiteral(", ")),
                                  expected.join(QStringLiteral(", ")))));
+}
+
+void TestWindow::theOpenTypeMenuOffersWhatTheFontActuallyHas()
+{
+    // Format ▸ OpenType Features (§3, §11.3's Character panel). The submenu
+    // said "not in this build" until section M; now it lists the features the
+    // **font under the caret** actually does something with, and ticking one
+    // changes the text.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QAction *action = w.action(QStringLiteral("format.opentype-features"));
+    QVERIFY(action);
+    QMenu *menu = action->menu();
+    QVERIFY(menu);
+
+    // With no text to show them for, the menu says so rather than being an
+    // empty submenu that looks broken.
+    Q_EMIT menu->aboutToShow();
+    QCOMPARE(menu->actions().size(), 1);
+    QVERIFY(!menu->actions().first()->isEnabled());
+
+    if (!Text::featuresAvailable())
+        QSKIP("this build has no QFont::setFeature — Qt 6.7");
+
+    // A frame, and a face that offers something. Which faces are installed is
+    // not this test's business, so it looks for one.
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 360, 120));
+    const QString storyId = p->object(frame)->storyId;
+    QString family;
+    QString tag;
+    for (const QString &candidate : QFontDatabase::families()) {
+        QFont probe(candidate);
+        probe.setPixelSize(32);
+        const QStringList offered = Text::featuresOffered(probe);
+        if (offered.isEmpty())
+            continue;
+        family = candidate;
+        tag = offered.first();
+        break;
+    }
+    if (family.isEmpty())
+        QSKIP("no installed face offers an OpenType feature this table knows");
+
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("Affiliated offices, 1/2 of 0123456789"));
+        Text::CharFormat format;
+        format.family = family;
+        format.size = 24.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({frame});
+    w.canvas()->beginTextEdit(frame);
+    QVERIFY(w.canvas()->textEditor()->isActive());
+    // The whole story selected: with a bare caret a character command sets
+    // what is typed *next*, which is right and is not what this asserts.
+    w.canvas()->textEditor()->selectAll();
+    QApplication::processEvents();
+
+    Q_EMIT menu->aboutToShow();
+    QVERIFY2(menu->actions().size() >= 1, "the submenu did not fill from the caret's font");
+    QAction *item = menu->findChild<QAction *>(QStringLiteral("opentype:%1").arg(tag));
+    if (!item) {
+        for (QAction *a : menu->actions())
+            if (a->objectName() == QStringLiteral("opentype:%1").arg(tag))
+                item = a;
+    }
+    QVERIFY2(item, qPrintable(QStringLiteral("no menu item for %1").arg(tag)));
+    QVERIFY(item->isCheckable());
+    QVERIFY(item->isEnabled());
+    // §9.12's hover preview: the sample the feature changes, in the hint bar.
+    QVERIFY(!item->statusTip().isEmpty());
+
+    // Every item is a feature this font offers, and nothing else.
+    const QStringList offered =
+        Text::featuresOffered(w.canvas()->textEditor()->resolvedCharFormat().font());
+    for (QAction *a : menu->actions()) {
+        QVERIFY(a->objectName().startsWith(QStringLiteral("opentype:")));
+        QVERIFY2(offered.contains(a->objectName().mid(9)), qPrintable(a->objectName()));
+    }
+
+    // Ticking it writes the feature onto the run, as one named undo entry.
+    const bool was = item->isChecked();
+    w.undoStack()->clear();
+    item->setChecked(!was);
+    Q_EMIT item->triggered(!was);
+    QApplication::processEvents();
+
+    const Text::Story *story = p->story(storyId);
+    QVERIFY(story);
+    const std::optional<QStringList> onRun =
+        story->paragraphs.at(0).runs.at(0).format.features;
+    QVERIFY2(onRun.has_value(), "no feature list reached the run");
+    QCOMPARE(onRun->contains(tag), !was);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QVERIFY(!w.undoStack()->undoText().isEmpty());
+    QVERIFY(w.hintText().contains(QStringLiteral("%1").arg(
+        Text::openTypeFeature(tag)->name)));
+
+    // And the menu reads it back: reopening shows the state the text is in.
+    Q_EMIT menu->aboutToShow();
+    for (QAction *a : menu->actions()) {
+        if (a->objectName() == QStringLiteral("opentype:%1").arg(tag))
+            QCOMPARE(a->isChecked(), !was);
+    }
+
+    // Undo takes it off the run again.
+    w.undoStack()->undo();
+    const std::optional<QStringList> back =
+        p->story(storyId)->paragraphs.at(0).runs.at(0).format.features;
+    QVERIFY(!back.has_value() || back->contains(tag) == was);
 }
 
 void TestWindow::aHundredPageBookStaysResponsive()

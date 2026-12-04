@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 398-icon set are compiled in
+# The UI specification, the design tokens and the 402-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
@@ -101,6 +101,8 @@ set(APP_SOURCES
     src/doc/Curve.h
     src/doc/Effects.cpp
     src/doc/Effects.h
+    src/doc/Hyperlink.cpp
+    src/doc/Hyperlink.h
     src/doc/Imposition.cpp
     src/doc/Imposition.h
     src/doc/MeshWarp.cpp
@@ -133,6 +135,10 @@ set(APP_SOURCES
     src/out/Epub.h
     src/out/Pdf.cpp
     src/out/Pdf.h
+    src/out/PdfPassThrough.cpp
+    src/out/PdfPassThrough.h
+    src/out/PdfRead.cpp
+    src/out/PdfRead.h
     src/out/PdfDevice.cpp
     src/out/PdfExport.cpp
     src/out/PdfExport.h
@@ -167,6 +173,8 @@ set(APP_SOURCES
     src/text/FontCatalogue.h
     src/text/Hyphenator.cpp
     src/text/Hyphenator.h
+    src/text/OpenType.cpp
+    src/text/OpenType.h
     src/text/PathText.cpp
     src/text/PathText.h
     src/text/Placeholder.cpp

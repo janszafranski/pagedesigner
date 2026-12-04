@@ -45,9 +45,11 @@
 #include <QGuiApplication>
 #include <QPageSize>
 #include <QPdfWriter>
+#include <QStandardPaths>
 #include <QTextDocument>
 #include <QTextStream>
 
+#include <algorithm>
 #include <functional>
 
 namespace {
@@ -55,6 +57,81 @@ namespace {
 QString escape(const QString &text)
 {
     return text.toHtmlEscaped();
+}
+
+/** The XDG roots the application resolves its paths against, each paired with
+ *  the variable a reader can type, and with the default the specification gives
+ *  when the variable is unset. */
+struct XdgRoot
+{
+    QStandardPaths::StandardLocation location;
+    const char *variable;
+    const char *fallback;
+};
+const XdgRoot kXdgRoots[] = {
+    {QStandardPaths::GenericConfigLocation, "$XDG_CONFIG_HOME", "~/.config"},
+    {QStandardPaths::GenericDataLocation, "$XDG_DATA_HOME", "~/.local/share"},
+    {QStandardPaths::GenericCacheLocation, "$XDG_CACHE_HOME", "~/.cache"},
+};
+
+/** The session's XDG roots as they resolved here, longest first — a session can
+ *  nest one inside another, and the longest match is the honest one. */
+QVector<QPair<QString, QString>> resolvedRoots()
+{
+    QVector<QPair<QString, QString>> out;
+    for (const XdgRoot &root : kXdgRoots) {
+        const QString resolved = QStandardPaths::writableLocation(root.location);
+        // A root of "/" would match every path in the guide and say nothing.
+        if (resolved.size() > 1)
+            out.append({resolved, QString::fromLatin1(root.variable)});
+    }
+    std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
+        return a.first.size() > b.first.size();
+    });
+    return out;
+}
+
+/** A path the application computed, written the way the reader can act on it:
+ *  `$XDG_DATA_HOME/justapagecreator/PAGEdesigner/recovery` rather than whatever
+ *  that resolved to on the machine that happened to run the generator.
+ *
+ *  JAN-211: the paths still come out of the application — `recoveryDirectory()`
+ *  and the rest — because a guide that re-derived them by hand would drift from
+ *  the code the moment one moved. Only the *root* is put back into the variable
+ *  it came from, which is what makes the Where table true for the reader rather
+ *  than true for the build machine, and what makes `--check` a test of the
+ *  repository rather than of whoever's environment generated the file. */
+QString xdgForm(const QString &path)
+{
+    for (const auto &root : resolvedRoots()) {
+        if (path == root.first)
+            return root.second;
+        if (path.startsWith(root.first + QLatin1Char('/')))
+            return root.second + path.mid(root.first.size());
+    }
+    return path;
+}
+
+/** The first path in a finished guide that belongs to this session rather than
+ *  to the repository, or empty when there is none.
+ *
+ *  The guard behind `xdgForm()`: every path printed in a guide has to go
+ *  through it, and the way to keep that true a year from now is to refuse to
+ *  write a guide with a machine's own directories in it. Without this, the only
+ *  thing that notices is `guides-lint` failing on somebody else's clone. */
+QString sessionSpecificPath(const QString &html)
+{
+    QStringList roots;
+    for (const auto &root : resolvedRoots())
+        roots.append(root.first);
+    const QString home = QDir::homePath();
+    if (home.size() > 1)
+        roots.append(home);
+    for (const QString &root : roots) {
+        if (html.contains(root))
+            return root;
+    }
+    return {};
 }
 
 /** The stylesheet. Deliberately plain and print-first: this is read in a
@@ -430,25 +507,53 @@ void filesAndPreferences(Guide &g)
         "<b>Tools ▸ Options</b>, in nine pages: General, Saving, Layout, Appearance, "
         "Accessibility, Colour, Details, Updates and <b>Where</b> — which lists every "
         "path below, on the machine, so you never have to guess."));
-    g.table({QStringLiteral("What"), QStringLiteral("Where")},
-            {{QStringLiteral("Settings"), QStringLiteral("<code>%1</code>")
-                                               .arg(escape(App::preferencesPath()))},
-             {QStringLiteral("Recovery copies"),
-              QStringLiteral("<code>%1</code>")
-                  .arg(escape(App::Session::recoveryDirectory()))},
-             {QStringLiteral("Your templates"),
-              QStringLiteral("<code>%1</code>").arg(escape(Asset::userTemplateDirectory()))},
-             {QStringLiteral("My Designs"),
-              QStringLiteral("<code>%1</code>").arg(escape(Asset::myDesignsPath()))},
-             {QStringLiteral("Bundled typefaces"),
-              QStringLiteral("<code>%1</code>")
-                  .arg(escape(App::Fonts::sessionFontDirectory()))}});
+    const QVector<QStringList> places = {
+        {QStringLiteral("Settings"), xdgForm(App::preferencesPath())},
+        {QStringLiteral("Recovery copies"), xdgForm(App::Session::recoveryDirectory())},
+        {QStringLiteral("Your templates"), xdgForm(Asset::userTemplateDirectory())},
+        {QStringLiteral("My Designs"), xdgForm(Asset::myDesignsPath())},
+        {QStringLiteral("Bundled typefaces"), xdgForm(App::Fonts::sessionFontDirectory())},
+    };
+    QVector<QStringList> rows;
+    for (const QStringList &place : places) {
+        rows.append({place.at(0),
+                     QStringLiteral("<code>%1</code>").arg(escape(place.at(1)))});
+    }
+    g.table({QStringLiteral("What"), QStringLiteral("Where")}, rows);
+    // What each root in the table above defaults to — the roots the table
+    // actually used, so a path that moves between them takes this sentence
+    // with it.
+    QStringList defaults;
+    for (const XdgRoot &root : kXdgRoots) {
+        const QString variable = QString::fromLatin1(root.variable);
+        const bool used = std::any_of(places.cbegin(), places.cend(),
+                                      [&variable](const QStringList &place) {
+                                          return place.at(1).startsWith(variable);
+                                      });
+        if (used) {
+            defaults.append(QStringLiteral("<code>%1</code> (<code>%2</code> when your "
+                                           "session does not set it)")
+                                .arg(variable, QString::fromLatin1(root.fallback)));
+        }
+    }
     g.note(QStringLiteral(
-        "These follow your session's XDG directories rather than <code>$HOME</code>. "
-        "That is not pedantry: a session that sets "
-        "<code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would "
-        "otherwise get an application that starts, looks right, and silently has "
-        "defaults."));
+               "These follow your session's XDG directories rather than "
+               "<code>$HOME</code>. That is not pedantry: a session that sets "
+               "<code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would "
+               "otherwise get an application that starts, looks right, and silently "
+               "has defaults. The roots are %1.")
+               .arg(defaults.size() > 1
+                        ? QStringLiteral("%1 and %2")
+                              .arg(QStringList(defaults.mid(0, defaults.size() - 1))
+                                       .join(QStringLiteral(", ")),
+                                   defaults.last())
+                        : defaults.value(0)));
+    g.prose(QStringLiteral(
+        "For the resolved paths on <i>this</i> machine, in <i>this</i> session, the "
+        "application is the one to ask: <b>Tools ▸ Options ▸ Where</b> lists them, and "
+        "<code>pagedesigner --paths</code> prints them. The guide prints the roots "
+        "rather than one machine's answer, because a printed path from somebody "
+        "else's session is worse than no path at all."));
 
     g.section(QStringLiteral("Updates"));
     g.prose(QStringLiteral(
@@ -651,6 +756,19 @@ int main(int argc, char *argv[])
         {QStringLiteral("quickstart"),
          QStringLiteral("just a... PAGEdesigner Quick Start"), quick.html()},
     };
+
+    // Before either writing or checking: a guide that names this session's own
+    // directories is a guide that is wrong for everybody else, and a `--check`
+    // that compares one is a test of the environment. See `xdgForm()`.
+    for (const auto &document : documents) {
+        const QString leak = sessionSpecificPath(document.html);
+        if (!leak.isEmpty()) {
+            QTextStream(stderr)
+                << "guidegen: " << document.stem << " contains this session's own "
+                << "directory " << leak << ". Print paths through xdgForm().\n";
+            return 1;
+        }
+    }
 
     if (check) {
         // The lint: the guide on disk is the guide this build would write. It

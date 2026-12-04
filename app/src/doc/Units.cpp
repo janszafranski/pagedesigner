@@ -22,14 +22,26 @@ double toPoints(Unit unit)
     return 1.0;
 }
 
-double fromPoints(double points, Unit unit)
+namespace {
+
+/** A scale that cannot divide by zero and cannot turn a measurement inside
+ *  out. A file saying 0 or -3 is a file whose scale is not usable, and full
+ *  size is the only safe reading of one. */
+double usable(double scale)
 {
-    return points / toPoints(unit);
+    return scale > 0 ? scale : 1.0;
 }
 
-double pointsFrom(double value, Unit unit)
+} // namespace
+
+double fromPoints(double points, Unit unit, double scale)
 {
-    return value * toPoints(unit);
+    return points / toPoints(unit) / usable(scale);
+}
+
+double pointsFrom(double value, Unit unit, double scale)
+{
+    return value * toPoints(unit) * usable(scale);
 }
 
 QString suffix(Unit unit)
@@ -116,9 +128,10 @@ int decimals(Unit unit)
     return 2;
 }
 
-QString format(double points, Unit unit, bool withSuffix)
+QString format(double points, Unit unit, bool withSuffix, double scale)
 {
     if (unit == Unit::Picas) {
+        points /= usable(scale);
         // 11p3 — eleven picas and three points. The sign belongs to the whole
         // measurement, so it is taken off, applied once, and put back.
         const bool negative = points < 0;
@@ -134,11 +147,12 @@ QString format(double points, Unit unit, bool withSuffix)
         return (negative ? QStringLiteral("-") : QString()) + body;
     }
 
-    const QString body = QString::number(fromPoints(points, unit), 'f', decimals(unit));
+    const QString body =
+        QString::number(fromPoints(points, unit, scale), 'f', decimals(unit));
     return withSuffix ? body + QStringLiteral(" ") + suffix(unit) : body;
 }
 
-double parse(const QString &text, Unit unit, bool *ok)
+double parse(const QString &text, Unit unit, bool *ok, double scale)
 {
     const QString s = text.trimmed().toLower();
     if (s.isEmpty()) {
@@ -154,7 +168,7 @@ double parse(const QString &text, Unit unit, bool *ok)
     if (pica.hasMatch() && !(pica.captured(2).isEmpty() && pica.captured(3).isEmpty())) {
         const double picas = pica.captured(2).isEmpty() ? 0.0 : pica.captured(2).toDouble();
         const double pts = pica.captured(3).isEmpty() ? 0.0 : pica.captured(3).toDouble();
-        const double value = picas * 12.0 + pts;
+        const double value = (picas * 12.0 + pts) * usable(scale);
         if (ok)
             *ok = true;
         return pica.captured(1) == QLatin1String("-") ? -value : value;
@@ -192,7 +206,57 @@ double parse(const QString &text, Unit unit, bool *ok)
 
     if (ok)
         *ok = true;
-    return pointsFrom(value, read);
+    return pointsFrom(value, read, scale);
+}
+
+QString scaleText(double scale)
+{
+    const double s = usable(scale);
+    if (qFuzzyCompare(s, 1.0))
+        return QStringLiteral("1:1");
+    // A reduction is written 1:n and an enlargement n:1, which is how a
+    // drawing's title block writes them. The rounding is deliberate: 0.02 is
+    // 1:50 and not 1:50.0000001.
+    if (s < 1.0)
+        return QStringLiteral("1:%1").arg(QString::number(1.0 / s, 'g', 6));
+    return QStringLiteral("%1:1").arg(QString::number(s, 'g', 6));
+}
+
+double parseScale(const QString &text, bool *ok)
+{
+    const QString s = text.trimmed();
+    static const QRegularExpression ratio(
+        QStringLiteral("^(\\d*(?:\\.\\d+)?)\\s*[:/]\\s*(\\d*(?:\\.\\d+)?)$"));
+    const auto m = ratio.match(s);
+    if (m.hasMatch()) {
+        const double left = m.captured(1).toDouble();
+        const double right = m.captured(2).toDouble();
+        if (left > 0 && right > 0) {
+            if (ok)
+                *ok = true;
+            return left / right;
+        }
+        if (ok)
+            *ok = false;
+        return 1.0;
+    }
+    bool number = false;
+    const double bare = s.toDouble(&number);
+    if (number && bare > 0) {
+        if (ok)
+            *ok = true;
+        return bare > 1.0 ? 1.0 / bare : bare;
+    }
+    if (ok)
+        *ok = false;
+    return 1.0;
+}
+
+QList<double> commonScales()
+{
+    return {1.0,      1.0 / 2,   1.0 / 5,   1.0 / 10, 1.0 / 20,
+            1.0 / 25, 1.0 / 50,  1.0 / 100, 1.0 / 200, 1.0 / 500,
+            1.0 / 1000, 2.0,     5.0,       10.0};
 }
 
 } // namespace Units

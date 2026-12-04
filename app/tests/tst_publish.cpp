@@ -10,6 +10,8 @@
 #include "out/PictureExport.h"
 #include "out/Zip.h"
 #include "out/PdfExport.h"
+#include "out/PdfPassThrough.h"
+#include "out/PdfRead.h"
 #include "out/Preflight.h"
 #include "out/PrintJob.h"
 
@@ -78,6 +80,8 @@ private Q_SLOTS:
     void aSlideshowOpensFullScreenAndAdvances();
     void formFieldsBecomeAnAcroForm();
     void aPressReadyBookletPassesAnExternalCheck();
+    void thePdfReaderFollowsBothKindsOfCrossReference();
+    void aPlacedPdfIsPassedThroughAsVectorAndNotRasterised();
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
@@ -1652,6 +1656,312 @@ void TestPublish::theCanvaBridgeGoesBothWays()
     QCOMPARE(fromPng->pageCount(), 1);
     QCOMPARE(fromPng->objectsOfPage(0).size(), 1);
     QCOMPARE(fromPng->objectsOfPage(0).first().type, ObjectType::Picture);
+}
+
+// ------------------------------------------------- PDF pass-through (parity C)
+
+namespace {
+
+/** A PDF written by hand, with a **cross-reference stream** and an **object
+ *  stream** — the 1.5 structure our own writer does not produce, so the only
+ *  way to test that the reader follows it is to write one. One page, one
+ *  content stream, and the page dictionary and the catalogue tucked inside the
+ *  object stream where a 1.4 reader cannot see them. */
+QByteArray handWrittenModernPdf()
+{
+    const QByteArray content = "0.1 0.4 0.9 rg\n20 20 160 100 re f\n";
+
+    // Objects 1 (catalogue) and 2 (pages) and 3 (page) go in the object
+    // stream; 4 is the content stream, 5 the object stream, 6 the xref stream.
+    const QByteArray o1 = "<</Type/Catalog/Pages 2 0 R>>";
+    const QByteArray o2 = "<</Type/Pages/Kids[3 0 R]/Count 1>>";
+    const QByteArray o3 = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 140]"
+                          "/Resources<<>>/Contents 4 0 R>>";
+    QByteArray header;
+    QByteArray body;
+    const QByteArray parts[] = {o1, o2, o3};
+    for (int i = 0; i < 3; ++i) {
+        header += QByteArray::number(i + 1) + " " + QByteArray::number(body.size()) + " ";
+        body += parts[i] + " ";
+    }
+    const QByteArray objStm = header + body;
+
+    QByteArray out;
+    QVector<int> offsets(7, 0);
+    out += "%PDF-1.5\n%\xe2\xe3\xcf\xd3\n";
+
+    offsets[4] = out.size();
+    out += "4 0 obj\n<</Length " + QByteArray::number(content.size())
+        + ">>\nstream\n" + content + "\nendstream\nendobj\n";
+
+    offsets[5] = out.size();
+    out += "5 0 obj\n<</Type/ObjStm/N 3/First " + QByteArray::number(header.size())
+        + "/Length " + QByteArray::number(objStm.size()) + ">>\nstream\n" + objStm
+        + "\nendstream\nendobj\n";
+
+    // The cross-reference stream: three fields per entry, 1/4/2 bytes wide.
+    QByteArray xref;
+    const auto row = [&xref](int type, quint32 second, quint16 third) {
+        xref += char(type);
+        xref += char((second >> 24) & 0xff);
+        xref += char((second >> 16) & 0xff);
+        xref += char((second >> 8) & 0xff);
+        xref += char(second & 0xff);
+        xref += char((third >> 8) & 0xff);
+        xref += char(third & 0xff);
+    };
+    const int xrefAt = out.size();
+    row(0, 0, 0xffff);                 // object 0, free
+    row(2, 5, 0);                      // 1: item 0 of object stream 5
+    row(2, 5, 1);                      // 2
+    row(2, 5, 2);                      // 3
+    row(1, quint32(offsets[4]), 0);    // 4
+    row(1, quint32(offsets[5]), 0);    // 5
+    row(1, quint32(xrefAt), 0);        // 6, this very stream
+    out += "6 0 obj\n<</Type/XRef/Size 7/W[1 4 2]/Root 1 0 R/Length "
+        + QByteArray::number(xref.size()) + ">>\nstream\n" + xref
+        + "\nendstream\nendobj\n";
+
+    out += "startxref\n" + QByteArray::number(xrefAt) + "\n%%EOF\n";
+    return out;
+}
+
+} // namespace
+
+void TestPublish::thePdfReaderFollowsBothKindsOfCrossReference()
+{
+    // Pass-through needs a reader, and a reader that only followed the
+    // classic `xref` table would fail on every file written since PDF 1.5 —
+    // which is most of them. Both paths are driven here: our own writer's
+    // classic table, and a hand-written file whose objects live in an object
+    // stream behind a cross-reference stream.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    // --- our own writer's output, read back ---
+    const QString ours = dir.filePath(QStringLiteral("ours.pdf"));
+    {
+        Publication p;
+        PageSetup setup = p.setup();
+        setup.width = 300;
+        setup.height = 200;
+        p.setSetup(setup);
+        PageObject block;
+        block.type = ObjectType::Rectangle;
+        block.box = QRectF(20, 20, 260, 160);
+        block.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#2060c0")));
+        p.addObject(block);
+        const Out::PdfResult made = Out::publishPdf(
+            &p, Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), ours);
+        QVERIFY2(made.ok, qPrintable(made.error));
+    }
+    Out::PdfIn::Document mine;
+    QString error;
+    QVERIFY2(mine.load(ours, &error), qPrintable(error));
+    QCOMPARE(mine.pageCount(), 1);
+    QCOMPARE(qRound(mine.mediaBox(0).width()), 300);
+    QCOMPARE(qRound(mine.mediaBox(0).height()), 200);
+    // The page inherits what the page tree holds, and names a content stream.
+    const Out::PdfIn::Value contents = mine.get(mine.page(0), "Contents");
+    QCOMPARE(contents.kind, Out::PdfIn::Kind::Stream);
+    QByteArray decoded;
+    QVERIFY(mine.decodeStream(contents, &decoded));
+    // The writer draws a rectangle as an explicit path — `m`, three `l`s, `h`,
+    // `f*` — rather than with `re`, so the test asks for what it writes.
+    QVERIFY2(decoded.contains(" l\n") && decoded.contains("h\n"),
+             decoded.left(200).constData());
+
+    // --- a 1.5 file: xref stream, object stream ---
+    const QString modern = dir.filePath(QStringLiteral("modern.pdf"));
+    {
+        QFile file(modern);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(handWrittenModernPdf());
+    }
+    Out::PdfIn::Document theirs;
+    QVERIFY2(theirs.load(modern, &error), qPrintable(error));
+    QCOMPARE(theirs.pageCount(), 1);
+    QCOMPARE(theirs.mediaBox(0), QRectF(0, 0, 200, 140));
+    const Out::PdfIn::Value modernContent = theirs.get(theirs.page(0), "Contents");
+    QCOMPARE(modernContent.kind, Out::PdfIn::Kind::Stream);
+    QByteArray modernBytes;
+    QVERIFY(theirs.decodeStream(modernContent, &modernBytes));
+    QVERIFY(modernBytes.contains("160 100 re"));
+    // The page's `/Parent` is in the object stream too, so following it proves
+    // the stream was read and not merely found.
+    QCOMPARE(theirs.get(theirs.page(0), "Type").bytes, QByteArrayLiteral("Page"));
+
+    // A file that is not a PDF, and one that is encrypted, are refused with a
+    // reason rather than read as rubbish.
+    const QString notPdf = dir.filePath(QStringLiteral("not.pdf"));
+    {
+        QFile file(notPdf);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("This is not a PDF at all.");
+    }
+    Out::PdfIn::Document bad;
+    QVERIFY(!bad.load(notPdf, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+void TestPublish::aPlacedPdfIsPassedThroughAsVectorAndNotRasterised()
+{
+    // Parity C's other half: "PDF pass-through for a placed PDF". The source's
+    // page becomes a Form XObject in the output — its content stream and the
+    // transitive closure of its resources copied in — rather than a raster of
+    // it, which is what `P1`'s QPdfDocument rendering would have produced.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    // A source with something in it that a raster would lose: a rule a third
+    // of a point wide, which at 150 dpi is less than one pixel.
+    const QString source = dir.filePath(QStringLiteral("source.pdf"));
+    {
+        Publication p;
+        PageSetup setup = p.setup();
+        setup.width = 240;
+        setup.height = 160;
+        p.setSetup(setup);
+        PageObject block;
+        block.type = ObjectType::Rectangle;
+        block.box = QRectF(20, 20, 200, 120);
+        block.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#c83232")));
+        block.line = Ink::Stroke::solidRgb(Qt::black, 0.33);
+        p.addObject(block);
+        const Out::PdfResult made = Out::publishPdf(
+            &p, Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), source);
+        QVERIFY2(made.ok, qPrintable(made.error));
+    }
+
+    // Placed twice on one page and once on another, to prove the source is
+    // copied **once**: a publication with the same prospectus on twelve pages
+    // must not carry twelve copies of it.
+    Publication p;
+    QVERIFY(p.addPages(1) > 0);
+    p.setCurrentPageIndex(0);
+    const auto place = [&p](const QRectF &box) {
+        PageObject pdf;
+        pdf.type = ObjectType::Pdf;
+        pdf.box = box;
+        pdf.sourcePage = 1;
+        return pdf;
+    };
+    PageObject first = place(QRectF(40, 40, 240, 160));
+    PageObject second = place(QRectF(40, 260, 120, 80));
+    first.source = source;
+    second.source = source;
+    const QString firstId = p.addObject(first);
+    p.addObject(second);
+    // Something over the first one, to prove the form lands in paint order.
+    PageObject caption;
+    caption.type = ObjectType::Rectangle;
+    caption.box = QRectF(60, 60, 80, 20);
+    caption.fill = Ink::Fill::solidRgb(Qt::white);
+    p.addObject(caption);
+    p.setCurrentPageIndex(1);
+    PageObject third = place(QRectF(40, 40, 240, 160));
+    third.source = source;
+    p.addObject(third);
+    p.setCurrentPageIndex(0);
+
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Standard);
+    const Out::PdfResult result = Out::publishPdf(&p, Out::Job(), options, out);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QLatin1Char('|'))));
+
+    QFile file(out);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray bytes = file.readAll();
+    file.close();
+
+    // One form in the file, however many times it is placed: a publication
+    // with the same prospectus on twelve pages must not carry twelve copies.
+    QCOMPARE(bytes.count("/Subtype /Form"), 1);
+    QVERIFY(bytes.contains("/FormType 1"));
+
+    // And it is read back as a form whose content is the source's marks, not
+    // an image of them. Read with our own reader, because a page's content
+    // stream is deflated and a search of the raw bytes would find nothing.
+    Out::PdfIn::Document written;
+    QString error;
+    QVERIFY2(written.load(out, &error), qPrintable(error));
+    QCOMPARE(written.pageCount(), 2);
+    // Named twice on the first page and once on the second.
+    const auto invocations = [&written](int page) {
+        QByteArray content;
+        if (!written.decodeStream(written.get(written.page(page), "Contents"), &content))
+            return -1;
+        return int(content.count(" Do\n"));
+    };
+    QCOMPARE(invocations(0), 2);
+    QCOMPARE(invocations(1), 1);
+    int forms = 0;
+    int images = 0;
+    QByteArray formContent;
+    for (int number : written.objectNumbers()) {
+        const Out::PdfIn::Value object = written.object(number);
+        if (object.kind != Out::PdfIn::Kind::Stream)
+            continue;
+        const Out::PdfIn::Value subtype = written.get(object, "Subtype");
+        if (subtype.isName("Form")) {
+            ++forms;
+            QVERIFY(written.decodeStream(object, &formContent));
+        } else if (subtype.isName("Image")) {
+            ++images;
+        }
+    }
+    QCOMPARE(forms, 1);
+    QVERIFY2(images == 0, "a passed-through PDF must not come out as an image");
+    // The source's own marks, operator for operator: the path it drew, the
+    // fill it filled it with, and the third-of-a-point rule a 150-dpi raster
+    // would have lost.
+    QVERIFY2(formContent.contains(" l\n") && formContent.contains("h\n"),
+             formContent.left(400).constData());
+    // Vector operators and not an image: the path is filled and stroked, which
+    // is what a raster of the same page would have had none of.
+    QVERIFY2(formContent.contains("\nS\n") && formContent.contains("\nf*\n"),
+             formContent.right(400).constData());
+
+    // --- the rules about when it does *not* happen ------------------------
+    // A PDF/X file makes claims about what is in it, so a placed PDF is drawn
+    // rather than copied into one.
+    const QString pressed = dir.filePath(QStringLiteral("press.pdf"));
+    const Out::PdfResult x4 = Out::publishPdf(
+        &p, Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::X4), pressed);
+    QVERIFY2(x4.ok, qPrintable(x4.error));
+    QFile pressFile(pressed);
+    QVERIFY(pressFile.open(QIODevice::ReadOnly));
+    const QByteArray pressBytes = pressFile.readAll();
+    QVERIFY2(!pressBytes.contains("/Subtype /Form"),
+             "a PDF/X file must not carry a passed-through form");
+
+    // And an object pass-through cannot honour — this one is cropped to a
+    // shape — falls back to the raster the renderer would have drawn.
+    PageObject cropped = *p.object(firstId);
+    cropped.clip = Doc::Curve::polygon(QPolygonF() << QPointF(0, 0) << QPointF(120, 0)
+                                                   << QPointF(120, 80));
+    p.updateObject(cropped);
+    const QString clippedOut = dir.filePath(QStringLiteral("clipped.pdf"));
+    const Out::PdfResult clipped = Out::publishPdf(&p, Out::Job(), options, clippedOut);
+    QVERIFY2(clipped.ok, qPrintable(clipped.error));
+    QFile clippedFile(clippedOut);
+    QVERIFY(clippedFile.open(QIODevice::ReadOnly));
+    const QByteArray clippedBytes = clippedFile.readAll();
+    // The other two are still forms; the cropped one is an image.
+    QCOMPARE(clippedBytes.count("/Subtype /Form"), 1);
+    QVERIFY2(clippedBytes.contains("/Subtype /Image"),
+             "a cropped placed PDF should fall back to the raster");
+
+    // Switching it off draws every one of them, which is what the option is
+    // for and what `P1` always did.
+    options.passThrough = false;
+    const QString rasterOut = dir.filePath(QStringLiteral("raster.pdf"));
+    const Out::PdfResult raster = Out::publishPdf(&p, Out::Job(), options, rasterOut);
+    QVERIFY2(raster.ok, qPrintable(raster.error));
+    QFile rasterFile(rasterOut);
+    QVERIFY(rasterFile.open(QIODevice::ReadOnly));
+    QVERIFY(!rasterFile.readAll().contains("/Subtype /Form"));
 }
 
 QTEST_MAIN(TestPublish)

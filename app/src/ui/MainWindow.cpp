@@ -5,11 +5,14 @@
 #include "../app/Options.h"
 #include "../app/Session.h"
 #include "../doc/PagcFile.h"
+#include "../text/FindReplace.h"
+#include "../text/OpenType.h"
 #include "../doc/PppImport.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
+#include "AssetPanels.h"
 #include "Dialogs.h"
 #include <QColorDialog>
 #include "../text/FontCatalogue.h"
@@ -40,6 +43,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
@@ -234,6 +238,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     connectActions();
     markUnimplemented();
+    // After both, because a control's tooltip is only a lie once its wiring
+    // has made it live and `markUnimplemented()` has had its say.
+    tidyToolbarTooltips();
 
     // The arrangement "Default" restores, taken before anything can have been
     // dragged: a built-in layout is a preset and not a stored blob
@@ -310,6 +317,12 @@ QAction *MainWindow::actionForControl(const QString &label) const
         {QStringLiteral("Print/PDF Preview"), QStringLiteral("file.print-pdf-preview")},
         {QStringLiteral("Print"), QStringLiteral("file.print")},
         {QStringLiteral("Publish PDF"), QStringLiteral("file.export.pdf")},
+        // §6.1's Publications toolbar. Close Publication is File ▸ Close
+        // under the name the bar gives it, because on a bar about
+        // publications "Close" alone could be read as closing the window.
+        {QStringLiteral("Close Publication"), QStringLiteral("file.close")},
+        {QStringLiteral("Properties"), QStringLiteral("file.properties")},
+        {QStringLiteral("BookPlus"), QStringLiteral("tools.bookplus")},
         {QStringLiteral("Cut"), QStringLiteral("edit.cut")},
         {QStringLiteral("Copy"), QStringLiteral("edit.copy")},
         {QStringLiteral("Paste"), QStringLiteral("edit.paste")},
@@ -320,7 +333,11 @@ QAction *MainWindow::actionForControl(const QString &label) const
         {QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
         {QStringLiteral("Studio"), QStringLiteral("view.studio")},
         {QStringLiteral("Filter Effects"), QStringLiteral("format.filter-effects")},
-        {QStringLiteral("Text Wrap"), QStringLiteral("format.text-wrap")},
+        // Text ▸ Text Wrap… and not `format.text-wrap`, which is not an id
+        // this window has — so §5's Text Wrap button had been disabled since
+        // `P3` with nothing saying why (found by section M's audit).
+        {QStringLiteral("Text Wrap"), QStringLiteral("text.text-wrap")},
+        {QStringLiteral("Format Painter"), QStringLiteral("format.format-painter")},
         {QStringLiteral("Bring to Front"), QStringLiteral("arrange.bring-to-front")},
         {QStringLiteral("Forward One"), QStringLiteral("arrange.forward-one")},
         {QStringLiteral("Back One"), QStringLiteral("arrange.back-one")},
@@ -428,6 +445,15 @@ void MainWindow::buildToolbars()
                 button->setDefaultAction(a);
                 button->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
                                      Tokens::px(QStringLiteral("btn"), 26));
+                // A control whose command is a *submenu* — View ▸ Studio is
+                // one — drops that menu down rather than triggering an action
+                // nothing listens to. `setDefaultAction()` has already adopted
+                // the action's menu; calling `setMenu()` with the same menu
+                // adds its action a second time and clears the default action
+                // on the way, which is how this button came to follow nothing
+                // at all.
+                if (a->menu())
+                    button->setPopupMode(QToolButton::InstantPopup);
             } else {
                 // A control this phase has nothing behind is shown and
                 // disabled, with the phase that brings it — the same rule the
@@ -459,6 +485,88 @@ void MainWindow::buildToolbars()
     m_arrangeBar = build(QStringLiteral("arrangeToolbar"), QStringLiteral("Arrange"),
                          QStringLiteral("arrange"), UiSpec::arrangeToolbar());
     addToolBar(Qt::TopToolBarArea, m_arrangeBar);
+
+    // §6.1's Publications toolbar: the fourth of §3's five, on a row of its
+    // own and **hidden by default**. A person with one publication open has
+    // nothing to switch between, which is why it is not on until asked for.
+    addToolBarBreak(Qt::TopToolBarArea);
+    m_publicationsBar =
+        build(QStringLiteral("publicationsToolbar"), QStringLiteral("Publications"),
+              QStringLiteral("window"), UiSpec::publicationsToolbar());
+    addToolBar(Qt::TopToolBarArea, m_publicationsBar);
+    m_publicationsBar->hide();
+    wirePublicationsToolbar();
+}
+
+void MainWindow::wirePublicationsToolbar()
+{
+    if (!m_publicationsBar)
+        return;
+    const auto find = [this](const char *label) {
+        return m_publicationsBar->findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
+        chooser->setEnabled(true);
+        chooser->setFixedWidth(Tokens::px(QStringLiteral("field-w-font"), 160));
+        connect(chooser, &QComboBox::activated, this, [this, chooser](int index) {
+            const QList<MainWindow *> windows = openWindows();
+            MainWindow *wanted = windows.value(index);
+            if (!wanted || wanted == this)
+                return;
+            wanted->raise();
+            wanted->activateWindow();
+        });
+    }
+
+    // Previous and Next step through the same list the drop-down shows, so
+    // the three controls cannot disagree about what order the publications
+    // are in.
+    const auto step = [this](int by) {
+        const QList<MainWindow *> windows = openWindows();
+        const int at = windows.indexOf(this);
+        if (at < 0 || windows.size() < 2)
+            return;
+        MainWindow *wanted = windows.at((at + by + windows.size()) % windows.size());
+        wanted->raise();
+        wanted->activateWindow();
+    };
+    if (auto *previous = qobject_cast<QToolButton *>(find("Previous Publication"))) {
+        connect(previous, &QToolButton::clicked, this, [step] { step(-1); });
+    }
+    if (auto *next = qobject_cast<QToolButton *>(find("Next Publication"))) {
+        connect(next, &QToolButton::clicked, this, [step] { step(1); });
+    }
+    // Close, Properties and BookPlus are the File and Tools menus' own
+    // commands; `build()` has already given them those actions by label, so
+    // there is nothing to connect and nothing that can disagree.
+    refreshPublicationsToolbar();
+}
+
+void MainWindow::refreshPublicationsToolbar()
+{
+    if (!m_publicationsBar)
+        return;
+    const QList<MainWindow *> windows = openWindows();
+    const auto find = [this](const char *label) {
+        return m_publicationsBar->findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+    if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
+        const QSignalBlocker block(chooser);
+        chooser->clear();
+        for (MainWindow *window : windows)
+            chooser->addItem(window->windowTitle());
+        chooser->setCurrentIndex(windows.indexOf(this));
+    }
+    // Disabled with one publication open, which is the honest state of a
+    // toolbar about a set of one and better than two buttons that do nothing.
+    const bool several = windows.size() > 1;
+    for (const char *label : {"Previous Publication", "Next Publication"}) {
+        if (QWidget *w = find(label))
+            w->setEnabled(several);
+    }
 }
 
 void MainWindow::buildContextToolbar()
@@ -598,6 +706,11 @@ void MainWindow::refreshContextToolbar()
         m_contextBar->addWidget(w);
     }
     m_contextBar->setWindowTitle(row->title);
+    // §9.32's Target and Open In both depend on its Target Kind, which is the
+    // control before them — so they are put in step once the whole row
+    // exists rather than as each is built.
+    if (row->id == QLatin1String("hyperlink"))
+        refreshHyperlinkBar();
 }
 
 bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
@@ -856,6 +969,34 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                     t->applyCharFormat(format, which);
                 }
             });
+            return true;
+        }
+        if (label == QLatin1String("OpenType")) {
+            // §9.12's control 27: "the features the font actually offers,
+            // each with sample text and hover preview… empty and disabled
+            // when the font offers none" (`X5` p. 128). It drops down the
+            // Format menu's own submenu, so the bar and the menu are one set
+            // of commands rather than two lists built from one table.
+            QToolButton *b = asButton();
+            QAction *action = m_actions.value(QStringLiteral("format.opentype-features"));
+            QMenu *features = action ? action->menu() : nullptr;
+            if (!b || !features)
+                return false;
+            b->setMenu(features);
+            b->setPopupMode(QToolButton::InstantPopup);
+            connect(b, &QToolButton::clicked, this, [this, features] {
+                rebuildOpenTypeMenu(features);
+            });
+            // Disabled when there is nothing to offer, which is what the
+            // specification asks of it.
+            bool any = false;
+            if (caret && Text::featuresAvailable())
+                any = !Text::featuresOffered(character.font()).isEmpty();
+            b->setEnabled(any);
+            if (!any) {
+                b->setToolTip(QStringLiteral("OpenType — %1 offers no features")
+                                  .arg(character.family));
+            }
             return true;
         }
         if (label == QLatin1String("Bulleted List") || label == QLatin1String("Numbered List")) {
@@ -1266,11 +1407,12 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             spin->setRange(-100000, 100000);
             if (!one)
                 return false;
-            spin->setValue(Units::fromPoints(one->position, unit));
+            spin->setValue(Units::fromPoints(one->position, unit, m_publication->scale()));
             const QString id = one->id;
             connect(spin, &QDoubleSpinBox::editingFinished, this, [this, spin, id, unit] {
                 m_undo->begin();
-                m_publication->moveGuide(id, Units::pointsFrom(spin->value(), unit));
+                m_publication->moveGuide(
+                    id, Units::pointsFrom(spin->value(), unit, m_publication->scale()));
                 m_undo->commit(QStringLiteral("Move Guide"));
                 m_undo->breakMerge();
             });
@@ -1522,6 +1664,73 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
+    // --- §9.7, the Zoom tool's bar ----------------------------------------
+    // Every control here is the View menu's own command, so the bar and the
+    // menu are one set of commands rather than two that can disagree. The
+    // Multi-page View split button is the one with no single menu item behind
+    // it: it drops down the five the menu has.
+    if (rowId == QLatin1String("zoom")) {
+        static const QHash<QString, QString> kZoomActions = {
+            {QStringLiteral("Zoom Out"), QStringLiteral("view.zoom-out")},
+            {QStringLiteral("Zoom In"), QStringLiteral("view.zoom-in")},
+            {QStringLiteral("Actual Size"), QStringLiteral("view.actual-size")},
+            {QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
+            {QStringLiteral("Fit Page Width"), QStringLiteral("view.fit-page-width")},
+            {QStringLiteral("Fit Spread"), QStringLiteral("view.fit-spread")},
+            {QStringLiteral("Zoom Selection"), QStringLiteral("view.zoom-selection")},
+            {QStringLiteral("Previous Zoom"), QStringLiteral("view.previous-zoom")},
+        };
+        if (label == QLatin1String("Zoom")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            for (int percent : {25, 50, 75, 100, 150, 200, 400, 800, 2000})
+                c->addItem(QStringLiteral("%1%").arg(percent), percent);
+            c->setCurrentText(QStringLiteral("%1%").arg(qRound(m_canvas->zoom() * 100.0)));
+            const auto take = [this, c] {
+                const QString text = c->currentText().remove(QLatin1Char('%')).trimmed();
+                bool ok = false;
+                const double percent = text.toDouble(&ok);
+                if (ok && percent > 0)
+                    m_canvas->setZoom(percent / 100.0);
+            };
+            connect(c, &QComboBox::activated, this, take);
+            connect(c->lineEdit(), &QLineEdit::returnPressed, this, take);
+            return true;
+        }
+        if (const QString id = kZoomActions.value(label); !id.isEmpty()) {
+            QAction *a = m_actions.value(id);
+            QToolButton *b = asButton();
+            if (!a || !b || !m_implemented.contains(id))
+                return false;
+            b->setDefaultAction(a);
+            b->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
+                            Tokens::px(QStringLiteral("btn"), 26));
+            return true;
+        }
+        if (label == QLatin1String("Multi-page View")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            auto *menu = new QMenu(b);
+            for (const QString &id : {QStringLiteral("view.multi-page-view.1-2"),
+                                      QStringLiteral("view.multi-page-view.2-2"),
+                                      QStringLiteral("view.multi-page-view.2-3"),
+                                      QStringLiteral("view.multi-page-view.3-3"),
+                                      QStringLiteral("view.multi-page-view.custom")}) {
+                if (QAction *a = m_actions.value(id))
+                    menu->addAction(a);
+            }
+            b->setMenu(menu);
+            b->setPopupMode(QToolButton::MenuButtonPopup);
+            // Clicking the button itself takes the first of what it drops
+            // down, which is what §6 says a split button means.
+            connect(b, &QToolButton::clicked, this, [this] { showMultiPageGrid(2, 1); });
+            return true;
+        }
+        return false;
+    }
+
     if (wireContentControl(rowId, label, widget))
         return true;
 
@@ -1560,6 +1769,10 @@ void MainWindow::buildToolsRail()
         QStringLiteral("table"),         QStringLiteral("chart"),
         QStringLiteral("calendar"),      QStringLiteral("connector"),
         QStringLiteral("elbow-connector"), QStringLiteral("connection-point"),
+        // §9.32's Hyperlink tool: a click gives the object it hits a link
+        // (parity I). It draws nothing, which is why it is the one tool here
+        // with no gesture of its own.
+        QStringLiteral("hyperlink"),
     };
     // §9.16's fourteen frame shapes are all live, because they are one tool
     // drawing a different outline — so the list comes from the frame table
@@ -1720,6 +1933,12 @@ void MainWindow::buildStudio()
                         &MainWindow::goToObject);
                 connect(m_preflightPanel, &PreflightPanel::fullReportRequested, this,
                         [this] { showPreflight(); });
+                // §13's dot lights from the panel's report rather than from a
+                // check of its own.
+                connect(m_preflightPanel, &PreflightPanel::reportChanged, this, [this] {
+                    m_preflightCurrent = true;
+                    refreshPreflightDot();
+                });
                 built = m_preflightPanel;
 
             } else if (name == QLatin1String("Character")) {
@@ -1856,6 +2075,9 @@ void MainWindow::buildStudio()
                     tabs->setTabIcon(index, icon);
             }
             m_panels.insert(panel ? panel->id : name.toLower(), built);
+            // The scroll area is what the tab strip holds, so it is the page
+            // View ▸ Studio takes away and puts back.
+            rememberPanelSite(panel, name, scroll, tabs, index);
         }
 
         dock->setWidget(tabs);
@@ -1940,6 +2162,7 @@ void MainWindow::buildBottomDock()
                     tabs->setTabIcon(index, icon);
             }
             m_panels.insert(panel ? panel->id : name.toLower(), built);
+            rememberPanelSite(panel, name, built, tabs, index);
         }
 
         dock->setWidget(tabs);
@@ -1993,11 +2216,15 @@ void MainWindow::buildCanvasArea()
     connect(m_canvas, &CanvasView::pointerMoved, this, [this](const QPointF &page) {
         m_hRuler->setPointerPosition(page.x());
         m_vRuler->setPointerPosition(page.y());
+        m_pointerPage = page;
+        m_hasPointerPage = true;
         refreshStatusBar();
     });
     connect(m_canvas, &CanvasView::pointerLeft, this, [this] {
         m_hRuler->clearPointerPosition();
         m_vRuler->clearPointerPosition();
+        m_hasPointerPage = false;
+        refreshStatusBar();
     });
     connect(m_canvas, &CanvasView::selectionChanged, this, [this] {
         refreshContextToolbar();
@@ -2312,9 +2539,31 @@ void MainWindow::buildStatusBar()
 
             m_statusSegments.insert(s.segment, host);
             bar->addPermanentWidget(host);
+        } else if (s.segment == QLatin1String("Preflight")) {
+            // §13's dot: `--ok`, `--warn` or `--danger` from the last check,
+            // dim when the publication has changed since one. It does **not**
+            // run a check of its own — `refreshStatusBar()` is called on every
+            // pointer move and a hundred-page preflight there would be a
+            // stall, not a status bar. Clicking it runs one and opens the
+            // panel, which is what the specification says it does.
+            m_statusPreflight = new QToolButton(bar);
+            m_statusPreflight->setObjectName(QStringLiteral("statusPreflight"));
+            m_statusPreflight->setAutoRaise(true);
+            m_statusPreflight->setFixedSize(s.width > 0 ? s.width : 28,
+                                            Tokens::px(QStringLiteral("field-h"), 22));
+            connect(m_statusPreflight, &QToolButton::clicked, this, [this] {
+                if (m_preflightPanel) {
+                    m_preflightPanel->refresh();
+                    showPanel(m_preflightPanel);
+                }
+            });
+            m_statusSegments.insert(s.segment, m_statusPreflight);
+            bar->addPermanentWidget(m_statusPreflight);
         } else {
-            // View mode, Snapping and Preflight are specified and present, and
-            // the phases that own them wire them up.
+            // Nothing is left: every one of §13's eleven segments is built
+            // above. The branch stays because the specification is what this
+            // loop reads, and a segment added to it would otherwise be a
+            // segment silently missing from the bar.
             auto *l = label(s.segment, s.width);
             l->setText(s.segment);
             l->setEnabled(false);
@@ -2342,10 +2591,361 @@ QString MainWindow::hintText() const
     return m_hintBar ? m_hintBar->text() : QString();
 }
 
+void MainWindow::tidyToolbarTooltips()
+{
+    // `buildToolbars()` gives a control with nothing behind it a tooltip
+    // naming the phase that will bring it. A control wired *afterwards* —
+    // §5's appearance run, §4's zoom, Workspace and Find, §6.1's chooser —
+    // keeps that tooltip unless it is taken off, and a live control claiming
+    // to be waiting for a phase is a lie. There are no later phases.
+    struct Row
+    {
+        QToolBar *bar;
+        const char *name;
+        const QVector<UiSpec::Control> *controls;
+    };
+    const Row rows[] = {
+        {m_standardBar, "standardToolbar", &UiSpec::standardToolbar()},
+        {m_attributesBar, "attributesToolbar", &UiSpec::attributesToolbar()},
+        {m_arrangeBar, "arrangeToolbar", &UiSpec::arrangeToolbar()},
+        {m_publicationsBar, "publicationsToolbar", &UiSpec::publicationsToolbar()},
+    };
+    for (const Row &row : rows) {
+        if (!row.bar)
+            continue;
+        for (const UiSpec::Control &c : *row.controls) {
+            if (c.separator)
+                continue;
+            QWidget *w = row.bar->findChild<QWidget *>(
+                QStringLiteral("%1:%2").arg(QLatin1String(row.name), c.label));
+            if (!w || !w->isEnabled())
+                continue;
+            auto *button = qobject_cast<QToolButton *>(w);
+            if (button && button->defaultAction())
+                continue; // the action's own tooltip, which is the right one
+            w->setToolTip(c.shortcut.isEmpty()
+                              ? c.label
+                              : QStringLiteral("%1 (%2)").arg(c.label, c.shortcut));
+        }
+    }
+}
+
+void MainWindow::connectStandardControls()
+{
+    if (!m_standardBar)
+        return;
+    const auto find = [this](const char *label) {
+        return m_standardBar->findChild<QWidget *>(
+            QStringLiteral("standardToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    // The zoom combo. The same control as the status bar's, deliberately: one
+    // of them showing 100% while the other shows 250% is the fault a second
+    // copy of a value always eventually has, so both read the canvas and both
+    // write it, and `refreshStatusBar()` puts this one back in step.
+    if (auto *zoom = qobject_cast<QComboBox *>(find("Zoom"))) {
+        zoom->setEnabled(true);
+        zoom->setEditable(true);
+        for (int percent : {25, 50, 75, 100, 150, 200, 400, 800, 2000})
+            zoom->addItem(QStringLiteral("%1%").arg(percent), percent);
+        zoom->setCurrentText(QStringLiteral("100%"));
+        const auto take = [this, zoom] {
+            const QString text = zoom->currentText().remove(QLatin1Char('%')).trimmed();
+            bool ok = false;
+            const double percent = text.toDouble(&ok);
+            if (ok && percent > 0)
+                m_canvas->setZoom(percent / 100.0);
+        };
+        connect(zoom, &QComboBox::activated, this, take);
+        connect(zoom->lineEdit(), &QLineEdit::returnPressed, this, take);
+        connect(m_canvas, &CanvasView::viewChanged, this, [this, zoom] {
+            const QSignalBlocker block(zoom);
+            zoom->setCurrentText(QStringLiteral("%1%").arg(qRound(m_canvas->zoom() * 100.0)));
+        });
+    }
+
+    // Workspace: the arrangements View ▸ Workspace offers, rebuilt whenever
+    // they change, so saving one puts it here too.
+    if (auto *workspace = qobject_cast<QComboBox *>(find("Workspace"))) {
+        workspace->setEnabled(true);
+        workspace->setEditable(false);
+        const auto rebuild = [this, workspace] {
+            const QSignalBlocker block(workspace);
+            workspace->clear();
+            for (const QString &name : App::Session::layoutNames())
+                workspace->addItem(name);
+            const int at = workspace->findText(m_workspaceLayout);
+            workspace->setCurrentIndex(at >= 0 ? at : 0);
+        };
+        rebuild();
+        connect(workspace, &QComboBox::activated, this, [this, workspace](int index) {
+            applyWorkspaceLayout(workspace->itemText(index));
+        });
+        // The combo is rebuilt when it is about to be used rather than on a
+        // signal the session does not emit.
+        connect(workspace, &QComboBox::highlighted, this, [rebuild] { rebuild(); });
+    }
+
+    // Find: §4's own field, which is Edit ▸ Find and Replace without the
+    // dialog for the common case. Enter searches the publication and goes to
+    // the first match; Edit ▸ Find and Replace is still there for replacing.
+    if (auto *field = qobject_cast<QLineEdit *>(find("Find"))) {
+        field->setEnabled(true);
+        field->setPlaceholderText(QStringLiteral("Find"));
+        field->setClearButtonEnabled(true);
+        connect(field, &QLineEdit::returnPressed, this, [this, field] {
+            findInPublication(field->text());
+        });
+    }
+}
+
+bool MainWindow::findInPublication(const QString &what)
+{
+    if (!m_publication || !m_canvas || what.trimmed().isEmpty())
+        return false;
+    // "Across the publication" is the caller's loop, which Text::Find says
+    // outright: only the publication knows where a story's frames are.
+    Text::Find::Options options;
+    options.what = what;
+    for (const QString &storyId : m_publication->storyIds()) {
+        const Text::Story *story = m_publication->story(storyId);
+        if (!story)
+            continue;
+        const Text::Find::Match match = Text::Find::find(*story, options, story->begin());
+        if (!match.found)
+            continue;
+        const QString frame = story->frames.value(0);
+        const Doc::Publication::FrameSite site = m_publication->frameSite(frame);
+        if (site.page >= 0)
+            m_publication->setCurrentPageIndex(site.page);
+        m_canvas->setSelection({frame});
+        m_canvas->beginTextEdit(frame);
+        if (TextEditor *text = m_canvas->textEditor(); text && text->isActive())
+            text->setSelection(match.range);
+        showHint(QStringLiteral("Found “%1”. Edit ▸ Find and Replace does the rest.")
+                     .arg(what.trimmed()));
+        return true;
+    }
+    showHint(QStringLiteral("“%1” is not in this publication.").arg(what.trimmed()));
+    return false;
+}
+
+void MainWindow::rememberPanelSite(const UiSpec::Panel *panel, const QString &name,
+                                  QWidget *page, QTabWidget *tabs, int index)
+{
+    if (!panel || !page || !tabs)
+        return;
+    // The panels that are real widgets name themselves `panel:<id>`; the ones
+    // still built from the specification are named by the builder. Set it here
+    // for both, so "which panel is this" has one answer however it was made.
+    //
+    // On the panel, though, not on the QScrollArea every Studio panel is now
+    // wrapped in (JAN-200): the name is how section M's audit looks a panel up
+    // to check it is a class of its own rather than the specification built
+    // and disabled, and naming the wrapper would answer that question with
+    // "QScrollArea" every time — which is to say, never ask it.
+    QWidget *named = page;
+    if (auto *scroll = qobject_cast<QScrollArea *>(named); scroll && scroll->widget())
+        named = scroll->widget();
+    named->setObjectName(QStringLiteral("panel:%1").arg(panel->id));
+    PanelSite site;
+    site.page = page;
+    site.tabs = tabs;
+    site.index = index;
+    site.name = name;
+    site.icon = panel->tabIcon;
+    m_panelSites.insert(panel->id, site);
+}
+
+bool MainWindow::isPanelVisible(const QString &id) const
+{
+    const PanelSite site = m_panelSites.value(id);
+    if (site.overlay)
+        return site.overlay->isVisible();
+    if (site.tabs && site.page)
+        return site.tabs->indexOf(site.page) >= 0;
+    return false;
+}
+
+void MainWindow::setPanelVisible(const QString &id, bool on)
+{
+    const PanelSite site = m_panelSites.value(id);
+    if (site.overlay) {
+        site.overlay->setVisible(on);
+        refreshStudioMenu();
+        return;
+    }
+    if (!site.tabs || !site.page)
+        return;
+    const int at = site.tabs->indexOf(site.page);
+    if (on && at < 0) {
+        // Back where it was, not on the end: a tab strip whose order changed
+        // every time a panel was closed and reopened would be a tab strip
+        // nobody could learn.
+        const int where = qMin(site.index, site.tabs->count());
+        const int index = site.tabs->insertTab(where, site.page, site.name);
+        if (!site.icon.isEmpty()) {
+            const QIcon icon = Icons::icon(site.icon);
+            if (!icon.isNull())
+                site.tabs->setTabIcon(index, icon);
+        }
+        site.tabs->setCurrentIndex(index);
+        if (auto *dock = qobject_cast<QDockWidget *>(site.tabs->parentWidget())) {
+            dock->show();
+            dock->raise();
+        }
+    } else if (!on && at >= 0) {
+        site.tabs->removeTab(at);
+    }
+    refreshStudioMenu();
+}
+
+void MainWindow::buildStudioMenu()
+{
+    QAction *action = m_actions.value(QStringLiteral("view.studio"));
+    QMenu *menu = action ? action->menu() : nullptr;
+    if (!menu)
+        return;
+    menu->clear();
+
+    // One item per panel, in the specification's order. §3 names the submenu
+    // and leaves its contents to run time, because the panels are the
+    // specification's rather than this file's — so this loop reads
+    // `UiSpec::panels()` and adding a panel to the specification adds it here.
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        if (!m_panelSites.contains(panel.id))
+            continue;
+        QAction *item = menu->addAction(panel.name);
+        item->setObjectName(QStringLiteral("studio-panel:%1").arg(panel.id));
+        item->setCheckable(true);
+        item->setChecked(isPanelVisible(panel.id));
+        if (!panel.tabIcon.isEmpty()) {
+            const QIcon icon = Icons::icon(panel.tabIcon);
+            if (!icon.isNull())
+                item->setIcon(icon);
+        }
+        const QString id = panel.id;
+        connect(item, &QAction::triggered, this, [this, id](bool on) {
+            setPanelVisible(id, on);
+        });
+    }
+    menu->addSeparator();
+    QAction *all = menu->addAction(QStringLiteral("Show All Panels"));
+    all->setObjectName(QStringLiteral("studio-panel:all"));
+    connect(all, &QAction::triggered, this, [this] {
+        for (const UiSpec::Panel &panel : UiSpec::panels())
+            setPanelVisible(panel.id, true);
+    });
+    QAction *none = menu->addAction(QStringLiteral("Hide the Studio"));
+    none->setObjectName(QStringLiteral("studio-panel:none"));
+    connect(none, &QAction::triggered, this, [this] {
+        // The docks, not the panels: hiding the Studio is one gesture that can
+        // be undone by one gesture, and taking 21 tabs away would not be.
+        for (QDockWidget *d : findChildren<QDockWidget *>()) {
+            if (d->objectName().startsWith(QLatin1String("studio:")))
+                d->hide();
+        }
+        for (RailOverlay *overlay : {m_assetsOverlay, m_galleryOverlay, m_howToOverlay}) {
+            if (overlay)
+                overlay->hide();
+        }
+        refreshStudioMenu();
+    });
+
+    // The QMenu *and* its action: `buildMenus()` disabled the menu because
+    // the specification gives it no items, and a QMenu pushes its own enabled
+    // state onto its action — so enabling only the action would be undone the
+    // next time the menu's state changed.
+    menu->setEnabled(true);
+    action->setEnabled(true);
+    m_implemented.insert(QStringLiteral("view.studio"));
+    if (!menu->property("rebuilds").toBool()) {
+        menu->setProperty("rebuilds", true);
+        connect(menu, &QMenu::aboutToShow, this, &MainWindow::refreshStudioMenu);
+    }
+}
+
+void MainWindow::refreshPreflightDot()
+{
+    if (!m_statusPreflight)
+        return;
+    const QColor dim = Tokens::colour(QStringLiteral("text-faint")).isValid()
+        ? Tokens::colour(QStringLiteral("text-faint"))
+        : QColor(QStringLiteral("#8d97a1"));
+    QColor colour = dim;
+    QString tip = QStringLiteral("Preflight — click to check this publication.");
+    if (m_preflightCurrent && m_preflightPanel) {
+        const Out::Report &report = m_preflightPanel->report();
+        const int errors = report.errors();
+        const int warnings = report.warnings();
+        const auto token = [](const char *name, const char *fallback) {
+            const QColor c = Tokens::colour(QLatin1String(name));
+            return c.isValid() ? c : QColor(QLatin1String(fallback));
+        };
+        if (errors > 0) {
+            colour = token("danger", "#c0392b");
+            tip = QStringLiteral("Preflight: %1 error%2 — click to see them.")
+                      .arg(errors)
+                      .arg(errors == 1 ? QString() : QStringLiteral("s"));
+        } else if (warnings > 0) {
+            colour = token("warn", "#b7791f");
+            tip = QStringLiteral("Preflight: %1 warning%2 — click to see them.")
+                      .arg(warnings)
+                      .arg(warnings == 1 ? QString() : QStringLiteral("s"));
+        } else {
+            colour = token("ok", "#2f855a");
+            tip = QStringLiteral("Preflight: nothing to report.");
+        }
+    }
+    // A filled circle at the button's own size, drawn rather than an icon
+    // file: there are three of it and the only difference is the colour.
+    const int side = Tokens::px(QStringLiteral("icon"), 16);
+    QPixmap dot(side, side);
+    dot.fill(Qt::transparent);
+    QPainter p(&dot);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(colour);
+    const double inset = side / 4.0;
+    p.drawEllipse(QRectF(inset, inset, side - 2 * inset, side - 2 * inset));
+    p.end();
+    m_statusPreflight->setIcon(QIcon(dot));
+    m_statusPreflight->setToolTip(tip);
+    m_statusPreflight->setStatusTip(tip);
+}
+
+void MainWindow::refreshStudioMenu()
+{
+    QAction *action = m_actions.value(QStringLiteral("view.studio"));
+    QMenu *menu = action ? action->menu() : nullptr;
+    if (!menu)
+        return;
+    for (QAction *item : menu->actions()) {
+        const QString name = item->objectName();
+        if (!name.startsWith(QLatin1String("studio-panel:")))
+            continue;
+        const QString id = name.mid(13);
+        if (id == QLatin1String("all") || id == QLatin1String("none"))
+            continue;
+        const QSignalBlocker block(item);
+        item->setChecked(isPanelVisible(id));
+    }
+}
+
 void MainWindow::showPanel(QWidget *panel)
 {
     if (!panel)
         return;
+    // A panel whose tab was taken away is put back before it is raised, which
+    // is what makes View ▸ Studio's unticking reversible by any command that
+    // wants the panel.
+    for (auto it = m_panelSites.cbegin(); it != m_panelSites.cend(); ++it) {
+        if (it.value().page == panel || (it.value().page && it.value().page->isAncestorOf(panel))) {
+            if (!isPanelVisible(it.key()))
+                setPanelVisible(it.key(), true);
+            break;
+        }
+    }
     for (QWidget *w = panel->parentWidget(); w; w = w->parentWidget()) {
         if (auto *tabs = qobject_cast<QTabWidget *>(w)) {
             // The panel is inside the scroll area it is wrapped in, so the tab
@@ -2362,10 +2962,6 @@ void MainWindow::showPanel(QWidget *panel)
             dock->raise();
             break;
         }
-    }
-    if (QAction *studio = m_actions.value(QStringLiteral("view.studio"))) {
-        if (!studio->isChecked())
-            studio->setChecked(true);
     }
 }
 
@@ -2403,6 +2999,7 @@ void MainWindow::refreshStatusBar()
     if (!m_publication)
         return;
     const Units::Unit unit = m_publication->unit();
+    const double drawing = m_publication->scale();
 
     if (m_statusTool) {
         const UiSpec::ToolSlot *slot = UiSpec::slotForTool(m_tool);
@@ -2414,6 +3011,18 @@ void MainWindow::refreshStatusBar()
         m_statusTool->setText(name);
     }
 
+    if (m_statusPointer) {
+        // §13's "cursor position in ruler units", which is where the
+        // publication scale is read most often: on a 1:50 plan the pointer
+        // reports the wall it is over and not the millimetre of paper.
+        m_statusPointer->setText(
+            m_hasPointerPage
+                ? QStringLiteral("%1, %2")
+                      .arg(Units::format(m_pointerPage.x(), unit, false, drawing),
+                           Units::format(m_pointerPage.y(), unit, true, drawing))
+                : QString());
+    }
+
     if (m_statusSelection) {
         const QStringList selection = m_canvas->selection();
         if (selection.isEmpty()) {
@@ -2421,8 +3030,9 @@ void MainWindow::refreshStatusBar()
         } else if (selection.size() == 1) {
             const QRectF b = m_canvas->selectionBounds();
             m_statusSelection->setText(QStringLiteral("⤢ %1 × %2")
-                                           .arg(Units::format(b.width(), unit, false),
-                                                Units::format(b.height(), unit)));
+                                           .arg(Units::format(b.width(), unit, false, drawing),
+                                                Units::format(b.height(), unit, true,
+                                                              drawing)));
         } else {
             m_statusSelection->setText(QStringLiteral("%1 objects").arg(selection.size()));
         }
@@ -2464,6 +3074,8 @@ void MainWindow::refreshStatusBar()
                                          .arg(qRound(m_canvas->zoom() * 100.0)));
     }
 
+    refreshPreflightDot();
+
     const QString mode = CanvasView::viewModeName(m_canvas->viewMode());
     for (auto it = m_statusViewMode.cbegin(); it != m_statusViewMode.cend(); ++it) {
         const QSignalBlocker block(it.value());
@@ -2473,6 +3085,22 @@ void MainWindow::refreshStatusBar()
         it.value()->setEnabled(!m_publication->isEditingMaster()
                                || it.key() == QLatin1String("Page"));
     }
+}
+
+void MainWindow::showMultiPageGrid(int columns, int rows)
+{
+    if (!m_canvas || !m_publication)
+        return;
+    m_canvas->setMultiPageGrid(columns, rows);
+    refreshViewActions();
+    refreshStatusBar();
+    const int shown = m_canvas->placements().size();
+    showHint(QStringLiteral("Multi-page view, %1 × %2: %3 page%4 on screen. Click a page to "
+                            "work on it.")
+                 .arg(columns)
+                 .arg(rows)
+                 .arg(shown)
+                 .arg(shown == 1 ? QString() : QStringLiteral("s")));
 }
 
 void MainWindow::refreshViewActions()
@@ -2495,6 +3123,31 @@ void MainWindow::refreshViewActions()
     if (QAction *booklet = m_actions.value(QStringLiteral("view.booklet-view"))) {
         const QSignalBlocker block(booklet);
         booklet->setChecked(m_canvas->viewMode() == CanvasView::ViewMode::Booklet);
+    }
+    // The multi-page grid that is showing carries the tick, and Custom… does
+    // when the grid is one the menu does not name.
+    {
+        const bool multi = m_canvas->viewMode() == CanvasView::ViewMode::Multi;
+        const QString showing = QStringLiteral("%1-%2")
+                                    .arg(m_canvas->multiPageRows())
+                                    .arg(m_canvas->multiPageColumns());
+        bool named = false;
+        for (const QString &id : {QStringLiteral("view.multi-page-view.1-2"),
+                                  QStringLiteral("view.multi-page-view.2-2"),
+                                  QStringLiteral("view.multi-page-view.2-3"),
+                                  QStringLiteral("view.multi-page-view.3-3")}) {
+            QAction *a = m_actions.value(id);
+            if (!a)
+                continue;
+            const QSignalBlocker block(a);
+            const bool on = multi && id.endsWith(showing);
+            a->setChecked(on);
+            named = named || on;
+        }
+        if (QAction *custom = m_actions.value(QStringLiteral("view.multi-page-view.custom"))) {
+            const QSignalBlocker block(custom);
+            custom->setChecked(multi && !named);
+        }
     }
     if (QToolButton *b = m_statusSnap.value(QStringLiteral("snap"))) {
         const QSignalBlocker block(b);
@@ -2640,6 +3293,53 @@ void MainWindow::connectActions()
         m_implemented.insert(QStringLiteral("view.booklet-view"));
     }
 
+    // X9's multi-page view (§3's View menu, §9.7's control 10, `X5` p. 47):
+    // several pages on screen at once, in a grid, editable — clicking a page
+    // in the grid makes it current the way clicking the other page of a
+    // spread does. The four named grids plus Custom…, which asks.
+    struct MultiGrid
+    {
+        const char *id;
+        int columns;
+        int rows;
+    };
+    static const MultiGrid grids[] = {
+        {"view.multi-page-view.1-2", 2, 1},
+        {"view.multi-page-view.2-2", 2, 2},
+        {"view.multi-page-view.2-3", 3, 2},
+        {"view.multi-page-view.3-3", 3, 3},
+    };
+    for (const MultiGrid &grid : grids) {
+        QAction *a = m_actions.value(QLatin1String(grid.id));
+        if (!a)
+            continue;
+        a->setCheckable(true);
+        const int columns = grid.columns;
+        const int rows = grid.rows;
+        connect(a, &QAction::triggered, this, [this, columns, rows] {
+            showMultiPageGrid(columns, rows);
+        });
+        m_implemented.insert(QLatin1String(grid.id));
+    }
+    if (QAction *custom = m_actions.value(QStringLiteral("view.multi-page-view.custom"))) {
+        custom->setCheckable(true);
+        connect(custom, &QAction::triggered, this, [this] {
+            bool ok = false;
+            const int columns = QInputDialog::getInt(
+                this, QStringLiteral("Multi-page View"), QStringLiteral("Pages across:"),
+                m_canvas->multiPageColumns(), 1, 8, 1, &ok);
+            if (!ok)
+                return;
+            const int rows = QInputDialog::getInt(
+                this, QStringLiteral("Multi-page View"), QStringLiteral("Pages down:"),
+                m_canvas->multiPageRows(), 1, 8, 1, &ok);
+            if (!ok)
+                return;
+            showMultiPageGrid(columns, rows);
+        });
+        m_implemented.insert(QStringLiteral("view.multi-page-view.custom"));
+    }
+
     QAction *rulers = m_actions.value(QStringLiteral("view.rulers"));
     if (rulers) {
         rulers->setCheckable(true);
@@ -2680,22 +3380,16 @@ void MainWindow::connectActions()
     wireToggle(QStringLiteral("view.toolbars.standard"), m_standardBar, true);
     wireToggle(QStringLiteral("view.toolbars.attributes"), m_attributesBar, true);
     wireToggle(QStringLiteral("view.toolbars.arrange"), m_arrangeBar, true);
+    wireToggle(QStringLiteral("view.toolbars.publications"), m_publicationsBar, false);
     wireToggle(QStringLiteral("view.toolbars.tools"), m_toolsRail, true);
     wireToggle(QStringLiteral("view.hint-bar"), m_hintBar, true);
     wireToggle(QStringLiteral("view.status-bar"), statusBar(), true);
 
-    QAction *studio = m_actions.value(QStringLiteral("view.studio"));
-    if (studio) {
-        studio->setCheckable(true);
-        studio->setChecked(true);
-        connect(studio, &QAction::toggled, this, [this](bool on) {
-            for (QDockWidget *d : findChildren<QDockWidget *>()) {
-                if (d->objectName().startsWith(QLatin1String("studio:")))
-                    d->setVisible(on);
-            }
-        });
-        m_implemented.insert(QStringLiteral("view.studio"));
-    }
+    // View ▸ Studio is a **submenu** in §3, not a toggle: one checkable item
+    // per panel, which is what §11.2's "View ▸ Studio re-adds it" means. It
+    // had been wired as a toggle and was therefore dead, because a submenu's
+    // own action is never triggered and an empty submenu is disabled.
+    buildStudioMenu();
 
     QAction *fullScreen = m_actions.value(QStringLiteral("view.full-screen"));
     if (fullScreen) {
@@ -2772,6 +3466,7 @@ void MainWindow::connectActions()
     connectOutputActions();
     connectColourActions();
     connectContentActions();
+    connectStandardControls();
     connectAttributeControls();
     connectAppActions();
 
@@ -2831,6 +3526,140 @@ QStringList MainWindow::textFrameTargets() const
             out << id;
     }
     return out;
+}
+
+// ------------------------------------------------------ OpenType features ---
+
+void MainWindow::rebuildOpenTypeMenu(QMenu *menu)
+{
+    if (!menu)
+        return;
+    menu->clear();
+
+    if (!Text::featuresAvailable()) {
+        // Built against a Qt with no QFont::setFeature. The rule the whole
+        // window follows: never absent, and never present and silently doing
+        // nothing.
+        QAction *note = menu->addAction(
+            QStringLiteral("Not in this build — needs Qt 6.7's font features"));
+        note->setEnabled(false);
+        return;
+    }
+
+    // Which font to ask: the one under the caret, or the selected text
+    // object's own. A feature list belongs to a run of text, so with neither
+    // there is nothing to show it for.
+    TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr;
+    const QStringList frames = textFrameTargets();
+    QStringList current;
+    QFont font;
+    bool haveText = false;
+    if (text && text->isActive()) {
+        const Text::ResolvedChar resolved = text->resolvedCharFormat();
+        font = resolved.font();
+        current = resolved.features;
+        haveText = true;
+    } else if (!frames.isEmpty() && m_publication) {
+        if (const Doc::PageObject *object = m_publication->object(frames.first())) {
+            Text::ResolvedChar resolved = m_publication->textStyles().baseChar();
+            resolved.family = object->style.family;
+            resolved.size = object->style.size;
+            font = resolved.font();
+            current = resolved.features;
+            haveText = true;
+        }
+    }
+    if (!haveText) {
+        QAction *note =
+            menu->addAction(QStringLiteral("Put the caret in some text, or select a frame"));
+        note->setEnabled(false);
+        return;
+    }
+
+    const QStringList offered = Text::featuresOffered(font);
+    if (offered.isEmpty()) {
+        // §9.12's control 27: "empty and disabled when the font offers none"
+        // (`X5` p. 128). The menu says which font, because the answer is
+        // about the font and not about the application.
+        QAction *note = menu->addAction(
+            QStringLiteral("%1 offers no OpenType features").arg(font.family()));
+        note->setEnabled(false);
+        return;
+    }
+
+    for (const Text::OpenTypeFeature &feature : Text::openTypeFeatures()) {
+        if (!offered.contains(feature.tag))
+            continue;
+        QAction *item = menu->addAction(feature.name);
+        item->setObjectName(QStringLiteral("opentype:%1").arg(feature.tag));
+        item->setCheckable(true);
+        item->setChecked(current.contains(feature.tag));
+        // The sample is the hover preview §9.12 asks for, shown in the status
+        // tip so it reads in the hint bar rather than in a tooltip over a menu.
+        item->setStatusTip(QStringLiteral("%1 — %2").arg(feature.name, feature.sample));
+        const QString tag = feature.tag;
+        connect(item, &QAction::triggered, this, [this, tag](bool on) {
+            setOpenTypeFeature(tag, on);
+        });
+    }
+}
+
+void MainWindow::setOpenTypeFeature(const QString &tag, bool on)
+{
+    if (!m_publication || !m_undo)
+        return;
+    const Text::OpenTypeFeature *feature = Text::openTypeFeature(tag);
+    if (!feature)
+        return;
+
+    TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr;
+    const QString what = on ? QStringLiteral("Apply %1").arg(feature->name)
+                            : QStringLiteral("Remove %1").arg(feature->name);
+    if (text && text->isActive()) {
+        Text::CharFormat format;
+        format.features = Text::toggleFeature(text->resolvedCharFormat().features, tag, on);
+        text->applyCharFormat(format, what);
+        showHint(what + QLatin1Char('.'));
+        return;
+    }
+
+    // No caret: the whole story of every selected text frame, which is what
+    // every other character command does with a selected frame.
+    const QStringList frames = textFrameTargets();
+    if (frames.isEmpty()) {
+        showHint(QStringLiteral("Put the caret in some text, or select a text frame."));
+        return;
+    }
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &frame : frames) {
+        const QString storyId = m_publication->storyIdForFrame(frame);
+        const Text::Story *story = m_publication->story(storyId);
+        if (!story)
+            continue;
+        Text::Story edited = *story;
+        // What the story's first run resolves to is what "the features this
+        // text already asks for" means for a whole frame.
+        Text::ResolvedChar resolved;
+        if (!edited.paragraphs.isEmpty()) {
+            const Text::Paragraph &first = edited.paragraphs.first();
+            resolved = m_publication->textStyles().resolve(
+                edited, first, first.runs.isEmpty() ? Text::CharFormat()
+                                                    : first.runs.first().format);
+        }
+        Text::CharFormat format;
+        format.features = Text::toggleFeature(resolved.features, tag, on);
+        edited.applyCharFormat(Text::Range(edited.begin(), edited.end()), format);
+        m_publication->setStory(edited);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return;
+    }
+    m_undo->commit(what);
+    m_undo->breakMerge();
+    showHint(what + QLatin1Char('.'));
 }
 
 int MainWindow::fillWithPlaceholderText()
@@ -3090,6 +3919,11 @@ void MainWindow::connectTextActions()
         });
     }
 
+    // Checkable, because the painter *stays loaded* until it is put away
+    // (`X9` p. 66) and `toggleFormatPainter()` has always set a checked state
+    // on it — on an action that was not checkable, so the tick never showed.
+    if (QAction *painter = m_actions.value(QStringLiteral("format.format-painter")))
+        painter->setCheckable(true);
     wire(QStringLiteral("format.format-painter"), [this] { toggleFormatPainter(); });
 
     // --- Text: the frame and the flow -------------------------------------
@@ -3825,6 +4659,14 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_publication, &Doc::Publication::modifiedChanged, this, [this] {
         refreshTitle();
         refreshEditActions();
+    });
+    // §13's preflight dot goes dim when the publication changes: it reports
+    // the last check and a check that is out of date is worse than none.
+    connect(m_publication, &Doc::Publication::changed, this, [this] {
+        if (!m_preflightCurrent)
+            return;
+        m_preflightCurrent = false;
+        refreshPreflightDot();
     });
     connect(m_publication, &Doc::Publication::currentPageChanged, this, [this] {
         refreshStatusBar();

@@ -1,5 +1,6 @@
 #include "Dialogs.h"
 
+#include "../doc/Hyperlink.h"
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
 #include "ColourDialogs.h"
@@ -124,6 +125,23 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     dual->setEnabled(setup.facingPages);
     QObject::connect(facing, &QCheckBox::toggled, dual, &QCheckBox::setEnabled);
 
+    // Publication scale (parity A, §14.2). A lens and not a transform: it
+    // changes what the rulers, the status bar's cursor and selection
+    // readouts, the Transform panel, §9.2's geometry fields and the tool
+    // feedback *say*, and it moves nothing on the page — exactly as the
+    // measurement unit does. Editable, because the draughtsman's list is not
+    // every ratio anyone will want.
+    auto *scale = new QComboBox(&dialog);
+    scale->setObjectName(QStringLiteral("setupScale"));
+    scale->setEditable(true);
+    for (double one : Units::commonScales())
+        scale->addItem(Units::scaleText(one), one);
+    const int atScale = scale->findText(Units::scaleText(publication->scale()));
+    if (atScale >= 0)
+        scale->setCurrentIndex(atScale);
+    else
+        scale->setCurrentText(Units::scaleText(publication->scale()));
+
     auto *summary = new QLabel(&dialog);
     summary->setObjectName(QStringLiteral("setupSummary"));
     summary->setWordWrap(true);
@@ -142,6 +160,7 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     paperForm->addRow(QStringLiteral("Orientation"), orientation);
     paperForm->addRow(QStringLiteral("Page width"), width);
     paperForm->addRow(QStringLiteral("Page height"), height);
+    paperForm->addRow(QStringLiteral("Scale"), scale);
     paperForm->addRow(QString(), facing);
     paperForm->addRow(QString(), dual);
     paperForm->addRow(summary);
@@ -318,6 +337,12 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     undo->begin();
     publication->setName(name->text());
     publication->setSetup(setup);
+    // A ratio typed as something unreadable leaves the scale as it was rather
+    // than quietly resetting the drawing to full size.
+    bool readable = false;
+    const double ratio = Units::parseScale(scale->currentText(), &readable);
+    if (readable)
+        publication->setScale(ratio);
     // The primary colour mode goes with the setup: it is what a new colour is
     // authored in, and it is a property of the publication rather than of a
     // page (`X9` p. 8).
@@ -871,6 +896,290 @@ bool rotateAndShear(QWidget *parent, Doc::Publication *publication, Doc::UndoSta
     undo->commit(QStringLiteral("Rotate and Shear"));
     undo->breakMerge();
     return true;
+}
+
+// ---------------------------------------------------------------- hyperlinks
+
+bool hyperlink(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+               const QStringList &selection)
+{
+    if (!publication || !undo || selection.isEmpty())
+        return false;
+
+    // The first of the selection is what the fields show; Apply writes them
+    // to all of it, which is what makes "link these four buttons to page 2"
+    // one operation.
+    const Doc::PageObject *first = publication->object(selection.first());
+    const QString existing = first ? first->link : QString();
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("hyperlinkDialog"));
+    dialog.setWindowTitle(QStringLiteral("Hyperlink"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *kind = new QComboBox(&dialog);
+    kind->setObjectName(QStringLiteral("linkKind"));
+    static const Doc::LinkKind kKinds[] = {
+        Doc::LinkKind::Page,  Doc::LinkKind::Anchor, Doc::LinkKind::Internet,
+        Doc::LinkKind::Email, Doc::LinkKind::File,   Doc::LinkKind::PdfAction,
+    };
+    for (Doc::LinkKind one : kKinds)
+        kind->addItem(Doc::linkKindLabel(one), int(one));
+    form->addRow(QStringLiteral("Target Kind"), kind);
+
+    // §9.32's Target is a `combo`: a drop-down of the targets of that kind in
+    // the publication, and editable for the kinds whose target is typed.
+    auto *target = new QComboBox(&dialog);
+    target->setObjectName(QStringLiteral("linkTarget"));
+    form->addRow(QStringLiteral("Target"), target);
+
+    auto *tooltip = new QLineEdit(&dialog);
+    tooltip->setObjectName(QStringLiteral("linkTooltip"));
+    tooltip->setText(first ? first->linkTooltip : QString());
+    form->addRow(QStringLiteral("Tooltip"), tooltip);
+
+    auto *openIn = new QComboBox(&dialog);
+    openIn->setObjectName(QStringLiteral("linkOpenIn"));
+    openIn->addItem(QStringLiteral("Same Window"), false);
+    openIn->addItem(QStringLiteral("New Window"), true);
+    openIn->setCurrentIndex(first && first->linkNewWindow ? 1 : 0);
+    form->addRow(QStringLiteral("Open In"), openIn);
+
+    auto *note = new QLabel(&dialog);
+    note->setObjectName(QStringLiteral("linkNote"));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+
+    const QVector<Doc::Publication::ObjectSite> anchors = publication->anchorTargets();
+
+    const auto fill = [&](Doc::LinkKind which, const QString &value) {
+        target->clear();
+        switch (which) {
+        case Doc::LinkKind::Page:
+            target->setEditable(false);
+            for (int page = 0; page < publication->pageCount(); ++page) {
+                const Doc::Page &one = publication->page(page);
+                const QString label =
+                    one.title.isEmpty()
+                        ? QStringLiteral("Page %1").arg(publication->pageNumberText(page))
+                        : QStringLiteral("Page %1 — %2")
+                              .arg(publication->pageNumberText(page), one.title);
+                target->addItem(label, QString::number(page + 1));
+            }
+            note->setText(QStringLiteral("A link to a page in this publication. It becomes a "
+                                         "PDF destination when the publication is published."));
+            break;
+        case Doc::LinkKind::Anchor:
+            target->setEditable(false);
+            for (const Doc::Publication::ObjectSite &site : anchors)
+                target->addItem(QStringLiteral("%1 — %2").arg(site.name, site.where),
+                                site.objectId);
+            note->setText(anchors.isEmpty()
+                              ? QStringLiteral("There are no named objects to anchor to yet. "
+                                               "Name an object in the Transform panel and it "
+                                               "becomes a target.")
+                              : QStringLiteral("A link to a named object, wherever it moves "
+                                               "to. It is published as a link to the page it "
+                                               "is on."));
+            break;
+        case Doc::LinkKind::PdfAction:
+            target->setEditable(false);
+            for (const QString &token : Doc::pdfActionTokens())
+                target->addItem(Doc::pdfActionLabel(token), token);
+            note->setText(QStringLiteral("One of PDF's own named actions, which every reader "
+                                         "implements."));
+            break;
+        case Doc::LinkKind::Internet:
+            target->setEditable(true);
+            target->setCurrentText(value);
+            note->setText(QStringLiteral("An address typed without a scheme is taken as "
+                                         "https. PDF has no “new window” for a web link, so "
+                                         "Open In is remembered and the reader decides."));
+            break;
+        case Doc::LinkKind::Email:
+            target->setEditable(true);
+            target->setCurrentText(value);
+            note->setText(QStringLiteral("An email address. It is published as a mailto: "
+                                         "link."));
+            break;
+        case Doc::LinkKind::File:
+            target->setEditable(true);
+            target->setCurrentText(value);
+            note->setText(QStringLiteral("A file on the machine the publication is read on. "
+                                         "This is the one kind PDF lets Open In travel with."));
+            break;
+        case Doc::LinkKind::None:
+            break;
+        }
+        // Open In is §9.32's "Internet Page only" control, plus the one kind
+        // the format can actually carry it on.
+        openIn->setEnabled(which == Doc::LinkKind::Internet || which == Doc::LinkKind::File);
+    };
+
+    const Doc::LinkKind existingKind = Doc::linkKind(existing);
+    const Doc::LinkKind startKind =
+        existingKind == Doc::LinkKind::None ? Doc::LinkKind::Page : existingKind;
+    kind->setCurrentIndex(qMax(0, kind->findData(int(startKind))));
+    fill(startKind, Doc::linkTarget(existing));
+    if (existingKind != Doc::LinkKind::None) {
+        const int at = target->findData(Doc::linkTarget(existing));
+        if (at >= 0)
+            target->setCurrentIndex(at);
+    }
+    QObject::connect(kind, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
+        fill(Doc::LinkKind(kind->itemData(index).toInt()), QString());
+    });
+
+    auto *buttons = new QDialogButtonBox(&dialog);
+    QPushButton *apply =
+        buttons->addButton(QStringLiteral("Apply"), QDialogButtonBox::AcceptRole);
+    QPushButton *remove =
+        buttons->addButton(QStringLiteral("Remove Hyperlink"), QDialogButtonBox::DestructiveRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    apply->setDefault(true);
+    remove->setEnabled(existingKind != Doc::LinkKind::None);
+    bool removing = false;
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&dialog, &removing] {
+        removing = true;
+        dialog.accept();
+    });
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+
+    QString link;
+    if (!removing) {
+        const Doc::LinkKind chosen = Doc::LinkKind(kind->currentData().toInt());
+        const QVariant data = target->currentData();
+        const QString value = data.isValid() && !target->isEditable() ? data.toString()
+                                                                      : target->currentText();
+        link = Doc::makeLink(chosen, value);
+        if (link.isEmpty())
+            return false;
+    }
+
+    undo->begin();
+    int changed = 0;
+    for (const QString &id : selection)
+        if (publication->setHyperlink(id, link, tooltip->text().trimmed(),
+                                      openIn->currentData().toBool()))
+            ++changed;
+    if (changed == 0) {
+        undo->abandon();
+        return false;
+    }
+    undo->commit(removing ? QStringLiteral("Remove Hyperlink") : QStringLiteral("Hyperlink"));
+    undo->breakMerge();
+    return true;
+}
+
+QString hyperlinkManager(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                         int *page)
+{
+    if (page)
+        *page = -1;
+    if (!publication || !undo)
+        return {};
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("hyperlinkManagerDialog"));
+    dialog.setWindowTitle(QStringLiteral("Hyperlink Manager"));
+    dialog.resize(560, 400);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(
+        QStringLiteral("Every hyperlink in this publication, in page order."), &dialog));
+
+    auto *list = new QListWidget(&dialog);
+    list->setObjectName(QStringLiteral("hyperlinkList"));
+    layout->addWidget(list, 1);
+
+    auto *buttons = new QDialogButtonBox(&dialog);
+    QPushButton *goTo = buttons->addButton(QStringLiteral("Go To"), QDialogButtonBox::AcceptRole);
+    QPushButton *edit = buttons->addButton(QStringLiteral("Edit…"), QDialogButtonBox::ActionRole);
+    QPushButton *remove =
+        buttons->addButton(QStringLiteral("Remove"), QDialogButtonBox::DestructiveRole);
+    buttons->addButton(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+
+    // The names of the objects an anchor link could be pointing at, so the
+    // list can say "Anchor “Contact box”" rather than an object id.
+    QHash<QString, QString> anchorNames;
+    for (const Doc::Publication::ObjectSite &site : publication->anchorTargets())
+        anchorNames.insert(site.objectId, site.name);
+
+    const auto rebuild = [&] {
+        const QString wasOn = list->currentItem()
+            ? list->currentItem()->data(Qt::UserRole).toString()
+            : QString();
+        list->clear();
+        for (const Doc::Publication::LinkSite &site : publication->hyperlinks()) {
+            const QString what = site.name.isEmpty()
+                ? QStringLiteral("An object on %1").arg(site.where.toLower())
+                : QStringLiteral("%1 (%2)").arg(site.name, site.where);
+            auto *item = new QListWidgetItem(
+                QStringLiteral("%1  →  %2")
+                    .arg(what, Doc::linkDescription(site.link,
+                                                    anchorNames.value(
+                                                        Doc::linkTarget(site.link)))),
+                list);
+            item->setData(Qt::UserRole, site.objectId);
+            item->setData(Qt::UserRole + 1, site.page);
+            if (!site.tooltip.isEmpty())
+                item->setToolTip(site.tooltip);
+            if (site.objectId == wasOn)
+                list->setCurrentItem(item);
+        }
+        if (!list->currentItem() && list->count() > 0)
+            list->setCurrentRow(0);
+        const bool any = list->count() > 0;
+        goTo->setEnabled(any);
+        edit->setEnabled(any);
+        remove->setEnabled(any);
+        if (!any)
+            list->addItem(QStringLiteral("No object in this publication has a hyperlink."));
+    };
+    rebuild();
+
+    QObject::connect(edit, &QPushButton::clicked, &dialog, [&] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item)
+            return;
+        const QString id = item->data(Qt::UserRole).toString();
+        if (id.isEmpty())
+            return;
+        hyperlink(&dialog, publication, undo, {id});
+        rebuild();
+    });
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item)
+            return;
+        const QString id = item->data(Qt::UserRole).toString();
+        if (id.isEmpty())
+            return;
+        undo->begin();
+        if (publication->removeHyperlink(id)) {
+            undo->commit(QStringLiteral("Remove Hyperlink"));
+            undo->breakMerge();
+        } else {
+            undo->abandon();
+        }
+        rebuild();
+    });
+    QObject::connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    if (dialog.exec() != QDialog::Accepted || !list->currentItem())
+        return {};
+    if (page)
+        *page = list->currentItem()->data(Qt::UserRole + 1).toInt();
+    return list->currentItem()->data(Qt::UserRole).toString();
 }
 
 } // namespace Dialogs

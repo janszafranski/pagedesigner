@@ -300,6 +300,12 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
     readToolbar("4", "standardToolbar");
     readToolbar("5", "attributesToolbar");
     readToolbar("6", "arrangeToolbar");
+    // §6.1's fourth toolbar. It is nested under §6 rather than given a
+    // section of its own because the numbering has nowhere between §6 and §7
+    // to put one, and every cross-reference to §6 means the Arrange table --
+    // which is still that section's first table, so the line above is
+    // unaffected.
+    readToolbar("6.1", "publicationsToolbar");
 
     // ------------------------------------------------------------ tools rail ---
     std::map<std::string, std::string> railTools; // id -> label

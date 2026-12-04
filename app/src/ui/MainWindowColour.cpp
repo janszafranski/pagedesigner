@@ -375,6 +375,61 @@ void MainWindow::connectAttributeControls()
                 showPanel(panel);
         });
     }
+
+    // §5's Crop and Warp split buttons. §16.3's rule is that a control which
+    // *arms a tool* takes the tool's icon and chooses the tool — so clicking
+    // Crop picks Square Crop and the arrow offers the other three, which is
+    // what `X5` p. 80 describes. Both had been disabled since `P1` with their
+    // tooltips dating them to `P6`, which landed long ago: found by section
+    // M's audit of parity A.
+    if (auto *crop = qobject_cast<QToolButton *>(find("Crop"))) {
+        crop->setEnabled(true);
+        crop->setPopupMode(QToolButton::MenuButtonPopup);
+        auto *menu = new QMenu(crop);
+        menu->addAction(QStringLiteral("Square Crop"), this,
+                        [this] { setTool(QStringLiteral("square-crop")); });
+        menu->addAction(QStringLiteral("Irregular Crop"), this,
+                        [this] { setTool(QStringLiteral("irregular-crop")); });
+        menu->addSeparator();
+        if (QAction *a = m_actions.value(QStringLiteral("arrange.crop-to-shape")))
+            menu->addAction(a);
+        // Remove Crop has no menu item of its own — it is §9.17's control —
+        // so it is an action of this menu's own.
+        menu->addAction(QStringLiteral("Remove Crop"), this, [this] {
+            if (!m_canvas->removeCrop())
+                showHint(QStringLiteral("Select a cropped picture first."));
+        });
+        crop->setMenu(menu);
+        connect(crop, &QToolButton::clicked, this,
+                [this] { setTool(QStringLiteral("square-crop")); });
+    }
+
+    if (auto *warp = qobject_cast<QToolButton *>(find("Warp"))) {
+        warp->setEnabled(true);
+        warp->setPopupMode(QToolButton::MenuButtonPopup);
+        auto *menu = new QMenu(warp);
+        // The preset envelopes are the Mesh Warp tool's own (§9.29), read
+        // from the warp model rather than written out again here.
+        for (const QString &preset : Doc::Mesh::presets()) {
+            menu->addAction(Doc::Mesh::presetName(preset), this, [this, preset] {
+                setTool(QStringLiteral("mesh-warp"));
+                if (!m_canvas->applyWarpPreset(preset))
+                    showHint(QStringLiteral("Select an object to warp first."));
+            });
+        }
+        menu->addSeparator();
+        menu->addAction(QStringLiteral("Reset Mesh"), this, [this] {
+            if (!m_canvas->resetWarpMesh())
+                showHint(QStringLiteral("Select a warped object first."));
+        });
+        menu->addAction(QStringLiteral("Remove Warp"), this, [this] {
+            if (!m_canvas->removeWarp())
+                showHint(QStringLiteral("Select a warped object first."));
+        });
+        warp->setMenu(menu);
+        connect(warp, &QToolButton::clicked, this,
+                [this] { setTool(QStringLiteral("mesh-warp")); });
+    }
 }
 
 bool MainWindow::applyLineChange(const QString &name,

@@ -54,4 +54,19 @@ bool replicate(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *u
 bool rotateAndShear(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
                     const QStringList &selection);
 
+/** §14.41 Hyperlink: §9.32's six target kinds, its Tooltip and its Open In,
+ *  applied to @a selection. The same form Insert ▸ Hyperlink…, the Hyperlink
+ *  tool and the Hyperlink Manager's Edit all open — one dialog, because three
+ *  forms over one property is three chances for them to disagree. */
+bool hyperlink(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+               const QStringList &selection);
+
+/** §9.32's Hyperlink Manager: every hyperlink in the publication, with Edit,
+ *  Remove and Go To (parity I's "a panel listing every hyperlink"). Returns
+ *  the object the user asked to go to, with its page in @a page, or an empty
+ *  string — which is how the window turns to it without this dialog needing
+ *  to know what a window is. */
+QString hyperlinkManager(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                         int *page);
+
 } // namespace Dialogs

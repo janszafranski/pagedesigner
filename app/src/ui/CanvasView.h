@@ -261,6 +261,11 @@ public:
      *  an X9 feature): the size while resizing, the angle while rotating, the
      *  parameter while a shape slider moves. Empty when nothing is dragging. */
     QString toolFeedback() const { return m_feedback; }
+    /** Show @a text as the live readout. Public for the one kind of feedback
+     *  X9 asks for that is *not* a drag: table row and column insertion
+     *  (parity A's tool-feedback line), which is a command and reports what
+     *  the grid has become the moment it becomes it. */
+    void showFeedback(const QString &text) { setFeedback(text); }
 
     /** What a marquee or a lasso does to the selection it finds (§9.4). */
     enum class SelectionMode {
@@ -285,10 +290,25 @@ public:
         Page,
         Spread,
         Booklet,
+        /** X9's multi-page view: a grid of pages on screen at once
+         *  (§3's View menu, §9.7's control 10, `X5` p. 47). The grid is
+         *  `multiPageColumns()` × `multiPageRows()` and it shows the **block**
+         *  the current page falls in, so turning past the last page of the
+         *  block moves the whole grid on — which is what makes "four pages at
+         *  a time" mean something rather than being a long strip. */
+        Multi,
     };
     ViewMode viewMode() const { return m_viewMode; }
     void setViewMode(ViewMode mode);
     static QString viewModeName(ViewMode mode);
+
+    /** The multi-page grid. Setting it switches to `ViewMode::Multi` and fits
+     *  the block, which is the only useful thing to do with a grid of pages.
+     *  Both are clamped to at least one; 1 × 1 is page view with extra steps
+     *  and is allowed rather than special-cased. */
+    void setMultiPageGrid(int columns, int rows);
+    int multiPageColumns() const { return m_multiColumns; }
+    int multiPageRows() const { return m_multiRows; }
 
     /** One page on screen: which page, where its top left corner is in scene
      *  coordinates, and how it is turned. */
@@ -440,6 +460,10 @@ Q_SIGNALS:
      *  by a click on the canvas, and a click is the only thing that tells the
      *  two apart from an ordinary selection. */
     void objectClicked(const QString &id, const QPointF &pagePoint);
+    /** The Hyperlink tool was clicked on @a id (§9.32). The window opens the
+     *  dialog: the canvas knows what was clicked and the window knows what a
+     *  dialog is, and this is the line between them. */
+    void hyperlinkRequested(const QString &id);
     /** The Guide tool's selection changed. */
     void guideSelectionChanged();
     /** The pointer moved to @a pagePoint — the status bar's cursor readout. */
@@ -582,6 +606,9 @@ private:
     QPointer<Doc::UndoStack> m_undo;
 
     QString m_tool = QStringLiteral("pointer");
+    /** The multi-page grid, §3's View menu's default of 1 × 2. */
+    int m_multiColumns = 2;
+    int m_multiRows = 1;
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
     QPointF m_rulerOrigin;

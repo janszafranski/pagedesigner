@@ -33,6 +33,28 @@ void spotCoverage(double tint, double *coverage, double *addedBlack)
     }
 }
 
+/** @a context with the palette, the scheme and the colour management it has —
+ *  and nothing else — with spot inks turned into process ink.
+ *
+ *  Deliberately *not* a copy of @a context. The fields it leaves out are the
+ *  ones that would answer a different question: with `plate` set, `separate()`
+ *  reports that one plate's coverage, and what the two callers want here is
+ *  the fallback colour's own four numbers.
+ *
+ *  Written out field by field rather than as `Context{a, b, c, true}`, which
+ *  is the same thing but leaves the rest of the struct to brace elision — so
+ *  the compiler is right to warn about it (-Wmissing-field-initializers), and
+ *  a field added to `Context` tomorrow would silently join this list. */
+Context asProcess(const Context &context)
+{
+    Context out;
+    out.palette = context.palette;
+    out.scheme = context.scheme;
+    out.cms = context.cms;
+    out.spotsToProcess = true;
+    return out;
+}
+
 } // namespace
 
 // ------------------------------------------------------------- separation
@@ -195,8 +217,7 @@ QColor display(const Colour &colour, const Context &context)
             Colour fallback = ink ? ink->alternate : Colour::grey(0.5);
             if (!qFuzzyCompare(coverage, 1.0))
                 fallback = fallback.withTint((1.0 - coverage) * 100.0);
-            Separation flat = separate(fallback, Context{context.palette, context.scheme,
-                                                         context.cms, true});
+            Separation flat = separate(fallback, asProcess(context));
             if (addedBlack > 0)
                 flat.process[3] = std::min(1.0, flat.process[3] + addedBlack);
             QColor q = QColor::fromCmykF(float(flat.process[0]), float(flat.process[1]),
@@ -336,8 +357,7 @@ Separation separate(const Colour &colour, const Context &context)
         Colour flattened = ink ? ink->alternate : Colour::grey(0.5);
         if (!qFuzzyCompare(coverage, 1.0))
             flattened = flattened.withTint((1.0 - coverage) * 100.0);
-        Separation process = separate(flattened, Context{context.palette, context.scheme,
-                                                         context.cms, true});
+        Separation process = separate(flattened, asProcess(context));
         process.alpha = out.alpha;
         if (addedBlack > 0)
             process.process[3] = std::min(1.0, process.process[3] + addedBlack);

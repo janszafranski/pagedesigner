@@ -378,6 +378,24 @@ int MainWindow::updateGeneratedText()
 
 // -------------------------------------------------------- the Table commands ---
 
+/** Parity A's tool-feedback line, whose last quarter is "table row/column
+ *  insertion reports live values". Insertion is a command and not a drag, so
+ *  the readout says what the grid has *become* the moment it becomes it —
+ *  "+2 rows · 6 × 3" on the table, where every other drag's readout appears. */
+void MainWindow::reportTableShape(const QString &what, int added)
+{
+    const QString id = tableTarget();
+    const Doc::PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+    if (!object || !m_canvas)
+        return;
+    m_canvas->showFeedback(QStringLiteral("%1%2 %3 · %4 × %5")
+                               .arg(added >= 0 ? QStringLiteral("+") : QStringLiteral("−"))
+                               .arg(qAbs(added))
+                               .arg(what)
+                               .arg(object->table.rows())
+                               .arg(object->table.columns()));
+}
+
 void MainWindow::insertTableRows(bool above)
 {
     if (!m_canvas->hasCellSelection())
@@ -386,9 +404,11 @@ void MainWindow::insertTableRows(bool above)
                          : qMax(m_canvas->cellRow(), m_canvas->cellRowTo()) + 1;
     const int count = qMax(1, int(selectedRows(m_canvas).size()));
     const int model = qBound(0, above ? at : at - 1, 9999);
-    m_canvas->editTable([at, count, model](Content::Table &table) {
-        table.insertRows(at, count, model);
-    }, above ? QStringLiteral("Insert Rows Above") : QStringLiteral("Insert Rows Below"));
+    if (m_canvas->editTable([at, count, model](Content::Table &table) {
+            table.insertRows(at, count, model);
+        }, above ? QStringLiteral("Insert Rows Above")
+                 : QStringLiteral("Insert Rows Below")))
+        reportTableShape(count == 1 ? QStringLiteral("row") : QStringLiteral("rows"), count);
 }
 
 void MainWindow::insertTableColumns(bool left)
@@ -399,10 +419,12 @@ void MainWindow::insertTableColumns(bool left)
                         : qMax(m_canvas->cellColumn(), m_canvas->cellColumnTo()) + 1;
     const int count = qMax(1, int(selectedColumns(m_canvas).size()));
     const int model = qBound(0, left ? at : at - 1, 9999);
-    m_canvas->editTable([at, count, model](Content::Table &table) {
-        table.insertColumns(at, count, model);
-    }, left ? QStringLiteral("Insert Columns Left")
-            : QStringLiteral("Insert Columns Right"));
+    if (m_canvas->editTable([at, count, model](Content::Table &table) {
+            table.insertColumns(at, count, model);
+        }, left ? QStringLiteral("Insert Columns Left")
+                : QStringLiteral("Insert Columns Right")))
+        reportTableShape(count == 1 ? QStringLiteral("column") : QStringLiteral("columns"),
+                         count);
 }
 
 void MainWindow::deleteTableRows()
@@ -412,8 +434,9 @@ void MainWindow::deleteTableRows()
         return;
     const int at = rows.first();
     const int count = rows.size();
-    m_canvas->editTable([at, count](Content::Table &table) { table.removeRows(at, count); },
-                        QStringLiteral("Delete Rows"));
+    if (m_canvas->editTable([at, count](Content::Table &table) { table.removeRows(at, count); },
+                            QStringLiteral("Delete Rows")))
+        reportTableShape(count == 1 ? QStringLiteral("row") : QStringLiteral("rows"), -count);
 }
 
 void MainWindow::deleteTableColumns()
@@ -423,9 +446,11 @@ void MainWindow::deleteTableColumns()
         return;
     const int at = columns.first();
     const int count = columns.size();
-    m_canvas->editTable(
-        [at, count](Content::Table &table) { table.removeColumns(at, count); },
-        QStringLiteral("Delete Columns"));
+    if (m_canvas->editTable(
+            [at, count](Content::Table &table) { table.removeColumns(at, count); },
+            QStringLiteral("Delete Columns")))
+        reportTableShape(count == 1 ? QStringLiteral("column") : QStringLiteral("columns"),
+                         -count);
 }
 
 void MainWindow::selectTableRow()

@@ -50,6 +50,8 @@ class QActionGroup;
 class QComboBox;
 class QLabel;
 class QSpinBox;
+class QMenu;
+class QTabWidget;
 class QToolBar;
 class QStackedWidget;
 class QToolButton;
@@ -155,6 +157,57 @@ private:
      *  default. */
     void buildBottomDock();
     void buildStatusBar();
+    /** §4's three controls that are not a menu command — the zoom combo, the
+     *  Workspace drop-down and the Find field. Each had been built from the
+     *  specification and left disabled because `actionForControl()` can only
+     *  adopt an action for a button; found by section M's audit of parity A. */
+    void connectStandardControls();
+    /** Take the "— P6" off every toolbar control that is live. The builder
+     *  puts it on a control with nothing behind it; a control wired afterwards
+     *  keeps it unless it is taken off, and a live control claiming to be
+     *  waiting for a phase is a lie. */
+    void tidyToolbarTooltips();
+    /** §4's Find field: the first match for @a what anywhere in the
+     *  publication, turned to and selected. Returns false, having said so in
+     *  the hint bar, when there is none. */
+    bool findInPublication(const QString &what);
+    /** Fill View ▸ Studio with one checkable item per Studio panel, and the
+     *  two bulk items beside them. §3 specifies the submenu and leaves its
+     *  contents to run time, because the panels are the specification's and
+     *  not this file's. */
+    void buildStudioMenu();
+    /** Where a Studio panel lives, so a panel can be taken off its tab strip
+     *  and put back where it was — §11.2's "View ▸ Studio re-adds it". */
+    struct PanelSite
+    {
+        /** The widget the tab strip holds: the panel, or the scroll area it
+         *  is wrapped in. */
+        QWidget *page = nullptr;
+        /** The strip it belongs to, or nullptr for one of §16.7's three
+         *  overlays. */
+        QTabWidget *tabs = nullptr;
+        int index = 0;
+        QString name;
+        QString icon;
+        RailOverlay *overlay = nullptr;
+    };
+    void rememberPanelSite(const UiSpec::Panel *panel, const QString &name, QWidget *page,
+                           QTabWidget *tabs, int index);
+    void setPanelVisible(const QString &id, bool on);
+    bool isPanelVisible(const QString &id) const;
+    /** Put View ▸ Studio's ticks in step with which panels are on show. */
+    void refreshStudioMenu();
+    /** Light §13's preflight dot from the Preflight panel's last report, or
+     *  dim it when the publication has changed since that report. */
+    void refreshPreflightDot();
+    /** §6.1's Publications toolbar: its publication chooser and its two
+     *  stepping buttons. The other three controls are the File and Tools
+     *  menus' own commands and `buildToolbars()` has already given them
+     *  those actions. */
+    void wirePublicationsToolbar();
+    /** Put it in step with which publications are open — the list, which one
+     *  is current, and whether there is more than one to step between. */
+    void refreshPublicationsToolbar();
     void buildCanvasArea();
     void buildContextToolbar();
 
@@ -180,6 +233,20 @@ private:
     bool wireObjectControl(const QString &rowId, const QString &label, QWidget *widget);
     /** The objects the Arrange commands act on — the canvas's selection. */
     QStringList objectTargets() const;
+    /** Insert ▸ Hyperlink…, the Hyperlink tool's click and §9.32's Apply:
+     *  §14.41's dialog over the selection, with a hint when there is nothing
+     *  selected to link. */
+    void editHyperlink();
+    /** §9.32's Hyperlink Manager: the list of every link in the publication,
+     *  which turns the window to the one chosen (parity I). */
+    void openHyperlinkManager();
+    /** Refill §9.32's Target with the targets of the kind its Target Kind
+     *  names — the one control on that bar whose contents are not fixed. */
+    void refreshHyperlinkBar();
+    /** X9's multi-page view at @a columns × @a rows (§3's View menu, §9.7's
+     *  control 10): the canvas lays the block out, the menu's tick follows and
+     *  the hint bar says how many pages are on screen. */
+    void showMultiPageGrid(int columns, int rows);
 
     // --- pictures (section G, `P5`; MainWindowPictures.cpp) ---------------
     /** The Insert, Edit, File and Tools menu items that act on a picture or a
@@ -213,6 +280,9 @@ private:
     void insertCalendar();
     void insertContents();
     void insertIndex();
+    /** Parity A's tool feedback for the one case that is a command rather
+     *  than a drag: what the grid has become after @a added rows or columns. */
+    void reportTableShape(const QString &what, int added);
     void insertTableRows(bool above);
     void insertTableColumns(bool left);
     void deleteTableRows();
@@ -295,6 +365,15 @@ private:
     /** The text frames the text commands act on: the frame being edited, or
      *  the selected text frames. */
     QStringList textFrameTargets() const;
+    /** Fill Format ▸ OpenType Features with the features the font under the
+     *  caret — or on the selected text object — actually offers, each ticked
+     *  for whether this run asks for it. Rebuilt every time the submenu opens,
+     *  because which features exist is a property of the font and the font
+     *  changes with the caret. */
+    void rebuildOpenTypeMenu(QMenu *menu);
+    /** Turn one OpenType feature on or off over the text the caret or the
+     *  selection covers, as one named undo entry. */
+    void setOpenTypeFeature(const QString &tag, bool on);
     /** Show @a family in the text on the page without changing the
      *  publication — the Fonts panel's in-situ preview on hover (`X9` p. 60).
      *  An empty family puts the real font back. */
@@ -493,6 +572,8 @@ private:
     QToolBar *m_standardBar = nullptr;
     QToolBar *m_attributesBar = nullptr;
     QToolBar *m_arrangeBar = nullptr;
+    QToolBar *m_publicationsBar = nullptr;
+    QHash<QString, PanelSite> m_panelSites;
     QToolBar *m_contextBar = nullptr;
     QToolBar *m_toolsRail = nullptr;
 
@@ -503,12 +584,20 @@ private:
     QHash<QString, QWidget *> m_statusSegments;
     QLabel *m_statusTool = nullptr;
     QLabel *m_statusPointer = nullptr;
+    /** Where the pointer last was, in page points, for §13's cursor readout.
+     *  Kept here rather than read back off the ruler because the status bar is
+     *  rebuilt from the specification and the ruler is not its model. */
+    QPointF m_pointerPage;
+    bool m_hasPointerPage = false;
     QLabel *m_statusSelection = nullptr;
     QToolButton *m_statusLayer = nullptr;
     QToolButton *m_statusMaster = nullptr;
     QSpinBox *m_statusPage = nullptr;
     QLabel *m_statusPageOf = nullptr;
     QComboBox *m_statusUnits = nullptr;
+    /** §13's preflight dot, and whether the last check is still current. */
+    QToolButton *m_statusPreflight = nullptr;
+    bool m_preflightCurrent = false;
     QComboBox *m_statusZoom = nullptr;
     /** The View mode run — Page, Spread, Booklet — keyed by its name. */
     QHash<QString, QToolButton *> m_statusViewMode;

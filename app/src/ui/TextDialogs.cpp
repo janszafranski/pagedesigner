@@ -2,6 +2,7 @@
 
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
+#include "../out/Zip.h"
 #include "../text/FindReplace.h"
 #include "../text/Hyphenator.h"
 #include "../text/SpellChecker.h"
@@ -13,6 +14,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QSet>
+#include <QXmlStreamReader>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -1185,12 +1188,170 @@ bool anchorProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoS
 
 QString textImportFilter()
 {
-    return QStringLiteral("Text (*.txt *.text *.md *.rtf);;Plain text (*.txt *.text *.md);;"
-                          "Rich Text (*.rtf);;All files (*)");
+    return QStringLiteral("Text documents (*.txt *.text *.md *.rtf *.docx *.odt);;"
+                          "Plain text (*.txt *.text *.md);;Rich Text (*.rtf);;"
+                          "Word (*.docx);;OpenDocument Text (*.odt);;All files (*)");
+}
+
+// --------------------------------------------------------- DOCX and ODT ---
+//
+// Both are zipped XML, and `Out::Zip` has read a ZIP's central directory and
+// inflated its entries since `P8` put the Canva bridge's `.pptx` import
+// through it — so this needed no reader and no dependency, which is what
+// section M's note had been waiting on a decision about.
+//
+// What is read is the **words**, in paragraphs. Not the typography: a
+// word-processor's styles, numbering, sections and tables are a model of their
+// own, and reading one in properly is a different job from reading the
+// manuscript in. The words are what a person importing a manuscript wants;
+// the styling they will set here, which is the same bargain the RTF reader
+// above strikes and says so.
+
+namespace {
+
+/** The paragraph text of a flat-ish XML document, by local element name.
+ *
+ *  @a paragraphEnds are the elements that finish a paragraph, @a textRuns the
+ *  elements whose character data is text, @a tabs and @a breaks the empty
+ *  elements that stand for a tab and a line break. Namespaces are ignored
+ *  deliberately: a `.docx` written by Word, by LibreOffice and by Pages all
+ *  prefix differently and all mean `w:p`. */
+QString xmlParagraphs(const QByteArray &xml, const QSet<QString> &paragraphEnds,
+                      const QSet<QString> &textRuns, const QSet<QString> &tabs,
+                      const QSet<QString> &breaks, const QString &spaceElement,
+                      const QSet<QString> &skip)
+{
+    QXmlStreamReader reader(xml);
+    QStringList paragraphs;
+    QString current;
+    // A depth and not a flag: ODT's text lives in the paragraph element
+    // itself and can be wrapped in any number of `text:span`s, so leaving one
+    // span must not stop the rest of the paragraph being read.
+    int textDepth = 0;
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (reader.isStartElement()) {
+            const QString name = reader.name().toString();
+            // A whole subtree that is not text: a paragraph's properties, a
+            // run's, a table's, a deletion's. DOCX puts its tab *stops* in
+            // `w:pPr/w:tabs/w:tab`, which would otherwise read as a tab
+            // character in the words.
+            if (skip.contains(name)) {
+                reader.skipCurrentElement();
+                continue;
+            }
+            if (textRuns.contains(name))
+                ++textDepth;
+            if (tabs.contains(name))
+                current += QLatin1Char('\t');
+            else if (breaks.contains(name))
+                current += QLatin1Char('\n');
+            else if (!spaceElement.isEmpty() && name == spaceElement) {
+                // ODT's `<text:s text:c="4"/>` — a run of spaces, which it
+                // does not keep as character data.
+                const QXmlStreamAttributes attributes = reader.attributes();
+                const int count = attributes.hasAttribute(QStringLiteral("text:c"))
+                    ? attributes.value(QStringLiteral("text:c")).toInt()
+                    : 1;
+                current += QString(qBound(1, count, 1000), QLatin1Char(' '));
+            }
+            continue;
+        }
+        if (reader.isEndElement()) {
+            const QString name = reader.name().toString();
+            if (textRuns.contains(name))
+                textDepth = qMax(0, textDepth - 1);
+            // Not an `else`: in ODT the paragraph element *is* the text
+            // element, so the same tag does both.
+            if (paragraphEnds.contains(name)) {
+                paragraphs.append(current.trimmed());
+                current.clear();
+                textDepth = 0;
+            }
+            continue;
+        }
+        if (reader.isCharacters() && textDepth > 0)
+            current += reader.text().toString();
+    }
+    if (!current.trimmed().isEmpty())
+        paragraphs.append(current.trimmed());
+    // An empty paragraph in the middle is a blank line the author put there;
+    // the trailing ones are the document's own padding and are dropped.
+    while (!paragraphs.isEmpty() && paragraphs.last().isEmpty())
+        paragraphs.removeLast();
+    return paragraphs.join(QLatin1Char('\n'));
+}
+
+} // namespace
+
+QString readDocx(const QString &path, QString *error)
+{
+    QString zipError;
+    const QByteArray document = Out::Zip::read(path, QStringLiteral("word/document.xml"));
+    if (document.isEmpty()) {
+        // Say which of the two it is: a file that is not a ZIP at all and a
+        // ZIP with no Word document in it are different mistakes.
+        const QStringList names = Out::Zip::names(path, &zipError);
+        if (error) {
+            *error = !zipError.isEmpty()
+                ? zipError
+                : (names.isEmpty()
+                       ? QStringLiteral("that file is not a Word document")
+                       : QStringLiteral("that .docx has no word/document.xml in it"));
+        }
+        return {};
+    }
+    if (error)
+        error->clear();
+    return xmlParagraphs(document, {QStringLiteral("p")}, {QStringLiteral("t")},
+                         {QStringLiteral("tab")},
+                         {QStringLiteral("br"), QStringLiteral("cr")}, QString(),
+                         {QStringLiteral("pPr"), QStringLiteral("rPr"),
+                          QStringLiteral("sectPr"), QStringLiteral("tblPr"),
+                          QStringLiteral("trPr"), QStringLiteral("tcPr"),
+                          QStringLiteral("numPr"), QStringLiteral("tabs"),
+                          QStringLiteral("instrText"), QStringLiteral("del")});
+}
+
+QString readOdt(const QString &path, QString *error)
+{
+    QString zipError;
+    const QByteArray content = Out::Zip::read(path, QStringLiteral("content.xml"));
+    if (content.isEmpty()) {
+        const QStringList names = Out::Zip::names(path, &zipError);
+        if (error) {
+            *error = !zipError.isEmpty()
+                ? zipError
+                : (names.isEmpty()
+                       ? QStringLiteral("that file is not an OpenDocument text document")
+                       : QStringLiteral("that .odt has no content.xml in it"));
+        }
+        return {};
+    }
+    if (error)
+        error->clear();
+    // ODT keeps its text as the character data of the paragraph itself rather
+    // than of a run inside it, so the paragraph element is also the text
+    // element — and a heading is a paragraph.
+    return xmlParagraphs(content, {QStringLiteral("p"), QStringLiteral("h")},
+                         {QStringLiteral("p"), QStringLiteral("h"), QStringLiteral("span"),
+                          QStringLiteral("a")},
+                         {QStringLiteral("tab")}, {QStringLiteral("line-break")},
+                         // The *local* name: QXmlStreamReader has already
+                         // taken the prefix off, and a document written by a
+                         // tool that prefixes differently still means this.
+                         QStringLiteral("s"),
+                         {QStringLiteral("tracked-changes"), QStringLiteral("annotation"),
+                          QStringLiteral("automatic-styles"), QStringLiteral("styles")});
 }
 
 QString readTextFile(const QString &path, QString *error)
 {
+    if (path.endsWith(QLatin1String(".docx"), Qt::CaseInsensitive))
+        return readDocx(path, error);
+    if (path.endsWith(QLatin1String(".odt"), Qt::CaseInsensitive))
+        return readOdt(path, error);
+
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error)

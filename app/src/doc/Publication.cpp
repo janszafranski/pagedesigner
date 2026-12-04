@@ -54,20 +54,6 @@ const TypeRow kTypes[] = {
     {ObjectType::Connector, "connector", "Connector"},
 };
 
-QString colourToJson(const QColor &c)
-{
-    return c.isValid() ? c.name(QColor::HexRgb) : QString();
-}
-
-QColor colourFromJson(const QJsonValue &v)
-{
-    const QString s = v.toString();
-    if (s.isEmpty())
-        return {};
-    const QColor c(s);
-    return c.isValid() ? c : QColor();
-}
-
 QString alignToken(Qt::Alignment a)
 {
     if (a & Qt::AlignHCenter)
@@ -728,8 +714,13 @@ QJsonObject PageObject::toJson() const
     }
     if (form.isSet())
         o[QStringLiteral("form")] = form.toJson();
-    if (!link.isEmpty())
+    if (!link.isEmpty()) {
         o[QStringLiteral("link")] = link;
+        if (!linkTooltip.isEmpty())
+            o[QStringLiteral("linkTooltip")] = linkTooltip;
+        if (linkNewWindow)
+            o[QStringLiteral("linkNewWindow")] = true;
+    }
     if (generated == Generated::Contents) {
         o[QStringLiteral("generated")] = QStringLiteral("contents");
         o[QStringLiteral("toc")] = toc.toJson();
@@ -848,6 +839,8 @@ PageObject PageObject::fromJson(const QJsonObject &o)
         obj.connectionPoints.append(Content::ConnectionPoint::fromJson(v.toObject()));
     obj.form = Content::FormField::fromJson(o.value(QStringLiteral("form")).toObject());
     obj.link = o.value(QStringLiteral("link")).toString();
+    obj.linkTooltip = o.value(QStringLiteral("linkTooltip")).toString();
+    obj.linkNewWindow = o.value(QStringLiteral("linkNewWindow")).toBool(false);
     const QString generatedToken = o.value(QStringLiteral("generated")).toString();
     if (generatedToken == QLatin1String("contents")) {
         obj.generated = Generated::Contents;
