@@ -2164,3 +2164,22 @@ same reason.
   Asset Browser, and that is what §11.3 specifies.
 - **WritePlus as a separate application.** §14.5 is a story editor window
   inside this application, not a second binary.
+
+### 16.9 Additions beyond X8
+
+§3's menu table is PagePlus X8's menu tree, and the application appends two
+items to it that X8 had no command for. They are named here, and not only in
+the source comments that add them, so that a parity audit reading §3 against a
+running window finds the difference recorded as a decision rather than read as
+drift.
+
+| Route | Why it is not in §3 | Where it is added |
+| --- | --- | --- |
+| **View ▸ Appearance** | X8 had no opinion about a Wayland compositor's wallpaper, so writing a light/dark/follow-the-desktop submenu into X8's View menu would be putting words in its mouth. The rest of the `just a…` suite keeps the same submenu in the same place. | `MainWindow::buildMenus()`, at the foot of View after a separator (JAN-245, `0e1f619`). |
+| **Tools ▸ Update Contents and Index** | X8 had no command of this name. | `MainWindow::buildMenus()`, at the foot of Tools after a separator (JAN-257). It is there because the Python PAGEdesigner's Insert ▸ Update Table of Contents is a route Jan has today, which JAN-252's condition keeps, and because `Preflight.cpp`'s `text.generated-stale` fix tells the reader to run exactly this item. |
+
+Both are appended in code rather than written into §3, and that is the point:
+the specification stays X8's tree, `tools/specgen` still generates it from §3
+alone, and the test that proves the window covers the specification still asks
+for every id §3 lists. These two are the only ids in the menu bar that §3 does
+not list. A third addition gets a row here before it gets a line of code.
