@@ -402,6 +402,13 @@ set_target_properties(pagedesigner PROPERTIES
 qt_add_executable(guidegen ${CMAKE_SOURCE_DIR}/tools/guidegen/main.cpp)
 target_link_libraries(guidegen PRIVATE pagedesigner-core)
 
+# surfacedump — this window's menus, bars, panels and rail as JSON, for the
+# Python-vs-Qt audit in docs/PYTHON-GAP-AUDIT.md. Here for guidegen's reason:
+# it links `pagedesigner-core`, so the surface it reports is this build's and
+# not a transcription of it. Not in ALL — it is an instrument, run by hand.
+qt_add_executable(surfacedump ${CMAKE_SOURCE_DIR}/tools/surfacedump/main.cpp)
+target_link_libraries(surfacedump PRIVATE pagedesigner-core)
+
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
 # fails when they are stale, which is the same bargain the spec and the icons
