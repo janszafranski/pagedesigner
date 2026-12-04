@@ -8,6 +8,7 @@
 #include "asset/Templates.h"
 #include "ui/AppDialogs.h"
 #include "ui/MainWindow.h"
+#include "ui/ModernStyle.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -156,6 +157,12 @@ int main(int argc, char *argv[])
         QString qssError;
         app.setStyleSheet(Tokens::stylesheet(&qssError));
     });
+
+    // Before the stylesheet, and it has to be: setStyle rebuilds the wrapper
+    // Qt puts a stylesheet in, so one set first would be thrown away. The
+    // stylesheet owns the surfaces; this owns the glyphs it cannot reach — the
+    // tick in a check box, a combo box's chevron, a tree's branch marker.
+    ModernStyle::install();
 
     QString qssError;
     const QString qss = Tokens::stylesheet(&qssError);

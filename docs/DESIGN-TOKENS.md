@@ -318,6 +318,8 @@ uses it.
 | `--sep` | 7 | a `sep`: 1px rule with 3px either side |
 | `--indent` | 12 | one `tree` indent level |
 | `--toggle-col` | 16 | a per-row toggle column in a `tree` |
+| `--indicator` | 14 | the tick box of a `check`, a menu check and an item-view check |
+| `--scrollbar` | 12 | a scroll bar, both the painted bar and the room left for it |
 | `--slider-track` | 4 | |
 | `--slider-thumb` | 12 | |
 | `--handle` | 7 | an on-canvas resize handle |

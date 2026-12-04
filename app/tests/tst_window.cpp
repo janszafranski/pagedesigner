@@ -26,6 +26,7 @@
 #include "content/Toc.h"
 #include "ui/Filters.h"
 #include "ui/MainWindow.h"
+#include "ui/ModernStyle.h"
 #include "ui/ImagesPanel.h"
 #include "ui/PictureDialogs.h"
 #include "ui/Render.h"
@@ -87,6 +88,7 @@
 #include <QProcess>
 #include <QSlider>
 #include <QStandardPaths>
+#include <QStyleOption>
 #include <QSet>
 #include <QTest>
 #include <QTextEdit>
@@ -255,6 +257,8 @@ private Q_SLOTS:
     void sectionFRendersItsOwnPage();
 
     // --- assets, templates and the way in (parity K and L, `P9`) ---
+    void theStartupAssistantWearsTheWordmark();
+    void theFlatStyleDrawsTheGlyphsAStylesheetCannotReach();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
     void aTemplateFromTheAssistantBecomesThePublication();
@@ -8391,6 +8395,119 @@ void TestWindow::thePreflightPanelFiltersFixesAndGoesToTheObject()
 // ===========================================================================
 //  Assets, templates and the way in — parity sections K and L (`P9`)
 // ===========================================================================
+
+void TestWindow::theStartupAssistantWearsTheWordmark()
+{
+    StartupAssistant assistant(nullptr, {});
+
+    auto *art = assistant.findChild<QLabel *>(QStringLiteral("startupBanner"));
+    QVERIFY2(art, "the Startup Assistant opens with no wordmark on it");
+    QVERIFY(!art->pixmap().isNull());
+
+    // Scaled to the dialog's content width, and as tall as the artwork's own
+    // aspect ratio makes it — a letterboxed or clipped header is the failure
+    // this is here to catch, and it cannot be seen by asking whether the file
+    // loaded.
+    const QPixmap source(QStringLiteral(":/assets/brand/banner.png"));
+    QVERIFY(!source.isNull());
+    const int expected = int(qreal(source.height()) * art->pixmap().width() / source.width());
+    QCOMPARE(art->height(), expected);
+    QCOMPARE(art->pixmap().width(), assistant.width() - 24);
+
+    // The picture carries the application's name, so something has to say it
+    // to a screen reader.
+    QCOMPARE(art->accessibleName(), QStringLiteral("just a… PAGEdesigner"));
+
+    // And it is not said twice: the text heading it replaces is a fallback for
+    // a build with no brand resource, not a second title.
+    for (const QLabel *l : assistant.findChildren<QLabel *>())
+        QVERIFY(l->text() != QStringLiteral("just a… PAGEdesigner"));
+}
+
+void TestWindow::theFlatStyleDrawsTheGlyphsAStylesheetCannotReach()
+{
+    // app.qss owns the box; it cannot own the tick inside it. The style is
+    // exercised directly rather than installed, because installing a different
+    // style half way through this suite would change the metrics every later
+    // test measures.
+    ModernStyle style;
+    QCOMPARE(style.pixelMetric(QStyle::PM_IndicatorWidth, nullptr, nullptr),
+             Tokens::px(QStringLiteral("indicator")));
+    QCOMPARE(style.pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, nullptr),
+             Tokens::px(QStringLiteral("scrollbar")));
+
+    const auto paint = [&style](QStyle::State state) {
+        QImage canvas(32, 32, QImage::Format_ARGB32);
+        canvas.fill(Qt::transparent);
+        QStyleOptionButton opt;
+        opt.rect = QRect(0, 0, 32, 32);
+        opt.state = state;
+        QPainter p(&canvas);
+        style.drawPrimitive(QStyle::PE_IndicatorCheckBox, &opt, &p, nullptr);
+        p.end();
+        return canvas;
+    };
+
+    const auto count = [](const QImage &image, const QColor &colour) {
+        int n = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (image.pixelColor(x, y).rgb() == colour.rgb())
+                    ++n;
+        return n;
+    };
+
+    const QColor accent = Tokens::colour(QStringLiteral("accent"));
+
+    const QImage on = paint(QStyle::State_Enabled | QStyle::State_On);
+    const QImage off = paint(QStyle::State_Enabled);
+    const QImage partial = paint(QStyle::State_Enabled | QStyle::State_NoChange);
+
+    // On is an accent-filled box; off is the field tone. If the platform style
+    // were painting this, the box would be its own grey and no accent would
+    // appear at all — which is the whole thing this test is here to catch.
+    QVERIFY(count(on, accent) > 0);
+    QCOMPARE(count(off, accent), 0);
+    QVERIFY(count(off, Tokens::colour(QStringLiteral("surface-field"))) > 0);
+
+    // And the box has a tick in it. Counting the tick's colour would not say
+    // so: in the light theme `--text-on-accent` and `--surface-field` are both
+    // #ffffff, so an *empty* box scores full marks for whiteness.
+    //
+    // What separates a ticked box from an unticked one without reference to
+    // any particular tone is that something is drawn *inside* it. So look only
+    // at the box's interior, clear of its rounded border, and ask how many
+    // tones are in there.
+    const auto interior = [](const QImage &image) {
+        // glyphBox() centres the 14px indicator in the 32px rect, so the box
+        // is (8.5, 8.5, 13, 13); this is well inside it.
+        return image.copy(11, 11, 9, 9);
+    };
+    const auto tones = [](const QImage &image) {
+        QSet<QRgb> seen;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                seen.insert(image.pixelColor(x, y).rgb());
+        return seen;
+    };
+
+    // Ticked: accent fill *and* something over it. An accent box with nothing
+    // drawn in it would be one tone, and would be a swatch rather than a tick.
+    const QSet<QRgb> inked = tones(interior(on));
+    QVERIFY(inked.contains(accent.rgb()));
+    QVERIFY(inked.size() > 1);
+
+    // Unticked: one flat tone, the field. Nothing is drawn inside an empty
+    // box — and if the platform style were painting it, its bevel would be in
+    // here as a second tone.
+    QCOMPARE(tones(interior(off)), QSet<QRgb>{off.pixelColor(12, 12).rgb()});
+    QCOMPARE(off.pixelColor(12, 12), Tokens::colour(QStringLiteral("surface-field")));
+
+    // Partially checked is a bar, not a half-drawn tick — a different glyph,
+    // so a different picture.
+    QVERIFY(partial != on);
+    QVERIFY(partial != off);
+}
 
 void TestWindow::theStartupAssistantOffersEveryRoute()
 {

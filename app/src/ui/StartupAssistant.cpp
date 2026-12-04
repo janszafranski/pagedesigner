@@ -34,6 +34,31 @@ const QLatin1String kTemplates("Templates");
 const QLatin1String kLearn("Learn");
 const QLatin1String kNews("News");
 
+/** The wordmark at the top of the Assistant, scaled to @a width.
+ *
+ *  The artwork is 1200 × 320, wider than the dialog, so it is scaled rather
+ *  than shown at size — and the height follows from the artwork's own aspect
+ *  ratio rather than from a token, so re-cropping the PNG cannot leave a
+ *  letterboxed or clipped header behind.
+ *
+ *  Returns null when the brand resource is missing, which is the caller's
+ *  signal to fall back to the plain text heading: the Assistant should still
+ *  say what application it belongs to in a build with no picture in it. */
+QLabel *banner(int width, QWidget *parent)
+{
+    const QPixmap art(QStringLiteral(":/assets/brand/banner.png"));
+    if (art.isNull())
+        return nullptr;
+    auto *label = new QLabel(parent);
+    label->setObjectName(QStringLiteral("startupBanner"));
+    label->setPixmap(art.scaledToWidth(width, Qt::SmoothTransformation));
+    label->setFixedHeight(int(qreal(art.height()) * width / art.width()));
+    // The picture carries the name, so the name has to reach a screen reader
+    // some other way.
+    label->setAccessibleName(QStringLiteral("just a… PAGEdesigner"));
+    return label;
+}
+
 /** A page size said the way a person reads it: "210 × 297 mm". */
 QString sizeLabel(const QSizeF &points)
 {
@@ -94,13 +119,22 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(8);
 
+    // The wordmark, the width of the dialog's content. Jan's own banner from
+    // the app this one replaces: the Assistant is the first thing a person
+    // meets, and a bold string of text is not a title page.
+    QLabel *art = banner(width() - 2 * layout->contentsMargins().left(), this);
+    if (art)
+        layout->addWidget(art);
+
     auto *header = new QHBoxLayout;
-    auto *title = new QLabel(QStringLiteral("just a… PAGEdesigner"), this);
-    QFont big = title->font();
-    big.setPointSizeF(big.pointSizeF() * 1.6);
-    big.setBold(true);
-    title->setFont(big);
-    header->addWidget(title);
+    if (!art) {
+        auto *title = new QLabel(QStringLiteral("just a… PAGEdesigner"), this);
+        QFont big = title->font();
+        big.setPointSizeF(big.pointSizeF() * 1.6);
+        big.setBold(true);
+        title->setFont(big);
+        header->addWidget(title);
+    }
     header->addStretch(1);
     m_search = new QLineEdit(this);
     m_search->setObjectName(QStringLiteral("startupSearch"));

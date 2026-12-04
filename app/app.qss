@@ -249,13 +249,13 @@ CanvasView {
 
 QScrollBar:vertical {
     background: @surface-sunken;
-    width: 12px;
+    width: @@scrollbar;
     margin: 0;
 }
 
 QScrollBar:horizontal {
     background: @surface-sunken;
-    height: 12px;
+    height: @@scrollbar;
     margin: 0;
 }
 

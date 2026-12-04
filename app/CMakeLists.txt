@@ -224,6 +224,8 @@ set(APP_SOURCES
     src/ui/MainWindowObjects.cpp
     src/ui/MainWindowOutput.cpp
     src/ui/MainWindowPictures.cpp
+    src/ui/ModernStyle.cpp
+    src/ui/ModernStyle.h
     src/ui/MainWindow.h
     src/ui/MergeDialogs.cpp
     src/ui/MergeDialogs.h
@@ -368,7 +370,8 @@ qt_add_resources(pagedesigner-core "fonts"
 qt_add_resources(pagedesigner-core "brand"
     PREFIX "/"
     BASE ${CMAKE_SOURCE_DIR}
-    FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg)
+    FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg
+          ${CMAKE_SOURCE_DIR}/assets/brand/banner.png)
 
 qt_add_resources(pagedesigner-core "style"
     PREFIX "/"
