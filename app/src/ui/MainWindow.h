@@ -51,6 +51,7 @@ class QComboBox;
 class QLabel;
 class QSpinBox;
 class QMenu;
+class QTabWidget;
 class QToolBar;
 class QStackedWidget;
 class QToolButton;
@@ -156,6 +157,49 @@ private:
      *  default. */
     void buildBottomDock();
     void buildStatusBar();
+    /** §4's three controls that are not a menu command — the zoom combo, the
+     *  Workspace drop-down and the Find field. Each had been built from the
+     *  specification and left disabled because `actionForControl()` can only
+     *  adopt an action for a button; found by section M's audit of parity A. */
+    void connectStandardControls();
+    /** Take the "— P6" off every toolbar control that is live. The builder
+     *  puts it on a control with nothing behind it; a control wired afterwards
+     *  keeps it unless it is taken off, and a live control claiming to be
+     *  waiting for a phase is a lie. */
+    void tidyToolbarTooltips();
+    /** §4's Find field: the first match for @a what anywhere in the
+     *  publication, turned to and selected. Returns false, having said so in
+     *  the hint bar, when there is none. */
+    bool findInPublication(const QString &what);
+    /** Fill View ▸ Studio with one checkable item per Studio panel, and the
+     *  two bulk items beside them. §3 specifies the submenu and leaves its
+     *  contents to run time, because the panels are the specification's and
+     *  not this file's. */
+    void buildStudioMenu();
+    /** Where a Studio panel lives, so a panel can be taken off its tab strip
+     *  and put back where it was — §11.2's "View ▸ Studio re-adds it". */
+    struct PanelSite
+    {
+        /** The widget the tab strip holds: the panel, or the scroll area it
+         *  is wrapped in. */
+        QWidget *page = nullptr;
+        /** The strip it belongs to, or nullptr for one of §16.7's three
+         *  overlays. */
+        QTabWidget *tabs = nullptr;
+        int index = 0;
+        QString name;
+        QString icon;
+        RailOverlay *overlay = nullptr;
+    };
+    void rememberPanelSite(const UiSpec::Panel *panel, const QString &name, QWidget *page,
+                           QTabWidget *tabs, int index);
+    void setPanelVisible(const QString &id, bool on);
+    bool isPanelVisible(const QString &id) const;
+    /** Put View ▸ Studio's ticks in step with which panels are on show. */
+    void refreshStudioMenu();
+    /** Light §13's preflight dot from the Preflight panel's last report, or
+     *  dim it when the publication has changed since that report. */
+    void refreshPreflightDot();
     /** §6.1's Publications toolbar: its publication chooser and its two
      *  stepping buttons. The other three controls are the File and Tools
      *  menus' own commands and `buildToolbars()` has already given them
@@ -236,6 +280,9 @@ private:
     void insertCalendar();
     void insertContents();
     void insertIndex();
+    /** Parity A's tool feedback for the one case that is a command rather
+     *  than a drag: what the grid has become after @a added rows or columns. */
+    void reportTableShape(const QString &what, int added);
     void insertTableRows(bool above);
     void insertTableColumns(bool left);
     void deleteTableRows();
@@ -526,6 +573,7 @@ private:
     QToolBar *m_attributesBar = nullptr;
     QToolBar *m_arrangeBar = nullptr;
     QToolBar *m_publicationsBar = nullptr;
+    QHash<QString, PanelSite> m_panelSites;
     QToolBar *m_contextBar = nullptr;
     QToolBar *m_toolsRail = nullptr;
 
@@ -547,6 +595,9 @@ private:
     QSpinBox *m_statusPage = nullptr;
     QLabel *m_statusPageOf = nullptr;
     QComboBox *m_statusUnits = nullptr;
+    /** §13's preflight dot, and whether the last check is still current. */
+    QToolButton *m_statusPreflight = nullptr;
+    bool m_preflightCurrent = false;
     QComboBox *m_statusZoom = nullptr;
     /** The View mode run — Page, Spread, Booklet — keyed by its name. */
     QHash<QString, QToolButton *> m_statusViewMode;

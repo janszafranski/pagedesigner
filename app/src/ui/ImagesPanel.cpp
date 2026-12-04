@@ -54,7 +54,7 @@ QString whereOf(const Use &use)
 ImagesPanel::ImagesPanel(QWidget *parent)
     : QWidget(parent)
 {
-    setObjectName(QStringLiteral("imagesPanel"));
+    setObjectName(QStringLiteral("panel:images"));
     build();
 }
 

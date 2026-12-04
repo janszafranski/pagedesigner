@@ -63,25 +63,53 @@ or the running model — `ctest` fails if one stops being true.
 > A box below is ticked only where the behaviour works in the running window,
 > driven by a test.
 
-**What this section's unticked lines still owe**, now that `P1` to `P9` have
-been through them:
+**This section's notes were audited in section M** and
+`tst_window::parityAsOwnNotesAreStillTrue` is the audit, written as a test so
+they cannot go stale again. It asserts that every control the Standard,
+Attributes, Arrange and Publications toolbars specify has something behind it
+and carries no "— P6" tooltip; that every one of the 21 Studio panels is a
+real panel and not the specification built and disabled; that every one of
+§13's eleven segments is built and live; and that the tool feedback covers all
+four of its quarters.
 
-- *Status bar*: eleven of its twelve live controls work — the tool, the cursor
-  position, the selection size, the current layer, the current master, page
-  navigation, the view mode, the three snapping toggles, the unit picker and
-  the zoom. The preflight dot is `P8`, and the line is ticked when it lights.
-  **Audited in section M**: the cursor-position segment was built and never
-  written to — the note above had been claiming it since `P2`. It now reports
-  the pointer in the publication's unit *and* its scale, and a test reads it.
-- *Tool feedback*: every drag reports its value since `P4`; the table half of
-  the line waits for tables (`P7`).
-- *Workspace layouts, High-DPI, restore last session*: landed with `P9`.
+**It found eight faults**, every one of them a control the notes below had
+been claiming for phases:
+
+1. §13's **cursor-position** segment was built and never written to. The note
+   had claimed it since `P2`.
+2. §13's **preflight dot** was a disabled label saying "Preflight — P8", and
+   `P8` landed long ago.
+3. The **Preflight panel** re-ran a whole-publication preflight on *every*
+   `changed()` signal — one per keystroke, over every object on every page.
+4. §4's **Zoom** combo, **Workspace** drop-down and **Find** field were built
+   and disabled, because `actionForControl()` can only adopt an action for a
+   button and none of the three is one. The note had claimed the zoom controls
+   since `P1` and Find since `P3`.
+5. §4's **Studio** split button and **View ▸ Studio** itself were dead: §3
+   specifies Studio as a *submenu* with its contents filled in at run time,
+   `buildMenus()` disables a submenu with no items, and the window had wired
+   `view.studio` as a checkable toggle — which a submenu's action never
+   triggers. §11.2's "View ▸ Studio re-adds it" had nothing behind it.
+6. §4's **Format Painter** had no action behind it at all (`actionForControl`
+   had no entry), and `format.format-painter` was never made checkable
+   although `toggleFormatPainter()` has always set a checked state on it.
+7. §5's **Text Wrap** mapped to `format.text-wrap`, which is not an id this
+   window has — it is `text.text-wrap`. Disabled since `P3`.
+8. §5's **Crop** and **Warp** split buttons were disabled with "— P6" in
+   their tooltips, and so were the eleven §5 controls that `P6` *did* wire:
+   `connectAttributeControls()` enables them and never took the phase tooltip
+   off.
+
+All eight are fixed. *Workspace layouts, High-DPI and restore last session*
+landed with `P9`.
 
 - [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
-- [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
-      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo, Redo, the zoom controls and the Studio toggle are live and share the menu's actions. `P3` added **Find** and made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. Print and Publish PDF are `P8`; every control that is not live is disabled and says which phase brings it.
-- [ ] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
-      <br>`P1`: present, in the specified order, and every control disabled. `P5` landed the crop tools themselves — they are on the Tools rail and on §9.17's Picture bar; the Attributes bar's own crop split button still waits with fill, line and effects for section H (`P6`), because those four share one row and are wired together.
+- [x] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
+      <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo and Redo are live and share the menu's actions. `P3` made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. `P8` brought Print, Preflight, Preview and Publish PDF.
+      <br>Section **M** closed the four this note had been claiming without them working: the **zoom** combo (which now also follows the canvas, so it and the status bar's zoom cannot show two different numbers), the **Workspace** drop-down, the **Find** field — the first match anywhere in the publication, turned to and selected, with Edit ▸ Find and Replace still there for replacing — and the **Studio** split button, which is dead if View ▸ Studio is. **Format Painter** had no action behind it and is now the menu's own, checkable, so the tick shows while the painter is loaded.
+- [x] **Attributes** toolbar: fill, line, line width/style, filter effects, crop tools (`X9` p. 17)
+      <br>`P1`: present, in the specified order, and every control disabled. `P6` wired the appearance run — fill, both line colours, width, style, ends, transparency, shadow, Instant 3D and the object style.
+      <br>Section **M** closed the rest: §5's **Crop** split button arms the Square Crop tool and offers the other three (`X5` p. 80), **Warp** arms the Mesh Warp tool and offers §9.29's preset envelopes, and **Text Wrap** was pointing at an action id this window does not have. The eleven controls `P6` did wire were still showing "— P6" in their tooltips, because enabling a control does not take the builder's phase tooltip off it; `tidyToolbarTooltips()` now does, for every toolbar, and the audit test refuses a live control that still claims to be waiting.
 - [x] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
       <br>`P4`: every one of its thirteen controls is live and shares the Arrange menu's actions, so the bar and the menu cannot disagree.
 - [x] **Publications** toolbar (§3's View ▸ Toolbars names five; §4–§6
@@ -99,20 +127,34 @@ been through them:
       `pub-*` (`docs/ICONS.md`), taking the set to 402.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
-- [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts**, **Transform**, **Align** and — since `P5` — **Images** are real panels; the rest are built from the specification and disabled until the phase that owns each. `P9` added the three §16.7 **rail
+- [x] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
+      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. `P9` added the three §16.7 **rail
       overlays** — Assets, Gallery and How To — which open over the canvas
       rather than in the dock, because three browsers each wanting 320-420px
       would make a 272px dock too wide for the canvas; and the layout is
       remembered, per the saved workspace layouts above.
-- [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
-      <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
+      <br>Section **M** audited it and ticked it: **all 21 panels are real
+      panels**, which the audit asserts by class rather than by whether a
+      control happens to be enabled. It also built **View ▸ Studio**, which
+      §3 specifies as a submenu and §11.2 relies on — one checkable item per
+      panel, taking its tab away and putting it back *where it was*, plus Show
+      All Panels and Hide the Studio. It had been wired as a toggle and so was
+      dead, and the Standard toolbar's Studio button with it. The seven panels
+      that named themselves `imagesPanel`, `preflightPanel` and so on now
+      carry `panel:<id>` like the other fourteen, so "which panel is this" has
+      one answer however the panel was made.
+- [x] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
+      <br>`P2`: the tool name, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls, and the layer and master segments click through to the Layers panel and to editing that master.
+      <br>Section **M** closed the two that were not: the **cursor position**, which was built and never written to, and now reports the pointer in the publication's unit *and* its scale; and §13's **preflight dot**, which was a disabled label saying "— P8". The dot lights `--ok`, `--warn` or `--danger` from the Preflight panel's last report and goes **dim** when the publication changes, because a check that is out of date is worse than none; clicking it runs one and opens the panel. It deliberately does not run a check of its own — `refreshStatusBar()` is called on every pointer move. The audit also found the panel re-running a whole-publication preflight on every `changed()` signal, which is one per keystroke; it now coalesces them.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
-- [ ] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
+- [x] **Tool feedback** — resizing, rotating, shape modifying and table row/column insertion report live values on the object as they change (X9 new feature)
       <br>`P4`: resizing, moving, rotating, shearing, warping and modifying a
       Smart Shape all report their value beside the pointer as they change
-      (§13.4's live feedback). Table row and column insertion is section **F**
-      (`P7`), which is the one quarter of this line still owed.
+      (§13.4's live feedback). Section **M** added the fourth quarter: row and
+      column insertion is a *command* rather than a drag, so it reports what
+      the grid has **become** the moment it becomes it — "+2 rows · 6 × 3",
+      where every other drag's readout appears. Deletion reports the same way,
+      with a minus, because the same question is being answered.
 - [x] Measurement units and publication scale, per publication
       <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Section **M** landed the **publication scale** beside it: §14.2's Scale field, chosen from the draughtsman's list or typed as a ratio, and a *second lens* in front of the unit — `Units::fromPoints()` and its three siblings take it, so a 1:50 drawing's rulers count in 500mm steps and the status bar, the Transform panel, §9.2's geometry fields and the tool feedback all report the building rather than the paper. Nothing moves when it changes, exactly as with the unit, and the page size and margins stay the paper's because the paper is the paper.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
@@ -835,4 +877,3 @@ section it belongs to.
 | --- | --- | --- |
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
-| The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

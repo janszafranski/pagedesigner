@@ -260,6 +260,33 @@ void MainWindow::buildRailOverlays()
         if (QAction *action = m_actions.value(QStringLiteral("help.user-guide")))
             action->trigger();
     });
+
+    // §16.7's three are panels of the 21 like any other, so View ▸ Studio
+    // lists them beside the eighteen in the docks. They have no tab strip, so
+    // showing one is showing the overlay.
+    struct OverlayPanel
+    {
+        const char *id;
+        RailOverlay *overlay;
+        QWidget *panel;
+    };
+    const OverlayPanel overlays[] = {
+        {"assets", m_assetsOverlay, m_assetsPanel},
+        {"gallery", m_galleryOverlay, m_galleryPanel},
+        {"how-to", m_howToOverlay, m_howToPanel},
+    };
+    for (const OverlayPanel &one : overlays) {
+        if (!one.overlay || !one.panel)
+            continue;
+        one.panel->setObjectName(QStringLiteral("panel:%1").arg(QLatin1String(one.id)));
+        const UiSpec::Panel *spec = UiSpec::panel(QString::fromLatin1(one.id));
+        PanelSite site;
+        site.page = one.panel;
+        site.overlay = one.overlay;
+        site.name = spec ? spec->name : QString::fromLatin1(one.id);
+        site.icon = spec ? spec->tabIcon : QString();
+        m_panelSites.insert(QString::fromLatin1(one.id), site);
+    }
 }
 
 void MainWindow::showAssets(Asset::Category category)

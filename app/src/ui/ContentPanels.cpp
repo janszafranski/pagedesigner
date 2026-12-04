@@ -49,7 +49,7 @@ QToolButton *panelButton(QWidget *parent, const QString &label, const QString &i
 
 ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
 {
-    setObjectName(QStringLiteral("panel-chart-data"));
+    setObjectName(QStringLiteral("panel:chart-data"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(padding(), padding(), padding(), padding());
     layout->setSpacing(padding() / 2);
@@ -345,7 +345,7 @@ void ChartDataPanel::refresh()
 
 ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
 {
-    setObjectName(QStringLiteral("panel-charts"));
+    setObjectName(QStringLiteral("panel:charts"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(padding(), padding(), padding(), padding());
     layout->setSpacing(padding() / 2);

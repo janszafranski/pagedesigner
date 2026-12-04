@@ -152,7 +152,7 @@ void RailOverlay::layOut()
 AssetsPanel::AssetsPanel(QWidget *parent)
     : QWidget(parent)
 {
-    setObjectName(QStringLiteral("assetsPanel"));
+    setObjectName(QStringLiteral("panel:assets"));
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
@@ -418,7 +418,7 @@ void AssetsPanel::fillGrid()
 GalleryPanel::GalleryPanel(QWidget *parent)
     : QWidget(parent)
 {
-    setObjectName(QStringLiteral("galleryPanel"));
+    setObjectName(QStringLiteral("panel:gallery"));
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
@@ -585,7 +585,7 @@ void GalleryPanel::fillGrid()
 HowToPanel::HowToPanel(QWidget *parent)
     : QWidget(parent)
 {
-    setObjectName(QStringLiteral("howToPanel"));
+    setObjectName(QStringLiteral("panel:how-to"));
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);

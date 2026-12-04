@@ -261,6 +261,11 @@ public:
      *  an X9 feature): the size while resizing, the angle while rotating, the
      *  parameter while a shape slider moves. Empty when nothing is dragging. */
     QString toolFeedback() const { return m_feedback; }
+    /** Show @a text as the live readout. Public for the one kind of feedback
+     *  X9 asks for that is *not* a drag: table row and column insertion
+     *  (parity A's tool-feedback line), which is a command and reports what
+     *  the grid has become the moment it becomes it. */
+    void showFeedback(const QString &text) { setFeedback(text); }
 
     /** What a marquee or a lasso does to the selection it finds (§9.4). */
     enum class SelectionMode {

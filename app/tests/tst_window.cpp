@@ -118,6 +118,7 @@ private Q_SLOTS:
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
     void thePublicationsToolbarSwitchesBetweenOpenPublications();
+    void parityAsOwnNotesAreStillTrue();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStatusBarIsTheSpecifiedStatusBar();
@@ -581,6 +582,237 @@ void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
     other->close();
     delete other;
     QApplication::processEvents();
+}
+
+void TestWindow::parityAsOwnNotesAreStillTrue()
+{
+    // Section M's last line: parity A's five notes are each
+    // "ticked-in-substance by a later phase and still carries a note from the
+    // phase that wrote it. They want an audit pass, not code."
+    //
+    // They wanted both. This is the audit, written as a test so the notes
+    // cannot go stale again: every control the Standard and Attributes
+    // toolbars specify does something, every one of the 21 Studio panels is a
+    // real panel, every one of §13's eleven status segments is built and
+    // live, and the tool feedback covers its fourth quarter.
+    MainWindow w;
+    w.resize(1366, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // --- §4 and §5: no control is present and inert ----------------------
+    // "Live" is not "enabled": Save with nothing to save and Cut with nothing
+    // selected are *correctly* disabled. What is asserted is that each
+    // control has something behind it — an action this build implements, or
+    // its own wiring — rather than being disabled with a phase in its
+    // tooltip. The phase tooltip is the tell, and no control may still carry
+    // one, because there are no later phases.
+    const auto audit = [&w](const QString &bar, const QVector<UiSpec::Control> &controls) {
+        QStringList dead;
+        for (const UiSpec::Control &c : controls) {
+            if (c.separator)
+                continue;
+            QWidget *widget =
+                w.findChild<QWidget *>(QStringLiteral("%1:%2").arg(bar, c.label));
+            if (!widget) {
+                dead.append(c.label + QStringLiteral(" (missing)"));
+                continue;
+            }
+            auto *button = qobject_cast<QToolButton *>(widget);
+            QAction *a = button ? button->defaultAction() : nullptr;
+            const bool fromAction = a && (w.isImplemented(a->objectName()) || a->menu());
+            if (fromAction)
+                continue;
+            // No action behind it: it has to be wired in its own right, which
+            // shows as being enabled and as *not* carrying a phase tooltip.
+            if (!widget->isEnabled() || widget->toolTip().contains(QStringLiteral(" — ")))
+                dead.append(QStringLiteral("%1 (%2)").arg(c.label, widget->toolTip()));
+        }
+        QVERIFY2(dead.isEmpty(),
+                 qPrintable(QStringLiteral("%1 still has nothing behind: %2")
+                                .arg(bar, dead.join(QStringLiteral("; ")))));
+    };
+    audit(QStringLiteral("standardToolbar"), UiSpec::standardToolbar());
+    audit(QStringLiteral("attributesToolbar"), UiSpec::attributesToolbar());
+    audit(QStringLiteral("arrangeToolbar"), UiSpec::arrangeToolbar());
+
+    // §4's three controls that are not a command, each wired in section M.
+    auto *zoom = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Zoom"));
+    QVERIFY(zoom && zoom->isEnabled());
+    zoom->setCurrentText(QStringLiteral("250%"));
+    Q_EMIT zoom->lineEdit()->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 250);
+    // And it follows the canvas, so it and the status bar's own zoom cannot
+    // show two different numbers.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(zoom->currentText(), QStringLiteral("100%"));
+
+    auto *workspace = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Workspace"));
+    QVERIFY(workspace && workspace->isEnabled());
+    QVERIFY(workspace->count() >= 3); // Default, Typography, Layout
+
+    auto *find = w.findChild<QLineEdit *>(QStringLiteral("standardToolbar:Find"));
+    QVERIFY(find && find->isEnabled());
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 300, 90));
+    {
+        Text::Story story = *p->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("A needle in the haystack."));
+        p->setStory(story);
+    }
+    find->setText(QStringLiteral("needle"));
+    Q_EMIT find->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->selection(), QStringList{frame});
+    QVERIFY(w.hintText().contains(QStringLiteral("needle")));
+    find->setText(QStringLiteral("camel"));
+    Q_EMIT find->returnPressed();
+    QApplication::processEvents();
+    QVERIFY(w.hintText().contains(QStringLiteral("not in this publication")));
+
+    // --- the Studio line: all 21 panels are real -------------------------
+    QCOMPARE(UiSpec::panels().size(), 21);
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        QWidget *real = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(panel.id));
+        QVERIFY2(real, qPrintable(panel.id));
+        // A panel built from the specification is a plain QWidget holding
+        // disabled controls; a real one is a class of its own. That is the
+        // crisp difference, and it does not depend on what happens to be
+        // selected — the Align panel's controls are all correctly disabled
+        // with nothing selected.
+        QVERIFY2(QLatin1String(real->metaObject()->className()) != QLatin1String("QWidget"),
+                 qPrintable(QStringLiteral("%1 is still the specification built and "
+                                           "disabled").arg(panel.id)));
+    }
+
+    // View ▸ Studio is the submenu §3 specifies and §11.2 relies on, with one
+    // checkable item per panel — it was wired as a toggle and was therefore
+    // dead, which this audit found.
+    QAction *studio = w.action(QStringLiteral("view.studio"));
+    QVERIFY(studio && studio->menu());
+    QVERIFY(studio->isEnabled());
+    QVERIFY(w.isImplemented(QStringLiteral("view.studio")));
+    QAction *layersItem = nullptr;
+    int panelItems = 0;
+    for (QAction *item : studio->menu()->actions()) {
+        if (!item->objectName().startsWith(QStringLiteral("studio-panel:")))
+            continue;
+        if (item->objectName().endsWith(QStringLiteral("all"))
+            || item->objectName().endsWith(QStringLiteral("none")))
+            continue;
+        ++panelItems;
+        QVERIFY2(item->isCheckable(), qPrintable(item->objectName()));
+        if (item->objectName() == QStringLiteral("studio-panel:layers"))
+            layersItem = item;
+    }
+    QCOMPARE(panelItems, 21);
+    QVERIFY(layersItem && layersItem->isChecked());
+
+    // Unticking it takes the panel's tab away; ticking it puts it back where
+    // it was, which is §11.2's "View ▸ Studio re-adds it".
+    auto *layers = w.findChild<QWidget *>(QStringLiteral("panel:layers"));
+    QVERIFY(layers);
+    auto *strip = qobject_cast<QTabWidget *>(layers->parentWidget()->parentWidget());
+    if (!strip) {
+        for (QWidget *up = layers->parentWidget(); up; up = up->parentWidget()) {
+            if (auto *tabs = qobject_cast<QTabWidget *>(up)) {
+                strip = tabs;
+                break;
+            }
+        }
+    }
+    QVERIFY(strip);
+    const int was = strip->indexOf(layers);
+    QVERIFY(was >= 0);
+    layersItem->setChecked(false);
+    Q_EMIT layersItem->triggered(false);
+    QApplication::processEvents();
+    QCOMPARE(strip->indexOf(layers), -1);
+    layersItem->setChecked(true);
+    Q_EMIT layersItem->triggered(true);
+    QApplication::processEvents();
+    QCOMPARE(strip->indexOf(layers), was);
+
+    // --- §13: every one of the eleven segments is built and live ---------
+    QCOMPARE(UiSpec::statusBar().size(), 11);
+    for (const UiSpec::StatusSegment &segment : UiSpec::statusBar()) {
+        QWidget *host = w.findChild<QWidget *>(
+            QStringLiteral("status:%1").arg(segment.segment));
+        // Two segments are a single control rather than a host holding
+        // several, and are named for the control the way their siblings are:
+        // the unit picker and the preflight dot. Both are asserted below.
+        if (segment.segment == QLatin1String("Units")) {
+            QVERIFY(w.findChild<QComboBox *>(QStringLiteral("statusUnits")) != nullptr);
+            continue;
+        }
+        if (segment.segment == QLatin1String("Preflight")) {
+            QVERIFY(w.findChild<QToolButton *>(QStringLiteral("statusPreflight")) != nullptr);
+            continue;
+        }
+        QVERIFY2(host, qPrintable(segment.segment));
+        QVERIFY2(host->isEnabled(), qPrintable(segment.segment));
+        QVERIFY2(!host->toolTip().contains(QStringLiteral(" — P")),
+                 qPrintable(QStringLiteral("%1 still says %2")
+                                .arg(segment.segment, host->toolTip())));
+    }
+
+    // The cursor readout, which was built and never written to until section
+    // M — the note above had claimed it since `P2`.
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+    QTest::mouseMove(w.canvas()->viewport(),
+                     w.canvas()->toViewport(QPointF(100, 50)).toPoint());
+    QApplication::processEvents();
+    QVERIFY2(!w.statusText(QStringLiteral("Pointer position")).isEmpty(),
+             "§13's cursor readout says nothing");
+    QVERIFY(w.statusText(QStringLiteral("Pointer position")).contains(QStringLiteral("mm")));
+
+    // §13's preflight dot. It does not run a check of its own — a hundred-page
+    // preflight on every pointer move would be a stall — so it is dim until
+    // one has been run and lit afterwards.
+    auto *dot = w.findChild<QToolButton *>(QStringLiteral("statusPreflight"));
+    QVERIFY(dot);
+    QVERIFY(dot->isEnabled());
+    QVERIFY(!dot->icon().isNull());
+    // It goes **dim** when the publication changes, because a check that is
+    // out of date is worse than none — and the frame added above has already
+    // changed it.
+    p->addTextFrame(QRectF(60, 300, 200, 60));
+    QApplication::processEvents();
+    QVERIFY2(dot->toolTip().contains(QStringLiteral("click to check")),
+             qPrintable(dot->toolTip()));
+    auto *preflight = w.findChild<PreflightPanel *>(QStringLiteral("panel:preflight"));
+    QVERIFY(preflight);
+    preflight->refresh();
+    QApplication::processEvents();
+    QVERIFY2(dot->toolTip().startsWith(QStringLiteral("Preflight:")),
+             qPrintable(dot->toolTip()));
+    QVERIFY(!dot->toolTip().contains(QStringLiteral("click to check")));
+
+    // --- tool feedback: the fourth quarter -------------------------------
+    // "Resizing, rotating, shape modifying and table row/column insertion
+    // report live values on the object as they change." The first three have
+    // their own tests since `P4`; the table half is a command rather than a
+    // drag, so it reports what the grid has become.
+    const QString table = p->addTable(QRectF(60, 420, 300, 120), 3, 3);
+    QVERIFY(!table.isEmpty());
+    w.canvas()->setSelection({table});
+    w.canvas()->setCellSelection(0, 0);
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->hasCellSelection());
+    w.action(QStringLiteral("table.insert.rows-below"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->object(table)->table.rows(), 4);
+    QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 3")),
+             qPrintable(QStringLiteral("table feedback was \"%1\"")
+                            .arg(w.canvas()->toolFeedback())));
+    QVERIFY(w.canvas()->toolFeedback().contains(QStringLiteral("row")));
+    w.action(QStringLiteral("table.insert.columns-right"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 4")),
+             qPrintable(w.canvas()->toolFeedback()));
 }
 
 void TestWindow::theToolsRailIsTheSpecifiedRail()
@@ -5616,7 +5848,7 @@ void TestWindow::theImagesPanelAndItsReportSayWhatWillGoWrong()
     Scene scene(&w);
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    auto *panel = w.findChild<ImagesPanel *>(QStringLiteral("imagesPanel"));
+    auto *panel = w.findChild<ImagesPanel *>(QStringLiteral("panel:images"));
     QVERIFY2(panel, "§11.3's Images panel has to be in the Studio");
 
     const QString good = testPicture(QStringLiteral("good.png"), 600, 600);

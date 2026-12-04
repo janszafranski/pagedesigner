@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QToolButton>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -55,7 +56,7 @@ QString PreflightPanel::fixDescription(const QString &code)
 
 PreflightPanel::PreflightPanel(QWidget *parent) : QWidget(parent)
 {
-    setObjectName(QStringLiteral("preflightPanel"));
+    setObjectName(QStringLiteral("panel:preflight"));
     for (const Out::Check &check : Out::checks())
         m_enabled.insert(check.code);
     build();
@@ -153,9 +154,18 @@ void PreflightPanel::setPublication(Doc::Publication *publication, Doc::UndoStac
         disconnect(m_publication, nullptr, this, nullptr);
     m_publication = publication;
     m_undo = undo;
-    if (m_publication)
+    if (m_publication) {
+        // Through the timer and not straight to refresh(): a full preflight on
+        // every change means one per keystroke, and a hundred pages of it.
+        if (!m_recheck) {
+            m_recheck = new QTimer(this);
+            m_recheck->setSingleShot(true);
+            m_recheck->setInterval(250);
+            connect(m_recheck, &QTimer::timeout, this, &PreflightPanel::refresh);
+        }
         connect(m_publication, &Doc::Publication::changed, this,
-                &PreflightPanel::refresh);
+                [this] { m_recheck->start(); });
+    }
     refresh();
 }
 
@@ -164,10 +174,14 @@ void PreflightPanel::refresh()
     if (!m_publication) {
         m_report = Out::Report();
         fill();
+        Q_EMIT reportChanged();
         return;
     }
+    if (m_recheck)
+        m_recheck->stop();
     m_report = Out::run(m_publication, Out::Profile::byId(m_profileId), m_enabled);
     fill();
+    Q_EMIT reportChanged();
 }
 
 void PreflightPanel::fill()

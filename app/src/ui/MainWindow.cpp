@@ -5,12 +5,14 @@
 #include "../app/Options.h"
 #include "../app/Session.h"
 #include "../doc/PagcFile.h"
+#include "../text/FindReplace.h"
 #include "../text/OpenType.h"
 #include "../doc/PppImport.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
+#include "AssetPanels.h"
 #include "Dialogs.h"
 #include <QColorDialog>
 #include "../text/FontCatalogue.h"
@@ -236,6 +238,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     connectActions();
     markUnimplemented();
+    // After both, because a control's tooltip is only a lie once its wiring
+    // has made it live and `markUnimplemented()` has had its say.
+    tidyToolbarTooltips();
 
     // The arrangement "Default" restores, taken before anything can have been
     // dragged: a built-in layout is a preset and not a stored blob
@@ -328,7 +333,11 @@ QAction *MainWindow::actionForControl(const QString &label) const
         {QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
         {QStringLiteral("Studio"), QStringLiteral("view.studio")},
         {QStringLiteral("Filter Effects"), QStringLiteral("format.filter-effects")},
-        {QStringLiteral("Text Wrap"), QStringLiteral("format.text-wrap")},
+        // Text ▸ Text Wrap… and not `format.text-wrap`, which is not an id
+        // this window has — so §5's Text Wrap button had been disabled since
+        // `P3` with nothing saying why (found by section M's audit).
+        {QStringLiteral("Text Wrap"), QStringLiteral("text.text-wrap")},
+        {QStringLiteral("Format Painter"), QStringLiteral("format.format-painter")},
         {QStringLiteral("Bring to Front"), QStringLiteral("arrange.bring-to-front")},
         {QStringLiteral("Forward One"), QStringLiteral("arrange.forward-one")},
         {QStringLiteral("Back One"), QStringLiteral("arrange.back-one")},
@@ -436,6 +445,15 @@ void MainWindow::buildToolbars()
                 button->setDefaultAction(a);
                 button->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
                                      Tokens::px(QStringLiteral("btn"), 26));
+                // A control whose command is a *submenu* — View ▸ Studio is
+                // one — drops that menu down rather than triggering an action
+                // nothing listens to. `setDefaultAction()` has already adopted
+                // the action's menu; calling `setMenu()` with the same menu
+                // adds its action a second time and clears the default action
+                // on the way, which is how this button came to follow nothing
+                // at all.
+                if (a->menu())
+                    button->setPopupMode(QToolButton::InstantPopup);
             } else {
                 // A control this phase has nothing behind is shown and
                 // disabled, with the phase that brings it — the same rule the
@@ -1913,6 +1931,12 @@ void MainWindow::buildStudio()
                         &MainWindow::goToObject);
                 connect(m_preflightPanel, &PreflightPanel::fullReportRequested, this,
                         [this] { showPreflight(); });
+                // §13's dot lights from the panel's report rather than from a
+                // check of its own.
+                connect(m_preflightPanel, &PreflightPanel::reportChanged, this, [this] {
+                    m_preflightCurrent = true;
+                    refreshPreflightDot();
+                });
                 built = m_preflightPanel;
 
             } else if (name == QLatin1String("Character")) {
@@ -2021,6 +2045,7 @@ void MainWindow::buildStudio()
                             tabs->setTabIcon(index, icon);
                     }
                     m_panels.insert(panel ? panel->id : name.toLower(), built);
+                    rememberPanelSite(panel, name, scroll, tabs, index);
                     continue;
                 }
                 const int index = tabs->addTab(built, name);
@@ -2030,6 +2055,7 @@ void MainWindow::buildStudio()
                         tabs->setTabIcon(index, icon);
                 }
                 m_panels.insert(panel ? panel->id : name.toLower(), built);
+                rememberPanelSite(panel, name, built, tabs, index);
                 continue;
             }
 
@@ -2072,6 +2098,7 @@ void MainWindow::buildStudio()
                     tabs->setTabIcon(index, icon);
             }
             m_panels.insert(panel ? panel->id : name.toLower(), page);
+            rememberPanelSite(panel, name, scroll, tabs, index);
         }
 
         dock->setWidget(tabs);
@@ -2144,6 +2171,7 @@ void MainWindow::buildBottomDock()
                     tabs->setTabIcon(index, icon);
             }
             m_panels.insert(panel ? panel->id : name.toLower(), built);
+            rememberPanelSite(panel, name, built, tabs, index);
         }
 
         dock->setWidget(tabs);
@@ -2520,9 +2548,31 @@ void MainWindow::buildStatusBar()
 
             m_statusSegments.insert(s.segment, host);
             bar->addPermanentWidget(host);
+        } else if (s.segment == QLatin1String("Preflight")) {
+            // §13's dot: `--ok`, `--warn` or `--danger` from the last check,
+            // dim when the publication has changed since one. It does **not**
+            // run a check of its own — `refreshStatusBar()` is called on every
+            // pointer move and a hundred-page preflight there would be a
+            // stall, not a status bar. Clicking it runs one and opens the
+            // panel, which is what the specification says it does.
+            m_statusPreflight = new QToolButton(bar);
+            m_statusPreflight->setObjectName(QStringLiteral("statusPreflight"));
+            m_statusPreflight->setAutoRaise(true);
+            m_statusPreflight->setFixedSize(s.width > 0 ? s.width : 28,
+                                            Tokens::px(QStringLiteral("field-h"), 22));
+            connect(m_statusPreflight, &QToolButton::clicked, this, [this] {
+                if (m_preflightPanel) {
+                    m_preflightPanel->refresh();
+                    showPanel(m_preflightPanel);
+                }
+            });
+            m_statusSegments.insert(s.segment, m_statusPreflight);
+            bar->addPermanentWidget(m_statusPreflight);
         } else {
-            // View mode, Snapping and Preflight are specified and present, and
-            // the phases that own them wire them up.
+            // Nothing is left: every one of §13's eleven segments is built
+            // above. The branch stays because the specification is what this
+            // loop reads, and a segment added to it would otherwise be a
+            // segment silently missing from the bar.
             auto *l = label(s.segment, s.width);
             l->setText(s.segment);
             l->setEnabled(false);
@@ -2550,10 +2600,352 @@ QString MainWindow::hintText() const
     return m_hintBar ? m_hintBar->text() : QString();
 }
 
+void MainWindow::tidyToolbarTooltips()
+{
+    // `buildToolbars()` gives a control with nothing behind it a tooltip
+    // naming the phase that will bring it. A control wired *afterwards* —
+    // §5's appearance run, §4's zoom, Workspace and Find, §6.1's chooser —
+    // keeps that tooltip unless it is taken off, and a live control claiming
+    // to be waiting for a phase is a lie. There are no later phases.
+    struct Row
+    {
+        QToolBar *bar;
+        const char *name;
+        const QVector<UiSpec::Control> *controls;
+    };
+    const Row rows[] = {
+        {m_standardBar, "standardToolbar", &UiSpec::standardToolbar()},
+        {m_attributesBar, "attributesToolbar", &UiSpec::attributesToolbar()},
+        {m_arrangeBar, "arrangeToolbar", &UiSpec::arrangeToolbar()},
+        {m_publicationsBar, "publicationsToolbar", &UiSpec::publicationsToolbar()},
+    };
+    for (const Row &row : rows) {
+        if (!row.bar)
+            continue;
+        for (const UiSpec::Control &c : *row.controls) {
+            if (c.separator)
+                continue;
+            QWidget *w = row.bar->findChild<QWidget *>(
+                QStringLiteral("%1:%2").arg(QLatin1String(row.name), c.label));
+            if (!w || !w->isEnabled())
+                continue;
+            auto *button = qobject_cast<QToolButton *>(w);
+            if (button && button->defaultAction())
+                continue; // the action's own tooltip, which is the right one
+            w->setToolTip(c.shortcut.isEmpty()
+                              ? c.label
+                              : QStringLiteral("%1 (%2)").arg(c.label, c.shortcut));
+        }
+    }
+}
+
+void MainWindow::connectStandardControls()
+{
+    if (!m_standardBar)
+        return;
+    const auto find = [this](const char *label) {
+        return m_standardBar->findChild<QWidget *>(
+            QStringLiteral("standardToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    // The zoom combo. The same control as the status bar's, deliberately: one
+    // of them showing 100% while the other shows 250% is the fault a second
+    // copy of a value always eventually has, so both read the canvas and both
+    // write it, and `refreshStatusBar()` puts this one back in step.
+    if (auto *zoom = qobject_cast<QComboBox *>(find("Zoom"))) {
+        zoom->setEnabled(true);
+        zoom->setEditable(true);
+        for (int percent : {25, 50, 75, 100, 150, 200, 400, 800, 2000})
+            zoom->addItem(QStringLiteral("%1%").arg(percent), percent);
+        zoom->setCurrentText(QStringLiteral("100%"));
+        const auto take = [this, zoom] {
+            const QString text = zoom->currentText().remove(QLatin1Char('%')).trimmed();
+            bool ok = false;
+            const double percent = text.toDouble(&ok);
+            if (ok && percent > 0)
+                m_canvas->setZoom(percent / 100.0);
+        };
+        connect(zoom, &QComboBox::activated, this, take);
+        connect(zoom->lineEdit(), &QLineEdit::returnPressed, this, take);
+        connect(m_canvas, &CanvasView::viewChanged, this, [this, zoom] {
+            const QSignalBlocker block(zoom);
+            zoom->setCurrentText(QStringLiteral("%1%").arg(qRound(m_canvas->zoom() * 100.0)));
+        });
+    }
+
+    // Workspace: the arrangements View ▸ Workspace offers, rebuilt whenever
+    // they change, so saving one puts it here too.
+    if (auto *workspace = qobject_cast<QComboBox *>(find("Workspace"))) {
+        workspace->setEnabled(true);
+        workspace->setEditable(false);
+        const auto rebuild = [this, workspace] {
+            const QSignalBlocker block(workspace);
+            workspace->clear();
+            for (const QString &name : App::Session::layoutNames())
+                workspace->addItem(name);
+            const int at = workspace->findText(m_workspaceLayout);
+            workspace->setCurrentIndex(at >= 0 ? at : 0);
+        };
+        rebuild();
+        connect(workspace, &QComboBox::activated, this, [this, workspace](int index) {
+            applyWorkspaceLayout(workspace->itemText(index));
+        });
+        // The combo is rebuilt when it is about to be used rather than on a
+        // signal the session does not emit.
+        connect(workspace, &QComboBox::highlighted, this, [rebuild] { rebuild(); });
+    }
+
+    // Find: §4's own field, which is Edit ▸ Find and Replace without the
+    // dialog for the common case. Enter searches the publication and goes to
+    // the first match; Edit ▸ Find and Replace is still there for replacing.
+    if (auto *field = qobject_cast<QLineEdit *>(find("Find"))) {
+        field->setEnabled(true);
+        field->setPlaceholderText(QStringLiteral("Find"));
+        field->setClearButtonEnabled(true);
+        connect(field, &QLineEdit::returnPressed, this, [this, field] {
+            findInPublication(field->text());
+        });
+    }
+}
+
+bool MainWindow::findInPublication(const QString &what)
+{
+    if (!m_publication || !m_canvas || what.trimmed().isEmpty())
+        return false;
+    // "Across the publication" is the caller's loop, which Text::Find says
+    // outright: only the publication knows where a story's frames are.
+    Text::Find::Options options;
+    options.what = what;
+    for (const QString &storyId : m_publication->storyIds()) {
+        const Text::Story *story = m_publication->story(storyId);
+        if (!story)
+            continue;
+        const Text::Find::Match match = Text::Find::find(*story, options, story->begin());
+        if (!match.found)
+            continue;
+        const QString frame = story->frames.value(0);
+        const Doc::Publication::FrameSite site = m_publication->frameSite(frame);
+        if (site.page >= 0)
+            m_publication->setCurrentPageIndex(site.page);
+        m_canvas->setSelection({frame});
+        m_canvas->beginTextEdit(frame);
+        if (TextEditor *text = m_canvas->textEditor(); text && text->isActive())
+            text->setSelection(match.range);
+        showHint(QStringLiteral("Found “%1”. Edit ▸ Find and Replace does the rest.")
+                     .arg(what.trimmed()));
+        return true;
+    }
+    showHint(QStringLiteral("“%1” is not in this publication.").arg(what.trimmed()));
+    return false;
+}
+
+void MainWindow::rememberPanelSite(const UiSpec::Panel *panel, const QString &name,
+                                  QWidget *page, QTabWidget *tabs, int index)
+{
+    if (!panel || !page || !tabs)
+        return;
+    // The panels that are real widgets name themselves `panel:<id>`; the ones
+    // still built from the specification are named by the builder. Set it here
+    // for both, so "which panel is this" has one answer however it was made.
+    page->setObjectName(QStringLiteral("panel:%1").arg(panel->id));
+    PanelSite site;
+    site.page = page;
+    site.tabs = tabs;
+    site.index = index;
+    site.name = name;
+    site.icon = panel->tabIcon;
+    m_panelSites.insert(panel->id, site);
+}
+
+bool MainWindow::isPanelVisible(const QString &id) const
+{
+    const PanelSite site = m_panelSites.value(id);
+    if (site.overlay)
+        return site.overlay->isVisible();
+    if (site.tabs && site.page)
+        return site.tabs->indexOf(site.page) >= 0;
+    return false;
+}
+
+void MainWindow::setPanelVisible(const QString &id, bool on)
+{
+    const PanelSite site = m_panelSites.value(id);
+    if (site.overlay) {
+        site.overlay->setVisible(on);
+        refreshStudioMenu();
+        return;
+    }
+    if (!site.tabs || !site.page)
+        return;
+    const int at = site.tabs->indexOf(site.page);
+    if (on && at < 0) {
+        // Back where it was, not on the end: a tab strip whose order changed
+        // every time a panel was closed and reopened would be a tab strip
+        // nobody could learn.
+        const int where = qMin(site.index, site.tabs->count());
+        const int index = site.tabs->insertTab(where, site.page, site.name);
+        if (!site.icon.isEmpty()) {
+            const QIcon icon = Icons::icon(site.icon);
+            if (!icon.isNull())
+                site.tabs->setTabIcon(index, icon);
+        }
+        site.tabs->setCurrentIndex(index);
+        if (auto *dock = qobject_cast<QDockWidget *>(site.tabs->parentWidget())) {
+            dock->show();
+            dock->raise();
+        }
+    } else if (!on && at >= 0) {
+        site.tabs->removeTab(at);
+    }
+    refreshStudioMenu();
+}
+
+void MainWindow::buildStudioMenu()
+{
+    QAction *action = m_actions.value(QStringLiteral("view.studio"));
+    QMenu *menu = action ? action->menu() : nullptr;
+    if (!menu)
+        return;
+    menu->clear();
+
+    // One item per panel, in the specification's order. §3 names the submenu
+    // and leaves its contents to run time, because the panels are the
+    // specification's rather than this file's — so this loop reads
+    // `UiSpec::panels()` and adding a panel to the specification adds it here.
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        if (!m_panelSites.contains(panel.id))
+            continue;
+        QAction *item = menu->addAction(panel.name);
+        item->setObjectName(QStringLiteral("studio-panel:%1").arg(panel.id));
+        item->setCheckable(true);
+        item->setChecked(isPanelVisible(panel.id));
+        if (!panel.tabIcon.isEmpty()) {
+            const QIcon icon = Icons::icon(panel.tabIcon);
+            if (!icon.isNull())
+                item->setIcon(icon);
+        }
+        const QString id = panel.id;
+        connect(item, &QAction::triggered, this, [this, id](bool on) {
+            setPanelVisible(id, on);
+        });
+    }
+    menu->addSeparator();
+    QAction *all = menu->addAction(QStringLiteral("Show All Panels"));
+    all->setObjectName(QStringLiteral("studio-panel:all"));
+    connect(all, &QAction::triggered, this, [this] {
+        for (const UiSpec::Panel &panel : UiSpec::panels())
+            setPanelVisible(panel.id, true);
+    });
+    QAction *none = menu->addAction(QStringLiteral("Hide the Studio"));
+    none->setObjectName(QStringLiteral("studio-panel:none"));
+    connect(none, &QAction::triggered, this, [this] {
+        // The docks, not the panels: hiding the Studio is one gesture that can
+        // be undone by one gesture, and taking 21 tabs away would not be.
+        for (QDockWidget *d : findChildren<QDockWidget *>()) {
+            if (d->objectName().startsWith(QLatin1String("studio:")))
+                d->hide();
+        }
+        for (RailOverlay *overlay : {m_assetsOverlay, m_galleryOverlay, m_howToOverlay}) {
+            if (overlay)
+                overlay->hide();
+        }
+        refreshStudioMenu();
+    });
+
+    // The QMenu *and* its action: `buildMenus()` disabled the menu because
+    // the specification gives it no items, and a QMenu pushes its own enabled
+    // state onto its action — so enabling only the action would be undone the
+    // next time the menu's state changed.
+    menu->setEnabled(true);
+    action->setEnabled(true);
+    m_implemented.insert(QStringLiteral("view.studio"));
+    if (!menu->property("rebuilds").toBool()) {
+        menu->setProperty("rebuilds", true);
+        connect(menu, &QMenu::aboutToShow, this, &MainWindow::refreshStudioMenu);
+    }
+}
+
+void MainWindow::refreshPreflightDot()
+{
+    if (!m_statusPreflight)
+        return;
+    const QColor dim = Tokens::colour(QStringLiteral("text-faint")).isValid()
+        ? Tokens::colour(QStringLiteral("text-faint"))
+        : QColor(QStringLiteral("#8d97a1"));
+    QColor colour = dim;
+    QString tip = QStringLiteral("Preflight — click to check this publication.");
+    if (m_preflightCurrent && m_preflightPanel) {
+        const Out::Report &report = m_preflightPanel->report();
+        const int errors = report.errors();
+        const int warnings = report.warnings();
+        const auto token = [](const char *name, const char *fallback) {
+            const QColor c = Tokens::colour(QLatin1String(name));
+            return c.isValid() ? c : QColor(QLatin1String(fallback));
+        };
+        if (errors > 0) {
+            colour = token("danger", "#c0392b");
+            tip = QStringLiteral("Preflight: %1 error%2 — click to see them.")
+                      .arg(errors)
+                      .arg(errors == 1 ? QString() : QStringLiteral("s"));
+        } else if (warnings > 0) {
+            colour = token("warn", "#b7791f");
+            tip = QStringLiteral("Preflight: %1 warning%2 — click to see them.")
+                      .arg(warnings)
+                      .arg(warnings == 1 ? QString() : QStringLiteral("s"));
+        } else {
+            colour = token("ok", "#2f855a");
+            tip = QStringLiteral("Preflight: nothing to report.");
+        }
+    }
+    // A filled circle at the button's own size, drawn rather than an icon
+    // file: there are three of it and the only difference is the colour.
+    const int side = Tokens::px(QStringLiteral("icon"), 16);
+    QPixmap dot(side, side);
+    dot.fill(Qt::transparent);
+    QPainter p(&dot);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(colour);
+    const double inset = side / 4.0;
+    p.drawEllipse(QRectF(inset, inset, side - 2 * inset, side - 2 * inset));
+    p.end();
+    m_statusPreflight->setIcon(QIcon(dot));
+    m_statusPreflight->setToolTip(tip);
+    m_statusPreflight->setStatusTip(tip);
+}
+
+void MainWindow::refreshStudioMenu()
+{
+    QAction *action = m_actions.value(QStringLiteral("view.studio"));
+    QMenu *menu = action ? action->menu() : nullptr;
+    if (!menu)
+        return;
+    for (QAction *item : menu->actions()) {
+        const QString name = item->objectName();
+        if (!name.startsWith(QLatin1String("studio-panel:")))
+            continue;
+        const QString id = name.mid(13);
+        if (id == QLatin1String("all") || id == QLatin1String("none"))
+            continue;
+        const QSignalBlocker block(item);
+        item->setChecked(isPanelVisible(id));
+    }
+}
+
 void MainWindow::showPanel(QWidget *panel)
 {
     if (!panel)
         return;
+    // A panel whose tab was taken away is put back before it is raised, which
+    // is what makes View ▸ Studio's unticking reversible by any command that
+    // wants the panel.
+    for (auto it = m_panelSites.cbegin(); it != m_panelSites.cend(); ++it) {
+        if (it.value().page == panel || (it.value().page && it.value().page->isAncestorOf(panel))) {
+            if (!isPanelVisible(it.key()))
+                setPanelVisible(it.key(), true);
+            break;
+        }
+    }
     for (QWidget *w = panel->parentWidget(); w; w = w->parentWidget()) {
         if (auto *tabs = qobject_cast<QTabWidget *>(w)) {
             tabs->setCurrentWidget(panel->parentWidget() == tabs
@@ -2574,10 +2966,6 @@ void MainWindow::showPanel(QWidget *panel)
             dock->raise();
             break;
         }
-    }
-    if (QAction *studio = m_actions.value(QStringLiteral("view.studio"))) {
-        if (!studio->isChecked())
-            studio->setChecked(true);
     }
 }
 
@@ -2689,6 +3077,8 @@ void MainWindow::refreshStatusBar()
         m_statusZoom->setCurrentText(QStringLiteral("%1%")
                                          .arg(qRound(m_canvas->zoom() * 100.0)));
     }
+
+    refreshPreflightDot();
 
     const QString mode = CanvasView::viewModeName(m_canvas->viewMode());
     for (auto it = m_statusViewMode.cbegin(); it != m_statusViewMode.cend(); ++it) {
@@ -2999,18 +3389,11 @@ void MainWindow::connectActions()
     wireToggle(QStringLiteral("view.hint-bar"), m_hintBar, true);
     wireToggle(QStringLiteral("view.status-bar"), statusBar(), true);
 
-    QAction *studio = m_actions.value(QStringLiteral("view.studio"));
-    if (studio) {
-        studio->setCheckable(true);
-        studio->setChecked(true);
-        connect(studio, &QAction::toggled, this, [this](bool on) {
-            for (QDockWidget *d : findChildren<QDockWidget *>()) {
-                if (d->objectName().startsWith(QLatin1String("studio:")))
-                    d->setVisible(on);
-            }
-        });
-        m_implemented.insert(QStringLiteral("view.studio"));
-    }
+    // View ▸ Studio is a **submenu** in §3, not a toggle: one checkable item
+    // per panel, which is what §11.2's "View ▸ Studio re-adds it" means. It
+    // had been wired as a toggle and was therefore dead, because a submenu's
+    // own action is never triggered and an empty submenu is disabled.
+    buildStudioMenu();
 
     QAction *fullScreen = m_actions.value(QStringLiteral("view.full-screen"));
     if (fullScreen) {
@@ -3087,6 +3470,7 @@ void MainWindow::connectActions()
     connectOutputActions();
     connectColourActions();
     connectContentActions();
+    connectStandardControls();
     connectAttributeControls();
     connectAppActions();
 
@@ -3539,6 +3923,11 @@ void MainWindow::connectTextActions()
         });
     }
 
+    // Checkable, because the painter *stays loaded* until it is put away
+    // (`X9` p. 66) and `toggleFormatPainter()` has always set a checked state
+    // on it — on an action that was not checkable, so the tick never showed.
+    if (QAction *painter = m_actions.value(QStringLiteral("format.format-painter")))
+        painter->setCheckable(true);
     wire(QStringLiteral("format.format-painter"), [this] { toggleFormatPainter(); });
 
     // --- Text: the frame and the flow -------------------------------------
@@ -4274,6 +4663,14 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_publication, &Doc::Publication::modifiedChanged, this, [this] {
         refreshTitle();
         refreshEditActions();
+    });
+    // §13's preflight dot goes dim when the publication changes: it reports
+    // the last check and a check that is out of date is worse than none.
+    connect(m_publication, &Doc::Publication::changed, this, [this] {
+        if (!m_preflightCurrent)
+            return;
+        m_preflightCurrent = false;
+        refreshPreflightDot();
     });
     connect(m_publication, &Doc::Publication::currentPageChanged, this, [this] {
         refreshStatusBar();
