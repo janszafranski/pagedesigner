@@ -17,6 +17,11 @@ is the app on his disk:
 `2026-12-03`. Line numbers below are from that file at that date; re-grep
 rather than trusting them if the file has moved on.
 
+It has moved on: at `2026-12-04` the file is **1.49-00**, 18,139 lines. Line
+numbers in **section 2's `.ppp` row and its note**, and in **section 3.1**,
+are from that revision — they were measured for JAN-249 and are not
+interchangeable with the 1.48-00 numbers in the rest of this document.
+
 It is Jan's own code. `docs/CLEAN-ROOM.md` puts no limit on it: read it,
 port it, lift it outright.
 
@@ -52,7 +57,7 @@ head start.
 
 | Feature | Where it is now | Parity section |
 | --- | --- | --- |
-| Open a Serif `.ppp` publication | `open_ppp()` :8672 | C |
+| Open a Serif `.ppp` publication | `open_pageplus()` :16631, `import_pageplus_file()` :7858 | C — and see the note below |
 | Place a PDF | `a['placepdf']` | C |
 | Master pages, multiple, named | `cur_master()`, `master_of()`, `:14508` | D |
 | Booklet view | `a['booklet']` | D |
@@ -104,6 +109,35 @@ as distinct from off the page, and — the big one — **each issue clickable
 through to the object it is about**. A list of sentences is a report; a
 preflight check is a way of fixing things.
 
+### What the `.ppp` import does not bring across yet
+
+Found while measuring JAN-249 and recorded here because it was nearly
+mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C,
+`docs/FEATURE-PARITY.md:304`, is ticked, and these two are still open:
+
+1. **Theme assets.** A `.ppp` can *name* a picture without containing it —
+   Serif linked it out of its own install tree and kept only the path. The
+   Python importer resolves those through `serif.themeassets`, falling back to
+   the copy bundled at `assets/theme-assets` in the collection, which is what
+   makes a themed background draw on a machine that is not Jan's
+   (`wpp_theme_assets()` :7399, `theme_asset()` :7922, the `themed` count
+   reported to the user at :16657). `tools/ppp-read.py` resolves only pictures
+   whose bytes are inside the container (`obj.image_part in images`); a named
+   one becomes an empty frame carrying its filename. The rebuild also has no
+   `assets/theme-assets` — the Python collection's copy is 15 files, 296 KB.
+2. **`.smf` Serif metafiles.** A metafile is not a picture format, it is a
+   little display list; `serif.metafile` draws one as SVG. The Python importer
+   converts them, both embedded (:7894) and as theme assets (:7930), applying
+   the publication's scheme colours, and rescales `pt`→`px` by 96/72 —
+   `wpp_metafile_svg()` :7421. Five of the 15 bundled theme assets *are*
+   `.smf`. `tools/ppp-read.py` has no metafile path at all, so that vector
+   artwork drops.
+
+Both are bounded: `serif.metafile` and `serif.themeassets` are already in the
+serif-linux checkout that `tools/ppp-read.py:45 find_reader()` locates, so
+this is helper-side work plus shipping and installing the asset copy — not a
+new reader.
+
 ## 3. Not carried over: the web-authoring inheritance
 
 The current app is **WEBcreator's codebase with a print coat of paint**. Its
@@ -128,6 +162,53 @@ the same collection, and it is better at it.
 
 **This is a recommendation, not a decision taken over his head.** Any line
 here can be moved up into section 1 by saying so on JAN-163.
+
+### 3.1 Opening a Serif WebPlus `.wpp` site — out, and why
+
+The current app **opens WebPlus sites**: `Open &WebPlus Site…` (Ctrl+Shift+O)
+at `:10811`, the GUI layer at `:16536–16592`, and the translation in the
+`# Opening a Serif WebPlus site (.wpp)` block at `:7300–8039`. The Qt rebuild
+has none of it — `grep -rniE 'wpp|webplus' app/src docs spec` returns nothing.
+This was never a deferred line; until JAN-249 it was not on this list at all.
+
+**Decision (JAN-249, Staff Manager): the Qt PAGEdesigner does not read `.wpp`.
+WEBcreator owns it.** Three reasons:
+
+* **Nothing is lost.** The Python PAGEdesigner keeps the feature and **stays
+  installed** (section 5) — the capability is in the collection either way.
+  Porting it would buy a *second* copy of it.
+* **The collection already has the app whose job this is.** The Python
+  WEBcreator/WEBwriter reads `.wpp` and `.wpack` today (JAN-120), and
+  WebPlus X8 is **its** parity target. PagePlus X9 `.ppp` is this app's.
+  The capability is recorded on **JAN-225** so it lands on the WEB checklist.
+* **It is section 3's own consequence.** What a `.wpp` reader *returns* is the
+  web document model this section already excludes — a site tree of HTML
+  pages, navigation bars, HTML text. The expensive half of the port is not the
+  reading (`serif.webplus` does that); it is the model that was excluded above.
+
+**Reversible in one line.** If Jan wants it in PAGE too, say so on JAN-249 or
+JAN-163 and this becomes a port plus a note; it was flagged to him when the
+call was made.
+
+#### Not covered by this exclusion — audit note
+
+The measurement that raised JAN-249 counted "16 top-level `WPP_*`/`wpp_*`
+definitions" as the WebPlus feature. **They are not all WebPlus.** The
+`.ppp` reader (`import_pageplus_file` :7858) lives in the same block and uses
+eight of them — `wpp_reader`, `WPP_PX`, `_wpp_box`, `_wpp_text_html`,
+`_wpp_text_face`, `WPP_METAFILE`, `wpp_metafile_svg`, `wpp_theme_assets`.
+They carry a `wpp_` prefix only because the WebPlus reader was written first
+and the PagePlus one was built on it.
+
+Genuinely WebPlus-only, and therefore the whole of what is excluded here:
+`WPP_EXT`, `WPP_UNDISPLAYABLE`, `_wpp_nav_style`, `import_webplus_file`,
+`wpp_summary`, plus the entry point at `:10811`/`:16536–16592`. Reader
+discovery (`wpp_reader_root`, `WPP_READER_DIRS`, `WPP_READER_BUNDLED`) serves
+both and is solved differently in the rebuild, by `tools/ppp-read.py`'s
+`find_reader()`.
+
+So **theme assets and `.smf` metafiles are not excluded** — they belong to the
+`.ppp` import, which is in scope. See the note under section 2.
 
 ## 4. Two things on disk that must not move
 
