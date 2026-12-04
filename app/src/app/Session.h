@@ -44,9 +44,8 @@ void forgetSession();
 
 // ----------------------------------------------------- autosave and recovery
 
-/** Where recovery copies live:
- *  `$XDG_DATA_HOME/pagecreator/recovery`. Under the Python app's data
- *  directory name, which docs/CARRY-OVER.md §4 says does not change. */
+/** Where recovery copies live, under the same data root as My Designs and the
+ *  user's templates: one place to look, and one thing an uninstall removes. */
 QString recoveryDirectory();
 
 /** Write a recovery copy of @a publication.

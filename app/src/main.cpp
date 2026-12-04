@@ -3,6 +3,9 @@
 #include "UiSpec.h"
 #include "app/Fonts.h"
 #include "app/Options.h"
+#include "app/Session.h"
+#include "asset/Assets.h"
+#include "asset/Templates.h"
 #include "ui/AppDialogs.h"
 #include "ui/MainWindow.h"
 
@@ -11,7 +14,10 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QMessageBox>
+#include <QPixmap>
+#include <QStandardPaths>
 #include <QStyleHints>
+#include <QTextStream>
 
 namespace {
 
@@ -60,7 +66,59 @@ int main(int argc, char *argv[])
     parser.addPositionalArgument(QStringLiteral("file"),
                                  QStringLiteral("A .pagc publication to open, or a Serif "
                                                 ".ppp publication to import."));
+    // Two options for the installer rather than for a person. `install.sh`
+    // cannot work out either answer for itself: where the settings go is
+    // QStandardPaths' decision, and the icon is an SVG this binary can
+    // rasterise with the Qt it already links — which is better than depending
+    // on whichever of rsvg-convert, inkscape or magick happens to be on the
+    // machine.
+    const QCommandLineOption pathsOption(
+        QStringLiteral("paths"),
+        QStringLiteral("Print where this build keeps its files, one per line, "
+                       "as <what>TAB<path>. For install.sh --where and --check."));
+    parser.addOption(pathsOption);
+    const QCommandLineOption iconOption(
+        QStringLiteral("write-icon"),
+        QStringLiteral("Write the application icon as a PNG of <size>x<size> to <path>, "
+                       "given as <size>:<path>. For install.sh."),
+        QStringLiteral("size:path"));
+    parser.addOption(iconOption);
     parser.process(app);
+
+    if (parser.isSet(pathsOption)) {
+        // Tab-separated, because a path can contain anything else.
+        const auto say = [](const char *what, const QString &where) {
+            QTextStream(stdout) << QLatin1String(what) << '\t' << where << '\n';
+        };
+        say("version", QStringLiteral(PAGEDESIGNER_VERSION));
+        say("config", QFileInfo(App::preferencesPath()).absolutePath());
+        say("settings", App::preferencesPath());
+        say("data", QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+        say("recovery", App::Session::recoveryDirectory());
+        say("templates", Asset::userTemplateDirectory());
+        say("designs", Asset::myDesignsPath());
+        say("fonts", App::Fonts::sessionFontDirectory());
+        return 0;
+    }
+
+    if (parser.isSet(iconOption)) {
+        const QString value = parser.value(iconOption);
+        const int colon = value.indexOf(QLatin1Char(':'));
+        bool ok = false;
+        const int side = colon > 0 ? value.left(colon).toInt(&ok) : 0;
+        const QString path = colon > 0 ? value.mid(colon + 1) : QString();
+        if (!ok || side < 8 || side > 1024 || path.isEmpty()) {
+            QTextStream(stderr) << "--write-icon takes <size>:<path>, e.g. 48:/tmp/i.png\n";
+            return 2;
+        }
+        const QPixmap pixmap =
+            QIcon(QStringLiteral(":/assets/brand/icon.svg")).pixmap(QSize(side, side));
+        if (pixmap.isNull() || !pixmap.save(path, "PNG")) {
+            QTextStream(stderr) << "could not write " << path << '\n';
+            return 1;
+        }
+        return 0;
+    }
 
     QString error;
     if (!loadSpec(&error)) {

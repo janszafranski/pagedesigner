@@ -39,3 +39,10 @@ endforeach()
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
+
+# The guides are generated from the specification, so a stale one is a guide
+# that describes a window this build no longer has.
+add_test(NAME guides-lint COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
+set_tests_properties(guides-lint PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
+    DEPENDS spec-lint)

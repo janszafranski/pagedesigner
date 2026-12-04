@@ -18,3 +18,15 @@ if(Qt6_FOUND)
 else()
     message(STATUS "Qt6 Test not found: skipping tst_spec (the lint tests still run)")
 endif()
+
+# The installer, driven end to end into a throwaway tree: --where, install,
+# --check (passing and failing), and uninstall. The thing under test is
+# *where* it puts things — an installer that trusts $HOME installs an
+# application that comes up factory-fresh on a session like Jan's and reports
+# success while doing it (JAN-78).
+if(PAGEDESIGNER_BUILD_APP)
+    add_test(NAME install-destinations
+             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/install-test.sh
+                     ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+    set_tests_properties(install-destinations PROPERTIES TIMEOUT 300)
+endif()

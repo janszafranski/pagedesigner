@@ -27,9 +27,25 @@ panels and the undo census — and section **B**'s `P4` tools. `P5` (JAN-171)
 landed section **G** — picture frames and the four scaling modes, both crop
 tools, the cutout, the photo-filter stack, the retouching, QR codes, the
 shared picture library and the Images panel — and the lines in **A**, **B**
-and **L** that depended on it. Every tick is
-held up by a test in `app/tests/` that drives the running window or the
-running model — `ctest` fails if one stops being true.
+and **L** that depended on it. `P6` (JAN-172) landed section **H** — the
+colour pipeline, fills, transparency, the sixteen effects, Instant 3D, object
+styles, photo borders and ICC. `P7` (JAN-173) landed section **F** — tables
+and the spreadsheet in them, charts, calendars, the event store, the mail and
+photo merge, contents lists, indexes and connectors. `P8` (JAN-174) landed
+section **J** — the preflight check, the print job, our own PDF writer and its
+five PDF/X profiles, EPUB, EPS, picture export, collect-for-output and the
+Canva bridge. `P9` (JAN-175) landed sections **K** and **L** — the Startup
+Assistant, the asset and gallery browsers, the design templates and theme
+layouts, the 698, the preferences, the Help menu, the bundled typefaces,
+autosave and crash recovery, workspace layouts, the guides, Check for Updates,
+the installer, keyboard parity and the 100-page performance line.
+
+**`P9` was the last planned phase, so section M at the foot of this document is
+the list of what is still owed** — and a test asserts the window's disabled
+commands are exactly the first four of them.
+
+Every tick is held up by a test in `app/tests/` that drives the running window
+or the running model — `ctest` fails if one stops being true.
 
 ---
 
@@ -528,7 +544,7 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
 
 ## K. Assets, templates and the way in `P9`
 
-Landed by JAN-175, with one line still owed (the installer, which is part 4).
+Landed by JAN-175, every line.
 The model is **`app/src/asset/`** — `Design.{h,cpp}` is the one thing all four
 browsers are made of (objects in a box, plus the words their text frames
 hold), `Assets.{h,cpp}` the Asset Browser's seven categories, `Gallery.{h,cpp}`
@@ -597,7 +613,15 @@ it rather than leaving it the one thing on the page that did not follow.
       <br>Looked for beside the binary, in the data directory and in the source
       tree's `docs/guide/`. Not installed is said out loud, with the places it
       looked and the online copy offered — never a menu item that opens
-      nothing. Regenerating them against this application is part 4.
+      nothing.
+      <br>**`tools/guidegen`** regenerates them, which is what
+      docs/CARRY-OVER.md §1 asks for rather than a rewrite: a 35-page User
+      Guide and a two-page Quick Start, HTML *and* PDF. It links
+      `pagedesigner-core`, so the menus, the shortcuts, the tools, the panels,
+      the templates, the themes and the paths in it are read out of the same
+      code the window is built from — a menu item added tomorrow is in the
+      guide the next time it is built. `ctest -R guides-lint` fails when the
+      copy on disk is not what this build would write.
 - [x] **Check for Updates**, from `just-a-collection-of-apps`
       <br>From **this** repository: the Python app downloads one `.py` over
       itself and a compiled binary cannot, so the mechanism carries over and
@@ -605,12 +629,26 @@ it rather than leaving it the one thing on the page that did not follow.
       component, because `2.612-10` is newer than `2.612-09` and a string
       comparison says otherwise; an answer that is not a version never
       announces an update.
-- [ ] Installer, uninstaller, `.desktop` entry, MIME type, icon set, `--where` / `--check`
-      <br>`P9` part 4. The `.desktop` and the MIME type exist and `cmake
-      --install` places them; what is owed is `install.sh` and
-      `uninstall.sh` **reusing `tools/install-common.sh` and
-      `tools/xdg-session-paths.sh` from the collection** rather than copies,
-      which is the JAN-78 fix.
+- [x] Installer, uninstaller, `.desktop` entry, MIME type, icon set, `--where` / `--check`
+      <br>`install.sh` and `uninstall.sh`. The destinations come from the
+      **collection's own `tools/xdg-session-paths.sh`, found rather than
+      copied** — `tools/session-paths.sh` looks for it in the collection first
+      and says which copy it used, and `tools/vendor/` holds a byte-identical
+      fallback for a machine that has this repository and not the collection.
+      That is the JAN-78 fix: an installer that trusts `$HOME` installs an
+      application that comes up factory-fresh on a session like Jan's, and
+      reports success while doing it. The licensed typefaces go through the
+      collection's own `jaca_install_licensed_fonts`, because they belong to the
+      whole suite; `--check` is written here rather than reused, because
+      `install-common.sh`'s asks whether an interpreter can import PySide6,
+      which is not a question about a compiled binary.
+      <br>`--where` asks the **installed binary** where it keeps its settings
+      rather than guessing, through a new `--paths`; the icon is rasterised by
+      the binary's own Qt through `--write-icon`, so there is no dependency on
+      whichever of rsvg-convert, inkscape or magick is on the machine.
+      `ctest -R install-destinations` drives all of it end to end: `--where`,
+      install, `--check` passing *and* failing, and uninstall — and asserts
+      that uninstall leaves the settings, the templates and the designs alone.
 - [x] Performance: a 100-page publication stays responsive; off-screen culling; large-picture handling
       <br>`tst_window::aHundredPageBookStaysResponsive` builds a hundred pages
       with text and shapes on every one, then asserts that turning to pages
@@ -696,3 +734,32 @@ Buy-me-a-coffee *button*, publish-to-HTML, link checking.
 If Jan wants a website, **just a... WEBcreator** is the app for it and it is
 better at it. Any of these lines can be moved back up into section L by
 saying so on JAN-163.
+
+---
+
+## M. What is still owed after `P9`
+
+`P9` was the last planned phase, so this is the list — written down, because a
+list of fourteen boxes at the bottom of a 700-line document is a list nobody
+reads, and because writing it down is what stops it growing. **None of these
+belongs to section K or L**; every one is a line an earlier phase tagged and
+did not land, or one that is waiting on a decision.
+
+`tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt` asserts that the
+window's disabled commands are **exactly** the first four of these, so this
+list cannot drift from the application without a test failing.
+
+| What | Line | Why it is not done |
+| --- | --- | --- |
+| **Hyperlink** any object, and the panel listing them | I, B, §9.32 | `P8` tagged it and did not land it. The PDF writer already emits link annotations and `PageObject::link` already carries the target; the tool, the dialog and the panel are missing. The nearest thing to finished of these four. |
+| X9's **multi-page view** (1×2 … 3×3) | §3's View menu | Several pages on screen at once. A change to how `CanvasView` lays the page out, not a menu item. |
+| The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
+| Format ▸ **OpenType Features** | §3, §11.3's Character panel | Needs `QFont::setFeature` (Qt 6.7), a field on `Text::CharFormat` and a renderer that passes it through — a format change rather than a menu. Its submenu says so rather than being empty. |
+| **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
+| **Place a PDF**, driven from the window | L | `P1` built it; nothing drives it from the running window, so the box stays unticked. A test, not a feature. |
+| **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
+| **Convert frame text to table** by delimiter | E, F | `P7` landed `convertTextToTable()`; the detection of the delimiter and the menu route are what is left. |
+| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
+| **Publication scale** control | A | The scale is in the model and in the file; §14.2 has nowhere to set it yet. |
+| **Artistic text** taking transparency and effects | E | `P6` landed both for every object; this line wants a test that drives them on artistic text specifically. |
+| The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

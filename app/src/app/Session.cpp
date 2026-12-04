@@ -19,16 +19,19 @@ namespace Session {
 
 namespace {
 
-/** The data directory the Python PAGEdesigner already uses —
- *  `$XDG_DATA_HOME/pagecreator` — because that is where Jan's recent files and
- *  state already are and renaming it would lose them (docs/CARRY-OVER.md §4).
- *  `GenericDataLocation` is XDG_DATA_HOME itself, so this spells the
- *  subdirectory out rather than letting Qt build one from the application
- *  name, which would be `PAGEdesigner` and not `pagecreator`. */
+/** This build's own data directory —
+ *  `$XDG_DATA_HOME/justapagecreator/PAGEdesigner`, which QStandardPaths builds
+ *  out of the organisation and application names `main()` sets.
+ *
+ *  Deliberately **not** the Python app's `$XDG_DATA_HOME/pagecreator`.
+ *  docs/CARRY-OVER.md §4's rule is that the old directory must not be
+ *  *renamed away*, because Jan's recent files are in it — not that new things
+ *  should be written into it. A recovery copy is a new thing, and one root for
+ *  everything this build writes is what makes `--where` a short list and an
+ *  uninstall one `rm -rf`. */
 QString dataDirectory()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/pagecreator");
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 }
 
 /** A recovery copy's file name, from the window's key. Hashed, because the

@@ -1,0 +1,696 @@
+// guidegen — the User Guide and the Quick Start guide, generated.
+//
+// docs/CARRY-OVER.md §1: "User Guide and Quick Start, as HTML *and* PDF …
+// Real documentation already written for this app. **Regenerate it against the
+// new app**; do not start a new manual from nothing."
+//
+// So this is a regeneration and not a rewrite, and it is generated for the same
+// reason the icon set and the specification JSON are: a manual maintained by
+// hand describes the application as it was on the day somebody last read it.
+// Everything structural here is read out of the artefacts that *are* the
+// application —
+//
+//   - the menu bar, item for item, with its shortcuts  (spec/ui-spec.json)
+//   - every tool on the rail, with the hint bar's own line for it
+//   - the Studio panels and the rail overlays, with their controls
+//   - the modal studios and dialogs
+//   - the whole keyboard register, sorted and de-duplicated
+//   - the 24 How To topics, with their steps   (app/src/asset/HowTo.h)
+//   - the design templates and the themes      (app/src/asset/Templates.h)
+//   - where every file is kept                 (app/src/app/)
+//
+// — so a menu item added tomorrow is in the guide the next time it is built,
+// and a shortcut that changes changes here too. The prose between the generated
+// parts is written, because "Open ▸ opens" is not a sentence worth generating.
+//
+// It links `pagedesigner-core` rather than re-reading the JSON by hand, which
+// is what makes "the guide describes this build" true rather than hoped.
+#include "UiSpec.h"
+#include "app/Collection.h"
+#include "app/Fonts.h"
+#include "app/Options.h"
+#include "app/Session.h"
+#include "app/Update.h"
+#include "asset/Assets.h"
+#include "asset/Gallery.h"
+#include "asset/HowTo.h"
+#include "asset/PagePlusPack.h"
+#include "asset/Templates.h"
+#include "doc/PagcFile.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QPageSize>
+#include <QPdfWriter>
+#include <QTextDocument>
+#include <QTextStream>
+
+#include <functional>
+
+namespace {
+
+QString escape(const QString &text)
+{
+    return text.toHtmlEscaped();
+}
+
+/** The stylesheet. Deliberately plain and print-first: this is read in a
+ *  browser and printed to A4, and a guide that needed a web font would be a
+ *  guide that looked wrong on the one machine without it. */
+const char *const kStyle = R"CSS(
+  body { font-family: "Noto Serif", Georgia, serif; line-height: 1.5;
+         max-width: 46em; margin: 2em auto; padding: 0 1em; color: #1b2026; }
+  h1 { font-size: 2.1em; margin: 0 0 .2em; }
+  h2 { font-size: 1.5em; margin: 2em 0 .4em; border-bottom: 2px solid #d6dde4;
+       padding-bottom: .2em; }
+  h3 { font-size: 1.15em; margin: 1.6em 0 .3em; }
+  p, li { font-size: 1em; }
+  code, kbd { font-family: "Noto Sans Mono", monospace; font-size: .92em;
+              background: #f2f4f7; padding: .1em .3em; border-radius: 3px; }
+  kbd { border: 1px solid #c8d0d8; }
+  table { border-collapse: collapse; width: 100%; margin: .8em 0; }
+  th, td { text-align: left; vertical-align: top; padding: .3em .5em;
+           border-bottom: 1px solid #e4e9ee; font-size: .95em; }
+  th { background: #f2f4f7; }
+  .lede { font-size: 1.1em; color: #4b5a63; }
+  .note { background: #f6f8fa; border-left: 3px solid #2a7d6b; padding: .6em 1em;
+          margin: 1em 0; }
+  .toc a { text-decoration: none; }
+  footer { margin-top: 3em; padding-top: 1em; border-top: 1px solid #d6dde4;
+           color: #6b7680; font-size: .9em; }
+)CSS";
+
+/** A document being built: the HTML, and the table of contents it collects as
+ *  it goes. */
+class Guide
+{
+public:
+    Guide(const QString &title, const QString &lede)
+        : m_title(title)
+        , m_lede(lede)
+    {
+    }
+
+    void chapter(const QString &heading)
+    {
+        const QString id = slug(heading);
+        m_contents.append({heading, id});
+        m_body += QStringLiteral("<h2 id=\"%1\">%2</h2>\n").arg(id, escape(heading));
+    }
+    void section(const QString &heading)
+    {
+        m_body += QStringLiteral("<h3>%1</h3>\n").arg(escape(heading));
+    }
+    /** Prose. The one thing here that is written rather than generated, so it
+     *  takes HTML as it is. */
+    void prose(const QString &html) { m_body += QStringLiteral("<p>%1</p>\n").arg(html); }
+    void note(const QString &html)
+    {
+        m_body += QStringLiteral("<div class=\"note\">%1</div>\n").arg(html);
+    }
+    void list(const QStringList &items, bool numbered = false)
+    {
+        if (items.isEmpty())
+            return;
+        m_body += numbered ? QStringLiteral("<ol>\n") : QStringLiteral("<ul>\n");
+        for (const QString &item : items)
+            m_body += QStringLiteral("<li>%1</li>\n").arg(item);
+        m_body += numbered ? QStringLiteral("</ol>\n") : QStringLiteral("</ul>\n");
+    }
+    void table(const QStringList &headings, const QVector<QStringList> &rows)
+    {
+        if (rows.isEmpty())
+            return;
+        m_body += QStringLiteral("<table>\n<tr>");
+        for (const QString &heading : headings)
+            m_body += QStringLiteral("<th>%1</th>").arg(escape(heading));
+        m_body += QStringLiteral("</tr>\n");
+        for (const QStringList &row : rows) {
+            m_body += QStringLiteral("<tr>");
+            for (const QString &cell : row)
+                m_body += QStringLiteral("<td>%1</td>").arg(cell);
+            m_body += QStringLiteral("</tr>\n");
+        }
+        m_body += QStringLiteral("</table>\n");
+    }
+
+    QString html() const
+    {
+        QString contents;
+        if (m_contents.size() > 2) {
+            contents = QStringLiteral("<h2>Contents</h2>\n<ol class=\"toc\">\n");
+            for (const auto &entry : m_contents) {
+                contents += QStringLiteral("<li><a href=\"#%1\">%2</a></li>\n")
+                                .arg(entry.second, escape(entry.first));
+            }
+            contents += QStringLiteral("</ol>\n");
+        }
+        return QStringLiteral(
+                   "<!DOCTYPE html>\n<html lang=\"en-GB\">\n<head>\n"
+                   "<meta charset=\"utf-8\">\n"
+                   "<meta name=\"viewport\" content=\"width=device-width, "
+                   "initial-scale=1\">\n"
+                   "<title>%1</title>\n<style>%2</style>\n</head>\n<body>\n"
+                   "<h1>%1</h1>\n<p class=\"lede\">%3</p>\n%4%5\n"
+                   "<footer><p>just a… PAGEdesigner %6 — this guide is generated from "
+                   "the application's own specification by "
+                   "<code>tools/guidegen</code>, so what it describes is what this "
+                   "build does.</p></footer>\n</body>\n</html>\n")
+            .arg(escape(m_title), QString::fromLatin1(kStyle), m_lede, contents, m_body,
+                 QStringLiteral(PAGEDESIGNER_VERSION));
+    }
+
+private:
+    static QString slug(const QString &text)
+    {
+        QString out;
+        for (const QChar c : text.toLower()) {
+            if (c.isLetterOrNumber())
+                out.append(c);
+            else if (!out.endsWith(QLatin1Char('-')))
+                out.append(QLatin1Char('-'));
+        }
+        while (out.endsWith(QLatin1Char('-')))
+            out.chop(1);
+        return out;
+    }
+
+    QString m_title;
+    QString m_lede;
+    QString m_body;
+    QVector<QPair<QString, QString>> m_contents;
+};
+
+QString kbd(const QString &shortcut)
+{
+    return shortcut.isEmpty() ? QString()
+                              : QStringLiteral("<kbd>%1</kbd>").arg(escape(shortcut));
+}
+
+/** Every menu item, flattened, as (route, shortcut). The route reads the way a
+ *  person would say it: "File ▸ Export ▸ PDF…". */
+QVector<QPair<QString, QString>> menuItems()
+{
+    QVector<QPair<QString, QString>> out;
+    const std::function<void(const QString &, const QVector<UiSpec::MenuItem> &)> walk =
+        [&](const QString &prefix, const QVector<UiSpec::MenuItem> &items) {
+            for (const UiSpec::MenuItem &item : items) {
+                if (item.kind == QLatin1String("sep"))
+                    continue;
+                const QString route = prefix.isEmpty()
+                    ? item.label
+                    : QStringLiteral("%1 ▸ %2").arg(prefix, item.label);
+                if (!item.items.isEmpty()) {
+                    walk(route, item.items);
+                    continue;
+                }
+                out.append({route, item.shortcut});
+            }
+        };
+    for (const UiSpec::Menu &menu : UiSpec::menus())
+        walk(menu.label, menu.items);
+    return out;
+}
+
+// ------------------------------------------------------------- the chapters
+
+void theWindow(Guide &g)
+{
+    g.chapter(QStringLiteral("The window"));
+    g.prose(QStringLiteral(
+        "Everything is where PagePlus put it, because that is the point: the menu "
+        "bar across the top, the Standard, Attributes and Arrange toolbars under it, "
+        "a <b>context toolbar</b> that swaps its whole contents for the tool you are "
+        "holding and the thing you have selected, the Tools rail down the left, the "
+        "Studio on the right, and the status and hint bars along the bottom."));
+
+    g.section(QStringLiteral("The regions"));
+    QVector<QStringList> regions;
+    for (const UiSpec::Region &region : UiSpec::regions())
+        regions.append({escape(region.name), escape(region.size), escape(region.notes)});
+    g.table({QStringLiteral("Region"), QStringLiteral("Size"), QStringLiteral("Notes")},
+            regions);
+
+    g.section(QStringLiteral("The Tools rail"));
+    g.prose(QStringLiteral(
+        "Each slot has a single-key shortcut, and eight of them are flyouts holding a "
+        "family — the Smart Shapes slot alone holds 24. The hint bar's line for each "
+        "is the third column, which is what it says when you hover."));
+    QVector<QStringList> tools;
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        QString members;
+        for (const UiSpec::ToolMember &member : slot.members) {
+            if (!members.isEmpty())
+                members += QStringLiteral(", ");
+            members += escape(member.label);
+        }
+        tools.append({escape(slot.label), kbd(slot.key),
+                      escape(UiSpec::toolHint(slot.id)),
+                      members.isEmpty() ? QStringLiteral("—") : members});
+    }
+    g.table({QStringLiteral("Tool"), QStringLiteral("Key"), QStringLiteral("What it does"),
+             QStringLiteral("Flyout")},
+            tools);
+
+    g.section(QStringLiteral("The Studio"));
+    g.prose(QStringLiteral(
+        "The right-hand dock holds its panels in three groups, each a tab strip. The "
+        "docks are collapsible, detachable and re-dockable, and the arrangement is "
+        "remembered — <b>View ▸ Workspace</b> has three built-in arrangements and as "
+        "many of your own as you save."));
+    QVector<QStringList> panels;
+    for (const UiSpec::DockGroup &group : UiSpec::dockGroups())
+        panels.append({escape(group.group), escape(group.tabs.join(QStringLiteral(" · ")))});
+    for (const UiSpec::DockGroup &group : UiSpec::bottomDockGroups()) {
+        panels.append({QStringLiteral("Bottom dock (%1)").arg(escape(group.group)),
+                       escape(group.tabs.join(QStringLiteral(" · ")))});
+    }
+    for (const UiSpec::RailPanel &rail : UiSpec::railPanels()) {
+        panels.append({escape(rail.panel),
+                       QStringLiteral("%1, %2px")
+                           .arg(escape(rail.opensAs))
+                           .arg(rail.defaultWidth)});
+    }
+    g.table({QStringLiteral("Where"), QStringLiteral("Panels")}, panels);
+    g.note(QStringLiteral(
+        "<b>Assets, Gallery and How To open over the canvas</b> rather than in the "
+        "dock, and each can be pinned. Three browsers each wanting 420px would make "
+        "the dock too wide for the page. Unpinned, a browser closes once you have "
+        "inserted something; pinned, it stays — which is what you want when you are "
+        "placing twenty."));
+}
+
+void theMenus(Guide &g)
+{
+    g.chapter(QStringLiteral("Every menu item"));
+    g.prose(QStringLiteral(
+        "All of them, in the order the menus list them. A command reachable from two "
+        "menus shows its shortcut in both places and is bound once."));
+    QVector<QStringList> rows;
+    for (const auto &item : menuItems())
+        rows.append({escape(item.first), kbd(item.second)});
+    g.table({QStringLiteral("Command"), QStringLiteral("Shortcut")}, rows);
+}
+
+void howDoI(Guide &g)
+{
+    g.chapter(QStringLiteral("How do I…?"));
+    g.prose(QStringLiteral(
+        "The same topics the <b>How To</b> panel carries — <b>Help ▸ How To "
+        "Panel</b> — where each one also has a <b>Do It</b> button that runs the "
+        "command it is about."));
+    for (const QString &group : Asset::howToGroups()) {
+        g.section(group);
+        for (const Asset::HowToTopic &topic : Asset::howToTopicsIn(group)) {
+            g.prose(QStringLiteral("<b>%1</b>").arg(escape(topic.title)));
+            QStringList steps;
+            for (const QString &step : topic.steps)
+                steps.append(escape(step));
+            g.list(steps, /*numbered=*/true);
+        }
+    }
+}
+
+void shortcuts(Guide &g)
+{
+    g.chapter(QStringLiteral("Keyboard shortcuts"));
+    g.prose(QStringLiteral(
+        "The whole register. Three of them differ from what a word processor would "
+        "do, and on purpose: <kbd>Ctrl+L</kbd> locks an object rather than aligning "
+        "text left, because that is the binding already in Jan's fingers; "
+        "<kbd>F9</kbd> recalculates a table, so Preflight is <kbd>Ctrl+F9</kbd>; and "
+        "<kbd>F5</kbd> and <kbd>F7</kbd> are Placeholder Text and Spell Check, "
+        "carried across from the app this one replaces."));
+
+    QVector<QStringList> rows;
+    for (const auto &item : menuItems()) {
+        if (!item.second.isEmpty())
+            rows.append({kbd(item.second), escape(item.first)});
+    }
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (!slot.key.isEmpty())
+            rows.append({kbd(slot.key), QStringLiteral("the %1 tool").arg(escape(slot.label))});
+    }
+    std::sort(rows.begin(), rows.end(),
+              [](const QStringList &a, const QStringList &b) { return a.at(1) < b.at(1); });
+    g.table({QStringLiteral("Keys"), QStringLiteral("Command")}, rows);
+}
+
+void assetsAndTemplates(Guide &g)
+{
+    g.chapter(QStringLiteral("Assets, templates and themes"));
+    g.prose(QStringLiteral(
+        "Everything in the browsers is <b>generated</b> rather than shipped as "
+        "artwork, which is why an asset arrives as real, editable objects and in "
+        "<b>your publication's own scheme colours</b> — change the scheme and the "
+        "asset changes with it."));
+
+    g.section(QStringLiteral("The Asset Browser"));
+    QVector<QStringList> categories;
+    for (Asset::Category category : Asset::categories()) {
+        const int count = Asset::items(category).size();
+        categories.append({escape(Asset::categoryName(category)),
+                           count > 0 ? QString::number(count) : QStringLiteral("yours")});
+    }
+    g.table({QStringLiteral("Category"), QStringLiteral("How many")}, categories);
+
+    g.section(QStringLiteral("The Gallery"));
+    QVector<QStringList> galleries;
+    for (Asset::GalleryCategory category : Asset::galleryCategories()) {
+        galleries.append({escape(Asset::galleryCategoryName(category)),
+                          QString::number(Asset::galleryItems(category).size())});
+    }
+    g.table({QStringLiteral("Category"), QStringLiteral("How many")}, galleries);
+
+    g.section(QStringLiteral("Design templates"));
+    QVector<QStringList> templates;
+    for (const Asset::Template &one : Asset::templates()) {
+        templates.append({escape(one.name), escape(one.family), escape(one.kind),
+                          QStringLiteral("%1 × %2 mm")
+                              .arg(qRound(one.page.width() * 25.4 / 72.0))
+                              .arg(qRound(one.page.height() * 25.4 / 72.0))});
+    }
+    g.table({QStringLiteral("Template"), QStringLiteral("Family"), QStringLiteral("Kind"),
+             QStringLiteral("Page")},
+            templates);
+
+    g.section(QStringLiteral("Theme layouts"));
+    g.prose(QStringLiteral("Pick a theme, pick what you want to make in it, and every "
+                           "layout arrives as a page in those colours and those two "
+                           "faces. Delete the pages you do not want."));
+    QVector<QStringList> themes;
+    for (const Asset::Theme &theme : Asset::themes()) {
+        themes.append({escape(theme.name), escape(theme.headingFamily),
+                       escape(theme.bodyFamily)});
+    }
+    g.table({QStringLiteral("Theme"), QStringLiteral("Headings"), QStringLiteral("Text")},
+            themes);
+
+    g.section(QStringLiteral("PagePlus templates"));
+    g.prose(QStringLiteral(
+        "Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant "
+        "when the archive is on the machine, with Serif's own preview for each. "
+        "Picking one <b>imports</b> it: the <code>.ppp</code> is opened read-only and "
+        "what comes out is a new, unsaved publication. Nothing from the pack is part "
+        "of this application — it is read from <code>~/serif-archive</code>, or from "
+        "wherever <code>PAGEDESIGNER_PAGEPLUS_TEMPLATES</code> points."));
+}
+
+void filesAndPreferences(Guide &g)
+{
+    g.chapter(QStringLiteral("Files, preferences and where everything is kept"));
+
+    g.section(QStringLiteral("What it opens and what it writes"));
+    g.table({QStringLiteral("Format"), QStringLiteral("Read"), QStringLiteral("Written")},
+            {{QStringLiteral("<code>.pagc</code> — this application's publication"),
+              QStringLiteral("versions 1, 2, 3 and 4"),
+              QStringLiteral("version %1").arg(Doc::PagcFile::currentVersion())},
+             {QStringLiteral("<code>.ppp</code> — Serif PagePlus"),
+              QStringLiteral("yes, read-only, onto a new publication"),
+              QStringLiteral("never")},
+             {QStringLiteral("PDF"), QStringLiteral("placed as content"),
+              QStringLiteral("PDF, and PDF/X-1, X-1a, X-3, X-4, X-5")},
+             {QStringLiteral("Pictures"),
+              QStringLiteral("PNG, JPEG, TIFF, BMP, GIF, WebP, SVG, PSD, camera RAW"),
+              QStringLiteral("PNG, JPEG, TIFF, GIF, BMP, WebP, SVG")},
+             {QStringLiteral("eBooks"), QStringLiteral("—"),
+              QStringLiteral("EPUB, reflowable or fixed-layout")},
+             {QStringLiteral("Other"), QStringLiteral("RTF, plain text, CSV, iCalendar"),
+              QStringLiteral("EPS, PowerPoint (for Canva)")}});
+    g.note(QStringLiteral(
+        "A publication saved by a <b>newer</b> version than yours is refused rather "
+        "than half-read. Half-reading loses the half it did not understand the next "
+        "time you save."));
+
+    g.section(QStringLiteral("Preferences"));
+    g.prose(QStringLiteral(
+        "<b>Tools ▸ Options</b>, in nine pages: General, Saving, Layout, Appearance, "
+        "Accessibility, Colour, Details, Updates and <b>Where</b> — which lists every "
+        "path below, on the machine, so you never have to guess."));
+    g.table({QStringLiteral("What"), QStringLiteral("Where")},
+            {{QStringLiteral("Settings"), QStringLiteral("<code>%1</code>")
+                                               .arg(escape(App::preferencesPath()))},
+             {QStringLiteral("Recovery copies"),
+              QStringLiteral("<code>%1</code>")
+                  .arg(escape(App::Session::recoveryDirectory()))},
+             {QStringLiteral("Your templates"),
+              QStringLiteral("<code>%1</code>").arg(escape(Asset::userTemplateDirectory()))},
+             {QStringLiteral("My Designs"),
+              QStringLiteral("<code>%1</code>").arg(escape(Asset::myDesignsPath()))},
+             {QStringLiteral("Bundled typefaces"),
+              QStringLiteral("<code>%1</code>")
+                  .arg(escape(App::Fonts::sessionFontDirectory()))}});
+    g.note(QStringLiteral(
+        "These follow your session's XDG directories rather than <code>$HOME</code>. "
+        "That is not pedantry: a session that sets "
+        "<code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would "
+        "otherwise get an application that starts, looks right, and silently has "
+        "defaults."));
+
+    g.section(QStringLiteral("Updates"));
+    g.prose(QStringLiteral(
+        "<b>Help ▸ Check for Updates</b> reads <code>%1</code> and compares it with "
+        "this build (%2). When there is an update and you are running out of a "
+        "checkout, it gives you the command that applies it.")
+                .arg(escape(App::Update::versionUrl()),
+                     escape(App::Update::installedVersion())));
+}
+
+void credits(Guide &g)
+{
+    g.chapter(QStringLiteral("Credits and licences"));
+    g.prose(QStringLiteral(
+        "This application is a <b>clean-room</b> reimplementation: it was written "
+        "against Serif's published user guides, which describe what each tool does, "
+        "and not against any Serif binary, code or artwork. Its icon set, its "
+        "textures, its assets and its file format are its own."));
+    g.list({QStringLiteral("<b>Qt 6</b> under the LGPL-3, dynamically linked."),
+            QStringLiteral("<b>%1 bundled typefaces</b>, every one under the SIL Open "
+                           "Font Licence 1.1 or the Apache Licence 2.0. The notice "
+                           "travels with them.")
+                .arg(App::Fonts::bundledFamilies().size()),
+            QStringLiteral("<b>Hunspell</b> and <b>LittleCMS</b> where the system has "
+                           "them; the application says so when it has not."),
+            QStringLiteral("<b>zlib</b>, for the ZIP containers EPUB and the Canva "
+                           "bridge are.")});
+    g.prose(QStringLiteral(
+        "The full list, with what is deliberately <i>not</i> included, is in "
+        "<code>docs/THIRD-PARTY.md</code>."));
+}
+
+// -------------------------------------------------------------------- output
+
+bool writeFile(const QString &path, const QString &text, QString *error)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        *error = QStringLiteral("%1: %2").arg(path, f.errorString());
+        return false;
+    }
+    f.write(text.toUtf8());
+    return true;
+}
+
+/** The same HTML, printed. `QTextDocument` understands the subset this guide
+ *  is written in, and `QPdfWriter` is the same Qt the application links — so
+ *  the PDF needs nothing on the machine that the application does not already
+ *  need. */
+bool writePdf(const QString &path, const QString &html, const QString &title,
+              QString *error)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QPdfWriter writer(path);
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout::Millimeter);
+    writer.setTitle(title);
+    writer.setCreator(QStringLiteral("just a... PAGEdesigner %1 (tools/guidegen)")
+                          .arg(QStringLiteral(PAGEDESIGNER_VERSION)));
+    QTextDocument document;
+    document.setHtml(html);
+    // Deliberately **not** setPageSize(): a QTextDocument that has been given
+    // one is already paginated and print() lays it out as-is, at whatever that
+    // size was — and the device's own width is in 1200-dpi units, so the guide
+    // came out as three enormous pages. Left unset, print() paginates to the
+    // writer's A4.
+    document.print(&writer);
+    if (!QFileInfo(path).isFile() || QFileInfo(path).size() == 0) {
+        *error = QStringLiteral("%1 came out empty").arg(path);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char *argv[])
+{
+    // QGuiApplication and not QCoreApplication: QTextDocument lays text out,
+    // which needs a font database. Offscreen, so this runs with no display.
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator"));
+    QCoreApplication::setApplicationName(QStringLiteral("PAGEdesigner"));
+
+    const QStringList args = QCoreApplication::arguments();
+    if (args.size() < 2) {
+        QTextStream(stderr) << "usage: guidegen <repository root> [--check]\n";
+        return 2;
+    }
+    const QString root = args.at(1);
+    const bool check = args.contains(QStringLiteral("--check"));
+
+    QString error;
+    if (!UiSpec::load(&error)) {
+        QTextStream(stderr) << "guidegen: " << error << '\n';
+        return 1;
+    }
+    App::Fonts::loadBundled();
+
+    // --- the User Guide ---
+    Guide manual(
+        QStringLiteral("just a… PAGEdesigner — User Guide"),
+        QStringLiteral(
+            "Desktop publishing on Linux: lay a page out, flow text through linked "
+            "frames, place and crop pictures, build tables and calendars, check the "
+            "job, and publish a PDF a printer will accept."));
+    manual.chapter(QStringLiteral("What this is"));
+    manual.prose(QStringLiteral(
+        "A page-layout application. You put <b>frames</b> on a <b>page</b>, fill them "
+        "with text and pictures, and the result is a press sheet rather than a "
+        "screen: it counts in points and millimetres, it holds CMYK and spot colour "
+        "without converting either, and it knows about bleed, overprint and "
+        "imposition."));
+    manual.prose(QStringLiteral(
+        "It is a rebuild of the working style of Serif PagePlus X9 — the same tools "
+        "in the same places — carrying over everything the Python PAGEdesigner added "
+        "on top of it. It opens the <code>.pagc</code> publications you have already "
+        "saved, and it reads Serif <code>.ppp</code> publications without ever "
+        "writing to one."));
+    manual.chapter(QStringLiteral("Starting a publication"));
+    manual.prose(QStringLiteral(
+        "The <b>Startup Assistant</b> is what opens first, and <b>Help ▸ Welcome "
+        "Screen</b> brings it back. Untick <i>Show this when PAGEdesigner opens</i> "
+        "if you would rather it did not."));
+    QStringList routes;
+    for (const QString &route : QStringList{
+             QStringLiteral("<b>Open</b> — what you were working on, and Browse for "
+                            "anything else. A file that has moved is shown and greyed "
+                            "rather than quietly dropped."),
+             QStringLiteral("<b>New Publication</b> — the page before the publication: "
+                            "a type, a size from the stock table, and an orientation."),
+             QStringLiteral("<b>Templates</b> — the design templates by family and "
+                            "kind, the theme layouts, your own saved templates, and "
+                            "the PagePlus pack when its archive is on the machine."),
+             QStringLiteral("<b>Learn</b> — the How To topics, and this guide."),
+             QStringLiteral("<b>News</b> — what this version brought.")})
+        routes.append(route);
+    manual.list(routes);
+    manual.prose(QStringLiteral(
+        "The <b>search box</b> reaches all of it at once: a publication's name, a page "
+        "size — typing <code>210 297</code> finds the A4 layouts — or a template's "
+        "name."));
+
+    theWindow(manual);
+    howDoI(manual);
+    assetsAndTemplates(manual);
+    theMenus(manual);
+    shortcuts(manual);
+    filesAndPreferences(manual);
+    credits(manual);
+
+    // --- the Quick Start ---
+    Guide quick(QStringLiteral("just a… PAGEdesigner — Quick Start"),
+                QStringLiteral("Six things, and you have made something."));
+    quick.chapter(QStringLiteral("Six things first"));
+    quick.list(
+        {QStringLiteral("<b>Start from a template.</b> The Startup Assistant opens on "
+                        "Templates; pick a family, pick a layout, pick a theme in the "
+                        "preview pane, and click <i>Start from this template</i>."),
+         QStringLiteral("<b>Type over the words.</b> Double-click any text to get a "
+                        "caret. <kbd>F5</kbd> fills a frame with placeholder copy if "
+                        "you would rather see the shape first."),
+         QStringLiteral("<b>Drop your pictures in.</b> Drag a file onto one of the "
+                        "grey placeholder frames, or <b>Insert ▸ Picture ▸ From "
+                        "File</b>. Drag inside the frame to move the picture within "
+                        "it."),
+         QStringLiteral("<b>Change every colour at once.</b> The Schemes panel: one "
+                        "click repaints the whole publication, because the objects "
+                        "hold scheme <i>numbers</i> rather than colours."),
+         QStringLiteral("<b>Check it.</b> <b>File ▸ Preflight Check</b>, or the dot in "
+                        "the status bar. Every issue is clickable and turns to the "
+                        "thing at fault."),
+         QStringLiteral("<b>Publish it.</b> <b>File ▸ Export ▸ PDF</b>, or <b>Print/PDF "
+                        "Preview</b> first to see the sheets exactly as they will come "
+                        "out.")},
+        /*numbered=*/true);
+    quick.chapter(QStringLiteral("Where to look next"));
+    QStringList next;
+    for (const Asset::HowToTopic &topic : Asset::howToTopicsIn(QStringLiteral("Starting out")))
+        next.append(QStringLiteral("<b>%1</b> — %2").arg(escape(topic.title),
+                                                          escape(topic.steps.value(0))));
+    quick.list(next);
+    quick.prose(QStringLiteral(
+        "The <b>How To</b> panel — <b>Help ▸ How To Panel</b> — has %1 of these, each "
+        "with a <i>Do It</i> button that runs the command it is about. The full "
+        "guide is <b>Help ▸ User Guide</b> or <kbd>F1</kbd>.")
+                    .arg(Asset::howToTopics().size()));
+
+    const QString directory = root + QStringLiteral("/docs/guide");
+    const struct
+    {
+        QString stem;
+        QString title;
+        QString html;
+    } documents[] = {
+        {QStringLiteral("manual"), QStringLiteral("just a... PAGEdesigner User Guide"),
+         manual.html()},
+        {QStringLiteral("quickstart"),
+         QStringLiteral("just a... PAGEdesigner Quick Start"), quick.html()},
+    };
+
+    if (check) {
+        // The lint: the guide on disk is the guide this build would write. It
+        // only checks the HTML — a PDF carries a creation date and so is never
+        // byte-identical twice, which would make a check of it a check of the
+        // clock.
+        for (const auto &document : documents) {
+            const QString path =
+                QStringLiteral("%1/%2.html").arg(directory, document.stem);
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) {
+                QTextStream(stderr)
+                    << "guidegen --check: " << path
+                    << " is missing. Run: cmake --build build --target guides\n";
+                return 1;
+            }
+            if (QString::fromUtf8(f.readAll()) != document.html) {
+                QTextStream(stderr)
+                    << "guidegen --check: " << path
+                    << " is not what this build would write. Run: cmake --build build "
+                       "--target guides\n";
+                return 1;
+            }
+        }
+        QTextStream(stdout) << "guidegen: both guides are current\n";
+        return 0;
+    }
+
+    for (const auto &document : documents) {
+        const QString html = QStringLiteral("%1/%2.html").arg(directory, document.stem);
+        const QString pdf = QStringLiteral("%1/%2.pdf").arg(directory, document.stem);
+        if (!writeFile(html, document.html, &error)) {
+            QTextStream(stderr) << "guidegen: " << error << '\n';
+            return 1;
+        }
+        if (!writePdf(pdf, document.html, document.title, &error)) {
+            QTextStream(stderr) << "guidegen: " << error << '\n';
+            return 1;
+        }
+        QTextStream(stdout) << "guidegen: wrote " << html << " and " << pdf << '\n';
+    }
+    return 0;
+}

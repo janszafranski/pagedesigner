@@ -11,6 +11,45 @@ check, and publish a press-ready PDF.
 
 ## Status
 
+**P9 is done, and it was the last planned phase: you can install it, open your
+own publications, and reach for it.**
+
+The way in is a **Startup Assistant** with X9's five routes and a keyword
+search that reaches publication names, page sizes — typing `210 297` finds the
+A4 layouts either way up — and template names. Behind it: **eighteen design
+templates**, ported layout for layout from the Python PAGEdesigner and set in
+*scheme numbers* rather than fixed colours, so a **theme** is a one-click
+repaint and not eighteen redrawings; **fourteen themes**; and Jan's **698
+PagePlus X8 Premium templates** with Serif's own preview for each, read from
+the archive on his disk and never shipped.
+
+Three browsers that open over the canvas and can be pinned — the **Asset
+Browser** (seven categories, everything generated from the Smart Shape table
+and the texture library, so there is nothing to licence and an asset arrives as
+real editable objects in your own scheme colours), the **Gallery** (logos,
+flashes and decorative frames, each arriving grouped), and **How To** (24 task
+topics, each with a *Do It* button that runs the command it is about).
+
+Around them, the things that make an application an application: **Options** in
+nine pages, the last of which lists where every file on the machine is;
+**autosave and crash recovery**; **saved workspace layouts** and
+restore-last-session; the **Help menu item for item** with Buy Me a Coffee
+last; **64 bundled typefaces** compiled in *and* installed; a **35-page User
+Guide and a Quick Start, generated from the application's own specification**
+so they cannot describe a window this build no longer has; **Check for
+Updates**; and an **installer** whose destinations come from the collection's
+own XDG resolver — found rather than copied — with `--where`, `--check` and an
+uninstaller that takes the application away and leaves your work.
+
+Two assertions worth the space they take: **keyboard parity is asserted**, not
+hoped — every binding in the specification is on its action and no two commands
+claim the same keys, tool keys included — and a **100-page publication** is
+built, saved, reopened and redrawn in a test that asserts turning to pages
+81–100 is no slower than turning to pages 1–20.
+
+`docs/FEATURE-PARITY.md` §M is the honest list of what is still owed, and a
+test asserts the window's disabled commands are exactly the first four of it.
+
 **P8 is done: the output.** For a page-layout application this is not an
 afterthought, it is the product, and the test of it is a file a printer
 accepts.
@@ -282,8 +321,25 @@ ctest --test-dir build                      # lints, the model, the running wind
 cmake --install build --prefix ~/.local     # binary, .desktop, MIME, icon
 ```
 
-Needs Qt 6.5 or newer with Widgets, Svg, PrintSupport, Pdf and Test. To build
-only the generators — which need nothing but CMake and a C++17 compiler —
+Or, the supported way, which puts it where your desktop session will find it:
+
+```sh
+cmake -S . -B build && cmake --build build
+./install.sh                # install or upgrade
+./install.sh --where        # print the destinations, and where each came from
+./install.sh --check        # does the install match this checkout, and is it
+                            # where your session looks?
+./uninstall.sh              # take it away, and leave your work
+```
+
+The destinations are resolved from the desktop **session's** environment and
+never from the shell the installer runs in, by the collection's own
+`tools/xdg-session-paths.sh` — *found* rather than copied, which is the JAN-78
+fix as this project was asked to make it. `tools/session-paths.sh` says why,
+and `./install.sh --where` says which copy it used.
+
+Needs Qt 6.5 or newer with Widgets, Network, Svg, PrintSupport, Pdf and Test.
+To build only the generators — which need nothing but CMake and a C++17 compiler —
 configure with `-DPAGEDESIGNER_BUILD_APP=OFF`.
 
 Reading a Serif `.ppp` additionally needs `python3` and Jan's `serif-linux`
@@ -299,6 +355,12 @@ generators are C++17 host tools built by the same CMake project.
 | `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 398 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
+| the specification, `app/src/asset/`, `app/src/app/` | `guidegen` | `docs/guide/` — the User Guide and the Quick Start, HTML and PDF |
+
+`guidegen` links the application's own core, which is what makes "the guide
+describes this build" true rather than hoped: a menu item added tomorrow is in
+the guide the next time `cmake --build build --target guides` runs, and
+`ctest -R guides-lint` fails while it is not.
 
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,

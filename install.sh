@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+# install.sh — just a... PAGEdesigner into the directories your session reads.
+# No root.
+#
+#   ./install.sh              install or upgrade
+#   ./install.sh --where      print the destinations, and where each came from
+#   ./install.sh --check      report whether the install matches this checkout
+#                             AND whether it is where your session will find it
+#   ./install.sh --uninstall  remove everything this script installs
+#   ./install.sh --help       this text
+#
+# Build first — this installs `build/app/pagedesigner`, it does not compile it:
+#
+#   cmake -S . -B build && cmake --build build && ctest --test-dir build
+#
+# The destinations are resolved from the desktop **SESSION's** environment,
+# never from this shell's, by the collection's own
+# `tools/xdg-session-paths.sh` — found rather than copied. `tools/session-paths.sh`
+# explains why that distinction is load-bearing, and JAN-78 is the five
+# installers it had already bitten.
+set -euo pipefail
+
+SRC="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+log()  { printf '\033[1;36m::\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
+
+[ "${EUID:-$(id -u)}" -eq 0 ] && die "Run as your normal user, not root."
+
+CHECK=0
+WHERE=0
+UNINSTALL=0
+for arg in "$@"; do
+    case "$arg" in
+        --check) CHECK=1 ;;
+        --where) WHERE=1 ;;
+        --uninstall) UNINSTALL=1 ;;
+        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "unknown option: $arg (try --help)" ;;
+    esac
+done
+
+# A reference build (--check) runs this same script into a throwaway tree, so
+# it must not touch the real menu, the icon cache or fontconfig.
+REFERENCE="${PAGEDESIGNER_REFERENCE_BUILD:-}"
+
+# shellcheck source=tools/session-paths.sh
+. "$SRC/tools/session-paths.sh"
+pd_resolve_session_paths "$SRC" || exit 1
+
+# QGuiApplication::setDesktopFileName() in app/src/main.cpp says
+# "pagedesigner", so that is the stem of the entry: a compositor matches the
+# running window to the file by that name, and a mismatch is a window with the
+# wrong icon in its own taskbar group.
+ID=pagedesigner
+LABEL="just a... PAGEdesigner"
+BIN="$XDGS_BIN_DIR"
+DATA="$XDGS_DATA_HOME/$ID"
+APPS="$XDGS_DATA_HOME/applications"
+MIME="$XDGS_DATA_HOME/mime"
+ICONS="$XDGS_DATA_HOME/icons/hicolor"
+DESKTOP="$APPS/$ID.desktop"
+FONTDIR="$XDGS_DATA_HOME/fonts/just-a-pagedesigner"
+SIZES=(32 48 64 128 256)
+VERSION="$(cat "$SRC/VERSION")"
+EXE="$SRC/build/app/$ID"
+
+# Ask the installed binary where it keeps its files, under the roots the
+# SESSION resolves rather than this shell's. Offscreen, because QApplication
+# aborts outright with no display and an installer is very often run from a
+# terminal that has none.
+app_paths() {
+    QT_QPA_PLATFORM=offscreen \
+    XDG_CONFIG_HOME="$XDGS_CONFIG_HOME" \
+    XDG_DATA_HOME="$XDGS_DATA_HOME" \
+        "$BIN/$ID" --paths 2>/dev/null
+}
+app_path_of() { app_paths | sed -n "s/^$1\\t//p"; }
+
+# --------------------------------------------------------------------- --where
+
+if [ "$WHERE" = 1 ]; then
+    printf '%s %s destinations:\n' "$LABEL" "$VERSION"
+    xdg_session_paths_report
+    echo
+    printf '  %-14s %s\n' 'command'   "$BIN/$ID"
+    printf '  %-14s %s\n' 'payload'   "$DATA"
+    printf '  %-14s %s\n' 'menu'      "$DESKTOP"
+    printf '  %-14s %s\n' 'file types' "$MIME/packages/$ID.xml"
+    printf '  %-14s %s\n' 'icons'     "$ICONS/<size>/apps/$ID.png"
+    printf '  %-14s %s\n' 'fonts'     "$FONTDIR"
+    echo
+    # This script writes no settings at all; the application does, through
+    # QStandardPaths. Asking the installed binary is the only honest way to say
+    # where they go — and it is the question JAN-78 was about.
+    if [ -x "$BIN/$ID" ]; then
+        printf '  %-14s %s\n' 'settings' "$(app_path_of settings)"
+        printf '  %-14s %s\n' 'recovery' "$(app_path_of recovery)"
+        printf '  %-14s %s\n' 'templates' "$(app_path_of templates)"
+        printf '  %-14s   %s\n' '' 'from: the installed binary, asked directly'
+    else
+        printf '  %-14s %s\n' 'settings' "under $XDGS_CONFIG_HOME (install it and ask again)"
+    fi
+    echo
+    printf '  %-14s %s\n' 'resolver' "$PD_RESOLVER"
+    printf '  %-14s   %s\n' '' "source: the $PD_RESOLVER_SOURCE copy"
+    exit 0
+fi
+
+# ----------------------------------------------------------------- --uninstall
+
+if [ "$UNINSTALL" = 1 ]; then
+    log "Removing $LABEL"
+    rm -f "$BIN/$ID" "$DESKTOP" "$MIME/packages/$ID.xml"
+    rm -rf "$DATA" "$FONTDIR"
+    for size in "${SIZES[@]}"; do
+        rm -f "$ICONS/${size}x${size}/apps/$ID.png"
+    done
+    rm -f "$ICONS/scalable/apps/$ID.svg"
+    if [ -z "$REFERENCE" ]; then
+        command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+        command -v update-mime-database >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
+        command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
+        command -v fc-cache >/dev/null && fc-cache -f "$XDGS_DATA_HOME/fonts" >/dev/null 2>&1 || true
+    fi
+    # Deliberately **not** the settings, the recovery copies, the saved
+    # templates or My Designs. An uninstall removes the application; it does
+    # not throw away the user's work or the preferences they will want back
+    # when they reinstall. Say where they are instead.
+    echo
+    log "Your settings, templates and designs are left where they are:"
+    printf '   %s\n' "$XDGS_CONFIG_HOME/justapagecreator"
+    printf '   %s\n' "$XDGS_DATA_HOME/justapagecreator"
+    printf '   %s\n' "Remove them by hand if you really mean to."
+    exit 0
+fi
+
+# --------------------------------------------------------------------- --check
+#
+# Three questions, and the third is the one that was never asked.
+#
+#   1. Does what is installed match this checkout? Answered by building a
+#      pristine reference install into a throwaway tree and comparing it file by
+#      file, so a file added to this script tomorrow is covered the day it is
+#      added rather than when somebody remembers to list it here.
+#   2. Is it in the directories this session reads, with nothing of this
+#      application orphaned in the ones it does not?
+#   3. Does the **installed binary** agree about where its settings go? Every
+#      check above would pass against an application that wrote its preferences
+#      into a directory nothing reads, which is the JAN-78 symptom exactly: it
+#      starts, it looks right, and it silently has defaults.
+
+if [ "$CHECK" = 1 ]; then
+    STALE=()
+    WORK="$(mktemp -d "${TMPDIR:-/tmp}/pagedesigner-check.XXXXXX")"
+    trap 'rm -rf "$WORK"' EXIT
+
+    if [ ! -x "$EXE" ]; then
+        STALE+=("$EXE is not built — run: cmake --build build")
+    else
+        if ! PAGEDESIGNER_REFERENCE_BUILD=1 \
+             XDG_SESSION_PATHS_HOME="$WORK" \
+             XDG_SESSION_PATHS_XDG_CONFIG_HOME="$WORK/config" \
+             XDG_SESSION_PATHS_XDG_DATA_HOME="$WORK/share" \
+             XDG_SESSION_PATHS_BIN_DIR="$WORK/bin" \
+             bash "$SRC/install.sh" >"$WORK/log" 2>&1; then
+            printf 'could not build a reference install:\n' >&2
+            cat "$WORK/log" >&2
+            exit 1
+        fi
+
+        # The menu entry embeds the install paths, so put the real ones back
+        # before comparing. Only the entries: they are the only text files here
+        # holding a path, and `sed -i` across a tree of PNGs is a way to corrupt
+        # one.
+        if [ -d "$WORK/share/applications" ]; then
+            find "$WORK/share/applications" -type f -exec \
+                sed -i "s|$WORK/bin|$BIN|g; s|$WORK/share|$XDGS_DATA_HOME|g" {} +
+        fi
+
+        compare_tree() { # compare_tree <reference dir> <live dir>
+            local reference="$1" live="$2" file relative
+            [ -d "$reference" ] || return 0
+            while IFS= read -r -d '' file; do
+                relative="${file#"$reference/"}"
+                if [ ! -e "$live/$relative" ]; then
+                    STALE+=("$live/$relative is missing")
+                elif ! cmp -s "$file" "$live/$relative"; then
+                    STALE+=("$live/$relative is not the version in this checkout")
+                fi
+            done < <(find "$reference" -type f -print0)
+        }
+        compare_tree "$WORK/share/$ID"               "$DATA"
+        compare_tree "$WORK/share/applications"      "$APPS"
+        compare_tree "$WORK/share/mime/packages"     "$MIME/packages"
+        compare_tree "$WORK/share/icons/hicolor"     "$ICONS"
+        compare_tree "$WORK/share/fonts/just-a-pagedesigner" "$FONTDIR"
+        compare_tree "$WORK/bin"                     "$BIN"
+    fi
+
+    # --- the destination question -------------------------------------------
+    if [ -x "$BIN/$ID" ]; then
+        settings="$(app_path_of settings)"
+        recovery="$(app_path_of recovery)"
+        if [ -z "$settings" ]; then
+            STALE+=("the installed $ID would not say where it keeps settings (--paths printed nothing)")
+        else
+            case "$settings" in
+                "$XDGS_CONFIG_HOME"/*) ;;
+                *) STALE+=("the installed $ID keeps settings in $settings, which is not under the config root your session reads ($XDGS_CONFIG_HOME)") ;;
+            esac
+        fi
+        case "${recovery:-}" in
+            '') ;;
+            "$XDGS_DATA_HOME"/*) ;;
+            *) STALE+=("the installed $ID keeps recovery copies in $recovery, which is not under the data root your session reads ($XDGS_DATA_HOME)") ;;
+        esac
+        # An install in a root the session does not read: the symptom this
+        # whole script exists to make impossible.
+        default_data="$XDGS_HOME/.local/share"
+        if [ "$default_data" != "$XDGS_DATA_HOME" ]; then
+            for orphan in "$default_data/$ID" "$default_data/applications/$ID.desktop"; do
+                [ -e "$orphan" ] && \
+                    STALE+=("$orphan is in a root your session does not read (it reads $XDGS_DATA_HOME)")
+            done
+        fi
+    else
+        STALE+=("the $ID command is not at $BIN/$ID")
+    fi
+
+    # --- the resolver question ----------------------------------------------
+    # The negative control lives in the resolver, which is the collection's
+    # file; this adds the one question that is about *this* repository — that
+    # the vendored fallback has not drifted from it.
+    if [ "$PD_RESOLVER_SOURCE" = "collection" ] && [ -r "$SRC/tools/vendor/xdg-session-paths.sh" ]; then
+        cmp -s "$PD_RESOLVER" "$SRC/tools/vendor/xdg-session-paths.sh" || \
+            STALE+=("tools/vendor/xdg-session-paths.sh has drifted from $PD_RESOLVER — re-copy it")
+    fi
+
+    if [ "${#STALE[@]}" -eq 0 ]; then
+        printf '%s %s matches this checkout and is where your session looks:\n' "$LABEL" "$VERSION"
+        xdg_session_paths_report
+        printf '  %-14s %s\n' 'command'  "$BIN/$ID"
+        printf '  %-14s %s\n' 'settings' "$(app_path_of settings)"
+        printf '  %-14s %s\n' 'resolver' "$PD_RESOLVER ($PD_RESOLVER_SOURCE)"
+        exit 0
+    fi
+
+    printf '%s: %s problem(s)\n' "$LABEL" "${#STALE[@]}" >&2
+    printf '  - %s\n' "${STALE[@]}" >&2
+    echo >&2
+    xdg_session_paths_report >&2
+    echo >&2
+    printf 'Fix it with:  bash %s/install.sh\n' "$SRC" >&2
+    exit 1
+fi
+
+# -------------------------------------------------------------------- install
+
+[ -x "$EXE" ] || die "$EXE is not built. Run:
+     cmake -S . -B build && cmake --build build"
+
+if [ -z "$REFERENCE" ]; then
+    printf '%s %s — installing for your session:\n' "$LABEL" "$VERSION"
+    xdg_session_paths_report
+    printf '  %-14s %s\n' 'resolver' "the $PD_RESOLVER_SOURCE copy"
+    echo
+fi
+
+log "Installing the application"
+# One file is the whole program: the specification, the 398 icons, the design
+# tokens and the 64 typefaces are all compiled in, so nothing in the source
+# tree is read at run time and an installed build is identical to a built one.
+install -Dm755 "$EXE" "$BIN/$ID"
+
+log "Installing the shared files"
+# The `.ppp` reader, which is a helper process rather than a second parser —
+# docs/FORMATS.md §4. PppImport::helperPath() looks beside the binary's data
+# first, which is here.
+install -Dm755 "$SRC/tools/ppp-read.py" "$DATA/ppp-read.py"
+# OFL-1.1 §2 wants the notice to travel with the faces, and the faces travel
+# inside the binary — so the notice has to be readable without opening it.
+install -Dm644 "$SRC/assets/fonts/README.txt" "$DATA/bundled-fonts.txt"
+printf '%s\n' "$VERSION" > "$DATA/VERSION"
+chmod 644 "$DATA/VERSION"
+# The guides, where App::Collection::guidePath() looks for them.
+for guide in manual.pdf manual.html quickstart.pdf quickstart.html; do
+    [ -f "$SRC/docs/guide/$guide" ] && install -Dm644 "$SRC/docs/guide/$guide" "$DATA/$guide"
+done
+
+log "Installing the bundled typefaces"
+# Into the session's font directory, so **every** program on the machine sees
+# them — which is a different job from compiling them into the binary. That one
+# is what makes the font picker mean the same thing before anything is
+# installed; this one is what makes a `.pagc` openable in anything else.
+install -d "$FONTDIR"
+for face in "$SRC/assets/fonts"/*.ttf "$SRC/assets/fonts"/*.otf; do
+    [ -f "$face" ] || continue
+    install -Dm644 "$face" "$FONTDIR/$(basename "$face")"
+done
+install -Dm644 "$SRC/assets/fonts/README.txt" "$FONTDIR/README.txt"
+if [ -z "$REFERENCE" ]; then
+    command -v fc-cache >/dev/null && fc-cache -f "$FONTDIR" >/dev/null 2>&1 || true
+fi
+
+# Jan's own licensed typefaces — 817 of them — through the collection's shared
+# function: they belong to the whole suite rather than to this application, so
+# any one installer putting them in place is enough and six copies of the logic
+# would be five too many. Skipped silently when the collection is not on the
+# machine, because they are not in this repository either.
+#
+# In a subshell, and with the names that function expects rather than the ones
+# this script uses. Two of them differ and both matter: its `DATA` is the data
+# *root* where this script's is the payload directory, and its `JACA_SELF` is
+# the checkout whose `assets/fonts` it reads — which has to be the collection's
+# 817 and not this repository's 64, or it would install the bundled faces a
+# second time under another name.
+if pd_source_install_common "$SRC"; then
+    collection="$(cd -- "$(dirname -- "$PD_INSTALL_COMMON")/.." && pwd)"
+    (
+        JACA_SELF="$collection"
+        JACA_ID="$ID"
+        JACA_LABEL="$LABEL"
+        JACA_REFERENCE="$REFERENCE"
+        DATA="$XDGS_DATA_HOME"
+        jaca_install_licensed_fonts
+    ) || warn "the collection's licensed typefaces could not be installed; the 64 bundled with this application are in place either way"
+fi
+
+log "Installing the icon"
+# Rasterised by the application itself, which links Qt's SVG renderer — rather
+# than by whichever of rsvg-convert, inkscape or magick happens to be on the
+# machine.
+install -Dm644 "$SRC/assets/brand/icon.svg" "$ICONS/scalable/apps/$ID.svg"
+for size in "${SIZES[@]}"; do
+    install -d "$ICONS/${size}x${size}/apps"
+    if ! QT_QPA_PLATFORM=offscreen "$EXE" \
+            --write-icon "$size:$ICONS/${size}x${size}/apps/$ID.png" 2>/dev/null; then
+        warn "could not write the ${size}px icon; the scalable one still works"
+    fi
+done
+if [ -z "$REFERENCE" ]; then
+    command -v gtk-update-icon-cache >/dev/null && \
+        gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
+fi
+
+log "Installing the menu entry and the file types"
+install -d "$APPS"
+# The shipped entry says `Exec=pagedesigner`, which only works if the command
+# directory is on PATH — and a desktop launcher often has a shorter PATH than
+# your shell. The absolute path goes in, the way every other installer here
+# does it.
+sed -e "s|^Exec=$ID|Exec=$BIN/$ID|" -e "s|^TryExec=$ID|TryExec=$BIN/$ID|" \
+    "$SRC/packaging/$ID.desktop" > "$DESKTOP"
+chmod 644 "$DESKTOP"
+install -Dm644 "$SRC/packaging/$ID-mime.xml" "$MIME/packages/$ID.xml"
+if [ -z "$REFERENCE" ]; then
+    command -v update-mime-database    >/dev/null && update-mime-database "$MIME" 2>/dev/null || true
+    command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
+    command -v xdg-mime >/dev/null && \
+        xdg-mime default "$ID.desktop" application/x-pagedesigner-publication 2>/dev/null || true
+fi
+
+if [ -z "$REFERENCE" ]; then
+    echo
+    log "Done. Open \"$LABEL\" from your menu, or run: $ID"
+    # `command -v pagedesigner` asks about *this* shell's PATH; what matters is
+    # whether the command directory is on it, which is the same question
+    # without the detour through whatever else is named pagedesigner.
+    case ":$PATH:" in
+        *":$BIN:"*) ;;
+        *) warn "$BIN is not on your PATH yet — the menu entry still works, or run:"
+           warn "  $BIN/$ID" ;;
+    esac
+    log "To confirm it landed where your session looks:  bash $SRC/install.sh --check"
+fi

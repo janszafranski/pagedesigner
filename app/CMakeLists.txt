@@ -372,6 +372,29 @@ set_target_properties(pagedesigner PROPERTIES
     MACOSX_BUNDLE OFF
     OUTPUT_NAME pagedesigner)
 
+# ----------------------------------------------------------------- guidegen
+# The User Guide and the Quick Start, generated — docs/CARRY-OVER.md §1 asks
+# for the documentation that already exists to be *regenerated against this
+# application* rather than rewritten, and a manual maintained by hand describes
+# the application as it was on the day somebody last read it.
+#
+# It lives here rather than in tools/ because it links `pagedesigner-core`:
+# that is what makes "the guide describes this build" true rather than hoped —
+# the menus, the shortcuts, the tools, the templates and the paths in it are
+# read out of the same code the window is built from.
+qt_add_executable(guidegen ${CMAKE_SOURCE_DIR}/tools/guidegen/main.cpp)
+target_link_libraries(guidegen PRIVATE pagedesigner-core)
+
+# Not ALL: writing four files into docs/ on every build would make every build
+# dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
+# fails when they are stale, which is the same bargain the spec and the icons
+# strike from the other side.
+add_custom_target(guides
+    COMMAND guidegen ${CMAKE_SOURCE_DIR}
+    DEPENDS guidegen
+    COMMENT "guidegen: regenerating docs/guide/"
+    VERBATIM)
+
 # -------------------------------------------------------------------- install
 include(GNUInstallDirs)
 
@@ -381,6 +404,14 @@ install(TARGETS pagedesigner RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # place PppImport::helperPath() looks after the binary's own directory.
 install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/ppp-read.py
         DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
+
+# The guides, where App::Collection::guidePath() looks for them.
+install(FILES ${CMAKE_SOURCE_DIR}/docs/guide/manual.html
+              ${CMAKE_SOURCE_DIR}/docs/guide/manual.pdf
+              ${CMAKE_SOURCE_DIR}/docs/guide/quickstart.html
+              ${CMAKE_SOURCE_DIR}/docs/guide/quickstart.pdf
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner
+        OPTIONAL)
 
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/pagedesigner.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
