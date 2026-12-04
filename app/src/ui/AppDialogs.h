@@ -1,0 +1,109 @@
+#pragma once
+
+#include "../app/Options.h"
+#include "../app/Session.h"
+
+#include <QString>
+#include <QStringList>
+
+class QWidget;
+
+namespace Doc {
+class Publication;
+class UndoStack;
+}
+
+// The windows parity section K puts in front of the user, and the small ones
+// sections A, C and E were still owing.
+//
+// Every one is a form over `app/src/app/` or over the publication, and none of
+// them works anything out: the Options dialog edits a copy of
+// `App::Preferences` and hands it back, the Resource Manager reads
+// `Publication::pictureReport()` and `Out::fontsUsed()`, the recovery dialog
+// reads `App::Session::pendingRecoveries()`. What a dialog says and what the
+// application does therefore cannot disagree.
+namespace AppDialogs {
+
+/** §14.26 **Options** — units, autosave interval, colour management,
+ *  appearance, accessibility and the snapping tolerance, in the pages the
+ *  specification names, plus §14.12's User Details and the update source.
+ *
+ *  Edits a copy and returns it, so Cancel is Cancel. Returns false when the
+ *  user cancelled; @a preferences is untouched in that case. */
+bool options(QWidget *parent, App::Preferences *preferences,
+             const QString &openOnPage = QString());
+
+/** §14.20 **Resource Manager** — every picture and every font the publication
+ *  uses, with where each is and what state it is in.
+ *
+ *  A second view of what the Images panel shows, plus the fonts, which is why
+ *  it reads the same model rather than walking the publication itself. */
+void resourceManager(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** §14.25 **BookPlus** — separate publications as chapters: shared styles and
+ *  palettes, book-wide numbering, a book-wide contents list, and output to
+ *  print or PDF.
+ *
+ *  Returns the path of the book file it saved, or empty. */
+QString bookPlus(QWidget *parent, Doc::Publication *publication);
+
+/** Help ▸ **About**. */
+void about(QWidget *parent);
+
+/** Help ▸ **Check for Updates**. Asks the repository and says what it found,
+ *  with the command that updates this machine when there is one. @a quiet
+ *  shows nothing when there is no update — which is what the check on launch
+ *  wants. Returns true when an update is available. */
+bool checkForUpdates(QWidget *parent, bool quiet = false);
+
+/** Help ▸ **Settings** — the update source, and the one preference the Python
+ *  app's own Settings dialog carried. Opens §14.26 on its Updates page, so
+ *  there is one dialog and not two. */
+void updateSettings(QWidget *parent);
+
+/** Crash recovery (parity C). Offers every copy a run that did not close
+ *  cleanly left behind. Returns the paths the user chose to open, in order;
+ *  the ones they discarded are gone by the time it returns. */
+QStringList recoverPublications(QWidget *parent);
+
+/** File ▸ **Save as Template**. Asks for a name, writes the publication into
+ *  the user template directory, and returns its path. */
+QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication);
+
+/** File ▸ **Properties** — the publication's own facts: its page setup, its
+ *  counts, its fonts, its colours, where it lives and how big it is. */
+void publicationProperties(QWidget *parent, const Doc::Publication *publication);
+
+/** View ▸ Workspace ▸ **Save Layout** and **Manage Layouts**. The save form
+ *  returns the name, or empty; the manager returns the layout to apply, or
+ *  empty when nothing changed. */
+QString saveLayout(QWidget *parent, const QByteArray &state, const QByteArray &geometry);
+QString manageLayouts(QWidget *parent);
+
+/** Insert ▸ **Date and Time**: which format, and whether it updates. Returns
+ *  the text to insert, or empty when cancelled. @a updating says whether the
+ *  caller should make it a field that re-reads the clock. */
+QString dateAndTime(QWidget *parent, bool *updating = nullptr);
+
+/** Insert ▸ **Symbol**: a character map over the publication's own font.
+ *  Returns the character, or empty. */
+QString symbol(QWidget *parent, const QString &family);
+
+/** Insert ▸ **Variable** ▸ New: the name and the value of a publication
+ *  variable. Returns the name, or empty. */
+QString newVariable(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** §14.12 **User Details** on its own, for the Insert ▸ User Detail submenu's
+ *  "Edit Details…". Opens §14.26 on its Details page. */
+void userDetails(QWidget *parent);
+
+/** Insert ▸ **Cross-reference**: which page, paragraph or contents entry to
+ *  point at, and what the reference says. Returns the text to insert and sets
+ *  @a link to the `#page` the reference goes to. */
+QString crossReference(QWidget *parent, const Doc::Publication *publication, QString *link);
+
+/** Tools ▸ **Launch Another just a… App**: offered as a menu by the window, so
+ *  this is only the "it is not installed" explanation. */
+void siblingNotInstalled(QWidget *parent, const QString &name);
+
+} // namespace AppDialogs

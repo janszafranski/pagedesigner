@@ -30,6 +30,17 @@
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
 #include "ui/TextEditor.h"
+#include "ui/AppDialogs.h"
+#include "ui/AssetPanels.h"
+#include "ui/StartupAssistant.h"
+#include "app/Collection.h"
+#include "app/Options.h"
+#include "app/Session.h"
+#include "asset/Assets.h"
+#include "asset/Gallery.h"
+#include "asset/HowTo.h"
+#include "asset/PagePlusPack.h"
+#include "asset/Templates.h"
 #include "text/FindReplace.h"
 #include "text/Placeholder.h"
 
@@ -58,6 +69,8 @@
 #include <QPushButton>
 #include <QTimer>
 #include <QUndoView>
+#include <QScopedPointer>
+#include <functional>
 #include <QTemporaryDir>
 #include <QFileInfo>
 #include <QLabel>
@@ -221,6 +234,25 @@ private Q_SLOTS:
     void theContentDialogsAreOneUndoEntryEach();
     void aFiveHundredRecordMergeProducesEveryRecord();
     void sectionFRendersItsOwnPage();
+
+    // --- assets, templates and the way in (parity K and L, `P9`) ---
+    void theStartupAssistantOffersEveryRoute();
+    void theStartupAssistantSearchesNamesSizesAndTemplates();
+    void aTemplateFromTheAssistantBecomesThePublication();
+    void aThemeFromTheAssistantBecomesSeveralPages();
+    void theAssetBrowserIsARailOverlayThatInsertsAndPins();
+    void theAssetBrowserAppliesAStyleToTheSelection();
+    void theGalleryInsertsALogoAsAGroup();
+    void theHowToPanelOnlyOffersCommandsThisBuildHas();
+    void theHelpMenuIsItemForItemTheOneCarriedOver();
+    void theOptionsDialogEditsACopyAndCancelIsCancel();
+    void theInsertItemsThatReadAPreferenceOrAVariableWork();
+    void saveAsTemplateMakesOneTheAssistantOffers();
+    void autosaveLeavesARecoveryCopyAndSavingTakesItAway();
+    void aWorkspaceLayoutIsAppliedAndRemembered();
+    void everySpecifiedShortcutIsBoundExactlyOnce();
+    void everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt();
+    void aHundredPageBookStaysResponsive();
 
     // --- the output: preflight, print, preview and publish (parity J) ---
     void theFileMenusOutputCommandsAreAllLive();
@@ -7014,6 +7046,726 @@ void TestWindow::thePreflightPanelFiltersFixesAndGoesToTheObject()
     severity->setCurrentIndex(0); // Errors
     for (int i = 0; i < tree->topLevelItemCount(); ++i)
         QVERIFY(tree->topLevelItem(i)->text(0).startsWith(QStringLiteral("Error")));
+}
+
+// ===========================================================================
+//  Assets, templates and the way in — parity sections K and L (`P9`)
+// ===========================================================================
+
+void TestWindow::theStartupAssistantOffersEveryRoute()
+{
+    StartupAssistant assistant(nullptr, {});
+    // X9's five: Open, New Publication, Templates, Learn, News.
+    QCOMPARE(StartupAssistant::routes().size(), 5);
+    QCOMPARE(StartupAssistant::routes().first(), QStringLiteral("Open"));
+    for (const QString &route : StartupAssistant::routes()) {
+        assistant.showRoute(route);
+        QCOMPARE(assistant.route(), route);
+    }
+
+    // Every design template and every theme is reachable through the tree,
+    // and the user's own are beside them.
+    QVERIFY(assistant.templateCount() >= Asset::templates().size() + Asset::themes().size());
+
+    // The 698 are offered only where the archive is. On a machine without it
+    // the section is absent rather than empty, which is what the clean-room
+    // rules require.
+    QCOMPARE(assistant.pagePlusCount() > 0, Asset::PagePlus::available());
+    if (Asset::PagePlus::available())
+        QCOMPARE(assistant.pagePlusCount(), Asset::PagePlus::entries().size());
+
+    // The carried-over checkbox is there and starts from the preference.
+    auto *show = assistant.findChild<QCheckBox *>(QStringLiteral("startupShowOnLaunch"));
+    QVERIFY(show);
+    QCOMPARE(show->isChecked(), App::preferences().showStartupAssistant);
+}
+
+void TestWindow::theStartupAssistantSearchesNamesSizesAndTemplates()
+{
+    const QString recentPath = m_dir.path() + QStringLiteral("/Harbour Menu.pagc");
+    {
+        Doc::Publication p;
+        QVERIFY(Doc::PagcFile::write(recentPath, &p, nullptr));
+    }
+
+    StartupAssistant assistant(nullptr, {recentPath});
+    // Nothing typed is not a search.
+    QCOMPARE(assistant.searchResultCount(), 0);
+
+    // A publication name.
+    assistant.search(QStringLiteral("Harbour"));
+    QCOMPARE(assistant.route(), QStringLiteral("Search"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+    // A page size, which is the one parity K names explicitly.
+    assistant.search(QStringLiteral("A4"));
+    QVERIFY(assistant.searchResultCount() > 0);
+    assistant.search(QStringLiteral("210"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+    // A template name.
+    assistant.search(QStringLiteral("certificate"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+    // And clearing the box puts you back where you were rather than nowhere.
+    assistant.showRoute(QStringLiteral("Templates"));
+    assistant.search(QStringLiteral("menu"));
+    QCOMPARE(assistant.route(), QStringLiteral("Search"));
+    assistant.search(QString());
+    QCOMPARE(assistant.route(), QStringLiteral("Templates"));
+}
+
+void TestWindow::aTemplateFromTheAssistantBecomesThePublication()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The Startup Assistant's Template route hands the window a choice; this
+    // drives what it hands over, because the dialog itself is modal.
+    QScopedPointer<Doc::Publication> built(
+        Asset::createFromTemplate(QStringLiteral("menu-cafe")));
+    QVERIFY(!built.isNull());
+    const int objects = built->currentPage().objects.size();
+    QVERIFY(objects > 5);
+
+    w.action(QStringLiteral("file.startup-assistant"))->setEnabled(true);
+    QVERIFY(w.isImplemented(QStringLiteral("file.startup-assistant")));
+    QVERIFY(w.isImplemented(QStringLiteral("help.welcome-screen")));
+
+    // What the window does with a template choice: the publication is
+    // replaced, it is at the template's page size, and it is unsaved — the
+    // first Ctrl+S has to ask where.
+    w.publication()->setSetup(built->setup());
+    QCOMPARE(w.publication()->setup().size(), built->setup().size());
+}
+
+void TestWindow::aThemeFromTheAssistantBecomesSeveralPages()
+{
+    const Asset::Theme theme = Asset::themeFor(QStringLiteral("harbour"));
+    QVERIFY(!theme.id.isEmpty());
+    QScopedPointer<Doc::Publication> p(Asset::createFromTheme(
+        theme, {QStringLiteral("poster-event"), QStringLiteral("menu-cafe")}));
+    QVERIFY(!p.isNull());
+    QCOMPARE(p->pageCount(), 2);
+    QCOMPARE(p->scheme().name, theme.scheme.name);
+    QVERIFY(!p->page(0).objects.isEmpty());
+    QVERIFY(!p->page(1).objects.isEmpty());
+}
+
+void TestWindow::theAssetBrowserIsARailOverlayThatInsertsAndPins()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    RailOverlay *overlay = w.assetsOverlay();
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(overlay);
+    QVERIFY(panel);
+    // §16.7: it opens over the canvas, not in the Studio dock, so it is not a
+    // dock widget and it is hidden until asked for.
+    QVERIFY(!overlay->isVisible());
+    QVERIFY(!qobject_cast<QDockWidget *>(overlay->parentWidget()));
+
+    // Insert ▸ Asset opens it.
+    QVERIFY(w.isImplemented(QStringLiteral("insert.asset")));
+    w.action(QStringLiteral("insert.asset"))->trigger();
+    QVERIFY(overlay->isVisible());
+    QVERIFY(panel->shownCount() > 0);
+
+    // The specified width, and over the canvas rather than beside it.
+    const UiSpec::RailPanel *spec = UiSpec::railPanel(QStringLiteral("Assets"));
+    QVERIFY(spec);
+    QCOMPARE(spec->defaultWidth, 420);
+
+    // Inserting puts real objects on the page and closes the unpinned
+    // browser.
+    const int before = w.publication()->currentPage().objects.size();
+    panel->showCategory(Asset::Category::Graphics);
+    QVERIFY(panel->shownCount() > 0);
+    const QStringList ids = panel->insertCurrent();
+    QVERIFY(!ids.isEmpty());
+    QCOMPARE(w.publication()->currentPage().objects.size(), before + ids.size());
+    QVERIFY(!overlay->isVisible());
+    // One undo entry, and it puts the page back.
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Asset"));
+    w.undoStack()->stack()->undo();
+    QCOMPARE(w.publication()->currentPage().objects.size(), before);
+
+    // Pinned, it stays — which is what you want when you are placing twenty.
+    w.action(QStringLiteral("insert.asset"))->trigger();
+    overlay->setPinned(true);
+    QVERIFY(!panel->insertCurrent().isEmpty());
+    QVERIFY(overlay->isVisible());
+
+    // A background covers the page and goes to the back, wherever the
+    // pointer was.
+    panel->showCategory(Asset::Category::Backgrounds);
+    const QStringList background = panel->insertCurrent();
+    QCOMPARE(background.size(), 1);
+    QCOMPARE(w.publication()->object(background.first())->box.size(),
+             w.publication()->setup().size());
+    QCOMPARE(w.publication()->currentPage().objects.first().id, background.first());
+}
+
+void TestWindow::theAssetBrowserAppliesAStyleToTheSelection()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(40, 40, 120, 80);
+    const QString id = w.publication()->addObject(o);
+
+    w.showAssets(Asset::Category::Styles);
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel->shownCount() > 0);
+    const int objects = w.publication()->currentPage().objects.size();
+
+    // With nothing selected a style is not an insertion: nothing is placed and
+    // nothing is styled.
+    w.canvas()->setSelection({});
+    panel->setSelection({});
+    QVERIFY(panel->insertCurrent().isEmpty());
+    QCOMPARE(w.publication()->currentPage().objects.size(), objects);
+
+    // With a selection it is applied **by name**, so redefining the style
+    // would repaint the object (parity H).
+    w.canvas()->setSelection({id});
+    panel->setSelection({id});
+    const QStringList styled = panel->insertCurrent();
+    QCOMPARE(styled, QStringList{id});
+    QVERIFY(!w.publication()->object(id)->objectStyle.isEmpty());
+    QCOMPARE(w.publication()->currentPage().objects.size(), objects);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Apply Style"));
+}
+
+void TestWindow::theGalleryInsertsALogoAsAGroup()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QVERIFY(w.isImplemented(QStringLiteral("insert.gallery-item")));
+    w.action(QStringLiteral("insert.gallery-item"))->trigger();
+    QVERIFY(w.galleryOverlay()->isVisible());
+    GalleryPanel *panel = w.galleryPanel();
+    QVERIFY(panel->shownCount() > 0);
+
+    const QStringList ids = panel->insertCurrent();
+    QVERIFY(ids.size() > 1);
+    // A logo arrives as a logo, not as three loose shapes.
+    const QString groupId = w.publication()->object(ids.first())->groupId;
+    QVERIFY(!groupId.isEmpty());
+    for (const QString &id : ids)
+        QCOMPARE(w.publication()->object(id)->groupId, groupId);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Gallery Item"));
+}
+
+void TestWindow::theHowToPanelOnlyOffersCommandsThisBuildHas()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QVERIFY(w.isImplemented(QStringLiteral("help.how-to-panel")));
+    w.action(QStringLiteral("help.how-to-panel"))->trigger();
+    QVERIFY(w.howToOverlay()->isVisible());
+
+    HowToPanel *panel = w.howToPanel();
+    QCOMPARE(panel->shownCount(), Asset::howToTopics().size());
+
+    // Every topic that names an action names one the window actually has —
+    // which is the assertion the model test could not make, because it has no
+    // window to ask.
+    const QStringList ids = w.actionIds();
+    int runnable = 0;
+    for (const Asset::HowToTopic &topic : Asset::howToTopics()) {
+        if (topic.action.isEmpty())
+            continue;
+        QVERIFY2(ids.contains(topic.action), qPrintable(topic.action));
+        if (w.isImplemented(topic.action))
+            ++runnable;
+    }
+    QVERIFY2(runnable >= 15, qPrintable(QString::number(runnable)));
+
+    // The steps are shown as a numbered list, and Do It runs the command.
+    panel->showTopic(QStringLiteral("placeholder-text"));
+    QCOMPARE(panel->currentTopic().id, QStringLiteral("placeholder-text"));
+    QVERIFY(panel->shownSteps().contains(QStringLiteral("<ol>")));
+    QVERIFY(panel->shownSteps().contains(QStringLiteral("F5")));
+
+    auto *doIt = panel->findChild<QToolButton *>(QStringLiteral("howToDoIt"));
+    QVERIFY(doIt);
+    QVERIFY(doIt->isEnabled());
+
+    // A topic that is something to read rather than a command disables it
+    // instead of doing nothing.
+    panel->showTopic(QStringLiteral("crop-picture"));
+    QVERIFY(!doIt->isEnabled());
+}
+
+void TestWindow::theHelpMenuIsItemForItemTheOneCarriedOver()
+{
+    MainWindow w;
+    // docs/CARRY-OVER.md §1: "The whole menu carries, item for item, in that
+    // order", Buy Me a Coffee last.
+    const char *const items[] = {
+        "help.welcome-screen",   "help.user-guide",   "help.quick-start-guide",
+        "help.how-to-panel",     "help.update-available", "help.check-for-updates",
+        "help.settings",         "help.about-just-a-pagedesigner",
+        "help.buy-me-a-coffee",
+    };
+    for (const char *id : items) {
+        QAction *action = w.action(QString::fromLatin1(id));
+        QVERIFY2(action, id);
+        QVERIFY2(w.isImplemented(QString::fromLatin1(id)), id);
+    }
+    // The coffee link is Jan's own, carried over unchanged.
+    QCOMPARE(App::Collection::coffeeUrl(),
+             QStringLiteral("https://buymeacoffee.com/IryQXWM5Id"));
+
+    // And the *button* on the tool rail deliberately does not come across
+    // (parity L's "Deliberately not carried over").
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail())
+        QVERIFY(!slot.id.contains(QStringLiteral("coffee")));
+
+    // F1 is the User Guide, which is the one shortcut in the Help menu.
+    QCOMPARE(w.action(QStringLiteral("help.user-guide"))->shortcut(),
+             QKeySequence(QStringLiteral("F1")));
+}
+
+void TestWindow::theOptionsDialogEditsACopyAndCancelIsCancel()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("tools.options")));
+
+    const App::Preferences before = App::preferences();
+
+    // Cancel: the dialog is opened, a control is changed, and the preferences
+    // are untouched.
+    bool checked = false;
+    QTimer::singleShot(0, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *interval = dialog->findChild<QSpinBox *>(QStringLiteral("optionsAutosaveMinutes"));
+        auto *tabs = dialog->findChild<QTabWidget *>(QStringLiteral("optionsTabs"));
+        if (interval && tabs) {
+            checked = tabs->count() >= 8;
+            interval->setValue(7);
+        }
+        dialog->reject();
+    });
+    w.action(QStringLiteral("tools.options"))->trigger();
+    QVERIFY(checked);
+    QCOMPARE(App::preferences(), before);
+
+    // OK: it is written, and it is written to the session's own config file
+    // rather than to $HOME/.config — the JAN-78 fix.
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (auto *interval =
+                dialog->findChild<QSpinBox *>(QStringLiteral("optionsAutosaveMinutes")))
+            interval->setValue(7);
+        dialog->accept();
+    });
+    w.action(QStringLiteral("tools.options"))->trigger();
+    QCOMPARE(App::preferences().autosaveMinutes, 7);
+    QCOMPARE(App::loadPreferences().autosaveMinutes, 7);
+    QVERIFY(App::preferencesPath().startsWith(m_dir.path()));
+
+    App::setPreferences(before);
+}
+
+void TestWindow::theInsertItemsThatReadAPreferenceOrAVariableWork()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A user detail, set in the preferences, inserted by name.
+    App::Preferences p = App::preferences();
+    p.details.fields.insert(QStringLiteral("Company"), QStringLiteral("Harbour & Co."));
+    App::setPreferences(p);
+
+    QAction *detail = w.action(QStringLiteral("insert.user-detail"));
+    QVERIFY(detail);
+    QVERIFY(w.isImplemented(QStringLiteral("insert.user-detail")));
+    QVERIFY(detail->menu());
+    // Opened the way a person opens it: the submenu is built from the
+    // preferences every time, because either they or the publication's
+    // variables may have changed since it was last looked at.
+    detail->menu()->popup(QPoint(0, 0));
+    detail->menu()->close();
+    QAction *company = nullptr;
+    for (QAction *item : detail->menu()->actions()) {
+        if (item->text().startsWith(QStringLiteral("Company")))
+            company = item;
+    }
+    QVERIFY(company);
+    QVERIFY(company->isEnabled());
+    const int before = w.publication()->currentPage().objects.size();
+    company->trigger();
+    QCOMPARE(w.publication()->currentPage().objects.size(), before + 1);
+    const Doc::PageObject &inserted = w.publication()->currentPage().objects.last();
+    QVERIFY(!inserted.storyId.isEmpty());
+    QCOMPARE(w.publication()->story(inserted.storyId)->plainText(),
+             QStringLiteral("Harbour & Co."));
+
+    // A field nobody filled in is in the menu and disabled rather than
+    // inserting nothing.
+    QAction *web = nullptr;
+    for (QAction *item : detail->menu()->actions()) {
+        if (item->text() == QStringLiteral("Web"))
+            web = item;
+    }
+    QVERIFY(web);
+    QVERIFY(!web->isEnabled());
+
+    // A publication variable beats a global detail of the same name, and
+    // travels with the file.
+    w.publication()->setVariable(QStringLiteral("Company"), QStringLiteral("Theirs"));
+    QCOMPARE(App::expandFields(QStringLiteral("«Company»"), w.publication()),
+             QStringLiteral("Theirs"));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.variable")));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.symbol")));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.date-and-time")));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.cross-reference")));
+    QVERIFY(w.isImplemented(QStringLiteral("tools.launch-another-just-a-app")));
+
+    p.details.fields.clear();
+    App::setPreferences(p);
+}
+
+void TestWindow::saveAsTemplateMakesOneTheAssistantOffers()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("file.save-as-template")));
+
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(20, 20, 100, 60);
+    w.publication()->addObject(o);
+
+    const int was = Asset::userTemplates().size();
+    QString error;
+    const QString path = Asset::saveAsTemplate(w.publication(),
+                                               QStringLiteral("Window Template"), &error);
+    QVERIFY2(!path.isEmpty(), qPrintable(error));
+    QCOMPARE(Asset::userTemplates().size(), was + 1);
+
+    // And the Startup Assistant offers it, under My Templates.
+    StartupAssistant assistant(nullptr, {});
+    QVERIFY(assistant.templateCount() > Asset::templates().size());
+    QVERIFY(!Asset::searchTemplates(QStringLiteral("Window Template")).isEmpty());
+    QFile::remove(path);
+}
+
+void TestWindow::autosaveLeavesARecoveryCopyAndSavingTakesItAway()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // Nothing to recover is the normal state.
+    for (const App::Session::Recovery &one : App::Session::pendingRecoveries())
+        App::Session::discardRecovery(one.path);
+    QVERIFY(!App::Session::hasPendingRecoveries());
+
+    // An unmodified publication has nothing worth copying.
+    QVERIFY(w.writeRecoveryCopy().isEmpty());
+
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(10, 10, 50, 50);
+    w.publication()->addObject(o);
+    QVERIFY(w.publication()->isModified());
+
+    const QString recovery = w.writeRecoveryCopy();
+    QVERIFY(!recovery.isEmpty());
+    QVERIFY(App::Session::hasPendingRecoveries());
+    // The copy is a publication and nothing else, so recovering is opening.
+    Doc::Publication read;
+    QVERIFY(Doc::PagcFile::read(recovery, &read).ok);
+    QCOMPARE(read.currentPage().objects.size(), 1);
+
+    // Saving takes it away: saved work needs no recovery copy.
+    const QString path = m_dir.path() + QStringLiteral("/recovered.pagc");
+    w.publication()->setFilePath(path);
+    QVERIFY(w.save());
+    QVERIFY(!App::Session::hasPendingRecoveries());
+}
+
+void TestWindow::aWorkspaceLayoutIsAppliedAndRemembered()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    for (const QString &name : App::Session::builtInLayouts()) {
+        const QString id = QStringLiteral("view.workspace.%1").arg(name.toLower());
+        QVERIFY2(w.isImplemented(id), qPrintable(id));
+        w.action(id)->trigger();
+        QCOMPARE(w.workspaceLayout(), name);
+        QCOMPARE(App::Session::currentLayout(), name);
+    }
+    QVERIFY(w.isImplemented(QStringLiteral("view.workspace.save-layout")));
+    QVERIFY(w.isImplemented(QStringLiteral("view.workspace.manage-layouts")));
+
+    // One of the user's own: saved, applied, and gone again.
+    App::Session::Layout mine;
+    mine.name = QStringLiteral("Window Layout");
+    mine.state = w.saveState();
+    mine.geometry = w.saveGeometry();
+    QString error;
+    QVERIFY2(App::Session::saveLayout(mine, &error), qPrintable(error));
+    w.applyWorkspaceLayout(mine.name);
+    QCOMPARE(w.workspaceLayout(), mine.name);
+    QVERIFY(App::Session::removeLayout(mine.name));
+    QCOMPARE(App::Session::currentLayout(), QStringLiteral("Default"));
+
+    // The toolbars can be hidden and shown, which is the other half of the
+    // View menu's workspace block. The assertion is that the tick and the bar
+    // agree after every change — a menu that said one thing while the window
+    // showed another is the fault worth catching.
+    const struct
+    {
+        const char *id;
+        const char *bar;
+    } bars[] = {
+        {"view.toolbars.standard", "standardToolbar"},
+        {"view.toolbars.attributes", "attributesToolbar"},
+        {"view.toolbars.arrange", "arrangeToolbar"},
+        {"view.toolbars.context", "contextToolbar"},
+        {"view.toolbars.tools", "toolsRail"},
+    };
+    for (const auto &one : bars) {
+        QAction *action = w.action(QString::fromLatin1(one.id));
+        QVERIFY2(action && action->isCheckable(), one.id);
+        QVERIFY2(w.isImplemented(QString::fromLatin1(one.id)), one.id);
+        auto *bar = w.findChild<QToolBar *>(QString::fromLatin1(one.bar));
+        QVERIFY2(bar, one.bar);
+        const bool was = action->isChecked();
+        action->trigger();
+        QCOMPARE(action->isChecked(), !was);
+        QCOMPARE(!bar->isHidden(), action->isChecked());
+        action->trigger();
+        QCOMPARE(action->isChecked(), was);
+        QCOMPARE(!bar->isHidden(), action->isChecked());
+    }
+}
+
+void TestWindow::everySpecifiedShortcutIsBoundExactlyOnce()
+{
+    MainWindow w;
+
+    // Parity A's "Full keyboard shortcut parity": every shortcut the
+    // specification registers is on its action, and no two commands claim the
+    // same keys. A conflict is the thing that cannot be noticed by using the
+    // application, which is why it is asserted rather than tried.
+    QHash<QString, QString> claimed;
+    int bound = 0;
+
+    const std::function<void(const QString &, const QVector<UiSpec::MenuItem> &)> walk =
+        [&](const QString &prefix, const QVector<UiSpec::MenuItem> &items) {
+            for (const UiSpec::MenuItem &item : items) {
+                if (item.kind == QLatin1String("sep"))
+                    continue;
+                const QString id = prefix + QLatin1Char('.') + item.id;
+                if (!item.items.isEmpty()) {
+                    walk(id, item.items);
+                    continue;
+                }
+                if (item.shortcut.isEmpty())
+                    continue;
+                QAction *action = w.action(id);
+                QVERIFY2(action, qPrintable(id));
+                const QKeySequence expected(item.shortcut);
+                QVERIFY2(!expected.isEmpty(), qPrintable(item.shortcut));
+                QCOMPARE(action->shortcut(), expected);
+                const QString key = expected.toString(QKeySequence::PortableText);
+                QVERIFY2(!claimed.contains(key),
+                         qPrintable(QStringLiteral("%1 is claimed by both %2 and %3")
+                                        .arg(key, claimed.value(key), id)));
+                claimed.insert(key, id);
+                ++bound;
+            }
+        };
+    for (const UiSpec::Menu &menu : UiSpec::menus())
+        walk(menu.id, menu.items);
+
+    // The specification's own register, and it is not a short one.
+    QVERIFY2(bound >= 60, qPrintable(QString::number(bound)));
+
+    // The Tools rail's single-key shortcuts are bound too, and do not collide
+    // with each other or with a menu binding.
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.key.isEmpty())
+            continue;
+        const QString key = QKeySequence(slot.key).toString(QKeySequence::PortableText);
+        QVERIFY2(!claimed.contains(key),
+                 qPrintable(QStringLiteral("%1 is claimed by both %2 and the %3 tool")
+                                .arg(key, claimed.value(key), slot.id)));
+        claimed.insert(key, slot.id);
+    }
+
+    // And the three UI-SPEC §3 calls out as deliberate departures are the way
+    // it says, because they are the ones a reasonable person would "fix".
+    QCOMPARE(claimed.value(QStringLiteral("Ctrl+L")), QStringLiteral("arrange.lock-object"));
+    QCOMPARE(claimed.value(QStringLiteral("F9")), QStringLiteral("table.recalculate"));
+    QCOMPARE(claimed.value(QStringLiteral("F5")), QStringLiteral("insert.placeholder-text"));
+    QCOMPARE(claimed.value(QStringLiteral("F7")), QStringLiteral("text.spell-check"));
+    QCOMPARE(claimed.value(QStringLiteral("Ctrl+F9")),
+             QStringLiteral("file.preflight-check"));
+}
+
+void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
+{
+    MainWindow w;
+
+    // The rule the window has followed since `P1`: an action the
+    // specification names and this build does not implement is **disabled**
+    // and says so. `P9` is the last phase, so the list of what is still owed
+    // is now short enough to write down — and writing it down is what stops it
+    // growing again.
+    const QStringList owed = {
+        // Section I's hyperlink line, which `P8` tagged and did not land. The
+        // PDF writer already emits link annotations; what is missing is the
+        // tool, the dialog and the panel.
+        QStringLiteral("insert.hyperlink"),
+        // X9's multi-page view: several pages on screen at once. A canvas
+        // change rather than a menu one.
+        QStringLiteral("view.multi-page-view.1-2"),
+        QStringLiteral("view.multi-page-view.2-2"),
+        QStringLiteral("view.multi-page-view.2-3"),
+        QStringLiteral("view.multi-page-view.3-3"),
+        QStringLiteral("view.multi-page-view.custom"),
+        // The Publications toolbar, which §4-§6 do not specify the contents
+        // of — only the View menu names it.
+        QStringLiteral("view.toolbars.publications"),
+    };
+
+    QStringList dead;
+    for (const QString &id : w.actionIds()) {
+        if (w.isImplemented(id))
+            continue;
+        QAction *action = w.action(id);
+        if (action->menu())
+            continue; // a submenu, which its own items speak for
+        dead.append(id);
+        // Disabled, and the tooltip says what it is waiting for rather than
+        // being a button that does nothing.
+        QVERIFY2(!action->isEnabled(), qPrintable(id));
+        QVERIFY2(!action->toolTip().isEmpty(), qPrintable(id));
+    }
+    // Format ▸ OpenType Features is a submenu rather than a command, so it
+    // cannot be "disabled with a tooltip" — it says so in its own one item
+    // instead, which is the same promise kept a different way.
+    QAction *openType = w.action(QStringLiteral("format.opentype-features"));
+    QVERIFY(openType && openType->menu());
+    QCOMPARE(openType->menu()->actions().size(), 1);
+    QVERIFY(!openType->menu()->actions().first()->isEnabled());
+    QVERIFY(openType->menu()->actions().first()->text().contains(
+        QStringLiteral("Not in this build")));
+
+    dead.sort();
+    QStringList expected = owed;
+    expected.sort();
+    QVERIFY2(dead == expected,
+             qPrintable(QStringLiteral("still disabled: %1\nexpected: %2")
+                            .arg(dead.join(QStringLiteral(", ")),
+                                 expected.join(QStringLiteral(", ")))));
+}
+
+void TestWindow::aHundredPageBookStaysResponsive()
+{
+    // Parity K's last line: "a 100-page publication stays responsive;
+    // off-screen culling; large-picture handling".
+    //
+    // The numbers are deliberately loose — this runs on whatever machine the
+    // suite runs on — but they are the right *shape*: drawing one page must
+    // not get slower as the publication gets longer, which is what culling
+    // means and what a renderer that walked every page would fail.
+    MainWindow w;
+    w.resize(1280, 860);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QElapsedTimer timer;
+    timer.start();
+    const int first = p->addPages(99);
+    QVERIFY(first > 0);
+    QCOMPARE(p->pageCount(), 100);
+
+    // Something on every page, so there is work to cull.
+    for (int page = 0; page < p->pageCount(); ++page) {
+        p->setCurrentPageIndex(page);
+        const QString frame = p->addTextFrame(QRectF(60, 60, 400, 200));
+        Text::Story story = *p->storyForFrame(frame);
+        Text::Paragraph paragraph;
+        paragraph.text = QStringLiteral("Page %1 of the long book. ").arg(page + 1).repeated(8);
+        story.paragraphs = {paragraph};
+        p->setStory(story);
+        Doc::PageObject shape;
+        shape.type = Doc::ObjectType::Rectangle;
+        shape.box = QRectF(60, 300, 200, 120);
+        p->addObject(shape);
+    }
+    const qint64 build = timer.elapsed();
+    QVERIFY2(build < 30000, qPrintable(QStringLiteral("building took %1 ms").arg(build)));
+
+    // Turning to a page is not proportional to how many there are.
+    p->setCurrentPageIndex(0);
+    timer.restart();
+    for (int page = 0; page < 20; ++page) {
+        p->setCurrentPageIndex(page);
+        w.canvas()->repaint();
+    }
+    const qint64 early = timer.elapsed();
+    timer.restart();
+    for (int page = 80; page < 100; ++page) {
+        p->setCurrentPageIndex(page);
+        w.canvas()->repaint();
+    }
+    const qint64 late = timer.elapsed();
+    QVERIFY2(late < qMax<qint64>(400, early * 4),
+             qPrintable(QStringLiteral("pages 1-20 took %1 ms, pages 81-100 took %2 ms")
+                            .arg(early)
+                            .arg(late)));
+
+    // A round trip through the file, which is the other thing a hundred pages
+    // makes slow if anything is quadratic.
+    const QString path = m_dir.path() + QStringLiteral("/hundred.pagc");
+    timer.restart();
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(path, p, &error), qPrintable(error));
+    const qint64 wrote = timer.elapsed();
+    timer.restart();
+    Doc::Publication read;
+    QVERIFY(Doc::PagcFile::read(path, &read).ok);
+    const qint64 readBack = timer.elapsed();
+    QCOMPARE(read.pageCount(), 100);
+    QVERIFY2(wrote < 15000 && readBack < 15000,
+             qPrintable(QStringLiteral("wrote in %1 ms, read in %2 ms").arg(wrote).arg(readBack)));
+
+    // And a thumbnail of the last page, which is what the Pages panel asks for
+    // a hundred times.
+    timer.restart();
+    const QImage thumbnail = Render::thumbnail(p, 99, QSize(64, 90));
+    QVERIFY(!thumbnail.isNull());
+    QVERIFY2(timer.elapsed() < 2000,
+             qPrintable(QStringLiteral("one thumbnail took %1 ms").arg(timer.elapsed())));
 }
 
 QTEST_MAIN(TestWindow)

@@ -296,7 +296,7 @@ generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
-| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 396 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 398 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
 
@@ -393,7 +393,7 @@ just-a-pagedesigner/
 │                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
-│   └── icons/            396 generated SVGs, sprite, index, .qrc   (P0)
+│   └── icons/            398 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)

@@ -218,6 +218,16 @@ void addActions(Table& t)
     A(t, "act-do-it", "Do It", "Run the command this topic describes.",
       {c("b", 8, 8, 6), p("af", "M6.4 5.2 11.2 8l-4.8 2.8z")});
 
+    // ---------------------------------------------- the rail overlays' chrome ---
+    // §16.7's three browsers open over the canvas rather than in the Studio
+    // dock, so each has a title bar of its own with these two on it. They are
+    // not panel controls — the spec derives those from a label — which is why
+    // they are here rather than falling out of §11.4's rule.
+    A(t, "act-pin", "Pin", "Keep this browser open after inserting.",
+      {c("b", 8, 4.6, 3.2), l("a", 8, 7.8, 8, 14.2)});
+
+    A(t, "act-close", "Close", "Close this browser.", {cross("b")});
+
     A(t, "act-open-user-guide", "Open User Guide", "Open the full user guide.",
       {p("b", "M8 4.4C6.4 2.6 3.9 2.4 1.6 3v9.4c2.3-.6 4.8-.4 6.4 1.4"),
        p("b", "M8 4.4c1.6-1.8 4.1-2 6.4-1.4V12.4c-2.3-.6-4.8-.4-6.4 1.4"),

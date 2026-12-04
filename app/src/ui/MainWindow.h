@@ -8,6 +8,9 @@
 #include <QHash>
 #include <QMainWindow>
 
+#include "../app/Options.h"
+#include "../asset/Assets.h"
+#include "../asset/Gallery.h"
 #include "MergeDialogs.h"
 #include "OutputDialogs.h"
 #include "PrintPreview.h"
@@ -17,7 +20,11 @@
 #include <QSet>
 
 class AlignPanel;
+class AssetsPanel;
 class CanvasView;
+class GalleryPanel;
+class HowToPanel;
+class RailOverlay;
 class ChartDataPanel;
 class ChartsPanel;
 class InkColourPanel;
@@ -37,6 +44,7 @@ class TextStylesPanel;
 class TransformPanel;
 class Ruler;
 class RulerCorner;
+class QTimer;
 class QAction;
 class QActionGroup;
 class QComboBox;
@@ -353,6 +361,87 @@ private:
      *  bleed it has, and press marks when it is a CMYK job. */
     Out::Job defaultJob() const;
 
+    // --- assets, templates and the way in (section K, `P9`; MainWindowApp.cpp)
+    /** The Help menu, the Startup Assistant, the three rail overlays, the
+     *  Options dialog, the Resource Manager, BookPlus, the Window menu, the
+     *  workspace layouts and the Insert items section E left to this phase.
+     *  Its own method for the same reason the text, object, picture, content,
+     *  colour and output ones are: a menu's worth of commands is its own
+     *  subject. */
+    void connectAppActions();
+    /** Build the three rail overlays over the canvas area. Called from
+     *  buildCanvasArea(), because they are laid over what it builds. */
+    void buildRailOverlays();
+    /** Put the Insert and View items this phase owns in step with what is
+     *  selected and what is open. */
+    void refreshAppActions();
+
+public:
+    /** §14.1. Shown at launch when the preference says so, and from File ▸
+     *  Startup Assistant and Help ▸ Welcome Screen. Returns false when the
+     *  user closed it without choosing. */
+    bool showStartupAssistant();
+    /** Open the Assets browser on @a category — Insert ▸ Asset, and the
+     *  Studio's own way in. */
+    void showAssets(Asset::Category category = Asset::Category::Graphics);
+    void showGallery(Asset::GalleryCategory category = Asset::GalleryCategory::Logos);
+    void showHowTo(const QString &topicId = QString());
+    /** §14.26, on @a page when one is named. */
+    void showOptions(const QString &page = QString());
+    /** Apply the preferences to this window — the unit, the snapping
+     *  tolerance, the hint bar, the crosshair. Called after the dialog and at
+     *  construction. */
+    void applyPreferences();
+
+    /** A workspace layout: apply one, and take the current arrangement as
+     *  one. Public because the test drives them. */
+    void applyWorkspaceLayout(const QString &name);
+    QString workspaceLayout() const { return m_workspaceLayout; }
+
+    /** Reopen the publications the last session had open. Returns how many
+     *  windows it made. */
+    int restoreLastSession();
+    /** Offer whatever a run that did not close cleanly left behind. Returns
+     *  how many were reopened. */
+    int offerRecovery();
+    /** Write this window's recovery copy now, whatever the timer is doing.
+     *  Returns the copy's path. The test drives it; so does Save, which
+     *  clears it. */
+    QString writeRecoveryCopy();
+
+    /** The three overlays, for the test. */
+    RailOverlay *assetsOverlay() const { return m_assetsOverlay; }
+    RailOverlay *galleryOverlay() const { return m_galleryOverlay; }
+    RailOverlay *howToOverlay() const { return m_howToOverlay; }
+    AssetsPanel *assetsPanel() const { return m_assetsPanel; }
+    GalleryPanel *galleryPanel() const { return m_galleryPanel; }
+    HowToPanel *howToPanel() const { return m_howToPanel; }
+
+    /** Every open window, oldest first — what the Window menu acts on. */
+    static QList<MainWindow *> openWindows();
+
+private:
+    void saveAsTemplate();
+    void insertAsset();
+    void insertGalleryItem();
+    void insertDateAndTime();
+    void insertUserDetail(const QString &field);
+    void insertVariable(const QString &name);
+    void insertSymbol();
+    void insertCrossReference();
+    /** Tools ▸ Update Object Default and Save Defaults: the selected object's
+     *  appearance becomes what a new one starts with (`X9` p. 20). */
+    void updateObjectDefault();
+    void saveDefaults();
+    /** Rebuild the Insert ▸ User Detail, Insert ▸ Variable, Tools ▸ Launch
+     *  Another just a… App, View ▸ Workspace and Window ▸ Open Publications
+     *  submenus, which are built from something that changes. */
+    void rebuildAppMenus();
+    /** Put @a text where the caret is, or into a new artistic-text object in
+     *  the middle of the margins when nothing is being edited — which is how
+     *  X9's Insert items behave. */
+    bool insertTextHere(const QString &text, const QString &undoName);
+
     void newPublication();
     void openDialog();
     void importPagePlus();
@@ -433,6 +522,29 @@ private:
     SchemesPanel *m_schemesPanel = nullptr;
     ChartDataPanel *m_chartDataPanel = nullptr;
     ChartsPanel *m_chartsPanel = nullptr;
+
+    // --- section K's surfaces (`P9`) --------------------------------------
+    AssetsPanel *m_assetsPanel = nullptr;
+    GalleryPanel *m_galleryPanel = nullptr;
+    HowToPanel *m_howToPanel = nullptr;
+    RailOverlay *m_assetsOverlay = nullptr;
+    RailOverlay *m_galleryOverlay = nullptr;
+    RailOverlay *m_howToOverlay = nullptr;
+    /** The autosave timer, and the key this window's recovery copy is kept
+     *  under — stable for the life of the window, so two unsaved
+     *  publications cannot overwrite one another's copy. */
+    QTimer *m_autosave = nullptr;
+    QString m_recoveryKey;
+    QString m_workspaceLayout;
+    /** The arrangement "Default" restores: taken once, before anything has
+     *  been dragged, because a built-in layout is a preset and not a blob. */
+    QByteArray m_defaultState;
+    /** The object a new one takes its appearance from — Tools ▸ Update Object
+     *  Default (`X9` p. 20). */
+    Doc::PageObject m_objectDefault;
+    bool m_hasObjectDefault = false;
+    /** View ▸ Previous Zoom's memory. A menu item's, not the canvas's. */
+    double m_previousZoom = 0.0;
 
     // --- the Format Painter (X9 new feature) ------------------------------
     /** Armed, and what it is carrying: the object formatting of the object it

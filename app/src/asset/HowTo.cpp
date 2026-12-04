@@ -60,7 +60,7 @@ const Recipe kTopics[] = {
      "insert.placeholder-text", "placeholder greeking lorem dummy f5",
      {"Select a text frame, or click into one.", "Press F5.", nullptr}},
     {"text-styles", "Text", "Use a paragraph style everywhere",
-     "format.text-styles", "style paragraph heading body consistent",
+     "format.text-style-palette", "style paragraph heading body consistent",
      {"Format the paragraph the way you want it.",
       "In the Text Styles panel, choose Update from Selection on the style it "
       "uses — or New Style to make one.",
@@ -96,13 +96,13 @@ const Recipe kTopics[] = {
       "the crop can be dragged back out.",
       nullptr}},
     {"cutout", "Pictures", "Take the background out of a photograph",
-     "edit.cutout", "cutout background remove mask keep discard",
+     "edit.edit-in-cutout", "cutout background remove mask keep discard",
      {"Select the picture and choose Edit ▸ Cutout.",
       "Brush over what you want to keep, then over what you do not.",
       "Feather softens the edge; the matte colour shows what is being "
       "removed.",
       nullptr}},
-    {"photo-filters", "Pictures", "Adjust a photograph", "edit.photo-filters",
+    {"photo-filters", "Pictures", "Adjust a photograph", "edit.edit-in-photo-filters",
      "filter photolab brightness contrast levels curves adjust",
      {"Select the picture and choose Edit ▸ Photo Filters.",
       "Add adjustments — brightness, contrast, levels, white balance — and "
@@ -144,7 +144,7 @@ const Recipe kTopics[] = {
 
     // --- Colour ---
     {"colour-scheme", "Colour", "Change every colour at once",
-     "format.colour-scheme", "scheme colour theme recolour palette",
+     "format.colour-schemes", "scheme colour theme recolour palette",
      {"Objects drawn in scheme colours hold the *number*, not the colour.",
       "Pick another scheme in the Schemes panel and everything using a number "
       "is repainted.",

@@ -20,6 +20,7 @@ QVector<ContextToolbar> g_context;
 QVector<Panel> g_panels;
 QVector<DockGroup> g_dockGroups;
 QVector<DockGroup> g_bottomDockGroups;
+QVector<RailPanel> g_railPanels;
 QVector<StatusSegment> g_status;
 QVector<ToolHint> g_hints;
 
@@ -199,6 +200,18 @@ bool load(QString *error)
         g_bottomDockGroups.append(g);
     }
 
+    g_railPanels.clear();
+    for (const QJsonValue &v : dock.value(QStringLiteral("railPanels")).toArray()) {
+        const QJsonObject o = v.toObject();
+        RailPanel p;
+        p.panel = o.value(QStringLiteral("panel")).toString();
+        p.opensAs = o.value(QStringLiteral("opensAs")).toString();
+        static const QRegularExpression firstNumber(QStringLiteral("(\\d+)"));
+        const auto m = firstNumber.match(o.value(QStringLiteral("defaultWidth")).toString());
+        p.defaultWidth = m.hasMatch() ? m.captured(1).toInt() : 0;
+        g_railPanels.append(p);
+    }
+
     g_status.clear();
     for (const QJsonValue &v : root.value(QStringLiteral("statusBar")).toArray()) {
         const QJsonObject o = v.toObject();
@@ -333,6 +346,20 @@ const QVector<DockGroup> &bottomDockGroups()
 const QVector<DockGroup> &dockGroups()
 {
     return g_dockGroups;
+}
+
+const QVector<RailPanel> &railPanels()
+{
+    return g_railPanels;
+}
+
+const RailPanel *railPanel(const QString &name)
+{
+    for (const RailPanel &one : g_railPanels) {
+        if (one.panel == name)
+            return &one;
+    }
+    return nullptr;
 }
 
 const QVector<StatusSegment> &statusBar()

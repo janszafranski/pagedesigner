@@ -1,0 +1,1174 @@
+// Section K's surfaces, and the items sections A, C and E left to this phase.
+//
+// MainWindow.cpp is long enough; this file is the same class. What is in it is
+// one subject: the way *in* to the application and the way *round* it — the
+// Startup Assistant, the three asset browsers, the preferences, the Help menu,
+// the Window menu, the workspace layouts, autosave and the Insert items that
+// read a preference or a variable.
+#include "AppDialogs.h"
+#include "AssetPanels.h"
+#include "CanvasView.h"
+#include "Dialogs.h"
+#include "TextEditor.h"
+#include "MainWindow.h"
+#include "StartupAssistant.h"
+
+#include "../IconLoader.h"
+#include "../app/Collection.h"
+#include "../app/Fonts.h"
+#include "../app/Session.h"
+#include "../app/Update.h"
+#include "../asset/Design.h"
+#include "../asset/HowTo.h"
+#include "../asset/PagePlusPack.h"
+#include "../asset/Templates.h"
+#include "../doc/PagcFile.h"
+#include "../doc/PppImport.h"
+#include "ColourPanels.h"
+#include "ObjectPanels.h"
+#include "PagesPanel.h"
+#include "TextPanels.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QDesktopServices>
+#include <QClipboard>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
+#include <QInputDialog>
+#include <QMenu>
+#include <QLabel>
+#include <QMessageBox>
+#include <QScreen>
+#include <QToolBar>
+#include <QTimer>
+#include <QUrl>
+
+using Doc::ObjectType;
+using Doc::PageObject;
+
+namespace {
+
+/** The window's own key for its recovery copy. A path when the publication has
+ *  one, so reopening the same file reuses the same copy; otherwise something
+ *  stable per window, so two unsaved publications do not overwrite each
+ *  other. */
+QString recoveryKeyFor(const QString &path, const QString &windowKey)
+{
+    return path.isEmpty() ? windowKey : path;
+}
+
+} // namespace
+
+/** Put @a text where the caret is, or — when nothing is being edited — into a
+ *  small artistic-text object in the middle of the margins, the way
+ *  `insertField()` places a folio. X9's Insert items behave this way: inside a
+ *  story when you are in one, and as a new object when you are not. */
+bool MainWindow::insertTextHere(const QString &text, const QString &undoName)
+{
+    if (text.isEmpty() || !m_publication || !m_undo || !m_canvas)
+        return false;
+
+    if (TextEditor *editor = m_canvas->textEditor(); editor && editor->isActive()) {
+        editor->insertText(text);
+        return true;
+    }
+
+    PageObject o;
+    o.type = ObjectType::ArtisticText;
+    o.name = undoName;
+    o.style.size = 12.0;
+    o.style.inset = 0.0;
+    const QRectF margins = m_publication->setup().marginRect();
+    const QSizeF box(qMax(60.0, text.size() * 7.0), 18);
+    o.box = QRectF(margins.center() - QPointF(box.width() / 2.0, box.height() / 2.0), box);
+
+    m_undo->begin();
+    const QString storyId = m_publication->addStory();
+    o.storyId = storyId;
+    const QString id = m_publication->addObject(o);
+    if (const Text::Story *existing = m_publication->story(storyId)) {
+        Text::Story story = *existing;
+        Text::Paragraph paragraph;
+        paragraph.text = text;
+        story.paragraphs = {paragraph};
+        m_publication->setStory(story);
+    }
+    m_undo->commit(undoName);
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+    return true;
+}
+
+QList<MainWindow *> MainWindow::openWindows()
+{
+    QList<MainWindow *> out;
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        if (auto *window = qobject_cast<MainWindow *>(widget))
+            out.append(window);
+    }
+    return out;
+}
+
+// ------------------------------------------------------------- rail overlays
+
+void MainWindow::buildRailOverlays()
+{
+    if (!m_canvasArea)
+        return;
+
+    m_assetsPanel = new AssetsPanel(m_canvasArea);
+    m_assetsOverlay = new RailOverlay(m_canvasArea, QStringLiteral("Assets"), m_assetsPanel);
+    connect(m_assetsPanel, &AssetsPanel::inserted, this, [this](const QStringList &ids) {
+        if (m_canvas)
+            m_canvas->setSelection(ids);
+        m_assetsOverlay->usedOnce();
+        showHint(QStringLiteral("Inserted. Drag it where you like; Ctrl+Z puts it back."));
+    });
+    connect(m_assetsPanel, &AssetsPanel::addToMyDesignsRequested, this, [this] {
+        const QStringList ids = m_canvas ? m_canvas->selection() : QStringList();
+        if (ids.isEmpty()) {
+            showHint(QStringLiteral("Select what you want to keep first."));
+            return;
+        }
+        bool ok = false;
+        const QString name =
+            QInputDialog::getText(this, QStringLiteral("Add to My Designs"),
+                                  QStringLiteral("Call it:"), QLineEdit::Normal,
+                                  QStringLiteral("My design"), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        QString error;
+        const Asset::Design design =
+            Asset::fromPage(m_publication, m_publication->currentPageIndex(), ids);
+        if (Asset::addToMyDesigns(name.trimmed(), design, &error).isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Add to My Designs"), error);
+            return;
+        }
+        m_assetsPanel->showCategory(Asset::Category::MyDesigns);
+        m_assetsPanel->refresh();
+        showHint(QStringLiteral("Kept in My Designs — it is there in every publication."));
+    });
+    connect(m_assetsPanel, &AssetsPanel::addToPublicationRequested, this, [this] {
+        const QStringList ids = m_canvas ? m_canvas->selection() : QStringList();
+        if (ids.isEmpty() || !m_undo) {
+            showHint(QStringLiteral("Select what you want to keep first."));
+            return;
+        }
+        bool ok = false;
+        const QString name =
+            QInputDialog::getText(this, QStringLiteral("Add to This Publication"),
+                                  QStringLiteral("Call it:"), QLineEdit::Normal,
+                                  QStringLiteral("My design"), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        m_undo->begin();
+        Asset::addToPublication(
+            m_publication, name.trimmed(),
+            Asset::fromPage(m_publication, m_publication->currentPageIndex(), ids));
+        m_undo->commit(QStringLiteral("Add Design to Publication"));
+        m_undo->breakMerge();
+        m_assetsPanel->showCategory(Asset::Category::MyDesigns);
+        m_assetsPanel->refresh();
+        showHint(QStringLiteral("Kept in this publication — it travels with the file."));
+    });
+
+    m_galleryPanel = new GalleryPanel(m_canvasArea);
+    m_galleryOverlay =
+        new RailOverlay(m_canvasArea, QStringLiteral("Gallery"), m_galleryPanel);
+    connect(m_galleryPanel, &GalleryPanel::inserted, this, [this](const QStringList &ids) {
+        if (m_canvas)
+            m_canvas->setSelection(ids);
+        m_galleryOverlay->usedOnce();
+        showHint(QStringLiteral("Inserted as a group. Ungroup it to edit one part."));
+    });
+    connect(m_galleryPanel, &GalleryPanel::addYourOwnRequested, this, [this] {
+        const QStringList ids = m_canvas ? m_canvas->selection() : QStringList();
+        if (ids.isEmpty()) {
+            showHint(QStringLiteral("Select the design you want to keep first."));
+            return;
+        }
+        bool ok = false;
+        const QString name =
+            QInputDialog::getText(this, QStringLiteral("Add Your Own"),
+                                  QStringLiteral("Call it:"), QLineEdit::Normal,
+                                  QStringLiteral("My design"), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        QString error;
+        if (Asset::addToGallery(
+                name.trimmed(),
+                Asset::fromPage(m_publication, m_publication->currentPageIndex(), ids),
+                &error)
+                .isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Add Your Own"), error);
+            return;
+        }
+        m_galleryPanel->showCategory(Asset::GalleryCategory::MyDesigns);
+        m_galleryPanel->refresh();
+    });
+
+    m_howToPanel = new HowToPanel(m_canvasArea);
+    m_howToOverlay = new RailOverlay(m_canvasArea, QStringLiteral("How To"), m_howToPanel);
+    connect(m_howToPanel, &HowToPanel::runRequested, this, [this](const QString &id) {
+        if (QAction *action = m_actions.value(id)) {
+            if (action->isEnabled())
+                action->trigger();
+        }
+    });
+    connect(m_howToPanel, &HowToPanel::openUserGuideRequested, this, [this] {
+        if (QAction *action = m_actions.value(QStringLiteral("help.user-guide")))
+            action->trigger();
+    });
+}
+
+void MainWindow::showAssets(Asset::Category category)
+{
+    if (!m_assetsOverlay)
+        return;
+    m_assetsPanel->setPublication(m_publication, m_undo);
+    m_assetsPanel->setSelection(m_canvas ? m_canvas->selection() : QStringList());
+    m_assetsPanel->showCategory(category);
+    m_assetsOverlay->reveal();
+}
+
+void MainWindow::showGallery(Asset::GalleryCategory category)
+{
+    if (!m_galleryOverlay)
+        return;
+    m_galleryPanel->setPublication(m_publication, m_undo);
+    m_galleryPanel->showCategory(category);
+    m_galleryPanel->refresh();
+    m_galleryOverlay->reveal();
+}
+
+void MainWindow::showHowTo(const QString &topicId)
+{
+    if (!m_howToOverlay)
+        return;
+    QStringList live;
+    for (const QString &id : m_implemented)
+        live.append(id);
+    m_howToPanel->setLiveActions(live);
+    if (!topicId.isEmpty())
+        m_howToPanel->showTopic(topicId);
+    m_howToOverlay->reveal();
+}
+
+// --------------------------------------------------------- Startup Assistant
+
+bool MainWindow::showStartupAssistant()
+{
+    QStringList recent;
+    if (QAction *menu = m_actions.value(QStringLiteral("file.open-recent"))) {
+        if (QMenu *m = menu->menu()) {
+            for (QAction *action : m->actions()) {
+                const QString path = action->data().toString();
+                if (!path.isEmpty())
+                    recent.append(path);
+            }
+        }
+    }
+
+    StartupAssistant assistant(this, recent);
+    connect(&assistant, &StartupAssistant::guideRequested, this, [](const QString &path) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    });
+    const int result = assistant.exec();
+
+    // The checkbox is read whichever way the dialog closed: unticking it and
+    // then pressing Escape still means "do not show me this again".
+    if (assistant.showOnLaunch() != App::preferences().showStartupAssistant) {
+        App::Preferences p = App::preferences();
+        p.showStartupAssistant = assistant.showOnLaunch();
+        App::setPreferences(p);
+    }
+    if (result != QDialog::Accepted)
+        return false;
+
+    using Choice = StartupAssistant::Choice;
+    const Choice chosen = assistant.choice();
+    switch (chosen.kind) {
+    case Choice::Kind::Nothing:
+        return false;
+
+    case Choice::Kind::OpenFile:
+        if (chosen.path.isEmpty()) {
+            openDialog();
+            return true;
+        }
+        return openFile(chosen.path);
+
+    case Choice::Kind::NewPublication: {
+        if (!maybeSave())
+            return false;
+        auto *publication = new Doc::Publication(this);
+        publication->setSetup(chosen.setup);
+        publication->setUnit(App::preferences().unit);
+        adopt(publication);
+        showHint(QStringLiteral("A new %1 × %2 mm publication.")
+                     .arg(chosen.setup.width * 25.4 / 72.0, 0, 'f', 0)
+                     .arg(chosen.setup.height * 25.4 / 72.0, 0, 'f', 0));
+        return true;
+    }
+
+    case Choice::Kind::Template: {
+        if (!maybeSave())
+            return false;
+        Doc::Publication *publication =
+            Asset::createFromTemplate(chosen.templateId, chosen.themeId, this);
+        if (!publication) {
+            QMessageBox::warning(this, QStringLiteral("Templates"),
+                                 QStringLiteral("That template could not be built."));
+            return false;
+        }
+        publication->setUnit(App::preferences().unit);
+        adopt(publication);
+        showHint(QStringLiteral("Started from “%1”. Nothing is saved until you say where.")
+                     .arg(Asset::templateFor(chosen.templateId).name));
+        return true;
+    }
+
+    case Choice::Kind::Theme: {
+        if (!maybeSave())
+            return false;
+        const Asset::Theme theme = Asset::themeFor(chosen.themeId);
+        Doc::Publication *publication =
+            Asset::createFromTheme(theme, chosen.templateIds, this);
+        if (!publication) {
+            QMessageBox::warning(this, QStringLiteral("Theme Layouts"),
+                                 QStringLiteral("That theme could not be built."));
+            return false;
+        }
+        publication->setUnit(App::preferences().unit);
+        adopt(publication);
+        showHint(QStringLiteral("%1 layouts in the %2 theme, one per page. Delete the "
+                                "pages you do not want.")
+                     .arg(publication->pageCount())
+                     .arg(theme.name));
+        return true;
+    }
+
+    case Choice::Kind::PagePlusTemplate: {
+        const Asset::PagePlus::Entry entry = Asset::PagePlus::entry(chosen.pagePlusKey);
+        const QString path = Asset::PagePlus::pppPath(entry);
+        if (path.isEmpty()) {
+            QMessageBox::warning(
+                this, QStringLiteral("PagePlus Templates"),
+                QStringLiteral("“%1” is in the catalogue but its file is not in the "
+                               "archive.")
+                    .arg(entry.name));
+            return false;
+        }
+        // A `.ppp` goes through the import path and nowhere else: read-only on
+        // the original, onto a new unsaved publication (docs/CLEAN-ROOM.md).
+        return openFile(path);
+    }
+    }
+    return false;
+}
+
+// ------------------------------------------------------------- preferences
+
+void MainWindow::showOptions(const QString &page)
+{
+    App::Preferences p = App::preferences();
+    if (!AppDialogs::options(this, &p, page))
+        return;
+    App::setPreferences(p);
+    applyPreferences();
+    showHint(QStringLiteral("Preferences saved to %1").arg(App::preferencesPath()));
+}
+
+void MainWindow::applyPreferences()
+{
+    const App::Preferences &p = App::preferences();
+
+    if (m_canvas) {
+        m_canvas->setViewOption(QStringLiteral("crosshair"), p.crosshairCursor);
+        m_canvas->setViewOption(QStringLiteral("snap-to.dynamic-guides"), p.dynamicGuides);
+        m_canvas->setSnapTolerance(qRound(p.snapTolerance));
+    }
+    if (m_hintBar)
+        m_hintBar->setVisible(p.showHintBar);
+
+    // The autosave interval, and whether there is one at all.
+    if (m_autosave) {
+        if (p.autosave) {
+            m_autosave->setInterval(p.autosaveMinutes * 60 * 1000);
+            m_autosave->start();
+        } else {
+            m_autosave->stop();
+        }
+    }
+    rebuildRecentMenu();
+    refreshViewActions();
+}
+
+// ------------------------------------------------------- autosave, recovery
+
+QString MainWindow::writeRecoveryCopy()
+{
+    if (!m_publication || !m_publication->isModified())
+        return {};
+    if (m_recoveryKey.isEmpty())
+        m_recoveryKey = Doc::newId();
+    QString error;
+    const QString path = App::Session::writeAutosave(
+        m_publication, m_publication->filePath(),
+        recoveryKeyFor(m_publication->filePath(), m_recoveryKey), &error);
+    if (path.isEmpty() && !error.isEmpty())
+        qWarning("autosave: %s", qPrintable(error));
+    return path;
+}
+
+int MainWindow::offerRecovery()
+{
+    const QStringList chosen = AppDialogs::recoverPublications(this);
+    int opened = 0;
+    for (const QString &path : chosen) {
+        // Each into its own window, and the first into this one when it is
+        // empty — a recovered publication must not replace work in progress.
+        MainWindow *target = this;
+        if (opened > 0 || (m_publication && m_publication->isModified())) {
+            target = new MainWindow();
+            target->setAttribute(Qt::WA_DeleteOnClose);
+            target->resize(size());
+            target->show();
+        }
+        auto *publication = new Doc::Publication(target);
+        const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(path, publication);
+        if (!r.ok) {
+            delete publication;
+            continue;
+        }
+        // Recovered, not opened: the file path is the recovery copy's and must
+        // not become the publication's, or the next Ctrl+S would save into the
+        // recovery directory.
+        publication->setFilePath(QString());
+        publication->setModified(true);
+        target->adopt(publication);
+        target->showHint(QStringLiteral("Recovered. Save it somewhere before you carry on."));
+        App::Session::discardRecovery(path);
+        ++opened;
+    }
+    return opened;
+}
+
+int MainWindow::restoreLastSession()
+{
+    const QVector<App::Session::OpenFile> files = App::Session::lastSession();
+    int opened = 0;
+    for (const App::Session::OpenFile &file : files) {
+        MainWindow *target = this;
+        if (opened > 0) {
+            target = new MainWindow();
+            target->setAttribute(Qt::WA_DeleteOnClose);
+            target->resize(size());
+            target->show();
+        }
+        if (!target->openFile(file.path))
+            continue;
+        if (target->publication() && file.page > 0
+            && file.page < target->publication()->pageCount())
+            target->publication()->setCurrentPageIndex(file.page);
+        ++opened;
+    }
+    return opened;
+}
+
+// --------------------------------------------------------- workspace layouts
+
+void MainWindow::applyWorkspaceLayout(const QString &name)
+{
+    const App::Session::Layout layout = App::Session::layout(name);
+    if (layout.isNull())
+        return;
+
+    if (layout.isBuiltIn()) {
+        // A preset is built rather than restored. "Default" is the
+        // arrangement the window came up in, which is why it was taken before
+        // anything could be dragged; the other two bring a group to the front
+        // and hide what that way of working does not need.
+        if (!m_defaultState.isEmpty())
+            restoreState(m_defaultState);
+        if (layout.preset == QLatin1String("Typography")) {
+            showPanel(m_characterPanel);
+            showPanel(m_textStylesPanel);
+        } else if (layout.preset == QLatin1String("Layout")) {
+            showPanel(m_pagesPanel);
+            showPanel(m_transformPanel);
+            showPanel(m_alignPanel);
+        }
+    } else {
+        if (!layout.geometry.isEmpty())
+            restoreGeometry(layout.geometry);
+        if (!layout.state.isEmpty())
+            restoreState(layout.state);
+    }
+
+    m_workspaceLayout = name;
+    App::Session::setCurrentLayout(name);
+    rebuildAppMenus();
+}
+
+// -------------------------------------------------------------- the menus
+
+void MainWindow::rebuildAppMenus()
+{
+    // Insert ▸ User Detail — the twelve §14.12 collects, each enabled only
+    // when it has a value, because inserting an empty field puts nothing on
+    // the page and looks broken.
+    if (QAction *action = m_actions.value(QStringLiteral("insert.user-detail"))) {
+        QMenu *menu = action->menu();
+        if (!menu) {
+            menu = new QMenu(this);
+            action->setMenu(menu);
+        }
+        menu->clear();
+        const App::UserDetails &details = App::preferences().details;
+        for (const QString &field : App::UserDetails::allFields()) {
+            const QString value = details.value(field);
+            QAction *item = menu->addAction(
+                value.isEmpty() ? field : QStringLiteral("%1 — %2").arg(field, value));
+            item->setEnabled(!value.isEmpty());
+            connect(item, &QAction::triggered, this, [this, field] { insertUserDetail(field); });
+        }
+        menu->addSeparator();
+        connect(menu->addAction(QStringLiteral("Edit Details…")), &QAction::triggered, this,
+                [this] {
+                    AppDialogs::userDetails(this);
+                    rebuildAppMenus();
+                });
+        action->setEnabled(true);
+        m_implemented.insert(QStringLiteral("insert.user-detail"));
+        // Built again every time it is opened: the details are a preference
+        // and the variables are the publication's, and either can have
+        // changed since the menu was last looked at.
+        if (!menu->property("rebuilds").toBool()) {
+            menu->setProperty("rebuilds", true);
+            connect(menu, &QMenu::aboutToShow, this, [this] { rebuildAppMenus(); });
+        }
+    }
+
+    // Insert ▸ Variable — the publication's own.
+    if (QAction *action = m_actions.value(QStringLiteral("insert.variable"))) {
+        QMenu *menu = action->menu();
+        if (!menu) {
+            menu = new QMenu(this);
+            action->setMenu(menu);
+        }
+        menu->clear();
+        if (m_publication) {
+            QStringList names = m_publication->variables().keys();
+            names.sort();
+            for (const QString &name : names) {
+                QAction *item = menu->addAction(
+                    QStringLiteral("%1 — %2").arg(name, m_publication->variable(name)));
+                connect(item, &QAction::triggered, this,
+                        [this, name] { insertVariable(name); });
+            }
+            if (!names.isEmpty())
+                menu->addSeparator();
+        }
+        connect(menu->addAction(QStringLiteral("New Variable…")), &QAction::triggered, this,
+                [this] {
+                    const QString name =
+                        AppDialogs::newVariable(this, m_publication, m_undo);
+                    rebuildAppMenus();
+                    if (!name.isEmpty())
+                        insertVariable(name);
+                });
+        action->setEnabled(true);
+        m_implemented.insert(QStringLiteral("insert.variable"));
+        if (!menu->property("rebuilds").toBool()) {
+            menu->setProperty("rebuilds", true);
+            connect(menu, &QMenu::aboutToShow, this, [this] { rebuildAppMenus(); });
+        }
+    }
+
+    // Tools ▸ Launch Another just a… App — every sibling, installed or not,
+    // because a menu that hid what is missing could not explain how to get it.
+    if (QAction *action =
+            m_actions.value(QStringLiteral("tools.launch-another-just-a-app"))) {
+        QMenu *menu = action->menu();
+        if (!menu) {
+            menu = new QMenu(this);
+            action->setMenu(menu);
+        }
+        menu->clear();
+        for (const App::Collection::Sibling &sibling : App::Collection::siblings()) {
+            QAction *item = menu->addAction(QStringLiteral("just a… %1").arg(sibling.name));
+            item->setToolTip(sibling.isInstalled()
+                                 ? sibling.description
+                                 : App::Collection::installHint(sibling));
+            connect(item, &QAction::triggered, this, [this, sibling] {
+                if (!App::Collection::launch(sibling))
+                    AppDialogs::siblingNotInstalled(this, sibling.name);
+            });
+        }
+        action->setEnabled(true);
+        m_implemented.insert(QStringLiteral("tools.launch-another-just-a-app"));
+    }
+
+    // Window ▸ Open Publications — one radio item per window.
+    if (QAction *action = m_actions.value(QStringLiteral("window.open-publications"))) {
+        QMenu *menu = action->menu();
+        if (!menu) {
+            menu = new QMenu(this);
+            action->setMenu(menu);
+        }
+        menu->clear();
+        for (MainWindow *window : openWindows()) {
+            QAction *item = menu->addAction(window->windowTitle());
+            item->setCheckable(true);
+            item->setChecked(window == this);
+            connect(item, &QAction::triggered, window, [window] {
+                window->raise();
+                window->activateWindow();
+            });
+        }
+        action->setEnabled(true);
+        m_implemented.insert(QStringLiteral("window.open-publications"));
+        if (!menu->property("rebuilds").toBool()) {
+            menu->setProperty("rebuilds", true);
+            connect(menu, &QMenu::aboutToShow, this, [this] { rebuildAppMenus(); });
+        }
+    }
+
+    // Format ▸ OpenType Features. The features a font offers are read by
+    // `QFont::setFeature`, which is Qt 6.7, and applying one needs a field on
+    // `Text::CharFormat` and a renderer that passes it through — a format
+    // change rather than a menu. So the submenu says so, which is the rule
+    // every unbuilt command in this window follows: never absent, and never
+    // present and silently doing nothing.
+    if (QAction *action = m_actions.value(QStringLiteral("format.opentype-features"))) {
+        QMenu *menu = action->menu();
+        if (!menu) {
+            menu = new QMenu(this);
+            action->setMenu(menu);
+        }
+        if (menu->isEmpty()) {
+            QAction *note = menu->addAction(
+                QStringLiteral("Not in this build — needs Qt 6.7's font features"));
+            note->setEnabled(false);
+        }
+    }
+
+    // View ▸ Workspace's three built-ins stay as they are specified; the
+    // user's own are added after them.
+    if (QAction *manage = m_actions.value(QStringLiteral("view.workspace.manage-layouts"))) {
+        Q_UNUSED(manage);
+        for (const QString &name : App::Session::builtInLayouts()) {
+            const QString id = QStringLiteral("view.workspace.%1").arg(name.toLower());
+            if (QAction *action = m_actions.value(id)) {
+                action->setCheckable(true);
+                const QSignalBlocker block(action);
+                action->setChecked(m_workspaceLayout == name);
+            }
+        }
+    }
+}
+
+void MainWindow::connectAppActions()
+{
+    const auto wire = [this](const QString &id, auto &&handler) {
+        QAction *a = m_actions.value(id);
+        if (!a) {
+            qWarning("the specification names no action \"%s\"", qPrintable(id));
+            return;
+        }
+        connect(a, &QAction::triggered, this, handler);
+        m_implemented.insert(id);
+    };
+
+    // --- the way in ---
+    wire(QStringLiteral("file.startup-assistant"), [this] { showStartupAssistant(); });
+    wire(QStringLiteral("help.welcome-screen"), [this] { showStartupAssistant(); });
+    wire(QStringLiteral("file.save-as-template"), [this] { saveAsTemplate(); });
+    wire(QStringLiteral("file.properties"),
+         [this] { AppDialogs::publicationProperties(this, m_publication); });
+    // Insert ▸ Text File and File ▸ Import ▸ Text File are the same command;
+    // the specification lists it in both places, so they share one action's
+    // behaviour rather than having two that could drift.
+    wire(QStringLiteral("file.import.text-file"), [this] {
+        if (QAction *a = m_actions.value(QStringLiteral("insert.text-file")))
+            a->trigger();
+    });
+
+    // --- the browsers ---
+    wire(QStringLiteral("insert.asset"), [this] { insertAsset(); });
+    wire(QStringLiteral("insert.gallery-item"), [this] { insertGalleryItem(); });
+    wire(QStringLiteral("help.how-to-panel"), [this] { showHowTo(); });
+
+    // --- Insert, the items section E left to this phase ---
+    wire(QStringLiteral("insert.date-and-time"), [this] { insertDateAndTime(); });
+    wire(QStringLiteral("insert.symbol"), [this] { insertSymbol(); });
+    wire(QStringLiteral("insert.cross-reference"), [this] { insertCrossReference(); });
+
+    // --- Edit: the two paste forms the specification names beyond Paste ---
+    wire(QStringLiteral("edit.paste-special"), [this] {
+        // What is on the clipboard, offered as the things it could become.
+        const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+        if (!data || !m_publication || !m_undo)
+            return;
+        QStringList forms;
+        if (data->hasImage())
+            forms.append(QStringLiteral("Picture"));
+        if (data->hasText())
+            forms.append(QStringLiteral("Unformatted text"));
+        if (forms.isEmpty()) {
+            showHint(QStringLiteral("There is nothing on the clipboard this can paste."));
+            return;
+        }
+        bool ok = false;
+        const QString form = QInputDialog::getItem(
+            this, QStringLiteral("Paste Special"), QStringLiteral("Paste it as:"), forms, 0,
+            false, &ok);
+        if (!ok)
+            return;
+        if (form == QLatin1String("Picture")) {
+            const QImage image = data->imageData().value<QImage>();
+            if (image.isNull())
+                return;
+            // Embedded, because a clipboard picture has no file to link to.
+            const QString tmp = App::Session::recoveryDirectory()
+                + QStringLiteral("/clipboard-%1.png").arg(Doc::newId());
+            QDir().mkpath(QFileInfo(tmp).absolutePath());
+            if (!image.save(tmp))
+                return;
+            m_undo->begin();
+            const QRectF margins = m_publication->setup().marginRect();
+            const QString id = m_publication->placePicture(
+                QRectF(margins.topLeft(), QSizeF()), tmp, /*embed=*/true);
+            if (id.isEmpty())
+                m_undo->abandon();
+            else
+                m_undo->commit(QStringLiteral("Paste Picture"));
+            QFile::remove(tmp);
+            if (!id.isEmpty())
+                m_canvas->setSelection({id});
+            return;
+        }
+        insertTextHere(data->text(), QStringLiteral("Paste Unformatted Text"));
+    });
+    wire(QStringLiteral("edit.paste-format"), [this] {
+        // The Format Painter, from the Edit menu: X9's Paste Format applies
+        // the formatting that was copied and nothing else, which is exactly
+        // what the painter already carries.
+        if (!m_painterArmed) {
+            showHint(QStringLiteral("Copy some formatting first — Format ▸ Format "
+                                    "Painter, or Ctrl+Shift+F."));
+            return;
+        }
+        const QStringList ids = m_canvas ? m_canvas->selection() : QStringList();
+        if (ids.isEmpty()) {
+            showHint(QStringLiteral("Select what the formatting should go onto."));
+            return;
+        }
+        for (const QString &id : ids)
+            applyFormatPainter(id, QPointF());
+    });
+
+    // --- Tools ---
+    wire(QStringLiteral("tools.options"), [this] { showOptions(); });
+    // Tools ▸ Convert to ▸ Curves is the Arrange menu's command, named twice
+    // in the specification; they share one behaviour rather than two that
+    // could drift.
+    wire(QStringLiteral("tools.convert-to.curves"), [this] {
+        if (QAction *a = m_actions.value(QStringLiteral("arrange.convert-to-curves")))
+            a->trigger();
+    });
+    wire(QStringLiteral("tools.convert-to.text-frame"), [this] {
+        // An artistic-text object holds a story like any other text object, so
+        // becoming a frame is a change of type and nothing else — the words,
+        // the formatting and the chain all stay where they are.
+        if (!m_publication || !m_undo || !m_canvas)
+            return;
+        int converted = 0;
+        m_undo->begin();
+        for (const QString &id : m_canvas->selection()) {
+            const PageObject *existing = m_publication->object(id);
+            if (!existing || existing->type != ObjectType::ArtisticText)
+                continue;
+            PageObject o = *existing;
+            o.type = ObjectType::TextFrame;
+            // A frame needs air between its edge and its text; artistic text
+            // has none because it is set as artwork.
+            if (qFuzzyIsNull(o.style.inset))
+                o.style.inset = 2.0;
+            m_publication->updateObject(o);
+            ++converted;
+        }
+        if (converted == 0) {
+            m_undo->abandon();
+            showHint(QStringLiteral("Select some artistic text to convert."));
+            return;
+        }
+        m_undo->commit(QStringLiteral("Convert to Text Frame"));
+        m_undo->breakMerge();
+        showHint(QStringLiteral("Converted. It flows and links like any other text "
+                                "frame now."));
+    });
+    wire(QStringLiteral("tools.resource-manager"),
+         [this] { AppDialogs::resourceManager(this, m_publication, m_undo); });
+    wire(QStringLiteral("tools.bookplus"), [this] {
+        const QString path = AppDialogs::bookPlus(this, m_publication);
+        if (!path.isEmpty())
+            showHint(QStringLiteral("Book saved to %1").arg(path));
+    });
+    wire(QStringLiteral("tools.update-object-default"), [this] { updateObjectDefault(); });
+    wire(QStringLiteral("tools.save-defaults"), [this] { saveDefaults(); });
+
+    // --- View ---
+    wire(QStringLiteral("view.previous-zoom"), [this] {
+        // The zoom before the last change. Kept here rather than in the canvas
+        // because it is a menu item's memory and not a property of the view.
+        if (!m_canvas || m_previousZoom <= 0)
+            return;
+        const double was = m_canvas->zoom();
+        m_canvas->setZoom(m_previousZoom);
+        m_previousZoom = was;
+    });
+    for (const QString &name : App::Session::builtInLayouts()) {
+        const QString id = QStringLiteral("view.workspace.%1").arg(name.toLower());
+        wire(id, [this, name] { applyWorkspaceLayout(name); });
+    }
+    wire(QStringLiteral("view.workspace.save-layout"), [this] {
+        const QString name = AppDialogs::saveLayout(this, saveState(), saveGeometry());
+        if (!name.isEmpty()) {
+            m_workspaceLayout = name;
+            App::Session::setCurrentLayout(name);
+            showHint(QStringLiteral("Saved the arrangement as “%1”.").arg(name));
+        }
+    });
+    wire(QStringLiteral("view.workspace.manage-layouts"), [this] {
+        const QString chosen = AppDialogs::manageLayouts(this);
+        if (!chosen.isEmpty())
+            applyWorkspaceLayout(chosen);
+        else
+            rebuildAppMenus();
+    });
+    // View ▸ Toolbars — each specified bar, shown or hidden. The two the
+    // specification names beyond the three built ones are the Publications bar
+    // and the context bar.
+    const struct
+    {
+        const char *id;
+        QToolBar **bar;
+    } toolbars[] = {
+        {"view.toolbars.standard", &m_standardBar},
+        {"view.toolbars.attributes", &m_attributesBar},
+        {"view.toolbars.arrange", &m_arrangeBar},
+        {"view.toolbars.context", &m_contextBar},
+        {"view.toolbars.tools", &m_toolsRail},
+    };
+    for (const auto &one : toolbars) {
+        QAction *action = m_actions.value(QString::fromLatin1(one.id));
+        if (!action || !*one.bar)
+            continue;
+        action->setCheckable(true);
+        action->setChecked(!(*one.bar)->isHidden());
+        QToolBar *bar = *one.bar;
+        connect(action, &QAction::toggled, this, [bar](bool on) { bar->setVisible(on); });
+        m_implemented.insert(QString::fromLatin1(one.id));
+    }
+    // The submenu takes its ticks from the bars every time it is opened: a bar
+    // can be closed by its own handle, and a menu that then disagreed with the
+    // window would be worse than no menu.
+    if (QAction *action = m_actions.value(QStringLiteral("view.toolbars"))) {
+        if (QMenu *menu = action->menu())
+            connect(menu, &QMenu::aboutToShow, this, [this] { refreshAppActions(); });
+    }
+
+    // --- Window ---
+    wire(QStringLiteral("window.cascade"), [this] {
+        const QList<MainWindow *> windows = openWindows();
+        const QRect available = screen() ? screen()->availableGeometry() : QRect();
+        int offset = 0;
+        for (MainWindow *window : windows) {
+            window->showNormal();
+            window->setGeometry(available.x() + offset, available.y() + offset,
+                                available.width() * 3 / 4, available.height() * 3 / 4);
+            offset += 28;
+        }
+    });
+    const auto tile = [this](Qt::Orientation orientation) {
+        const QList<MainWindow *> windows = openWindows();
+        if (windows.isEmpty())
+            return;
+        const QRect available = screen() ? screen()->availableGeometry() : QRect();
+        const int n = windows.size();
+        for (int i = 0; i < n; ++i) {
+            windows.at(i)->showNormal();
+            if (orientation == Qt::Horizontal) {
+                windows.at(i)->setGeometry(available.x() + i * available.width() / n,
+                                           available.y(), available.width() / n,
+                                           available.height());
+            } else {
+                windows.at(i)->setGeometry(available.x(),
+                                           available.y() + i * available.height() / n,
+                                           available.width(), available.height() / n);
+            }
+        }
+    };
+    wire(QStringLiteral("window.tile-horizontally"), [tile] { tile(Qt::Horizontal); });
+    wire(QStringLiteral("window.tile-vertically"), [tile] { tile(Qt::Vertical); });
+    wire(QStringLiteral("window.close-all"), [this] {
+        // This window last, so closing the others cannot take the menu that
+        // asked out from under it.
+        for (MainWindow *window : openWindows()) {
+            if (window != this && !window->close())
+                return;
+        }
+        close();
+    });
+
+    // --- Help, item for item (docs/CARRY-OVER.md §1) ---
+    wire(QStringLiteral("help.user-guide"), [this] {
+        const QString path = App::Collection::guidePath(App::Collection::Guide::UserGuide);
+        if (!path.isEmpty()) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            return;
+        }
+        // Not installed: the online copy, and say where it looked rather than
+        // doing nothing.
+        if (QMessageBox::question(
+                this, QStringLiteral("User Guide"),
+                QStringLiteral("The guide is not installed on this machine.\n\nIt looked "
+                               "in:\n%1\n\nRead it online instead?")
+                    .arg(App::Collection::guideSearchPath().join(QLatin1Char('\n'))))
+            == QMessageBox::Yes)
+            QDesktopServices::openUrl(QUrl(App::Collection::onlineGuideUrl()));
+    });
+    wire(QStringLiteral("help.quick-start-guide"), [this] {
+        const QString path = App::Collection::guidePath(App::Collection::Guide::QuickStart);
+        if (!path.isEmpty())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        else
+            QDesktopServices::openUrl(QUrl(App::Collection::onlineGuideUrl()));
+    });
+    wire(QStringLiteral("help.update-available"), [this] {
+        AppDialogs::checkForUpdates(this);
+        refreshAppActions();
+    });
+    wire(QStringLiteral("help.check-for-updates"), [this] {
+        AppDialogs::checkForUpdates(this);
+        refreshAppActions();
+    });
+    wire(QStringLiteral("help.settings"), [this] {
+        AppDialogs::updateSettings(this);
+        applyPreferences();
+    });
+    wire(QStringLiteral("help.buy-me-a-coffee"),
+         [] { QDesktopServices::openUrl(QUrl(App::Collection::coffeeUrl())); });
+
+    // About was wired in `P1` as a QMessageBox::about; §14's About is a window
+    // of its own with the build's facts in it, so it is replaced here rather
+    // than left as two.
+    if (QAction *about = m_actions.value(QStringLiteral("help.about-just-a-pagedesigner"))) {
+        about->disconnect(this);
+        connect(about, &QAction::triggered, this, [this] { AppDialogs::about(this); });
+        m_implemented.insert(QStringLiteral("help.about-just-a-pagedesigner"));
+    }
+
+    // The autosave timer. Started by applyPreferences(), which is also what
+    // stops it when the preference is off.
+    m_autosave = new QTimer(this);
+    m_autosave->setSingleShot(false);
+    connect(m_autosave, &QTimer::timeout, this, [this] { writeRecoveryCopy(); });
+
+    // The selection decides which of these are live, so they are refreshed
+    // whenever it changes — and once more from adopt(), because the
+    // publication arrives after the actions are wired.
+    connect(m_canvas, &CanvasView::selectionChanged, this, &MainWindow::refreshAppActions);
+
+    rebuildAppMenus();
+    refreshAppActions();
+}
+
+void MainWindow::refreshAppActions()
+{
+    // The toolbar toggles, from what is actually visible. They are wired
+    // before the window is shown, when every bar still reports itself hidden,
+    // so the initial state has to be taken again once there is a window.
+    const struct
+    {
+        const char *id;
+        QToolBar *bar;
+    } bars[] = {
+        {"view.toolbars.standard", m_standardBar},
+        {"view.toolbars.attributes", m_attributesBar},
+        {"view.toolbars.arrange", m_arrangeBar},
+        {"view.toolbars.context", m_contextBar},
+        {"view.toolbars.tools", m_toolsRail},
+    };
+    for (const auto &one : bars) {
+        QAction *action = m_actions.value(QString::fromLatin1(one.id));
+        if (!action || !one.bar)
+            continue;
+        const QSignalBlocker block(action);
+        action->setChecked(!one.bar->isHidden());
+    }
+
+    const bool hasSelection = m_canvas && !m_canvas->selection().isEmpty();
+    if (QAction *a = m_actions.value(QStringLiteral("tools.update-object-default")))
+        a->setEnabled(hasSelection);
+    if (QAction *a = m_actions.value(QStringLiteral("insert.asset")))
+        a->setEnabled(m_publication != nullptr);
+
+    // Help ▸ Update Available is only an item when there is one: the Python
+    // app's Help menu has it in that place and it is the one entry that is
+    // sometimes nothing to say.
+    if (QAction *a = m_actions.value(QStringLiteral("help.update-available"))) {
+        const QString seen = App::preferences().lastSeenVersion;
+        const bool available =
+            !seen.isEmpty()
+            && App::Update::compareVersions(seen, App::Update::installedVersion()) > 0;
+        a->setVisible(available);
+        a->setText(available ? QStringLiteral("Update Available — %1").arg(seen)
+                             : QStringLiteral("Update Available"));
+    }
+
+    if (m_assetsPanel && m_assetsOverlay && m_assetsOverlay->isVisible())
+        m_assetsPanel->setSelection(m_canvas ? m_canvas->selection() : QStringList());
+}
+
+// ------------------------------------------------------------- the commands
+
+void MainWindow::saveAsTemplate()
+{
+    if (!m_publication)
+        return;
+    AppDialogs::saveAsTemplate(this, m_publication);
+}
+
+void MainWindow::insertAsset()
+{
+    showAssets(m_assetsPanel ? m_assetsPanel->category() : Asset::Category::Graphics);
+}
+
+void MainWindow::insertGalleryItem()
+{
+    showGallery(m_galleryPanel ? m_galleryPanel->category()
+                               : Asset::GalleryCategory::Logos);
+}
+
+void MainWindow::insertDateAndTime()
+{
+    if (!m_publication || !m_undo)
+        return;
+    bool updating = false;
+    const QString text = AppDialogs::dateAndTime(this, &updating);
+    if (text.isEmpty())
+        return;
+    // A date that updates is a variable the publication keeps, so that
+    // reopening it re-reads the clock; a fixed one is the words themselves.
+    if (updating) {
+        m_undo->begin();
+        m_publication->setVariable(QStringLiteral("Date"), text);
+        m_undo->commit(QStringLiteral("Insert Date"));
+        m_undo->breakMerge();
+        rebuildAppMenus();
+        insertVariable(QStringLiteral("Date"));
+        return;
+    }
+    insertTextHere(text, QStringLiteral("Insert Date and Time"));
+    showHint(QStringLiteral("Inserted “%1”.").arg(text));
+}
+
+void MainWindow::insertUserDetail(const QString &field)
+{
+    if (!m_canvas)
+        return;
+    const QString value = App::preferences().details.value(field);
+    if (value.isEmpty()) {
+        showHint(QStringLiteral("“%1” has no value yet — Tools ▸ Options ▸ Details.")
+                     .arg(field));
+        return;
+    }
+    insertTextHere(value, QStringLiteral("Insert User Detail"));
+    showHint(QStringLiteral("Inserted %1.").arg(field));
+}
+
+void MainWindow::insertVariable(const QString &name)
+{
+    if (!m_canvas || !m_publication)
+        return;
+    const QString value = m_publication->variable(name);
+    insertTextHere(value.isEmpty() ? QStringLiteral("«%1»").arg(name) : value,
+                   QStringLiteral("Insert Variable"));
+    showHint(QStringLiteral("Inserted the %1 variable.").arg(name));
+}
+
+void MainWindow::insertSymbol()
+{
+    if (!m_canvas)
+        return;
+    QString family = QStringLiteral("Noto Sans");
+    if (m_publication) {
+        const QStringList frames = textFrameTargets();
+        if (!frames.isEmpty()) {
+            if (const Doc::PageObject *object = m_publication->object(frames.first()))
+                family = object->style.family;
+        }
+    }
+    const QString character = AppDialogs::symbol(this, family);
+    if (character.isEmpty())
+        return;
+    insertTextHere(character, QStringLiteral("Insert Symbol"));
+    showHint(QStringLiteral("Inserted %1.").arg(character));
+}
+
+void MainWindow::insertCrossReference()
+{
+    if (!m_canvas || !m_publication)
+        return;
+    QString link;
+    const QString text = AppDialogs::crossReference(this, m_publication, &link);
+    if (text.isEmpty())
+        return;
+    insertTextHere(text, QStringLiteral("Insert Cross-reference"));
+    showHint(QStringLiteral("Inserted a cross-reference to %1.").arg(link));
+}
+
+void MainWindow::updateObjectDefault()
+{
+    if (!m_publication || !m_canvas)
+        return;
+    const QStringList ids = m_canvas->selection();
+    if (ids.isEmpty())
+        return;
+    const Doc::PageObject *object = m_publication->object(ids.first());
+    if (!object)
+        return;
+
+    m_objectDefault = *object;
+    m_hasObjectDefault = true;
+    // The *appearance*, not the object: a default that carried the box and the
+    // text would make every new shape a copy of this one (`X9` p. 20).
+    showHint(QStringLiteral("New objects will start with this fill, line and text "
+                            "style."));
+}
+
+void MainWindow::saveDefaults()
+{
+    if (!m_hasObjectDefault) {
+        QMessageBox::information(
+            this, QStringLiteral("Save Defaults"),
+            QStringLiteral("Select an object and use Tools ▸ Update Object Default "
+                           "first — that is what gets saved."));
+        return;
+    }
+    App::Preferences p = App::preferences();
+    // The page setup goes with it, because "the defaults" in X9 is the whole
+    // of what a new publication starts as.
+    if (m_publication)
+        p.newPublication = m_publication->setup();
+    App::setPreferences(p);
+    showHint(QStringLiteral("Saved. A new publication will start like this one."));
+}

@@ -2,6 +2,8 @@
 
 #include "../IconLoader.h"
 #include "../Tokens.h"
+#include "../app/Options.h"
+#include "../app/Session.h"
 #include "../doc/PagcFile.h"
 #include "../doc/PppImport.h"
 #include "../doc/UndoStack.h"
@@ -226,14 +228,24 @@ MainWindow::MainWindow(QWidget *parent)
     buildToolsRail();
     buildStudio();
     buildStatusBar();
+    // §16.7's three browsers lie over the canvas area, so they are built after
+    // it and after the Studio they are deliberately not in.
+    buildRailOverlays();
 
     connectActions();
     markUnimplemented();
+
+    // The arrangement "Default" restores, taken before anything can have been
+    // dragged: a built-in layout is a preset and not a stored blob
+    // (app/src/app/Session.h).
+    m_defaultState = saveState();
+    m_workspaceLayout = App::Session::currentLayout();
 
     adopt(Doc::Publication::createDefault(this));
     setTool(QStringLiteral("pointer"));
     refreshTitle();
     rebuildRecentMenu();
+    applyPreferences();
 }
 
 MainWindow::~MainWindow()
@@ -2763,18 +2775,9 @@ void MainWindow::connectActions()
         w->show();
     });
 
-    // --- Help ---
-    wire(QStringLiteral("help.about-just-a-pagedesigner"), [this] {
-        QMessageBox::about(
-            this, QStringLiteral("just a... PAGEdesigner"),
-            QStringLiteral(
-                "<h3>just a... PAGEdesigner %1</h3>"
-                "<p>Desktop publishing, rebuilt from the ground up — C++17 and Qt %2.</p>"
-                "<p>Built against the published PagePlus guides, with its own icon set and "
-                "its own file format. Opens <code>.pagc</code>, and reads Serif "
-                "<code>.ppp</code> publications read-only.</p>")
-                .arg(QApplication::applicationVersion(), QLatin1String(qVersion())));
-    });
+    // The Help menu is connected in MainWindowApp.cpp with the rest of
+    // section K: §14's About is a window with the build's facts in it rather
+    // than a one-paragraph message box, and the other nine items are new.
 
     connectTextActions();
     connectObjectActions();
@@ -2783,6 +2786,7 @@ void MainWindow::connectActions()
     connectColourActions();
     connectContentActions();
     connectAttributeControls();
+    connectAppActions();
 
     refreshEditActions();
     if (m_undo) {
@@ -3931,6 +3935,11 @@ void MainWindow::adopt(Doc::Publication *publication)
         old->disconnect(this);
         old->deleteLater();
     }
+    // Section K's items — Insert ▸ Asset, Tools ▸ Update Object Default, the
+    // Insert ▸ Variable submenu — depend on there being a publication, and
+    // this is where there starts to be one.
+    refreshAppActions();
+    rebuildAppMenus();
 }
 
 void MainWindow::newPublication()
@@ -4052,6 +4061,11 @@ bool MainWindow::save()
     if (m_undo)
         m_undo->stack()->setClean();
     addRecent(m_publication->filePath());
+    // Saved work needs no recovery copy. Both keys, because a publication that
+    // has just been given a path was unsaved a moment ago and its copy is
+    // under the window's key.
+    App::Session::clearAutosave(m_publication->filePath());
+    App::Session::clearAutosave(m_recoveryKey);
     showHint(QStringLiteral("Saved to %1.").arg(m_publication->filePath()));
     refreshTitle();
     return true;
@@ -4116,10 +4130,41 @@ bool MainWindow::maybeSave()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (maybeSave())
-        event->accept();
-    else
+    if (!maybeSave()) {
         event->ignore();
+        return;
+    }
+
+    // A clean close leaves nothing to recover: the copy exists for the run
+    // that *does not* get here.
+    App::Session::clearAutosave(m_publication && !m_publication->filePath().isEmpty()
+                                    ? m_publication->filePath()
+                                    : m_recoveryKey);
+
+    // And the last window out writes down what was open, so
+    // restore-last-session has something to restore. The last one, because a
+    // list written by each in turn would end up holding only the last to
+    // close (parity A).
+    QVector<App::Session::OpenFile> open;
+    for (MainWindow *window : openWindows()) {
+        if (window == this || !window->publication())
+            continue;
+        App::Session::OpenFile file;
+        file.path = window->publication()->filePath();
+        file.page = window->publication()->currentPageIndex();
+        if (!file.path.isEmpty())
+            open.append(file);
+    }
+    if (m_publication && !m_publication->filePath().isEmpty()) {
+        App::Session::OpenFile file;
+        file.path = m_publication->filePath();
+        file.page = m_publication->currentPageIndex();
+        open.append(file);
+    }
+    if (openWindows().size() <= 1)
+        App::Session::remember(open);
+
+    event->accept();
 }
 
 void MainWindow::importPagePlus()

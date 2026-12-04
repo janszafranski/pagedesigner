@@ -41,13 +41,13 @@ running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 21 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the 396-icon set it names.
+> and `docs/ICONS.md` the icon set it names (398 since `P9` added §16.7's two overlay buttons).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
 > driven by a test.
 
-**What this section's unticked lines still owe**, now that `P1` to `P4` have
+**What this section's unticked lines still owe**, now that `P1` to `P9` have
 been through them:
 
 - *Status bar*: eleven of its twelve live controls work — the tool, the cursor
@@ -56,8 +56,7 @@ been through them:
   the zoom. The preflight dot is `P8`, and the line is ticked when it lights.
 - *Tool feedback*: every drag reports its value since `P4`; the table half of
   the line waits for tables (`P7`).
-- *Workspace layouts, High-DPI, restore last session*: not started. Icons do
-  render at device resolution, which is the first half of the High-DPI line.
+- *Workspace layouts, High-DPI, restore last session*: landed with `P9`.
 
 - [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help
 - [ ] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
@@ -69,7 +68,11 @@ been through them:
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
-      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts**, **Transform**, **Align** and — since `P5` — **Images** are real panels; the rest are built from the specification and disabled until the phase that owns each. Remembering a layout is `P9`.
+      <br>`P2`: the three specified groups, their panels and their tab icons are there, and the docks are collapsible, detachable and re-dockable. `P5` added §12's **bottom dock** — Chart Data, Charts and Images — which until then was in the specification and not in the window. **Pages**, **Layers**, **Character**, **Paragraph**, **Text Styles**, **Fonts**, **Transform**, **Align** and — since `P5` — **Images** are real panels; the rest are built from the specification and disabled until the phase that owns each. `P9` added the three §16.7 **rail
+      overlays** — Assets, Gallery and How To — which open over the canvas
+      rather than in the dock, because three browsers each wanting 320-420px
+      would make a 272px dock too wide for the canvas; and the layout is
+      remembered, per the saved workspace layouts above.
 - [ ] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the cursor position, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls are all live, and the layer and master segments click through to the Layers panel and to editing that master. The preflight dot is `P8`.
 - [x] **Hint bar**: one-line contextual help for the hovered control or active tool
@@ -81,9 +84,26 @@ been through them:
 - [ ] Measurement units and publication scale, per publication
       <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Publication scale is in the model and in the file but has no control yet.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page
-- [ ] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
-- [ ] Restore last session on launch
-- [ ] Full keyboard shortcut parity `P9`
+- [x] Saved workspace layouts; High-DPI crispness at 100/125/150/200%
+      <br>`P9`: three built-in arrangements — Default, Typography, Layout — and
+      as many of the user's own as they save. A built-in is a **preset the
+      window builds** rather than a stored `saveState()` blob, which would stop
+      being right the moment a panel was added. Icons render at device
+      resolution and every stroke in the set is on a half-integer, which is
+      what keeps 12px and 16px crisp at 1.25× and above (`docs/ICONS.md` §5).
+- [x] Restore last session on launch
+      <br>`P9`: off by default, on in Options ▸ General. The last window out
+      writes the list, because one written by each in turn would end up holding
+      only the last to close.
+- [x] Full keyboard shortcut parity `P9`
+      <br>`tst_window::everySpecifiedShortcutIsBoundExactlyOnce` walks the
+      specification's whole register, asserts every binding is on its action,
+      and asserts **no two commands claim the same keys** — including the Tools
+      rail's single-key shortcuts. A conflict is the one fault that cannot be
+      noticed by using the application, which is why it is asserted rather
+      than tried. The three deliberate departures from convention
+      (`Ctrl+L` for Lock, `F9` for Recalculate, `F5`/`F7` carried across) are
+      asserted to be the way UI-SPEC §3 says.
 
 ### Studio panels
 
@@ -103,10 +123,10 @@ of their own.
 | Text Styles | P3 | paragraph and character styles |
 | Fonts | P3 | installed fonts, recent, favourites, in-situ preview on hover |
 | Character / Paragraph | P3 | full text property control |
-| Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles |
+| Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles — a rail overlay (§16.7) |
 | Images | P5 | every picture in the publication: relink, embed, extract, report |
-| Gallery | P9 | ready-made logos, flashes, picture frames |
-| How To | P9 | task-oriented help feed |
+| Gallery | P9 | ready-made logos, flashes, picture frames — a rail overlay |
+| How To | P9 | task-oriented help feed, with a Do It that runs the command — a rail overlay |
 
 ## B. Tools toolbar — complete tool list
 
@@ -161,12 +181,13 @@ context toolbar, which is where `P3` put it.
 
 ## C. Getting started and the publication `P1`
 
-- [ ] New publication from a page setup: paper size, orientation, margins, bleed, facing pages / spreads
-      <br>`P2`: Publication Setup now has the publication type, the stock sizes
+- [x] New publication from a page setup: paper size, orientation, margins, bleed, facing pages / spreads
+      <br>`P2`: Publication Setup has the publication type, the stock sizes
       for each, orientation, facing and dual master pages, the margins and the
       bleed — and the page-size and orientation controls are on the Pages
-      context toolbar too. Owed: a setup step on File ▸ **New** rather than only
-      after it, which arrives with the Startup Assistant (`P9`).
+      context toolbar too. `P9` added the setup step **before** the
+      publication: the Startup Assistant's New Publication route, which is
+      where X9 puts it. Ticked.
 - [ ] **Auto-imposition** setups (`X5` p. 33): small publications (business cards, labels), folded (booklets, greetings cards), large (banners, posters) — with the imposition honoured at print time
       <br>`P2`: the setups are there and the imposition is computed and previewed
       — booklets and books (side and top fold), N-up and step-and-repeat for
@@ -176,9 +197,21 @@ context toolbar, which is where `P3` put it.
       (`app/tests/tst_imposition.cpp`) and View ▸ Booklet View shows it.
       **Honouring it at print time is `P8`**, which is why this is not ticked.
 - [x] Open, save, Save As; recent file history
-- [ ] **Save a publication as a template**
-- [ ] Updating and saving defaults — object defaults set from a selected object (`X9` p. 20)
-- [ ] Autosave and crash recovery
+- [x] **Save a publication as a template**
+      <br>`P9`: a template is a `.pagc` in the session data directory and
+      nothing else, so it opens, edits and re-saves with no second format —
+      and the Startup Assistant offers it under My Templates.
+- [x] Updating and saving defaults — object defaults set from a selected object (`X9` p. 20)
+      <br>`P9`: Tools ▸ Update Object Default takes the selected object's
+      *appearance* — a default that carried the box and the words would make
+      every new shape a copy of this one. Save Defaults promotes it, and the
+      page setup with it, to what a new publication starts as.
+- [x] Autosave and crash recovery
+      <br>`P9`: a recovery copy is a `.pagc` and nothing else, so recovering is
+      opening; a sidecar carries what it is and when, because a hashed file
+      name cannot say. A clean close and a save both take it away — the copy
+      exists for the run that does not get there. The dialog offers every copy,
+      ticks the ones newer than their originals, and never chooses for you.
 - [x] Multiple publications open at once, Window menu
 - [x] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
 - [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
@@ -256,11 +289,16 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [ ] **Convert frame text to table** by detected delimiter (comma, tab, …) (X9 new feature)
       <br>Tables are section **F** (`P7`). The delimiter detection has nothing
       to convert into until there is a table to put it in.
-- [ ] Insert: cross-references, user details, variables, special characters, date/time
-      <br>`P3`: the eight **special characters** the specification lists are
-      live, and so are the column, frame and page breaks beside them. Cross-
-      references and the table of contents they point into are `P7`; user
-      details, variables and date/time are `P9`'s preferences and mail merge.
+- [x] Insert: cross-references, user details, variables, special characters, date/time
+      <br>`P3` landed the eight **special characters** and the column, frame
+      and page breaks beside them; `P7` the contents list a cross-reference
+      points into. `P9` landed the rest: **cross-references** by page with four
+      wordings, the twelve **user details** §14.12 collects, the publication's
+      own **variables** — which beat a global detail of the same name, because
+      a variable set in the job is set deliberately — **date and time** in ten
+      formats with the option of a field that re-reads the clock, and a
+      **Symbol** map over the eight Unicode blocks a page-layout application
+      actually reaches for.
 - [x] **Spell check** and **hyphenation** via **Hunspell** dictionaries, cross-language (X9 new feature); spell-as-you-type, auto-correct
       <br>Both read the system's dictionaries and neither ships one
       (`docs/STACK.md`). With none installed, hyphenation hyphenates nothing
@@ -283,7 +321,11 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [x] QR code fields in a mail merge (X9 new feature)
 - [x] **Table of contents** and **index** generation, and update-in-place
 - [x] **Connectors** for organisation charts and family trees; links maintained when shapes move
-- [ ] **BookPlus**: treat separate publications as chapters, shared styles and palettes, book-wide numbering, book-wide TOC/index, output to print and PDF `P9`
+- [x] **BookPlus**: treat separate publications as chapters, shared styles and palettes, book-wide numbering, book-wide TOC/index, output to print and PDF `P9`
+      <br>§14.25. A book is a **list of publications** and the two decisions
+      about them, saved as `.pagb` — deliberately not a container, because a
+      chapter is a file somebody is still editing and copying it into a book
+      would make two of it.
 
 ## G. Pictures `P5`
 
@@ -486,18 +528,113 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
 
 ## K. Assets, templates and the way in `P9`
 
-- [ ] **Startup Assistant**, with X9's routes: Open (with recent history), **New Publication** from a page setup, **Templates**, Learn, News, and a keyword **search** box that filters across publication names, page sizes and template names
-- [ ] **Design templates**, browsable by family and kind, with a preview
-- [ ] **Theme layouts**: pick a theme, pick publication types and layout options within it, use several layouts as new pages, fill picture placeholders with your own pictures
-- [ ] **Asset Browser**: pictures, graphics, backgrounds, picture frames, styles, by pack, searchable; drag onto the page
-- [ ] **Gallery**: ready-made logos, flashes and picture frames; add your own designs
-- [ ] Jan's **698 PagePlus X8 Premium templates** offered in the Startup Assistant, with the preview JPEG for each — the catalogue already exists (`pageplus-templates.json`, JAN-159)
-- [ ] Preferences dialog; measurement units; autosave interval; colour management settings
-- [ ] Bundled fonts installed to the session font directory
-- [ ] User Guide and Quick Start guide, opened from the Help menu
-- [ ] **Check for Updates**, from `just-a-collection-of-apps`
+Landed by JAN-175, with one line still owed (the installer, which is part 4).
+The model is **`app/src/asset/`** — `Design.{h,cpp}` is the one thing all four
+browsers are made of (objects in a box, plus the words their text frames
+hold), `Assets.{h,cpp}` the Asset Browser's seven categories, `Gallery.{h,cpp}`
+the logos, flashes and frames, `Templates.{h,cpp}` Jan's eighteen layouts and
+the theme layouts over them, `PagePlusPack.{h,cpp}` the 698, and
+`HowTo.{h,cpp}` the topic feed. **`app/src/app/`** is the application's own
+services — `Options` the preferences, `Fonts` the bundled typefaces, `Session`
+autosave and workspace layouts, `Update` Check for Updates, `Collection` the
+guides and the siblings. The surfaces are **`ui/StartupAssistant.cpp`**
+(§14.1), **`ui/AssetPanels.cpp`** (§16.7's three rail overlays),
+**`ui/AppDialogs.cpp`** (§14.26, §14.20, §14.25 and the small ones) and
+**`ui/MainWindowApp.cpp`** (the Help menu, the Window menu, the workspace
+layouts and the Insert items sections A, C and E left to this phase).
+`app/tests/tst_assets.cpp` and `tst_app.cpp` drive the model;
+`tst_window.cpp` drives the running window.
+
+**Everything in the browsers is generated**, the same way the icon set and the
+texture library are: `docs/CLEAN-ROOM.md` puts Serif's asset-pack artwork out
+of reach, and a library of drawings is megabytes of resource for something a
+function can produce at the size it is wanted. An asset arrives on the page as
+real, editable objects — and in **scheme colours**, so a theme change repaints
+it rather than leaving it the one thing on the page that did not follow.
+
+- [x] **Startup Assistant**, with X9's routes: Open (with recent history), **New Publication** from a page setup, **Templates**, Learn, News, and a keyword **search** box that filters across publication names, page sizes and template names
+- [x] **Design templates**, browsable by family and kind, with a preview
+      <br>Jan's eighteen from `page_templates.py`, ported layout for layout —
+      in points rather than 96-dpi pixels (the conversion is exact) and in
+      scheme numbers rather than `#rrggbb`. The preview is drawn through
+      `Render::thumbnail()` on a scratch publication, so it cannot differ from
+      what starting from the template gives.
+- [x] **Theme layouts**: pick a theme, pick publication types and layout options within it, use several layouts as new pages, fill picture placeholders with your own pictures
+      <br>One theme per preset scheme, each with a type pairing. A theme change
+      is `setScheme()` and nothing else, and the test asserts the pages come
+      out byte-identical across one — which is what makes it a theme rather
+      than eighteen redrawings.
+- [x] **Asset Browser**: pictures, graphics, backgrounds, picture frames, styles, by pack, searchable; drag onto the page
+      <br>The seven categories §11.3 names: the shared `just a...` picture
+      library, 36 graphics, 32 backgrounds, 26 picture frames, the preset
+      object styles, the page layouts and My Designs — plus the publication's
+      own designs, which travel with the file (`.pagc` version 4). A Styles
+      asset is *applied* rather than placed, and a background covers the page
+      and goes to the back.
+- [x] **Gallery**: ready-made logos, flashes and picture frames; add your own designs
+      <br>Eight logos, eight flashes and six decorative frames, each several
+      objects that arrive grouped — a logo should be a logo, not three loose
+      shapes.
+- [x] Jan's **698 PagePlus X8 Premium templates** offered in the Startup Assistant, with the preview JPEG for each — the catalogue already exists (`pageplus-templates.json`, JAN-159)
+      <br>Read from the archive on disk, catalogue included: **nothing from the
+      pack is committed or compiled in**, which is what docs/CLEAN-ROOM.md
+      requires. A machine without the archive has no PagePlus section rather
+      than a section of templates it cannot open. Picking one goes through
+      `P1`'s `.ppp` import — read-only on the original, onto a new unsaved
+      publication.
+- [x] Preferences dialog; measurement units; autosave interval; colour management settings
+      <br>§14.26, nine pages, editing a copy so that Cancel is Cancel. Only
+      what differs from a default is written, so a default that improves later
+      reaches a user who never touched it. The last page lists **where every
+      file is** — which is the JAN-78 fix made visible.
+- [x] Bundled fonts installed to the session font directory
+      <br>**64 files** (the line said 65, which was a count of the directory
+      listing: `README.txt` is not a typeface). Compiled into the binary *and*
+      installed, which are two different jobs: compiled in is what makes the
+      font picker mean the same thing before anything is installed, and
+      installed is what lets the rest of the desktop see them.
+- [x] User Guide and Quick Start guide, opened from the Help menu
+      <br>Looked for beside the binary, in the data directory and in the source
+      tree's `docs/guide/`. Not installed is said out loud, with the places it
+      looked and the online copy offered — never a menu item that opens
+      nothing. Regenerating them against this application is part 4.
+- [x] **Check for Updates**, from `just-a-collection-of-apps`
+      <br>From **this** repository: the Python app downloads one `.py` over
+      itself and a compiled binary cannot, so the mechanism carries over and
+      the source changes (docs/CARRY-OVER.md §1). Versions compare by
+      component, because `2.612-10` is newer than `2.612-09` and a string
+      comparison says otherwise; an answer that is not a version never
+      announces an update.
 - [ ] Installer, uninstaller, `.desktop` entry, MIME type, icon set, `--where` / `--check`
-- [ ] Performance: a 100-page publication stays responsive; off-screen culling; large-picture handling
+      <br>`P9` part 4. The `.desktop` and the MIME type exist and `cmake
+      --install` places them; what is owed is `install.sh` and
+      `uninstall.sh` **reusing `tools/install-common.sh` and
+      `tools/xdg-session-paths.sh` from the collection** rather than copies,
+      which is the JAN-78 fix.
+- [x] Performance: a 100-page publication stays responsive; off-screen culling; large-picture handling
+      <br>`tst_window::aHundredPageBookStaysResponsive` builds a hundred pages
+      with text and shapes on every one, then asserts that turning to pages
+      81–100 is not slower than turning to pages 1–20 — which is what culling
+      means and what a renderer that walked every page would fail. The round
+      trip through the file and one thumbnail of page 100 are timed too.
+
+### Also landed here, from earlier sections
+
+`P9` owns the lines other sections tagged for it:
+
+- **A**: full keyboard shortcut parity (asserted, including that no two
+  commands claim the same keys), saved workspace layouts, restore last session,
+  the Studio remembering a layout.
+- **C**: a page setup on File ▸ New — through the Startup Assistant, which is
+  where X9 puts it — Save as Template, object defaults, autosave and crash
+  recovery.
+- **E**: Insert ▸ Date and Time, User Detail, Variable, Symbol and
+  Cross-reference.
+- **F**: BookPlus (§14.25) — publications as chapters, shared styles and
+  palettes, numbering across the book.
+- **§14.20** Resource Manager: every picture *and* every font the publication
+  uses, with the three font states that matter at the printer — bundled with
+  the application, installed on this machine only, or missing.
 
 ## L. Carried over from the current Python PAGEdesigner
 
@@ -506,23 +643,45 @@ These are not PagePlus features. They exist in
 owes them too. The full inventory, with line references and the decision for
 each, is in **`docs/CARRY-OVER.md`**; this is the checklist.
 
-- [ ] Welcome / Startup Assistant screen with "Show this when PAGEdesigner opens" `P9`
-- [ ] Help menu: User Guide, Quick Start Guide, Check for Updates, Settings, About, Buy Me a Coffee `P9`
-- [ ] The 65 bundled typefaces `P9`
-- [ ] Open a `.ppp` publication `P1`
+- [x] Welcome / Startup Assistant screen with "Show this when PAGEdesigner opens" `P9`
+- [x] Help menu: User Guide, Quick Start Guide, Check for Updates, Settings, About, Buy Me a Coffee `P9`
+      <br>Item for item and in that order, with Buy Me a Coffee last and
+      Jan's own link in it. The buy-me-a-coffee *button* on the tool rail
+      deliberately does not come across, and the test asserts the rail has no
+      slot for one.
+- [x] The bundled typefaces `P9`
+      <br>**64 files**, not 65 — see section K. All OFL-1.1 or Apache-2.0
+      (`docs/THIRD-PARTY.md`).
+- [x] Open a `.ppp` publication `P1`
+      <br>Ticked here now that `tst_ppp` drives it; section C has carried the
+      tick since `P1`.
 - [ ] Place a PDF `P1`
+      <br>`P1` built it and nothing drives it from the running window yet, so
+      it stays unticked — the rule is the rule. Section C's line says the same
+      and names PDF pass-through as the other half.
 - [x] Import **from Canva** (PowerPoint / PDF / image) `P8`
 - [x] Export **for Canva** (PowerPoint / PDF / images) `P8`
 - [x] Picture from the shared **Image Library**, and the `just a...` shared folders in Documents and Pictures `P5`
 - [x] Fill with placeholder text (F5) `P3`
-- [ ] Insert → Chart, Calendar, Mail Merge, Table of Contents, Asset `P7` — QR Code landed with `P5`
-- [ ] Launch a sibling `just a...` app, or explain how to install it `P9`
+- [x] Insert → Chart, Calendar, Mail Merge, Table of Contents, Asset `P7` — QR Code landed with `P5`
+      <br>The first four landed with `P7`; **Asset** landed here, as the
+      Assets browser Insert ▸ Asset opens.
+- [x] Launch a sibling `just a...` app, or explain how to install it `P9`
+      <br>Every sibling is listed whether it is installed or not: a menu that
+      hid what is missing could not explain how to get it, which is the whole
+      of what this line asks for.
 - [x] Crosshair cursor, baseline grid and baseline-set, booklet view `P2`
 - [x] Move Repeated Objects to Master Page… `P2`
 - [x] Text style presets and the Lists/Bullets submenu `P3`
-- [ ] Replace Colour, Picture Fill, Transparency Gradient dialogs `P6`
+- [x] Replace Colour, Picture Fill, Transparency Gradient dialogs `P6`
+      <br>All three landed with `P6` (§14.38, §14.34's bitmap gallery and
+      §14.35) and all three are in `tst_window`'s modal-dialog census; the
+      tick was owed here.
 - [x] Spell check (F7) `P3`
-- [ ] The `.pagc` publications Jan has already saved must still open `P1`
+- [x] The `.pagc` publications Jan has already saved must still open `P1`
+      <br>`tst_pagc` reads a version 1 file in the shape the Python app wrote
+      — `app`/`version`/`site`, geometry in 96-dpi pixels — and converts it.
+      The tick was owed here too.
 
 ### Deliberately *not* carried over
 

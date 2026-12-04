@@ -1,0 +1,831 @@
+#include "StartupAssistant.h"
+
+#include "../IconLoader.h"
+#include "../app/Collection.h"
+#include "../app/Options.h"
+#include "../asset/HowTo.h"
+#include "../asset/PagePlusPack.h"
+#include "../doc/Imposition.h"
+#include "../doc/Units.h"
+#include "Render.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPixmap>
+#include <QScopedPointer>
+#include <QPushButton>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+namespace {
+
+const QLatin1String kOpen("Open");
+const QLatin1String kNew("New Publication");
+const QLatin1String kTemplates("Templates");
+const QLatin1String kLearn("Learn");
+const QLatin1String kNews("News");
+
+/** A page size said the way a person reads it: "210 × 297 mm". */
+QString sizeLabel(const QSizeF &points)
+{
+    return QStringLiteral("%1 × %2 mm")
+        .arg(points.width() * 25.4 / 72.0, 0, 'f', 0)
+        .arg(points.height() * 25.4 / 72.0, 0, 'f', 0);
+}
+
+/** The five publication types §14.2's Paper page offers, which is also how
+ *  the stock table is divided. */
+struct TypeEntry
+{
+    const char *label;
+    Doc::Impose::Kind kind;
+};
+
+const TypeEntry kTypes[] = {
+    {"Regular — pages, one per sheet", Doc::Impose::Kind::Regular},
+    {"Booklet — folded and stitched", Doc::Impose::Kind::Booklet},
+    {"Small — cards, labels, tags", Doc::Impose::Kind::Small},
+    {"Large — banners and posters", Doc::Impose::Kind::Large},
+    {"Folded — cards and leaflets", Doc::Impose::Kind::Folded},
+};
+
+const QVector<Doc::Impose::Stock> &stockFor(Doc::Impose::Kind kind)
+{
+    switch (kind) {
+    case Doc::Impose::Kind::Small:
+        return Doc::Impose::smallPublications();
+    case Doc::Impose::Kind::Large:
+        return Doc::Impose::largePublications();
+    case Doc::Impose::Kind::Folded:
+        return Doc::Impose::foldedPublications();
+    case Doc::Impose::Kind::Regular:
+    case Doc::Impose::Kind::Booklet:
+        break;
+    }
+    return Doc::Impose::paperSizes();
+}
+
+} // namespace
+
+QStringList StartupAssistant::routes()
+{
+    return {kOpen, kNew, kTemplates, kLearn, kNews};
+}
+
+StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFiles)
+    : QDialog(parent)
+{
+    setObjectName(QStringLiteral("startupAssistant"));
+    setWindowTitle(QStringLiteral("just a... PAGEdesigner"));
+    // §14.1 calls it full-window. A dialog that opens at the size of the
+    // window behind it is the same thing without taking the window away.
+    resize(960, 620);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    auto *header = new QHBoxLayout;
+    auto *title = new QLabel(QStringLiteral("just a… PAGEdesigner"), this);
+    QFont big = title->font();
+    big.setPointSizeF(big.pointSizeF() * 1.6);
+    big.setBold(true);
+    title->setFont(big);
+    header->addWidget(title);
+    header->addStretch(1);
+    m_search = new QLineEdit(this);
+    m_search->setObjectName(QStringLiteral("startupSearch"));
+    m_search->setPlaceholderText(
+        QStringLiteral("Search publications, page sizes and templates"));
+    m_search->setClearButtonEnabled(true);
+    m_search->setMinimumWidth(320);
+    header->addWidget(m_search);
+    layout->addLayout(header);
+
+    auto *body = new QHBoxLayout;
+    body->setSpacing(10);
+
+    m_routes = new QListWidget(this);
+    m_routes->setObjectName(QStringLiteral("startupRoutes"));
+    m_routes->setFixedWidth(180);
+    for (const QString &route : routes())
+        new QListWidgetItem(route, m_routes);
+    body->addWidget(m_routes);
+
+    m_stack = new QStackedWidget(this);
+    m_stack->setObjectName(QStringLiteral("startupStack"));
+    m_stack->addWidget(buildOpen(recentFiles));
+    m_stack->addWidget(buildNew());
+    m_stack->addWidget(buildTemplates());
+    m_stack->addWidget(buildLearn());
+    m_stack->addWidget(buildNews());
+
+    // The search results are a sixth page the route list does not show: typing
+    // is a route of its own, and leaving the Templates tree on screen while
+    // showing results somewhere else would be two answers to one question.
+    m_resultsPage = new QWidget(this);
+    auto *resultsLayout = new QVBoxLayout(m_resultsPage);
+    resultsLayout->setContentsMargins(0, 0, 0, 0);
+    auto *resultsLabel = new QLabel(QStringLiteral("Matches"), m_resultsPage);
+    resultsLayout->addWidget(resultsLabel);
+    m_results = new QListWidget(m_resultsPage);
+    m_results->setObjectName(QStringLiteral("startupResults"));
+    resultsLayout->addWidget(m_results, 1);
+    m_stack->addWidget(m_resultsPage);
+
+    body->addWidget(m_stack, 1);
+    layout->addLayout(body, 1);
+
+    auto *footer = new QHBoxLayout;
+    m_showOnLaunch = new QCheckBox(
+        QStringLiteral("Show this when PAGEdesigner opens"), this);
+    m_showOnLaunch->setObjectName(QStringLiteral("startupShowOnLaunch"));
+    m_showOnLaunch->setChecked(App::preferences().showStartupAssistant);
+    footer->addWidget(m_showOnLaunch);
+    footer->addStretch(1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("Not now"));
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    footer->addWidget(buttons);
+    layout->addLayout(footer);
+
+    connect(m_routes, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row >= 0 && row < m_stack->count() - 1)
+            m_stack->setCurrentIndex(row);
+    });
+    connect(m_search, &QLineEdit::textChanged, this, [this] { runSearch(); });
+    connect(m_results, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
+        if (!item)
+            return;
+        const QString kind = item->data(Qt::UserRole).toString();
+        const QString value = item->data(Qt::UserRole + 1).toString();
+        Choice chosen;
+        if (kind == QLatin1String("file")) {
+            chosen.kind = Choice::Kind::OpenFile;
+            chosen.path = value;
+        } else if (kind == QLatin1String("template")) {
+            chosen.kind = Choice::Kind::Template;
+            chosen.templateId = value;
+        } else if (kind == QLatin1String("pageplus")) {
+            chosen.kind = Choice::Kind::PagePlusTemplate;
+            chosen.pagePlusKey = value;
+        } else if (kind == QLatin1String("stock")) {
+            chosen.kind = Choice::Kind::NewPublication;
+            if (const Doc::Impose::Stock *stock = Doc::Impose::stock(value)) {
+                chosen.setup = App::preferences().newPublication;
+                chosen.setup.applyStock(*stock);
+            }
+        } else {
+            return;
+        }
+        accept(chosen);
+    });
+
+    m_routes->setCurrentRow(0);
+}
+
+bool StartupAssistant::showOnLaunch() const
+{
+    return m_showOnLaunch->isChecked();
+}
+
+void StartupAssistant::showRoute(const QString &route)
+{
+    const int index = routes().indexOf(route);
+    if (index >= 0)
+        m_routes->setCurrentRow(index);
+}
+
+QString StartupAssistant::route() const
+{
+    if (m_stack->currentWidget() == m_resultsPage)
+        return QStringLiteral("Search");
+    const int index = m_stack->currentIndex();
+    return index >= 0 && index < routes().size() ? routes().at(index) : QString();
+}
+
+void StartupAssistant::search(const QString &query)
+{
+    m_search->setText(query);
+}
+
+int StartupAssistant::searchResultCount() const
+{
+    return m_results->count();
+}
+
+int StartupAssistant::templateCount() const
+{
+    int rows = 0;
+    const auto walk = [&rows](QTreeWidgetItem *node, auto &&self) -> void {
+        for (int i = 0; i < node->childCount(); ++i) {
+            if (!node->child(i)->data(0, Qt::UserRole).toString().isEmpty())
+                ++rows;
+            self(node->child(i), self);
+        }
+    };
+    for (int i = 0; i < m_templates->topLevelItemCount(); ++i)
+        walk(m_templates->topLevelItem(i), walk);
+    return rows;
+}
+
+int StartupAssistant::pagePlusCount() const
+{
+    return m_pagePlusCount;
+}
+
+// --------------------------------------------------------------------- Open
+
+QWidget *StartupAssistant::buildOpen(const QStringList &recentFiles)
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    layout->addWidget(new QLabel(QStringLiteral("Recent publications"), page));
+    m_recent = new QListWidget(page);
+    m_recent->setObjectName(QStringLiteral("startupRecent"));
+    for (const QString &path : recentFiles) {
+        auto *item = new QListWidgetItem(QFileInfo(path).fileName(), m_recent);
+        item->setData(Qt::UserRole, path);
+        item->setToolTip(path);
+        // A file that has gone is shown and disabled rather than hidden: the
+        // history is a record of what you worked on, and silently dropping a
+        // row makes an unplugged drive look like lost work.
+        if (!QFileInfo(path).isFile()) {
+            item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+            item->setText(QStringLiteral("%1 — not found")
+                              .arg(QFileInfo(path).fileName()));
+        }
+    }
+    if (m_recent->count() == 0)
+        layout->addWidget(new QLabel(QStringLiteral("Nothing yet."), page));
+    layout->addWidget(m_recent, 1);
+
+    auto *buttons = new QHBoxLayout;
+    auto *open = new QPushButton(Icons::icon(QStringLiteral("std-open")),
+                                 QStringLiteral("Open"), page);
+    open->setObjectName(QStringLiteral("startupOpenRecent"));
+    auto *browse = new QPushButton(Icons::icon(QStringLiteral("act-browse")),
+                                   QStringLiteral("Browse…"), page);
+    browse->setObjectName(QStringLiteral("startupBrowse"));
+    buttons->addWidget(open);
+    buttons->addWidget(browse);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+
+    const auto openCurrent = [this] {
+        const QListWidgetItem *item = m_recent->currentItem();
+        if (!item || !(item->flags() & Qt::ItemIsEnabled))
+            return;
+        Choice chosen;
+        chosen.kind = Choice::Kind::OpenFile;
+        chosen.path = item->data(Qt::UserRole).toString();
+        accept(chosen);
+    };
+    connect(open, &QPushButton::clicked, this, openCurrent);
+    connect(m_recent, &QListWidget::itemActivated, this, openCurrent);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        // An empty path means "the window's own Open dialog", which already
+        // knows every format it can read.
+        Choice chosen;
+        chosen.kind = Choice::Kind::OpenFile;
+        accept(chosen);
+    });
+    return page;
+}
+
+// ---------------------------------------------------------- New Publication
+
+QWidget *StartupAssistant::buildNew()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QGridLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    int row = 0;
+    layout->addWidget(new QLabel(QStringLiteral("Publication type"), page), row, 0);
+    m_type = new QComboBox(page);
+    m_type->setObjectName(QStringLiteral("startupType"));
+    for (const TypeEntry &entry : kTypes)
+        m_type->addItem(QString::fromLatin1(entry.label));
+    layout->addWidget(m_type, row++, 1);
+
+    layout->addWidget(new QLabel(QStringLiteral("Size"), page), row, 0);
+    m_stock = new QComboBox(page);
+    m_stock->setObjectName(QStringLiteral("startupStock"));
+    layout->addWidget(m_stock, row++, 1);
+
+    layout->addWidget(new QLabel(QStringLiteral("Orientation"), page), row, 0);
+    m_orientation = new QComboBox(page);
+    m_orientation->setObjectName(QStringLiteral("startupOrientation"));
+    m_orientation->addItems({QStringLiteral("Portrait"), QStringLiteral("Landscape")});
+    layout->addWidget(m_orientation, row++, 1);
+
+    m_newSummary = new QLabel(page);
+    m_newSummary->setObjectName(QStringLiteral("startupNewSummary"));
+    m_newSummary->setWordWrap(true);
+    layout->addWidget(m_newSummary, row++, 0, 1, 2);
+
+    auto *create = new QPushButton(Icons::icon(QStringLiteral("std-new")),
+                                   QStringLiteral("Create"), page);
+    create->setObjectName(QStringLiteral("startupCreate"));
+    layout->addWidget(create, row++, 0, 1, 2);
+    layout->setRowStretch(row, 1);
+
+    const auto fillStock = [this] {
+        const Doc::Impose::Kind kind = kTypes[m_type->currentIndex()].kind;
+        const QSignalBlocker block(m_stock);
+        m_stock->clear();
+        for (const Doc::Impose::Stock &stock : stockFor(kind)) {
+            m_stock->addItem(QStringLiteral("%1 — %2").arg(
+                                 stock.name, sizeLabel(QSizeF(stock.width, stock.height))),
+                             stock.id);
+        }
+    };
+    const auto describe = [this] {
+        const Doc::Impose::Stock *stock = Doc::Impose::stock(m_stock->currentData().toString());
+        if (!stock) {
+            m_newSummary->clear();
+            return;
+        }
+        QSizeF size(stock->width, stock->height);
+        if (m_orientation->currentIndex() == 1)
+            size.transpose();
+        m_newSummary->setText(
+            QStringLiteral("%1, %2. Margins and bleed come from your preferences and can be "
+                           "changed at any time in File ▸ Publication Setup.")
+                .arg(stock->name, sizeLabel(size)));
+    };
+    connect(m_type, &QComboBox::currentIndexChanged, this, [fillStock, describe] {
+        fillStock();
+        describe();
+    });
+    connect(m_stock, &QComboBox::currentIndexChanged, this, describe);
+    connect(m_orientation, &QComboBox::currentIndexChanged, this, describe);
+    connect(create, &QPushButton::clicked, this, [this] {
+        Choice chosen;
+        chosen.kind = Choice::Kind::NewPublication;
+        chosen.setup = App::preferences().newPublication;
+        if (const Doc::Impose::Stock *stock = Doc::Impose::stock(m_stock->currentData().toString()))
+            chosen.setup.applyStock(*stock, m_orientation->currentIndex() == 1);
+        accept(chosen);
+    });
+
+    fillStock();
+    describe();
+    return page;
+}
+
+// ---------------------------------------------------------------- Templates
+
+QWidget *StartupAssistant::buildTemplates()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    auto *split = new QSplitter(Qt::Horizontal, page);
+    m_templates = new QTreeWidget(split);
+    m_templates->setObjectName(QStringLiteral("startupTemplates"));
+    m_templates->setHeaderHidden(true);
+    split->addWidget(m_templates);
+
+    auto *right = new QWidget(split);
+    auto *rightLayout = new QVBoxLayout(right);
+    rightLayout->setContentsMargins(10, 0, 0, 0);
+
+    m_preview = new QLabel(right);
+    m_preview->setObjectName(QStringLiteral("startupPreview"));
+    m_preview->setAlignment(Qt::AlignCenter);
+    m_preview->setMinimumSize(240, 300);
+    // Ignored both ways: the preview fits the pane it is given rather than the
+    // pane growing to fit a 400px JPEG and shoving the tree out of the dialog.
+    m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    rightLayout->addWidget(m_preview, 1);
+
+    m_templateCaption = new QLabel(right);
+    m_templateCaption->setObjectName(QStringLiteral("startupTemplateCaption"));
+    m_templateCaption->setWordWrap(true);
+    m_templateCaption->setMinimumHeight(48);
+    m_templateCaption->setAlignment(Qt::AlignTop);
+    rightLayout->addWidget(m_templateCaption);
+
+    auto *themeRow = new QHBoxLayout;
+    themeRow->addWidget(new QLabel(QStringLiteral("Theme"), right));
+    m_theme = new QComboBox(right);
+    m_theme->setObjectName(QStringLiteral("startupTheme"));
+    m_theme->addItem(QStringLiteral("As designed"), QString());
+    for (const Asset::Theme &theme : Asset::themes())
+        m_theme->addItem(theme.name, theme.id);
+    m_theme->setToolTip(QStringLiteral(
+        "The colours the template is built in. Format ▸ Colour Schemes can swap it for "
+        "any of the others afterwards."));
+    themeRow->addWidget(m_theme, 1);
+    rightLayout->addLayout(themeRow);
+
+    m_useTemplate = new QPushButton(Icons::icon(QStringLiteral("std-new")),
+                                    QStringLiteral("Start from this template"), right);
+    m_useTemplate->setObjectName(QStringLiteral("startupUseTemplate"));
+    rightLayout->addWidget(m_useTemplate);
+
+    split->addWidget(right);
+    split->setSizes({360, 520});
+    layout->addWidget(split, 1);
+
+    connect(m_templates, &QTreeWidget::currentItemChanged, this,
+            [this] { showTemplatePreview(); });
+    connect(m_theme, &QComboBox::currentIndexChanged, this,
+            [this] { showTemplatePreview(); });
+    connect(m_templates, &QTreeWidget::itemActivated, this,
+            [this] { m_useTemplate->click(); });
+    connect(m_useTemplate, &QPushButton::clicked, this, [this] {
+        const QTreeWidgetItem *item = m_templates->currentItem();
+        if (!item)
+            return;
+        const QString id = item->data(0, Qt::UserRole).toString();
+        if (id.isEmpty())
+            return;
+        Choice chosen;
+        if (id.startsWith(QLatin1String("ppp:"))) {
+            chosen.kind = Choice::Kind::PagePlusTemplate;
+            chosen.pagePlusKey = id.mid(4);
+        } else if (id.startsWith(QLatin1String("theme:"))) {
+            // A theme row makes a publication of several layouts, which is
+            // parity K's "use several layouts as new pages".
+            chosen.kind = Choice::Kind::Theme;
+            chosen.themeId = id.mid(6);
+            for (const Asset::Template &one : Asset::templates())
+                chosen.templateIds.append(one.id);
+        } else {
+            chosen.kind = Choice::Kind::Template;
+            chosen.templateId = id;
+            chosen.themeId = m_theme->currentData().toString();
+        }
+        accept(chosen);
+    });
+
+    fillTemplateTree();
+    return page;
+}
+
+void StartupAssistant::fillTemplateTree()
+{
+    m_templates->clear();
+    m_pagePlusCount = 0;
+
+    const auto leaf = [](QTreeWidgetItem *under, const QString &label, const QString &id,
+                         const QString &tip) {
+        auto *item = new QTreeWidgetItem(under, {label});
+        item->setData(0, Qt::UserRole, id);
+        item->setToolTip(0, tip);
+        return item;
+    };
+
+    // The design templates, by family and kind.
+    auto *designs = new QTreeWidgetItem(m_templates, {QStringLiteral("Design Templates")});
+    for (const QString &family : Asset::templateFamilies()) {
+        auto *familyNode = new QTreeWidgetItem(designs, {family});
+        for (const Asset::Template &one : Asset::templates()) {
+            if (one.family != family)
+                continue;
+            leaf(familyNode, QStringLiteral("%1 — %2").arg(one.kind, one.name), one.id,
+                 QStringLiteral("%1 · %2").arg(one.name, sizeLabel(one.page)));
+        }
+        familyNode->setExpanded(true);
+    }
+    designs->setExpanded(true);
+
+    // Theme layouts: a theme, and every layout in it as a page.
+    auto *themes = new QTreeWidgetItem(m_templates, {QStringLiteral("Theme Layouts")});
+    for (const Asset::Theme &theme : Asset::themes()) {
+        leaf(themes, theme.name, QStringLiteral("theme:%1").arg(theme.id),
+             QStringLiteral("Every layout as a page, in %1 — %2 headings, %3 text")
+                 .arg(theme.name, theme.headingFamily, theme.bodyFamily));
+    }
+
+    // The user's own.
+    const QVector<Asset::Template> mine = Asset::userTemplates();
+    if (!mine.isEmpty()) {
+        auto *node = new QTreeWidgetItem(m_templates, {QStringLiteral("My Templates")});
+        for (const Asset::Template &one : mine)
+            leaf(node, one.name, one.id, sizeLabel(one.page));
+        node->setExpanded(true);
+    }
+
+    // And Jan's 698, when the archive is on this machine. The section is
+    // absent otherwise — not empty, and not a list of templates that cannot be
+    // opened (docs/CLEAN-ROOM.md).
+    if (Asset::PagePlus::available()) {
+        auto *pack = new QTreeWidgetItem(
+            m_templates,
+            {QStringLiteral("PagePlus Templates  ·  %1")
+                 .arg(Asset::PagePlus::entries().size())});
+        for (const QString &family : Asset::PagePlus::families()) {
+            auto *familyNode = new QTreeWidgetItem(pack, {family});
+            for (const QString &packName : Asset::PagePlus::packs(family)) {
+                auto *packNode = new QTreeWidgetItem(familyNode, {packName});
+                for (const QString &group : Asset::PagePlus::groups(family, packName)) {
+                    // A group of "" means the templates hang off the pack
+                    // itself, which is the common case.
+                    QTreeWidgetItem *under = packNode;
+                    if (!group.isEmpty())
+                        under = new QTreeWidgetItem(packNode, {group});
+                    for (const Asset::PagePlus::Entry &entry :
+                         Asset::PagePlus::entriesIn(family, packName, group)) {
+                        leaf(under, entry.labelInPack(),
+                             QStringLiteral("ppp:%1").arg(entry.key),
+                             QStringLiteral("%1 — %2, %3 page(s)")
+                                 .arg(entry.name, sizeLabel(entry.millimetres * 72.0 / 25.4))
+                                 .arg(entry.spreads));
+                        ++m_pagePlusCount;
+                    }
+                }
+            }
+        }
+    }
+
+    // Open on the first real template, so the preview pane is never empty.
+    if (designs->childCount() > 0 && designs->child(0)->childCount() > 0)
+        m_templates->setCurrentItem(designs->child(0)->child(0));
+}
+
+void StartupAssistant::showTemplatePreview()
+{
+    const QTreeWidgetItem *item = m_templates->currentItem();
+    const QString id = item ? item->data(0, Qt::UserRole).toString() : QString();
+    m_useTemplate->setEnabled(!id.isEmpty());
+    m_theme->setEnabled(!id.isEmpty() && !id.startsWith(QLatin1String("ppp:"))
+                        && !id.startsWith(QLatin1String("theme:")));
+    if (id.isEmpty()) {
+        m_preview->clear();
+        m_templateCaption->clear();
+        return;
+    }
+
+    const QSize box = m_preview->size().isEmpty() ? QSize(240, 300) : m_preview->size();
+
+    if (id.startsWith(QLatin1String("ppp:"))) {
+        // Serif's own preview JPEG, from the archive. We do not re-render a
+        // `.ppp` to make a thumbnail: the preview is already generated for
+        // every one of the 698, which is what parity K says.
+        const Asset::PagePlus::Entry entry = Asset::PagePlus::entry(id.mid(4));
+        const QString preview = Asset::PagePlus::previewPath(entry);
+        QPixmap pixmap(preview);
+        m_preview->setPixmap(pixmap.isNull()
+                                 ? QPixmap()
+                                 : pixmap.scaled(box, Qt::KeepAspectRatio,
+                                                 Qt::SmoothTransformation));
+        m_templateCaption->setText(
+            QStringLiteral("%1\n%2, %3 page(s). Opening it imports the PagePlus "
+                           "publication onto a new, unsaved publication — the original is "
+                           "never written to.")
+                .arg(entry.name, sizeLabel(entry.millimetres * 72.0 / 25.4))
+                .arg(entry.spreads));
+        if (pixmap.isNull() && preview.isEmpty())
+            m_templateCaption->setText(m_templateCaption->text()
+                                       + QStringLiteral("\n(no preview in the archive)"));
+        return;
+    }
+
+    if (id.startsWith(QLatin1String("theme:"))) {
+        const Asset::Theme theme = Asset::themeFor(id.mid(6));
+        const QVector<Asset::Template> layouts = Asset::layoutsFor(theme);
+        m_preview->setPixmap(QPixmap::fromImage(
+            Asset::preview(Asset::templateDesign(layouts.isEmpty() ? QString()
+                                                                   : layouts.first().id),
+                           box, true)));
+        m_templateCaption->setText(
+            QStringLiteral("%1 — %2 layouts, one per page, in %3 headings and %4 text. "
+                           "Delete the pages you do not want.")
+                .arg(theme.name)
+                .arg(layouts.size())
+                .arg(theme.headingFamily, theme.bodyFamily));
+        return;
+    }
+
+    const Asset::Template one = Asset::templateFor(id);
+    Asset::Design design = Asset::templateDesign(id);
+    // The preview is drawn in the chosen theme's colours, because that is what
+    // the user will get — a swatch of the template as designed beside a
+    // document in another scheme would be a lie.
+    const QString themeId = m_theme->currentData().toString();
+    QImage image;
+    if (themeId.isEmpty()) {
+        image = Asset::preview(design, box, true);
+    } else {
+        // Rendered through a publication so the scheme resolves: a scheme
+        // colour is a *number*, and nothing but a publication knows what the
+        // numbers mean.
+        QScopedPointer<Doc::Publication> publication(
+            Asset::createFromTemplate(id, themeId));
+        if (!publication.isNull())
+            image = Render::thumbnail(publication.data(), 0, box);
+    }
+    m_preview->setPixmap(QPixmap::fromImage(image));
+    m_templateCaption->setText(QStringLiteral("%1 · %2 · %3")
+                                   .arg(one.name, one.kind, sizeLabel(one.page)));
+}
+
+// -------------------------------------------------------------------- Learn
+
+QWidget *StartupAssistant::buildLearn()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    auto *split = new QSplitter(Qt::Horizontal, page);
+    m_topics = new QTreeWidget(split);
+    m_topics->setObjectName(QStringLiteral("startupTopics"));
+    m_topics->setHeaderHidden(true);
+    for (const QString &group : Asset::howToGroups()) {
+        auto *node = new QTreeWidgetItem(m_topics, {group});
+        for (const Asset::HowToTopic &topic : Asset::howToTopicsIn(group)) {
+            auto *item = new QTreeWidgetItem(node, {topic.title});
+            item->setData(0, Qt::UserRole, topic.id);
+        }
+        node->setExpanded(true);
+    }
+    split->addWidget(m_topics);
+
+    m_topicSteps = new QLabel(split);
+    m_topicSteps->setObjectName(QStringLiteral("startupTopicSteps"));
+    m_topicSteps->setWordWrap(true);
+    m_topicSteps->setTextFormat(Qt::RichText);
+    m_topicSteps->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_topicSteps->setMargin(10);
+    split->addWidget(m_topicSteps);
+    split->setSizes({320, 560});
+    layout->addWidget(split, 1);
+
+    auto *buttons = new QHBoxLayout;
+    for (const auto guide : {App::Collection::Guide::UserGuide,
+                             App::Collection::Guide::QuickStart}) {
+        auto *button =
+            new QPushButton(Icons::icon(QStringLiteral("act-open-user-guide")),
+                            App::Collection::guideTitle(guide), page);
+        // Disabled rather than absent when the guide is not installed, with
+        // the reason in its tooltip: the same rule the menus follow.
+        button->setEnabled(App::Collection::hasGuide(guide));
+        button->setToolTip(button->isEnabled()
+                               ? App::Collection::guidePath(guide)
+                               : QStringLiteral("Not installed. Run install.sh, or read it "
+                                                "online at %1")
+                                     .arg(App::Collection::onlineGuideUrl()));
+        connect(button, &QPushButton::clicked, this, [this, guide] {
+            Choice chosen;
+            chosen.kind = Choice::Kind::OpenFile;
+            chosen.path = App::Collection::guidePath(guide);
+            // Not an accept(): a guide is something to read beside the
+            // application, not a publication to open in it.
+            if (!chosen.path.isEmpty())
+                Q_EMIT guideRequested(chosen.path);
+        });
+        buttons->addWidget(button);
+    }
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+
+    connect(m_topics, &QTreeWidget::currentItemChanged, this, [this] {
+        const QTreeWidgetItem *item = m_topics->currentItem();
+        const Asset::HowToTopic topic =
+            Asset::howToTopic(item ? item->data(0, Qt::UserRole).toString() : QString());
+        if (topic.isNull()) {
+            m_topicSteps->clear();
+            return;
+        }
+        QString html = QStringLiteral("<h3>%1</h3><ol>").arg(topic.title.toHtmlEscaped());
+        for (const QString &step : topic.steps)
+            html += QStringLiteral("<li>%1</li>").arg(step.toHtmlEscaped());
+        m_topicSteps->setText(html + QStringLiteral("</ol>"));
+    });
+    if (m_topics->topLevelItemCount() > 0 && m_topics->topLevelItem(0)->childCount() > 0)
+        m_topics->setCurrentItem(m_topics->topLevelItem(0)->child(0));
+    return page;
+}
+
+// --------------------------------------------------------------------- News
+
+QWidget *StartupAssistant::buildNews()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    auto *text = new QLabel(page);
+    text->setObjectName(QStringLiteral("startupNews"));
+    text->setWordWrap(true);
+    text->setTextFormat(Qt::RichText);
+    text->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    text->setOpenExternalLinks(true);
+    text->setText(
+        QStringLiteral(
+            "<h3>This is version %1</h3>"
+            "<p>A clean-room rebuild of Serif PagePlus X9, carrying over everything the "
+            "Python PAGEdesigner added on top of it. The whole feature list and what is "
+            "built is in <code>docs/FEATURE-PARITY.md</code>.</p>"
+            "<ul>"
+            "<li><b>Text</b> flows through linked frames, with a baseline grid, styles, "
+            "GPOS kerning, hyphenation and spelling.</li>"
+            "<li><b>Pictures</b> in frames of fourteen shapes, two crop tools, a cutout "
+            "and a non-destructive filter stack.</li>"
+            "<li><b>Colour</b> that carries CMYK and spot values losslessly from entry to "
+            "separation, with schemes, gradients and sixteen filter effects.</li>"
+            "<li><b>Tables, charts, calendars</b> and a mail and photo merge.</li>"
+            "<li><b>Output</b>: a preflight check with 43 checks, our own PDF writer with "
+            "five PDF/X profiles, printing with separations and marks, EPUB, EPS and the "
+            "Canva bridge both ways.</li>"
+            "<li><b>Assets, templates and themes</b> — this screen.</li>"
+            "</ul>"
+            "<p><a href=\"%2\">The collection's page for this application</a></p>")
+            .arg(QStringLiteral(PAGEDESIGNER_VERSION), App::Collection::onlineGuideUrl()));
+    layout->addWidget(text, 1);
+    return page;
+}
+
+// ------------------------------------------------------------------- search
+
+void StartupAssistant::runSearch()
+{
+    const QString query = m_search->text().trimmed();
+    if (query.isEmpty()) {
+        m_results->clear();
+        // Back to whichever route the list is on, so clearing the box puts
+        // you where you were rather than nowhere.
+        if (m_routes->currentRow() >= 0)
+            m_stack->setCurrentIndex(m_routes->currentRow());
+        return;
+    }
+
+    m_results->clear();
+    const auto add = [this](const QString &label, const QString &kind, const QString &value,
+                            const QString &tip) {
+        auto *item = new QListWidgetItem(label, m_results);
+        item->setData(Qt::UserRole, kind);
+        item->setData(Qt::UserRole + 1, value);
+        item->setToolTip(tip);
+    };
+
+    // Publication names — the recent history, which is what "publication
+    // names" means before anything is open.
+    for (int i = 0; i < m_recent->count(); ++i) {
+        const QListWidgetItem *item = m_recent->item(i);
+        const QString path = item->data(Qt::UserRole).toString();
+        if (!QFileInfo(path).fileName().contains(query, Qt::CaseInsensitive))
+            continue;
+        add(QStringLiteral("Open %1").arg(QFileInfo(path).fileName()),
+            QStringLiteral("file"), path, path);
+    }
+
+    // Page sizes — the stock table, by name and by its measurements.
+    for (const Doc::Impose::Stock &stock : Doc::Impose::allStock()) {
+        const QString size = sizeLabel(QSizeF(stock.width, stock.height));
+        if (!stock.name.contains(query, Qt::CaseInsensitive)
+            && !size.contains(query, Qt::CaseInsensitive))
+            continue;
+        add(QStringLiteral("New %1 publication — %2").arg(stock.name, size),
+            QStringLiteral("stock"), stock.id, Doc::Impose::kindName(stock.kind));
+    }
+
+    // Template names, which `Asset::searchTemplates()` already matches across
+    // names, families, kinds, keywords and page sizes.
+    for (const Asset::Template &one : Asset::searchTemplates(query)) {
+        add(QStringLiteral("Template: %1 — %2").arg(one.name, one.kind),
+            QStringLiteral("template"), one.id, sizeLabel(one.page));
+    }
+
+    // And the 698, when they are there.
+    int shown = 0;
+    for (const Asset::PagePlus::Entry &entry : Asset::PagePlus::search(query)) {
+        // Capped: a one-letter query matches most of 698, and a results list
+        // that long is not a result.
+        if (++shown > 60) {
+            add(QStringLiteral("… and %1 more PagePlus templates — narrow the search")
+                    .arg(Asset::PagePlus::search(query).size() - 60),
+                QString(), QString(), QString());
+            break;
+        }
+        add(QStringLiteral("PagePlus: %1").arg(entry.name), QStringLiteral("pageplus"),
+            entry.key,
+            QStringLiteral("%1 · %2").arg(entry.pack,
+                                          sizeLabel(entry.millimetres * 72.0 / 25.4)));
+    }
+
+    m_stack->setCurrentWidget(m_resultsPage);
+}
+
+void StartupAssistant::accept(const Choice &chosen)
+{
+    m_choice = chosen;
+    QDialog::accept();
+}

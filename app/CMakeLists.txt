@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 396-icon set are compiled in
+# The UI specification, the design tokens and the 398-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
@@ -187,6 +187,10 @@ set(APP_SOURCES
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h
+    src/ui/AppDialogs.cpp
+    src/ui/AppDialogs.h
+    src/ui/AssetPanels.cpp
+    src/ui/AssetPanels.h
     src/ui/ColourDialogs.cpp
     src/ui/ColourDialogs.h
     src/ui/ColourPanels.cpp
@@ -204,6 +208,7 @@ set(APP_SOURCES
     src/ui/LayersPanel.cpp
     src/ui/LayersPanel.h
     src/ui/MainWindow.cpp
+    src/ui/MainWindowApp.cpp
     src/ui/MainWindowColour.cpp
     src/ui/MainWindowContent.cpp
     src/ui/MainWindowObjects.cpp
@@ -235,6 +240,8 @@ set(APP_SOURCES
     src/ui/Render.cpp
     src/ui/RenderContent.cpp
     src/ui/Render.h
+    src/ui/StartupAssistant.cpp
+    src/ui/StartupAssistant.h
     src/ui/Ruler.cpp
     src/ui/Ruler.h)
 

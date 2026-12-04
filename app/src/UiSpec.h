@@ -84,6 +84,17 @@ struct DockGroup
     QStringList tabs;
 };
 
+/** A panel that does not live in a dock at all — §16.7's three browsers.
+ *  Assets, the Gallery and How To each want 320-420px, and three of those in a
+ *  272px dock would make the dock too wide for the canvas, so they open over
+ *  the canvas and can be pinned. */
+struct RailPanel
+{
+    QString panel;
+    QString opensAs;
+    int defaultWidth = 0;
+};
+
 struct Region
 {
     QString name;
@@ -130,6 +141,9 @@ const QVector<DockGroup> &dockGroups();
  *  Separate from `dockGroups()` because they dock along the bottom and start
  *  collapsed, not beside the canvas. */
 const QVector<DockGroup> &bottomDockGroups();
+/** §16.7's rail overlays — Assets, Gallery and How To. */
+const QVector<RailPanel> &railPanels();
+const RailPanel *railPanel(const QString &name);
 const QVector<StatusSegment> &statusBar();
 const QVector<ToolHint> &toolHints();
 /** The hint bar's line for tool @a id, or an empty string. */
