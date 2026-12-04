@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSettings>
 #include <QStandardPaths>
@@ -420,6 +421,20 @@ void TestApp::aRecoveryOlderThanItsOriginalSaysSo()
     QVERIFY(!Session::writeAutosave(&publication, path, QStringLiteral("s")).isEmpty());
     QCOMPARE(Session::pendingRecoveries().size(), 1);
     QVERIFY(Session::pendingRecoveries().first().newerThanOriginal);
+
+    // A save and the autosave taken straight after it can land in the same
+    // millisecond, and on a fast machine they do: this test failed about one
+    // run in eight before the comparison allowed the tie. Forcing the two
+    // timestamps equal makes that case a test rather than a coin toss.
+    {
+        const QDateTime saved = Session::pendingRecoveries().first().saved;
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::ReadWrite));
+        QVERIFY(original.setFileTime(saved, QFileDevice::FileModificationTime));
+        original.close();
+        QCOMPARE(QFileInfo(path).lastModified(), saved);
+        QVERIFY(Session::pendingRecoveries().first().newerThanOriginal);
+    }
 
     // Saving the original afterwards makes the copy stale. It is still
     // *offered* — reported with the flag down rather than hidden — because
