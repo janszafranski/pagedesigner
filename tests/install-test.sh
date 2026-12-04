@@ -82,6 +82,24 @@ for size in 32 48 64 128 256; do
         || fail "no ${size}px icon"
 done
 [ -f "$WORK/share/pagedesigner/ppp-read.py" ] || fail "the .ppp reader was not installed"
+# Serif's install-tree pictures, which a `.ppp` can only name. Not in this
+# repository (docs/THIRD-PARTY.md §2.2), so this asserts the *rule* and not a
+# file count: a machine with a copy has to install it beside the helper, which
+# is where `theme_asset_roots()` looks first, and a machine without one has to
+# install nothing rather than fail. Both are a pass; installing neither when
+# there is a copy, or something outside the payload, is not.
+if . "$SRC/tools/session-paths.sh" && THEME_SRC="$(pd_theme_asset_source "$SRC")"; then
+    # One directory per installed product: the layout is the lookup, so a flat
+    # copy would install files that resolve nothing.
+    [ -n "$(find "$WORK/share/pagedesigner/theme-assets" -mindepth 1 -maxdepth 1 \
+                 -type d -print -quit 2>/dev/null)" ] \
+        || fail "there is a copy of Serif's install trees at $THEME_SRC and it was not installed"
+    ok "Serif's install-tree pictures were installed beside the .ppp reader"
+else
+    [ ! -d "$WORK/share/pagedesigner/theme-assets" ] \
+        || fail "theme-assets were installed from nowhere"
+    printf '  --  no copy of Serif install trees on this machine; nothing to install\n'
+fi
 [ -f "$WORK/share/pagedesigner/VERSION" ] || fail "no VERSION beside the payload"
 [ -f "$WORK/share/pagedesigner/bundled-fonts.txt" ] || fail "the font licence notice is missing"
 faces="$(find "$WORK/share/fonts/just-a-pagedesigner" -name '*.ttf' | wc -l)"

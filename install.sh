@@ -340,6 +340,23 @@ log "Installing the shared files"
 # docs/FORMATS.md §4. PppImport::helperPath() looks beside the binary's data
 # first, which is here.
 install -Dm755 "$SRC/tools/ppp-read.py" "$DATA/ppp-read.py"
+# Serif's own install-tree pictures, which a `.ppp` can only name — the one
+# case where a filename recovers the pixels. They are **not** in this
+# repository (docs/CLEAN-ROOM.md: no Serif content ships), so a copy is taken
+# off the machine this is run on: `pd_theme_asset_source` says from where.
+# Skipped silently when there is none — exactly the bargain the licensed
+# typefaces below are installed under, and the `.ppp` import then leaves such a
+# picture named and undrawn rather than failing.
+#
+# Beside the helper on purpose: `theme_asset_roots()` in ppp-read.py looks there
+# first. The tree is copied whole and not flattened, because the layout under
+# the root — one directory per installed product — *is* the lookup.
+if THEME_ASSETS="$(pd_theme_asset_source "$SRC")"; then
+    find "$THEME_ASSETS" -type f -print | while IFS= read -r asset; do
+        install -Dm644 "$asset" "$DATA/theme-assets/${asset#"$THEME_ASSETS"/}"
+    done
+    log "  Serif's install-tree pictures, from $THEME_ASSETS"
+fi
 # OFL-1.1 §2 wants the notice to travel with the faces, and the faces travel
 # inside the binary — so the notice has to be readable without opening it.
 install -Dm644 "$SRC/assets/fonts/README.txt" "$DATA/bundled-fonts.txt"

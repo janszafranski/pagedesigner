@@ -22,6 +22,21 @@ Where to find the reader, in order:
   2. ~/Documents/Development/serif-linux
   3. /usr/share/pagedesigner/serif-linux   (what an installer would place)
 
+Two things a `.ppp` can hold that are not plain embedded pictures, and both are
+handled here because the reader already knows how:
+
+  * a picture the publication only **names**. Serif linked its own theme
+    backgrounds, social icons and placeholders out of its install tree and
+    kept nothing but an absolute Windows path, so the one case where a
+    filename recovers the pixels is a local copy of that tree.
+    `serif.themeassets` is the join; `find_theme_assets()` below says where
+    the copy is looked for. The files are Serif's and are **not** in this
+    repository — docs/CLEAN-ROOM.md's "no Serif content ships", the same rule
+    the 698 PagePlus templates live under.
+  * a Serif metafile, `.smf`. Not a picture format at all: a flat display list
+    of drawing records, which `serif.metafile` draws as SVG. See
+    `metafile_svg()`.
+
 Exit status: 0 read it, 2 could not find the reader, 3 could not read the file,
 4 bad arguments.
 """
@@ -33,10 +48,15 @@ import base64
 import json
 import mimetypes
 import os
+import re
 import sys
+import tempfile
 from pathlib import Path
 
 PX_PER_POINT = 1.0  # the reader already works in points, as we do
+
+#: Serif's own metafile. Vector, so it comes across as SVG and not as pixels.
+METAFILE = ".smf"
 
 # Serif's y axis runs down from the top-left of the page, as ours does, so the
 # only transform needed is the object's own.
@@ -53,6 +73,98 @@ def find_reader() -> Path | None:
         if (c / "serif" / "pageplus.py").is_file():
             return c
     return None
+
+
+def theme_asset_roots() -> list[Path]:
+    """Every place a copy of Serif's install trees is looked for, in order.
+
+    `serif.themeassets` already looks beside Jan's document archive and already
+    honours `$SERIF_THEME_ASSETS`, so neither is repeated here: this is only
+    the list of places *this* application knows about, tried when the reader's
+    own search comes up empty.
+
+    The copy is **not** in this repository and will not be: it is Serif's own
+    artwork, and docs/CLEAN-ROOM.md forbids shipping it exactly as it forbids
+    committing the 698 templates. `assets/theme-assets` is in `.gitignore` so
+    that a build tree can hold a local copy without one ever being committed.
+    """
+    here = Path(__file__).resolve().parent
+    roots = [
+        here / "theme-assets",                       # beside the installed helper
+        here.parent / "assets" / "theme-assets",     # a build tree's local copy
+        Path("/usr/share/pagedesigner/theme-assets"),
+        Path("/usr/local/share/pagedesigner/theme-assets"),
+    ]
+    # The collection's copy, which is where these files actually live on Jan's
+    # machine. Last, for the same reason `find_reader()` prefers the checkout:
+    # if an installer has placed a copy for this application, that is the one
+    # this application should be reading.
+    for collection in ("~/src/just-a-collection-of-apps",
+                       "~/Documents/Development/just-a-collection-of-apps"):
+        roots.append(Path(collection).expanduser() / "assets" / "theme-assets")
+    return roots
+
+
+def find_theme_assets():
+    """`serif.themeassets`, pointed at a copy of Serif's install trees, or None.
+
+    Returning the module rather than a path is what lets the caller say "there
+    is nowhere to look" in one test: `None` covers a reader too old to have the
+    module and a machine with no copy of the trees, and the caller does the
+    same thing in both — leaves the picture named and undrawn.
+    """
+    try:
+        from serif import themeassets
+    except ImportError:
+        return None  # an older checkout of the reader; nothing to resolve with
+    if themeassets.available():
+        return themeassets          # Jan's archive, or an override he has set
+    for root in theme_asset_roots():
+        if holds_install_trees(root):
+            os.environ["SERIF_THEME_ASSETS"] = str(root)
+            break
+    return themeassets if themeassets.available() else None
+
+
+def holds_install_trees(root: Path) -> bool:
+    """Whether @root looks like a copy of the install trees, rather than merely
+    existing. The layout under it is one directory per installed product, so one
+    product directory is the test — a root with nothing but a `README.md` in it
+    would resolve nothing while looking available and shadow a good copy further
+    down the list, which is the half-restored-archive trap `PagePlusPack` guards
+    against the same way."""
+    try:
+        return any(child.is_dir() for child in root.iterdir())
+    except OSError:
+        return False
+
+
+def metafile_svg(path, scheme) -> str | None:
+    """One Serif metafile as SVG, inked with the publication's scheme, or None.
+
+    A theme graphic's fill is usually a *scheme* colour: the file carries an
+    index beside a baked value, and the ink the user saw is whatever that index
+    means in the publication the graphic sits in. So the hosting publication's
+    scheme goes in with it, and `serif.metafile` falls back to the baked value
+    where there is none.
+
+    The only thing done to the SVG afterwards is to drop the `pt` suffix from
+    its `width` and `height`. **The numbers are already right**: the reader
+    writes the metafile's own points and this application measures in points
+    (`PX_PER_POINT`), so unlike the Python PAGEdesigner — which works in pixels
+    and therefore scales by 96/72 — there is nothing here to convert, and
+    converting anyway would lay every metafile out a third too large. The
+    suffix goes because Qt's SVG renderer reads `11.242pt` as 11 user units
+    where a browser reads it as 15, and one asset cannot mean two sizes. The
+    `viewBox` is left alone: that is the drawing's own coordinate space, and
+    rescaling it as well would cancel the conversion out.
+    """
+    try:
+        from serif import metafile
+        svg = metafile.to_svg(str(path), scheme_colours=scheme or None)
+    except Exception:
+        return None
+    return re.sub(r'\b(width|height)="([0-9.]+)pt"', r'\1="\2"', svg, count=2)
 
 
 def story_text(story) -> str:
@@ -170,7 +282,114 @@ def text_style(obj, skipped) -> dict:
     return style
 
 
-def convert_object(obj, assets, images, skipped, parent=IDENTITY) -> dict | None:
+class Pictures:
+    """The publication's pictures, as this import collects them.
+
+    One object rather than four more arguments threaded through `walk()`: the
+    bytes the container holds, the copy of Serif's install trees that a named
+    picture is resolved against, the scheme a metafile is inked with, and the
+    assets and the count that come out the other side.
+
+    Everything becomes a `data:` URI, so the imported publication is
+    self-contained and does not depend on the `.ppp` — or on the install
+    trees — staying where they are.
+    """
+
+    def __init__(self, parts: dict[str, bytes], themeassets, scheme: list):
+        self.parts = parts
+        self.themeassets = themeassets
+        self.scheme = scheme
+        self.assets: dict[str, str] = {}
+        #: Pictures the publication did not carry at all, resolved out of a
+        #: copy of Serif's install tree. Counted per picture, as the Python
+        #: PAGEdesigner counts them, because that is what the user is told.
+        self.themed = 0
+        #: Each picture's fields by the name it was collected under, so two
+        #: frames showing the same picture get the same answer and the second
+        #: one is not converted again. Keyed on the name and not the asset key,
+        #: so a cache hit carries the fit as well as the source.
+        self._placed: dict[str, dict] = {}
+
+    @staticmethod
+    def _uri(mime: str, payload: bytes) -> str:
+        return f"data:{mime};base64," + base64.b64encode(payload).decode("ascii")
+
+    def _add(self, name: str, uri: str, fit: bool = False) -> dict:
+        key = f"ppp{abs(hash(name)) % 10**10:010d}"
+        self.assets[key] = uri
+        placed = {"source": f"asset:{key}"}
+        if fit:
+            # A metafile's declared size is the drawing's own and the frame's is
+            # the publication's, so the frame wins: a band drawn 11.242pt wide
+            # into a frame 11pt wide should not be cropped to fit by a rounding
+            # error. A photograph keeps the default, which crops rather than
+            # distorts.
+            placed["picture"] = {"link": "embedded", "fit": "stretch-to-fit"}
+        self._placed[name] = placed
+        return placed
+
+    def embedded(self, part: str) -> dict | None:
+        """The picture whose bytes are in the container, or None."""
+        if part in self._placed:
+            return self._placed[part]
+        payload = self.parts.get(part)
+        if payload is None:
+            return None
+        if Path(part).suffix.lower() == METAFILE:
+            svg = self._metafile_of(payload)
+            return self._add(part, self._uri("image/svg+xml", svg.encode()), fit=True) \
+                if svg else None
+        mime = mimetypes.guess_type(part)[0] or "application/octet-stream"
+        return self._add(part, self._uri(mime, payload))
+
+    def _metafile_of(self, payload: bytes) -> str | None:
+        """An embedded metafile as SVG. `serif.metafile` reads from a path, so
+        the bytes go through a temporary file — a kilobyte or two, deleted
+        either way."""
+        handle, tmp = tempfile.mkstemp(suffix=METAFILE)
+        try:
+            with os.fdopen(handle, "wb") as fh:
+                fh.write(payload)
+            return metafile_svg(tmp, self.scheme)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    def linked(self, name: str) -> dict | None:
+        """The picture the publication only names, found in a local copy of
+        Serif's own install tree — the one case where a name recovers the
+        pixels. None when it is one of Jan's own files, or when there is no
+        copy of the trees here, or when the product's media was never mined."""
+        if not name or self.themeassets is None:
+            return None
+        found = self.themeassets.find(name)
+        if found is None:
+            return None
+        # A key in a namespace of its own: these have no container member, which
+        # is the whole point of them, and no Serif part name begins `theme-assets/`.
+        key = self.themeassets.key_for(name)
+        if key in self._placed:
+            self.themed += 1
+            return self._placed[key]
+        if Path(str(found)).suffix.lower() == METAFILE:
+            svg = metafile_svg(found, self.scheme)
+            placed = self._add(key, self._uri("image/svg+xml", svg.encode()), fit=True) \
+                if svg else None
+        else:
+            try:
+                payload = Path(found).read_bytes()
+            except OSError:
+                return None
+            mime = mimetypes.guess_type(str(found))[0] or "application/octet-stream"
+            placed = self._add(key, self._uri(mime, payload))
+        if placed is not None:
+            self.themed += 1
+        return placed
+
+
+def convert_object(obj, pictures, skipped, parent=IDENTITY) -> dict | None:
     x, y, w, h = placed_box(obj, parent)
     base = {
         "x": round(x, 3),
@@ -188,14 +407,17 @@ def convert_object(obj, assets, images, skipped, parent=IDENTITY) -> dict | None
 
     if obj.kind == "image":
         out = {**base, "type": "picture"}
-        part = obj.image_part
-        if part and part in images:
-            key = f"ppp{abs(hash(part)) % 10**10:010d}"
-            assets[key] = images[part]
-            out["source"] = f"asset:{key}"
+        placed = pictures.embedded(obj.image_part) if obj.image_part else None
+        if placed is None and obj.image_name and not obj.image_part:
+            # Referenced rather than stored. If it is one of Serif's own, a copy
+            # of the install tree it was linked out of is enough to get the
+            # pixels back — see `Pictures.linked`.
+            placed = pictures.linked(obj.image_name)
+        if placed is not None:
+            out.update(placed)
         elif obj.image_name:
-            # No bytes in the container: name the picture so the frame says what
-            # is missing rather than being an empty box with no explanation.
+            # Nothing recovered it: name the picture so the frame says what is
+            # missing rather than being an empty box with no explanation.
             out["name"] = obj.image_name
         return out
 
@@ -222,13 +444,13 @@ def convert_object(obj, assets, images, skipped, parent=IDENTITY) -> dict | None
     return None
 
 
-def walk(objects, assets, images, skipped, out, parent=IDENTITY):
+def walk(objects, pictures, skipped, out, parent=IDENTITY):
     for obj in objects:
-        converted = convert_object(obj, assets, images, skipped, parent)
+        converted = convert_object(obj, pictures, skipped, parent)
         if converted is not None:
             out.append(converted)
         if obj.children:
-            walk(obj.children, assets, images, skipped, out,
+            walk(obj.children, pictures, skipped, out,
                  compose(parent, obj.transform))
 
 
@@ -236,24 +458,24 @@ def convert(path: Path) -> dict:
     from serif.pageplus import read
     from serif.serifxml import SerifContainer
 
+    themeassets = find_theme_assets()
     document = read(path)
 
-    # Picture bytes, as data URIs, so the imported publication is
-    # self-contained and does not depend on the `.ppp` staying where it is.
+    # The bytes the container holds, read once. Kept raw rather than turned
+    # straight into data URIs because one of them may be a `.smf`, and a
+    # metafile has to be converted before it is a picture at all.
     wanted = {o.image_part for o in document.all_objects() if o.image_part}
-    images: dict[str, str] = {}
+    parts: dict[str, bytes] = {}
     if wanted:
         with SerifContainer.open(document.path) as container:
             for member in sorted(wanted):
-                if not container.has(member):
-                    continue
-                mime = mimetypes.guess_type(member)[0] or "application/octet-stream"
-                payload = container.binary(member)
-                images[member] = (
-                    f"data:{mime};base64," + base64.b64encode(payload).decode("ascii")
-                )
+                if container.has(member):
+                    parts[member] = container.binary(member)
 
-    assets: dict[str, str] = {}
+    # The scheme goes in whole, gaps included: a metafile names its ink by
+    # *index* into it, so dropping the empty entries would shift every colour
+    # after the first gap onto the wrong one.
+    pictures = Pictures(parts, themeassets, list(document.scheme_colours or []))
     skipped: set[str] = set()
 
     width, height = document.page_size
@@ -266,9 +488,9 @@ def convert(path: Path) -> dict:
         objects: list[dict] = []
         for layer in page.layers:
             if layer.is_master:
-                walk(layer.objects, assets, images, skipped, master["objects"])
+                walk(layer.objects, pictures, skipped, master["objects"])
             else:
-                walk(layer.objects, assets, images, skipped, objects)
+                walk(layer.objects, pictures, skipped, objects)
         pages.append({
             "id": f"ppppage{page.number:04d}",
             "title": f"Page {page.number}",
@@ -300,8 +522,8 @@ def convert(path: Path) -> dict:
         "masters": [master],
         "pages": pages,
     }
-    if assets:
-        publication["assets"] = assets
+    if pictures.assets:
+        publication["assets"] = pictures.assets
 
     return {
         "source": {
@@ -313,6 +535,9 @@ def convert(path: Path) -> dict:
         "publication": publication,
         "warnings": list(document.warnings),
         "skipped": sorted(skipped | set(document.unsupported)),
+        # Said out loud rather than left to look like an ordinary embedded
+        # picture: these were not in the publication at all.
+        "themed": pictures.themed,
     }
 
 

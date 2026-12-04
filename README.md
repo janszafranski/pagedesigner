@@ -358,6 +358,14 @@ reader; the application finds it at `$PAGEDESIGNER_SERIF_LINUX`, then
 `~/Documents/Development/serif-linux`, then
 `/usr/share/pagedesigner/serif-linux`, and says so plainly when it finds none.
 
+A `.ppp` can also *name* a picture it does not carry — Serif linked its own
+theme backgrounds, social icons and placeholders out of its install tree. Those
+resolve against a copy of that tree, which is **not** in this repository and
+never will be (`docs/THIRD-PARTY.md` §2.2): `install.sh` takes one off the
+machine it is run on, `$SERIF_THEME_ASSETS` overrides where it is looked for,
+and a machine with no copy leaves such a picture named and undrawn.
+`docs/FORMATS.md` §4.3.
+
 There is no manual step and no second language toolchain in the build: both
 generators are C++17 host tools built by the same CMake project.
 

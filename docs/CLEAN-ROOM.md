@@ -65,6 +65,10 @@ The limits that still hold:
 - **No Serif content ships.** The 698 templates are Jan's licensed copies and
   they live on his disk; the app reads them from `~/serif-archive` (or the
   copy an installer places). They are not committed to a public repository.
+  The same holds for the fourteen install-tree pictures a `.ppp` can only
+  *name* — Serif's own theme backgrounds, social icons and placeholders, off
+  Jan's own install media. The import resolves them against a copy it finds on
+  the machine and never carries one (`docs/FORMATS.md` §4.3).
 
 ## What "looks the same" means here
 

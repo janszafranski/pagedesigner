@@ -81,6 +81,15 @@ got it and nothing says why (`app/src/app/Fonts.h`).
   his licensed copies; the application reads them from `~/serif-archive` or
   wherever `PAGEDESIGNER_PAGEPLUS_TEMPLATES` points, and a machine without
   them simply has no PagePlus section (`app/src/asset/PagePlusPack.h`).
+- **Serif's install-tree pictures** — the theme backgrounds, social icons and
+  placeholders a `.ppp` can only *name*, fourteen files off Jan's own WebPlus
+  X8 media. They are Serif's artwork and the first bullet above settles it, so
+  they are **resolved and not shipped**: `tools/ppp-read.py`'s
+  `theme_asset_roots()` searches for a copy, `$SERIF_THEME_ASSETS` overrides
+  it, `install.sh` takes a copy off the machine it is run on, the CMake install
+  of it is `OPTIONAL`, and `assets/theme-assets` is in `.gitignore` so a build
+  tree can hold a local copy without one ever being committed. A machine with
+  no copy leaves such a picture named and undrawn (`docs/FORMATS.md` §4.3).
 - **The `.ppp` reader.** `tools/ppp-read.py` is a thin helper that calls the
   `serif` package out of Jan's own `serif-linux` project — his code, read
   rather than vendored (`docs/FORMATS.md` §4).

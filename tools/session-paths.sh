@@ -118,3 +118,42 @@ pd_source_install_common() {
     PD_INSTALL_COMMON=""
     return 1
 }
+
+#: pd_theme_asset_source <repository root>
+#:
+#: A copy of Serif's install trees — the theme backgrounds, social icons and
+#: placeholders a `.ppp` can only *name* — printed on stdout, or nothing.
+#:
+#: These are Serif's own artwork and `docs/CLEAN-ROOM.md` forbids committing
+#: them, so this repository has none and the installer takes a copy off the
+#: machine it is run on instead. Same shape and same reasoning as
+#: `pd_source_install_common` above, including the account's real home: an agent
+#: run rewrites `$HOME` into a sandbox, and looking only there is how this would
+#: report "no copy" on the one machine that has one.
+#:
+#: Keyed on holding at least one *product* directory and not merely on
+#: existing: the layout under the root is one directory per installed product,
+#: so a root with nothing in it but a `README.md` would resolve nothing while
+#: looking available — the half-restored-archive trap `PagePlusPack::archive()`
+#: guards against the same way.
+pd_theme_asset_source() {
+    local self="$1" candidate account
+    account="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f6)"
+    for candidate in \
+        "${SERIF_THEME_ASSETS:-}" \
+        "$self/assets/theme-assets" \
+        "$HOME/serif-archive/theme-assets" \
+        "${account:+$account/serif-archive/theme-assets}" \
+        "${PAGEDESIGNER_COLLECTION:-}/assets/theme-assets" \
+        "$self/../just-a-collection-of-apps/assets/theme-assets" \
+        "$self/../../just-a-collection-of-apps/assets/theme-assets" \
+        "$HOME/src/just-a-collection-of-apps/assets/theme-assets" \
+        "${account:+$account/src/just-a-collection-of-apps/assets/theme-assets}"
+    do
+        [ -n "$candidate" ] && [ -d "$candidate" ] || continue
+        [ -n "$(find "$candidate" -mindepth 1 -maxdepth 1 -type d -print -quit)" ] || continue
+        (cd -- "$candidate" && pwd)
+        return 0
+    done
+    return 1
+}
