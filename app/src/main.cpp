@@ -5,6 +5,7 @@
 #include "app/Options.h"
 #include "app/Session.h"
 #include "asset/Assets.h"
+#include "app/DesktopTheme.h"
 #include "asset/Templates.h"
 #include "ui/AppDialogs.h"
 #include "ui/MainWindow.h"
@@ -147,17 +148,6 @@ int main(int argc, char *argv[])
     // (app/src/app/Fonts.h).
     App::Fonts::loadBundled();
 
-    Tokens::followPalette();
-    Icons::themeChanged();
-
-    // Follow the desktop when it changes, rather than only at start-up.
-    QObject::connect(app.styleHints(), &QStyleHints::colorSchemeChanged, &app, [&app] {
-        Tokens::followPalette();
-        Icons::themeChanged();
-        QString qssError;
-        app.setStyleSheet(Tokens::stylesheet(&qssError));
-    });
-
     // Before the stylesheet, and it has to be: setStyle rebuilds the wrapper
     // Qt puts a stylesheet in, so one set first would be thrown away. The
     // stylesheet owns the surfaces; this owns the glyphs it cannot reach — the
@@ -169,6 +159,23 @@ int main(int argc, char *argv[])
     if (!qssError.isEmpty())
         qWarning("%s", qPrintable(qssError));
     app.setStyleSheet(qss);
+
+    // And now Jan's own scheme over the top of it, following his wallpaper from
+    // here on — `app/src/app/DesktopTheme.h` for the whole argument.
+    //
+    // This replaces JAN-176's `Tokens::followPalette()` and the
+    // colorSchemeChanged connection that went with it, and it is a replacement
+    // rather than an addition: asking QPalette what polarity it is asks a
+    // palette that, in Jan's session, never knew — the portal setting Qt
+    // consults says "no preference", so the app came up Fusion grey whatever
+    // his desktop was wearing (JAN-206). The follower still honours that
+    // signal, so a desktop which *does* publish the setting is followed too.
+    //
+    // After the first setStyleSheet above, because the follower's opening
+    // apply() sets the sheet again from the scheme it has just read, and the
+    // stylesheet error above is worth reporting once from the spec's own
+    // colours before any override is in the way.
+    DesktopTheme::install();
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/brand/icon.svg")));
 
     auto *window = new MainWindow();

@@ -1,0 +1,190 @@
+#pragma once
+
+#include <QColor>
+#include <QHash>
+#include <QPalette>
+#include <QString>
+
+class QMenu;
+class QMenuBar;
+class QWidget;
+
+// Jan's desktop scheme, read from the file the desktop actually writes.
+//
+// Ported from the suite's `desktop theme kit` (`apps/pagecreator/pagecreator.py`
+// lines 55–630 in `just-a-collection-of-apps` at `aa94d58`; the measurements are
+// JAN-206's and the role mapping is JAN-208's).
+//
+// **Why not the portal.** Qt consults one setting for light/dark —
+// `org.freedesktop.appearance color-scheme` over the XDG portal — and in Jan's
+// session that setting says "no preference" (uint32 0). So a Qt app in his
+// session gets Fusion grey, and `Tokens::followPalette()` (JAN-176), which asks
+// QPalette what polarity it is, asks a palette that never knew. That is the
+// whole of JAN-206 and it is why this file exists.
+//
+// So the palette is built from `~/.local/state/caelestia/scheme.json`: 110
+// Material You roles that caelestia and matugen regenerate from Jan's
+// wallpaper. Reading it gets the polarity *and* his real colours in one move,
+// instead of a second hand-maintained dark stylesheet.
+//
+// The portal is still honoured, through QStyleHints::colorSchemeChanged — that
+// is the path that works on Windows, macOS and any desktop which publishes the
+// setting, so this follows "windows dark" there without the file existing.
+//
+// **How it reaches the window.** This repository already owns every surface
+// through `spec/tokens.json` and `app/app.qss`'s `@token` substitution, so the
+// scheme is fed in as a *token override layer* (`Tokens::setOverrides`) rather
+// than as a second colour system beside the first. One source of truth: the
+// stylesheet, `Icons`, and every `Tokens::colour()` call site in the
+// application follow the scheme together, and the document-content tokens —
+// guides, handles, nodes, marks, the page itself — are deliberately *not* in the
+// override, because they are the work rather than the window. Flatten the
+// window, never the work (spec R10).
+namespace DesktopTheme {
+
+/** Follow the desktop, or override it. Auto is the default and the point:
+ *  automatic is not something Jan should have to go and find. */
+enum class Mode {
+    Auto,
+    Light,
+    Dark,
+};
+
+/** 'auto' / 'light' / 'dark', and back. The strings are the suite's, because
+ *  the saved file is shared with it. */
+QString modeKey(Mode mode);
+Mode modeFromKey(const QString &key, Mode fallback = Mode::Auto);
+QString modeLabel(Mode mode);
+
+/** The file the desktop writes its live scheme into.
+ *
+ *  `JUSTA_SCHEME_FILE` points it somewhere else, which is how the theme guard
+ *  drives it from a fixture and how a light scheme can be tried on without
+ *  anybody touching Jan's desktop settings. */
+QString schemePath();
+
+/** A desktop scheme: Material You role name → colour. Empty when there is no
+ *  such file, it is not JSON, or it carries no colours — every one of which is
+ *  an ordinary situation on another machine rather than a fault. */
+struct Scheme {
+    QHash<QString, QColor> roles;
+    /** 'light' or 'dark' when the file states one, else empty. Advisory: the
+     *  polarity actually used is measured off the window colour. */
+    QString statedMode;
+
+    bool isEmpty() const { return roles.isEmpty(); }
+};
+
+Scheme readScheme(const QString &path = QString());
+
+/** 'dark' or 'light' for a window colour — by lightness, never by a name.
+ *
+ *  A scheme called catppuccin-mocha is not dark because of what it is called;
+ *  it is dark because its background is `#000000`. */
+bool isDark(const QColor &window);
+
+/** A QPalette built from @a scheme, or an invalid-Window palette when the
+ *  scheme carries no window colour — the one role the rest is hung off. */
+QPalette paletteFromScheme(const Scheme &scheme, bool *ok = nullptr);
+
+/** @a col with its lightness mirrored, hue and saturation untouched.
+ *
+ *  Only for an explicit Light/Dark override the scheme on disk cannot answer —
+ *  Jan asking for a dark app on a light desktop. Doing it uniformly to every
+ *  role is the point: mirroring lightness mirrors luminance, so a contrast pair
+ *  the scheme designed (primary against onPrimary) stays a contrast pair
+ *  instead of being replaced by a colour this file invented. */
+QColor mirror(const QColor &col);
+QPalette mirrorPalette(const QPalette &pal);
+
+/** What the suite should wear. @a source says which input answered, for
+ *  `describe()` and for the guard's report. */
+struct Resolved {
+    QPalette palette;
+    /** False means "leave Qt's palette alone": nothing on this machine had an
+     *  opinion, and inventing one would be worse than the platform default. */
+    bool havePalette = false;
+    bool dark = true;
+    QString source;
+};
+
+Resolved resolve(Mode mode);
+
+/** The chrome token overrides @a pal implies — what `Tokens::setOverrides` is
+ *  handed. Exposed so the flat guard can measure the ladder it produces
+ *  without building a window. */
+QHash<QString, QColor> overridesFor(const QPalette &pal);
+
+/** The mode in force before any menu choice. `PAGEDESIGNER_THEME` or
+ *  `JUSTA_THEME` wins for one launch; otherwise whatever was last chosen from
+ *  the menu; otherwise Auto, because following the desktop is the default. */
+Mode mode();
+void setMode(Mode mode);
+
+/** Follow the desktop from now on, and keep following it. Call once, before any
+ *  window. Idempotent; the follower is parented to the application. */
+void install();
+
+/** One line: which mode is in force, what it resolved to, and from where — so
+ *  "it is still grey" can be read off the menu instead of out of a debugger. */
+QString describe();
+
+/** A Follow desktop / Light / Dark submenu, already wired. Returned rather than
+ *  inserted, so the caller puts it where its own menus make sense. */
+QMenu *appearanceMenu(QWidget *parent);
+
+/** The window's menu bar, on the ladder and following the scheme (JAN-218).
+ *
+ *  The one piece of chrome a third-party Qt style will take off you. Jan's
+ *  style is `darkly` (via `QT_QPA_PLATFORMTHEME=kde`) and it polishes a
+ *  **palette of its own** onto the bar `QMainWindow` builds — a whole palette,
+ *  not one role — which beats the application's. Measured on his installed
+ *  build in both schemes alike: `#1d2027` fill, `#c2c6d6` text, `#b0d281`
+ *  highlight. Under Fusion the same bar follows the application palette
+ *  correctly, which is why no offscreen render under Fusion ever caught it.
+ *
+ *  Two things to put back, and the order is load-bearing:
+ *
+ *   * **The sheet paints it.** Handing the bar the application palette back
+ *     fixes the number and not the pixel — `darkly` does not read the palette
+ *     for this bar's background and goes on painting `#1d2027` with the palette
+ *     corrected under it. So the fill is stated, off the ladder.
+ *   * **The palette carries the rest.** The highlight behind an open menu,
+ *     disabled text, and the palette the drop-downs inherit. A sheet cannot say
+ *     those without spelling out a colour per role.
+ *
+ *  Sheet first, then palette, and then *keep* it: Qt's stylesheet machinery
+ *  saves the bar's palette before applying a sheet and restores the saved copy
+ *  before applying the next one — and the copy it saved is the style's. Order
+ *  alone is not sufficient, because the restore is a race the accent loses
+ *  intermittently. So an event filter re-states the palette whenever it drifts.
+ *
+ *  **What this is worth in this application, measured rather than assumed.** The
+ *  guard's own negative control (`tst_theme`, `theMenuBarFollowsTheScheme` with
+ *  this function stubbed out) says the bar already follows the scheme without
+ *  it — and the reason is worth writing down, because it is not the reason one
+ *  would guess:
+ *
+ *   * `app/app.qss` has a `QMenuBar` rule, so the *fill* and the *ink* are the
+ *     sheet's and Qt writes them back into the bar's palette. That is half of
+ *     JAN-218 closed by a sheet this repository already had and the Python
+ *     suite did not.
+ *   * The accent is **not** closed by that. Measured on a plain QMainWindow
+ *     under `darkly` with exactly that sheet in force: fill `#0d0d0d` ✓, ink
+ *     `#e5e1e7` ✓, Highlight `#3daee9` ✗ against the scheme's `#c2c1ff`. A
+ *     stylesheet cannot state Highlight without spelling out a colour per role.
+ *   * What closes it here is `ui/ModernStyle` — the QProxyStyle under the
+ *     stylesheet. A proxy does not pass `darkly`'s widget polish down to the
+ *     bar, so the palette it would have pinned is never applied. Isolated by
+ *     running the guard with the proxy disabled: Highlight came out `#3daee9`
+ *     and the guard failed, which is what it is for.
+ *
+ *  So the accent is currently right by a side effect of the glyph style rather
+ *  than by anybody's decision, and that is precisely why this function stays:
+ *  it is the *stated* guarantee, it costs one setPalette per palette event, and
+ *  it is what keeps the bar correct if `ModernStyle` is ever changed or
+ *  dropped. The guard asserts the property on a real window; two independent
+ *  mechanisms deliver it, and only one of them is on purpose. */
+void applyToMenuBar(QMenuBar *bar);
+
+} // namespace DesktopTheme

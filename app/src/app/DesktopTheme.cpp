@@ -1,0 +1,872 @@
+#include "DesktopTheme.h"
+
+#include "Flat.h"
+#include "../IconLoader.h"
+#include "../Tokens.h"
+
+#include <QActionGroup>
+#include <QApplication>
+#include <QDir>
+#include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMenu>
+#include <QMenuBar>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStyleHints>
+#include <QTimer>
+#include <QWidget>
+
+namespace DesktopTheme {
+
+namespace {
+
+/** Where Window comes from, in order of preference. Named separately because
+ *  `paletteFromScheme` also asks it "is there a window colour at all?", and the
+ *  two must not be able to disagree about the answer. */
+const QStringList &windowRoles()
+{
+    static const QStringList roles{
+        QStringLiteral("surfaceContainer"), QStringLiteral("surfaceContainerLow"),
+        QStringLiteral("surfaceContainerHigh"), QStringLiteral("surface"),
+        QStringLiteral("background")};
+    return roles;
+}
+
+struct RoleMap {
+    QPalette::ColorRole role;
+    QStringList from;
+};
+
+/** QPalette role ← the first scheme role the file actually carries.
+ *
+ *  `surfaceContainer` is Window, not `background` — JAN-208. Qt's Window is a
+ *  panel/window background; Material You's `background` is the backdrop
+ *  *behind* everything and is where the desk rung comes from. Mapping
+ *  `background` onto Window left no headroom under it on Jan's own scheme,
+ *  whose `background` is pure `#000000`: a step down clamped and handed the
+ *  base back, so the canvas stage and the dock beside it were one unbroken
+ *  black field (dL* 0.00) exactly where the screenshot Jan pointed at has a
+ *  clear edge. Off `surfaceContainer` the desk rung lands on `#000000` —
+ *  mocha's own `background`, the relationship the screenshot has — and all four
+ *  rungs separate.
+ *
+ *  The chain never falls through to `background` while any container role
+ *  exists, because landing there is the collapse this mapping exists to avoid.
+ *
+ *  Base is `surfaceContainerHigh`, the role `surfaceContainer` vacated. JAN-208
+ *  measured `surface` and `surfaceContainerLow` and both go the wrong way —
+ *  against the new Window they sit *away* from the text colour in both
+ *  polarities, so a text field would recede behind its own panel.
+ *  `surfaceContainerHigh` is the only candidate that steps *toward* the text in
+ *  both (+2.68 on mocha, -2.10 on the light fixture), which is the direction
+ *  the whole tone ladder is defined in.
+ *
+ *  It now equals AlternateBase, and that is wanted rather than tolerated: spec
+ *  R4 says a list is one unbroken fill, so a zebra stripe that cannot be seen
+ *  is the correct amount of zebra stripe.
+ *
+ *  Mid and Dark are the one place this reads the spec rather than quoting it:
+ *  JAN-206 says outline → Mid/Dark, but giving both roles one colour makes
+ *  every `palette(mid)` → `palette(dark)` hover invisible. So Mid is the
+ *  quieter outlineVariant and Dark the stronger outline — also the right way
+ *  round in Qt's own terms in both polarities. Ratified on JAN-208. */
+const QVector<RoleMap> &roleMap()
+{
+    static const QVector<RoleMap> map{
+        {QPalette::Window, windowRoles()},
+        {QPalette::WindowText, {QStringLiteral("onSurface"), QStringLiteral("onBackground")}},
+        {QPalette::Base,
+         {QStringLiteral("surfaceContainerHigh"), QStringLiteral("surfaceContainerHighest"),
+          QStringLiteral("surfaceBright"), QStringLiteral("surface")}},
+        {QPalette::AlternateBase,
+         {QStringLiteral("surfaceContainerHigh"), QStringLiteral("surfaceContainer")}},
+        {QPalette::Text, {QStringLiteral("onSurface"), QStringLiteral("onBackground")}},
+        {QPalette::Button,
+         {QStringLiteral("surfaceContainerHigh"), QStringLiteral("surfaceContainer"),
+          QStringLiteral("surface")}},
+        {QPalette::ButtonText, {QStringLiteral("onSurface"), QStringLiteral("onBackground")}},
+        {QPalette::Light,
+         {QStringLiteral("surfaceBright"), QStringLiteral("surfaceContainerHighest")}},
+        {QPalette::Midlight,
+         {QStringLiteral("surfaceContainerHighest"), QStringLiteral("surfaceContainerHigh")}},
+        {QPalette::Mid, {QStringLiteral("outlineVariant"), QStringLiteral("outline")}},
+        {QPalette::Dark, {QStringLiteral("outline"), QStringLiteral("outlineVariant")}},
+        {QPalette::Shadow, {QStringLiteral("shadow")}},
+        {QPalette::Highlight, {QStringLiteral("primary")}},
+        {QPalette::HighlightedText, {QStringLiteral("onPrimary")}},
+        {QPalette::ToolTipBase,
+         {QStringLiteral("surfaceContainerHighest"), QStringLiteral("surfaceContainer")}},
+        {QPalette::ToolTipText, {QStringLiteral("onSurface"), QStringLiteral("onBackground")}},
+        {QPalette::PlaceholderText,
+         {QStringLiteral("onSurfaceVariant"), QStringLiteral("outline")}},
+        {QPalette::Link, {QStringLiteral("primary")}},
+        {QPalette::LinkVisited, {QStringLiteral("tertiary"), QStringLiteral("secondary")}},
+        {QPalette::BrightText, {QStringLiteral("error")}},
+    };
+    return map;
+}
+
+/** Greyed-out text and surfaces, so a disabled control is quiet rather than
+ *  invisible on a near-black window. */
+const QVector<RoleMap> &disabledMap()
+{
+    static const QVector<RoleMap> map{
+        {QPalette::WindowText, {QStringLiteral("outline"), QStringLiteral("outlineVariant")}},
+        {QPalette::Text, {QStringLiteral("outline"), QStringLiteral("outlineVariant")}},
+        {QPalette::ButtonText, {QStringLiteral("outline"), QStringLiteral("outlineVariant")}},
+        {QPalette::Base,
+         {QStringLiteral("surfaceContainerLow"), QStringLiteral("surfaceContainer")}},
+        {QPalette::Button, {QStringLiteral("surfaceContainer"), QStringLiteral("surface")}},
+        {QPalette::Highlight,
+         {QStringLiteral("surfaceContainerHigh"), QStringLiteral("surfaceContainer")}},
+        {QPalette::HighlightedText,
+         {QStringLiteral("onSurfaceVariant"), QStringLiteral("outline")}},
+    };
+    return map;
+}
+
+/** The roles the menu-bar guard watches. The accent is in the list because it
+ *  is the one `darkly` reverts intermittently (JAN-218). */
+constexpr QPalette::ColorRole barRoles[] = {QPalette::Window, QPalette::WindowText,
+                                            QPalette::Highlight, QPalette::HighlightedText};
+
+QString envOr(const char *name, const QString &fallback)
+{
+    const QString value = qEnvironmentVariable(name);
+    return value.isEmpty() ? fallback : value;
+}
+
+/** Jan's real home, not the one an agent run happens to be started in.
+ *
+ *  The same reasoning as `tools/session-paths.sh`, in one line: an agent run
+ *  rewrites `$HOME` into a `/tmp` sandbox, so `QDir::homePath()` here would
+ *  resolve the scheme file to a path that does not exist and the guard would
+ *  pass by reading nothing. There is no fix for that inside the process — the
+ *  caller points `JUSTA_SCHEME_FILE` at the real file — but resolving
+ *  `XDG_STATE_HOME` first at least honours a session that sets it. */
+QString stateHome()
+{
+    return envOr("XDG_STATE_HOME", QDir::homePath() + QStringLiteral("/.local/state"));
+}
+
+/** The override, once for the whole suite rather than seven times — the same
+ *  argument as one shared recents list. PAGEdesigner joins that file rather
+ *  than keeping a preference of its own, so Jan choosing Dark in DRAWartist is
+ *  Dark here too. */
+QString settingsPath()
+{
+    return envOr("XDG_DATA_HOME", QDir::homePath() + QStringLiteral("/.local/share"))
+         + QStringLiteral("/justapps/theme.json");
+}
+
+QColor pick(const QHash<QString, QColor> &roles, const QStringList &names)
+{
+    for (const QString &n : names) {
+        const auto found = roles.constFind(n);
+        if (found != roles.cend())
+            return *found;
+    }
+    return {};
+}
+
+/** `@define-color window_bg_color #131317` out of matugen's gtk.css.
+ *
+ *  Second in the chain because it is a colour rather than a preference: it says
+ *  what the rest of the desktop is wearing even when nothing publishes a
+ *  light/dark setting. */
+QColor gtkWindowBackground()
+{
+    const QString config =
+        envOr("XDG_CONFIG_HOME", QDir::homePath() + QStringLiteral("/.config"));
+    static const QRegularExpression pattern(
+        QStringLiteral("@define-color\\s+(?:window_bg_color|theme_bg_color)\\s+"
+                       "(#[0-9a-fA-F]{3,8}|rgba?\\([^)]*\\))\\s*;"));
+    for (const QString &name : {QStringLiteral("gtk-4.0"), QStringLiteral("gtk-3.0")}) {
+        QFile f(config + QLatin1Char('/') + name + QStringLiteral("/gtk.css"));
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QRegularExpressionMatch m = pattern.match(QString::fromUtf8(f.readAll()));
+        if (!m.hasMatch())
+            continue;
+        const QString text = m.captured(1);
+        if (text.startsWith(QLatin1Char('#'))) {
+            const QColor c(text);
+            if (c.isValid())
+                return c;
+            continue;
+        }
+        static const QRegularExpression number(QStringLiteral("[0-9.]+"));
+        QVector<int> parts;
+        auto it = number.globalMatch(text);
+        while (it.hasNext() && parts.size() < 3)
+            parts.append(int(it.next().captured(0).toDouble()));
+        if (parts.size() == 3) {
+            const QColor c(parts[0], parts[1], parts[2]);
+            if (c.isValid())
+                return c;
+        }
+    }
+    return {};
+}
+
+/** `[Colors:Window] BackgroundNormal=32,35,38` out of kdeglobals. */
+QColor kdeWindowBackground()
+{
+    const QString config =
+        envOr("XDG_CONFIG_HOME", QDir::homePath() + QStringLiteral("/.config"));
+    QFile f(config + QStringLiteral("/kdeglobals"));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QString text = QString::fromUtf8(f.readAll());
+    const int start = text.indexOf(QStringLiteral("[Colors:Window]"));
+    if (start < 0)
+        return {};
+    // Only this section: the next `\n[` ends it, and a BackgroundNormal under
+    // [Colors:View] is a different colour with the same key.
+    const int next = text.indexOf(QStringLiteral("\n["), start + 1);
+    const QString section = next < 0 ? text.mid(start) : text.mid(start, next - start);
+    static const QRegularExpression pattern(
+        QStringLiteral("^BackgroundNormal\\s*=\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)"),
+        QRegularExpression::MultilineOption);
+    const QRegularExpressionMatch m = pattern.match(section);
+    if (!m.hasMatch())
+        return {};
+    const QColor c(m.captured(1).toInt(), m.captured(2).toInt(), m.captured(3).toInt());
+    return c.isValid() ? c : QColor();
+}
+
+/** What the desktop says, from the first source that answers.
+ *
+ *  The order is JAN-206's: the portal first, because when it speaks it is both
+ *  authoritative and live, then the colours the rest of the session is actually
+ *  wearing. */
+bool desktopPolarity(bool *known)
+{
+    *known = true;
+    if (qApp) {
+        switch (qApp->styleHints()->colorScheme()) {
+        case Qt::ColorScheme::Dark:
+            return true;
+        case Qt::ColorScheme::Light:
+            return false;
+        case Qt::ColorScheme::Unknown:
+            break;
+        }
+    }
+    for (const QColor &c : {gtkWindowBackground(), kdeWindowBackground()}) {
+        if (c.isValid())
+            return isDark(c);
+    }
+    *known = false;
+    return true;
+}
+
+Mode g_mode = Mode::Auto;
+bool g_modeLoaded = false;
+
+// --------------------------------------------------------------- the follower
+
+/** Keeps the application's palette equal to the desktop's, for as long as it
+ *  runs.
+ *
+ *  Two signals matter and they arrive differently. The portal's is a signal, so
+ *  it is simply connected. The scheme is a *file*, and matugen rewrites it by
+ *  writing a temp file and renaming it over the top — which breaks a watch on
+ *  the path, since the inode being watched is gone after the first change.
+ *  Hence the directory watch as well, and the re-watch on every wake: without
+ *  them this follows exactly one wallpaper regeneration and then goes deaf. */
+class Follower : public QObject
+{
+public:
+    explicit Follower(QApplication *app)
+        : QObject(app)
+        , m_app(app)
+        , m_watcher(new QFileSystemWatcher(this))
+        , m_settle(new QTimer(this))
+    {
+        connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &Follower::bump);
+        connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &Follower::bump);
+        // matugen's rename shows up as several events in a row; one re-read per
+        // burst is enough, and coalescing also means the file has finished
+        // being written by the time it is read.
+        m_settle->setSingleShot(true);
+        m_settle->setInterval(120);
+        connect(m_settle, &QTimer::timeout, this, [this] { apply(); });
+        connect(app->styleHints(), &QStyleHints::colorSchemeChanged, this, &Follower::bump);
+        rewatch();
+        apply();
+    }
+
+    void apply()
+    {
+        rewatch();
+        const Resolved r = resolve(mode());
+
+        // A hint, and a no-op on some platforms — but it is what any Qt widget
+        // asking `colorScheme()` downstream of us will read.
+        m_app->styleHints()->setColorScheme(r.dark ? Qt::ColorScheme::Dark
+                                                   : Qt::ColorScheme::Light);
+
+        // The token layer follows even when there is no palette to set: the
+        // polarity alone decides which of the spec's two tables is in force.
+        Tokens::setTheme(r.dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+
+        if (!r.havePalette) {
+            Tokens::clearOverrides();
+            restyle();
+            return;
+        }
+
+        // Setting the same palette again would still raise
+        // ApplicationPaletteChange and rebuild every computed tone for nothing.
+        QVector<QRgb> mark;
+        mark.reserve(roleMap().size());
+        for (const RoleMap &entry : roleMap())
+            mark.append(r.palette.color(QPalette::Active, entry.role).rgba());
+        if (mark == m_wearing)
+            return;
+        m_wearing = mark;
+
+        m_app->setPalette(r.palette);
+        Tokens::setOverrides(overridesFor(r.palette));
+        restyle();
+    }
+
+private:
+    void bump() { m_settle->start(); }
+
+    void rewatch()
+    {
+        const QString path = schemePath();
+        QStringList want;
+        for (const QString &p : {path, QFileInfo(path).absolutePath()}) {
+            if (QFileInfo::exists(p))
+                want.append(p);
+        }
+        const QStringList have = m_watcher->files() + m_watcher->directories();
+        for (const QString &gone : have) {
+            if (!want.contains(gone))
+                m_watcher->removePath(gone);
+        }
+        for (const QString &fresh : want) {
+            if (!have.contains(fresh))
+                m_watcher->addPath(fresh);
+        }
+    }
+
+    /** Re-resolve the application stylesheet, and re-apply every widget sheet
+     *  that *names* a palette role.
+     *
+     *  The first is this repository's own mechanism: `app.qss` is substituted
+     *  from the tokens, so re-running it is how a scheme change reaches every
+     *  surface at once.
+     *
+     *  The second is JAN-206's other half, and it is the part nobody had seen:
+     *  Qt resolves `palette(mid)` inside a stylesheet when the *sheet* is
+     *  parsed and then keeps the colour. Changing the application palette
+     *  afterwards does not reach it, so a widget sheet naming a role stays on
+     *  the old scheme's value while everything Qt draws itself has already
+     *  repainted. Setting the same string again is enough to make Qt
+     *  re-resolve it. */
+    void restyle()
+    {
+        // The icon cache is keyed by theme and holds recoloured pixmaps, so it
+        // has to be dropped before anything repaints off it — otherwise the
+        // toolbar is the one strip in the window still wearing the old scheme.
+        Icons::themeChanged();
+
+        QString error;
+        const QString qss = Tokens::stylesheet(&error);
+        if (!error.isEmpty())
+            qWarning("%s", qPrintable(error));
+        m_app->setStyleSheet(qss);
+
+        const QList<QWidget *> widgets = m_app->allWidgets();
+        for (QWidget *w : widgets) {
+            const QString sheet = w->styleSheet();
+            if (!sheet.isEmpty() && sheet.contains(QStringLiteral("palette(")))
+                w->setStyleSheet(sheet);
+        }
+    }
+
+    QApplication *m_app;
+    QFileSystemWatcher *m_watcher;
+    QTimer *m_settle;
+    QVector<QRgb> m_wearing;
+};
+
+Follower *g_follower = nullptr;
+
+/** The bar's sheet and palette, in that order. See `applyToMenuBar` for why
+ *  both and why that way round. */
+void stateBar(QMenuBar *bar)
+{
+    const QPalette pal = qApp->palette();
+    const QColor body = Flat::tone(pal, 0);
+    const QColor hover = Flat::tone(pal, 1);
+    const QString ink = pal.color(QPalette::WindowText).name();
+
+    // The sheet first, because `darkly` does not read the palette for this
+    // bar's background and would go on painting `#1d2027` with the palette
+    // corrected under it. Qt writes a sheet's own `background` and `color` back
+    // into the widget's palette, which is the other half of why those two roles
+    // then read correctly.
+    bar->setStyleSheet(
+        QStringLiteral("QMenuBar{background:%1;color:%2;border:none;border-radius:%3px;}"
+                       "QMenuBar::item{background:transparent;color:%2;border:none;"
+                       "border-radius:%4px;padding:2px 8px;}"
+                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%5;}")
+            .arg(body.name(), ink)
+            .arg(Flat::RadiusFlush)
+            .arg(Flat::RadiusCard)
+            .arg(hover.name()));
+    bar->setPalette(pal);
+}
+
+/** Keeps a menu bar's palette the application's, however often it is taken, and
+ *  re-states its computed tones when the scheme moves. See `applyToMenuBar`. */
+class BarPalette : public QObject
+{
+public:
+    explicit BarPalette(QMenuBar *bar)
+        : QObject(bar)
+    {
+    }
+
+    bool eventFilter(QObject *obj, QEvent *ev) override
+    {
+        const bool appPalette = ev->type() == QEvent::ApplicationPaletteChange;
+        if (m_busy || (!appPalette && ev->type() != QEvent::PaletteChange))
+            return false;
+        auto *bar = qobject_cast<QMenuBar *>(obj);
+        if (!bar)
+            return false;
+
+        // The busy flag makes this bounded rather than merely convergent: the
+        // PaletteChange our own setPalette provokes is ignored, so even a style
+        // that never agrees costs one setPalette per event and not a recursion.
+        m_busy = true;
+        if (appPalette) {
+            // The scheme itself moved, so the bar's two computed tones are
+            // stale. The sheet states them as literals — Qt cannot do
+            // arithmetic on `palette()` inside a stylesheet — which is exactly
+            // why a sheet with a computed tone in it has to be set again.
+            stateBar(bar);
+        } else if (drifted(bar)) {
+            bar->setPalette(qApp->palette());
+        }
+        m_busy = false;
+        return false;
+    }
+
+private:
+    static bool drifted(const QMenuBar *bar)
+    {
+        const QPalette want = qApp->palette();
+        for (const QPalette::ColorGroup group :
+             {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+            for (const QPalette::ColorRole role : barRoles) {
+                if (bar->palette().color(group, role) != want.color(group, role))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    bool m_busy = false;
+};
+
+} // namespace
+
+// ------------------------------------------------------------------ the modes
+
+QString modeKey(Mode m)
+{
+    switch (m) {
+    case Mode::Light:
+        return QStringLiteral("light");
+    case Mode::Dark:
+        return QStringLiteral("dark");
+    case Mode::Auto:
+        break;
+    }
+    return QStringLiteral("auto");
+}
+
+Mode modeFromKey(const QString &key, Mode fallback)
+{
+    const QString k = key.trimmed().toLower();
+    if (k == QLatin1String("light"))
+        return Mode::Light;
+    if (k == QLatin1String("dark"))
+        return Mode::Dark;
+    if (k == QLatin1String("auto"))
+        return Mode::Auto;
+    return fallback;
+}
+
+QString modeLabel(Mode m)
+{
+    switch (m) {
+    case Mode::Light:
+        return QStringLiteral("Light");
+    case Mode::Dark:
+        return QStringLiteral("Dark");
+    case Mode::Auto:
+        break;
+    }
+    return QStringLiteral("Follow desktop");
+}
+
+// ----------------------------------------------------------------- the scheme
+
+QString schemePath()
+{
+    const QString override = qEnvironmentVariable("JUSTA_SCHEME_FILE");
+    if (!override.isEmpty())
+        return override;
+    return stateHome() + QStringLiteral("/caelestia/scheme.json");
+}
+
+Scheme readScheme(const QString &path)
+{
+    Scheme out;
+    QFile f(path.isEmpty() ? schemePath() : path);
+    if (!f.open(QIODevice::ReadOnly))
+        return out;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject())
+        return out;
+    const QJsonObject root = doc.object();
+    QJsonObject raw = root.value(QStringLiteral("colours")).toObject();
+    if (raw.isEmpty())
+        raw = root.value(QStringLiteral("colors")).toObject();
+
+    // caelestia writes the colours without a leading '#', so they are
+    // normalised here rather than at each of the twenty-odd use sites.
+    for (auto it = raw.constBegin(); it != raw.constEnd(); ++it) {
+        if (!it.value().isString())
+            continue;
+        const QString text = it.value().toString().trimmed();
+        const QColor c(text.startsWith(QLatin1Char('#')) ? text : QLatin1Char('#') + text);
+        if (c.isValid())
+            out.roles.insert(it.key(), c);
+    }
+    if (out.roles.isEmpty())
+        return {};
+
+    const QString stated = root.value(QStringLiteral("mode")).toString();
+    if (stated == QLatin1String("light") || stated == QLatin1String("dark"))
+        out.statedMode = stated;
+    return out;
+}
+
+bool isDark(const QColor &window)
+{
+    return window.lightnessF() < 0.5;
+}
+
+QPalette paletteFromScheme(const Scheme &scheme, bool *ok)
+{
+    QPalette pal;
+    if (pick(scheme.roles, windowRoles()).isValid()) {
+        for (const RoleMap &entry : roleMap()) {
+            const QColor c = pick(scheme.roles, entry.from);
+            if (c.isValid())
+                pal.setColor(entry.role, c);
+        }
+        for (const RoleMap &entry : disabledMap()) {
+            const QColor c = pick(scheme.roles, entry.from);
+            if (c.isValid())
+                pal.setColor(QPalette::Disabled, entry.role, c);
+        }
+        if (ok)
+            *ok = true;
+        return pal;
+    }
+    if (ok)
+        *ok = false;   // the one role the rest is hung off
+    return pal;
+}
+
+QColor mirror(const QColor &col)
+{
+    int h = 0;
+    int s = 0;
+    int l = 0;
+    int a = 0;
+    col.getHsl(&h, &s, &l, &a);
+    QColor out;
+    out.setHsl(qMax(0, h), s, 255 - l, a);
+
+    // Back to RGB, and not merely tidiness. QColor's `operator==` compares the
+    // *spec* as well as the channels, so an HSL-spec colour and an RGB-spec one
+    // holding the same #rrggbb are not equal. Every mirrored palette would then
+    // compare unequal to the identical palette read off a widget, which is a
+    // false negative in exactly the comparison the menu-bar guard is built on —
+    // found by that guard's own negative control, where two mirrored rows failed
+    // while printing two colours that read the same.
+    return out.toRgb();
+}
+
+QPalette mirrorPalette(const QPalette &pal)
+{
+    QPalette out(pal);
+    for (const QPalette::ColorGroup group :
+         {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        for (const RoleMap &entry : roleMap())
+            out.setColor(group, entry.role, mirror(pal.color(group, entry.role)));
+    }
+    return out;
+}
+
+Resolved resolve(Mode m)
+{
+    Resolved out;
+    const Scheme scheme = readScheme();
+    if (!scheme.isEmpty()) {
+        bool ok = false;
+        const QPalette pal = paletteFromScheme(scheme, &ok);
+        if (ok) {
+            out.palette = pal;
+            out.havePalette = true;
+            out.source = QStringLiteral("scheme.json");
+        }
+    }
+
+    if (out.havePalette) {
+        out.dark = isDark(out.palette.color(QPalette::Window));
+    } else {
+        bool known = false;
+        const bool dark = desktopPolarity(&known);
+        if (known) {
+            out.dark = dark;
+            out.source = QStringLiteral("desktop");
+            // Qt's own palette, and only its polarity decided elsewhere: if the
+            // portal says dark then Qt has already produced a dark palette, and
+            // if gtk.css is the one that answered then mirroring Qt's is still
+            // better than a palette this file made up.
+            QPalette pal = qApp ? qApp->palette() : QPalette();
+            if (isDark(pal.color(QPalette::Window)) != dark)
+                pal = mirrorPalette(pal);
+            out.palette = pal;
+            out.havePalette = true;
+        } else {
+            out.source = QStringLiteral("qt");
+            out.dark = qApp && isDark(qApp->palette().color(QPalette::Window));
+        }
+    }
+
+    const bool wants = m == Mode::Dark;
+    if (m != Mode::Auto && wants != out.dark) {
+        out.palette = mirrorPalette(out.havePalette ? out.palette
+                                                    : (qApp ? qApp->palette() : QPalette()));
+        out.havePalette = true;
+        out.dark = wants;
+        out.source += QStringLiteral(" (mirrored)");
+    }
+    return out;
+}
+
+// ------------------------------------------------------------- the token feed
+
+QHash<QString, QColor> overridesFor(const QPalette &pal)
+{
+    const QColor window = pal.color(QPalette::Window);
+    const QColor ink = pal.color(QPalette::WindowText);
+    const auto L = [&](int n) { return Flat::step(window, n, ink); };
+
+    QHash<QString, QColor> out;
+
+    // The four flat rungs. No gradient, no shadow, and the ladder is the only
+    // thing telling one surface from the next (JAN-205/208).
+    //
+    //  L0  the window's own field — the menu bar and the toolbars, which are
+    //      part of the window rather than a lid on it (JAN-218);
+    //  L1  panels and docks, and the trough a scroll bar runs in;
+    //  L2  headers, and a hover;
+    //  L3  what sits on top of something — cards, menus, popups.
+    out.insert(QStringLiteral("surface-chrome"), L(0));
+    out.insert(QStringLiteral("surface-panel"), L(1));
+    // The trough a scroll bar runs in is the window's rung, not the panel's, so
+    // it reads as recessed under the panel it sits in; the handle is `--border-
+    // strong`, three rungs up, which is the separation the screenshot has.
+    out.insert(QStringLiteral("surface-sunken"), L(0));
+    out.insert(QStringLiteral("surface-hover"), L(2));
+    out.insert(QStringLiteral("surface-raised"), L(3));
+    out.insert(QStringLiteral("surface-field"), pal.color(QPalette::Base));
+    out.insert(QStringLiteral("surface-active"), pal.color(QPalette::Highlight));
+
+    // Borders are a *tone* in this look, not a drawn line: spec R1 says
+    // surfaces are told apart by tone alone, and the suite spells that
+    // `border:none`. Those sheets are hand-written; `app/app.qss` is
+    // substituted, so putting the ladder's own rungs into the border tokens
+    // reaches all 31 references at once and keeps every hairline's geometry —
+    // a `border: 1px` swapped for `border: 0` changes the content rect and
+    // moves the widget inside it, which is a layout change dressed up as a
+    // colour one. `tests/check-flat` measures the result rather than trusting
+    // it: a chrome edge has to sit inside the ladder.
+    out.insert(QStringLiteral("border-subtle"), L(1));
+    out.insert(QStringLiteral("border"), L(2));
+    out.insert(QStringLiteral("border-strong"), L(3));
+    out.insert(QStringLiteral("border-focus"), pal.color(QPalette::Highlight));
+
+    out.insert(QStringLiteral("text"), ink);
+    out.insert(QStringLiteral("text-muted"), pal.color(QPalette::PlaceholderText));
+    out.insert(QStringLiteral("text-faint"), pal.color(QPalette::Mid));
+    out.insert(QStringLiteral("text-on-accent"), pal.color(QPalette::HighlightedText));
+
+    // The accent is the scheme's own `primary`, and its three states are tone
+    // steps off it rather than three more literals — so an accent follows a
+    // wallpaper change together with the surface it sits on.
+    const QColor accent = pal.color(QPalette::Highlight);
+    out.insert(QStringLiteral("accent"), accent);
+    out.insert(QStringLiteral("accent-hover"), Flat::step(accent, 1, ink));
+    out.insert(QStringLiteral("accent-press"), Flat::step(accent, 2, ink));
+    out.insert(QStringLiteral("accent-strong"), Flat::step(accent, 2, ink));
+    out.insert(QStringLiteral("accent-wash"), Flat::step(window, 1, accent));
+
+    // Icons ride the same ladder, so a toolbar icon is not the one thing in the
+    // window still wearing the spec's blue on Jan's lavender scheme.
+    out.insert(QStringLiteral("icon-base"), pal.color(QPalette::PlaceholderText));
+    out.insert(QStringLiteral("icon-base-active"), ink);
+    out.insert(QStringLiteral("icon-accent"), accent);
+    out.insert(QStringLiteral("icon-accent-active"), Flat::step(accent, 1, ink));
+    out.insert(QStringLiteral("icon-disabled"), pal.color(QPalette::Mid));
+
+    // The desk, measured against the page rather than against the rung above it
+    // — JAN-217. This is the only token here that is not simply a rung.
+    out.insert(QStringLiteral("pasteboard"), Flat::deskColour(pal));
+    out.insert(QStringLiteral("pasteboard-grid"),
+               Flat::step(Flat::deskColour(pal), 1, ink));
+
+    // `--page` and every document-content token — guides, handles, nodes,
+    // marks, the gradient tool's ramps, the master-page tint — are deliberately
+    // absent. Paper is white because paper is white, and a publication must
+    // look the same on Jan's machine as it does on the printer's. Flatten the
+    // window, never the work (spec R10).
+    return out;
+}
+
+// ------------------------------------------------------------------ the mode
+
+Mode mode()
+{
+    if (g_modeLoaded)
+        return g_mode;
+    g_modeLoaded = true;
+
+    // PAGEdesigner's own name first, then the suite's — a session that exports
+    // JUSTA_THEME for the collection should carry this app with it.
+    for (const char *name : {"PAGEDESIGNER_THEME", "JUSTA_THEME"}) {
+        const QString env = qEnvironmentVariable(name);
+        if (!env.isEmpty()) {
+            const Mode m = modeFromKey(env, Mode::Auto);
+            if (modeKey(m) == env.trimmed().toLower()) {
+                g_mode = m;
+                return g_mode;
+            }
+        }
+    }
+
+    QFile f(settingsPath());
+    if (f.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        g_mode = modeFromKey(doc.object().value(QStringLiteral("mode")).toString(),
+                             Mode::Auto);
+    }
+    return g_mode;
+}
+
+void setMode(Mode m)
+{
+    if (mode() == m)
+        return;
+    g_mode = m;
+
+    // Remember the override across launches, for the whole suite. A read-only
+    // home is not worth a dialog: the choice still holds for this launch.
+    const QString path = settingsPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);
+    if (f.open(QIODevice::WriteOnly)) {
+        QJsonObject o;
+        o.insert(QStringLiteral("mode"), modeKey(m));
+        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+        f.commit();
+    }
+
+    if (g_follower)
+        g_follower->apply();
+}
+
+void install()
+{
+    if (g_follower || !qApp)
+        return;
+    g_follower = new Follower(qApp);
+}
+
+QString describe()
+{
+    const Mode m = mode();
+    const Resolved r = resolve(m);
+    const QString polarity = r.dark ? QStringLiteral("dark") : QStringLiteral("light");
+    if (m == Mode::Auto)
+        return QStringLiteral("Following the desktop: %1, from %2").arg(polarity, r.source);
+    return QStringLiteral("%1, overriding the desktop — from %2")
+        .arg(modeLabel(m), r.source);
+}
+
+QMenu *appearanceMenu(QWidget *parent)
+{
+    auto *menu = new QMenu(QStringLiteral("Appearance"), parent);
+    auto *group = new QActionGroup(menu);
+    group->setExclusive(true);
+    for (const Mode m : {Mode::Auto, Mode::Light, Mode::Dark}) {
+        QAction *act = menu->addAction(modeLabel(m));
+        act->setCheckable(true);
+        act->setChecked(mode() == m);
+        group->addAction(act);
+        QObject::connect(act, &QAction::triggered, menu, [m] { setMode(m); });
+    }
+
+    // Say what following the desktop has actually resolved to, so "it is still
+    // grey" can be read off the menu instead of out of a debugger.
+    const auto refresh = [menu] {
+        menu->actions().first()->setToolTip(describe());
+        const Mode m = mode();
+        const QList<QAction *> acts = menu->actions();
+        const QVector<Mode> order{Mode::Auto, Mode::Light, Mode::Dark};
+        for (int i = 0; i < acts.size() && i < order.size(); ++i)
+            acts.at(i)->setChecked(order.at(i) == m);
+    };
+    refresh();
+    QObject::connect(menu, &QMenu::aboutToShow, menu, refresh);
+    menu->setToolTipsVisible(true);
+    return menu;
+}
+
+void applyToMenuBar(QMenuBar *bar)
+{
+    if (!bar)
+        return;
+    stateBar(bar);
+
+    // Idempotent: the window re-states its bar whenever it rebuilds its menus,
+    // and a second filter would do the same work twice. Marked with a property
+    // rather than found by type — `BarPalette` lives in this file's anonymous
+    // namespace and has no Q_OBJECT to be found by.
+    static const char *const guarded = "pagedesigner_barPalette";
+    if (!bar->property(guarded).toBool()) {
+        bar->installEventFilter(new BarPalette(bar));
+        bar->setProperty(guarded, true);
+    }
+}
+
+} // namespace DesktopTheme

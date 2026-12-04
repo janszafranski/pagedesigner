@@ -56,6 +56,10 @@ set(APP_SOURCES
     src/asset/Templates.h
     src/app/Collection.cpp
     src/app/Collection.h
+    src/app/DesktopTheme.cpp
+    src/app/DesktopTheme.h
+    src/app/Flat.cpp
+    src/app/Flat.h
     src/app/Fonts.cpp
     src/app/Fonts.h
     src/app/Options.cpp

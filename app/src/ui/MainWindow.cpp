@@ -2,6 +2,7 @@
 
 #include "../IconLoader.h"
 #include "../Tokens.h"
+#include "../app/DesktopTheme.h"
 #include "../app/Options.h"
 #include "../app/Session.h"
 #include "../doc/PagcFile.h"
@@ -398,7 +399,25 @@ void MainWindow::buildMenus()
         QMenu *menu = menuBar()->addMenu(m.label);
         menu->setObjectName(m.id);
         fill(menu, m.items, m.id);
+        // View ▸ Appearance is not in the specification and should not be: the
+        // specification is PagePlus X8's menu tree, and PagePlus X8 had no
+        // opinion about a Wayland compositor's wallpaper. It is appended here,
+        // at the foot of View, where the rest of the suite keeps it.
+        if (m.id == QLatin1String("view")) {
+            menu->addSeparator();
+            QMenu *appearance = DesktopTheme::appearanceMenu(menu);
+            menu->addMenu(appearance);
+            appearance->setObjectName(QStringLiteral("view.appearance"));
+            m_actions.insert(QStringLiteral("view.appearance"),
+                             appearance->menuAction());
+        }
     }
+
+    // Last, and after every menu exists: the bar has to be re-stated once the
+    // style has finished polishing it. See `DesktopTheme::applyToMenuBar` —
+    // Jan's `darkly` pins its own palette onto the bar `QMainWindow` builds,
+    // and that is a thing to keep rather than a thing to set.
+    DesktopTheme::applyToMenuBar(menuBar());
 }
 
 // ---------------------------------------------------------------- toolbars

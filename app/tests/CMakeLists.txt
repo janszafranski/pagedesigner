@@ -41,6 +41,44 @@ endforeach()
 # once the generator has produced a current one.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
 
+# ----------------------------------------------------------------- the look
+# The theme guard and the flat guard (JAN-245), which are this repository's
+# `tools/check-theme.py` and `tools/check-flat.py`. Registered apart from the
+# loop above because the environment is the point rather than an inconvenience:
+#
+#  * QT_QPA_PLATFORMTHEME=kde *and* QT_STYLE_OVERRIDE=darkly, so the window
+#    comes up under Jan's own style — the only condition under which JAN-218's
+#    menu bar fault exists. Every offscreen render the suite ever shot was under
+#    Fusion, where the bar follows the application palette correctly, which is
+#    exactly why that fault survived eighteen screenshots.
+#
+#    The override is explicit rather than left to the platform theme, and that
+#    is the whole difference between a guard and a coincidence. With the theme
+#    alone the style is read from `kdeglobals`, which means it is read from
+#    whichever `$XDG_CONFIG_HOME` the run happens to have: Jan's session points
+#    that at `~/.config-ii`, where `widgetStyle=Darkly`, but an agent run points
+#    it at a `/tmp` sandbox and the plugin falls back to `breeze`. Measured —
+#    this test reported a clean pass under breeze before the override was added.
+#    `tst_theme` skips with a reason rather than passing if `darkly6.so` is not
+#    on the machine at all, so a host without it cannot claim a success it did
+#    not earn.
+#  * Offscreen still, so it runs with no display like everything else: the
+#    window is real and its pixels are read back with QWidget::grab, which is
+#    what "build a real window" needs and all it needs.
+#  * No HOME override. The scheme is read from a committed fixture through
+#    JUSTA_SCHEME_FILE and the Appearance choice is written under a temporary
+#    XDG_DATA_HOME that the test sets itself — so the run neither depends on
+#    Jan's current wallpaper nor rewrites his suite-wide Appearance preference.
+qt_add_executable(tst_theme tst_theme.cpp)
+target_link_libraries(tst_theme PRIVATE pagedesigner-core Qt6::Test)
+target_compile_definitions(tst_theme PRIVATE
+    PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME tst_theme COMMAND tst_theme)
+set_tests_properties(tst_theme PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=kde;QT_STYLE_OVERRIDE=darkly;QT_LOGGING_RULES=qt.qpa.*=false"
+    DEPENDS spec-lint
+    TIMEOUT 300)
+
 # The guides are generated from the specification, so a stale one is a guide
 # that describes a window this build no longer has.
 add_test(NAME guides-lint COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)

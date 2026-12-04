@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QHash>
 #include <QString>
 
 // spec/tokens.json, compiled into the binary.
@@ -26,6 +27,27 @@ Theme theme();
 void setTheme(Theme theme);
 /** Follow the desktop: Dark when the palette's window colour is dark. */
 void followPalette();
+
+/** Jan's live desktop scheme, laid over the spec's two tables.
+ *
+ *  `app/src/app/DesktopTheme.h` is where these come from and why. The short
+ *  version: the spec's colours are what PAGEdesigner looks like on a machine
+ *  with nothing to follow, and the override is what it looks like on Jan's,
+ *  whose wallpaper regenerates 110 Material You roles into
+ *  `~/.local/state/caelestia/scheme.json`. Only **chrome** tokens are ever
+ *  overridden — `--page`, the guides, the handles, the nodes and the marks keep
+ *  the spec's values, because a publication must look the same here as it does
+ *  on the printer's. Flatten the window, never the work (spec R10).
+ *
+ *  An override wins over both tables, so `colourNames()` is unaffected: a
+ *  scheme cannot introduce a token the spec does not have, which is what keeps
+ *  the "no token is unused, none is missing" test meaningful. */
+void setOverrides(const QHash<QString, QColor> &overrides);
+void clearOverrides();
+
+/** The override in force, for the theme guard's report. Empty when the spec's
+ *  own tables are what the window is wearing. */
+QHash<QString, QColor> overrides();
 
 /** The colour named @a name in the current theme, or an invalid QColor. */
 QColor colour(const QString &name);

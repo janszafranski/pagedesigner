@@ -15,6 +15,8 @@ namespace {
 
 QHash<QString, QColor> g_light;
 QHash<QString, QColor> g_dark;
+/** Jan's live desktop scheme, over the top of both. See `setOverrides`. */
+QHash<QString, QColor> g_override;
 QHash<QString, int> g_metrics;
 Theme g_theme = Theme::Light;
 bool g_loaded = false;
@@ -119,9 +121,40 @@ void followPalette()
     g_theme = window.lightness() < 128 ? Theme::Dark : Theme::Light;
 }
 
+void setOverrides(const QHash<QString, QColor> &overrides)
+{
+    g_override.clear();
+    for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it) {
+        // A name the spec does not have is dropped rather than introduced: the
+        // override layer re-colours the window, it does not extend the
+        // vocabulary. Dropping it silently would hide a typo, so it is said.
+        const QString key = strip(it.key());
+        if (!g_light.contains(key) && !g_dark.contains(key)) {
+            qWarning("Tokens: the scheme override names --%s, which is not in the spec.",
+                     qPrintable(key));
+            continue;
+        }
+        if (it.value().isValid())
+            g_override.insert(key, it.value());
+    }
+}
+
+void clearOverrides()
+{
+    g_override.clear();
+}
+
+QHash<QString, QColor> overrides()
+{
+    return g_override;
+}
+
 QColor colour(const QString &name)
 {
     const QString key = strip(name);
+    const auto over = g_override.constFind(key);
+    if (over != g_override.cend())
+        return *over;
     const QHash<QString, QColor> &table = g_theme == Theme::Dark ? g_dark : g_light;
     const auto found = table.constFind(key);
     if (found != table.cend())
