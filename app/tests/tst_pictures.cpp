@@ -1,6 +1,7 @@
 #include "doc/Publication.h"
 #include "pic/Cutout.h"
 #include "pic/ImageStore.h"
+#include "pic/JxrDecode.h"
 #include "pic/Mask.h"
 #include "pic/PhotoFilter.h"
 #include "pic/Picture.h"
@@ -9,12 +10,15 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QImage>
+#include <QImageReader>
 #include <QPainter>
 #include <QProcess>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -63,6 +67,9 @@ private Q_SLOTS:
 
     // --- reading ---
     void aPictureReadsAtItsOwnSizeAndResolution();
+    void aRealJpegXrDecodesAsTheReferenceDecoderDoes();
+    void aJpegXrIsMeasuredWithoutBeingDecoded();
+    void aBrokenJpegXrSaysSoRatherThanPlacingNothing();
     void aMissingFileSaysWhichFileIsMissing();
     void anEmbeddedPictureRoundTripsThroughADataUri();
     void aThumbnailDecodesSmallRatherThanScalingDown();
@@ -141,6 +148,17 @@ private:
      *  different colour in the middle — the cutout's test case. */
     static QImage discOnFlat(const QColor &background, const QColor &disc, int side = 64);
     static QString flatten(const QrCode &code);
+
+    /** A real `.wdp` out of Jan's archive, or empty when the archive is not on
+     *  this machine. A synthetic one would prove nothing that matters: the
+     *  thing being tested is that *Serif's* bitmaps decode, and the two bugs
+     *  worth catching — the alpha channel that silently decodes to nothing and
+     *  the stride that silently scrambles — only show up on a file somebody
+     *  else's encoder wrote. docs/CLEAN-ROOM.md is why it is found on disk and
+     *  never committed. */
+    static QString findRealJpegXr();
+
+    QString m_jxrFixture;
 };
 
 void TestPictures::initTestCase()
@@ -149,6 +167,35 @@ void TestPictures::initTestCase()
     // into the person's own settings.
     QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator-tests"));
     QCoreApplication::setApplicationName(QStringLiteral("pagedesigner-tests"));
+
+    m_jxrFixture = findRealJpegXr();
+}
+
+QString TestPictures::findRealJpegXr()
+{
+    // `$PAGEDESIGNER_WDP_FIXTURE` first, so a machine that keeps the archive
+    // somewhere else can still run this — the same door `$PAGEDESIGNER_PPP_HELPER`
+    // opens for `.ppp`.
+    const QString named = qEnvironmentVariable("PAGEDESIGNER_WDP_FIXTURE");
+    if (!named.isEmpty() && QFileInfo::exists(named))
+        return named;
+
+    // Then the two archive roots PagePlusPack.cpp already looks under, in the
+    // same order. Any `.wdp` will do: the assertions below are about what the
+    // decoder does with a file Serif wrote, not about one particular picture.
+    const QStringList roots = {
+        QDir::homePath() + QStringLiteral("/serif-archive"),
+        QDir::homePath() + QStringLiteral("/Documents/Development/serif-archive"),
+    };
+    for (const QString &root : roots) {
+        if (!QFileInfo::exists(root))
+            continue;
+        QDirIterator it(root, {QStringLiteral("*.wdp"), QStringLiteral("*.WDP")}, QDir::Files,
+                        QDirIterator::Subdirectories);
+        if (it.hasNext())
+            return it.next();
+    }
+    return {};
 }
 
 QImage TestPictures::quadrants(int width, int height)
@@ -201,12 +248,15 @@ void TestPictures::everyNamedFormatIsInTheTable()
         named << format.name;
     QCOMPARE(named.mid(0, owed.size()), owed);
 
-    // And then the one entry that is not from that line: `.jai`, which is
-    // section G's *other* picture line — "place a DrawPlus X8 design as its
-    // project file". It is last because the ten are listed in the order the
-    // parity line lists them, and it is in this table at all because "what can
-    // this installation place" is one question. tst_jai is the rest of it.
-    QCOMPARE(named.mid(owed.size()), QStringList{QStringLiteral("GRAPHICartist drawing")});
+    // And then the two entries that are not from that line, after the ten and
+    // in this order. `.wdp` is what Serif's own templates keep their bitmaps
+    // in, and `.jai` is section G's *other* picture line — "place a DrawPlus X8
+    // design as its project file". Both are in this table because "what can
+    // this installation place" is one question; tst_jai is the rest of the
+    // second one.
+    QCOMPARE(named.mid(owed.size()),
+             QStringList({QStringLiteral("JPEG XR"),
+                          QStringLiteral("GRAPHICartist drawing")}));
 
     // The five Qt reads with no plug-in at all are always available, whatever
     // the machine. The others are a probe, and the probe has to be honest in
@@ -231,7 +281,22 @@ void TestPictures::everyNamedFormatIsInTheTable()
     // A suffix finds its format, by suffix or by path.
     QCOMPARE(formatFor(QStringLiteral("CR2"))->name, QStringLiteral("Camera RAW"));
     QCOMPARE(formatFor(QStringLiteral("/home/jan/holiday.JPEG"))->name, QStringLiteral("JPEG"));
-    QVERIFY(!formatFor(QStringLiteral("wdp"))); // JAN-115's, deliberately not here
+
+    // JPEG XR goes by three suffixes and they all find the one entry — `.wdp`
+    // is what Serif writes, `.jxr` the standardised name and `.hdp` the name
+    // before either, all the same bitstream.
+    for (const QString &suffix : {QStringLiteral("wdp"), QStringLiteral("WDP"),
+                                  QStringLiteral("jxr"), QStringLiteral("hdp")}) {
+        const Format *jxr = formatFor(suffix);
+        QVERIFY2(jxr, qPrintable(suffix));
+        QCOMPARE(jxr->name, QStringLiteral("JPEG XR"));
+        // The table's answer is this build's answer, which is the whole point
+        // of the entry being probed rather than asserted.
+        QCOMPARE(jxr->canRead, JxrDecode::isSupported());
+        QVERIFY(!jxr->canWrite); // we read Serif's bitmaps; we do not write the format
+        QVERIFY2(jxr->how.contains(QStringLiteral("jxrlib")),
+                 "a machine without it has to be told what to install");
+    }
 }
 
 void TestPictures::theFileFilterOnlyOffersWhatCanBeRead()
@@ -298,6 +363,228 @@ void TestPictures::aPictureReadsAtItsOwnSizeAndResolution()
     QSizeF natural;
     QVERIFY(probe(plain, &probed, &natural));
     QCOMPARE(probed, QSize(120, 60));
+}
+
+void TestPictures::aRealJpegXrDecodesAsTheReferenceDecoderDoes()
+{
+    if (!JxrDecode::isSupported())
+        QSKIP("built without jxrlib, so .wdp does not decode in this build");
+    if (m_jxrFixture.isEmpty())
+        QSKIP("no real .wdp to read: ~/serif-archive is not on this machine and "
+              "$PAGEDESIGNER_WDP_FIXTURE is unset");
+
+    const Bits bits = read(m_jxrFixture);
+    QVERIFY2(bits.error.isEmpty(), qPrintable(bits.error));
+    QVERIFY(!bits.isNull());
+    QCOMPARE(bits.image.size(), bits.pixels);
+    QVERIFY(bits.pixels.width() > 0 && bits.pixels.height() > 0);
+
+    // Not a blank frame. This is the assertion that earns its keep: jxrlib
+    // decodes a file with an alpha channel to something fully transparent
+    // unless `uAlphaMode` is set, and it reports success while doing it — so
+    // every Serif template picture would come out invisible and nothing would
+    // say why. A picture that is uniform everywhere fails here.
+    const QImage decoded = bits.image.convertToFormat(QImage::Format_ARGB32);
+    QSet<QRgb> colours;
+    int opaque = 0;
+    for (int y = 0; y < decoded.height(); ++y) {
+        for (int x = 0; x < decoded.width(); ++x) {
+            const QRgb pixel = decoded.pixel(x, y);
+            if (colours.size() < 64)
+                colours.insert(pixel);
+            if (qAlpha(pixel) > 0)
+                ++opaque;
+        }
+    }
+    QVERIFY2(colours.size() > 1, "the whole picture decoded to one colour");
+    QVERIFY2(opaque > 0, "the whole picture decoded to nothing — uAlphaMode, almost certainly");
+
+    // And now the comparison the issue asks for: against jxrlib's own
+    // `JxrDecApp`, which is a second decoder over the same bitstream rather
+    // than our own answer written down twice. It is in the package the library
+    // comes in, so having one and not the other would be odd — but it is a
+    // separate binary, and the half of the test above does not depend on it.
+    const QString reference = QStandardPaths::findExecutable(QStringLiteral("JxrDecApp"));
+    if (reference.isEmpty())
+        QSKIP("JxrDecApp is not on the path, so there is nothing to compare against");
+    if (!QImageReader::supportedImageFormats().contains(QByteArrayLiteral("tif")))
+        QSKIP("no TIFF plug-in, so JxrDecApp's output cannot be read back");
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString tiff = dir.filePath(QStringLiteral("reference.tif"));
+    QProcess proc;
+    proc.start(reference, {QStringLiteral("-i"), m_jxrFixture, QStringLiteral("-o"), tiff});
+    QVERIFY(proc.waitForFinished(60000));
+    QCOMPARE(proc.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(QFileInfo::exists(tiff), "JxrDecApp wrote no TIFF");
+
+    QImage expected(tiff);
+    QVERIFY2(!expected.isNull(), "JxrDecApp's TIFF could not be read back");
+    QCOMPARE(expected.size(), bits.pixels);
+
+    // Compared **premultiplied**, which is the form the reference actually
+    // arrives in and the only one it can be held to.
+    //
+    // JxrDecApp writes straight (unassociated) alpha and Qt's TIFF plug-in
+    // loads it as `Format_ARGB32_Premultiplied`, so the reference has already
+    // been premultiplied before this test sees it. Asking for it back as
+    // straight colour does not undo that: at alpha 1 a premultiplied channel
+    // holds one count, and unpremultiplying it returns 255 whatever the
+    // original was. Comparing straight colour would therefore be comparing
+    // against information Qt had already thrown away — it fails by 2 on this
+    // fixture's near-transparent edge pixels, and would fail by far more on a
+    // picture with a softer one.
+    //
+    // Premultiplied, nothing has been lost, and each class of pixel can be
+    // held to what it honestly supports:
+    //
+    //   * **alpha, exactly, everywhere.** Premultiplication never touches it,
+    //     so a difference here is a real one. This is the channel the
+    //     `uAlphaMode` bug wipes, which makes it the one that matters most.
+    //   * **colour, exactly, where the pixel is opaque or fully transparent.**
+    //     Premultiplying by 255/255 is the identity and by 0 is zero on both
+    //     sides, so both ends of the range are exact.
+    //   * **colour within one count where the pixel is blended** — the two
+    //     premultiply implementations round differently and that is the whole
+    //     of the slack. A decoder that was actually wrong is out by far more
+    //     than one: a scrambled stride moves whole pixels sideways.
+    expected = expected.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QImage ours = bits.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+
+    int differing = 0;
+    int exactlyCompared = 0;
+    QString firstDifference;
+    const auto note = [&](int x, int y, QRgb a, QRgb b) {
+        if (differing++ == 0)
+            firstDifference = QStringLiteral("at %1,%2 ours %3 reference %4")
+                                  .arg(x)
+                                  .arg(y)
+                                  .arg(a, 8, 16, QLatin1Char('0'))
+                                  .arg(b, 8, 16, QLatin1Char('0'));
+    };
+    for (int y = 0; y < expected.height() && differing == 0; ++y) {
+        for (int x = 0; x < expected.width(); ++x) {
+            const QRgb mine = ours.pixel(x, y);
+            const QRgb reference = expected.pixel(x, y);
+            if (qAlpha(mine) != qAlpha(reference)) {
+                note(x, y, mine, reference);
+                continue;
+            }
+            const int alpha = qAlpha(reference);
+            if (alpha == 0 || alpha == 255) {
+                ++exactlyCompared;
+                if (mine != reference)
+                    note(x, y, mine, reference);
+                continue;
+            }
+            if (qAbs(qRed(mine) - qRed(reference)) > 1
+                || qAbs(qGreen(mine) - qGreen(reference)) > 1
+                || qAbs(qBlue(mine) - qBlue(reference)) > 1)
+                note(x, y, mine, reference);
+        }
+    }
+    QVERIFY2(differing == 0, qPrintable(firstDifference));
+    // And the exact half of that was the bulk of the picture, not a corner of
+    // it — otherwise the tolerance above would be carrying the whole test.
+    QVERIFY2(exactlyCompared > expected.width() * expected.height() / 2,
+             qPrintable(QStringLiteral("only %1 of %2 pixels were compared exactly")
+                            .arg(exactlyCompared)
+                            .arg(expected.width() * expected.height())));
+}
+
+void TestPictures::aJpegXrIsMeasuredWithoutBeingDecoded()
+{
+    if (!JxrDecode::isSupported())
+        QSKIP("built without jxrlib, so .wdp does not decode in this build");
+    if (m_jxrFixture.isEmpty())
+        QSKIP("no real .wdp to read: ~/serif-archive is not on this machine and "
+              "$PAGEDESIGNER_WDP_FIXTURE is unset");
+
+    // `probe()` is called on every picture of a long publication by the Images
+    // panel and the preflight check, so it must answer from the header. What a
+    // test can state exactly is that it agrees with the full decode.
+    QSize probed;
+    QSizeF natural;
+    QVERIFY(probe(m_jxrFixture, &probed, &natural));
+
+    const Bits bits = read(m_jxrFixture);
+    QVERIFY2(bits.error.isEmpty(), qPrintable(bits.error));
+    QCOMPARE(probed, bits.pixels);
+    QCOMPARE(qRound(natural.width()), qRound(bits.natural.width()));
+    QCOMPARE(qRound(natural.height()), qRound(bits.natural.height()));
+
+    // And that the natural size is the file's *declared* resolution applied,
+    // not a fixed assumption. Serif's own `.wdp` are mostly 96 dpi — three
+    // quarters of a point per pixel, the same conversion the Python
+    // PAGEdesigner's `.pagc` pictures need — but they are not all of them:
+    // there is a 240 dpi one in Jan's archive, and a picture placed at the
+    // wrong resolution comes out at the wrong size on the page. So the
+    // expected answer is computed from what the file says.
+    const JxrDecode::Measured measured = JxrDecode::measure(m_jxrFixture);
+    QVERIFY(measured.ok);
+    QCOMPARE(measured.pixels, probed);
+    if (measured.dpiX > 1 && measured.dpiY > 1) {
+        QCOMPARE(qRound(natural.width()), qRound(probed.width() * 72.0 / measured.dpiX));
+        QCOMPARE(qRound(natural.height()), qRound(probed.height() * 72.0 / measured.dpiY));
+        // A picture that declares more than 72 dpi asks to be placed smaller
+        // than its pixel count, which is the whole point of honouring it.
+        if (measured.dpiX > 72)
+            QVERIFY(natural.width() < probed.width());
+    } else {
+        QCOMPARE(natural, QSizeF(probed)); // no resolution declared: one point, one pixel
+    }
+
+    // A hint scales what comes back and leaves the picture's own measurements
+    // alone, exactly as it does for a PNG.
+    const Bits small = read(m_jxrFixture, 1, QSize(32, 32));
+    QVERIFY2(small.error.isEmpty(), qPrintable(small.error));
+    QVERIFY(small.image.width() <= 32 && small.image.height() <= 32);
+    QCOMPARE(small.pixels, bits.pixels);
+    QCOMPARE(qRound(small.natural.width()), qRound(bits.natural.width()));
+}
+
+void TestPictures::aBrokenJpegXrSaysSoRatherThanPlacingNothing()
+{
+    // This one needs no archive: it is about what happens when the bytes are
+    // not a picture, and the whole point of the issue behind this code is that
+    // a `.wdp` which does not decode must not come back as a silent empty
+    // frame. An error naming the file is the difference between "this file is
+    // damaged" and "pictures do not work".
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString garbage = dir.filePath(QStringLiteral("not-really.wdp"));
+    {
+        QFile file(garbage);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("this is text, not a JPEG XR bitstream");
+    }
+    const Bits bad = read(garbage);
+    QVERIFY2(bad.isNull(), "a text file decoded as a picture");
+    QVERIFY2(!bad.error.isEmpty(), "a .wdp that cannot be read must say so");
+    QVERIFY2(bad.error.contains(QStringLiteral("not-really.wdp")),
+             qPrintable(QStringLiteral("the message has to name the file: %1").arg(bad.error)));
+    // And measuring it fails rather than reporting a size it never read.
+    QVERIFY(!probe(garbage, nullptr, nullptr));
+
+    // A real file cut off partway is the commoner fault, and it must land the
+    // same way rather than returning the part that did decode.
+    if (m_jxrFixture.isEmpty() || !JxrDecode::isSupported())
+        return;
+    QFile whole(m_jxrFixture);
+    QVERIFY(whole.open(QIODevice::ReadOnly));
+    const QByteArray head = whole.read(whole.size() / 4);
+    const QString truncated = dir.filePath(QStringLiteral("cut-short.wdp"));
+    {
+        QFile file(truncated);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(head);
+    }
+    const Bits cut = read(truncated);
+    QVERIFY2(cut.isNull(), "a quarter of a .wdp decoded as a whole picture");
+    QVERIFY2(cut.error.contains(QStringLiteral("cut-short.wdp")),
+             qPrintable(QStringLiteral("the message has to name the file: %1").arg(cut.error)));
 }
 
 void TestPictures::aMissingFileSaysWhichFileIsMissing()

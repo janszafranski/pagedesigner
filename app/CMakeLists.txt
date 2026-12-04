@@ -161,6 +161,8 @@ set(APP_SOURCES
     src/pic/ImageStore.h
     src/pic/JaiRender.cpp
     src/pic/JaiRender.h
+    src/pic/JxrDecode.cpp
+    src/pic/JxrDecode.h
     src/pic/Mask.cpp
     src/pic/Mask.h
     src/pic/PhotoFilter.cpp
@@ -338,6 +340,59 @@ else()
     message(STATUS "colour management: LittleCMS not found, building without ICC support\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed lcms2\n"
                    "   Debian/Ubuntu: sudo apt install liblcms2-dev")
+endif()
+
+# ------------------------------------------------------------------- jxrlib
+# JPEG XR (`.wdp`), which is what Serif's publications and the 698 PagePlus X8
+# templates store their bitmaps in — so this is the difference between a
+# template opening with its photographs and opening with grey boxes. Optional
+# for the same reason Hunspell and LittleCMS are: jxrlib is a system library and
+# is never vendored, so a machine without it is a machine where a `.wdp` says
+# which package to install rather than one where the build fails.
+# Pic::JxrDecode::isSupported() reports which build this is, and the format
+# table in pic/ImageStore.h reads it.
+#
+# Through pkg-config where there is a `libjxr.pc`, because the headers need
+# both a set of four include directories and `-D__ANSI__` to be usable off
+# Windows, and the `.pc` is the only place that is written down correctly.
+# The hand search behind it is for distributions that ship the headers without
+# the `.pc`; it has to set `__ANSI__` itself.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(JXR QUIET libjxr)
+endif()
+if(JXR_FOUND)
+    message(STATUS "JPEG XR: jxrlib via pkg-config (${JXR_VERSION})")
+    target_include_directories(pagedesigner-core PRIVATE ${JXR_INCLUDE_DIRS})
+    target_link_libraries(pagedesigner-core PRIVATE ${JXR_LIBRARIES})
+    target_link_directories(pagedesigner-core PRIVATE ${JXR_LIBRARY_DIRS})
+    target_compile_options(pagedesigner-core PRIVATE ${JXR_CFLAGS_OTHER})
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_JXR)
+else()
+    find_path(JXR_GLUE_INCLUDE_DIR JXRGlue.h PATH_SUFFIXES libjxr/glue jxrlib)
+    find_path(JXR_IMAGE_INCLUDE_DIR windowsmediaphoto.h PATH_SUFFIXES libjxr/image jxrlib)
+    find_library(JXR_GLUE_LIBRARY NAMES jxrglue)
+    find_library(JXR_CODEC_LIBRARY NAMES jpegxr)
+    if(JXR_GLUE_INCLUDE_DIR AND JXR_IMAGE_INCLUDE_DIR AND JXR_GLUE_LIBRARY
+       AND JXR_CODEC_LIBRARY)
+        message(STATUS "JPEG XR: jxrlib at ${JXR_GLUE_LIBRARY}")
+        # The common/ directory beside image/ holds the GUID and annotation
+        # headers those two include by bare name.
+        get_filename_component(JXR_ROOT_INCLUDE_DIR ${JXR_IMAGE_INCLUDE_DIR} DIRECTORY)
+        target_include_directories(pagedesigner-core PRIVATE
+            ${JXR_GLUE_INCLUDE_DIR} ${JXR_IMAGE_INCLUDE_DIR}
+            ${JXR_ROOT_INCLUDE_DIR}/common ${JXR_IMAGE_INCLUDE_DIR}/x86)
+        target_link_libraries(pagedesigner-core PRIVATE
+            ${JXR_GLUE_LIBRARY} ${JXR_CODEC_LIBRARY})
+        target_compile_definitions(pagedesigner-core PRIVATE
+            PAGEDESIGNER_HAVE_JXR __ANSI__ DISABLE_PERF_MEASUREMENT)
+    else()
+        message(STATUS "JPEG XR: jxrlib not found, .wdp pictures will not decode\n"
+                       "   Serif templates and publications keep their bitmaps in this "
+                       "format, so without it their pictures place as empty frames.\n"
+                       "   Arch/CachyOS:  sudo pacman -S --needed jxrlib\n"
+                       "   Debian/Ubuntu: sudo apt install libjxr-dev")
+    endif()
 endif()
 
 qt_add_resources(pagedesigner-core "spec"

@@ -433,6 +433,30 @@ if [ -z "$REFERENCE" ]; then
         xdg-mime default "$ID.desktop" application/x-pagedesigner-publication 2>/dev/null || true
 fi
 
+# What this particular binary cannot do.
+#
+# Everything but Qt and zlib is optional at build time and degrades the feature
+# rather than failing the build (docs/STACK.md). That is the right rule, and it
+# has one cost: the loss is invisible until somebody opens a file and finds a
+# grey box. So it is measured here, on the binary actually being installed,
+# rather than assumed from what this machine happens to have.
+#
+# `ldd` and not a version check: the question is whether *this* build was linked
+# against the library, which is the same question Pic::JxrDecode::isSupported()
+# answers inside the program.
+if [ -z "$REFERENCE" ] && command -v ldd >/dev/null; then
+    LINKED="$(ldd "$BIN/$ID" 2>/dev/null || true)"
+    case "$LINKED" in
+        *jxrglue*) ;;
+        *)  warn "this build cannot decode JPEG XR (.wdp), so Serif publications and the"
+            warn "  698 PagePlus X8 templates will place their pictures as empty frames."
+            warn "  Install jxrlib and rebuild to get them:"
+            warn "    Arch/CachyOS:  sudo pacman -S --needed jxrlib"
+            warn "    Debian/Ubuntu: sudo apt install libjxr-dev"
+            warn "    then:          cmake -S . -B build && cmake --build build" ;;
+    esac
+fi
+
 if [ -z "$REFERENCE" ]; then
     echo
     log "Done. Open \"$LABEL\" from your menu, or run: $ID"

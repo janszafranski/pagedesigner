@@ -1,6 +1,7 @@
 #include "ImageStore.h"
 
 #include "JaiRender.h"
+#include "JxrDecode.h"
 
 #include <QBuffer>
 #include <QByteArray>
@@ -48,12 +49,21 @@ const FormatSpec kSpecs[] = {
      "dng cr2 cr3 crw nef nrw arw srf sr2 raf orf rw2 rwl pef ptx srw erf mrw dcr kdc k25 "
      "3fr mef mos iiq x3f fff",
      "the KImageFormats plug-ins — Arch: kimageformats, Debian: kimageformats"},
-    // The eleventh is not one of the ten. It is section G's *other* picture
-    // line — "place a DrawPlus X8 design as its project file" — and what makes
-    // it readable is not a plug-in but another application: `pic/JaiRender.h`.
-    // It belongs in this table all the same, because the table is the one
-    // answer to "what can this installation place", and the Open dialog, the
-    // preflight check and the missing-format message all read it.
+    // The eleventh and twelfth are not from parity G's import line. They are
+    // in this table all the same, because the table is the one answer to "what
+    // can this installation place", and the Open dialog, the preflight check
+    // and the missing-format message all read it.
+    //
+    // JPEG XR is what Serif's own publications and the 698 PagePlus X8
+    // templates store their bitmaps in, so it is the difference between a
+    // template opening with its photographs and opening with grey boxes.
+    // Neither Qt nor any of its plug-ins reads it; jxrlib does, and
+    // `pic/JxrDecode.h` is the link to it. Its `how` is that module's own
+    // `howToInstall()`, filled in below, so the package is named in one place.
+    {"JPEG XR", "wdp jxr hdp", ""},
+    // And the twelfth is section G's *other* picture line — "place a DrawPlus
+    // X8 design as its project file" — where what makes it readable is not a
+    // plug-in but another application: `pic/JaiRender.h`.
     {"GRAPHICartist drawing", "jai",
      "“just a… GRAPHICartist”, which renders it — its own install.sh puts the "
      "“graphicartist” command on the path"},
@@ -86,6 +96,12 @@ QVector<Format> buildFormats()
         if (format.name == QLatin1String("PDF")) {
             format.canRead = pdfIsAvailable();
             format.canWrite = false; // publishing a PDF is section J's, not a picture export
+        } else if (format.name == QLatin1String("JPEG XR")) {
+            // Whether this build was linked against jxrlib, which is a
+            // compile-time answer and so costs nothing to ask here.
+            format.canRead = JxrDecode::isSupported();
+            format.canWrite = false; // we read Serif's bitmaps; we do not write the format
+            format.how = JxrDecode::howToInstall();
         } else if (format.name == QLatin1String("GRAPHICartist drawing")) {
             // Whether the command is installed, and nothing more: building this
             // table has to stay a question this machine can answer without
@@ -239,6 +255,35 @@ Bits readJai(const QString &path, const QSize &hint)
     return renderSvg(renderer, documentPixels.toSize(), natural, hint);
 }
 
+/** A JPEG XR, decoded by jxrlib and then treated as any other raster file.
+ *
+ *  `pic/JxrDecode.h` has the whole of why it is a linked library and what the
+ *  C API wants. What is here is the two things this side owes on top of the
+ *  call: the scaling the `QImageReader` path gets from `setScaledSize()`, which
+ *  this format has no cheap equivalent for, and the natural size — which comes
+ *  from `JxrDecode::naturalPoints()` rather than the `naturalPoints()` above,
+ *  so that it is the same arithmetic `probe()` does and the two cannot
+ *  disagree about how big one picture is. */
+Bits readJxr(const QString &path, const QSize &hint)
+{
+    Bits bits;
+    const JxrDecode::Decoded decoded = JxrDecode::read(path);
+    if (decoded.image.isNull()) {
+        bits.error = decoded.error;
+        return bits;
+    }
+    // The file's own pixel count, before any scaling: `Bits::pixels` is the
+    // picture's size and not the size it happens to have been decoded at, and
+    // the natural size is worked out from it for the same reason.
+    bits.pixels = decoded.image.size();
+    bits.natural = JxrDecode::naturalPoints(bits.pixels, decoded.dpiX, decoded.dpiY);
+    const QSize scaled = fitWithin(bits.pixels, hint);
+    bits.image = scaled == bits.pixels
+                     ? decoded.image
+                     : decoded.image.scaled(scaled, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return bits;
+}
+
 Bits readPdf(const QString &path, int page, const QSize &hint)
 {
     Bits bits;
@@ -367,6 +412,8 @@ Bits read(const QString &path, int page, const QSize &hint)
         return readPdf(path, page, hint);
     if (JaiRender::isJai(path))
         return readJai(path, hint);
+    if (JxrDecode::isJxr(path))
+        return readJxr(path, hint);
 
     QImageReader reader(path);
     reader.setAutoTransform(true); // a photograph's EXIF rotation, honoured
@@ -484,6 +531,18 @@ bool probe(const QString &path, QSize *pixels, QSizeF *natural)
             *pixels = bits.pixels;
         if (natural)
             *natural = bits.natural;
+        return true;
+    }
+    if (JxrDecode::isJxr(path)) {
+        // The header and nothing more — no decode, unlike the `.jai` above,
+        // because a JPEG XR does say how big it is without being rendered.
+        const JxrDecode::Measured measured = JxrDecode::measure(path);
+        if (!measured.ok)
+            return false;
+        if (pixels)
+            *pixels = measured.pixels;
+        if (natural)
+            *natural = JxrDecode::naturalPoints(measured.pixels, measured.dpiX, measured.dpiY);
         return true;
     }
     QImageReader reader(path);
