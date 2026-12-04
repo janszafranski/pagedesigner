@@ -35,6 +35,13 @@
 // templates contain them and nothing on this machine decodes them; that is
 // JAN-115, in flight separately, and when it lands the format arrives in this
 // table rather than in a second code path.
+//
+// There is an eleventh entry, and it is not one of the ten: `.jai`, a **just
+// a… GRAPHICartist** drawing, which is section G's other picture line — "place
+// a DrawPlus X8 design as its project file". It is readable when that
+// application is installed to render it and not otherwise, which is why it is
+// in the same table as the plug-in formats rather than off to one side:
+// "can this installation place this file" is one question. `pic/JaiRender.h`.
 namespace Pic {
 
 /** One picture format, and whether this build can read it. */
@@ -49,8 +56,9 @@ struct Format
     QString how;
 };
 
-/** The ten formats parity section G names, probed against this build. Built
- *  once and cached, because probing asks Qt for its plug-in list. */
+/** The ten formats parity section G names and the `.jai` of its design line,
+ *  probed against this build. Built once and cached, because probing asks Qt
+ *  for its plug-in list. */
 const QVector<Format> &formats();
 const Format *formatFor(const QString &suffixOrPath);
 /** The names of the formats that cannot be read here. Empty on a complete
@@ -78,9 +86,10 @@ struct Bits
      *  was decoded smaller to a size hint. */
     QSize pixels;
     /** The size the picture says it is, in points: from its own resolution
-     *  where it declares one, at 72 dpi where it does not, and the real
-     *  measured size for SVG and PDF. This is what "place it at its full
-     *  size" means and what `Fit::NoScale` uses. */
+     *  where it declares one, at 72 dpi where it does not, the real measured
+     *  size for SVG and PDF, and the page size at 96 dpi for a GRAPHICartist
+     *  drawing. This is what "place it at its full size" means and what
+     *  `Fit::NoScale` uses. */
     QSizeF natural;
     /** Empty on success. */
     QString error;
@@ -101,7 +110,12 @@ Bits readDataUri(const QString &uri, const QSize &hint = QSize());
 
 /** @a path's pixel size and natural size without decoding it. Cheap enough to
  *  call on every picture of a long publication, which is what the Images panel
- *  and the preflight check both do. */
+ *  and the preflight check both do.
+ *
+ *  The one exception is a `.jai`, which has no header to read and has to be
+ *  rendered to be measured — a helper process each time. It is called on a
+ *  drawing whose file has changed and not on every repaint, so that is one
+ *  process per edit; see the comment at the branch. */
 bool probe(const QString &path, QSize *pixels, QSizeF *natural);
 
 /** @a image as a `data:` URI. This is how a picture is embedded, and the

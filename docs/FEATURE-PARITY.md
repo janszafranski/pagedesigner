@@ -476,7 +476,9 @@ the format table, the reader and the decoded-picture cache, `Picture.{h,cpp}`
 is where a picture sits in its frame, `PhotoFilter.{h,cpp}` the filter stack,
 `Cutout.{h,cpp}` the background removal, `Mask.{h,cpp}` the brush both of them
 use, `QrCode.{h,cpp}` the encoder and the seven content types, and
-`PictureLibrary.{h,cpp}` the shared `just a...` folders. `doc/Pictures.cpp` is
+`PictureLibrary.{h,cpp}` the shared `just a...` folders, and
+`JaiRender.{h,cpp}` the one picture this application does not read itself — a
+GRAPHICartist drawing, rendered by GRAPHICartist. `doc/Pictures.cpp` is
 Publication's third half: placing, embedding, relinking, updating, the report
 and AutoFlow. The surfaces are **`app/src/ui/CanvasPictures.cpp`** (the two
 crop tools and panning within a frame), **`PictureDialogs.cpp`** (§14.7,
@@ -489,7 +491,7 @@ window.
 - [x] AutoFlow pictures into a sequence of frames
 - [x] Import: PNG, JPEG, TIFF, BMP, GIF, **WebP** (import *and* export — X9 new feature), SVG, PDF, PSD, camera RAW
 - [x] Embed or link a placed picture; relink, update and the embedded/linked report
-- [ ] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *Blocked on GRAPHICartist: `.jai` is a ZIP of that application's own document model, and drawing one here would mean a second copy of its renderer. The honest route is a document-export command in GRAPHICartist — `--export page.png` — called as a helper process, the way `tools/ppp-read.py` is. That build does not have one yet (it has `--screenshot`, which renders its window). Raised separately; the placement, linking and update machinery in `doc/Pictures.cpp` is the same for a `.jai` as for a photograph once something can render it.*
+- [x] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *A helper process, not a second renderer: `graphicartist --export page.svg drawing.jai`, placed as a linked picture (`docs/FORMATS.md` §6, `pic/JaiRender.cpp`, `tst_jai`). SVG, so a vector design stays vector, and measured off the exported `viewBox` at 96 dpi. The export command itself was [JAN-215](/JAN/issues/JAN-215), on GRAPHICartist's board where it belonged; this side is [JAN-207](/JAN/issues/JAN-207). Effects SVG cannot express are left out by that exporter and named by it — `docs/FORMATS.md` §6.4.*
 - [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline
 - [x] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
 - [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
@@ -885,9 +887,11 @@ saying so on JAN-163.
 
 `P9` was the last planned phase, so this was the list — twelve lines, written
 down because a list of boxes at the bottom of a 700-line document is a list
-nobody reads, and because writing it down is what stops it growing. **Eleven
-of the twelve have landed** (JAN-209). What is left is the one that was never
-this board's to land.
+nobody reads, and because writing it down is what stops it growing. **All
+twelve have landed.** Eleven were JAN-209, this section's own work. The
+twelfth was never this board's to land on its own — placing a `.jai` needed an
+export command in GRAPHICartist first — and it landed once that command did:
+[JAN-215](/JAN/issues/JAN-215) there, [JAN-207](/JAN/issues/JAN-207) here.
 
 `tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt`'s list of owed
 commands is now **empty**: every command `spec/ui-spec.json` names does
@@ -908,8 +912,12 @@ in **C** and **L**; convert text to table and artistic text's transparency and
 effects in **E**; publication scale, the multi-page view, the Publications
 toolbar (§6.1) and the five audited notes in **A**; OpenType features in
 **E**; DOCX and ODT in **C**; PDF pass-through in **C** (`docs/FORMATS.md`
-§5.1).
+§5.1); and the `.jai` in **G** (`docs/FORMATS.md` §6).
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. This side is [JAN-207](/JAN/issues/JAN-207), blocked on [JAN-215](/JAN/issues/JAN-215) — the export command, on GRAPHICartist's board, where it belongs. Owner: Coding Colin, there. |
+
+*Nothing. The table is empty, and it is left standing with its heading for the
+same reason the owed-commands list is: an empty list that something still
+points at is the only way "nothing is owed" reads as a fact rather than as a
+tidy-up.*

@@ -785,7 +785,86 @@ this writer does not produce a file claiming a conformance it does not have.
 `PdfOptions::passThrough` and the Publish PDF dialog's own checkbox turn it off
 for the rest.
 
-## 6. Still open
+## 6. `.jai` — a GRAPHICartist drawing, placed
+
+Parity section G's other picture line: "place a DrawPlus X8 design as its
+project file, embedded or linked, updating without re-import". Our equivalent
+of a `.dpp` is **just a… GRAPHICartist**'s `.jai`.
+
+### 6.1 Why it is a helper process
+
+The same answer as §4.1's, for the same reason, and the one `docs/STACK.md`
+gives for Hunspell: **one parser, one renderer.**
+
+A `.jai` is a ZIP holding GRAPHICartist's own document model — its node types,
+its colour model, its effect stack (`~/src/graphicartist/docs/FORMATS.md` §4).
+Drawing one here would put a copy of that application's renderer in this
+codebase, to be kept correct against a format the other project goes on
+changing. So PAGEdesigner does not read a `.jai` at all. It asks GRAPHICartist
+to render the document and places what comes back:
+
+```
+graphicartist --export page.svg drawing.jai
+```
+
+`app/src/pic/JaiRender.cpp` is that call. It runs headless
+(`QT_QPA_PLATFORM=offscreen`), it is bounded at a minute, and it keeps the two
+failure codes `--export` distinguishes — 2 is the input and 3 is the output
+(that command's own FORMATS §23.8) — because one of them is the user's file and
+one of them is not. Every message names the file, since the person is looking
+at a publication rather than at the drawing they chose.
+
+The command is found the way the Help menu finds a sibling to launch:
+`App::Collection::commandPath("graphicartist")`, which is `~/.local/bin` and
+then `$PATH`. `$PAGEDESIGNER_GRAPHICARTIST` overrides it. Never `draw` — that
+is the *Python* GRAPHICartist this collection replaces, and it has no
+`--export`. An older build of the rebuilt one is told apart too: it refuses
+`--export` as an unknown option, and the message says it needs a newer build
+rather than leaving somebody with an empty frame.
+
+### 6.2 SVG, and the measurement that goes with it
+
+**SVG rather than PNG**, because a vector design placed in a page layout should
+stay vector where it can. What comes back is rendered at the size the frame is
+drawn at, exactly as a placed `.svg` is, so zooming in on a placed drawing
+sharpens it.
+
+The drawing's size on the page comes from the exported SVG's **`viewBox`**,
+which is in GRAPHICartist document pixels, times 72/96 — its documents are 96
+dpi (its §23.3). An A4 drawing is 793.7 document pixels and 595.3 points, which
+is A4.
+
+It does **not** come from `QSvgRenderer::defaultSize()`. The exporter declares
+the SVG's `width` and `height` in millimetres, and Qt resolves millimetres at
+90 dpi: measured that way every drawing would be placed a quarter too big, for
+ever. `Pic::JaiRender::kPointsPerDocumentPixel` is the constant and the comment
+above it is the reason.
+
+### 6.3 What this side did not have to write
+
+Nothing about placing it. A `.jai` is a linked file like any other once
+something can render it, so `doc/Pictures.cpp` places, embeds, relinks and
+updates it against the file's size and modification time, and `Pic::Store`
+caches the decoded result against both — which is what "updating without
+re-import" is. Embedding it embeds the *rendering*, as embedding does for every
+picture, and the publication then draws it with no GRAPHICartist and no `.jai`
+anywhere.
+
+The format sits in `Pic::formats()` with the ten import formats rather than off
+to one side, so the Place Picture dialog, the preflight check and the
+missing-format message all get it for free: it is readable exactly when the
+command that renders it is installed, and says what to install when it is not.
+
+### 6.4 What does not come across
+
+**Effects SVG cannot express.** GRAPHICartist's exporter names them and leaves
+them out, so a drawing with a soft shadow is placed without the shadow.
+`JaiRender::Render::warnings` carries what it said; nothing shows them yet.
+Making that faithful belongs in the exporter — a drawing it cannot write as
+curves is one it should offer as pixels — rather than in a second rendering
+path here.
+
+## 7. Still open
 
 **Colour** was open until `P6` and is now §2.6: a colour is an object in the
 space it was authored in, `format.version` is 3, and a version 1 or 2 file's

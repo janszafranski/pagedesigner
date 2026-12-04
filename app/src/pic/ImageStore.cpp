@@ -1,8 +1,11 @@
 #include "ImageStore.h"
 
+#include "JaiRender.h"
+
 #include <QBuffer>
 #include <QByteArray>
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
@@ -10,6 +13,7 @@
 #include <QPdfDocument>
 #include <QSet>
 #include <QSvgRenderer>
+#include <QTemporaryFile>
 #include <QTransform>
 #include <QtMath>
 
@@ -44,6 +48,15 @@ const FormatSpec kSpecs[] = {
      "dng cr2 cr3 crw nef nrw arw srf sr2 raf orf rw2 rwl pef ptx srw erf mrw dcr kdc k25 "
      "3fr mef mos iiq x3f fff",
      "the KImageFormats plug-ins — Arch: kimageformats, Debian: kimageformats"},
+    // The eleventh is not one of the ten. It is section G's *other* picture
+    // line — "place a DrawPlus X8 design as its project file" — and what makes
+    // it readable is not a plug-in but another application: `pic/JaiRender.h`.
+    // It belongs in this table all the same, because the table is the one
+    // answer to "what can this installation place", and the Open dialog, the
+    // preflight check and the missing-format message all read it.
+    {"GRAPHICartist drawing", "jai",
+     "“just a… GRAPHICartist”, which renders it — its own install.sh puts the "
+     "“graphicartist” command on the path"},
 };
 
 bool pdfIsAvailable()
@@ -73,6 +86,13 @@ QVector<Format> buildFormats()
         if (format.name == QLatin1String("PDF")) {
             format.canRead = pdfIsAvailable();
             format.canWrite = false; // publishing a PDF is section J's, not a picture export
+        } else if (format.name == QLatin1String("GRAPHICartist drawing")) {
+            // Whether the command is installed, and nothing more: building this
+            // table has to stay a question this machine can answer without
+            // starting a process, because `formats()` is what the Open dialog
+            // asks on its way up.
+            format.canRead = JaiRender::available();
+            format.canWrite = false; // we read its drawings; we do not write them
         } else {
             for (const QString &suffix : format.suffixes) {
                 const QByteArray key = suffix.toLatin1();
@@ -128,19 +148,24 @@ bool isPdf(const QString &path)
     return QFileInfo(path).suffix().toLower() == QLatin1String("pdf");
 }
 
-Bits readSvg(const QString &path, const QSize &hint)
+/** @a renderer's picture, at no more than @a hint pixels. @a pixels is the size
+ *  the picture counts itself in and @a natural its size on the page in points;
+ *  an empty @a natural means one point per pixel, which is what an SVG of its
+ *  own gets.
+ *
+ *  The two are given rather than taken from the renderer because they are not
+ *  always the same question: a GRAPHICartist drawing measures itself in
+ *  document pixels and its SVG declares its width in millimetres, and only the
+ *  caller knows which of those it is looking at. */
+Bits renderSvg(QSvgRenderer &renderer, const QSize &pixels, const QSizeF &natural,
+               const QSize &hint)
 {
     Bits bits;
-    QSvgRenderer renderer(path);
-    if (!renderer.isValid()) {
-        bits.error = QStringLiteral("That SVG could not be read.");
-        return bits;
-    }
-    QSize size = renderer.defaultSize();
+    QSize size = pixels;
     if (size.isEmpty())
         size = QSize(256, 256);
     bits.pixels = size;
-    bits.natural = QSizeF(size);
+    bits.natural = natural.isEmpty() ? QSizeF(size) : natural;
     // An SVG has no pixels of its own, so it is rendered at whatever size it
     // is being drawn at — and generously, so that a modest zoom does not
     // soften it. That is the whole point of placing a vector picture.
@@ -155,6 +180,63 @@ Bits readSvg(const QString &path, const QSize &hint)
     p.end();
     bits.image = image;
     return bits;
+}
+
+Bits readSvg(const QString &path, const QSize &hint)
+{
+    QSvgRenderer renderer(path);
+    if (!renderer.isValid()) {
+        Bits bits;
+        bits.error = QStringLiteral("That SVG could not be read.");
+        return bits;
+    }
+    return renderSvg(renderer, renderer.defaultSize(), QSizeF(), hint);
+}
+
+/** A GRAPHICartist drawing: rendered by GRAPHICartist, placed by us.
+ *
+ *  `pic/JaiRender.h` has the whole of why it is a helper process. What is here
+ *  is the two things this side owes on top of the call: somewhere to put what
+ *  comes back, and the drawing's size on the page. */
+Bits readJai(const QString &path, const QSize &hint)
+{
+    Bits bits;
+
+    // Somewhere for the helper to write. It goes as soon as it has been
+    // rendered: what is worth keeping is the decoded picture, which is Store's
+    // job, and a second copy on disk would be one more thing able to go stale
+    // behind the drawing it came from.
+    QTemporaryFile svg(QDir::temp().filePath(QStringLiteral("pagedesigner-jai-XXXXXX.svg")));
+    if (!svg.open()) {
+        bits.error = QStringLiteral("There is nowhere to render %1: %2")
+                         .arg(QFileInfo(path).fileName(), svg.errorString());
+        return bits;
+    }
+    svg.close(); // the helper writes it; we only reserved the name
+
+    const JaiRender::Render render = JaiRender::toSvg(path, svg.fileName());
+    if (!render.ok) {
+        bits.error = render.error;
+        return bits;
+    }
+
+    QSvgRenderer renderer(svg.fileName());
+    if (!renderer.isValid()) {
+        bits.error = QStringLiteral("%1 was rendered into an SVG this build could not read.")
+                         .arg(QFileInfo(path).fileName());
+        return bits;
+    }
+    // The drawing's own measurements, which are its `viewBox` — see
+    // JaiRender::kPointsPerDocumentPixel for why `defaultSize()` is not them.
+    const QSizeF documentPixels = renderer.viewBoxF().size();
+    if (documentPixels.isEmpty()) {
+        bits.error = QStringLiteral("%1 was rendered without a viewBox, so how big it is on "
+                                    "the page is unknown.")
+                         .arg(QFileInfo(path).fileName());
+        return bits;
+    }
+    const QSizeF natural = documentPixels * JaiRender::kPointsPerDocumentPixel;
+    return renderSvg(renderer, documentPixels.toSize(), natural, hint);
 }
 
 Bits readPdf(const QString &path, int page, const QSize &hint)
@@ -283,6 +365,8 @@ Bits read(const QString &path, int page, const QSize &hint)
         return readSvg(path, hint);
     if (isPdf(path))
         return readPdf(path, page, hint);
+    if (JaiRender::isJai(path))
+        return readJai(path, hint);
 
     QImageReader reader(path);
     reader.setAutoTransform(true); // a photograph's EXIF rotation, honoured
@@ -332,22 +416,7 @@ Bits readDataUri(const QString &uri, const QSize &hint)
             bits.error = QStringLiteral("That embedded SVG could not be read.");
             return bits;
         }
-        QSize size = renderer.defaultSize();
-        if (size.isEmpty())
-            size = QSize(256, 256);
-        bits.pixels = size;
-        bits.natural = QSizeF(size);
-        QSize render = size;
-        if (hint.isValid() && !hint.isEmpty())
-            render = size.scaled(hint, Qt::KeepAspectRatioByExpanding);
-        render = QSize(qBound(1, render.width(), 8192), qBound(1, render.height(), 8192));
-        QImage image(render, QImage::Format_ARGB32);
-        image.fill(Qt::transparent);
-        QPainter p(&image);
-        renderer.render(&p);
-        p.end();
-        bits.image = image;
-        return bits;
+        return renderSvg(renderer, renderer.defaultSize(), QSizeF(), hint);
     }
 
     QBuffer buffer;
@@ -398,6 +467,23 @@ bool probe(const QString &path, QSize *pixels, QSizeF *natural)
             *pixels = points.toSize();
         if (natural)
             *natural = points;
+        return true;
+    }
+    if (JaiRender::isJai(path)) {
+        // Measuring a drawing means rendering it: there is no header to read
+        // the way a PNG's is read here. So the helper is asked for the
+        // smallest picture it can make and only the measurements are kept —
+        // `Bits::pixels` and `Bits::natural` are the drawing's full size
+        // whatever it was rasterised at, which is the whole of what this
+        // wants. One process per changed drawing, not one per repaint: the
+        // repaints come out of Store.
+        const Bits bits = readJai(path, QSize(1, 1));
+        if (bits.isNull())
+            return false;
+        if (pixels)
+            *pixels = bits.pixels;
+        if (natural)
+            *natural = bits.natural;
         return true;
     }
     QImageReader reader(path);

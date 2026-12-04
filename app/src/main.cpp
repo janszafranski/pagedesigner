@@ -86,13 +86,14 @@ int main(int argc, char *argv[])
     parser.addOption(iconOption);
     // And one for a person who needs a picture of the window — a review, a
     // report, the collection's site. `<surface>:<path>`, where surface is
-    // `window`, `startup`, `assets`, `gallery` or `howto`. It works offscreen,
-    // which is the whole point: a screenshot should not need a display.
+    // `window`, `startup`, `assets`, `gallery`, `howto` or `publications`. It
+    // works offscreen, which is the whole point: a screenshot should not need
+    // a display.
     const QCommandLineOption shotOption(
         QStringLiteral("screenshot"),
         QStringLiteral("Write a PNG of <surface> to <path>, given as "
                        "<surface>:<path>. Surfaces: window, startup, assets, gallery, "
-                       "howto."),
+                       "howto, publications."),
         QStringLiteral("surface:path"));
     parser.addOption(shotOption);
     parser.process(app);

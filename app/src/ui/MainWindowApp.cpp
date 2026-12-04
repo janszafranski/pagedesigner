@@ -143,6 +143,14 @@ QImage MainWindow::screenshot(const QString &surface)
         showGallery(Asset::GalleryCategory::Logos);
     } else if (surface == QLatin1String("howto")) {
         showHowTo(QStringLiteral("flow-text"));
+    } else if (surface == QLatin1String("publications")) {
+        // §6.1's bar is hidden until asked for, so a picture of the window
+        // does not show it. Asked for the way a person asks — View ▸ Toolbars
+        // ▸ Publications — rather than by reaching for the widget, so the
+        // picture is of a route that works and not of a bar made visible for
+        // the camera.
+        if (QAction *a = m_actions.value(QStringLiteral("view.toolbars.publications")))
+            a->setChecked(true);
     } else if (surface != QLatin1String("window")) {
         return {};
     }
