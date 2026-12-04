@@ -433,20 +433,31 @@ void assetsAndTemplates(Guide &g)
         "<b>your publication's own scheme colours</b> — change the scheme and the "
         "asset changes with it."));
 
+    // "yours" by the category and not by the count: the user's own categories
+    // are read from the user's own folders, so their size is a fact about one
+    // machine. Writing the number when there happened to be one made this
+    // committed guide reproducible only where it was generated, and `--check`
+    // a test of the generating machine's Pictures folder (JAN-261) — the same
+    // mistake `xdgForm()` undoes for paths.
     g.section(QStringLiteral("The Asset Browser"));
     QVector<QStringList> categories;
     for (Asset::Category category : Asset::categories()) {
-        const int count = Asset::items(category).size();
-        categories.append({escape(Asset::categoryName(category)),
-                           count > 0 ? QString::number(count) : QStringLiteral("yours")});
+        categories.append(
+            {escape(Asset::categoryName(category)),
+             Asset::isUserSupplied(category)
+                 ? QStringLiteral("yours")
+                 : QString::number(Asset::items(category).size())});
     }
     g.table({QStringLiteral("Category"), QStringLiteral("How many")}, categories);
 
     g.section(QStringLiteral("The Gallery"));
     QVector<QStringList> galleries;
     for (Asset::GalleryCategory category : Asset::galleryCategories()) {
-        galleries.append({escape(Asset::galleryCategoryName(category)),
-                          QString::number(Asset::galleryItems(category).size())});
+        galleries.append(
+            {escape(Asset::galleryCategoryName(category)),
+             Asset::isUserSupplied(category)
+                 ? QStringLiteral("yours")
+                 : QString::number(Asset::galleryItems(category).size())});
     }
     g.table({QStringLiteral("Category"), QStringLiteral("How many")}, galleries);
 

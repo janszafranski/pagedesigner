@@ -151,3 +151,28 @@ add_test(NAME guides-portable COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
 set_tests_properties(guides-portable PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=/nonexistent/jan-211;XDG_CONFIG_HOME=/nonexistent/jan-211/config;XDG_DATA_HOME=/nonexistent/jan-211/data;XDG_CACHE_HOME=/nonexistent/jan-211/cache"
     DEPENDS spec-lint)
+
+# And once more under a $HOME that is not *empty*, which is the half the two
+# runs above both miss: they resolve the user's own folders to nothing, so a
+# guide that recorded how many pictures are in them recorded a zero and agreed
+# with itself. The committed guide did exactly that, and `ctest` then failed on
+# the one machine with photographs in its library and passed everywhere else
+# (JAN-261). One file with a picture's suffix in the shared library is enough:
+# if a count out of a user folder reaches a guide again, this is the run that
+# disagrees.
+set(guides_populated_home "${CMAKE_CURRENT_BINARY_DIR}/guides-home")
+file(MAKE_DIRECTORY "${guides_populated_home}/data/justapps/images/Samples")
+# The picture is put there by a fixture rather than at configure time, because
+# a guard that quietly stops guarding is worse than no guard: with the library
+# empty this run is `guides-portable` again and passes whatever the guide says.
+# As a fixture, a missing library is a failure of its own.
+add_test(NAME guides-populated-library
+         COMMAND ${CMAKE_COMMAND} -E touch
+                 "${guides_populated_home}/data/justapps/images/Samples/one.png")
+set_tests_properties(guides-populated-library PROPERTIES
+    FIXTURES_SETUP guides_populated_library)
+add_test(NAME guides-populated COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
+set_tests_properties(guides-populated PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=${guides_populated_home};XDG_CONFIG_HOME=${guides_populated_home}/config;XDG_DATA_HOME=${guides_populated_home}/data;XDG_CACHE_HOME=${guides_populated_home}/cache"
+    FIXTURES_REQUIRED guides_populated_library
+    DEPENDS spec-lint)

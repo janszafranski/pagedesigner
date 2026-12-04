@@ -458,6 +458,22 @@ QVector<Category> categories()
             Category::MyDesigns};
 }
 
+bool isUserSupplied(Category category)
+{
+    switch (category) {
+    case Category::Pictures:
+    case Category::MyDesigns:
+        return true;
+    case Category::Graphics:
+    case Category::Backgrounds:
+    case Category::PictureFrames:
+    case Category::Styles:
+    case Category::Pages:
+        return false;
+    }
+    return false;
+}
+
 QString categoryName(Category category)
 {
     switch (category) {
