@@ -4509,6 +4509,14 @@ void TestWindow::aPictureFrameIsDrawnAndThenFilled()
     const QString path = testPicture(QStringLiteral("drawn.png"), 400, 200);
     QVERIFY(!path.isEmpty());
 
+    // At 100%, because this test ends on a resolution figure and a drag is
+    // rounded to whole viewport pixels: at the fit-the-page zoom a 200 × 150
+    // point drag arrives as 200.09 × 151.01, and that fraction over the height
+    // is enough to move the dpi readout off the threshold the assertion is
+    // about. One-to-one makes the frame the size the comments below claim.
+    w.canvas()->zoomActualSize();
+    QCOMPARE(w.canvas()->zoom(), 1.0);
+
     // Drawn with the Picture Frame tool, in the diamond shape, as a drag on
     // the canvas.
     chooseTool(&w, QStringLiteral("diamond-frame"));
