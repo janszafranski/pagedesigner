@@ -46,3 +46,16 @@ add_test(NAME guides-lint COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
 set_tests_properties(guides-lint PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
     DEPENDS spec-lint)
+
+# The same lint again, under a different $HOME and different XDG directories:
+# the guide has to be a function of the repository and not of the session that
+# generated it (JAN-211). The committed guide once named the build machine's
+# own throwaway directories, which made it wrong for every reader and made
+# `guides-lint` pass only in the session that wrote the file. If anything in a
+# guide were resolved from the environment again, this is the run that would
+# disagree with the committed one — on the machine that generated it, where
+# `guides-lint` itself cannot notice.
+add_test(NAME guides-portable COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
+set_tests_properties(guides-portable PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=/nonexistent/jan-211;XDG_CONFIG_HOME=/nonexistent/jan-211/config;XDG_DATA_HOME=/nonexistent/jan-211/data;XDG_CACHE_HOME=/nonexistent/jan-211/cache"
+    DEPENDS spec-lint)
