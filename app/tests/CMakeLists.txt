@@ -16,6 +16,7 @@ set(APP_TESTS
     tst_pictures   # the picture model: frames, crops, filters, cutout, QR codes
     tst_content    # tables, the spreadsheet, charts, calendars, events, merge
     tst_pagc       # our format, and the Python app's files
+    tst_publish    # preflight, the print job, separations, marks, PDF and export
     tst_text       # the story, the styles, hyphenation and the flow
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_ppp)       # Serif .ppp, read-only

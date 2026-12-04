@@ -1,4 +1,6 @@
-out/
+# A build output directory at the root. Anchored: `out/` on its own also
+# matched app/src/out/, the publishing module, and silently dropped it.
+/out/
 *.log
 .claude/
 

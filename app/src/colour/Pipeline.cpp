@@ -130,6 +130,9 @@ QColor display(const Colour &colour, const Context &context)
     if (!c.isSet())
         return QColor();
 
+    if (!context.plate.isEmpty())
+        return plateColour(colour, context);
+
     if (c.space == Space::Spot) {
         // The ink's fallback, at the coverage the tint asks for. A spot ink on
         // screen is always a fallback: a monitor has no pot of gold ink.
@@ -160,6 +163,63 @@ QColor display(const Colour &colour, const Context &context)
     }
 
     return context.cms ? context.cms->displayColour(c) : c.rgbApproximation();
+}
+
+// ----------------------------------------------------------------- plate
+
+QColor plateColour(const Colour &colour, const Context &context)
+{
+    if (context.plate.isEmpty())
+        return display(colour, context);
+
+    // The separation is taken with the context's own spot handling, so a plate
+    // run with spotsToProcess on asks for a process plate and gets one.
+    const Separation separation = separate(colour, context);
+    const double coverage = std::clamp(separation.plate(context.plate), 0.0, 1.0);
+    const double alpha = std::clamp(separation.alpha, 0.0, 1.0);
+
+    if (!colour.isSet() || alpha < 5e-7)
+        return QColor();
+
+    if (coverage < 5e-7) {
+        // Nothing on this plate. Black that overprints leaves what is under it
+        // alone; everything else knocks out, which is a solid paper-coloured
+        // mark and not nothing at all.
+        if (context.overprintBlack && context.plate != processPlateName(3)
+            && separation.process[3] > 0.5 && separation.process[0] < 0.05
+            && separation.process[1] < 0.05 && separation.process[2] < 0.05
+            && separation.spots.isEmpty())
+            return QColor();
+    }
+
+    if (context.plateInInk) {
+        // The plate in the ink it will be printed in: the process colour for
+        // one of the four, the ink's own fallback for a spot. The coverage is
+        // the alpha, so overlapping plates build up the way ink does.
+        Colour ink;
+        const int process = processPlates().indexOf(context.plate);
+        if (process >= 0) {
+            double channels[4] = {0, 0, 0, 0};
+            channels[process] = 1.0;
+            ink = Colour::cmyk(channels[0], channels[1], channels[2], channels[3]);
+        } else if (const Spot *spot = context.palette ? context.palette->ink(context.plate)
+                                                      : nullptr) {
+            ink = spot->alternate;
+        } else {
+            ink = Colour::grey(1.0);
+        }
+        QColor q = context.cms ? context.cms->displayColour(ink) : ink.rgbApproximation();
+        q.setAlphaF(float(coverage * alpha));
+        return q;
+    }
+
+    // A plate as the press sees it: ink coverage as density, paper white at
+    // zero. Drawn opaque, because a plate is not a transparency — a 40% tint
+    // over a 40% tint on the same plate is 40%, not 64%.
+    const int grey = qRound((1.0 - coverage) * 255.0);
+    QColor q(grey, grey, grey);
+    q.setAlphaF(float(alpha));
+    return q;
 }
 
 // -------------------------------------------------------------- separate

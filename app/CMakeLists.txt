@@ -99,6 +99,10 @@ set(APP_SOURCES
     src/doc/UndoStack.h
     src/doc/Units.cpp
     src/doc/Units.h
+    src/out/Preflight.cpp
+    src/out/Preflight.h
+    src/out/PrintJob.cpp
+    src/out/PrintJob.h
     src/pic/Cutout.cpp
     src/pic/Cutout.h
     src/pic/ImageStore.cpp

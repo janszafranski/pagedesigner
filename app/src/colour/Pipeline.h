@@ -41,6 +41,29 @@ struct Context
      *  asked to have the spots converted into all want. Off for a real
      *  separation. */
     bool spotsToProcess = false;
+
+    // --- printing one plate (`P8`, parity J's separations) -----------------
+    /** When set, `display()` answers with this plate's coverage rather than
+     *  with the colour: paper for none, solid for full.
+     *
+     *  This is how the application gets a separation renderer without having a
+     *  second renderer. `Render::paintPage()` already takes an `Ink::Context`
+     *  and asks it what every colour looks like, so setting one field turns
+     *  the page the canvas draws into the plate the press images — and a
+     *  separation can never drift from the composite, because they are the
+     *  same drawing code reading the same objects. */
+    QString plate;
+    /** Draw the plate in its own ink rather than as grey. What the preview's
+     *  coloured separations mode shows; a real plate is grey. */
+    bool plateInInk = false;
+    /** Black that overprints rather than knocking out (parity J's "overprint").
+     *
+     *  On a plate other than Black, an object whose ink is essentially black
+     *  alone is not drawn at all rather than drawn as paper — which is exactly
+     *  the difference between black type overprinting a tint and black type
+     *  punching a white hole in it. Only meaningful with `plate` set: a
+     *  composite proof has nothing to knock out of. */
+    bool overprintBlack = false;
 };
 
 /** The ink one colour puts down, per plate.
@@ -93,6 +116,13 @@ QColor display(const Colour &colour, const Context &context);
 
 /** @a colour as ink. */
 Separation separate(const Colour &colour, const Context &context);
+
+/** @a colour as it appears on `context.plate`: a grey whose darkness is the
+ *  coverage, or the ink itself when `plateInInk` is set. An invalid QColor
+ *  means "put nothing down here", which is what an overprinting black does on
+ *  a plate it has no ink on. `display()` calls this whenever a plate is set,
+ *  so a caller only needs it to ask the question directly. */
+QColor plateColour(const Colour &colour, const Context &context);
 
 /** The plates @a colours need: the process plates that are actually used,
  *  then one per spot ink, in the order the palette defines the inks (and
