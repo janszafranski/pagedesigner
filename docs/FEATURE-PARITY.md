@@ -253,13 +253,24 @@ context toolbar, which is where `P3` put it.
       (`tst_window::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize`, which
       also counts the placed page's own ink on the canvas). **Pass-through**
       is the half still owed; see `docs/FORMATS.md` §5 and section **M**.
-- [ ] Import word-processor text: RTF, DOCX, ODT, plain text
+- [x] Import word-processor text: RTF, DOCX, ODT, plain text
       <br>`P3`: Insert ▸ **Text File** reads plain text — UTF-8 or the local
       encoding, whichever the file actually is — and **RTF**, unwrapped to its
       words. It goes into the frame being edited, or into a new frame inside
-      the margins which AutoFlow then fills. DOCX and ODT are zipped XML and
-      Qt has no public zip reader, so they need a decision about a dependency
-      rather than more text code: the line stays unticked until that is made.
+      the margins which AutoFlow then fills.
+      <br>Section **M** added **DOCX** and **ODT**, and the decision the note
+      here used to ask for turned out to have been made already: `out/Zip.cpp`
+      has *read* a ZIP's central directory and inflated its entries since `P8`
+      put the Canva bridge's `.pptx` import through it, so neither needed a
+      dependency. Both are the **words**, in paragraphs, which is the same
+      bargain the RTF reader strikes: a word processor's styles, numbering and
+      sections are a model of their own and reading one in properly is a
+      different job from reading the manuscript in. Namespaces are ignored on
+      purpose — a `.docx` from Word, from LibreOffice and from Pages prefixes
+      differently and all three mean `w:p` — and whole subtrees that are not
+      text are skipped, because DOCX keeps its tab **stops** in
+      `w:pPr/w:tabs/w:tab` and they would otherwise read as tab characters in
+      the manuscript.
 
 ## D. Pages `P2`
 
@@ -811,6 +822,5 @@ section it belongs to.
 | --- | --- | --- |
 | The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
-| **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
 | The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

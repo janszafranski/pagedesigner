@@ -16,6 +16,7 @@
 #include "ui/PrintPreview.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
+#include "out/Zip.h"
 #include "out/PrintJob.h"
 #include "content/Chart.h"
 #include "content/Connector.h"
@@ -31,6 +32,7 @@
 #include "ui/Ruler.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
+#include "ui/TextDialogs.h"
 #include "ui/TextEditor.h"
 #include "ui/AppDialogs.h"
 #include "ui/AssetPanels.h"
@@ -212,6 +214,7 @@ private Q_SLOTS:
     void theHyperlinkToolBarAndManagerGiveAndListEveryLink();
     void everyHyperlinkKindReachesThePublishedPdf();
     void insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize();
+    void docxAndOdtImportTheirWordsIntoAFrame();
 
     // --- pictures (parity G) ---
     void theToolsRailOffersThePictureTools();
@@ -4939,6 +4942,121 @@ void TestWindow::everyHyperlinkKindReachesThePublishedPdf()
     QVERIFY(!pdf.contains("/URI (pdf:"));
     QVERIFY(!pdf.contains("/URI (file:"));
     QVERIFY(!pdf.contains("/URI (@"));
+}
+
+void TestWindow::docxAndOdtImportTheirWordsIntoAFrame()
+{
+    // Parity C's "Import word-processor text: RTF, DOCX, ODT, plain text".
+    // Both are zipped XML and `Out::Zip` has read a ZIP since `P8`, so this
+    // needed no dependency — which is what section M's note had been waiting
+    // on a decision about.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("insert.text-file")));
+    QVERIFY(TextDialogs::textImportFilter().contains(QStringLiteral("*.docx")));
+    QVERIFY(TextDialogs::textImportFilter().contains(QStringLiteral("*.odt")));
+
+    // A .docx of our own making, so the test owns every byte of what it then
+    // reads back. A heading, a tab, a line break inside a paragraph, and a
+    // run split in two the way a word processor splits one around a change of
+    // formatting.
+    const QString docx = m_dir.filePath(QStringLiteral("manuscript.docx"));
+    {
+        const QByteArray document =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+            "<w:body>"
+            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>"
+            "<w:r><w:t>The Ladywell </w:t></w:r><w:r><w:t>Gazette</w:t></w:r></w:p>"
+            // The tab *stops* live in `w:pPr/w:tabs/w:tab`, which would read
+            // as tab characters in the words if the properties were not
+            // skipped — so there is one tab in this paragraph and not three.
+            "<w:p><w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"720\"/>"
+            "<w:tab w:val=\"left\" w:pos=\"1440\"/></w:tabs></w:pPr>"
+            "<w:r><w:t>Name</w:t></w:r><w:r><w:tab/><w:t>Role</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>First line</w:t><w:br/><w:t>second line</w:t></w:r></w:p>"
+            "<w:p/>"
+            "</w:body></w:document>";
+        QVector<Out::Zip::Entry> entries;
+        entries.append({QStringLiteral("[Content_Types].xml"), QByteArray("<Types/>"), false});
+        entries.append({QStringLiteral("word/document.xml"), document, false});
+        QString error;
+        QVERIFY2(Out::Zip::writeFile(docx, entries, &error), qPrintable(error));
+    }
+
+    QString error;
+    const QString fromDocx = TextDialogs::readDocx(docx, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(fromDocx,
+             QStringLiteral("The Ladywell Gazette\nName\tRole\nFirst line\nsecond line"));
+
+    // And an .odt, whose text is the character data of the paragraph itself
+    // rather than of a run inside it — and whose spaces are an element.
+    const QString odt = m_dir.filePath(QStringLiteral("manuscript.odt"));
+    {
+        const QByteArray content =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<office:document-content "
+            "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+            "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">"
+            "<office:body><office:text>"
+            "<text:h text:outline-level=\"1\">Minutes</text:h>"
+            "<text:p>Present: <text:span>Jan</text:span>, and <text:span>Sara</text:span>.</text:p>"
+            "<text:p>Two<text:s text:c=\"3\"/>spaces<text:tab/>then a tab</text:p>"
+            "<text:p/>"
+            "</office:text></office:body></office:document-content>";
+        QVector<Out::Zip::Entry> entries;
+        entries.append({QStringLiteral("mimetype"),
+                        QByteArray("application/vnd.oasis.opendocument.text"), true});
+        entries.append({QStringLiteral("content.xml"), content, false});
+        QString zipError;
+        QVERIFY2(Out::Zip::writeFile(odt, entries, &zipError), qPrintable(zipError));
+    }
+    const QString fromOdt = TextDialogs::readOdt(odt, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(fromOdt,
+             QStringLiteral("Minutes\nPresent: Jan, and Sara.\nTwo   spaces\tthen a tab"));
+
+    // A file that is not a ZIP at all is a different mistake from a ZIP with
+    // nothing we know in it, and is reported as one.
+    const QString notZip = m_dir.filePath(QStringLiteral("not-really.docx"));
+    {
+        QFile f(notZip);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("Just some words, saved with the wrong extension.");
+    }
+    error.clear();
+    QVERIFY(TextDialogs::readDocx(notZip, &error).isEmpty());
+    QVERIFY2(!error.isEmpty(), "a file that is not a .docx should say so");
+
+    // Now the route a person takes: Insert ▸ Text File…, the window's own file
+    // chooser, and the words in a frame inside the margins.
+    Doc::Publication *p = w.publication();
+    const int before = p->objects().size();
+    bool chose = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *chooser = w.findChild<QFileDialog *>();
+        QVERIFY(chooser);
+        chooser->selectFile(docx);
+        chose = true;
+        QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+    });
+    w.action(QStringLiteral("insert.text-file"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(chose, "Insert \u25B8 Text File never opened a file chooser");
+    QVERIFY(p->objects().size() > before);
+
+    const QStringList selection = w.canvas()->selection();
+    QCOMPARE(selection.size(), 1);
+    const Doc::PageObject *frame = p->object(selection.first());
+    QVERIFY(frame);
+    QCOMPARE(frame->type, Doc::ObjectType::TextFrame);
+    const Text::Story *story = p->storyForFrame(selection.first());
+    QVERIFY(story);
+    QCOMPARE(story->paragraphs.size(), 4);
+    QCOMPARE(story->paragraphs.at(0).text, QStringLiteral("The Ladywell Gazette"));
+    QCOMPARE(story->paragraphs.at(1).text, QStringLiteral("Name\tRole"));
 }
 
 void TestWindow::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize()

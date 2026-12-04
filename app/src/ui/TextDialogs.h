@@ -75,14 +75,24 @@ bool editStory(QWidget *parent, CanvasView *canvas);
 bool anchorProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
                       const QString &objectId);
 
-/** Insert ▸ Text File… — plain text and RTF into the frame being edited, or
- *  into a new frame. Returns true when something was placed. */
+/** Insert ▸ Text File… — plain text, RTF, DOCX and ODT into the frame being
+ *  edited, or into a new frame. Returns true when something was placed. */
 bool importTextFile(QWidget *parent, CanvasView *canvas);
 
 /** The file dialog's filter for the word-processor formats we read. */
 QString textImportFilter();
-/** @a path read as plain text: RTF is unwrapped, everything else is taken as
- *  text in the system's encoding. Empty when the file cannot be read. */
+/** @a path read as plain text: RTF is unwrapped, **DOCX** and **ODT** are
+ *  unzipped and their paragraph text taken out, and everything else is read
+ *  as text in the system's encoding. Empty when the file cannot be read. */
 QString readTextFile(const QString &path, QString *error = nullptr);
+
+/** The paragraph text of a Word `.docx`. Both it and `readOdt()` are public
+ *  because what they read out of a zipped XML document is worth testing
+ *  without a window in the way (parity C). An empty return with @a error set
+ *  is a file that could not be read; an empty return with no error is a
+ *  document with no words in it. */
+QString readDocx(const QString &path, QString *error = nullptr);
+/** The paragraph text of an OpenDocument `.odt`. */
+QString readOdt(const QString &path, QString *error = nullptr);
 
 } // namespace TextDialogs
