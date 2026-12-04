@@ -411,6 +411,20 @@ void MainWindow::buildMenus()
             m_actions.insert(QStringLiteral("view.appearance"),
                              appearance->menuAction());
         }
+        // Tools ▸ Update Contents and Index is not in the specification either,
+        // and for the same reason: PagePlus X8 had no command of this name, so
+        // writing one into X8's menu tree would be putting words in its mouth.
+        // It is here because the Python PAGEdesigner's Insert ▸ Update Table of
+        // Contents is a thing Jan has today (JAN-252's condition), and because
+        // `Preflight.cpp`'s "text.generated-stale" fix tells the reader to run
+        // exactly this item. Appended at the foot of Tools, the View ▸
+        // Appearance way.
+        if (m.id == QLatin1String("tools")) {
+            menu->addSeparator();
+            menu->addAction(makeAction(QStringLiteral("tools.update-contents-and-index"),
+                                       QStringLiteral("Update Contents and Index"),
+                                       QString(), QString()));
+        }
     }
 
     // Last, and after every menu exists: the bar has to be re-stated once the
