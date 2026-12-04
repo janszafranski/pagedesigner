@@ -50,6 +50,7 @@ class QActionGroup;
 class QComboBox;
 class QLabel;
 class QSpinBox;
+class QMenu;
 class QToolBar;
 class QStackedWidget;
 class QToolButton;
@@ -309,6 +310,15 @@ private:
     /** The text frames the text commands act on: the frame being edited, or
      *  the selected text frames. */
     QStringList textFrameTargets() const;
+    /** Fill Format ▸ OpenType Features with the features the font under the
+     *  caret — or on the selected text object — actually offers, each ticked
+     *  for whether this run asks for it. Rebuilt every time the submenu opens,
+     *  because which features exist is a property of the font and the font
+     *  changes with the caret. */
+    void rebuildOpenTypeMenu(QMenu *menu);
+    /** Turn one OpenType feature on or off over the text the caret or the
+     *  selection covers, as one named undo entry. */
+    void setOpenTypeFeature(const QString &tag, bool on);
     /** Show @a family in the text on the page without changing the
      *  publication — the Fonts panel's in-situ preview on hover (`X9` p. 60).
      *  An empty family puts the real font back. */

@@ -169,6 +169,8 @@ set(APP_SOURCES
     src/text/FontCatalogue.h
     src/text/Hyphenator.cpp
     src/text/Hyphenator.h
+    src/text/OpenType.cpp
+    src/text/OpenType.h
     src/text/PathText.cpp
     src/text/PathText.h
     src/text/Placeholder.cpp

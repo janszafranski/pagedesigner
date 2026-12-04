@@ -317,6 +317,22 @@ pages, saves, reopens, and compares every line's start and baseline.
 - [x] **Text on a path**, with intelligent text fitting
 - [x] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
 - [x] Text properties: font, size, weight, colour, case, tracking, **GPOS kerning** (X9 new feature), baseline shift, scale
+- [x] **OpenType features** — Format ▸ OpenType Features, §9.12's control 27
+      <br>Section **M**. A `features` field on `Text::CharFormat`, applied in
+      `ResolvedChar::font()` through Qt 6.7's `QFont::setFeature` — which is
+      the one place a font is built for story text, so the layout **measures**
+      the text it draws. Which features a font offers is a question about its
+      GSUB and GPOS tables that Qt does not answer, so
+      `Text::featuresOffered()` answers it the way a person would: set each
+      feature on and off over a sample the feature would change, and see
+      whether the face draws anything differently. A face that does not
+      implement small caps draws the sample identically either way and is
+      reported as not offering them, which is a true answer to the question
+      the menu is really asking. The table is `X5` p. 128's list and
+      deliberately **omits `kern`**: GPOS kerning has a control of its own,
+      and one property set from two places disagrees with itself. Built
+      against a Qt older than 6.7 the submenu says so rather than offering
+      features that would do nothing.
 - [x] Paragraph properties: alignment, indents, space before/after, line spacing, keeps, widow/orphan control, hyphenation
 - [x] X9's **spacing options**: suppress spacing between paragraphs of the same style; remove suppression of "space before" at the start of a frame/column; combine "space after" and "space before" between adjacent paragraphs (X9 new feature)
 - [x] **Baseline grid**, and lock-to-baseline
@@ -794,7 +810,6 @@ section it belongs to.
 | What | Line | Why it is not done |
 | --- | --- | --- |
 | The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
-| Format ▸ **OpenType Features** | §3, §11.3's Character panel | Needs `QFont::setFeature` (Qt 6.7), a field on `Text::CharFormat` and a renderer that passes it through — a format change rather than a menu. Its submenu says so rather than being empty. |
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
 | **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |

@@ -676,23 +676,24 @@ void MainWindow::rebuildAppMenus()
         }
     }
 
-    // Format ▸ OpenType Features. The features a font offers are read by
-    // `QFont::setFeature`, which is Qt 6.7, and applying one needs a field on
-    // `Text::CharFormat` and a renderer that passes it through — a format
-    // change rather than a menu. So the submenu says so, which is the rule
-    // every unbuilt command in this window follows: never absent, and never
-    // present and silently doing nothing.
+    // Format ▸ OpenType Features. The features the font **actually offers**,
+    // which is a question about its GSUB and GPOS tables that Qt does not
+    // answer — so `Text::featuresOffered()` answers it the way a person would,
+    // by setting each feature on and off over a sample and seeing whether the
+    // face draws anything differently. Applying one is `QFont::setFeature`
+    // (Qt 6.7) through `Text::ResolvedChar::font()`, which is the one place a
+    // font is built for story text and therefore the one place the renderer
+    // and the *measurement* can agree.
     if (QAction *action = m_actions.value(QStringLiteral("format.opentype-features"))) {
         QMenu *menu = action->menu();
         if (!menu) {
             menu = new QMenu(this);
             action->setMenu(menu);
         }
-        if (menu->isEmpty()) {
-            QAction *note = menu->addAction(
-                QStringLiteral("Not in this build — needs Qt 6.7's font features"));
-            note->setEnabled(false);
-        }
+        connect(menu, &QMenu::aboutToShow, this, [this, menu] { rebuildOpenTypeMenu(menu); });
+        rebuildOpenTypeMenu(menu);
+        if (Text::featuresAvailable())
+            m_implemented.insert(QStringLiteral("format.opentype-features"));
     }
 
     // View ▸ Workspace's three built-ins stay as they are specified; the

@@ -1,6 +1,7 @@
 #include "text/FindReplace.h"
 #include "text/FontCatalogue.h"
 #include "text/Hyphenator.h"
+#include "text/OpenType.h"
 #include "text/PathText.h"
 #include "text/Placeholder.h"
 #include "text/SpellChecker.h"
@@ -10,6 +11,7 @@
 #include "text/TextStyles.h"
 
 #include <QElapsedTimer>
+#include <QFontDatabase>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -43,6 +45,7 @@ private Q_SLOTS:
     void theFrameChainIsOnTheStoryNotTheFrames();
     void anchoredObjectsAreCharactersInTheText();
     void aStoryRoundTripsThroughJson();
+    void openTypeFeaturesAreDetectedAndChangeTheFont();
 
     // --- styles and inheritance ---
     void aStyleChainResolvesBaseFirst();
@@ -1348,6 +1351,88 @@ void TestText::theWordCountCountsWords()
     const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 200)};
     const Result result = layout(story, frames, plain());
     QCOMPARE(count(story, &result).lines, result.lineCount);
+}
+
+void TestText::openTypeFeaturesAreDetectedAndChangeTheFont()
+{
+    // Format ▸ OpenType Features (§3, §11.3's Character panel). Two halves:
+    // which features a font *offers*, which Qt does not answer and
+    // `Text::featuresOffered()` answers by sampling; and applying one, which
+    // is `QFont::setFeature` through `ResolvedChar::font()` — the one place a
+    // font is built for story text, so the layout measures what it draws.
+    QVERIFY(!openTypeFeatures().isEmpty());
+    QVERIFY(openTypeFeature(QStringLiteral("liga")) != nullptr);
+    QVERIFY(openTypeFeature(QStringLiteral("nope")) == nullptr);
+
+    // `kern` is deliberately not in the table: GPOS kerning has a control of
+    // its own, and one property set from two places disagrees with itself.
+    QVERIFY(openTypeFeature(QStringLiteral("kern")) == nullptr);
+
+    // The default set is the features a font applies unasked, and a run with
+    // no list of its own means exactly that.
+    QVERIFY(defaultFeatures().contains(QStringLiteral("liga")));
+    QCOMPARE(ResolvedChar().features, defaultFeatures());
+
+    // The toggle keeps the table's order whichever way round it is built, so
+    // a saved run's list is stable.
+    const QStringList on =
+        toggleFeature(QStringList{QStringLiteral("onum")}, QStringLiteral("liga"), true);
+    QCOMPARE(on, (QStringList{QStringLiteral("liga"), QStringLiteral("onum")}));
+    QCOMPARE(toggleFeature(on, QStringLiteral("liga"), false),
+             QStringList{QStringLiteral("onum")});
+    // Turning on what is already on does not list it twice.
+    QCOMPARE(toggleFeature(on, QStringLiteral("liga"), true), on);
+
+    if (!featuresAvailable())
+        QSKIP("this build has no QFont::setFeature — Qt 6.7");
+
+    // A face that offers something. Which faces are installed is not this
+    // test's business, so it looks for one rather than naming one.
+    QString family;
+    QStringList offered;
+    for (const QString &candidate : QFontDatabase::families()) {
+        QFont probe(candidate);
+        probe.setPixelSize(32);
+        const QStringList has = featuresOffered(probe);
+        if (has.isEmpty())
+            continue;
+        family = candidate;
+        offered = has;
+        break;
+    }
+    if (family.isEmpty())
+        QSKIP("no installed face offers an OpenType feature this table knows");
+
+    // Asking the same font twice is the cached answer and the same answer.
+    QFont again(family);
+    again.setPixelSize(32);
+    QCOMPARE(featuresOffered(again), offered);
+    // And every tag reported is one of ours rather than something invented.
+    for (const QString &tag : offered)
+        QVERIFY2(openTypeFeature(tag) != nullptr, qPrintable(tag));
+
+    // Applying it reaches the font, which is what makes the layout and the
+    // renderer agree: both go through ResolvedChar::font().
+    ResolvedChar plain;
+    plain.family = family;
+    plain.size = 32;
+    ResolvedChar featured = plain;
+    featured.features = toggleFeature(plain.features, offered.first(), true);
+    QVERIFY(featured != plain);
+    const OpenTypeFeature *feature = openTypeFeature(offered.first());
+    QVERIFY(feature);
+    const QFont withIt = featured.font();
+    const QFont withoutIt = ResolvedChar{}.font();
+    QVERIFY(withIt != withoutIt);
+
+    // A run's feature list survives a save and a reopen.
+    CharFormat format;
+    format.features = QStringList{QStringLiteral("onum")};
+    const CharFormat back = CharFormat::fromJson(format.toJson());
+    QVERIFY(back.features.has_value());
+    QCOMPARE(*back.features, QStringList{QStringLiteral("onum")});
+    // And an unset list stays unset, which is "the font's own defaults".
+    QVERIFY(!CharFormat::fromJson(CharFormat().toJson()).features.has_value());
 }
 
 QTEST_MAIN(TestText)

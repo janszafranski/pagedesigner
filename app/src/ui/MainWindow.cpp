@@ -5,6 +5,7 @@
 #include "../app/Options.h"
 #include "../app/Session.h"
 #include "../doc/PagcFile.h"
+#include "../text/OpenType.h"
 #include "../doc/PppImport.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
@@ -862,6 +863,34 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                     t->applyCharFormat(format, which);
                 }
             });
+            return true;
+        }
+        if (label == QLatin1String("OpenType")) {
+            // §9.12's control 27: "the features the font actually offers,
+            // each with sample text and hover preview… empty and disabled
+            // when the font offers none" (`X5` p. 128). It drops down the
+            // Format menu's own submenu, so the bar and the menu are one set
+            // of commands rather than two lists built from one table.
+            QToolButton *b = asButton();
+            QAction *action = m_actions.value(QStringLiteral("format.opentype-features"));
+            QMenu *features = action ? action->menu() : nullptr;
+            if (!b || !features)
+                return false;
+            b->setMenu(features);
+            b->setPopupMode(QToolButton::InstantPopup);
+            connect(b, &QToolButton::clicked, this, [this, features] {
+                rebuildOpenTypeMenu(features);
+            });
+            // Disabled when there is nothing to offer, which is what the
+            // specification asks of it.
+            bool any = false;
+            if (caret && Text::featuresAvailable())
+                any = !Text::featuresOffered(character.font()).isEmpty();
+            b->setEnabled(any);
+            if (!any) {
+                b->setToolTip(QStringLiteral("OpenType — %1 offers no features")
+                                  .arg(character.family));
+            }
             return true;
         }
         if (label == QLatin1String("Bulleted List") || label == QLatin1String("Numbered List")) {
@@ -3028,6 +3057,140 @@ QStringList MainWindow::textFrameTargets() const
             out << id;
     }
     return out;
+}
+
+// ------------------------------------------------------ OpenType features ---
+
+void MainWindow::rebuildOpenTypeMenu(QMenu *menu)
+{
+    if (!menu)
+        return;
+    menu->clear();
+
+    if (!Text::featuresAvailable()) {
+        // Built against a Qt with no QFont::setFeature. The rule the whole
+        // window follows: never absent, and never present and silently doing
+        // nothing.
+        QAction *note = menu->addAction(
+            QStringLiteral("Not in this build — needs Qt 6.7's font features"));
+        note->setEnabled(false);
+        return;
+    }
+
+    // Which font to ask: the one under the caret, or the selected text
+    // object's own. A feature list belongs to a run of text, so with neither
+    // there is nothing to show it for.
+    TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr;
+    const QStringList frames = textFrameTargets();
+    QStringList current;
+    QFont font;
+    bool haveText = false;
+    if (text && text->isActive()) {
+        const Text::ResolvedChar resolved = text->resolvedCharFormat();
+        font = resolved.font();
+        current = resolved.features;
+        haveText = true;
+    } else if (!frames.isEmpty() && m_publication) {
+        if (const Doc::PageObject *object = m_publication->object(frames.first())) {
+            Text::ResolvedChar resolved = m_publication->textStyles().baseChar();
+            resolved.family = object->style.family;
+            resolved.size = object->style.size;
+            font = resolved.font();
+            current = resolved.features;
+            haveText = true;
+        }
+    }
+    if (!haveText) {
+        QAction *note =
+            menu->addAction(QStringLiteral("Put the caret in some text, or select a frame"));
+        note->setEnabled(false);
+        return;
+    }
+
+    const QStringList offered = Text::featuresOffered(font);
+    if (offered.isEmpty()) {
+        // §9.12's control 27: "empty and disabled when the font offers none"
+        // (`X5` p. 128). The menu says which font, because the answer is
+        // about the font and not about the application.
+        QAction *note = menu->addAction(
+            QStringLiteral("%1 offers no OpenType features").arg(font.family()));
+        note->setEnabled(false);
+        return;
+    }
+
+    for (const Text::OpenTypeFeature &feature : Text::openTypeFeatures()) {
+        if (!offered.contains(feature.tag))
+            continue;
+        QAction *item = menu->addAction(feature.name);
+        item->setObjectName(QStringLiteral("opentype:%1").arg(feature.tag));
+        item->setCheckable(true);
+        item->setChecked(current.contains(feature.tag));
+        // The sample is the hover preview §9.12 asks for, shown in the status
+        // tip so it reads in the hint bar rather than in a tooltip over a menu.
+        item->setStatusTip(QStringLiteral("%1 — %2").arg(feature.name, feature.sample));
+        const QString tag = feature.tag;
+        connect(item, &QAction::triggered, this, [this, tag](bool on) {
+            setOpenTypeFeature(tag, on);
+        });
+    }
+}
+
+void MainWindow::setOpenTypeFeature(const QString &tag, bool on)
+{
+    if (!m_publication || !m_undo)
+        return;
+    const Text::OpenTypeFeature *feature = Text::openTypeFeature(tag);
+    if (!feature)
+        return;
+
+    TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr;
+    const QString what = on ? QStringLiteral("Apply %1").arg(feature->name)
+                            : QStringLiteral("Remove %1").arg(feature->name);
+    if (text && text->isActive()) {
+        Text::CharFormat format;
+        format.features = Text::toggleFeature(text->resolvedCharFormat().features, tag, on);
+        text->applyCharFormat(format, what);
+        showHint(what + QLatin1Char('.'));
+        return;
+    }
+
+    // No caret: the whole story of every selected text frame, which is what
+    // every other character command does with a selected frame.
+    const QStringList frames = textFrameTargets();
+    if (frames.isEmpty()) {
+        showHint(QStringLiteral("Put the caret in some text, or select a text frame."));
+        return;
+    }
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &frame : frames) {
+        const QString storyId = m_publication->storyIdForFrame(frame);
+        const Text::Story *story = m_publication->story(storyId);
+        if (!story)
+            continue;
+        Text::Story edited = *story;
+        // What the story's first run resolves to is what "the features this
+        // text already asks for" means for a whole frame.
+        Text::ResolvedChar resolved;
+        if (!edited.paragraphs.isEmpty()) {
+            const Text::Paragraph &first = edited.paragraphs.first();
+            resolved = m_publication->textStyles().resolve(
+                edited, first, first.runs.isEmpty() ? Text::CharFormat()
+                                                    : first.runs.first().format);
+        }
+        Text::CharFormat format;
+        format.features = Text::toggleFeature(resolved.features, tag, on);
+        edited.applyCharFormat(Text::Range(edited.begin(), edited.end()), format);
+        m_publication->setStory(edited);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return;
+    }
+    m_undo->commit(what);
+    m_undo->breakMerge();
+    showHint(what + QLatin1Char('.'));
 }
 
 int MainWindow::fillWithPlaceholderText()

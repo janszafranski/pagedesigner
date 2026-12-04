@@ -44,6 +44,7 @@
 #include "asset/PagePlusPack.h"
 #include "asset/Templates.h"
 #include "text/FindReplace.h"
+#include "text/OpenType.h"
 #include "text/Placeholder.h"
 
 #include <QAction>
@@ -54,6 +55,7 @@
 #include <QLineEdit>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -263,6 +265,7 @@ private Q_SLOTS:
     void aWorkspaceLayoutIsAppliedAndRemembered();
     void everySpecifiedShortcutIsBoundExactlyOnce();
     void everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt();
+    void theOpenTypeMenuOffersWhatTheFontActuallyHas();
     void aHundredPageBookStaysResponsive();
 
     // --- the output: preflight, print, preview and publish (parity J) ---
@@ -8460,15 +8463,15 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
         QVERIFY2(!action->isEnabled(), qPrintable(id));
         QVERIFY2(!action->toolTip().isEmpty(), qPrintable(id));
     }
-    // Format ▸ OpenType Features is a submenu rather than a command, so it
-    // cannot be "disabled with a tooltip" — it says so in its own one item
-    // instead, which is the same promise kept a different way.
+    // Format ▸ OpenType Features is a submenu rather than a command, and it is
+    // live since section M — see
+    // theOpenTypeMenuOffersWhatTheFontActuallyHas. With no text to show it
+    // for it says that rather than being empty, which is the same promise the
+    // disabled commands keep a different way.
     QAction *openType = w.action(QStringLiteral("format.opentype-features"));
     QVERIFY(openType && openType->menu());
     QCOMPARE(openType->menu()->actions().size(), 1);
     QVERIFY(!openType->menu()->actions().first()->isEnabled());
-    QVERIFY(openType->menu()->actions().first()->text().contains(
-        QStringLiteral("Not in this build")));
 
     dead.sort();
     QStringList expected = owed;
@@ -8477,6 +8480,121 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
              qPrintable(QStringLiteral("still disabled: %1\nexpected: %2")
                             .arg(dead.join(QStringLiteral(", ")),
                                  expected.join(QStringLiteral(", ")))));
+}
+
+void TestWindow::theOpenTypeMenuOffersWhatTheFontActuallyHas()
+{
+    // Format ▸ OpenType Features (§3, §11.3's Character panel). The submenu
+    // said "not in this build" until section M; now it lists the features the
+    // **font under the caret** actually does something with, and ticking one
+    // changes the text.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QAction *action = w.action(QStringLiteral("format.opentype-features"));
+    QVERIFY(action);
+    QMenu *menu = action->menu();
+    QVERIFY(menu);
+
+    // With no text to show them for, the menu says so rather than being an
+    // empty submenu that looks broken.
+    Q_EMIT menu->aboutToShow();
+    QCOMPARE(menu->actions().size(), 1);
+    QVERIFY(!menu->actions().first()->isEnabled());
+
+    if (!Text::featuresAvailable())
+        QSKIP("this build has no QFont::setFeature — Qt 6.7");
+
+    // A frame, and a face that offers something. Which faces are installed is
+    // not this test's business, so it looks for one.
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 360, 120));
+    const QString storyId = p->object(frame)->storyId;
+    QString family;
+    QString tag;
+    for (const QString &candidate : QFontDatabase::families()) {
+        QFont probe(candidate);
+        probe.setPixelSize(32);
+        const QStringList offered = Text::featuresOffered(probe);
+        if (offered.isEmpty())
+            continue;
+        family = candidate;
+        tag = offered.first();
+        break;
+    }
+    if (family.isEmpty())
+        QSKIP("no installed face offers an OpenType feature this table knows");
+
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("Affiliated offices, 1/2 of 0123456789"));
+        Text::CharFormat format;
+        format.family = family;
+        format.size = 24.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({frame});
+    w.canvas()->beginTextEdit(frame);
+    QVERIFY(w.canvas()->textEditor()->isActive());
+    // The whole story selected: with a bare caret a character command sets
+    // what is typed *next*, which is right and is not what this asserts.
+    w.canvas()->textEditor()->selectAll();
+    QApplication::processEvents();
+
+    Q_EMIT menu->aboutToShow();
+    QVERIFY2(menu->actions().size() >= 1, "the submenu did not fill from the caret's font");
+    QAction *item = menu->findChild<QAction *>(QStringLiteral("opentype:%1").arg(tag));
+    if (!item) {
+        for (QAction *a : menu->actions())
+            if (a->objectName() == QStringLiteral("opentype:%1").arg(tag))
+                item = a;
+    }
+    QVERIFY2(item, qPrintable(QStringLiteral("no menu item for %1").arg(tag)));
+    QVERIFY(item->isCheckable());
+    QVERIFY(item->isEnabled());
+    // §9.12's hover preview: the sample the feature changes, in the hint bar.
+    QVERIFY(!item->statusTip().isEmpty());
+
+    // Every item is a feature this font offers, and nothing else.
+    const QStringList offered =
+        Text::featuresOffered(w.canvas()->textEditor()->resolvedCharFormat().font());
+    for (QAction *a : menu->actions()) {
+        QVERIFY(a->objectName().startsWith(QStringLiteral("opentype:")));
+        QVERIFY2(offered.contains(a->objectName().mid(9)), qPrintable(a->objectName()));
+    }
+
+    // Ticking it writes the feature onto the run, as one named undo entry.
+    const bool was = item->isChecked();
+    w.undoStack()->clear();
+    item->setChecked(!was);
+    Q_EMIT item->triggered(!was);
+    QApplication::processEvents();
+
+    const Text::Story *story = p->story(storyId);
+    QVERIFY(story);
+    const std::optional<QStringList> onRun =
+        story->paragraphs.at(0).runs.at(0).format.features;
+    QVERIFY2(onRun.has_value(), "no feature list reached the run");
+    QCOMPARE(onRun->contains(tag), !was);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QVERIFY(!w.undoStack()->undoText().isEmpty());
+    QVERIFY(w.hintText().contains(QStringLiteral("%1").arg(
+        Text::openTypeFeature(tag)->name)));
+
+    // And the menu reads it back: reopening shows the state the text is in.
+    Q_EMIT menu->aboutToShow();
+    for (QAction *a : menu->actions()) {
+        if (a->objectName() == QStringLiteral("opentype:%1").arg(tag))
+            QCOMPARE(a->isChecked(), !was);
+    }
+
+    // Undo takes it off the run again.
+    w.undoStack()->undo();
+    const std::optional<QStringList> back =
+        p->story(storyId)->paragraphs.at(0).runs.at(0).format.features;
+    QVERIFY(!back.has_value() || back->contains(tag) == was);
 }
 
 void TestWindow::aHundredPageBookStaysResponsive()
