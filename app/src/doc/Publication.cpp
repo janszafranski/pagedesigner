@@ -726,6 +726,10 @@ QJsonObject PageObject::toJson() const
             points.append(point.toJson());
         o[QStringLiteral("connectionPoints")] = points;
     }
+    if (form.isSet())
+        o[QStringLiteral("form")] = form.toJson();
+    if (!link.isEmpty())
+        o[QStringLiteral("link")] = link;
     if (generated == Generated::Contents) {
         o[QStringLiteral("generated")] = QStringLiteral("contents");
         o[QStringLiteral("toc")] = toc.toJson();
@@ -842,6 +846,8 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     }
     for (const QJsonValue &v : o.value(QStringLiteral("connectionPoints")).toArray())
         obj.connectionPoints.append(Content::ConnectionPoint::fromJson(v.toObject()));
+    obj.form = Content::FormField::fromJson(o.value(QStringLiteral("form")).toObject());
+    obj.link = o.value(QStringLiteral("link")).toString();
     const QString generatedToken = o.value(QStringLiteral("generated")).toString();
     if (generatedToken == QLatin1String("contents")) {
         obj.generated = Generated::Contents;

@@ -470,18 +470,19 @@ namespace {
  *  whole-sheet transforms — the mirror and the negative — which paintSheet()
  *  wraps round it. */
 bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                    const Sheet &sheet, const QStringList &selection);
+                    const Sheet &sheet, const QStringList &selection,
+                    const Ink::Context *ink);
 
 } // namespace
 
 bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                const Sheet &sheet, const QStringList &selection)
+                const Sheet &sheet, const QStringList &selection, const Ink::Context *ink)
 {
     if (!publication || sheet.layout.size.isEmpty())
         return false;
 
     if (!job.negative)
-        return paintSheetBody(painter, publication, job, sheet, selection);
+        return paintSheetBody(painter, publication, job, sheet, selection, ink);
 
     // A negative is the sheet inverted, and inverting is a pixel operation:
     // there is no such thing as a negative vector. So the sheet is rendered
@@ -494,7 +495,7 @@ bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Jo
     const QSize pixels((sheet.paperSize.width() * deviceScale) + 1,
                        (sheet.paperSize.height() * deviceScale) + 1);
     if (pixels.isEmpty() || qint64(pixels.width()) * pixels.height() > 200000000)
-        return paintSheetBody(painter, publication, job, sheet, selection);
+        return paintSheetBody(painter, publication, job, sheet, selection, ink);
 
     QImage film(pixels, QImage::Format_RGB32);
     film.fill(Qt::white);
@@ -502,7 +503,7 @@ bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Jo
     filmPainter.setRenderHint(QPainter::Antialiasing, true);
     filmPainter.setRenderHint(QPainter::TextAntialiasing, true);
     filmPainter.scale(deviceScale, deviceScale);
-    const bool drew = paintSheetBody(filmPainter, publication, job, sheet, selection);
+    const bool drew = paintSheetBody(filmPainter, publication, job, sheet, selection, ink);
     filmPainter.end();
     film.invertPixels();
 
@@ -515,7 +516,8 @@ bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Jo
 namespace {
 
 bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                    const Sheet &sheet, const QStringList &selection)
+                    const Sheet &sheet, const QStringList &selection,
+                    const Ink::Context *inkOverride)
 {
     painter.save();
     if (job.mirror) {
@@ -528,7 +530,8 @@ bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, cons
     const double scale = sheet.sheetRect.width() / sheet.layout.size.width();
     const double bleed = job.printBleed ? publication->setup().bleed : 0.0;
 
-    const Ink::Context ink = job.inkContext(publication, sheet.plate);
+    const Ink::Context ink =
+        inkOverride ? *inkOverride : job.inkContext(publication, sheet.plate);
     bool drew = false;
 
     for (const Doc::Impose::Place &place : sheet.layout.places) {
@@ -575,7 +578,7 @@ bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, cons
         drew = true;
     }
 
-    paintMarks(painter, publication, job, sheet);
+    paintMarks(painter, publication, job, sheet, inkOverride);
     painter.restore();
     return drew;
 }
@@ -583,13 +586,14 @@ bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, cons
 } // namespace
 
 void paintMarks(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                const Sheet &sheet)
+                const Sheet &sheet, const Ink::Context *inkOverride)
 {
     const Marks &marks = job.marks;
     if (!marks.any() || sheet.sheetRect.isEmpty())
         return;
 
-    const Ink::Context ink = job.inkContext(publication, sheet.plate);
+    const Ink::Context ink =
+        inkOverride ? *inkOverride : job.inkContext(publication, sheet.plate);
     // Every mark is in registration colour, which separates onto every plate
     // at 100%. That is the whole reason Ink::Space::Registration exists.
     QColor markColour = Ink::display(Ink::Colour::registration(), ink);
@@ -711,11 +715,17 @@ void paintMarks(QPainter &painter, const Doc::Publication *publication, const Jo
             parts << QStringLiteral("%1%").arg(job.scale * 100.0, 0, 'f', 0);
         parts << QDate::currentDate().toString(Qt::ISODate);
         QFont font = painter.font();
-        font.setPointSizeF(qMax(3.0, 6.0 * scale));
+        // Pixels, not points: the painter is already in the sheet's own units
+        // and setPointSizeF would re-apply the device's DPI on top of that —
+        // which on a 300 dpi PDF page is type four times too big. Render.cpp
+        // sizes the page's own text the same way and for the same reason.
+        font.setPixelSize(qMax(2, int(qRound(6.0 * scale))));
         painter.setFont(font);
         painter.setPen(markColour);
-        const QRectF strip(trim.left(), trim.top() - offset - 10.0 * scale, trim.width(),
-                           9.0 * scale);
+        // Indented past the corner marks, so the strip never runs through one.
+        const double indent = offset + length;
+        const QRectF strip(trim.left() + indent, trim.top() - offset - 8.0 * scale,
+                           qMax(10.0, trim.width() - 2 * indent), 7.0 * scale);
         painter.drawText(strip, Qt::AlignLeft | Qt::AlignVCenter,
                          parts.join(QStringLiteral("  ·  ")));
     }

@@ -15,6 +15,7 @@
 #include "../content/Calendar.h"
 #include "../content/Chart.h"
 #include "../content/Connector.h"
+#include "../content/Form.h"
 #include "../content/Merge.h"
 #include "../content/Table.h"
 #include "../content/Toc.h"
@@ -321,6 +322,19 @@ struct PageObject
      *  means the four defaults, which is what every object has without anyone
      *  adding one. */
     QVector<Content::ConnectionPoint> connectionPoints;
+
+    /** The PDF form field this object is, or an unset one (`X5` ch. 10, and
+     *  parity J's "PDF forms"). A field is a property of an object rather
+     *  than a kind of object: a form's text box is a text frame with a fill,
+     *  a line and a text style like any other, and the field is what the PDF
+     *  writer puts an annotation over. */
+    Content::FormField form;
+
+    /** Where this object links to, for a PDF link annotation and for the
+     *  hyperlinked contents list `Content::TocSettings::hyperlinks` asks for.
+     *  A `#` and a page number — "#4" — is a link within the publication;
+     *  anything else is a URL. */
+    QString link;
 
     /** What generated this object's text, for a text frame that holds a
      *  contents list or an index rather than something a person typed. The

@@ -1,11 +1,18 @@
 #include "colour/Pipeline.h"
 #include "doc/Publication.h"
 #include "doc/Units.h"
+#include "out/Pdf.h"
+#include "out/PdfExport.h"
 #include "out/Preflight.h"
 #include "out/PrintJob.h"
 
 #include <QImage>
 #include <QPainter>
+#include <QBuffer>
+#include <QDir>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QSet>
 #include <QTest>
@@ -51,6 +58,19 @@ private Q_SLOTS:
     void printerMarksSitOutsideTheTrimAndNeverOnThePiece();
     void aNegativeSheetIsTheSheetInverted();
     void theMergePrintsTheMergeAndNotTheTemplate();
+
+    // ------------------------------------------------------------- pdf
+    void thePdfObjectWriterRefusesToLeaveADanglingReference();
+    void theBuiltInIccProfilesAreValidIcc();
+    void everyPdfProfileSaysWhatItIs();
+    void aPublishedPdfIsStructurallySound();
+    void aSpotInkSurvivesAsASeparationColourSpace();
+    void theTrimAndBleedBoxesAreWhereTheJobPutThem();
+    void transparencyIsReportedWhenTheProfileCannotCarryIt();
+    void bookmarksComeFromTheHeadingsAndPointAtTheRightPages();
+    void aSlideshowOpensFullScreenAndAdvances();
+    void formFieldsBecomeAnAcroForm();
+    void aPressReadyBookletPassesAnExternalCheck();
 };
 
 namespace {
@@ -758,6 +778,505 @@ void TestPublish::theMergePrintsTheMergeAndNotTheTemplate()
     job.mergeRecord = -2;
     std::unique_ptr<Publication> none;
     QCOMPARE(Out::printable(p.data(), job, &none), p.data());
+}
+
+// --------------------------------------------------------------------- pdf
+
+namespace {
+
+/** The whole of a written PDF, as bytes, with every stream expanded so a test
+ *  can read what is in it. `qpdf --qdf` is used when it is on the machine —
+ *  it is the reference implementation and expanding streams by hand would be
+ *  a second PDF reader to get wrong — and the raw file otherwise, which still
+ *  answers every question about the object structure. */
+QByteArray readPdf(const QString &path, bool *expanded = nullptr)
+{
+    if (expanded)
+        *expanded = false;
+    const QString qpdf = QStandardPaths::findExecutable(QStringLiteral("qpdf"));
+    if (!qpdf.isEmpty()) {
+        const QString out = path + QStringLiteral(".qdf");
+        QProcess process;
+        process.start(qpdf, {QStringLiteral("--qdf"),
+                             QStringLiteral("--object-streams=disable"), path, out});
+        process.waitForFinished(30000);
+        QFile file(out);
+        if (file.open(QIODevice::ReadOnly)) {
+            if (expanded)
+                *expanded = true;
+            return file.readAll();
+        }
+    }
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/** `qpdf --check`, which is the external opinion on whether the file is a
+ *  PDF at all. Returns an empty string when it passes, the reason when it
+ *  does not, and "skipped" when qpdf is not installed. */
+QString qpdfCheck(const QString &path)
+{
+    const QString qpdf = QStandardPaths::findExecutable(QStringLiteral("qpdf"));
+    if (qpdf.isEmpty())
+        return QStringLiteral("skipped");
+    QProcess process;
+    process.start(qpdf, {QStringLiteral("--check"), path});
+    process.waitForFinished(60000);
+    const QString output = QString::fromUtf8(process.readAllStandardOutput()
+                                             + process.readAllStandardError());
+    return process.exitCode() == 0 ? QString() : output;
+}
+
+/** A publication with a heading on every page, so the bookmark and contents
+ *  machinery has something to find. */
+Publication *bookletWithHeadings(int pages)
+{
+    auto *p = cleanPublication();
+    p->addPages(pages - 1);
+    for (int page = 0; page < p->pageCount(); ++page) {
+        p->setCurrentPageIndex(page);
+        const QString frame =
+            p->addTextFrame(QRectF(mm(20), mm(100), mm(100), mm(20)));
+        const QString storyId = p->storyIdForFrame(frame);
+        Text::Story story = *p->story(storyId);
+        story.paragraphs.clear();
+        Text::Paragraph paragraph;
+        paragraph.text = QStringLiteral("Chapter %1").arg(page + 1);
+        paragraph.style = QStringLiteral("Heading 1");
+        paragraph.normalise();
+        story.paragraphs.append(paragraph);
+        p->setStory(story);
+    }
+    p->setCurrentPageIndex(0);
+    return p;
+}
+
+} // namespace
+
+void TestPublish::thePdfObjectWriterRefusesToLeaveADanglingReference()
+{
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    Out::Pdf::Writer writer(&buffer);
+    const Out::Pdf::Ref root = writer.add(Out::Pdf::dictionary(
+        {{QStringLiteral("Type"), Out::Pdf::name(QStringLiteral("Catalog"))}}));
+    const Out::Pdf::Ref dangling = writer.reserve();
+    Q_UNUSED(dangling);
+    // A reserved object that is never written is a corrupt file, and it is
+    // better to find out here than in a printer.
+    QVERIFY(!writer.finish(root, 0, QByteArrayLiteral("0123456789abcdef")));
+    QVERIFY(writer.error().contains(QStringLiteral("never written")));
+
+    // Escaping: a spot ink's name has a space in it and a PDF name may not.
+    QCOMPARE(Out::Pdf::name(QStringLiteral("PANTONE 2726 C")).bytes(),
+             QByteArrayLiteral("/PANTONE#202726#20C"));
+    QCOMPARE(Out::Pdf::string(QStringLiteral("Jan(s) booklet")).bytes(),
+             QByteArrayLiteral("(Jan\\(s\\) booklet)"));
+    // Anything outside Latin-1 has to be UTF-16BE with a byte-order mark.
+    QVERIFY(Out::Pdf::textString(QStringLiteral("an em—dash")).bytes().startsWith("<FEFF"));
+
+    // Flate: what goes in comes back out.
+    const QByteArray data = QByteArray("the quick brown fox ").repeated(50);
+    QByteArray packed = Out::Pdf::deflate(data);
+    QVERIFY(packed.size() < data.size());
+    QByteArray framed;
+    framed.append(char((data.size() >> 24) & 0xff));
+    framed.append(char((data.size() >> 16) & 0xff));
+    framed.append(char((data.size() >> 8) & 0xff));
+    framed.append(char(data.size() & 0xff));
+    QCOMPARE(qUncompress(framed + packed), data);
+}
+
+void TestPublish::theBuiltInIccProfilesAreValidIcc()
+{
+    // The fallback profiles are generated, not copied, so the one thing that
+    // has to be asserted is that what is generated is a profile: the declared
+    // size matches the bytes, the signature is there, and the tag table
+    // points inside the file.
+    for (const QByteArray &icc : {Out::Pdf::builtInRgbProfile(),
+                                  Out::Pdf::builtInCmykProfile()}) {
+        QVERIFY(icc.size() > 200);
+        const auto read32 = [&icc](int at) {
+            return (quint32(uchar(icc.at(at))) << 24) | (quint32(uchar(icc.at(at + 1))) << 16)
+                | (quint32(uchar(icc.at(at + 2))) << 8) | quint32(uchar(icc.at(at + 3)));
+        };
+        QCOMPARE(int(read32(0)), icc.size());
+        QCOMPARE(icc.mid(36, 4), QByteArrayLiteral("acsp"));
+        const quint32 tags = read32(128);
+        QVERIFY(tags > 0 && tags < 64);
+        for (quint32 i = 0; i < tags; ++i) {
+            const int at = 132 + int(i) * 12;
+            const quint32 offset = read32(at + 4);
+            const quint32 size = read32(at + 8);
+            QVERIFY2(offset + size <= quint32(icc.size()),
+                     qPrintable(QStringLiteral("tag %1 runs off the end")
+                                    .arg(QString::fromLatin1(icc.mid(at, 4)))));
+        }
+    }
+    QCOMPARE(Out::Pdf::builtInCmykProfile().mid(16, 4), QByteArrayLiteral("CMYK"));
+    QCOMPARE(Out::Pdf::builtInRgbProfile().mid(16, 4), QByteArrayLiteral("RGB "));
+}
+
+void TestPublish::everyPdfProfileSaysWhatItIs()
+{
+    QCOMPARE(Out::pdfProfiles().size(), 9);
+    int standards = 0;
+    for (Out::PdfProfile profile : Out::pdfProfiles()) {
+        QVERIFY(!Out::pdfProfileName(profile).isEmpty());
+        QVERIFY(!Out::pdfProfileWhat(profile).isEmpty());
+        QCOMPARE(Out::pdfProfileFromToken(Out::pdfProfileToken(profile)), profile);
+        if (Out::isPdfX(profile)) {
+            ++standards;
+            QVERIFY(!Out::pdfXVersion(profile).isEmpty());
+            // A PDF/X file is ink, and a PDF/X file is never a slideshow.
+            QCOMPARE(Out::colourModelFor(profile), Out::ColourModel::Cmyk);
+            const Out::PdfOptions options = Out::PdfOptions::forProfile(profile);
+            QVERIFY(!options.slideshow);
+        }
+    }
+    // Parity J names five: X-1, X-1a, X-3, X-4 and X-5.
+    QCOMPARE(standards, 5);
+    // The two that cannot carry transparency are the two that say so.
+    QVERIFY(!Out::carriesTransparency(Out::PdfProfile::X1a));
+    QVERIFY(!Out::carriesTransparency(Out::PdfProfile::X3));
+    QVERIFY(Out::carriesTransparency(Out::PdfProfile::X4));
+    QCOMPARE(Out::pdfVersionFor(Out::PdfProfile::X1a), QStringLiteral("1.4"));
+    QCOMPARE(Out::pdfVersionFor(Out::PdfProfile::X4), QStringLiteral("1.6"));
+}
+
+void TestPublish::aPublishedPdfIsStructurallySound()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("plain.pdf"));
+
+    QScopedPointer<Publication> p(cleanPublication());
+    p->addPages(2);
+    const Out::PdfResult result =
+        Out::publishPdf(p.data(), Out::Job::composite(),
+                        Out::PdfOptions::forProfile(Out::PdfProfile::Press), path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.pages, 3);
+    QVERIFY(QFileInfo::exists(path));
+
+    const QString complaint = qpdfCheck(path);
+    if (complaint == QLatin1String("skipped"))
+        QSKIP("qpdf is not installed, so the external structural check cannot run");
+    QVERIFY2(complaint.isEmpty(), qPrintable(complaint));
+
+    const QByteArray pdf = readPdf(path);
+    QVERIFY(pdf.startsWith("%PDF-1.6"));
+    QVERIFY(pdf.contains("/Type /Catalog") || pdf.contains("/Type/Catalog"));
+    QVERIFY(pdf.contains("%%EOF"));
+    // An OutputIntent even on the press profile: a printer with the printing
+    // condition in the file has one fewer question to ask.
+    QVERIFY(pdf.contains("OutputIntent"));
+    QVERIFY(pdf.contains("DestOutputProfile"));
+}
+
+void TestPublish::aSpotInkSurvivesAsASeparationColourSpace()
+{
+    // The point of the whole writer. A spot ink flattened into process colour
+    // is a lost plate, and a lost plate is a reprint.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("spot.pdf"));
+
+    QScopedPointer<Publication> p(bledSpotBooklet());
+    Out::Job job = Out::Job::composite();
+    job.range = Out::PageRange::Custom;
+    job.pageList = QStringLiteral("1");
+    job.overrideImposition = true;
+    job.imposition.mode = Doc::Impose::Mode::None;
+    job.imposition.pageSize = p->setup().size();
+
+    const Out::PdfResult result = Out::publishPdf(
+        p.data(), job, Out::PdfOptions::forProfile(Out::PdfProfile::X4), path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.spotInks, QStringList{QStringLiteral("House Gold")});
+
+    const QByteArray pdf = readPdf(path);
+    QVERIFY2(pdf.contains("/Separation"), "the spot ink was flattened into process colour");
+    // The name, escaped as a PDF name — the space becomes #20.
+    QVERIFY(pdf.contains("/House#20Gold"));
+    // A Separation space needs an alternate space and a tint transform, or a
+    // reader has no idea what the ink looks like.
+    QVERIFY(pdf.contains("/DeviceCMYK"));
+    QVERIFY(pdf.contains("/FunctionType 2") || pdf.contains("/FunctionType2"));
+    // And the authored process colour is written as ink, not as RGB.
+    QVERIFY2(!pdf.contains(" rg\n"), "a CMYK job wrote an RGB fill");
+}
+
+void TestPublish::theTrimAndBleedBoxesAreWhereTheJobPutThem()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("bled.pdf"));
+
+    QScopedPointer<Publication> p(cleanPublication());
+    Out::Job job = Out::Job::composite();
+    job.printBleed = true;
+    job.marks = Out::Marks::pressDefaults();
+    job.overrideImposition = true;
+    job.imposition.mode = Doc::Impose::Mode::None;
+    job.imposition.pageSize = p->setup().size();
+
+    QVERIFY(Out::publishPdf(p.data(), job,
+                            Out::PdfOptions::forProfile(Out::PdfProfile::X4), path)
+                .ok);
+
+    const QString complaint = qpdfCheck(path);
+    if (complaint != QLatin1String("skipped"))
+        QVERIFY2(complaint.isEmpty(), qPrintable(complaint));
+
+    const QByteArray pdf = readPdf(path);
+    QVERIFY(pdf.contains("/TrimBox"));
+    QVERIFY(pdf.contains("/BleedBox"));
+    // The trim is the page; the media is the page plus the room the marks
+    // need, which is more than the bleed.
+    const double room = job.marks.room();
+    const QSizeF media = Out::sheets(p.data(), job).first().paperSize;
+    QCOMPARE(qRound(media.width()), qRound(p->setup().width + 2 * room));
+}
+
+void TestPublish::transparencyIsReportedWhenTheProfileCannotCarryIt()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    QScopedPointer<Publication> p(cleanPublication());
+    PageObject faded;
+    faded.type = ObjectType::Rectangle;
+    faded.box = QRectF(mm(20), mm(100), mm(40), mm(30));
+    faded.fill = Ink::Fill::solid(Ink::Colour::cmyk(0, 0.8, 0.8, 0));
+    faded.opacity = 0.5;
+    p->addObject(faded);
+
+    // X-4 carries it and says nothing.
+    const Out::PdfResult x4 =
+        Out::publishPdf(p.data(), Out::Job::composite(),
+                        Out::PdfOptions::forProfile(Out::PdfProfile::X4),
+                        dir.filePath(QStringLiteral("x4.pdf")));
+    QVERIFY(x4.ok);
+    QVERIFY(x4.warnings.isEmpty());
+
+    // X-1a cannot, and must say so rather than claiming a conformance it has
+    // not got.
+    const Out::PdfResult x1a =
+        Out::publishPdf(p.data(), Out::Job::composite(),
+                        Out::PdfOptions::forProfile(Out::PdfProfile::X1a),
+                        dir.filePath(QStringLiteral("x1a.pdf")));
+    QVERIFY(x1a.ok);
+    QCOMPARE(x1a.warnings.size(), 1);
+    QVERIFY(x1a.warnings.first().contains(QStringLiteral("transparency")));
+}
+
+void TestPublish::bookmarksComeFromTheHeadingsAndPointAtTheRightPages()
+{
+    QScopedPointer<Publication> p(bookletWithHeadings(4));
+    const QVector<Out::Bookmark> marks = Out::headingBookmarks(p.data());
+    QCOMPARE(marks.size(), 4);
+    QCOMPARE(marks.at(0).title, QStringLiteral("Chapter 1"));
+    QCOMPARE(marks.at(3).page, 3);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("bookmarks.pdf"));
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Ebook);
+    options.bookmarks = true;
+    QVERIFY(Out::publishPdf(p.data(), Out::Job::composite(), options, path).ok);
+
+    const QByteArray pdf = readPdf(path);
+    QVERIFY(pdf.contains("/Outlines"));
+    QVERIFY(pdf.contains("UseOutlines"));
+    QVERIFY(pdf.contains("Chapter 4"));
+    QVERIFY(pdf.contains("/Dest"));
+}
+
+void TestPublish::aSlideshowOpensFullScreenAndAdvances()
+{
+    QScopedPointer<Publication> p(cleanPublication());
+    p->addPages(2);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("show.pdf"));
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Screen);
+    options.slideshow = true;
+    options.slideSeconds = 4;
+    options.transition = Out::Transition::Wipe;
+    QVERIFY(Out::publishPdf(p.data(), Out::Job::composite(), options, path).ok);
+
+    const QByteArray pdf = readPdf(path);
+    QVERIFY(pdf.contains("/FullScreen"));
+    QVERIFY(pdf.contains("/Dur 4"));
+    QVERIFY(pdf.contains("/S /Wipe") || pdf.contains("/S/Wipe"));
+}
+
+void TestPublish::formFieldsBecomeAnAcroForm()
+{
+    QScopedPointer<Publication> p(cleanPublication());
+
+    PageObject name;
+    name.type = ObjectType::Rectangle;
+    name.box = QRectF(mm(20), mm(100), mm(80), mm(8));
+    name.line = Ink::Stroke::solid(Ink::Colour::grey(1.0), 0.5);
+    name.form.kind = Content::FieldKind::Text;
+    name.form.name = QStringLiteral("Your name");
+    name.form.tooltip = QStringLiteral("As it appears on the invitation");
+    name.form.required = true;
+    p->addObject(name);
+
+    PageObject coming;
+    coming.type = ObjectType::Rectangle;
+    coming.box = QRectF(mm(20), mm(115), mm(5), mm(5));
+    coming.form.kind = Content::FieldKind::CheckBox;
+    coming.form.name = QStringLiteral("Coming");
+    coming.form.checked = true;
+    p->addObject(coming);
+
+    PageObject send;
+    send.type = ObjectType::Rectangle;
+    send.box = QRectF(mm(20), mm(130), mm(30), mm(10));
+    send.text = QStringLiteral("Send");
+    send.form.kind = Content::FieldKind::Button;
+    send.form.name = QStringLiteral("Send");
+    send.form.action = Content::ButtonAction::Submit;
+    send.form.submitUrl = QStringLiteral("https://example.invalid/rsvp");
+    p->addObject(send);
+
+    // A form field survives a save and an open: it is in the file format, not
+    // only in the writer.
+    QScopedPointer<Publication> reopened(new Publication);
+    QVERIFY(reopened->loadJson(p->toJson()));
+    QCOMPARE(reopened->objectsOfPage(0).at(1).form.kind, Content::FieldKind::Text);
+    QCOMPARE(reopened->objectsOfPage(0).at(1).form.name, QStringLiteral("Your name"));
+    QVERIFY(reopened->objectsOfPage(0).at(1).form.required);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("form.pdf"));
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Standard);
+    options.forms = true;
+    QVERIFY(Out::publishPdf(p.data(), Out::Job::composite(), options, path).ok);
+
+    const QByteArray pdf = readPdf(path);
+    QVERIFY(pdf.contains("/AcroForm"));
+    QVERIFY(pdf.contains("/Widget"));
+    QVERIFY(pdf.contains("/FT /Tx") || pdf.contains("/FT/Tx"));
+    QVERIFY(pdf.contains("/FT /Btn") || pdf.contains("/FT/Btn"));
+    QVERIFY(pdf.contains("SubmitForm"));
+    QVERIFY(pdf.contains("example.invalid"));
+    QVERIFY(pdf.contains("Your name"));
+}
+
+void TestPublish::aPressReadyBookletPassesAnExternalCheck()
+{
+    // The phase's acceptance test: "a press-ready PDF/X-4 of a bled,
+    // spot-coloured 32-page booklet passes an external preflight check".
+    //
+    // Three external opinions are asked for, and each is skipped rather than
+    // faked when the tool is not installed:
+    //   qpdf --check   — is it a well-formed PDF at all
+    //   pdfinfo        — poppler's own reading of the PDF/X subtype
+    //   gs -sDEVICE=tiffsep — does the press get the five plates, the spot
+    //                    ink's among them
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("booklet.pdf"));
+
+    QScopedPointer<Publication> p(bledSpotBooklet());
+    QCOMPARE(p->pageCount(), 32);
+    p->setName(QStringLiteral("A bled, spot-coloured booklet"));
+
+    // Our own preflight first: a job that fails our checks has no business
+    // being offered to anybody else's.
+    const Out::Report report = Out::run(p.data(), Out::Profile::press());
+    for (const Out::Issue &issue : report.issues)
+        if (issue.severity == Out::Severity::Error)
+            qWarning("preflight: %s", qPrintable(issue.message));
+    QCOMPARE(report.errors(), 0);
+
+    Out::Job job = Out::Job::composite();
+    job.printBleed = true;
+    job.marks = Out::Marks::pressDefaults();
+
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::X4);
+    options.title = p->name();
+    options.author = QStringLiteral("just a... PAGEdesigner");
+    const QVector<QPair<QString, QString>> profiles = Out::Pdf::systemProfiles(true);
+    if (!profiles.isEmpty()) {
+        options.outputIntentProfile = profiles.first().second;
+        options.outputIntentName = profiles.first().first;
+    }
+
+    const Out::PdfResult result = Out::publishPdf(p.data(), job, options, path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.pages, 16); // eight sheets, two sides each
+    QCOMPARE(result.spotInks, QStringList{QStringLiteral("House Gold")});
+    QVERIFY(result.warnings.isEmpty());
+
+    const QString complaint = qpdfCheck(path);
+    if (complaint == QLatin1String("skipped")) {
+        QSKIP("qpdf is not installed, so the external check cannot run");
+    }
+    QVERIFY2(complaint.isEmpty(), qPrintable(complaint));
+
+    // Poppler's own reading of what standard the file claims.
+    const QString pdfinfo = QStandardPaths::findExecutable(QStringLiteral("pdfinfo"));
+    if (!pdfinfo.isEmpty()) {
+        QProcess process;
+        process.start(pdfinfo, {path});
+        QVERIFY(process.waitForFinished(60000));
+        const QString out = QString::fromUtf8(process.readAllStandardOutput());
+        QVERIFY2(out.contains(QStringLiteral("PDF/X-4")),
+                 qPrintable(QStringLiteral("pdfinfo did not recognise the file as "
+                                           "PDF/X-4:\n%1")
+                                .arg(out)));
+        QVERIFY2(QRegularExpression(QStringLiteral("Pages:\\s+16")).match(out).hasMatch(),
+                 qPrintable(out));
+    }
+
+    const QString gs = QStandardPaths::findExecutable(QStringLiteral("gs"));
+    if (!gs.isEmpty()) {
+        // Ghostscript reading the whole file with errors made fatal. This is
+        // the strictest free reader there is: it interprets every content
+        // stream of every page rather than only the object structure, so a
+        // malformed path, a bad colour space or a resource that is named and
+        // not there all stop it.
+        QProcess strict;
+        strict.start(gs, {QStringLiteral("-dNOPAUSE"), QStringLiteral("-dBATCH"),
+                          QStringLiteral("-dPDFSTOPONERROR"), QStringLiteral("-dSAFER"),
+                          QStringLiteral("-q"), QStringLiteral("-sDEVICE=nullpage"), path});
+        QVERIFY(strict.waitForFinished(180000));
+        QVERIFY2(strict.exitCode() == 0,
+                 qPrintable(QString::fromUtf8(strict.readAllStandardError())));
+    }
+
+    // Ghostscript's separation device: the real question a press asks, which
+    // is whether the plates come out and whether the spot ink is one of them.
+    if (!gs.isEmpty()) {
+        QProcess process;
+        process.setWorkingDirectory(dir.path());
+        process.start(gs, {QStringLiteral("-q"), QStringLiteral("-dNOPAUSE"),
+                           QStringLiteral("-dBATCH"), QStringLiteral("-dSAFER"),
+                           QStringLiteral("-sDEVICE=tiffsep"), QStringLiteral("-r36"),
+                           QStringLiteral("-dFirstPage=1"), QStringLiteral("-dLastPage=1"),
+                           QStringLiteral("-sOutputFile=plate.tif"), path});
+        QVERIFY(process.waitForFinished(120000));
+        const QString errors = QString::fromUtf8(process.readAllStandardError());
+        QVERIFY2(process.exitCode() == 0, qPrintable(errors));
+        const QStringList plates = QDir(dir.path()).entryList({QStringLiteral("plate*.tif")},
+                                                              QDir::Files);
+        QVERIFY2(plates.contains(QStringLiteral("plate(House Gold).tif")),
+                 qPrintable(QStringLiteral("Ghostscript did not find the spot plate; it "
+                                           "found %1")
+                                .arg(plates.join(QStringLiteral(", ")))));
+        for (const QString &process : {QStringLiteral("Cyan"), QStringLiteral("Magenta"),
+                                       QStringLiteral("Yellow"), QStringLiteral("Black")})
+            QVERIFY2(plates.contains(QStringLiteral("plate(%1).tif").arg(process)),
+                     qPrintable(process));
+    }
 }
 
 QTEST_MAIN(TestPublish)

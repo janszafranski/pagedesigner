@@ -26,6 +26,51 @@
 //                on the way, which is the requirement this phase was set.
 namespace Ink {
 
+/** Where a spot ink's identity goes when the colour is handed to a QPainter.
+ *
+ *  A QPainter's entire vocabulary is QColor, and a QColor cannot say "House
+ *  Gold at 40%". Everything that draws to a screen is content with the ink's
+ *  fallback, which is all a monitor can show. The PDF writer is not content
+ *  with it: a `/Separation` colour space is the only way a spot plate survives
+ *  into a press-ready file, and a PDF whose fifth plate has been flattened
+ *  into process ink has thrown away the thing `P6` exists to protect.
+ *
+ *  So `display()` writes down the exact pixel value it is about to return,
+ *  against the ink it came from, in whatever registry the Context points at.
+ *  The PDF paint engine reads that table back when a brush reaches it. It is a
+ *  lookup and not a guess — the entry is made by the same call, in the same
+ *  pass, that produced the colour — and a context with no registry costs
+ *  nothing, which is every context but the PDF writer's.
+ */
+class SpotRegistry
+{
+public:
+    struct Use
+    {
+        QString ink;
+        /** The ink's coverage, 0…1 — what the tint asked for. */
+        double coverage = 1.0;
+    };
+
+    /** Record that @a shown is @a ink at @a coverage, and return the pixel
+     *  value to actually use. It is @a shown unless another ink has already
+     *  claimed that exact value, in which case the blue channel is nudged by
+     *  one so that two inks which fall back to the same colour still come out
+     *  on two plates. One part in 255 of blue is not a colour anyone can see;
+     *  a lost plate is a reprint. */
+    QColor note(const QColor &shown, const QString &ink, double coverage);
+    /** The ink @a shown stands for, or nullptr for an ordinary colour. */
+    const Use *lookup(const QColor &shown) const;
+    /** Every ink registered, in the order they were first seen. */
+    QStringList inks() const;
+    void clear();
+    bool isEmpty() const { return m_byPixel.isEmpty(); }
+
+private:
+    QHash<QRgb, Use> m_byPixel;
+    QStringList m_order;
+};
+
 /** What a colour needs in order to be understood: the palette its spot inks
  *  are defined in, the scheme its slot numbers refer to, and the colour
  *  management in force. All three may be null, and a null one means the
@@ -64,6 +109,26 @@ struct Context
      *  punching a white hole in it. Only meaningful with `plate` set: a
      *  composite proof has nothing to knock out of. */
     bool overprintBlack = false;
+
+    /** Where `display()` records the spot inks it flattens, or null. Only the
+     *  PDF writer sets one — see SpotRegistry. */
+    SpotRegistry *spots = nullptr;
+
+    /** Hand back device CMYK rather than screen RGB.
+     *
+     *  `QColor` can hold four ink channels — `QColor::Spec::Cmyk` — and a
+     *  painter draws one perfectly well. So the PDF writer asks for colours in
+     *  that form and gets the four numbers the author typed, which it writes
+     *  as `c m y k k`. Without this a CMYK job's PDF would be the author's ink
+     *  values converted to RGB for a screen and then converted back, and the
+     *  numbers that came out would not be the numbers that went in — which is
+     *  the one thing this pipeline exists to prevent.
+     *
+     *  An RGB-authored colour still comes back as CMYK here, through
+     *  `separate()` and therefore through the colour management in force.
+     *  That is a conversion, but it is the conversion the job asked for and it
+     *  happens once. */
+    bool preserveCmyk = false;
 };
 
 /** The ink one colour puts down, per plate.

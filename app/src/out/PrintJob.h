@@ -252,14 +252,19 @@ int paperCount(const QVector<Sheet> &sheets);
  *  `setResolution`, or a screen painter under a scale.
  *
  *  @a selection restricts drawing to those objects (`Job::selectionOnly`).
- *  Returns false when there is nothing on the sheet to draw. */
+ *  @a ink, when given, replaces the context the job would build for itself.
+ *  The PDF writer passes its own, because that is the one carrying the spot
+ *  registry: a page drawn with the job's plain context is a page whose spot
+ *  inks have already been flattened. Returns false when there is nothing on
+ *  the sheet to draw. */
 bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                const Sheet &sheet, const QStringList &selection = {});
+                const Sheet &sheet, const QStringList &selection = {},
+                const Ink::Context *ink = nullptr);
 
 /** The marks for one sheet, drawn. Separate from paintSheet() because the
  *  preview draws them over a cached page image, and because a mark is not a
  *  page object and must never go through the object renderer. */
 void paintMarks(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                const Sheet &sheet);
+                const Sheet &sheet, const Ink::Context *ink = nullptr);
 
 } // namespace Out

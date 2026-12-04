@@ -89,6 +89,53 @@ QString processPlateName(int index)
     return index >= 0 && index < plates.size() ? plates.at(index) : QString();
 }
 
+// --------------------------------------------------------- spot registry
+
+QColor SpotRegistry::note(const QColor &shown, const QString &ink, double coverage)
+{
+    if (!shown.isValid() || ink.isEmpty())
+        return shown;
+    QColor value = shown;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const QRgb key = value.rgba();
+        auto it = m_byPixel.constFind(key);
+        if (it == m_byPixel.constEnd()) {
+            m_byPixel.insert(key, Use{ink, coverage});
+            if (!m_order.contains(ink))
+                m_order.append(ink);
+            return value;
+        }
+        if (it->ink == ink && std::abs(it->coverage - coverage) < 5e-4)
+            return value;
+        // Taken by something else. Nudge the blue channel and try again; the
+        // direction alternates so a colour at either end of the range still
+        // has somewhere to go.
+        const int blue = value.blue();
+        value.setBlue(blue >= 255 ? blue - attempt - 1
+                                  : qMin(255, blue + attempt + 1));
+    }
+    return value;
+}
+
+const SpotRegistry::Use *SpotRegistry::lookup(const QColor &shown) const
+{
+    if (!shown.isValid())
+        return nullptr;
+    auto it = m_byPixel.constFind(shown.rgba());
+    return it == m_byPixel.constEnd() ? nullptr : &it.value();
+}
+
+QStringList SpotRegistry::inks() const
+{
+    return m_order;
+}
+
+void SpotRegistry::clear()
+{
+    m_byPixel.clear();
+    m_order.clear();
+}
+
 // ---------------------------------------------------------------- resolve
 
 Colour resolve(const Colour &colour, const Context &context)
@@ -133,6 +180,35 @@ QColor display(const Colour &colour, const Context &context)
     if (!context.plate.isEmpty())
         return plateColour(colour, context);
 
+    if (context.preserveCmyk) {
+        // The four numbers that were typed, as a QColor that is still four
+        // numbers. A spot ink goes round by its own route: the separation
+        // keeps its name, so its fallback is what is shown and the registry
+        // is what carries the name.
+        const Separation separation = separate(colour, context);
+        const double alpha = std::clamp(separation.alpha, 0.0, 1.0);
+        if (c.space == Space::Spot) {
+            const Spot *ink = context.palette ? context.palette->ink(c.spot) : nullptr;
+            double coverage = 1.0;
+            double addedBlack = 0.0;
+            spotCoverage(c.tint, &coverage, &addedBlack);
+            Colour fallback = ink ? ink->alternate : Colour::grey(0.5);
+            if (!qFuzzyCompare(coverage, 1.0))
+                fallback = fallback.withTint((1.0 - coverage) * 100.0);
+            Separation flat = separate(fallback, Context{context.palette, context.scheme,
+                                                         context.cms, true});
+            if (addedBlack > 0)
+                flat.process[3] = std::min(1.0, flat.process[3] + addedBlack);
+            QColor q = QColor::fromCmykF(float(flat.process[0]), float(flat.process[1]),
+                                         float(flat.process[2]), float(flat.process[3]),
+                                         float(alpha));
+            return context.spots ? context.spots->note(q, c.spot, coverage) : q;
+        }
+        return QColor::fromCmykF(float(separation.process[0]), float(separation.process[1]),
+                                 float(separation.process[2]), float(separation.process[3]),
+                                 float(alpha));
+    }
+
     if (c.space == Space::Spot) {
         // The ink's fallback, at the coverage the tint asks for. A spot ink on
         // screen is always a fallback: a monitor has no pot of gold ink.
@@ -145,7 +221,10 @@ QColor display(const Colour &colour, const Context &context)
             // losing the swatch must not lose the plate.
             QColor q(128, 128, 128);
             q.setAlphaF(float(std::clamp(c.alpha, 0.0, 1.0)));
-            return q;
+            double unknownCoverage = 1.0;
+            double unknownBlack = 0.0;
+            spotCoverage(c.tint, &unknownCoverage, &unknownBlack);
+            return context.spots ? context.spots->note(q, c.spot, unknownCoverage) : q;
         }
         double coverage = 1.0;
         double addedBlack = 0.0;
@@ -159,7 +238,12 @@ QColor display(const Colour &colour, const Context &context)
         if (addedBlack > 0)
             shown = shown.withTint(-addedBlack * 100.0).tinted();
         shown = shown.withAlpha(shown.alpha * c.alpha);
-        return context.cms ? context.cms->displayColour(shown) : shown.rgbApproximation();
+        const QColor q = context.cms ? context.cms->displayColour(shown)
+                                     : shown.rgbApproximation();
+        // The one place an ink's name can be kept: see SpotRegistry. The
+        // fallback is still what comes back, so nothing that draws to a
+        // screen is affected by whether a registry is attached.
+        return context.spots ? context.spots->note(q, c.spot, coverage) : q;
     }
 
     return context.cms ? context.cms->displayColour(c) : c.rgbApproximation();

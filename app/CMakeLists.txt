@@ -62,6 +62,8 @@ set(APP_SOURCES
     src/content/Connector.h
     src/content/Events.cpp
     src/content/Events.h
+    src/content/Form.cpp
+    src/content/Form.h
     src/content/Formula.cpp
     src/content/Formula.h
     src/content/Merge.cpp
@@ -99,6 +101,12 @@ set(APP_SOURCES
     src/doc/UndoStack.h
     src/doc/Units.cpp
     src/doc/Units.h
+    src/out/Pdf.cpp
+    src/out/Pdf.h
+    src/out/PdfDevice.cpp
+    src/out/PdfExport.cpp
+    src/out/PdfExport.h
+    src/out/PdfDevice.h
     src/out/Preflight.cpp
     src/out/Preflight.h
     src/out/PrintJob.cpp
