@@ -373,6 +373,17 @@ describes this build" true rather than hoped: a menu item added tomorrow is in
 the guide the next time `cmake --build build --target guides` runs, and
 `ctest -R guides-lint` fails while it is not.
 
+Every generated artefact here is a function of the repository and of nothing
+else — not of the machine that generated it. The guide's **Where** table is
+the one place that could have gone the other way, and it prints the XDG roots
+(`$XDG_DATA_HOME/…`) rather than this session's resolution of them: a printed
+path from somebody else's session is worse than no path at all, and an
+artefact that depends on the environment turns its own lint into a test of
+whoever generated it. `guidegen` refuses to write a guide containing the
+session's own directories, and `ctest -R guides-portable` runs the lint again
+under a different `$HOME` and different XDG directories. `pagedesigner
+--paths` and **Tools ▸ Options ▸ Where** are where the resolved answer lives.
+
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,
 so a reader of the repository can see what the spec resolves to without
