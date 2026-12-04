@@ -58,11 +58,18 @@ Dictionaries, ICC profiles and ink books are system or user files and are never
 vendored — `docs/CLEAN-ROOM.md`. **jxrlib is a library and not data**, and is
 listed here for the other reason: JPEG XR is the one format in
 `pic/ImageStore.h`'s table that neither Qt nor any of its plug-ins reads, and
-Serif's publications and the 698 PagePlus X8 templates keep their bitmaps in
-it. So this is the optional dependency with the most visible absence — without
-it a template opens with a grey box everywhere a photograph should be. It is
-linked rather than driven as a `JxrDecApp` process because a decode happens on
-the way to a repaint; `pic/JxrDecode.h` has the full argument.
+Serif's own PagePlus publications keep their bitmaps in it — 232 of them across
+Jan's archive, in eleven `.ppp`. Without it one of those opens with a grey box
+where a photograph should be. It is linked rather than driven as a `JxrDecApp`
+process because a decode happens on the way to a repaint; `pic/JxrDecode.h` has
+the full argument.
+
+**Which files, measured.** JAN-248 said the 698 PagePlus X8 templates keep
+their bitmaps in JPEG XR. Every `.ppp` in the archive was opened and its members
+sniffed by magic number, and they do not: the 698 hold 882 JPEG and 150 PNG
+between them and not one JPEG XR. It is Jan's own publications that need this,
+which also means it is parity section G's picture import this answers and not
+section K's templates.
 
 ## Not decided here
 

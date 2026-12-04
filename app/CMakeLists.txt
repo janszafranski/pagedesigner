@@ -343,9 +343,9 @@ else()
 endif()
 
 # ------------------------------------------------------------------- jxrlib
-# JPEG XR (`.wdp`), which is what Serif's publications and the 698 PagePlus X8
-# templates store their bitmaps in — so this is the difference between a
-# template opening with its photographs and opening with grey boxes. Optional
+# JPEG XR (`.wdp`), which is what Serif's own PagePlus publications keep their
+# bitmaps in — so this is the difference between one of Jan's publications
+# opening with its photographs and opening with grey boxes. Optional
 # for the same reason Hunspell and LittleCMS are: jxrlib is a system library and
 # is never vendored, so a machine without it is a machine where a `.wdp` says
 # which package to install rather than one where the build fails.
@@ -388,7 +388,7 @@ else()
             PAGEDESIGNER_HAVE_JXR __ANSI__ DISABLE_PERF_MEASUREMENT)
     else()
         message(STATUS "JPEG XR: jxrlib not found, .wdp pictures will not decode\n"
-                       "   Serif templates and publications keep their bitmaps in this "
+                       "   Serif's own PagePlus publications keep their bitmaps in this "
                        "format, so without it their pictures place as empty frames.\n"
                        "   Arch/CachyOS:  sudo pacman -S --needed jxrlib\n"
                        "   Debian/Ubuntu: sudo apt install libjxr-dev")

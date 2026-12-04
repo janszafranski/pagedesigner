@@ -448,8 +448,8 @@ if [ -z "$REFERENCE" ] && command -v ldd >/dev/null; then
     LINKED="$(ldd "$BIN/$ID" 2>/dev/null || true)"
     case "$LINKED" in
         *jxrglue*) ;;
-        *)  warn "this build cannot decode JPEG XR (.wdp), so Serif publications and the"
-            warn "  698 PagePlus X8 templates will place their pictures as empty frames."
+        *)  warn "this build cannot decode JPEG XR (.wdp), so a PagePlus publication"
+            warn "  that uses it will place those pictures as empty frames."
             warn "  Install jxrlib and rebuild to get them:"
             warn "    Arch/CachyOS:  sudo pacman -S --needed jxrlib"
             warn "    Debian/Ubuntu: sudo apt install libjxr-dev"

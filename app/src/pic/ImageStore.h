@@ -32,13 +32,19 @@
 // and the application says which packages bring the rest.
 //
 // **`.wdp` — JPEG XR — is the eleventh, and it is the one format here that
-// neither Qt nor a plug-in reads.** Serif publications and the 698 PagePlus X8
-// templates store their bitmaps in it, so it is the difference between a
-// template opening with its photographs and opening with grey boxes. It was
-// absent while nothing on this machine decoded it; jxrlib cleared that, and as
-// this comment always said it would, the format arrived as an entry in this
-// table rather than as a second code path — `pic/JxrDecode.h` is the decoder
-// behind that entry, optional at build time exactly as Hunspell is.
+// neither Qt nor a plug-in reads.** Serif's own PagePlus publications keep
+// their bitmaps in it — 232 of them across Jan's archive — so it is the
+// difference between one of his publications opening with its photographs and
+// opening with grey boxes. It was absent while nothing on this machine decoded
+// it; jxrlib cleared that, and as this comment always said it would, the format
+// arrived as an entry in this table rather than as a second code path —
+// `pic/JxrDecode.h` is the decoder behind that entry, optional at build time
+// exactly as Hunspell is.
+//
+// A `.wdp` reaches that entry two ways, and only one of them is a file. A
+// publication keeps its pictures *inside* the `.ppp`, so `readDataUri()` below
+// sniffs the bytes of an embedded picture rather than trusting the media type
+// the importer had to guess for it.
 //
 // There is a twelfth entry, and it is not one of the ten either: `.jai`, a **just
 // a… GRAPHICartist** drawing, which is section G's other picture line — "place
@@ -60,9 +66,9 @@ struct Format
     QString how;
 };
 
-/** The ten formats parity section G names, the `.wdp` its templates are full
- *  of and the `.jai` of its design line, probed against this build. Built once
- *  and cached, because probing asks Qt for its plug-in list. */
+/** The ten formats parity section G names, the `.wdp` Serif's own publications
+ *  are full of and the `.jai` of its design line, probed against this build.
+ *  Built once and cached, because probing asks Qt for its plug-in list. */
 const QVector<Format> &formats();
 const Format *formatFor(const QString &suffixOrPath);
 /** The names of the formats that cannot be read here. Empty on a complete

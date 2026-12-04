@@ -54,12 +54,12 @@ const FormatSpec kSpecs[] = {
     // can this installation place", and the Open dialog, the preflight check
     // and the missing-format message all read it.
     //
-    // JPEG XR is what Serif's own publications and the 698 PagePlus X8
-    // templates store their bitmaps in, so it is the difference between a
-    // template opening with its photographs and opening with grey boxes.
-    // Neither Qt nor any of its plug-ins reads it; jxrlib does, and
-    // `pic/JxrDecode.h` is the link to it. Its `how` is that module's own
-    // `howToInstall()`, filled in below, so the package is named in one place.
+    // JPEG XR is what Serif's own publications keep their bitmaps in, so it is
+    // the difference between one of them opening with its photographs and
+    // opening with grey boxes. Neither Qt nor any of its plug-ins reads it;
+    // jxrlib does, and `pic/JxrDecode.h` is the link to it. Its `how` is that
+    // module's own `howToInstall()`, filled in below, so the package is named
+    // in one place.
     {"JPEG XR", "wdp jxr hdp", ""},
     // And the twelfth is section G's *other* picture line — "place a DrawPlus
     // X8 design as its project file" — where what makes it readable is not a
@@ -255,24 +255,26 @@ Bits readJai(const QString &path, const QSize &hint)
     return renderSvg(renderer, documentPixels.toSize(), natural, hint);
 }
 
-/** A JPEG XR, decoded by jxrlib and then treated as any other raster file.
+/** A decoded JPEG XR, turned into `Bits` — the two things this side owes on
+ *  top of the decode.
  *
  *  `pic/JxrDecode.h` has the whole of why it is a linked library and what the
- *  C API wants. What is here is the two things this side owes on top of the
- *  call: the scaling the `QImageReader` path gets from `setScaledSize()`, which
- *  this format has no cheap equivalent for, and the natural size — which comes
- *  from `JxrDecode::naturalPoints()` rather than the `naturalPoints()` above,
- *  so that it is the same arithmetic `probe()` does and the two cannot
- *  disagree about how big one picture is. */
-Bits readJxr(const QString &path, const QSize &hint)
+ *  C API wants. What is here is the scaling the `QImageReader` path gets from
+ *  `setScaledSize()`, which this format has no cheap equivalent for, and the
+ *  natural size — which comes from `JxrDecode::naturalPoints()` rather than
+ *  the `naturalPoints()` above, so that it is the same arithmetic `probe()`
+ *  does and the two cannot disagree about how big one picture is.
+ *
+ *  Shared by the two ways a `.wdp` arrives: as a file, and as the `data:` URI
+ *  the `.ppp` importer carries a picture out of its container in. */
+Bits fromJxr(const JxrDecode::Decoded &decoded, const QSize &hint)
 {
     Bits bits;
-    const JxrDecode::Decoded decoded = JxrDecode::read(path);
     if (decoded.image.isNull()) {
         bits.error = decoded.error;
         return bits;
     }
-    // The file's own pixel count, before any scaling: `Bits::pixels` is the
+    // The picture's own pixel count, before any scaling: `Bits::pixels` is the
     // picture's size and not the size it happens to have been decoded at, and
     // the natural size is worked out from it for the same reason.
     bits.pixels = decoded.image.size();
@@ -413,7 +415,7 @@ Bits read(const QString &path, int page, const QSize &hint)
     if (JaiRender::isJai(path))
         return readJai(path, hint);
     if (JxrDecode::isJxr(path))
-        return readJxr(path, hint);
+        return fromJxr(JxrDecode::read(path), hint);
 
     QImageReader reader(path);
     reader.setAutoTransform(true); // a photograph's EXIF rotation, honoured
@@ -465,6 +467,21 @@ Bits readDataUri(const QString &uri, const QSize &hint)
         }
         return renderSvg(renderer, renderer.defaultSize(), QSizeF(), hint);
     }
+
+    // And an embedded JPEG XR has to be decoded by jxrlib, because QImageReader
+    // has never heard of it. This is the branch a Serif publication actually
+    // goes through: its bitmaps are members of the `.ppp`, not files on disk,
+    // so the suffix test in `read()` above never sees them.
+    //
+    // Sniffed rather than taken from the URI's media type, which cannot be
+    // trusted here and is not the importer's fault: `tools/ppp-read.py` guesses
+    // the type with Python's `mimetypes`, and `mimetypes` does not know `.wdp`,
+    // so a JPEG XR arrives labelled `application/octet-stream`. Measured on
+    // `horrorSIG.ppp`: 17 pictures, and the one JPEG XR among them is labelled
+    // exactly that.
+    if (JxrDecode::looksLikeJxr(payload))
+        return fromJxr(JxrDecode::readData(payload, QStringLiteral("That embedded picture")),
+                       hint);
 
     QBuffer buffer;
     buffer.setData(payload);

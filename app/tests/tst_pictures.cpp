@@ -69,6 +69,7 @@ private Q_SLOTS:
     void aPictureReadsAtItsOwnSizeAndResolution();
     void aRealJpegXrDecodesAsTheReferenceDecoderDoes();
     void aJpegXrIsMeasuredWithoutBeingDecoded();
+    void aJpegXrInsideAPublicationDecodesToo();
     void aBrokenJpegXrSaysSoRatherThanPlacingNothing();
     void aMissingFileSaysWhichFileIsMissing();
     void anEmbeddedPictureRoundTripsThroughADataUri();
@@ -249,7 +250,7 @@ void TestPictures::everyNamedFormatIsInTheTable()
     QCOMPARE(named.mid(0, owed.size()), owed);
 
     // And then the two entries that are not from that line, after the ten and
-    // in this order. `.wdp` is what Serif's own templates keep their bitmaps
+    // in this order. `.wdp` is what Serif's own publications keep their bitmaps
     // in, and `.jai` is section G's *other* picture line — "place a DrawPlus X8
     // design as its project file". Both are in this table because "what can
     // this installation place" is one question; tst_jai is the rest of the
@@ -382,8 +383,8 @@ void TestPictures::aRealJpegXrDecodesAsTheReferenceDecoderDoes()
     // Not a blank frame. This is the assertion that earns its keep: jxrlib
     // decodes a file with an alpha channel to something fully transparent
     // unless `uAlphaMode` is set, and it reports success while doing it — so
-    // every Serif template picture would come out invisible and nothing would
-    // say why. A picture that is uniform everywhere fails here.
+    // every picture in one of Serif's publications would come out invisible and
+    // nothing would say why. A picture that is uniform everywhere fails here.
     const QImage decoded = bits.image.convertToFormat(QImage::Format_ARGB32);
     QSet<QRgb> colours;
     int opaque = 0;
@@ -542,6 +543,74 @@ void TestPictures::aJpegXrIsMeasuredWithoutBeingDecoded()
     QVERIFY(small.image.width() <= 32 && small.image.height() <= 32);
     QCOMPARE(small.pixels, bits.pixels);
     QCOMPARE(qRound(small.natural.width()), qRound(bits.natural.width()));
+}
+
+void TestPictures::aJpegXrInsideAPublicationDecodesToo()
+{
+    // The case that actually matters, and the one a suffix test cannot reach: a
+    // Serif publication keeps its bitmaps *inside* the `.ppp`, so the importer
+    // carries each one out as a `data:` URI and `read()`'s look at the file
+    // extension never sees them. Measured on
+    // `documents/pagepublisher/horror-sig/horrorSIG.ppp` in Jan's archive: 17
+    // pictures, 15 PNG, one JPEG, and one JPEG XR — and that one arrives
+    // labelled `application/octet-stream`, because `tools/ppp-read.py` guesses
+    // the media type with Python's `mimetypes` and `mimetypes` has never heard
+    // of `.wdp`. So the label is no evidence and the bytes are all there is.
+    const QByteArray png = QByteArrayLiteral("\x89PNG\r\n\x1a\n");
+    QVERIFY(!JxrDecode::looksLikeJxr(png));
+    QVERIFY(!JxrDecode::looksLikeJxr(QByteArray("II*\0", 4))); // a TIFF, not this
+    QVERIFY(!JxrDecode::looksLikeJxr(QByteArray()));
+
+    if (m_jxrFixture.isEmpty())
+        QSKIP("no real .wdp to read: ~/serif-archive is not on this machine and "
+              "$PAGEDESIGNER_WDP_FIXTURE is unset");
+
+    QFile file(m_jxrFixture);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray bytes = file.readAll();
+    QVERIFY(!bytes.isEmpty());
+    QVERIFY2(JxrDecode::looksLikeJxr(bytes), "a .wdp Serif wrote is not recognised by its bytes");
+
+    if (!JxrDecode::isSupported())
+        QSKIP("built without jxrlib, so .wdp does not decode in this build");
+
+    // The media type the importer really produces for one of these, not a
+    // flattering one: if the sniff ever stops working, this is the test that
+    // notices.
+    const QString uri = QStringLiteral("data:application/octet-stream;base64,")
+                        + QString::fromLatin1(bytes.toBase64());
+
+    const Bits embedded = readDataUri(uri);
+    QVERIFY2(embedded.error.isEmpty(), qPrintable(embedded.error));
+    QVERIFY(!embedded.isNull());
+
+    // And it is the same picture the file route produces, which is the whole
+    // claim: one decoder over one bitstream, reached two ways. The file route
+    // is the one compared against `JxrDecApp` above, so equality here inherits
+    // that.
+    const Bits asFile = read(m_jxrFixture);
+    QVERIFY2(asFile.error.isEmpty(), qPrintable(asFile.error));
+    QCOMPARE(embedded.pixels, asFile.pixels);
+    QCOMPARE(qRound(embedded.natural.width()), qRound(asFile.natural.width()));
+    QCOMPARE(qRound(embedded.natural.height()), qRound(asFile.natural.height()));
+    QCOMPARE(embedded.image.format(), asFile.image.format());
+    QCOMPARE(embedded.image, asFile.image);
+
+    // A hint scales the embedded one too, and leaves its measurements alone.
+    const Bits small = readDataUri(uri, QSize(24, 24));
+    QVERIFY2(small.error.isEmpty(), qPrintable(small.error));
+    QVERIFY(small.image.width() <= 24 && small.image.height() <= 24);
+    QCOMPARE(small.pixels, asFile.pixels);
+
+    // Half a picture out of a container fails the same way a half-written file
+    // does, and says which picture rather than nothing.
+    const QString cut = QStringLiteral("data:application/octet-stream;base64,")
+                        + QString::fromLatin1(bytes.left(bytes.size() / 3).toBase64());
+    const Bits broken = readDataUri(cut);
+    QVERIFY2(broken.isNull(), "a third of a .wdp decoded as a whole picture");
+    QVERIFY2(broken.error.contains(QStringLiteral("embedded picture")),
+             qPrintable(QStringLiteral("an embedded picture has to say it was one: %1")
+                            .arg(broken.error)));
 }
 
 void TestPictures::aBrokenJpegXrSaysSoRatherThanPlacingNothing()
