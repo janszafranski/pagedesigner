@@ -324,16 +324,26 @@ QVector<Sheet> sheets(const Doc::Publication *publication, const Job &job,
     if (setup.mode == Doc::Impose::Mode::None) {
         // One page per sheet, in the order the job asked for them — which is
         // not the imposition's order when the range was reversed or custom.
+        // Everything else is `Doc::Impose::imposeNone()`, the sheet bigger
+        // than the page included: a Standard imposition onto chosen paper
+        // centres the page on it, which is what keeps the crop marks
+        // symmetrical.
+        const QSizeF trim = setup.pageSize.isValid() && !setup.pageSize.isEmpty()
+                                ? setup.pageSize
+                                : publication->setup().size();
+        const QSizeF onSheet = setup.sheetSize.isValid() && !setup.sheetSize.isEmpty()
+                                   ? setup.sheetSize
+                                   : trim;
         for (int page : wanted) {
             Doc::Impose::Sheet layout;
-            layout.size = setup.pageSize.isValid() && !setup.pageSize.isEmpty()
-                              ? setup.pageSize
-                              : publication->setup().size();
+            layout.size = onSheet;
             layout.paper = layouts.size();
             layout.front = true;
             Doc::Impose::Place place;
             place.page = page;
-            place.rect = QRectF(QPointF(0, 0), layout.size);
+            place.rect = QRectF(QPointF((onSheet.width() - trim.width()) / 2.0,
+                                        (onSheet.height() - trim.height()) / 2.0),
+                                trim);
             layout.places.append(place);
             layouts.append(layout);
         }
@@ -413,6 +423,16 @@ QVector<Sheet> sheets(const Doc::Publication *publication, const Job &job,
     }
 
     return out;
+}
+
+QString impositionError(const Doc::Publication *publication, const Job &job)
+{
+    if (!publication || publication->pageCount() == 0)
+        return {};
+    const Doc::Impose::Setup setup = job.impositionFor(publication);
+    if (setup.mode == Doc::Impose::Mode::None)
+        return {}; // `sheets()` imposes that one itself and cannot fail at it.
+    return Doc::Impose::impose(setup, publication->pageCount()).error;
 }
 
 int paperCount(const QVector<Sheet> &sheets)

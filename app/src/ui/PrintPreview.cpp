@@ -1,12 +1,14 @@
 #include "PrintPreview.h"
 
 #include "../doc/Publication.h"
+#include "../doc/Units.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -202,8 +204,11 @@ void PrintPreview::buildToolBars()
                                QStringLiteral("Imposition"), this);
     m_impositionMode = new QComboBox(imposition);
     m_impositionMode->setObjectName(QStringLiteral("previewImposition"));
-    for (int i = 0; i <= int(Doc::Impose::Mode::Folded); ++i)
-        m_impositionMode->addItem(Doc::Impose::modeName(Doc::Impose::Mode(i)), i);
+    // The named setups rather than the bare modes: at print time the page size
+    // is already decided, so "Business card" and "Label" are the question a
+    // person has, and the grid behind them is the paper's arithmetic.
+    for (const Doc::Impose::Preset &preset : Doc::Impose::printPresets())
+        m_impositionMode->addItem(preset.name, preset.id);
     // No label in front of it: the five bars share one row (§14.27) and on a
     // laptop that row is about a thousand pixels, which is not enough for
     // five labels as well as their controls. The control that matters most
@@ -211,23 +216,73 @@ void PrintPreview::buildToolBars()
     m_impositionMode->setToolTip(QStringLiteral("How the pages are laid onto the sheet"));
     m_impositionMode->setMaximumWidth(150);
     imposition->addWidget(m_impositionMode);
+
+    m_sheet = new QComboBox(imposition);
+    m_sheet->setObjectName(QStringLiteral("previewSheet"));
+    // The sheet is every setup's business — a booklet's, a tiled poster's and
+    // a ganged card's alike — so it has no slot of its own to hide.
+    m_sheet->addItem(QStringLiteral("Sheet as set up"), QVariant::fromValue(QSizeF()));
+    for (const auto &choice : Doc::Impose::sheetChoices())
+        m_sheet->addItem(choice.first, QVariant::fromValue(choice.second));
+    m_sheet->setToolTip(QStringLiteral("The sheet of paper the pages are imposed onto"));
+    m_sheet->setMaximumWidth(150);
+    imposition->addWidget(m_sheet);
+
+    // The option controls. Each one belongs to some of the setups and to none
+    // of the others, which is what §14.27 means by the Imposition toolbar's
+    // contents changing with the mode. The *action* a toolbar makes for a
+    // widget is what carries its visibility; hiding the widget itself leaves
+    // the toolbar's own slot behind, which is an empty gap where a control
+    // used to be.
+    const auto slot = [imposition](QWidget *widget, const QString &name) {
+        QAction *action = imposition->addWidget(widget);
+        action->setObjectName(name);
+        return action;
+    };
+    const auto millimetres = [imposition](const QString &name, double most,
+                                          const QString &prefix, const QString &tip) {
+        auto *box = new QDoubleSpinBox(imposition);
+        box->setObjectName(name);
+        box->setRange(0, most);
+        box->setDecimals(1);
+        box->setPrefix(prefix);
+        box->setSuffix(QStringLiteral(" mm"));
+        box->setToolTip(tip);
+        return box;
+    };
+
     m_across = new QSpinBox(imposition);
     m_across->setObjectName(QStringLiteral("previewAcross"));
     m_across->setRange(1, 20);
     m_across->setPrefix(QStringLiteral("× "));
     m_across->setToolTip(QStringLiteral("How many across the sheet"));
-    // The *action* a toolbar makes for a widget is what carries its
-    // visibility; hiding the widget itself leaves the toolbar's own slot
-    // behind, which is an empty gap where a control used to be.
-    m_acrossAction = imposition->addWidget(m_across);
-    m_acrossAction->setObjectName(QStringLiteral("previewAcrossSlot"));
+    m_acrossAction = slot(m_across, QStringLiteral("previewAcrossSlot"));
     m_down = new QSpinBox(imposition);
     m_down->setObjectName(QStringLiteral("previewDown"));
     m_down->setRange(1, 20);
     m_down->setPrefix(QStringLiteral("↓ "));
     m_down->setToolTip(QStringLiteral("How many down the sheet"));
-    m_downAction = imposition->addWidget(m_down);
-    m_downAction->setObjectName(QStringLiteral("previewDownSlot"));
+    m_downAction = slot(m_down, QStringLiteral("previewDownSlot"));
+
+    m_gapX = millimetres(QStringLiteral("previewGapX"), 100, QStringLiteral("↔ "),
+                         QStringLiteral("The gap between the columns"));
+    m_gapXAction = slot(m_gapX, QStringLiteral("previewGapXSlot"));
+    m_gapY = millimetres(QStringLiteral("previewGapY"), 100, QStringLiteral("↕ "),
+                         QStringLiteral("The gap between the rows"));
+    m_gapYAction = slot(m_gapY, QStringLiteral("previewGapYSlot"));
+
+    m_skip = new QSpinBox(imposition);
+    m_skip->setObjectName(QStringLiteral("previewSkip"));
+    m_skip->setRange(0, 400);
+    m_skip->setPrefix(QStringLiteral("skip "));
+    m_skip->setToolTip(QStringLiteral("Leave this many regions of the first sheet empty — "
+                                      "the label sheet already partly peeled off"));
+    m_skipAction = slot(m_skip, QStringLiteral("previewSkipSlot"));
+
+    m_overlap = millimetres(QStringLiteral("previewOverlap"), 200, QStringLiteral("⇥ "),
+                            QStringLiteral("How much each tile overlaps the one before "
+                                           "it, to butt them together"));
+    m_overlapAction = slot(m_overlap, QStringLiteral("previewOverlapSlot"));
     m_bars.insert(imposition->objectName(), imposition);
 
     // --- Page Marks ---
@@ -410,28 +465,33 @@ void PrintPreview::buildToolBars()
     });
     connect(close, &QAction::triggered, this, [this] { Q_EMIT closed(); });
 
-    connect(m_impositionMode, &QComboBox::currentIndexChanged, this, [this] {
+    // Choosing a setup, or the paper it is imposed onto, re-works the options
+    // it computes for itself — the grid a card gangs up in is the paper's
+    // arithmetic, so new paper means a new grid. Typing in an option afterwards
+    // keeps it.
+    const auto setupChosen = [this] {
         if (m_updating)
             return;
-        m_job.overrideImposition = true;
-        m_job.imposition = m_publication ? m_publication->setup().impositionSetup()
-                                         : Doc::Impose::Setup();
-        m_job.imposition.mode = Doc::Impose::Mode(m_impositionMode->currentData().toInt());
-        m_job.imposition.across = m_across->value();
-        m_job.imposition.down = m_down->value();
+        showImpositionDefaults();
+        readImpositionBar();
         refreshImpositionBar();
         rebuildSheets();
-    });
-    const auto gridChanged = [this] {
+    };
+    connect(m_impositionMode, &QComboBox::currentIndexChanged, this,
+            [setupChosen] { setupChosen(); });
+    connect(m_sheet, &QComboBox::currentIndexChanged, this, [setupChosen] { setupChosen(); });
+
+    const auto optionChanged = [this] {
         if (m_updating)
             return;
-        m_job.overrideImposition = true;
-        m_job.imposition.across = m_across->value();
-        m_job.imposition.down = m_down->value();
+        readImpositionBar();
         rebuildSheets();
     };
-    connect(m_across, &QSpinBox::valueChanged, this, [gridChanged] { gridChanged(); });
-    connect(m_down, &QSpinBox::valueChanged, this, [gridChanged] { gridChanged(); });
+    connect(m_across, &QSpinBox::valueChanged, this, [optionChanged] { optionChanged(); });
+    connect(m_down, &QSpinBox::valueChanged, this, [optionChanged] { optionChanged(); });
+    connect(m_skip, &QSpinBox::valueChanged, this, [optionChanged] { optionChanged(); });
+    for (QDoubleSpinBox *box : {m_gapX, m_gapY, m_overlap})
+        connect(box, &QDoubleSpinBox::valueChanged, this, [optionChanged] { optionChanged(); });
     connect(m_colour, &QComboBox::currentIndexChanged, this, [this] {
         if (m_updating)
             return;
@@ -466,11 +526,21 @@ void PrintPreview::setPublication(Doc::Publication *publication, const Out::Job 
         if (auto *action = findChild<QAction *>(pair.first))
             action->setChecked(pair.second);
     }
+    // The Imposition toolbar opens showing the imposition the job already has,
+    // which for a publication set up as a booklet or a sheet of cards is that
+    // publication's own.
     const Doc::Impose::Setup setup =
         publication ? job.impositionFor(publication) : Doc::Impose::Setup();
-    m_impositionMode->setCurrentIndex(int(setup.mode));
+    const int preset = m_impositionMode->findData(Doc::Impose::presetIdFor(setup));
+    m_impositionMode->setCurrentIndex(qMax(0, preset));
+    const int sheet = m_sheet->findData(QVariant::fromValue(setup.sheetSize));
+    m_sheet->setCurrentIndex(qMax(0, sheet));
     m_across->setValue(qMax(1, setup.across));
     m_down->setValue(qMax(1, setup.down));
+    m_gapX->setValue(Units::fromPoints(setup.gapX, Units::Unit::Millimetres));
+    m_gapY->setValue(Units::fromPoints(setup.gapY, Units::Unit::Millimetres));
+    m_skip->setValue(setup.skip);
+    m_overlap->setValue(Units::fromPoints(setup.overlap, Units::Unit::Millimetres));
     m_colour->setCurrentIndex(int(job.colour));
 
     m_plate->clear();
@@ -490,14 +560,82 @@ void PrintPreview::setPublication(Doc::Publication *publication, const Out::Job 
     rebuildSheets();
 }
 
+Doc::Impose::Preset PrintPreview::currentPreset() const
+{
+    const Doc::Impose::Preset *preset =
+        Doc::Impose::printPreset(m_impositionMode->currentData().toString());
+    return preset ? *preset : Doc::Impose::Preset();
+}
+
 void PrintPreview::refreshImpositionBar()
 {
     // The Imposition toolbar's own contents change with the mode, which is
     // what makes it a context toolbar by another name (§14.27).
-    const auto mode = Doc::Impose::Mode(m_impositionMode->currentData().toInt());
+    const Doc::Impose::Mode mode = currentPreset().mode;
     const bool grid = mode == Doc::Impose::Mode::NUp || mode == Doc::Impose::Mode::StepRepeat;
     m_acrossAction->setVisible(grid);
     m_downAction->setVisible(grid);
+    m_gapXAction->setVisible(grid);
+    m_gapYAction->setVisible(grid);
+    m_skipAction->setVisible(grid);
+    m_overlapAction->setVisible(mode == Doc::Impose::Mode::Tiled);
+}
+
+void PrintPreview::showImpositionDefaults()
+{
+    const Doc::Impose::Preset preset = currentPreset();
+    // Tiling is the one imposition that cannot work a sheet out for itself —
+    // a poster has no idea what paper it is being cut up onto — so choosing it
+    // with no sheet named chooses the default paper rather than failing.
+    if (preset.mode == Doc::Impose::Mode::Tiled && m_sheet->currentIndex() == 0
+        && impositionSheet().isEmpty()) {
+        const int a4 = m_sheet->findData(QVariant::fromValue(
+            QSizeF(Units::pointsFrom(210, Units::Unit::Millimetres),
+                   Units::pointsFrom(297, Units::Unit::Millimetres))));
+        if (a4 >= 0) {
+            m_updating = true;
+            m_sheet->setCurrentIndex(a4);
+            m_updating = false;
+        }
+    }
+
+    const Doc::Impose::Setup setup = Doc::Impose::setupFor(
+        preset, m_publication ? m_publication->setup().size() : QSizeF(), impositionSheet());
+    m_updating = true;
+    m_across->setValue(qMax(1, setup.across));
+    m_down->setValue(qMax(1, setup.down));
+    m_gapX->setValue(Units::fromPoints(setup.gapX, Units::Unit::Millimetres));
+    m_gapY->setValue(Units::fromPoints(setup.gapY, Units::Unit::Millimetres));
+    m_overlap->setValue(Units::fromPoints(setup.overlap, Units::Unit::Millimetres));
+    m_skip->setValue(0);
+    m_updating = false;
+}
+
+void PrintPreview::readImpositionBar()
+{
+    Doc::Impose::Setup setup = Doc::Impose::setupFor(
+        currentPreset(), m_publication ? m_publication->setup().size() : QSizeF(),
+        impositionSheet());
+    // The controls, not the preset's defaults: the preset wrote those into the
+    // controls when it was chosen and a person may have typed over them since.
+    setup.across = m_across->value();
+    setup.down = m_down->value();
+    setup.gapX = Units::pointsFrom(m_gapX->value(), Units::Unit::Millimetres);
+    setup.gapY = Units::pointsFrom(m_gapY->value(), Units::Unit::Millimetres);
+    setup.skip = m_skip->value();
+    setup.overlap = Units::pointsFrom(m_overlap->value(), Units::Unit::Millimetres);
+    m_job.imposition = setup;
+    m_job.overrideImposition = true;
+}
+
+QSizeF PrintPreview::impositionSheet() const
+{
+    const QSizeF chosen = m_sheet->currentData().toSizeF();
+    if (!chosen.isEmpty())
+        return chosen;
+    // "Sheet as set up" is the publication's own, which a plain publication
+    // does not have — and then the setup works one out or says it cannot.
+    return m_publication ? m_publication->setup().impositionSetup().sheetSize : QSizeF();
 }
 
 void PrintPreview::rebuildSheets()
@@ -552,7 +690,14 @@ QString PrintPreview::caption() const
 void PrintPreview::updateCaption()
 {
     if (m_sheets.isEmpty()) {
-        m_caption->setText(QStringLiteral("Nothing to print"));
+        // An imposition that will not work produces no sheets, and so does an
+        // empty page range. Saying "nothing to print" to someone who has just
+        // asked for four cards across a sheet three fit on is telling them the
+        // wrong thing.
+        const QString why = Out::impositionError(m_shown, m_job);
+        m_caption->setText(why.isEmpty()
+                               ? QStringLiteral("Nothing to print")
+                               : QStringLiteral("Cannot impose: %1").arg(why));
         return;
     }
     const Out::Sheet &sheet = m_sheets.at(m_current);

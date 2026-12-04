@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QPair>
 #include <QRectF>
+#include <QSize>
 #include <QSizeF>
 #include <QString>
 #include <QVector>
@@ -136,6 +138,13 @@ struct Result
 /** Impose @a pageCount pages according to @a setup. */
 Result impose(const Setup &setup, int pageCount);
 
+/** How many of @a page fit across and down @a sheet, with @a gapX and @a gapY
+ *  between them and @a marginX, @a marginY left at the edges. Zero in a
+ *  direction where not even one fits. This is `X5` p. 34's Auto layout: a
+ *  grid nobody typed in, worked out from the paper. */
+QSize gridThatFits(const QSizeF &page, const QSizeF &sheet, double gapX = 0, double gapY = 0,
+                   double marginX = 0, double marginY = 0);
+
 /** The reader's view of a booklet: the page order as it is read, rather than
  *  as it is printed — 1 alone, then 2-3, 4-5, and so on. This is what the
  *  Pages panel and facing-pages view show, and it is *not* the imposition.
@@ -184,6 +193,52 @@ const QVector<Stock> &allStock();
 const Stock *stock(const QString &id);
 /** The setup @a entry implies, for a publication using it. */
 Setup setupFor(const Stock &entry);
+
+// ----------------------------------------------------------------- presets
+
+/** A named imposition, offered at print time.
+ *
+ *  Page setup chooses a *stock*: a card of this size, ganged this way. Print
+ *  time chooses one of these instead, because by then the page size is already
+ *  decided and the only open question is how the pages are laid onto the paper
+ *  (`X5` p. 249). They are §14.27's list of Imposition toolbar entries, and
+ *  the toolbar and the Print dialog both build themselves out of this table so
+ *  that the two cannot offer different impositions. */
+struct Preset
+{
+    QString id;
+    QString name;
+    Mode mode = Mode::None;
+    /** 0 in either direction means "as many as fit the sheet", which is what a
+     *  card or a label asks for: the grid is the paper's arithmetic, not
+     *  something a person should have to type. */
+    int across = 0;
+    int down = 0;
+    double gapX = 0;
+    double gapY = 0;
+    int panels = 2;
+    double overlap = 0;
+
+    bool fitsGridToSheet() const { return across <= 0 || down <= 0; }
+};
+
+/** Every print-time preset, in §14.27's order. */
+const QVector<Preset> &printPresets();
+/** The sheets a print-time imposition can be imposed onto, named: the paper
+ *  sizes, each with its landscape form as an entry of its own, because which
+ *  way round the paper goes decides how many cards fit on it and how many
+ *  tiles a banner takes. */
+const QVector<QPair<QString, QSizeF>> &sheetChoices();
+/** The preset @a id names, or nullptr. */
+const Preset *printPreset(const QString &id);
+/** Which preset @a setup is — what the toolbar shows for a publication's own
+ *  imposition. Empty when the setup is one no preset describes. */
+QString presetIdFor(const Setup &setup);
+/** The setup @a preset asks for, for a publication of @a pageSize printed onto
+ *  @a sheetSize. An empty sheet leaves the modes that can work a sheet out
+ *  (booklets, folds, a typed-in grid) to work it out, and leaves tiling
+ *  without one — which `impose()` then refuses rather than guessing. */
+Setup setupFor(const Preset &preset, const QSizeF &pageSize, const QSizeF &sheetSize = {});
 
 } // namespace Impose
 } // namespace Doc

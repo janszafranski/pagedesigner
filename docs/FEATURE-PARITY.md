@@ -275,14 +275,34 @@ context toolbar, which is where `P3` put it.
       context toolbar too. `P9` added the setup step **before** the
       publication: the Startup Assistant's New Publication route, which is
       where X9 puts it. Ticked.
-- [ ] **Auto-imposition** setups (`X5` p. 33): small publications (business cards, labels), folded (booklets, greetings cards), large (banners, posters) — with the imposition honoured at print time
+- [x] **Auto-imposition** setups (`X5` p. 33): small publications (business cards, labels), folded (booklets, greetings cards), large (banners, posters) — with the imposition honoured at print time
       <br>`P2`: the setups are there and the imposition is computed and previewed
       — booklets and books (side and top fold), N-up and step-and-repeat for
       cards and labels, tiling for banners and posters, and panels for folded
       leaflets, over a stock table of paper sizes, Avery label codes, card and
       leaflet types. A 32-page booklet imposes to 8 sheets in the right order
       (`app/tests/tst_imposition.cpp`) and View ▸ Booklet View shows it.
-      **Honouring it at print time is `P8`**, which is why this is not ticked.
+      <br>`P8` made printing honour it: `Out::sheets()` imposes the
+      publication, `Out::paintSheet()` places and turns each page on the
+      sheet, and the printer path is those two functions and no third one —
+      so a 32-page booklet prints as sixteen sides of eight sheets
+      (`tst_publish::aThirtyTwoPageBookletPrintsSixteenSidesOfEightSheets`).
+      <br>**JAN-224** finished the other half of the line, which was
+      *choosing* an imposition at print time. `X5` p. 249 is explicit that a
+      publication set up as plain pages can still be imposed, and §14.27's
+      Imposition toolbar names the setups: Standard, Book, Booklet, N-up,
+      Tiled, Gatefold, Z-fold, Business card, Label — now a table in
+      `Doc::Impose::printPresets()` that the toolbar and the Print dialog's
+      Layout tab both build themselves out of, with the sheet to impose onto
+      and the options each setup uses (the grid, the gutters, the part-used
+      label sheet, the tile overlap). A card or a label sheet works its own
+      grid out from the paper (`gridThatFits()`), so nobody types 2 × 5; an
+      imposition that will not fit says why instead of printing nothing
+      (`Out::impositionError()`). Driven in the running window by
+      `tst_window::thePrintPreviewIsAModeWithItsOwnToolbars`, and on paper by
+      `tst_publish::plainPagesAreGangedUpOntoTheSheetChosenAtPrintTime` and
+      `aPosterIsTiledOntoTheSheetChosenAtPrintTime`, which count the ink in
+      each region of the imposed sheet. Ticked.
 - [x] Open, save, Save As; recent file history
 - [x] **Save a publication as a template**
       <br>`P9`: a template is a `.pagc` in the session data directory and
