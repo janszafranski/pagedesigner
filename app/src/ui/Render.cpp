@@ -692,6 +692,30 @@ void paintContent(QPainter &p, const Doc::Publication *publication, const PageOb
         break;
     }
 
+    case ObjectType::Table:
+    case ObjectType::Calendar:
+        // A table's fills and rules are its cells' own, so the object's fill
+        // and line are not drawn round it: one would print behind every cell
+        // and the other would double the outer border. Drawn in
+        // RenderContent.cpp (parity F).
+        paintTable(p, publication, o, options);
+        break;
+
+    case ObjectType::Chart:
+        if (hasFill)
+            p.fillRect(v, brush);
+        paintChart(p, publication, o, options);
+        if (hasLine) {
+            QPainterPath outline;
+            outline.addRect(v);
+            stroke(outline);
+        }
+        break;
+
+    case ObjectType::Connector:
+        paintConnector(p, publication, o, options);
+        break;
+
     case ObjectType::TextFrame:
     case ObjectType::ArtisticText: {
         // A text frame's own background: a solid colour, a gradient or a

@@ -84,6 +84,18 @@ void paintStory(QPainter &p, const Doc::Publication *publication, const Doc::Pag
 void paintPathText(QPainter &p, const Doc::Publication *publication,
                    const Doc::PageObject &object, const Options &options);
 
+/** A table, or a calendar — which is a table (`X9` p. 74), so there is one
+ *  painter for both and no calendar painter at all. Defined in
+ *  RenderContent.cpp with the rest of section F's drawing. */
+void paintTable(QPainter &p, const Doc::Publication *publication, const Doc::PageObject &o,
+                const Options &options);
+/** A chart. The geometry comes from `Content::layout()`; this fills it. */
+void paintChart(QPainter &p, const Doc::Publication *publication, const Doc::PageObject &o,
+                const Options &options);
+/** A connector, along the route `Publication::syncConnectors()` worked out. */
+void paintConnector(QPainter &p, const Doc::Publication *publication,
+                    const Doc::PageObject &o, const Options &options);
+
 /** One object. */
 void paintObject(QPainter &p, const Doc::Publication *publication, const Doc::PageObject &o,
                  const Options &options);

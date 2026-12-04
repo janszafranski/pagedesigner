@@ -72,6 +72,7 @@ set(APP_SOURCES
     src/content/Toc.h
     src/doc/Arrange.cpp
     src/doc/Colours.cpp
+    src/doc/Content.cpp
     src/doc/Curve.cpp
     src/doc/Curve.h
     src/doc/Effects.cpp
@@ -171,6 +172,7 @@ set(APP_SOURCES
     src/ui/PictureDialogs.cpp
     src/ui/PictureDialogs.h
     src/ui/Render.cpp
+    src/ui/RenderContent.cpp
     src/ui/Render.h
     src/ui/Ruler.cpp
     src/ui/Ruler.h)

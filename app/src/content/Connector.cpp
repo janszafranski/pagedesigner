@@ -326,7 +326,11 @@ QVector<QPointF> routePoints(const Connector &connector, const ConnectorEnd &fro
 QPainterPath route(const Connector &connector, const ConnectorEnd &from,
                    const ConnectorEnd &to)
 {
-    const QVector<QPointF> points = routePoints(connector, from, to);
+    return pathThrough(connector, routePoints(connector, from, to));
+}
+
+QPainterPath pathThrough(const Connector &connector, const QVector<QPointF> &points)
+{
     QPainterPath path;
     if (points.isEmpty())
         return path;

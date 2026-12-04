@@ -48,6 +48,10 @@ const TypeRow kTypes[] = {
     {ObjectType::SmartShape, "shape", "Smart shape"},
     {ObjectType::Curves, "curve", "Curve"},
     {ObjectType::QrCode, "qr-code", "QR code"},
+    {ObjectType::Table, "table", "Table"},
+    {ObjectType::Chart, "chart", "Chart"},
+    {ObjectType::Calendar, "calendar", "Calendar"},
+    {ObjectType::Connector, "connector", "Connector"},
 };
 
 QString colourToJson(const QColor &c)
@@ -375,6 +379,14 @@ void PageObject::scaleGeometry(double sx, double sy)
     // frame has to carry it along or the picture jumps as the handle is
     // dragged (`P5`, parity G).
     picture.pan = QPointF(picture.pan.x() * sx, picture.pan.y() * sy);
+    // A table's rows and columns are its own, so dragging a handle scales
+    // them rather than leaving a 3cm table inside a 6cm box.
+    if (hasTable() && !table.isEmpty()) {
+        const QSizeF was = table.size();
+        table.scaleTo(QSizeF(was.width() * sx, was.height() * sy));
+    }
+    for (QPointF &point : connectorRoute)
+        point = QPointF(point.x() * sx, point.y() * sy);
 }
 
 QTransform PageObject::transform() const
@@ -425,6 +437,18 @@ QPainterPath PageObject::localPath() const
         break;
     case ObjectType::Curves:
         path = curve.path();
+        break;
+    case ObjectType::Connector:
+        // The route itself, so the hit test follows the line a person can see
+        // rather than the rectangle around it. An unrouted connector — one
+        // read from a file before `syncConnectors()` has run — falls back to
+        // its box's diagonal, which is where its two ends are.
+        if (connectorRoute.size() >= 2) {
+            path = Content::pathThrough(connector, connectorRoute);
+        } else {
+            path.moveTo(0, 0);
+            path.lineTo(size.width(), size.height());
+        }
         break;
     case ObjectType::Ellipse:
         path.addEllipse(QRectF(QPointF(0, 0), size));
@@ -495,8 +519,11 @@ bool PageObject::contains(const QPointF &point) const
         return plain.contains(back.map(point));
     }
 
-    if (type == ObjectType::Curves || type == ObjectType::SmartShape || mesh.isOn()
-        || !clip.isEmpty()) {
+    // A connector joins the three shapes whose hit test is their outline
+    // rather than their box: it has no fill, so clicking the empty triangle
+    // inside an elbow must not select it (parity F).
+    if (type == ObjectType::Curves || type == ObjectType::SmartShape
+        || type == ObjectType::Connector || mesh.isOn() || !clip.isEmpty()) {
         QPainterPath path = localPath();
         path.translate(b.topLeft());
         if (fill.isSet() && path.contains(point))
@@ -534,6 +561,20 @@ bool PageObject::contains(const QPointF &point) const
         }
         return b.contains(point);
     }
+}
+
+Content::BuiltCalendar PageObject::builtCalendar() const
+{
+    Content::BuiltCalendar built;
+    built.table = table;
+    built.days = calendarDays;
+    return built;
+}
+
+void PageObject::setBuiltCalendar(const Content::BuiltCalendar &built)
+{
+    table = built.table;
+    calendarDays = built.days;
 }
 
 QJsonObject PageObject::toJson() const
@@ -654,6 +695,44 @@ QJsonObject PageObject::toJson() const
         }
         o[QStringLiteral("style")] = s;
     }
+
+    // --- the `P7` structured content (parity F) ---------------------------
+    // Each is written only when it is the object's own: a rectangle does not
+    // carry an empty table, and a file written before this phase reads back
+    // identically.
+    if (hasTable() && !table.isEmpty())
+        o[QStringLiteral("table")] = table.toJson();
+    if (type == ObjectType::Calendar) {
+        o[QStringLiteral("calendar")] = calendar.toJson();
+        QJsonArray days;
+        for (const Content::CalendarDay &day : calendarDays)
+            days.append(day.toJson());
+        o[QStringLiteral("calendarDays")] = days;
+    }
+    if (type == ObjectType::Chart)
+        o[QStringLiteral("chart")] = chart.toJson();
+    if (type == ObjectType::Connector) {
+        o[QStringLiteral("connector")] = connector.toJson();
+        QJsonArray route;
+        for (const QPointF &point : connectorRoute) {
+            route.append(point.x());
+            route.append(point.y());
+        }
+        o[QStringLiteral("connectorRoute")] = route;
+    }
+    if (!connectionPoints.isEmpty()) {
+        QJsonArray points;
+        for (const Content::ConnectionPoint &point : connectionPoints)
+            points.append(point.toJson());
+        o[QStringLiteral("connectionPoints")] = points;
+    }
+    if (generated == Generated::Contents) {
+        o[QStringLiteral("generated")] = QStringLiteral("contents");
+        o[QStringLiteral("toc")] = toc.toJson();
+    } else if (generated == Generated::Index) {
+        o[QStringLiteral("generated")] = QStringLiteral("index");
+        o[QStringLiteral("index")] = index.toJson();
+    }
     return o;
 }
 
@@ -741,6 +820,36 @@ PageObject PageObject::fromJson(const QJsonObject &o)
         st.columns = qMax(1, s.value(QStringLiteral("columns")).toInt(1));
         st.columnGap = s.value(QStringLiteral("columnGap")).toDouble(st.columnGap);
         obj.style = st;
+    }
+
+    if (o.contains(QStringLiteral("table")))
+        obj.table = Content::Table::fromJson(o.value(QStringLiteral("table")).toObject());
+    if (o.contains(QStringLiteral("calendar")))
+        obj.calendar =
+            Content::CalendarSettings::fromJson(o.value(QStringLiteral("calendar")).toObject());
+    for (const QJsonValue &v : o.value(QStringLiteral("calendarDays")).toArray())
+        obj.calendarDays.append(Content::CalendarDay::fromJson(v.toObject()));
+    if (o.contains(QStringLiteral("chart")))
+        obj.chart = Content::Chart::fromJson(o.value(QStringLiteral("chart")).toObject());
+    if (o.contains(QStringLiteral("connector")))
+        obj.connector =
+            Content::Connector::fromJson(o.value(QStringLiteral("connector")).toObject());
+    {
+        const QJsonArray route = o.value(QStringLiteral("connectorRoute")).toArray();
+        for (int i = 0; i + 1 < route.size(); i += 2)
+            obj.connectorRoute.append(QPointF(route.at(i).toDouble(),
+                                              route.at(i + 1).toDouble()));
+    }
+    for (const QJsonValue &v : o.value(QStringLiteral("connectionPoints")).toArray())
+        obj.connectionPoints.append(Content::ConnectionPoint::fromJson(v.toObject()));
+    const QString generatedToken = o.value(QStringLiteral("generated")).toString();
+    if (generatedToken == QLatin1String("contents")) {
+        obj.generated = Generated::Contents;
+        obj.toc = Content::TocSettings::fromJson(o.value(QStringLiteral("toc")).toObject());
+    } else if (generatedToken == QLatin1String("index")) {
+        obj.generated = Generated::Index;
+        obj.index =
+            Content::IndexSettings::fromJson(o.value(QStringLiteral("index")).toObject());
     }
     return obj;
 }
@@ -2484,6 +2593,22 @@ QJsonObject Publication::toJson() const
     }
     if (m_cmsSettings != Ink::CmsSettings())
         root[QStringLiteral("colourManagement")] = m_cmsSettings.toJson();
+
+    // --- structured content (parity F) ---
+    // The events, the saved AutoFormats and the merge list are the
+    // publication's for the same reason the palette is: §9.15 says the event
+    // types are switchable per publication, a format saved from one table is
+    // offered to the next, and a merge list that had to be found again every
+    // time the file was opened would be a merge list nobody used twice.
+    root[QStringLiteral("events")] = m_events.toJson();
+    if (!m_tableFormats.isEmpty()) {
+        QJsonArray formats;
+        for (const Content::TableFormat &f : m_tableFormats)
+            formats.append(f.toJson());
+        root[QStringLiteral("tableFormats")] = formats;
+    }
+    if (!m_merge.isEmpty())
+        root[QStringLiteral("merge")] = m_merge.toJson();
     return root;
 }
 
@@ -2646,6 +2771,22 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
         Ink::CmsSettings::fromJson(root.value(QStringLiteral("colourManagement")).toObject());
     // The engine is a cache of the settings, so it goes when they do.
     m_cms.reset();
+
+    // --- structured content (parity F) ---
+    m_events = root.contains(QStringLiteral("events"))
+        ? Content::EventStore::fromJson(root.value(QStringLiteral("events")).toObject())
+        : Content::EventStore::defaults();
+    m_tableFormats.clear();
+    for (const QJsonValue &v : root.value(QStringLiteral("tableFormats")).toArray()) {
+        const Content::TableFormat format = Content::TableFormat::fromJson(v.toObject());
+        if (!format.name.isEmpty())
+            m_tableFormats.append(format);
+    }
+    m_merge = Content::MergeData::fromJson(root.value(QStringLiteral("merge")).toObject());
+    // A connector read from a file has its route rebuilt from the shapes it
+    // joins rather than trusted: the shapes may have been moved by a hand
+    // edit, and the route is derived either way.
+    syncConnectors();
 
     Q_EMIT currentPageChanged(m_current);
     Q_EMIT editingMasterChanged(m_editingMaster);

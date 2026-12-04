@@ -52,6 +52,23 @@ private Q_SLOTS:
     void repeatedObjectsAreFoundAndPromoted();
     void landscapeTurnsTheMarginsWithThePage();
     void everythingNewSurvivesAJsonRoundTrip();
+
+    // --- P7: the structured content (parity F) ---
+    void aTableOnAPageTakesItsOwnSize();
+    void typingInACellGrowsTheRow();
+    void aTableFormatCanBeSavedWithThePublication();
+    void frameTextBecomesATableAndComesBack();
+    void aChartReadsATableElsewhereInThePublication();
+    void aCalendarRebuildsWhenTheEventsChange();
+    void aConnectorFollowsTheShapesItJoins();
+    void connectionPointsAreTheObjectsOwn();
+    void aContentsListIsCollectedFromTheHeadingStyles();
+    void anIndexIsCollectedFromTheMarks();
+    void generatedTextUpdatesInPlace();
+    void aMergeOf500RecordsProduces500Records();
+    void aMergeToLabelsTilesTheSheet();
+    void theContentModelSurvivesAJsonRoundTrip();
+    void contentOperationsAreUndone();
 };
 
 void TestModel::aNewPublicationIsOnePageOfA4()
@@ -1191,5 +1208,717 @@ void TestModel::everythingNewSurvivesAJsonRoundTrip()
     QVERIFY(legacy.setup().gridSpacing > 0);
 }
 
-QTEST_APPLESS_MAIN(TestModel)
+// ---------------------------------------------- P7: the structured content ---
+
+namespace {
+
+/** A publication with one page and nothing on it, for the content tests. */
+Publication *freshPublication()
+{
+    return Publication::createDefault();
+}
+
+} // namespace
+
+void TestModel::aTableOnAPageTakesItsOwnSize()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    // A click rather than a drag: the table comes out at its natural size,
+    // and the object's box is that size rather than the click's zero one.
+    const QString id = doc->addTable(QRectF(QPointF(40, 50), QSizeF()), 4, 3);
+    QVERIFY(!id.isEmpty());
+    const PageObject *object = doc->object(id);
+    QVERIFY(object);
+    QCOMPARE(object->type, ObjectType::Table);
+    QVERIFY(object->hasTable());
+    QCOMPARE(object->table.rows(), 4);
+    QCOMPARE(object->table.columns(), 3);
+    QCOMPARE(object->box.topLeft(), QPointF(40, 50));
+    QCOMPARE(object->box.size(), object->table.size());
+    // A table carries no object fill or line: its cells carry both, and an
+    // object-level one would print twice.
+    QVERIFY(!object->fill.isSet());
+    QVERIFY(!object->line.isSet());
+    QCOMPARE(typeName(ObjectType::Table), QStringLiteral("Table"));
+
+    // A drag scales the table into the box it was dragged out as.
+    const QString dragged = doc->addTable(QRectF(0, 0, 200, 100), 2, 2);
+    QCOMPARE(doc->object(dragged)->box.size(), QSizeF(200, 100));
+    QCOMPARE(doc->object(dragged)->table.size(), QSizeF(200, 100));
+}
+
+void TestModel::typingInACellGrowsTheRow()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    const QString id = doc->addTable(QRectF(0, 0, 180, 60), 2, 2);
+    const double before = doc->object(id)->box.height();
+    QVERIFY(doc->setCellText(id, 0, 0, QStringLiteral("Heading")));
+    QCOMPARE(doc->tableOf(id)->cell(0, 0).text(), QStringLiteral("Heading"));
+
+    // More text than the row is tall grows the row, and the object's box with
+    // it — otherwise the handles would be round a table that has outgrown
+    // them.
+    QVERIFY(doc->setCellText(id, 1, 0,
+                             QStringLiteral("a good deal more text than one short row of a "
+                                            "narrow column can hold on a single line")));
+    QVERIFY(doc->object(id)->box.height() > before);
+    QCOMPARE(doc->object(id)->box.size(), doc->tableOf(id)->size());
+
+    // A formula gets its `=` whether or not it was typed.
+    QVERIFY(doc->setCellText(id, 0, 1, QStringLiteral("12")));
+    QVERIFY(doc->setCellFormula(id, 1, 1, QStringLiteral("B1*3")));
+    QCOMPARE(doc->tableOf(id)->cell(1, 1).formula, QStringLiteral("=B1*3"));
+    QCOMPARE(doc->tableOf(id)->value(1, 1).number, 36.0);
+    QCOMPARE(doc->recalculateTables(), 0);
+    // Cells and tables that are not there are refused rather than crashed on.
+    QVERIFY(!doc->setCellText(id, 99, 0, QStringLiteral("x")));
+    QVERIFY(!doc->setCellText(QStringLiteral("nope"), 0, 0, QStringLiteral("x")));
+}
+
+void TestModel::aTableFormatCanBeSavedWithThePublication()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    const QString id = doc->addTable(QRectF(0, 0, 200, 100), 4, 2);
+    QVERIFY(doc->applyTableFormat(id, QStringLiteral("Blue Banded")));
+    QCOMPARE(doc->tableOf(id)->formatName, QStringLiteral("Blue Banded"));
+    QVERIFY(doc->tableOf(id)->cell(0, 0).fill.isSet());
+
+    // §9.13's Save Format: a format taken from this table, kept with the
+    // publication and offered beside the presets.
+    Content::TableFormat mine =
+        Content::formatFromTable(*doc->tableOf(id), QStringLiteral("House Style"));
+    QVERIFY(doc->saveTableFormat(mine));
+    QVERIFY(doc->tableFormat(QStringLiteral("House Style")) != nullptr);
+    bool offered = false;
+    for (const Content::TableFormat &f : doc->tableFormats())
+        if (f.name == QLatin1String("House Style"))
+            offered = true;
+    QVERIFY(offered);
+    // A preset's name cannot be taken, and an unnamed format is refused.
+    mine.name = QStringLiteral("Ledger");
+    QVERIFY(!doc->saveTableFormat(mine));
+    mine.name.clear();
+    QVERIFY(!doc->saveTableFormat(mine));
+    QVERIFY(doc->removeTableFormat(QStringLiteral("House Style")));
+    QVERIFY(!doc->removeTableFormat(QStringLiteral("House Style")));
+}
+
+void TestModel::frameTextBecomesATableAndComesBack()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    const QString frameId = doc->addTextFrame(QRectF(30, 30, 300, 120));
+    {
+        Text::Story story = *doc->storyForFrame(frameId);
+        story.paragraphs.clear();
+        for (const QString &line : {QStringLiteral("Name\tTown"), QStringLiteral("Alice\tLeeds"),
+                                    QStringLiteral("Bob\tHull")}) {
+            Text::Paragraph p;
+            p.text = line;
+            Text::Run run;
+            run.length = line.size();
+            p.runs.append(run);
+            p.normalise();
+            story.paragraphs.append(p);
+        }
+        doc->setStory(story);
+    }
+    const QString storyId = doc->object(frameId)->storyId;
+
+    const QString tableId = doc->convertTextToTable(frameId, Content::Delimiter::Tab);
+    QVERIFY(!tableId.isEmpty());
+    QVERIFY(!doc->object(frameId));              // the frame has gone
+    QVERIFY(!doc->story(storyId));               // and its story with it
+    QCOMPARE(doc->tableOf(tableId)->rows(), 3);
+    QCOMPARE(doc->tableOf(tableId)->columns(), 2);
+    QCOMPARE(doc->tableOf(tableId)->cell(1, 1).text(), QStringLiteral("Leeds"));
+    QCOMPARE(doc->object(tableId)->box.topLeft(), QPointF(30, 30));
+
+    // And back the other way — §9.13's Convert Table to Text.
+    const QString backId = doc->convertTableToText(tableId, Content::Delimiter::Tab);
+    QVERIFY(!backId.isEmpty());
+    QVERIFY(!doc->object(tableId));
+    const Text::Story *back = doc->storyForFrame(backId);
+    QVERIFY(back);
+    QCOMPARE(back->plainText(), QStringLiteral("Name\tTown\nAlice\tLeeds\nBob\tHull"));
+
+    // An empty frame has nothing to convert.
+    const QString empty = doc->addTextFrame(QRectF(0, 0, 100, 40));
+    QVERIFY(doc->convertTextToTable(empty, Content::Delimiter::Tab).isEmpty());
+}
+
+void TestModel::aChartReadsATableElsewhereInThePublication()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    const QString tableId = doc->addTable(QRectF(0, 0, 200, 80), 2, 3);
+    doc->setCellText(tableId, 0, 0, QStringLiteral("Sales"));
+    doc->setCellText(tableId, 0, 1, QStringLiteral("10"));
+    doc->setCellText(tableId, 0, 2, QStringLiteral("20"));
+    doc->setCellText(tableId, 1, 0, QStringLiteral("Costs"));
+    doc->setCellText(tableId, 1, 1, QStringLiteral("4"));
+    doc->setCellText(tableId, 1, 2, QStringLiteral("6"));
+
+    const QString chartId =
+        doc->addChart(QRectF(0, 200, 300, 200), Content::ChartType::Column, tableId);
+    QVERIFY(!chartId.isEmpty());
+    {
+        Content::Chart chart = *doc->chartOf(chartId);
+        chart.firstRowIsHeader = false;
+        QVERIFY(doc->setChart(chartId, chart));
+    }
+    QCOMPARE(doc->chartSeries(chartId).size(), 2);
+    QCOMPARE(doc->chartSeries(chartId).at(0).name, QStringLiteral("Sales"));
+    QCOMPARE(doc->chartSeries(chartId).at(0).values, QVector<double>({10, 20}));
+
+    // Change the table and the chart changes with it — with no signal, no
+    // synchronisation and no copy of the figures anywhere.
+    doc->setCellText(tableId, 0, 1, QStringLiteral("50"));
+    QCOMPARE(doc->chartSeries(chartId).at(0).values, QVector<double>({50, 20}));
+
+    // The table is offered to the Chart Data panel's Source drop-down.
+    const QVector<QPair<QString, QString>> tables = doc->tableObjects();
+    QCOMPARE(tables.size(), 1);
+    QCOMPARE(tables.first().first, tableId);
+    QVERIFY(!tables.first().second.isEmpty());
+
+    // A chart with no source table starts on the placeholder data.
+    const QString own = doc->addChart(QRectF(0, 0, 200, 150));
+    QCOMPARE(doc->chartSeries(own).size(), 3);
+    QCOMPARE(doc->chartCategories(own).size(), 4);
+}
+
+void TestModel::aCalendarRebuildsWhenTheEventsChange()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    Content::CalendarSettings settings;
+    settings.year = 2026;
+    settings.month = 3;
+    const QString id = doc->addCalendar(QRectF(20, 20, 360, 260), settings);
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(doc->object(id)->type, ObjectType::Calendar);
+    QVERIFY(doc->object(id)->hasTable());
+    QCOMPARE(doc->calendarOf(id)->resolvedMonth(), 3);
+    int row = -1;
+    int column = -1;
+    QVERIFY(doc->object(id)->builtCalendar().cellFor(QDate(2026, 3, 14), &row, &column));
+    QCOMPARE(doc->object(id)->table.cell(row, column).text(), QStringLiteral("14"));
+
+    // Adding an event to the publication rebuilds every calendar in it, as
+    // one operation.
+    Content::EventStore events = doc->events();
+    Content::Event one;
+    one.date = QDate(2026, 3, 14);
+    one.text = QStringLiteral("Deadline");
+    one.type = QStringLiteral("Business");
+    events.addEvent(one);
+    doc->setEvents(events);
+    QCOMPARE(doc->object(id)->table.cell(row, column).text(), QStringLiteral("14\nDeadline"));
+
+    // Changing the month carries nothing across and renumbers the grid.
+    Content::CalendarSettings april = *doc->calendarOf(id);
+    april.month = 4;
+    QVERIFY(doc->setCalendarSettings(id, april));
+    QVERIFY(doc->object(id)->builtCalendar().cellFor(QDate(2026, 4, 1), &row, &column));
+    QCOMPARE(doc->rebuildCalendars(), 1);
+}
+
+void TestModel::aConnectorFollowsTheShapesItJoins()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    PageObject a;
+    a.type = ObjectType::Rectangle;
+    a.box = QRectF(50, 50, 100, 50);
+    const QString aId = doc->addObject(a);
+    PageObject b;
+    b.type = ObjectType::Rectangle;
+    b.box = QRectF(300, 200, 100, 50);
+    const QString bId = doc->addObject(b);
+
+    Content::Connector connector;
+    connector.startObject = aId;
+    connector.startPoint = 1; // the right edge
+    connector.endObject = bId;
+    connector.endPoint = 3;   // the left edge
+    const QString id = doc->addConnector(connector);
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(doc->object(id)->type, ObjectType::Connector);
+
+    // The route starts on A's right edge and ends on B's left edge.
+    const QPainterPath path = doc->connectorPath(id);
+    QVERIFY(path.elementCount() >= 2);
+    QCOMPARE(path.elementAt(0).x, 150.0);
+    QCOMPARE(path.elementAt(0).y, 75.0);
+    const QRectF boxBefore = doc->object(id)->box;
+    QVERIFY(!doc->object(id)->connectorRoute.isEmpty());
+
+    // Move B. The connector follows, with nothing to maintain: its box and its
+    // route are derived from the two shapes.
+    PageObject moved = *doc->object(bId);
+    moved.box.translate(120, 60);
+    doc->updateObject(moved);
+    QVERIFY(doc->syncConnectors() >= 1);
+    QVERIFY(doc->object(id)->box != boxBefore);
+    const QPainterPath after = doc->connectorPath(id);
+    QCOMPARE(after.currentPosition().x(), 420.0);
+    QCOMPARE(after.currentPosition().y(), 285.0);
+
+    // A connector's outline is its route and not its bounding box, so the hit
+    // test follows the line a person can see.
+    QVERIFY(doc->object(id)->contains(QPointF(150, 75)));
+    QVERIFY(!doc->object(id)->contains(doc->object(id)->box.bottomLeft() + QPointF(2, -2)));
+
+    // Detach, and the ends stay where they were.
+    Content::Connector detached = *doc->connectorOf(id);
+    detached.detach(QPointF(10, 10), QPointF(90, 90));
+    QVERIFY(doc->setConnector(id, detached));
+    QVERIFY(!doc->connectorOf(id)->isAttachedAtStart());
+    QCOMPARE(doc->connectorPath(id).elementAt(0).x, 10.0);
+}
+
+void TestModel::connectionPointsAreTheObjectsOwn()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    PageObject shape;
+    shape.type = ObjectType::Rectangle;
+    shape.box = QRectF(100, 100, 200, 100);
+    const QString id = doc->addObject(shape);
+
+    // Four points without anyone adding one, and none of them stored.
+    QCOMPARE(doc->connectionPointsOf(id).size(), 4);
+    QVERIFY(doc->object(id)->connectionPoints.isEmpty());
+
+    QVector<Content::ConnectionPoint> mine = Content::defaultPoints();
+    mine.append(Content::ConnectionPoint{0.25, 0.0, Content::PointDirection::Up});
+    QVERIFY(doc->setConnectionPoints(id, mine));
+    QCOMPARE(doc->connectionPointsOf(id).size(), 5);
+    QCOMPARE(doc->object(id)->connectionPoints.size(), 5);
+
+    // Reset is a deletion rather than a stored copy of the defaults.
+    QVERIFY(doc->setConnectionPoints(id, Content::defaultPoints()));
+    QVERIFY(doc->object(id)->connectionPoints.isEmpty());
+
+    // Dragging a connector end onto the shape finds it and its nearest point.
+    QString target;
+    int pointIndex = -1;
+    QVERIFY(doc->connectionTargetAt(QPointF(290, 150), &target, &pointIndex));
+    QCOMPARE(target, id);
+    QCOMPARE(pointIndex, 1); // the right edge
+    QVERIFY(!doc->connectionTargetAt(QPointF(5, 5), &target, &pointIndex));
+}
+
+namespace {
+
+/** A page of headings and body text, for the contents and index tests.
+ *  Returns the story's id — read while the page is still the current one,
+ *  because `Publication::object()` looks on the current page. */
+QString addHeadingFrame(Publication *doc, int pageIndex, const QString &heading,
+                        const QString &body)
+{
+    doc->setCurrentPageIndex(pageIndex);
+    const QString id = doc->addTextFrame(QRectF(40, 40, 400, 300));
+    Text::Story story = *doc->storyForFrame(id);
+    story.paragraphs.clear();
+    const auto add = [&story](const QString &text, const QString &style) {
+        Text::Paragraph p;
+        p.text = text;
+        p.style = style;
+        Text::Run run;
+        run.length = text.size();
+        p.runs.append(run);
+        p.normalise();
+        story.paragraphs.append(p);
+    };
+    add(heading, QStringLiteral("Heading 1"));
+    add(body, QString());
+    doc->setStory(story);
+    return story.id;
+}
+
+} // namespace
+
+void TestModel::aContentsListIsCollectedFromTheHeadingStyles()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    doc->setTextStyles(Text::StyleSheet::withDefaults());
+    doc->addPage();
+    doc->addPage();
+    addHeadingFrame(doc.data(), 0, QStringLiteral("The first chapter"),
+                    QStringLiteral("Some words."));
+    addHeadingFrame(doc.data(), 1, QStringLiteral("The second chapter"),
+                    QStringLiteral("More words."));
+    addHeadingFrame(doc.data(), 2, QStringLiteral("The third chapter"),
+                    QStringLiteral("Yet more."));
+
+    Content::TocSettings settings = Content::TocSettings::forStyles(doc->textStyles());
+    QVERIFY(settings.levels.contains(QStringLiteral("Heading 1")));
+    const QVector<Content::TocEntry> entries = doc->collectContents(settings);
+    QCOMPARE(entries.size(), 3);
+    QCOMPARE(entries.at(0).text, QStringLiteral("The first chapter"));
+    QCOMPARE(entries.at(0).level, 1);
+    QCOMPARE(entries.at(0).pageNumber, QStringLiteral("1"));
+    // In publication order, which is the order the frames appear on the pages.
+    QCOMPARE(entries.at(2).pageNumber, QStringLiteral("3"));
+
+    doc->setCurrentPageIndex(0);
+    const QString tocId = doc->insertContents(QRectF(), settings);
+    QVERIFY(!tocId.isEmpty());
+    QCOMPARE(doc->object(tocId)->generated, PageObject::Generated::Contents);
+    const Text::Story *story = doc->storyForFrame(tocId);
+    QVERIFY(story);
+    QVERIFY(story->plainText().contains(QStringLiteral("The second chapter")));
+    // The `Contents-*` styles were added so the generated paragraphs resolve
+    // to something.
+    QVERIFY(doc->textStyles().contains(Content::contentsStyle(1)));
+    // A contents list does not collect itself.
+    QCOMPARE(doc->collectContents(settings).size(), 3);
+}
+
+void TestModel::anIndexIsCollectedFromTheMarks()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    doc->setTextStyles(Text::StyleSheet::withDefaults());
+    doc->addPage();
+    const QString firstStory = addHeadingFrame(doc.data(), 0, QStringLiteral("Cats"),
+                                               QStringLiteral("Cats are good."));
+    const QString secondStory = addHeadingFrame(doc.data(), 1, QStringLiteral("Dogs"),
+                                                QStringLiteral("Cats again, and dogs."));
+
+    QVERIFY(doc->setIndexMark(firstStory, Text::Range({1, 0}, {1, 4}),
+                              QStringLiteral("Cats")));
+    QVERIFY(doc->setIndexMark(secondStory, Text::Range({1, 0}, {1, 4}),
+                              QStringLiteral("Cats")));
+    QVERIFY(doc->setIndexMark(secondStory, Text::Range({1, 16}, {1, 20}),
+                              QStringLiteral("Dogs:terriers")));
+    QVERIFY(!doc->setIndexMark(QStringLiteral("nope"), Text::Range(), QString()));
+
+    const QVector<Content::IndexEntry> entries = doc->collectIndex();
+    QCOMPARE(entries.size(), 3);
+    int cats = 0;
+    for (const Content::IndexEntry &entry : entries)
+        if (entry.main == QLatin1String("Cats"))
+            ++cats;
+    QCOMPARE(cats, 2);
+
+    doc->setCurrentPageIndex(1);
+    const QString indexId = doc->insertIndex(QRectF(), Content::IndexSettings());
+    QVERIFY(!indexId.isEmpty());
+    QCOMPARE(doc->object(indexId)->generated, PageObject::Generated::Index);
+    const Text::Story *story = doc->storyForFrame(indexId);
+    QVERIFY(story);
+    // The two Cats marks combine into one entry over two pages.
+    QVERIFY(story->plainText().contains(QStringLiteral("Cats  1, 2")));
+    QVERIFY(story->plainText().contains(QStringLiteral("terriers")));
+}
+
+void TestModel::generatedTextUpdatesInPlace()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    doc->setTextStyles(Text::StyleSheet::withDefaults());
+    doc->addPage();
+    addHeadingFrame(doc.data(), 0, QStringLiteral("One"), QStringLiteral("Body."));
+    doc->setCurrentPageIndex(1);
+    const QString tocId =
+        doc->insertContents(QRectF(), Content::TocSettings::forStyles(doc->textStyles()));
+    QVERIFY(doc->storyForFrame(tocId)->plainText().contains(QStringLiteral("One")));
+    QVERIFY(!doc->storyForFrame(tocId)->plainText().contains(QStringLiteral("Two")));
+
+    // A new heading, then Update: the same frame, new contents.
+    addHeadingFrame(doc.data(), 0, QStringLiteral("Two"), QStringLiteral("More body."));
+    QCOMPARE(doc->updateGeneratedText(), 1);
+    // Back to the page the contents list is on: `object()` looks on the
+    // current page, and the heading above was added to page 1.
+    doc->setCurrentPageIndex(1);
+    QVERIFY(doc->storyForFrame(tocId)->plainText().contains(QStringLiteral("Two")));
+    QCOMPARE(doc->object(tocId)->generated, PageObject::Generated::Contents);
+
+    // A publication with nothing generated in it has nothing to update.
+    QScopedPointer<Publication> plain(freshPublication());
+    QCOMPARE(plain->updateGeneratedText(), 0);
+}
+
+void TestModel::aMergeOf500RecordsProduces500Records()
+{
+    // The phase's acceptance test: "a merge of 500 records produces 500
+    // correct records with pictures and QR codes".
+    QScopedPointer<Publication> doc(freshPublication());
+
+    QString csv = QStringLiteral("Name,Town,Photo,Code\n");
+    for (int i = 1; i <= 500; ++i)
+        csv += QStringLiteral("Person %1,Town %1,/pictures/photo-%1.png,https://example.test/%1\n")
+                   .arg(i);
+    Content::MergeData data = Content::parseDelimited(csv, Content::Delimiter::Comma);
+    QCOMPARE(data.recordCount(), 500);
+    doc->setMergeData(data);
+
+    // A template page: a letter with two text fields, a picture frame with a
+    // merge source, and a QR code whose content is a field.
+    const QString frameId = doc->addTextFrame(QRectF(40, 40, 300, 100));
+    {
+        Text::Story story = *doc->storyForFrame(frameId);
+        story.paragraphs.clear();
+        Text::Paragraph p;
+        p.text = QStringLiteral("Dear «Name» of «Town»,");
+        Text::Run run;
+        run.length = p.text.size();
+        p.runs.append(run);
+        p.normalise();
+        story.paragraphs.append(p);
+        doc->setStory(story);
+    }
+    PageObject picture;
+    picture.type = ObjectType::Picture;
+    picture.box = QRectF(40, 160, 120, 90);
+    picture.source = Content::mergeSource(QStringLiteral("Photo"));
+    const QString pictureId = doc->addObject(picture);
+    Pic::QrSettings qr;
+    qr.content.type = Pic::QrType::InternetPage;
+    qr.content.fields.insert(Pic::QrContent::fieldsFor(Pic::QrType::InternetPage).first(),
+                             Content::fieldToken(QStringLiteral("Code")));
+    const QString qrId = doc->addQrCode(QRectF(200, 160, 72, 72), qr);
+    QVERIFY(!qrId.isEmpty());
+
+    // Every field the template uses is reported, which is what the dialog
+    // checks the data against before it merges.
+    const QStringList used = doc->mergeFieldsUsed();
+    QCOMPARE(used.size(), 4);
+    for (const QString &field : {QStringLiteral("Name"), QStringLiteral("Town"),
+                                 QStringLiteral("Photo"), QStringLiteral("Code")})
+        QVERIFY2(used.contains(field), qPrintable(field));
+
+    QString error;
+    QScopedPointer<Publication> merged(doc->merge(Publication::MergeOptions(), &error));
+    QVERIFY2(merged, qPrintable(error));
+    QCOMPARE(merged->pageCount(), 500);
+    // The template is untouched: a merge produces a new publication.
+    QCOMPARE(doc->pageCount(), 1);
+    QCOMPARE(doc->storyForFrame(frameId)->plainText(),
+             QStringLiteral("Dear «Name» of «Town»,"));
+
+    // Every record, correct: the text, the picture and the QR code.
+    for (int page = 0; page < merged->pageCount(); ++page) {
+        const QVector<PageObject> &objects = merged->objectsOfPage(page);
+        QCOMPARE(objects.size(), 3);
+        bool sawText = false;
+        bool sawPicture = false;
+        bool sawQr = false;
+        for (const PageObject &object : objects) {
+            if (isTextual(object.type)) {
+                const Text::Story *story = merged->story(object.storyId);
+                QVERIFY(story);
+                QCOMPARE(story->plainText(),
+                         QStringLiteral("Dear Person %1 of Town %1,").arg(page + 1));
+                sawText = true;
+            } else if (object.type == ObjectType::Picture) {
+                QCOMPARE(object.source,
+                         QStringLiteral("/pictures/photo-%1.png").arg(page + 1));
+                sawPicture = true;
+            } else if (object.type == ObjectType::QrCode) {
+                QCOMPARE(object.qr.content.encoded(),
+                         QStringLiteral("https://example.test/%1").arg(page + 1));
+                // And it really encodes: a QR code that said the right thing
+                // but would not scan would not be a correct record.
+                QVERIFY(object.qr.code().isValid());
+                sawQr = true;
+            }
+        }
+        QVERIFY(sawText && sawPicture && sawQr);
+    }
+    // Each record's objects and stories are its own, so editing one merged
+    // letter cannot change another.
+    QCOMPARE(merged->storyIds().size(), 500);
+
+    // Only the selected records merge.
+    Content::MergeData filtered = data;
+    filtered.selectAll(false);
+    filtered.selected[0] = true;
+    filtered.selected[7] = true;
+    doc->setMergeData(filtered);
+    QScopedPointer<Publication> two(doc->merge(Publication::MergeOptions(), &error));
+    QVERIFY2(two, qPrintable(error));
+    QCOMPARE(two->pageCount(), 2);
+    // The second page is the eighth record, not the second: the merge walks
+    // the records that are selected and not the first however many.
+    for (const PageObject &object : two->objectsOfPage(1)) {
+        if (!isTextual(object.type))
+            continue;
+        QCOMPARE(two->story(object.storyId)->plainText(),
+                 QStringLiteral("Dear Person 8 of Town 8,"));
+    }
+
+    // No records at all is said rather than merged into nothing.
+    filtered.selectAll(false);
+    doc->setMergeData(filtered);
+    error.clear();
+    QVERIFY(!doc->merge(Publication::MergeOptions(), &error));
+    QVERIFY(!error.isEmpty());
+    // And neither is a publication with no data source.
+    QScopedPointer<Publication> bare(freshPublication());
+    error.clear();
+    QVERIFY(!bare->merge(Publication::MergeOptions(), &error));
+    QVERIFY(!error.isEmpty());
+}
+
+void TestModel::aMergeToLabelsTilesTheSheet()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    QString csv = QStringLiteral("Name\n");
+    for (int i = 1; i <= 50; ++i)
+        csv += QStringLiteral("Person %1\n").arg(i);
+    doc->setMergeData(Content::parseDelimited(csv, Content::Delimiter::Comma));
+
+    const QString frameId = doc->addTextFrame(QRectF(40, 40, 140, 40));
+    {
+        Text::Story story = *doc->storyForFrame(frameId);
+        story.paragraphs.clear();
+        Text::Paragraph p;
+        p.text = QStringLiteral("«Name»");
+        Text::Run run;
+        run.length = p.text.size();
+        p.runs.append(run);
+        p.normalise();
+        story.paragraphs.append(p);
+        doc->setStory(story);
+    }
+
+    Publication::MergeOptions options;
+    options.target = Publication::MergeTarget::Labels;
+    options.across = 3;
+    options.down = 8;
+    QString error;
+    QScopedPointer<Publication> labels(doc->merge(options, &error));
+    QVERIFY2(labels, qPrintable(error));
+    // 50 records at 24 to a sheet is three sheets.
+    QCOMPARE(labels->pageCount(), 3);
+    QCOMPARE(labels->objectsOfPage(0).size(), 24);
+    QCOMPARE(labels->objectsOfPage(2).size(), 2);
+    // Each label is its own record, and no two share a story.
+    const QVector<PageObject> &sheet = labels->objectsOfPage(0);
+    QCOMPARE(labels->story(sheet.at(0).storyId)->plainText(), QStringLiteral("Person 1"));
+    QCOMPARE(labels->story(sheet.at(23).storyId)->plainText(), QStringLiteral("Person 24"));
+    QVERIFY(sheet.at(0).storyId != sheet.at(1).storyId);
+    // And they are laid out across and down rather than on top of each other.
+    QVERIFY(sheet.at(1).box.left() > sheet.at(0).box.left());
+    QVERIFY(sheet.at(3).box.top() > sheet.at(0).box.top());
+}
+
+void TestModel::theContentModelSurvivesAJsonRoundTrip()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    const QString tableId = doc->addTable(QRectF(10, 10, 200, 100), 3, 3);
+    doc->setCellText(tableId, 0, 0, QStringLiteral("Heading"));
+    doc->setCellFormula(tableId, 2, 0, QStringLiteral("=1+1"));
+    doc->applyTableFormat(tableId, QStringLiteral("Blue Heading"));
+    const QString chartId =
+        doc->addChart(QRectF(10, 200, 250, 150), Content::ChartType::Pie, tableId);
+    Content::CalendarSettings calendar;
+    calendar.year = 2026;
+    calendar.month = 5;
+    calendar.weekNumbers = true;
+    const QString calendarId = doc->addCalendar(QRectF(300, 10, 300, 220), calendar);
+
+    PageObject shape;
+    shape.type = ObjectType::Rectangle;
+    shape.box = QRectF(400, 400, 80, 40);
+    const QString shapeId = doc->addObject(shape);
+    doc->setConnectionPoints(shapeId,
+                             {Content::ConnectionPoint{0.5, 0.0, Content::PointDirection::Up},
+                              Content::ConnectionPoint{0.1, 0.9,
+                                                       Content::PointDirection::Down}});
+    Content::Connector connector;
+    connector.startObject = shapeId;
+    connector.startPoint = 0;
+    connector.endFree = QPointF(500, 500);
+    connector.kind = Content::ConnectorKind::Curved;
+    const QString connectorId = doc->addConnector(connector);
+
+    Content::EventStore events = doc->events();
+    Content::Event event;
+    event.date = QDate(2026, 5, 20);
+    event.text = QStringLiteral("Something");
+    event.type = QStringLiteral("Personal");
+    events.addEvent(event);
+    doc->setEvents(events);
+    doc->saveTableFormat(
+        Content::formatFromTable(*doc->tableOf(tableId), QStringLiteral("Mine")));
+    doc->setMergeData(
+        Content::parseDelimited(QStringLiteral("A,B\n1,2\n"), Content::Delimiter::Comma));
+
+    Publication read;
+    QString error;
+    QVERIFY2(read.loadJson(doc->toJson(), &error), qPrintable(error));
+    QCOMPARE(read.tableOf(tableId)->cell(0, 0).text(), QStringLiteral("Heading"));
+    QCOMPARE(read.tableOf(tableId)->value(2, 0).number, 2.0);
+    QCOMPARE(read.tableOf(tableId)->formatName, QStringLiteral("Blue Heading"));
+    QCOMPARE(read.chartOf(chartId)->type, Content::ChartType::Pie);
+    QCOMPARE(read.chartOf(chartId)->sourceTable, tableId);
+    QCOMPARE(read.calendarOf(calendarId)->resolvedMonth(), 5);
+    QVERIFY(read.calendarOf(calendarId)->weekNumbers);
+    int row = -1;
+    int column = -1;
+    QVERIFY(read.object(calendarId)->builtCalendar().cellFor(QDate(2026, 5, 20), &row, &column));
+    QVERIFY(read.object(calendarId)->table.cell(row, column).text()
+                .contains(QStringLiteral("Something")));
+    QCOMPARE(read.connectionPointsOf(shapeId).size(), 2);
+    QCOMPARE(read.connectorOf(connectorId)->kind, Content::ConnectorKind::Curved);
+    QCOMPARE(read.connectorOf(connectorId)->startObject, shapeId);
+    QVERIFY(!read.object(connectorId)->connectorRoute.isEmpty());
+    QCOMPARE(read.events().events().size(), 1);
+    QVERIFY(read.tableFormat(QStringLiteral("Mine")) != nullptr);
+    QCOMPARE(read.mergeData().recordCount(), 1);
+    // And the geometry came back the same, which is what "no drift on reopen"
+    // means for a table.
+    QCOMPARE(read.object(tableId)->box, doc->object(tableId)->box);
+    QCOMPARE(read.object(connectorId)->box, doc->object(connectorId)->box);
+}
+
+void TestModel::contentOperationsAreUndone()
+{
+    QScopedPointer<Publication> doc(freshPublication());
+    UndoStack undo(doc.data());
+
+    undo.begin();
+    const QString tableId = doc->addTable(QRectF(10, 10, 200, 100), 3, 2);
+    undo.commit(QStringLiteral("Insert Table"));
+    QCOMPARE(doc->objects().size(), 1);
+
+    undo.begin();
+    doc->setCellText(tableId, 0, 0, QStringLiteral("typed"));
+    undo.commit(QStringLiteral("Type in Cell"));
+    QCOMPARE(doc->tableOf(tableId)->cell(0, 0).text(), QStringLiteral("typed"));
+
+    undo.undo();
+    QVERIFY(doc->tableOf(tableId)->cell(0, 0).text().isEmpty());
+    undo.undo();
+    QCOMPARE(doc->objects().size(), 0);
+    undo.redo();
+    QCOMPARE(doc->objects().size(), 1);
+
+    // The events are the publication's, so changing them is undoable too —
+    // and the calendars that show them come back with them.
+    const QString calendarId = doc->addCalendar(QRectF(0, 200, 300, 220));
+    undo.begin();
+    Content::EventStore events = doc->events();
+    Content::Event event;
+    event.date = QDate::currentDate();
+    event.text = QStringLiteral("Today");
+    events.addEvent(event);
+    doc->setEvents(events);
+    undo.commit(QStringLiteral("Add Event"));
+    QCOMPARE(doc->events().events().size(), 1);
+    int row = -1;
+    int column = -1;
+    QVERIFY(doc->object(calendarId)->builtCalendar().cellFor(QDate::currentDate(), &row,
+                                                             &column));
+    QVERIFY(doc->object(calendarId)->table.cell(row, column).text()
+                .contains(QStringLiteral("Today")));
+    undo.undo();
+    QCOMPARE(doc->events().events().size(), 0);
+    QVERIFY(!doc->object(calendarId)->table.cell(row, column).text()
+                 .contains(QStringLiteral("Today")));
+}
+
+// A QGuiApplication rather than none: `P7`'s tables lay their cells out with
+// Text::layout(), which measures real fonts, and a test of a table that could
+// not measure one would be a test of nothing. The suite runs offscreen, so
+// this needs no display — tst_text and tst_colour do the same.
+QTEST_MAIN(TestModel)
 #include "tst_model.moc"

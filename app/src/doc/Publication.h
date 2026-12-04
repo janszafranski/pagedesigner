@@ -12,6 +12,12 @@
 #include "../colour/Palette.h"
 #include "../colour/Pipeline.h"
 #include "../colour/Scheme.h"
+#include "../content/Calendar.h"
+#include "../content/Chart.h"
+#include "../content/Connector.h"
+#include "../content/Merge.h"
+#include "../content/Table.h"
+#include "../content/Toc.h"
 #include "../pic/ImageStore.h"
 #include "../pic/QrCode.h"
 #include "../text/PathText.h"
@@ -55,6 +61,19 @@ enum class ObjectType {
     /** A QR code: a grid of modules generated from what it says, not a
      *  picture of one (`P5`, parity G; `X9` p. 91). */
     QrCode,
+    /** A table, with the spreadsheet in it (`P7`, parity F; `X9` p. 68). Its
+     *  grid is in `table`. */
+    Table,
+    /** A chart, which is a live view of table data or of its own
+     *  (`X9` p. 70). */
+    Chart,
+    /** A calendar. Table-based — `X9` p. 74 — so its grid is in `table` too
+     *  and §9.13's cell controls work on it; what makes it a calendar is
+     *  `calendar` and the day map beside it. */
+    Calendar,
+    /** A connector: a line that joins two objects and keeps joining them when
+     *  they move (`X5` p. 232). */
+    Connector,
 };
 
 QString typeToken(ObjectType type);
@@ -271,6 +290,57 @@ struct PageObject
     Pic::Settings picture;
     /** What a QR code says and how it is drawn, for ObjectType::QrCode. */
     Pic::QrSettings qr;
+
+    // --- the `P7` structured content (parity F) ---------------------------
+    /** The grid, for ObjectType::Table **and** ObjectType::Calendar. One
+     *  field for both because `X9` p. 74 is explicit that a calendar is a
+     *  table and that "the properties of a selected calendar … can be
+     *  modified identically": every cell operation, every AutoFormat and the
+     *  whole renderer therefore work on one type and do not ask which this
+     *  is. */
+    Content::Table table;
+    /** Which month, which layout, which events — for ObjectType::Calendar. */
+    Content::CalendarSettings calendar;
+    /** Where each date landed in `table`, so a click on a cell can be turned
+     *  back into a date and so a rebuild can carry across what was typed
+     *  under one (`Content::CalendarDay::generated`). */
+    QVector<Content::CalendarDay> calendarDays;
+    /** The chart, for ObjectType::Chart. It holds the id of the table it
+     *  reads, or its own grid, and never a copy of a table's figures. */
+    Content::Chart chart;
+    /** Which objects this connector joins, for ObjectType::Connector. Its
+     *  `box` is derived from the route and is not where its ends are. */
+    Content::Connector connector;
+    /** The route's corner points, in the object's own coordinates with the
+     *  box's top left at the origin. Derived — `Publication::syncConnectors()`
+     *  works it out from the two shapes — and stored only so that the outline,
+     *  the hit test and the renderer can read it the way they read every other
+     *  object's geometry, without the publication in hand. */
+    QVector<QPointF> connectorRoute;
+    /** The points a connector may attach to on **this** object (§9.31). Empty
+     *  means the four defaults, which is what every object has without anyone
+     *  adding one. */
+    QVector<Content::ConnectionPoint> connectionPoints;
+
+    /** What generated this object's text, for a text frame that holds a
+     *  contents list or an index rather than something a person typed. The
+     *  settings beside it are what Update rebuilds from (`X5` p. 165's "run
+     *  the Wizard again to update the information"). */
+    enum class Generated {
+        None,
+        Contents,
+        Index,
+    };
+    Generated generated = Generated::None;
+    Content::TocSettings toc;
+    Content::IndexSettings index;
+
+    /** The calendar's table and day map together, which is the form
+     *  `Content::build()` and `Content::rebuild()` speak in. */
+    Content::BuiltCalendar builtCalendar() const;
+    void setBuiltCalendar(const Content::BuiltCalendar &built);
+    /** True for the two types whose contents are a `Content::Table`. */
+    bool hasTable() const { return type == ObjectType::Table || type == ObjectType::Calendar; }
 
     /** Every colour this object holds: its fill's key colours, its line's,
      *  its effects', its text style's and a QR code's two. What the
@@ -1085,6 +1155,162 @@ public:
     bool setQrSettings(const QString &id, const Pic::QrSettings &settings,
                        QString *error = nullptr);
 
+    // --- structured content (parity F, `P7`) ------------------------------
+    // The implementation of this section is in Content.cpp. It is the same
+    // class; Publication.cpp is long enough already.
+
+    /** A table on the current page or master. @a box of zero size takes the
+     *  table's natural size; a box with a size scales the table into it.
+     *  @a formatName names one of `tableFormats()`. Returns the object's id. */
+    QString addTable(const QRectF &box, int rows = 4, int columns = 3,
+                     const QString &formatName = {});
+    /** The table or calendar grid @a id holds, or nullptr. */
+    const Content::Table *tableOf(const QString &id) const;
+    /** Replace it. The object's box is set from the table's own size, which is
+     *  what keeps the handles round a table that has grown a row. Returns
+     *  false when @a id is not a table or a calendar. */
+    bool setTable(const QString &id, const Content::Table &table);
+    /** Type into a cell. Grows the row when the text needs more room, which is
+     *  what typing into a table does. */
+    bool setCellText(const QString &id, int row, int column, const QString &text);
+    /** Put a formula in a cell, or take it away with an empty string. */
+    bool setCellFormula(const QString &id, int row, int column, const QString &formula);
+    /** Work out every formula in every table in the publication — `F9`.
+     *  Returns how many cells came out as an error. */
+    int recalculateTables() const;
+
+    /** The AutoFormats available: the presets, then the publication's own
+     *  saved ones (§14.4). */
+    QVector<Content::TableFormat> tableFormats() const;
+    const Content::TableFormat *tableFormat(const QString &name) const;
+    /** Save a custom format with the publication — §9.13's Save Format, and
+     *  §14.4's "design your own". Returns false for an unnamed one or for a
+     *  name a preset already has. */
+    bool saveTableFormat(const Content::TableFormat &format);
+    bool removeTableFormat(const QString &name);
+    /** Apply a format to @a id, by name. Returns false when the name is not a
+     *  format or @a id is not a table. */
+    bool applyTableFormat(const QString &id, const QString &name);
+
+    /** Convert a text frame's text into a table — `X9` p. 69's Create Table
+     *  from Selection. The frame is replaced by the table, in the same place.
+     *  Returns the table's id, or empty when @a frameId holds no text. */
+    QString convertTextToTable(const QString &frameId, Content::Delimiter delimiter,
+                               int columns = 1);
+    /** The other way: §9.13's Convert Table to Text. Returns the frame's id. */
+    QString convertTableToText(const QString &tableId, Content::Delimiter delimiter);
+
+    /** A chart. With no @a sourceTable it starts as `X9` p. 72's placeholder,
+     *  on the sample data the Chart Data panel then edits. */
+    QString addChart(const QRectF &box, Content::ChartType type = Content::ChartType::Column,
+                     const QString &sourceTable = {});
+    const Content::Chart *chartOf(const QString &id) const;
+    bool setChart(const QString &id, const Content::Chart &chart);
+    /** @a id's series and categories, with its source table resolved —
+     *  wherever in the publication that table is. This is the only place that
+     *  resolution happens, which is what makes "the chart updates when the
+     *  table changes" true by construction rather than by a signal. */
+    QVector<Content::Series> chartSeries(const QString &id) const;
+    QStringList chartCategories(const QString &id) const;
+    /** Every table in the publication, by id and with a name for a menu — what
+     *  the Chart Data panel's Source drop-down lists. */
+    QVector<QPair<QString, QString>> tableObjects() const;
+
+    /** A calendar, built from @a settings and the publication's events. */
+    QString addCalendar(const QRectF &box, const Content::CalendarSettings &settings = {});
+    const Content::CalendarSettings *calendarOf(const QString &id) const;
+    /** Change a calendar's settings and rebuild its table, carrying across
+     *  anything typed into a day that is still in the calendar. */
+    bool setCalendarSettings(const QString &id, const Content::CalendarSettings &settings);
+    /** Rebuild every calendar in the publication — what changing the events
+     *  has to do. Returns how many were rebuilt. */
+    int rebuildCalendars();
+
+    /** The publication's events: the colour-coded types and the events in
+     *  them (§14.13's Event Manager). Per publication, because §9.15 row 13
+     *  says the types are "switchable per publication". */
+    const Content::EventStore &events() const { return m_events; }
+    void setEvents(const Content::EventStore &events);
+
+    /** A connector joining two objects. Either end may be left free by
+     *  passing an empty id and a page position. Returns the object's id. */
+    QString addConnector(const Content::Connector &connector);
+    const Content::Connector *connectorOf(const QString &id) const;
+    /** Change a connector, and bring its box back into step with its route. */
+    bool setConnector(const QString &id, const Content::Connector &connector);
+    /** Where @a connector's two ends are now, read off the objects it is
+     *  attached to. The renderer, the hit test and the box all go through
+     *  this one function. */
+    bool connectorEnds(const Content::Connector &connector, Content::ConnectorEnd *from,
+                       Content::ConnectorEnd *to) const;
+    /** @a id's route in page coordinates, or an empty path. */
+    QPainterPath connectorPath(const QString &id) const;
+    /** Put every connector's box back round its route — called after anything
+     *  moves. Returns how many changed. */
+    int syncConnectors();
+    /** @a id's connection points, with the four defaults when it has none. */
+    QVector<Content::ConnectionPoint> connectionPointsOf(const QString &id) const;
+    bool setConnectionPoints(const QString &id,
+                             const QVector<Content::ConnectionPoint> &points);
+    /** The object and point a connector should attach to at @a point on the
+     *  page, or false. What dragging a connector end onto a shape needs. */
+    bool connectionTargetAt(const QPointF &point, QString *objectId, int *pointIndex,
+                            const QString &ignoreId = {}) const;
+
+    /** A contents list, generated into a new text frame — Insert ▸ Table of
+     *  Contents (`X5` p. 164). Returns the frame's id. */
+    QString insertContents(const QRectF &box, const Content::TocSettings &settings);
+    /** An index, from the marks in the publication's text (`X5` p. 165).  */
+    QString insertIndex(const QRectF &box, const Content::IndexSettings &settings);
+    /** The entries a contents list would hold, in publication order. */
+    QVector<Content::TocEntry> collectContents(const Content::TocSettings &settings) const;
+    /** The index marks in the publication's text, each with the pages it is
+     *  marked on. */
+    QVector<Content::IndexEntry> collectIndex() const;
+    /** Regenerate every contents list and index in the publication —
+     *  update-in-place. Returns how many were rebuilt. */
+    int updateGeneratedText();
+    /** Mark @a range of @a storyId as an index entry, or clear it with an
+     *  empty @a mark. Returns false when the story is not there. */
+    bool setIndexMark(const QString &storyId, const Text::Range &range, const QString &mark);
+
+    /** The merge list (§14.24): the data, the records that are in, and where
+     *  it came from. */
+    const Content::MergeData &mergeData() const { return m_merge; }
+    void setMergeData(const Content::MergeData &data);
+    /** Every merge field the publication's pages actually use — in text, in a
+     *  picture frame's source and in a QR code's content. What the dialog
+     *  checks the data against before it merges. */
+    QStringList mergeFieldsUsed() const;
+
+    /** What a merge produces. */
+    enum class MergeTarget {
+        /** One copy of the template pages per record, in one publication —
+         *  what Merge to Print prints. */
+        Pages,
+        /** The template's objects repeated across a sheet, @a across by
+         *  @a down, one record per label — Merge to Labels. */
+        Labels,
+    };
+    struct MergeOptions
+    {
+        MergeTarget target = MergeTarget::Pages;
+        int across = 1;
+        int down = 1;
+        /** The gap between labels, in points. */
+        double gapX = 0;
+        double gapY = 0;
+        /** Only these records, or every selected one when empty. */
+        QVector<int> records;
+    };
+    /** Merge the publication against its own data and return the result as a
+     *  **new** publication, leaving this one alone. The caller owns it.
+     *
+     *  Every `«Field»` in every story, every `merge:Field` picture source and
+     *  every merge field in a QR code's content is replaced by the record's
+     *  value. Returns nullptr having said why in @a error. */
+    Publication *merge(const MergeOptions &options, QString *error = nullptr) const;
+
     // --- colour (parity H) ------------------------------------------------
     // The implementation of this section is in Colours.cpp. It is the same
     // class; Publication.cpp is long enough already.
@@ -1282,6 +1508,17 @@ private:
     QHash<QString, QString> m_assets;
 
     // --- colour (parity H) ------------------------------------------------
+    // --- structured content (parity F) ------------------------------------
+    /** The events a calendar in this publication can show, and the types they
+     *  are in. */
+    Content::EventStore m_events = Content::EventStore::defaults();
+    /** The AutoFormats the user has saved into this publication, over and
+     *  above the presets. */
+    QVector<Content::TableFormat> m_tableFormats;
+    /** The merge list, saved with the publication so that reopening it does
+     *  not mean finding the spreadsheet again. */
+    Content::MergeData m_merge;
+
     Ink::Palette m_palette = Ink::Palette::publicationPalette();
     Ink::Scheme m_scheme;
     QVector<ObjectStyle> m_objectStyles;

@@ -76,6 +76,13 @@ struct ConnectionPoint
         return QPointF(box.left() + box.width() * x, box.top() + box.height() * y);
     }
 
+    bool operator==(const ConnectionPoint &o) const
+    {
+        return qFuzzyCompare(x + 1.0, o.x + 1.0) && qFuzzyCompare(y + 1.0, o.y + 1.0)
+            && direction == o.direction;
+    }
+    bool operator!=(const ConnectionPoint &o) const { return !(*this == o); }
+
     QJsonObject toJson() const;
     static ConnectionPoint fromJson(const QJsonObject &o);
 };
@@ -128,13 +135,22 @@ struct ConnectorEnd
     QRectF box;
 };
 
-/** The path from @a from to @a to, in page coordinates. */
-QPainterPath route(const Connector &connector, const ConnectorEnd &from,
-                   const ConnectorEnd &to);
-
-/** The route's corner points, without the rounding — what a test asserts and
- *  what the elbow's radius is applied to. Always at least the two ends. */
+/** The route's corner points, without the rounding — what a test asserts, what
+ *  the elbow's radius is applied to, and what a connector object stores so
+ *  that its outline can be drawn and hit-tested without reaching back into the
+ *  publication. Always at least the two ends. */
 QVector<QPointF> routePoints(const Connector &connector, const ConnectorEnd &from,
                              const ConnectorEnd &to);
+
+/** The path through @a points: straight lines, rounded elbows or one smooth
+ *  curve, as @a connector asks. Separate from `route()` because a connector
+ *  object stores its corner points and has to be able to draw them again
+ *  without knowing where the shapes it joins are. */
+QPainterPath pathThrough(const Connector &connector, const QVector<QPointF> &points);
+
+/** The path from @a from to @a to, in page coordinates —
+ *  `pathThrough(routePoints(…))`. */
+QPainterPath route(const Connector &connector, const ConnectorEnd &from,
+                   const ConnectorEnd &to);
 
 } // namespace Content
