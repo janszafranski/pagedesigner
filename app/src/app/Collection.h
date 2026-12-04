@@ -68,6 +68,15 @@ struct Sibling
  *  is installed or not: a menu that hid what is missing could not explain how
  *  to get it, which is the whole of what parity L asks for here. */
 QVector<Sibling> siblings();
+
+/** Where one of the collection's commands is, or empty when it is not
+ *  installed: the session's own `~/.local/bin` first and `$PATH` second.
+ *
+ *  Public because a sibling is not only something to launch from a menu. A
+ *  `.jai` placed as a picture is rendered by running `graphicartist`
+ *  (`pic/JaiRender.h`), and a second opinion in this codebase about where that
+ *  command is would be a second place to fix when the installer moves. */
+QString commandPath(const QString &command);
 /** Start @a sibling detached, so closing this application does not close it.
  *  False when it is not installed — the caller then says how to install it. */
 bool launch(const Sibling &sibling);

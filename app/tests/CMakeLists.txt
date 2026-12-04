@@ -21,7 +21,8 @@ set(APP_TESTS
     tst_assets     # assets, the gallery, templates, theme layouts, How To
     tst_app        # preferences, fonts, autosave, layouts, updates, siblings
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
-    tst_ppp)       # Serif .ppp, read-only
+    tst_ppp        # Serif .ppp, read-only
+    tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
 foreach(test ${APP_TESTS})
     qt_add_executable(${test} ${test}.cpp)

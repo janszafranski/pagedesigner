@@ -199,7 +199,14 @@ void TestPictures::everyNamedFormatIsInTheTable()
     QStringList named;
     for (const Format &format : formats())
         named << format.name;
-    QCOMPARE(named, owed);
+    QCOMPARE(named.mid(0, owed.size()), owed);
+
+    // And then the one entry that is not from that line: `.jai`, which is
+    // section G's *other* picture line — "place a DrawPlus X8 design as its
+    // project file". It is last because the ten are listed in the order the
+    // parity line lists them, and it is in this table at all because "what can
+    // this installation place" is one question. tst_jai is the rest of it.
+    QCOMPARE(named.mid(owed.size()), QStringList{QStringLiteral("GRAPHICartist drawing")});
 
     // The five Qt reads with no plug-in at all are always available, whatever
     // the machine. The others are a probe, and the probe has to be honest in

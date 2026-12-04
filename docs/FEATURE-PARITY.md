@@ -350,7 +350,9 @@ the format table, the reader and the decoded-picture cache, `Picture.{h,cpp}`
 is where a picture sits in its frame, `PhotoFilter.{h,cpp}` the filter stack,
 `Cutout.{h,cpp}` the background removal, `Mask.{h,cpp}` the brush both of them
 use, `QrCode.{h,cpp}` the encoder and the seven content types, and
-`PictureLibrary.{h,cpp}` the shared `just a...` folders. `doc/Pictures.cpp` is
+`PictureLibrary.{h,cpp}` the shared `just a...` folders, and
+`JaiRender.{h,cpp}` the one picture this application does not read itself — a
+GRAPHICartist drawing, rendered by GRAPHICartist. `doc/Pictures.cpp` is
 Publication's third half: placing, embedding, relinking, updating, the report
 and AutoFlow. The surfaces are **`app/src/ui/CanvasPictures.cpp`** (the two
 crop tools and panning within a frame), **`PictureDialogs.cpp`** (§14.7,
@@ -363,7 +365,7 @@ window.
 - [x] AutoFlow pictures into a sequence of frames
 - [x] Import: PNG, JPEG, TIFF, BMP, GIF, **WebP** (import *and* export — X9 new feature), SVG, PDF, PSD, camera RAW
 - [x] Embed or link a placed picture; relink, update and the embedded/linked report
-- [ ] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *Blocked on GRAPHICartist: `.jai` is a ZIP of that application's own document model, and drawing one here would mean a second copy of its renderer. The honest route is a document-export command in GRAPHICartist — `--export page.png` — called as a helper process, the way `tools/ppp-read.py` is. That build does not have one yet (it has `--screenshot`, which renders its window). Raised separately; the placement, linking and update machinery in `doc/Pictures.cpp` is the same for a `.jai` as for a photograph once something can render it.*
+- [x] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *A helper process, not a second renderer: `graphicartist --export page.svg drawing.jai`, placed as a linked picture (`docs/FORMATS.md` §6, `pic/JaiRender.cpp`, `tst_jai`). SVG, so a vector design stays vector, and measured off the exported `viewBox` at 96 dpi. The export command itself was [JAN-215](/JAN/issues/JAN-215), on GRAPHICartist's board where it belonged; this side is [JAN-207](/JAN/issues/JAN-207). Effects SVG cannot express are left out by that exporter and named by it — `docs/FORMATS.md` §6.4.*
 - [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline
 - [x] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
 - [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
@@ -759,7 +761,6 @@ list cannot drift from the application without a test failing.
 | **Place a PDF**, driven from the window | L | `P1` built it; nothing drives it from the running window, so the box stays unticked. A test, not a feature. |
 | **DOCX** and **ODT** import | C | Both are zipped XML. `out/Zip.cpp` writes ZIP containers but does not read them, so this needs either a reader there or a dependency — a decision rather than more text code. |
 | **Convert frame text to table** by delimiter | E, F | `P7` landed `convertTextToTable()`; the detection of the delimiter and the menu route are what is left. |
-| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
 | **Publication scale** control | A | The scale is in the model and in the file; §14.2 has nowhere to set it yet. |
 | **Artistic text** taking transparency and effects | E | `P6` landed both for every object; this line wants a test that drives them on artistic text specifically. |
 | The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

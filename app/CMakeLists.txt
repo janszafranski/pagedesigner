@@ -149,6 +149,8 @@ set(APP_SOURCES
     src/pic/Cutout.h
     src/pic/ImageStore.cpp
     src/pic/ImageStore.h
+    src/pic/JaiRender.cpp
+    src/pic/JaiRender.h
     src/pic/Mask.cpp
     src/pic/Mask.h
     src/pic/PhotoFilter.cpp

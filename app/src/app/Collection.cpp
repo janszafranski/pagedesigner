@@ -40,17 +40,6 @@ QString binDirectory()
     return QDir::homePath() + QStringLiteral("/.local/bin");
 }
 
-QString findCommand(const QString &command)
-{
-    // The session's own bin directory first and `PATH` second, because a
-    // desktop launcher often has a shorter `PATH` than a shell — which is the
-    // same trap the Python app's installer writes absolute paths to avoid.
-    const QString direct = binDirectory() + QLatin1Char('/') + command;
-    if (QFileInfo(direct).isExecutable())
-        return direct;
-    return QStandardPaths::findExecutable(command);
-}
-
 QStringList guideCandidates(const QString &stem)
 {
     QStringList out;
@@ -127,6 +116,17 @@ QString coffeeUrl()
     return QStringLiteral("https://buymeacoffee.com/IryQXWM5Id");
 }
 
+QString commandPath(const QString &command)
+{
+    // The session's own bin directory first and `PATH` second, because a
+    // desktop launcher often has a shorter `PATH` than a shell — which is the
+    // same trap the Python app's installer writes absolute paths to avoid.
+    const QString direct = binDirectory() + QLatin1Char('/') + command;
+    if (QFileInfo(direct).isExecutable())
+        return direct;
+    return QStandardPaths::findExecutable(command);
+}
+
 QVector<Sibling> siblings()
 {
     QVector<Sibling> out;
@@ -136,7 +136,7 @@ QVector<Sibling> siblings()
         sibling.command = QString::fromLatin1(recipe.command);
         sibling.name = QString::fromLatin1(recipe.name);
         sibling.description = QString::fromLatin1(recipe.description);
-        sibling.executable = findCommand(sibling.command);
+        sibling.executable = commandPath(sibling.command);
         // Two commands for one application — `graphicartist` and `draw` — are
         // one menu item. The installed one wins; with neither installed the
         // first is listed, so the menu can still say how to get it.
