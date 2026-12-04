@@ -101,16 +101,28 @@ set(APP_SOURCES
     src/doc/UndoStack.h
     src/doc/Units.cpp
     src/doc/Units.h
+    src/out/Canva.cpp
+    src/out/Canva.h
+    src/out/Collect.cpp
+    src/out/Collect.h
+    src/out/Eps.cpp
+    src/out/Eps.h
+    src/out/Epub.cpp
+    src/out/Epub.h
     src/out/Pdf.cpp
     src/out/Pdf.h
     src/out/PdfDevice.cpp
     src/out/PdfExport.cpp
     src/out/PdfExport.h
     src/out/PdfDevice.h
+    src/out/PictureExport.cpp
+    src/out/PictureExport.h
     src/out/Preflight.cpp
     src/out/Preflight.h
     src/out/PrintJob.cpp
     src/out/PrintJob.h
+    src/out/Zip.cpp
+    src/out/Zip.h
     src/pic/Cutout.cpp
     src/pic/Cutout.h
     src/pic/ImageStore.cpp
@@ -199,8 +211,17 @@ set(APP_SOURCES
 
 add_library(pagedesigner-core STATIC ${APP_SOURCES})
 target_include_directories(pagedesigner-core PUBLIC src)
+# zlib, for the ZIP container EPUB and the Canva bridge's PowerPoint file both
+# are. Not a new dependency — Qt links it already, and `qCompress` is zlib with
+# a length in front of it — but a ZIP entry holds a *raw* deflate stream, and
+# the negative window size that selects that form has no equivalent in Qt's
+# wrapper. A ZIP written with a zlib header inside its entries is a ZIP only
+# this application can read.
+find_package(ZLIB REQUIRED)
+
 target_link_libraries(pagedesigner-core
-    PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::PrintSupport Qt6::Pdf)
+    PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::PrintSupport Qt6::Pdf
+    PRIVATE ZLIB::ZLIB)
 target_compile_definitions(pagedesigner-core PUBLIC
     PAGEDESIGNER_VERSION="${PAGEDESIGNER_VERSION}"
     # So a build run straight out of the tree finds tools/ppp-read.py without

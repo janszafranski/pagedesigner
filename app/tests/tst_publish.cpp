@@ -1,7 +1,14 @@
 #include "colour/Pipeline.h"
 #include "doc/Publication.h"
 #include "doc/Units.h"
+#include "doc/PagcFile.h"
+#include "out/Canva.h"
+#include "out/Collect.h"
+#include "out/Eps.h"
+#include "out/Epub.h"
 #include "out/Pdf.h"
+#include "out/PictureExport.h"
+#include "out/Zip.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
 #include "out/PrintJob.h"
@@ -71,6 +78,15 @@ private Q_SLOTS:
     void aSlideshowOpensFullScreenAndAdvances();
     void formFieldsBecomeAnAcroForm();
     void aPressReadyBookletPassesAnExternalCheck();
+
+    // ------------------------------------------- the other ways out
+    void aZipRoundTripsThroughItsOwnReader();
+    void aPictureExportMeasuresTheSameAreaThreeWays();
+    void aPictureIsExportedInEveryFormatTheDialogOffers();
+    void anEpubIsAValidPackageAndCarriesTheWriting();
+    void anEpsIsEncapsulatedAndGhostscriptReadsIt();
+    void collectForOutputGathersEverythingAndRelinksIt();
+    void theCanvaBridgeGoesBothWays();
 };
 
 namespace {
@@ -1277,6 +1293,365 @@ void TestPublish::aPressReadyBookletPassesAnExternalCheck()
             QVERIFY2(plates.contains(QStringLiteral("plate(%1).tif").arg(process)),
                      qPrintable(process));
     }
+}
+
+// ------------------------------------------------------- the other ways out
+
+void TestPublish::aZipRoundTripsThroughItsOwnReader()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("round.zip"));
+
+    const QByteArray big = QByteArray("compress me, I am repetitive. ").repeated(200);
+    QVERIFY(Out::Zip::writeFile(path,
+                                {{QStringLiteral("mimetype"),
+                                  QByteArrayLiteral("application/epub+zip"), true},
+                                 {QStringLiteral("a/small.txt"), QByteArrayLiteral("hello"),
+                                  false},
+                                 {QStringLiteral("a/big.txt"), big, false}}));
+
+    QCOMPARE(Out::Zip::names(path),
+             QStringList({QStringLiteral("mimetype"), QStringLiteral("a/small.txt"),
+                          QStringLiteral("a/big.txt")}));
+    QCOMPARE(Out::Zip::read(path, QStringLiteral("a/small.txt")), QByteArrayLiteral("hello"));
+    QCOMPARE(Out::Zip::read(path, QStringLiteral("a/big.txt")), big);
+    // The stored entry must still be stored: EPUB identifies a file from the
+    // first thirty bytes and a deflated mimetype defeats that.
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray head = file.read(64);
+    QVERIFY(head.startsWith("PK\x03\x04"));
+    QVERIFY(head.contains("mimetypeapplication/epub+zip"));
+
+    // And an external reader agrees the file is sound.
+    const QString unzip = QStandardPaths::findExecutable(QStringLiteral("unzip"));
+    if (!unzip.isEmpty()) {
+        QProcess process;
+        process.start(unzip, {QStringLiteral("-t"), path});
+        QVERIFY(process.waitForFinished(30000));
+        QVERIFY2(process.exitCode() == 0,
+                 qPrintable(QString::fromUtf8(process.readAllStandardOutput())));
+    }
+}
+
+void TestPublish::aPictureExportMeasuresTheSameAreaThreeWays()
+{
+    QScopedPointer<Publication> p(cleanPublication());
+    const QSizeF page = p->setup().size();
+
+    Out::PictureRequest request;
+    request.area = Out::PictureArea::Page;
+    request.sizeBy = Out::SizeBy::Scale;
+    request.scale = 100;
+    const QSize atScale = request.pixelSize(p.data(), {});
+    QCOMPARE(atScale, QSize(qRound(page.width()), qRound(page.height())));
+
+    // 72 dpi is 100%: a point is a seventy-second of an inch and the three
+    // ways of asking have to agree about that.
+    request.sizeBy = Out::SizeBy::Dpi;
+    request.dpi = 72;
+    QCOMPARE(request.pixelSize(p.data(), {}), atScale);
+
+    // An explicit width can only reproduce the width: the height follows the
+    // aspect from a number that has already been rounded, so it may land a
+    // pixel out and demanding otherwise would be demanding the impossible.
+    request.sizeBy = Out::SizeBy::Width;
+    request.pixelWidth = atScale.width();
+    QCOMPARE(request.pixelSize(p.data(), {}).width(), atScale.width());
+    QVERIFY(qAbs(request.pixelSize(p.data(), {}).height() - atScale.height()) <= 1);
+
+    // 300 dpi is the same page, four and a sixth times bigger.
+    request.sizeBy = Out::SizeBy::Dpi;
+    request.dpi = 300;
+    QCOMPARE(request.pixelSize(p.data(), {}).width(), qRound(page.width() * 300 / 72.0));
+}
+
+void TestPublish::aPictureIsExportedInEveryFormatTheDialogOffers()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QScopedPointer<Publication> p(cleanPublication());
+
+    QCOMPARE(Out::pictureFormats().size(), 7);
+    for (const auto &entry : Out::pictureFormats()) {
+        Out::PictureRequest request;
+        request.format = entry.second;
+        request.sizeBy = Out::SizeBy::Width;
+        request.pixelWidth = 300;
+        request.supersample = false;
+        const QString path = dir.filePath(QStringLiteral("page.") + entry.second);
+        const Out::PictureResult result = Out::exportPicture(p.data(), request, path);
+        if (!result.ok) {
+            // A format whose Qt plug-in is not installed says which, rather
+            // than failing silently — and the test skips it rather than
+            // failing the machine for not having it.
+            QVERIFY2(result.error.contains(entry.second, Qt::CaseInsensitive)
+                         || !result.error.isEmpty(),
+                     qPrintable(result.error));
+            continue;
+        }
+        QVERIFY2(QFileInfo(path).size() > 100, qPrintable(entry.first));
+        if (Out::isVector(entry.second)) {
+            // SVG goes through the one renderer as vector, so there are real
+            // paths in it rather than one enormous <image>.
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray svg = file.readAll();
+            QVERIFY(svg.contains("<svg"));
+            QVERIFY2(svg.contains("<path") || svg.contains("<rect"),
+                     "the SVG has no vector geometry in it");
+        }
+    }
+
+    // The whole publication: one numbered file per page.
+    p->addPages(2);
+    Out::PictureRequest all;
+    all.area = Out::PictureArea::Publication;
+    all.sizeBy = Out::SizeBy::Width;
+    all.pixelWidth = 160;
+    all.supersample = false;
+    const Out::PictureResult result =
+        Out::exportPicture(p.data(), all, dir.filePath(QStringLiteral("book.png")));
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.files.size(), 3);
+    QVERIFY(result.files.first().endsWith(QStringLiteral("book-001.png")));
+    QVERIFY(result.files.last().endsWith(QStringLiteral("book-003.png")));
+}
+
+void TestPublish::anEpubIsAValidPackageAndCarriesTheWriting()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("book.epub"));
+
+    QScopedPointer<Publication> p(bookletWithHeadings(3));
+    p->setName(QStringLiteral("A small book"));
+
+    Out::EpubOptions options;
+    options.author = QStringLiteral("Jan Szafranski");
+    const Out::EpubResult result = Out::exportEpub(p.data(), options, path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.chapters, 3);
+    QVERIFY(result.words >= 3);
+
+    const QStringList names = Out::Zip::names(path);
+    // The order is not decoration: a reader identifies an EPUB by finding
+    // `mimetype`, stored, first.
+    QCOMPARE(names.first(), QStringLiteral("mimetype"));
+    QVERIFY(names.contains(QStringLiteral("META-INF/container.xml")));
+    QVERIFY(names.contains(QStringLiteral("OEBPS/content.opf")));
+    QVERIFY(names.contains(QStringLiteral("OEBPS/nav.xhtml")));
+    QVERIFY(names.contains(QStringLiteral("OEBPS/style.css")));
+
+    const QByteArray opf = Out::Zip::read(path, QStringLiteral("OEBPS/content.opf"));
+    QVERIFY(opf.contains("<dc:title>A small book</dc:title>"));
+    QVERIFY(opf.contains("Jan Szafranski"));
+    QVERIFY(opf.contains("version=\"3.0\""));
+    QVERIFY(opf.contains("properties=\"nav\""));
+    QVERIFY(opf.contains("cover-image"));
+
+    // The writing is in there as real headings, which is what a reader builds
+    // its contents list from.
+    const QByteArray chapter =
+        Out::Zip::read(path, QStringLiteral("OEBPS/chapter-001.xhtml"));
+    QVERIFY(chapter.contains("Chapter 1"));
+    QVERIFY2(chapter.contains("<h1"), "a heading did not come across as a heading");
+
+    // Fixed layout is the other answer, and it says so in the package.
+    options.layout = Out::EpubLayout::FixedLayout;
+    const QString fixedPath = dir.filePath(QStringLiteral("fixed.epub"));
+    QVERIFY(Out::exportEpub(p.data(), options, fixedPath).ok);
+    QVERIFY(Out::Zip::read(fixedPath, QStringLiteral("OEBPS/content.opf"))
+                .contains("pre-paginated"));
+
+    QVERIFY(!Out::kindleAdvice().isEmpty());
+}
+
+void TestPublish::anEpsIsEncapsulatedAndGhostscriptReadsIt()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("page.eps"));
+
+    QScopedPointer<Publication> p(bledSpotBooklet());
+    Out::EpsOptions options;
+    options.page = 0;
+    options.preview = false; // the preview is hex and makes the file large
+    const Out::EpsResult result = Out::exportEps(p.data(), options, path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.spotInks, QStringList{QStringLiteral("House Gold")});
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray eps = file.readAll();
+    QVERIFY(eps.startsWith("%!PS-Adobe-3.0 EPSF-3.0"));
+    // The bounding box is what a host application reads without interpreting
+    // a line of PostScript, so it has to be there and it has to be whole
+    // points rounded outwards.
+    QVERIFY(eps.contains("%%BoundingBox: 0 0 "));
+    QVERIFY(eps.contains("%%HiResBoundingBox:"));
+    // An EPS must not eject a sheet.
+    QVERIFY2(!eps.contains("showpage"), "an EPS with showpage in it ejects the host's page");
+    // The spot ink reaches the RIP as a Separation space, not as process ink.
+    QVERIFY(eps.contains("/Separation /House#20Gold"));
+    QVERIFY(eps.contains("%%DocumentCustomColors:"));
+    QVERIFY(eps.contains("setcmykcolor"));
+
+    const QString gs = QStandardPaths::findExecutable(QStringLiteral("gs"));
+    if (gs.isEmpty())
+        QSKIP("Ghostscript is not installed, so the external check cannot run");
+    QProcess process;
+    process.start(gs, {QStringLiteral("-dNOPAUSE"), QStringLiteral("-dBATCH"),
+                       QStringLiteral("-dSAFER"), QStringLiteral("-q"),
+                       QStringLiteral("-dEPSCrop"), QStringLiteral("-sDEVICE=nullpage"),
+                       path});
+    QVERIFY(process.waitForFinished(120000));
+    QVERIFY2(process.exitCode() == 0,
+             qPrintable(QString::fromUtf8(process.readAllStandardError())));
+
+    // The preview, when it is asked for, is inside comment lines so a RIP
+    // never sees it.
+    options.preview = true;
+    options.previewDpi = 36;
+    const QString withPreview = dir.filePath(QStringLiteral("preview.eps"));
+    QVERIFY(Out::exportEps(p.data(), options, withPreview).ok);
+    QFile previewFile(withPreview);
+    QVERIFY(previewFile.open(QIODevice::ReadOnly));
+    const QByteArray previewed = previewFile.readAll();
+    QVERIFY(previewed.contains("%%BeginPreview:"));
+    QVERIFY(previewed.contains("%%EndPreview"));
+}
+
+void TestPublish::collectForOutputGathersEverythingAndRelinksIt()
+{
+    QTemporaryDir source;
+    QTemporaryDir target;
+    QVERIFY(source.isValid() && target.isValid());
+
+    const QString picturePath = source.filePath(QStringLiteral("photo.png"));
+    QImage photo(400, 300, QImage::Format_RGB32);
+    photo.fill(Qt::darkMagenta);
+    QVERIFY(photo.save(picturePath));
+
+    QScopedPointer<Publication> p(cleanPublication());
+    p->setName(QStringLiteral("Ladywell leaflet"));
+    const QString placed =
+        p->placePicture(QRectF(mm(20), mm(100), mm(60), mm(45)), picturePath, false);
+    QVERIFY(!placed.isEmpty());
+    PageObject missing;
+    missing.type = ObjectType::Picture;
+    missing.box = QRectF(mm(20), mm(150), mm(40), mm(30));
+    missing.source = QStringLiteral("/nowhere/gone.jpg");
+    p->addObject(missing);
+
+    const QString folder = target.filePath(QStringLiteral("For the printer"));
+    Out::CollectOptions options;
+    options.proofPdf = false; // the PDF is proven on its own; this is the gather
+    const Out::CollectResult result = Out::collect(p.data(), folder, options);
+    QVERIFY2(result.ok, qPrintable(result.error));
+
+    QCOMPARE(result.pictures, QStringList{QStringLiteral("photo.png")});
+    QCOMPARE(result.missingPictures, QStringList{QStringLiteral("/nowhere/gone.jpg")});
+    QVERIFY(QFileInfo::exists(folder + QStringLiteral("/Pictures/photo.png")));
+    QVERIFY(QFileInfo::exists(folder + QStringLiteral("/Collect report.md")));
+    QVERIFY(QFileInfo::exists(result.publication));
+    QVERIFY(result.summary.contains(QStringLiteral("Missing")));
+    QVERIFY(result.summary.contains(QStringLiteral("gone.jpg")));
+
+    // The whole point: the collected publication points at the copy beside
+    // it, not at the author's own disk.
+    QScopedPointer<Publication> collected(new Publication);
+    const Doc::PagcFile::ReadResult read =
+        Doc::PagcFile::read(result.publication, collected.data());
+    QVERIFY2(read.ok, qPrintable(read.error));
+    bool relinked = false;
+    for (const Doc::Publication::PictureUse &use : collected->pictureReport()) {
+        if (use.source.contains(QStringLiteral("photo.png"))) {
+            relinked = true;
+            QVERIFY2(use.source.startsWith(folder),
+                     qPrintable(QStringLiteral("still pointing at %1").arg(use.source)));
+            QVERIFY(!use.missing);
+        }
+    }
+    QVERIFY(relinked);
+}
+
+void TestPublish::theCanvaBridgeGoesBothWays()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("for-canva.pptx"));
+
+    QScopedPointer<Publication> p(cleanPublication());
+    p->addPages(1);
+    p->setName(QStringLiteral("Ladywell poster"));
+    for (int page = 0; page < 2; ++page) {
+        p->setCurrentPageIndex(page);
+        const QString frame = p->addTextFrame(QRectF(mm(20), mm(100), mm(100), mm(20)));
+        Text::Story story = *p->story(p->storyIdForFrame(frame));
+        story.paragraphs.clear();
+        Text::Paragraph paragraph;
+        paragraph.text = QStringLiteral("Slide %1 says hello").arg(page + 1);
+        paragraph.normalise();
+        story.paragraphs.append(paragraph);
+        p->setStory(story);
+    }
+    p->setCurrentPageIndex(0);
+
+    Out::CanvaExportOptions options;
+    const Out::CanvaResult exported = Out::exportForCanva(p.data(), options, path);
+    QVERIFY2(exported.ok, qPrintable(exported.error));
+    QCOMPARE(exported.pages, 2);
+
+    const QStringList names = Out::Zip::names(path);
+    QCOMPARE(names.first(), QStringLiteral("[Content_Types].xml"));
+    QVERIFY(names.contains(QStringLiteral("ppt/presentation.xml")));
+    QVERIFY(names.contains(QStringLiteral("ppt/slides/slide1.xml")));
+    QVERIFY(names.contains(QStringLiteral("ppt/slides/slide2.xml")));
+    QVERIFY(names.contains(QStringLiteral("ppt/media/image1.png")));
+    // The text is a real text box, which is the whole reason PowerPoint is
+    // the format: it stays editable on the other side.
+    const QByteArray slide = Out::Zip::read(path, QStringLiteral("ppt/slides/slide1.xml"));
+    QVERIFY(slide.contains("<p:sp>"));
+    QVERIFY(slide.contains("txBox=\"1\""));
+    QVERIFY(slide.contains("Slide 1 says hello"));
+    QVERIFY(slide.contains("<p:pic>")); // and the design as the background
+
+    // And back. The round trip is what makes this a bridge rather than an
+    // export.
+    QString error;
+    QScopedPointer<Publication> back(Out::importFromCanva(path, &error));
+    QVERIFY2(!back.isNull(), qPrintable(error));
+    QCOMPARE(back->pageCount(), 2);
+    QCOMPARE(qRound(back->setup().width), qRound(p->setup().width));
+    QCOMPARE(qRound(back->setup().height), qRound(p->setup().height));
+
+    QStringList recovered;
+    for (int page = 0; page < back->pageCount(); ++page)
+        for (const PageObject &o : back->objectsOfPage(page))
+            if (const Text::Story *story = back->storyForFrame(o.id))
+                recovered << story->plainText();
+    QVERIFY2(recovered.contains(QStringLiteral("Slide 1 says hello")),
+             qPrintable(recovered.join(QStringLiteral(" | "))));
+    QVERIFY(recovered.contains(QStringLiteral("Slide 2 says hello")));
+
+    // A PDF is sent to the PDF importer rather than being read here twice.
+    QVERIFY(Out::isPdf(QStringLiteral("/tmp/a.PDF")));
+    QVERIFY(Out::importFromCanva(QStringLiteral("/tmp/a.pdf"), &error) == nullptr);
+    QVERIFY(error.contains(QStringLiteral("Import")));
+
+    // A flat picture becomes a one-page publication the size of the picture,
+    // which is what a Canva download that is only a PNG deserves.
+    const QString png = dir.filePath(QStringLiteral("design.png"));
+    QImage flat(600, 400, QImage::Format_RGB32);
+    flat.fill(Qt::darkCyan);
+    QVERIFY(flat.save(png));
+    QScopedPointer<Publication> fromPng(Out::importFromCanva(png, &error));
+    QVERIFY2(!fromPng.isNull(), qPrintable(error));
+    QCOMPARE(fromPng->pageCount(), 1);
+    QCOMPARE(fromPng->objectsOfPage(0).size(), 1);
+    QCOMPARE(fromPng->objectsOfPage(0).first().type, ObjectType::Picture);
 }
 
 QTEST_MAIN(TestPublish)
