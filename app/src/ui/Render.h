@@ -7,6 +7,8 @@
 #include <QImage>
 #include <QPointF>
 #include <QSet>
+
+#include <functional>
 #include <QSize>
 
 class QPainter;
@@ -58,6 +60,17 @@ struct Options
      *  sets it, and an empty one draws unmanaged RGB, which is right for
      *  furniture. */
     Ink::Context ink;
+    /** PDF pass-through's hook (parity C). Called for every object of type
+     *  `Pdf` *at the point in paint order where it would be drawn*; a handler
+     *  that returns true has drawn it itself and the renderer draws nothing.
+     *  The PDF writer sets this and writes a Form XObject; the canvas leaves
+     *  it unset and a placed PDF is rendered, which is what a screen wants
+     *  anyway.
+     *
+     *  The handler is given the painter — whose world transform already
+     *  carries the sheet's imposition and the object's own rotation and flips
+     *  — and @a box, the object's rectangle in the painter's coordinates. */
+    std::function<bool(QPainter &, const Doc::PageObject &, const QRectF &box)> passThrough;
 
     QPointF map(const QPointF &pagePoint) const;
     QRectF map(const QRectF &pageRect) const;

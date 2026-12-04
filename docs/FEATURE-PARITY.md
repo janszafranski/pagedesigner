@@ -40,9 +40,10 @@ layouts, the 698, the preferences, the Help menu, the bundled typefaces,
 autosave and crash recovery, workspace layouts, the guides, Check for Updates,
 the installer, keyboard parity and the 100-page performance line.
 
-**`P9` was the last planned phase, so section M at the foot of this document is
-the list of what is still owed** — and a test asserts the window's disabled
-commands are exactly the first four of them.
+**`P9` was the last planned phase, so section M at the foot of this document
+is the list of what was still owed** — and JAN-209 closed eleven of its twelve
+lines, leaving the one that is blocked on another board. The test that used to
+assert which commands were disabled now asserts that **none** is.
 
 Every tick is held up by a test in `app/tests/` that drives the running window
 or the running model — `ctest` fails if one stops being true.
@@ -301,13 +302,27 @@ context toolbar, which is where `P3` put it.
 - [x] Multiple publications open at once, Window menu
 - [x] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
 - [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
-- [ ] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
+- [x] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
       <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
       canvas renders it — driven from the running window since section **M**,
       file chooser and all
       (`tst_window::insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize`, which
-      also counts the placed page's own ink on the canvas). **Pass-through**
-      is the half still owed; see `docs/FORMATS.md` §5 and section **M**.
+      also counts the placed page's own ink on the canvas).
+      <br>Section **M** landed **pass-through** (`docs/FORMATS.md` §5.1): the
+      source page becomes a Form XObject in the exported PDF, its content and
+      the transitive closure of its resources copied in, every stream but the
+      content **byte for byte with its filters on** — a JPEG in the source is
+      the same JPEG out. Qt could not do it, so `app/src/out/PdfRead.cpp` is a
+      PDF *reader*: a lexer, a cross-reference table of both kinds — the
+      classic `xref` and the 1.5 stream, with object streams and the hybrid
+      `/XRefStm` — and a page tree walk that resolves what a page inherits.
+      The form lands in **paint order**, so a placed PDF with a caption over
+      it comes out with the caption over it. It falls back to the raster
+      rather than being wrong: an object that is cropped, warped, faded or
+      filtered, or a source this build cannot decode, is drawn the way `P1`
+      drew it and the export says which in its warnings. Off for the five
+      **PDF/X** profiles, because copying an arbitrary PDF's objects into a
+      file that claims a conformance is copying claims nobody has checked.
 - [x] Import word-processor text: RTF, DOCX, ODT, plain text
       <br>`P3`: Insert ▸ **Text File** reads plain text — UTF-8 or the local
       encoding, whichever the file actually is — and **RTF**, unwrapped to its
@@ -654,6 +669,13 @@ object context toolbars). `app/tests/tst_objects.cpp` drives the model and
 - [x] **Interactive Print/PDF Preview**: imposition, tiling, scaling, fit-to-page, thumbnails, mail-merge record stepping, print/PDF from inside the preview
 - [x] **Printing**: printer selection, page range, copies, collation, scale, tile, print selection, separations, crop and registration marks, bleed
 - [x] **Publish PDF**: profiles and options including **PDF/X-1**, **PDF/X-1a**, **PDF/X-3**, and X9's **PDF/X-4** and **PDF/X-5** (which carry transparency)
+      <br>Section **M** added **pass-through** for a placed PDF to the writer
+      (parity C, `docs/FORMATS.md` §5.1) and the checkbox the Publish PDF
+      dialog offers it with. It is off for the five PDF/X profiles: a PDF/X
+      file makes claims about what is in it and copied objects have not been
+      checked against them, and the rule this writer has followed since `P8`
+      is that it does not produce a file claiming a conformance it does not
+      have.
 - [x] PDF **bookmarks** from the TOC or outline; PDF **slideshow**
 - [x] **PDF forms**: form fields, submit, collect data (`X5` ch. 10)
 - [x] **eBook publishing**: EPUB and the Kindle route X9 offers
@@ -861,19 +883,33 @@ saying so on JAN-163.
 
 ## M. What is still owed after `P9`
 
-`P9` was the last planned phase, so this is the list — written down, because a
-list of boxes at the bottom of a 700-line document is a list nobody reads, and
-because writing it down is what stops it growing. **None of these
-belongs to section K or L**; every one is a line an earlier phase tagged and
-did not land, or one that is waiting on a decision.
+`P9` was the last planned phase, so this was the list — twelve lines, written
+down because a list of boxes at the bottom of a 700-line document is a list
+nobody reads, and because writing it down is what stops it growing. **Eleven
+of the twelve have landed** (JAN-209). What is left is the one that was never
+this board's to land.
 
-`tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt` asserts that the
-window's disabled commands are **exactly** the ones named here as still
-disabled, so this list cannot drift from the application without a test
-failing. A line that lands comes out of this table and is ticked in the
-section it belongs to.
+`tst_window::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt`'s list of owed
+commands is now **empty**: every command `spec/ui-spec.json` names does
+something. The list stays in that test rather than being deleted with its last
+entry — an empty list that is asserted against is the only way "nothing is
+owed" is a test rather than a claim.
+
+And `tst_window::parityAsOwnNotesAreStillTrue` is the audit section A's notes
+asked for, written as a test so they cannot go stale again: every toolbar
+control has something behind it and carries no phase tooltip, all 21 Studio
+panels are real panels, all eleven status segments are live, and the tool
+feedback covers its four quarters. It found eight faults; section **A** lists
+them and they are fixed.
+
+**What landed where**, so this table can be empty without the record going
+with it: Hyperlink and its Manager in **I** (and §14.41, §14.42); place a PDF
+in **C** and **L**; convert text to table and artistic text's transparency and
+effects in **E**; publication scale, the multi-page view, the Publications
+toolbar (§6.1) and the five audited notes in **A**; OpenType features in
+**E**; DOCX and ODT in **C**; PDF pass-through in **C** (`docs/FORMATS.md`
+§5.1).
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |

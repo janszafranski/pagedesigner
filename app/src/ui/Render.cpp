@@ -530,8 +530,15 @@ void paintContent(QPainter &p, const Doc::Publication *publication, const PageOb
         break;
     }
 
-    case ObjectType::Picture:
-    case ObjectType::Pdf: {
+    case ObjectType::Pdf:
+        // PDF pass-through (parity C): the PDF writer takes a placed PDF as
+        // the vector form it is, here, in paint order — so what is over it
+        // stays over it. A handler that returns false, and the canvas, which
+        // sets none, fall through to the raster below.
+        if (o.type == ObjectType::Pdf && options.passThrough && options.passThrough(p, o, v))
+            break;
+        Q_FALLTHROUGH();
+    case ObjectType::Picture: {
         // The picture, decoded through the store: cut out, filtered and
         // straightened, and at no more than the pixels this draw can show. A
         // thumbnail asks for 64 pixels and gets 64 pixels decoded, which is

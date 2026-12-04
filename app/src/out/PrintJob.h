@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 class QPainter;
@@ -255,11 +256,18 @@ int paperCount(const QVector<Sheet> &sheets);
  *  @a ink, when given, replaces the context the job would build for itself.
  *  The PDF writer passes its own, because that is the one carrying the spot
  *  registry: a page drawn with the job's plain context is a page whose spot
- *  inks have already been flattened. Returns false when there is nothing on
- *  the sheet to draw. */
+ *  inks have already been flattened.
+ *
+ *  @a passThrough is PDF pass-through's hook: `Render::Options::passThrough`,
+ *  threaded through because only the PDF writer sets one and only the
+ *  renderer can call it at the right point in paint order. Returns false when
+ *  there is nothing on the sheet to draw. */
+using PassThroughHook =
+    std::function<bool(QPainter &, const Doc::PageObject &, const QRectF &)>;
 bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Job &job,
                 const Sheet &sheet, const QStringList &selection = {},
-                const Ink::Context *ink = nullptr);
+                const Ink::Context *ink = nullptr,
+                const PassThroughHook &passThrough = {});
 
 /** The marks for one sheet, drawn. Separate from paintSheet() because the
  *  preview draws them over a cached page image, and because a mark is not a

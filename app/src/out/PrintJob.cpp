@@ -471,18 +471,19 @@ namespace {
  *  wraps round it. */
 bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, const Job &job,
                     const Sheet &sheet, const QStringList &selection,
-                    const Ink::Context *ink);
+                    const Ink::Context *ink, const PassThroughHook &passThrough);
 
 } // namespace
 
 bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Job &job,
-                const Sheet &sheet, const QStringList &selection, const Ink::Context *ink)
+                const Sheet &sheet, const QStringList &selection, const Ink::Context *ink,
+                const PassThroughHook &passThrough)
 {
     if (!publication || sheet.layout.size.isEmpty())
         return false;
 
     if (!job.negative)
-        return paintSheetBody(painter, publication, job, sheet, selection, ink);
+        return paintSheetBody(painter, publication, job, sheet, selection, ink, passThrough);
 
     // A negative is the sheet inverted, and inverting is a pixel operation:
     // there is no such thing as a negative vector. So the sheet is rendered
@@ -495,7 +496,7 @@ bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Jo
     const QSize pixels((sheet.paperSize.width() * deviceScale) + 1,
                        (sheet.paperSize.height() * deviceScale) + 1);
     if (pixels.isEmpty() || qint64(pixels.width()) * pixels.height() > 200000000)
-        return paintSheetBody(painter, publication, job, sheet, selection, ink);
+        return paintSheetBody(painter, publication, job, sheet, selection, ink, passThrough);
 
     QImage film(pixels, QImage::Format_RGB32);
     film.fill(Qt::white);
@@ -503,7 +504,10 @@ bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Jo
     filmPainter.setRenderHint(QPainter::Antialiasing, true);
     filmPainter.setRenderHint(QPainter::TextAntialiasing, true);
     filmPainter.scale(deviceScale, deviceScale);
-    const bool drew = paintSheetBody(filmPainter, publication, job, sheet, selection, ink);
+    // A negative is a raster of the whole sheet, so nothing on it can be
+    // passed through: there is no such thing as a negative of a vector.
+    const bool drew =
+        paintSheetBody(filmPainter, publication, job, sheet, selection, ink, {});
     filmPainter.end();
     film.invertPixels();
 
@@ -517,7 +521,7 @@ namespace {
 
 bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, const Job &job,
                     const Sheet &sheet, const QStringList &selection,
-                    const Ink::Context *inkOverride)
+                    const Ink::Context *inkOverride, const PassThroughHook &passThrough)
 {
     painter.save();
     if (job.mirror) {
@@ -565,6 +569,7 @@ bool paintSheetBody(QPainter &painter, const Doc::Publication *publication, cons
         options.masterTint = false;
         options.pageIndex = place.page;
         options.ink = ink;
+        options.passThrough = passThrough;
         if (job.selectionOnly && !selection.isEmpty()) {
             // Everything that is not selected is skipped, which is what
             // "print selection" means: the page's geometry is unchanged.

@@ -1,6 +1,7 @@
 #include "PdfExport.h"
 
 #include "../doc/Hyperlink.h"
+#include "PdfPassThrough.h"
 #include "../ui/Render.h"
 
 #include <QDateTime>
@@ -704,6 +705,59 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     };
     QVector<Annotated> annotated;
 
+    // PDF pass-through (parity C, `docs/FORMATS.md` §5). A placed PDF is
+    // written as the vector form it is rather than rasterised, in paint order,
+    // so what is over it stays over it.
+    //
+    // **Off for the PDF/X profiles**, deliberately. A PDF/X file makes claims
+    // about what is in it — no transparency for X-1a, every font embedded,
+    // every colour in the output intent's space — and copying an arbitrary
+    // PDF's objects into one is copying claims nobody has checked. The rule
+    // this writer has followed since `P8` is that it does not write a file
+    // claiming a conformance it does not have, so for those profiles a placed
+    // PDF is drawn, as it has been all along.
+    PassThrough::Forms forms(builder.writer());
+    const bool allowPassThrough = options.passThrough && !isPdfX(options.profile);
+    PassThroughHook hook;
+    if (allowPassThrough) {
+        hook = [&](QPainter &painter, const Doc::PageObject &object,
+                   const QRectF &box) -> bool {
+            if (object.source.isEmpty())
+                return false;
+            // What pass-through cannot also do: bytes copied through are not
+            // cropped, warped, faded or filtered. Every one of these falls
+            // back to the raster the renderer would have drawn anyway.
+            const bool plain = object.clip.isEmpty() && !object.effects.isActive()
+                && object.transparency.type == Ink::FillType::None
+                && qFuzzyCompare(object.opacity + 1.0, 2.0) && !object.mesh.isSet()
+                && object.border.name.isEmpty()
+                && qFuzzyIsNull(object.picture.straighten)
+                && object.picture.pan.isNull()
+                && qFuzzyCompare(object.picture.zoom, 1.0);
+            if (!plain)
+                return false;
+
+            const int page = qMax(1, object.sourcePage);
+            const Pdf::Ref form = forms.form(object.source, page);
+            if (form == 0)
+                return false;
+            const QSizeF media = forms.boxSize(object.source, page);
+            if (media.isEmpty() || box.isEmpty())
+                return false;
+
+            // The form's own space is points, y **up** from its BBox's lower
+            // left; `box` is the object's rectangle in the painter's, y down.
+            // The painter's world transform carries the sheet's imposition
+            // and the object's own rotation and flips, so composing with it is
+            // all that is needed for either.
+            const double sx = box.width() / media.width();
+            const double sy = box.height() / media.height();
+            const QTransform toPainter(sx, 0, 0, -sy, box.left(), box.bottom());
+            builder.drawForm(form, toPainter * painter.worldTransform());
+            return true;
+        };
+    }
+
     for (int i = 0; i < sheets.size(); ++i) {
         const Sheet &sheet = sheets.at(i);
         PageGeometry geometry;
@@ -721,7 +775,7 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
         // carrying the spot registry, and a sheet drawn without it has had
         // its spot inks flattened before the writer ever sees them.
         const Ink::Context pageInk = builder.ink();
-        paintSheet(*painter, source, sheetJob, sheet, selection, &pageInk);
+        paintSheet(*painter, source, sheetJob, sheet, selection, &pageInk, hook);
         builder.endPage();
 
         if (!options.forms && !options.links)
@@ -753,6 +807,8 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
 
     result.pages = builder.pageCount();
     result.spotInks = builder.spotInksUsed();
+    // Every placed PDF that could not be passed through says so, once.
+    result.warnings += forms.reasons();
 
     // --- the things that go in the catalogue ------------------------------
     Pdf::Writer &writer = *builder.writer();

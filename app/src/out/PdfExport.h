@@ -149,6 +149,12 @@ struct PdfOptions
     bool forms = true;
     /** Write a link annotation over every object with a `link`. */
     bool links = true;
+    /** **PDF pass-through** (parity C, `docs/FORMATS.md` §5): a placed PDF
+     *  written as the vector content it is rather than as a raster of it. On
+     *  by default and ignored for the PDF/X profiles, which make claims about
+     *  what is in the file that copied objects would not have been checked
+     *  against. */
+    bool passThrough = true;
 
     // --- the Info dictionary and the XMP ---------------------------------
     QString title;

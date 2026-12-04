@@ -742,10 +742,48 @@ publication is not the place to keep a copy of a 40 MB prospectus, and the
 preflight check (`P8`) is where a missing link is caught.
 
 A PDF page is already in points, so a placed PDF arrives at its true size,
-shrunk to the margins only if it would not otherwise fit. Rendering is
-`QPdfDocument`. **PDF pass-through** — keeping the original stream so a placed
-PDF exports at full fidelity rather than as a raster — is a parity line of its
-own (section C) and belongs with PDF export in `P8`.
+shrunk to the margins only if it would not otherwise fit. Rendering on screen
+is `QPdfDocument`.
+
+### 5.1 Pass-through
+
+**PDF pass-through** — exporting a placed PDF as the vector artwork it is
+rather than as a raster of it — landed with section **M** of
+`docs/FEATURE-PARITY.md`. The source page becomes a **Form XObject** in the
+output: its content stream, its `/Resources`, and the transitive closure of
+every object those name, copied in and renumbered.
+
+Qt could not do it. `QPdfDocument` renders a page and exposes nothing of the
+file's structure, so the objects have to be read — `app/src/out/PdfRead.cpp`
+is the reader: a lexer, a cross-reference table of **both** kinds (the classic
+`xref` and the 1.5 stream, with object streams and the hybrid `/XRefStm`), and
+a page tree walk that resolves the four attributes a page inherits.
+
+Three rules the implementation turns on.
+
+- **Every stream except the content is copied byte for byte, filters on.** A
+  JPEG in the source is the same JPEG in the output, not a decode and a
+  re-encode of it. The content streams are the exception and only because they
+  have to be: a page may have several and they are one stream split at an
+  arbitrary byte, so they are inflated, joined and re-deflated. The *marks* are
+  identical either way; it is the compression that is redone.
+- **The form lands in paint order.** `Render::Options::passThrough` is called
+  at the point the renderer would have drawn the object, so a placed PDF with
+  a caption over it comes out with the caption over it. Nothing else would
+  have been true if the forms were written after the page.
+- **It falls back rather than being wrong.** Bytes copied through are not
+  cropped, warped, faded, bordered or filtered, so an object with any of those
+  on it is drawn the way `P1` always drew it. So is a source whose content
+  uses a filter this build cannot undo, or that is encrypted — and the export
+  says which, once, in its warnings.
+
+Pass-through is **off for the five PDF/X profiles**. A PDF/X file makes claims
+about what is in it — no transparency for X-1a, every font embedded, every
+colour in the output intent's space — and copying an arbitrary PDF's objects
+into one is copying claims nobody has checked. The rule since `P8` is that
+this writer does not produce a file claiming a conformance it does not have.
+`PdfOptions::passThrough` and the Publish PDF dialog's own checkbox turn it off
+for the rest.
 
 ## 6. Still open
 

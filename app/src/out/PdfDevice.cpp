@@ -918,6 +918,23 @@ QPainter *PdfBuilder::beginPage(const PageGeometry &geometry)
     return d->painter.get();
 }
 
+void PdfBuilder::drawForm(Pdf::Ref form, const QTransform &transform)
+{
+    if (!d->pageOpen || form <= 0)
+        return;
+    // The page's content stream is in device dots with y down — beginPage()
+    // put that `cm` on it — and so is the painter's world transform, which is
+    // what the caller composed this with.
+    const QTransform &toDots = transform;
+
+    const QString name = QStringLiteral("Pt%1").arg(d->page.nextName++);
+    d->page.images.insert(name, form);
+    d->page.content += "q\n";
+    d->page.content += num(toDots.m11()) + " " + num(toDots.m12()) + " " + num(toDots.m21())
+        + " " + num(toDots.m22()) + " " + num(toDots.dx()) + " " + num(toDots.dy()) + " cm\n";
+    d->page.content += "/" + name.toLatin1() + " Do\nQ\n";
+}
+
 void PdfBuilder::endPage()
 {
     if (!d->pageOpen)

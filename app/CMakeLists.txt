@@ -135,6 +135,10 @@ set(APP_SOURCES
     src/out/Epub.h
     src/out/Pdf.cpp
     src/out/Pdf.h
+    src/out/PdfPassThrough.cpp
+    src/out/PdfPassThrough.h
+    src/out/PdfRead.cpp
+    src/out/PdfRead.h
     src/out/PdfDevice.cpp
     src/out/PdfExport.cpp
     src/out/PdfExport.h
