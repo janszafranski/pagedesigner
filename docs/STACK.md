@@ -40,6 +40,37 @@ A DTP app is a worse fit for the web stack than a drawing app is:
   full-resolution photographs wants `QImage` and explicit memory control, not a
   renderer process.
 
+## Optional system libraries degrade the feature, they do not fail the build
+
+Everything but Qt and zlib is found at configure time and **optional**. A
+machine without one of them builds, runs, and says which package would bring
+the feature back; it never fails to compile and never fails silently. Each has
+one function reporting which build this is, and the feature's own UI reads it.
+
+| Library | Without it | Reports itself as |
+| --- | --- | --- |
+| **Hunspell** | Spell Check says it has no dictionary rather than passing every word | `Text::SpellChecker::isSupported()` |
+| **Qt SQL** | Photo Merge offers CSV and HTML tables and says why there is no database tab | `Content::databaseSupported()` |
+| **LittleCMS 2** | the textbook colour conversions, and the Colour panel says so | `Ink::Cms::isSupported()` |
+| **jxrlib** | a `.wdp` places as an empty frame naming the package, instead of a picture | `Pic::JxrDecode::isSupported()` |
+
+Dictionaries, ICC profiles and ink books are system or user files and are never
+vendored — `docs/CLEAN-ROOM.md`. **jxrlib is a library and not data**, and is
+listed here for the other reason: JPEG XR is the one format in
+`pic/ImageStore.h`'s table that neither Qt nor any of its plug-ins reads, and
+Serif's own PagePlus publications keep their bitmaps in it — 232 of them across
+Jan's archive, in eleven `.ppp`. Without it one of those opens with a grey box
+where a photograph should be. It is linked rather than driven as a `JxrDecApp`
+process because a decode happens on the way to a repaint; `pic/JxrDecode.h` has
+the full argument.
+
+**Which files, measured.** JAN-248 said the 698 PagePlus X8 templates keep
+their bitmaps in JPEG XR. Every `.ppp` in the archive was opened and its members
+sniffed by magic number, and they do not: the 698 hold 882 JPEG and 150 PNG
+between them and not one JPEG XR. It is Jan's own publications that need this,
+which also means it is parity section G's picture import this answers and not
+section K's templates.
+
 ## Not decided here
 
 These are `P1` decisions, to be written down in `docs/FORMATS.md` when they

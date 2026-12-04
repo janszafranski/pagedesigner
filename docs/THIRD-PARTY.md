@@ -21,6 +21,7 @@ rather than failing to build.
 | **zlib** | zlib licence | dynamic | the raw deflate streams a ZIP entry holds — EPUB and the Canva bridge's PowerPoint file (`out/Zip.cpp` explains why Qt's `qCompress` cannot be used) |
 | **Hunspell** | LGPL-2.1 / GPL-2.0 / MPL-1.1 tri-licence | dynamic, **optional** | spell check. A build without it says it has no dictionary rather than passing everything. |
 | **LittleCMS 2** | MIT | dynamic, **optional** | ICC colour management. A build without it uses the textbook conversions and **says so**. |
+| **jxrlib** | BSD-2-Clause | dynamic, **optional** | decoding JPEG XR (`.wdp`), which is what Serif's own PagePlus publications keep their bitmaps in — 232 of them across Jan's archive. A build without it places those pictures as empty frames and names the package. |
 
 **No dictionary is shipped.** `docs/STACK.md` settles that: Hunspell
 dictionaries are mostly LGPL/MPL and shipping them means shipping their
