@@ -127,6 +127,10 @@ const QVector<Menu> &menus();
 const QVector<Control> &standardToolbar();
 const QVector<Control> &attributesToolbar();
 const QVector<Control> &arrangeToolbar();
+/** §6.1's Publications toolbar — the fourth of §3's five, hidden by default
+ *  and about which publications are open rather than about what is on a
+ *  page. */
+const QVector<Control> &publicationsToolbar();
 const QVector<ToolSlot> &toolsRail();
 const ToolSlot *toolSlot(const QString &id);
 /** The rail slot that owns tool @a id, whether as the slot itself or as one of

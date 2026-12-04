@@ -98,6 +98,10 @@
 <symbol id="ic-arr-rotate-right" viewBox="0 0 16 16"><title>Rotate Right</title><path class="b" d="M3.6 10.4A5.4 5.4 0 1 1 8.6 4.4"/><path class="af" d="M6.4 2.2 11 3l-1 4.6z"/><rect class="af" x="6.5" y="9.5" width="3" height="3"/></symbol>
 <symbol id="ic-arr-flip-h" viewBox="0 0 16 16"><title>Flip Horizontal</title><path class="b" d="M8 1.6L8 14.4" stroke-dasharray="2 1.6"/><path class="bf" d="M1.6 4h5v8h-5z"/><path class="af" d="M14.4 4v8h-5z"/></symbol>
 <symbol id="ic-arr-flip-v" viewBox="0 0 16 16"><title>Flip Vertical</title><path class="b" d="M1.6 8L14.4 8" stroke-dasharray="2 1.6"/><path class="bf" d="M4 1.6h8v5H4z"/><path class="af" d="M4 14.4h8v-5z"/></symbol>
+<symbol id="ic-pub-previous" viewBox="0 0 16 16"><title>Previous Publication</title><rect class="b" x="3.5" y="1.5" width="9" height="13" rx="0.5"/><path class="a" d="M5 8l3 2.2v-4.4z"/></symbol>
+<symbol id="ic-pub-next" viewBox="0 0 16 16"><title>Next Publication</title><rect class="b" x="3.5" y="1.5" width="9" height="13" rx="0.5"/><path class="a" d="M11 8l-3 2.2v-4.4z"/></symbol>
+<symbol id="ic-pub-close" viewBox="0 0 16 16"><title>Close Publication</title><rect class="b" x="3.5" y="1.5" width="9" height="13" rx="0.5"/><path class="a" d="M5 5l6 6M11 5l-6 6"/></symbol>
+<symbol id="ic-pub-book" viewBox="0 0 16 16"><title>BookPlus</title><rect class="b" x="2.5" y="2.5" width="7" height="11" rx="0.5"/><path class="b" d="M6 2.5L6 13.5"/><path class="af" d="M11 3.5h3v11h-3z"/></symbol>
 <symbol id="ic-page-master-pages" viewBox="0 0 16 16"><title>Master Pages</title><rect class="b" x="1.6" y="1.6" width="5" height="7" rx="0.5"/><rect class="b" x="5.5" y="4.2" width="5" height="7" rx="0.5"/><rect class="af" x="9.4" y="6.8" width="5" height="7" rx="0.5"/></symbol>
 <symbol id="ic-page-edit-master" viewBox="0 0 16 16"><title>Edit Master Page</title><rect class="b" x="2.5" y="2.5" width="5" height="7" rx="0.5"/><path class="af" d="M8.4 14.4 9 11.9l5-5 1.5 1.5-5 5z"/></symbol>
 <symbol id="ic-page-new-master" viewBox="0 0 16 16"><title>New Master Page</title><rect class="b" x="2.5" y="4.5" width="5" height="7" rx="0.5"/><path class="a" d="M11 5.8v4.4M8.8 8h4.4"/></symbol>

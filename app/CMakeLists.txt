@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 398-icon set are compiled in
+# The UI specification, the design tokens and the 402-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 

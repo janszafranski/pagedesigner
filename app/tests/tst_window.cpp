@@ -117,6 +117,7 @@ private Q_SLOTS:
     void theMenuBarIsTheSpecifiedMenuBar();
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
+    void thePublicationsToolbarSwitchesBetweenOpenPublications();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStatusBarIsTheSpecifiedStatusBar();
@@ -464,6 +465,9 @@ void TestWindow::everySpecifiedMenuItemHasAnAction()
 
 void TestWindow::theThreeToolbarsAndTheContextToolbarAreThere()
 {
+    // §4 to §6's three, and the context bar. §6.1's Publications toolbar is
+    // the fourth and is hidden by default, so it has its own test:
+    // thePublicationsToolbarSwitchesBetweenOpenPublications.
     MainWindow w;
     for (const QString &name : {QStringLiteral("standardToolbar"),
                                 QStringLiteral("attributesToolbar"),
@@ -495,6 +499,88 @@ void TestWindow::theThreeToolbarsAndTheContextToolbarAreThere()
     QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("contextToolbar"))
                  ->toggleViewAction()
                  ->isEnabled());
+}
+
+void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
+{
+    // §6.1's Publications toolbar — the fourth of §3's five, which §4 to §6
+    // did not specify the contents of until section M. It is the one toolbar
+    // about *publications* rather than about what is on a page.
+    MainWindow w;
+    w.resize(1200, 860);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("publicationsToolbar"));
+    QVERIFY2(bar, "the specification names five toolbars");
+    QCOMPARE(bar->height(), Tokens::px(QStringLiteral("region-toolbar")));
+    // Hidden by default: one publication has nothing to switch between.
+    QVERIFY(!bar->isVisible());
+    QVERIFY(w.isImplemented(QStringLiteral("view.toolbars.publications")));
+
+    QAction *toggle = w.action(QStringLiteral("view.toolbars.publications"));
+    QVERIFY(toggle && toggle->isCheckable());
+    QVERIFY(!toggle->isChecked());
+    toggle->trigger();
+    QApplication::processEvents();
+    QVERIFY(bar->isVisible());
+
+    const auto control = [&w](const char *label) {
+        return w.findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    // Every specified control is there, and every one that is a command took
+    // the menu's own action — so the bar and the menus cannot disagree.
+    auto *chooser = qobject_cast<QComboBox *>(control("Publication"));
+    auto *previous = qobject_cast<QToolButton *>(control("Previous Publication"));
+    auto *next = qobject_cast<QToolButton *>(control("Next Publication"));
+    auto *close = qobject_cast<QToolButton *>(control("Close Publication"));
+    auto *properties = qobject_cast<QToolButton *>(control("Properties"));
+    auto *book = qobject_cast<QToolButton *>(control("BookPlus"));
+    QVERIFY(chooser && previous && next && close && properties && book);
+    QCOMPARE(close->defaultAction(), w.action(QStringLiteral("file.close")));
+    QCOMPARE(properties->defaultAction(), w.action(QStringLiteral("file.properties")));
+    QCOMPARE(book->defaultAction(), w.action(QStringLiteral("tools.bookplus")));
+
+    // One publication open: the chooser names it, and the two stepping
+    // buttons are disabled rather than doing nothing.
+    QCOMPARE(chooser->count(), 1);
+    QCOMPARE(chooser->currentText(), w.windowTitle());
+    QVERIFY(!previous->isEnabled());
+    QVERIFY(!next->isEnabled());
+
+    // A second publication, opened the way the Window menu opens one.
+    QVERIFY(w.isImplemented(QStringLiteral("window.new-window")));
+    w.action(QStringLiteral("window.new-window"))->trigger();
+    QApplication::processEvents();
+    const QList<MainWindow *> windows = MainWindow::openWindows();
+    QCOMPARE(windows.size(), 2);
+    MainWindow *other = windows.at(0) == &w ? windows.at(1) : windows.at(0);
+    QVERIFY(other);
+
+    // The bar now lists both, and both stepping buttons are live. Window ▸
+    // Open Publications' own rebuild is what puts the bar in step, which is
+    // how the two cannot fall out of step with each other.
+    QVERIFY(w.action(QStringLiteral("window.open-publications"))->menu() != nullptr);
+    Q_EMIT w.action(QStringLiteral("window.open-publications"))->menu()->aboutToShow();
+    QApplication::processEvents();
+    QCOMPARE(chooser->count(), 2);
+    QVERIFY(previous->isEnabled());
+    QVERIFY(next->isEnabled());
+    QCOMPARE(chooser->currentIndex(), MainWindow::openWindows().indexOf(&w));
+
+    // Next brings the other one forward. Whether a window manager honours
+    // raise() is not this test's business — the offscreen platform says
+    // outright that it does not — so what is asserted is that the command
+    // reaches the other window rather than that a compositor obeyed.
+    next->click();
+    QApplication::processEvents();
+    QVERIFY(other->isVisible());
+
+    other->close();
+    delete other;
+    QApplication::processEvents();
 }
 
 void TestWindow::theToolsRailIsTheSpecifiedRail()
@@ -8559,14 +8645,14 @@ void TestWindow::everyActionIsEitherLiveOrSaysWhichPhaseOwnsIt()
 
     // The rule the window has followed since `P1`: an action the
     // specification names and this build does not implement is **disabled**
-    // and says so. `P9` is the last phase, so the list of what is still owed
-    // is now short enough to write down — and writing it down is what stops it
-    // growing again.
-    const QStringList owed = {
-        // The Publications toolbar, which §4-§6 do not specify the contents
-        // of — only the View menu names it.
-        QStringLiteral("view.toolbars.publications"),
-    };
+    // and says so. Section M closed the last of them, so the list is now
+    // **empty** — every command `spec/ui-spec.json` names does something.
+    //
+    // The list stays here rather than being deleted along with its last
+    // entry: it is what the next unbuilt command goes in, and an empty list
+    // that is asserted against is the only way "nothing is owed" can be a
+    // test rather than a claim.
+    const QStringList owed = {};
 
     QStringList dead;
     for (const QString &id : w.actionIds()) {

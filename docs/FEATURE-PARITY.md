@@ -57,7 +57,7 @@ or the running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 21 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (398 since `P9` added §16.7's two overlay buttons).
+> and `docs/ICONS.md` the icon set it names (402 since section **M** added §6.1's four Publications-toolbar icons).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
@@ -84,6 +84,19 @@ been through them:
       <br>`P1`: present, in the specified order, and every control disabled. `P5` landed the crop tools themselves — they are on the Tools rail and on §9.17's Picture bar; the Attributes bar's own crop split button still waits with fill, line and effects for section H (`P6`), because those four share one row and are wired together.
 - [x] **Arrange** toolbar: align objects, join outlines, group/ungroup, order
       <br>`P4`: every one of its thirteen controls is live and shares the Arrange menu's actions, so the bar and the menu cannot disagree.
+- [x] **Publications** toolbar (§3's View ▸ Toolbars names five; §4–§6
+      specified three)
+      <br>Section **M** specified it — **`docs/UI-SPEC.md` §6.1**, written
+      before any code, which is what the note in section M asked for — and
+      then built it. It is the one toolbar about *publications* rather than
+      about what is on a page: which ones are open, moving between them, and
+      the book they form. Hidden by default, because a person with one
+      publication open has nothing to switch between; its two stepping buttons
+      are disabled rather than inert when there is only one. Close, Properties
+      and BookPlus take the File and Tools menus' own actions, and the
+      publication list is put in step by Window ▸ Open Publications' own
+      rebuild so the menu and the bar cannot fall out of step. Four new icons,
+      `pub-*` (`docs/ICONS.md`), taking the set to 402.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [ ] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
@@ -820,7 +833,6 @@ section it belongs to.
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| The **Publications** toolbar | §3's View menu names it | §4–§6 never say what is on it. Needs a specification before it needs code. |
 | **PDF pass-through** for a placed PDF | C | `P1` places a PDF and `P8` writes one; passing the original's bytes through untouched is the piece between them (`docs/FORMATS.md` §5). |
 | **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
 | The **Standard** and **Attributes** toolbars, the **Studio** line, the **status bar** and **tool feedback** | A | Each is ticked-in-substance by a later phase and still carries a note from the phase that wrote it. They want an audit pass, not code. |

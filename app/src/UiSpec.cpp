@@ -15,6 +15,7 @@ QVector<Menu> g_menus;
 QVector<Control> g_standard;
 QVector<Control> g_attributes;
 QVector<Control> g_arrange;
+QVector<Control> g_publications;
 QVector<ToolSlot> g_rail;
 QVector<ContextToolbar> g_context;
 QVector<Panel> g_panels;
@@ -123,6 +124,8 @@ bool load(QString *error)
     g_standard = readControls(root.value(QStringLiteral("standardToolbar")).toArray());
     g_attributes = readControls(root.value(QStringLiteral("attributesToolbar")).toArray());
     g_arrange = readControls(root.value(QStringLiteral("arrangeToolbar")).toArray());
+    g_publications =
+        readControls(root.value(QStringLiteral("publicationsToolbar")).toArray());
 
     g_rail.clear();
     for (const QJsonValue &v : root.value(QStringLiteral("toolsRail")).toArray()) {
@@ -274,6 +277,11 @@ const QVector<Control> &attributesToolbar()
 const QVector<Control> &arrangeToolbar()
 {
     return g_arrange;
+}
+
+const QVector<Control> &publicationsToolbar()
+{
+    return g_publications;
 }
 
 const QVector<ToolSlot> &toolsRail()

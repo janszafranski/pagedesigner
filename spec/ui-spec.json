@@ -2943,6 +2943,68 @@
       "notes": null
     }
   ],
+  "publicationsToolbar": [
+    {
+      "kind": "control",
+      "n": 1,
+      "label": "Publication",
+      "type": "drop",
+      "icon": null,
+      "shortcut": null,
+      "notes": null
+    },
+    {
+      "kind": "control",
+      "n": 2,
+      "label": "Previous Publication",
+      "type": "btn",
+      "icon": "pub-previous",
+      "shortcut": null,
+      "notes": null
+    },
+    {
+      "kind": "control",
+      "n": 3,
+      "label": "Next Publication",
+      "type": "btn",
+      "icon": "pub-next",
+      "shortcut": null,
+      "notes": null
+    },
+    {
+      "kind": "sep"
+    },
+    {
+      "kind": "control",
+      "n": 4,
+      "label": "Close Publication",
+      "type": "btn",
+      "icon": "pub-close",
+      "shortcut": null,
+      "notes": null
+    },
+    {
+      "kind": "control",
+      "n": 5,
+      "label": "Properties",
+      "type": "btn",
+      "icon": "act-properties",
+      "shortcut": null,
+      "notes": null
+    },
+    {
+      "kind": "sep"
+    },
+    {
+      "kind": "control",
+      "n": 6,
+      "label": "BookPlus",
+      "type": "btn",
+      "icon": "pub-book",
+      "shortcut": null,
+      "notes": null
+    }
+  ],
   "toolsRail": [
     {
       "kind": "tool",
@@ -12996,6 +13058,6 @@
     "contextToolbars": 35,
     "contextControls": 429,
     "toolsRailSlots": 19,
-    "iconsNamed": 396
+    "iconsNamed": 400
   }
 }

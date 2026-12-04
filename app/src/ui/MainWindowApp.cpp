@@ -670,6 +670,10 @@ void MainWindow::rebuildAppMenus()
         }
         action->setEnabled(true);
         m_implemented.insert(QStringLiteral("window.open-publications"));
+        // §6.1's Publications toolbar shows the same list, so it is put in
+        // step from here rather than from a second place that could fall
+        // behind this one.
+        refreshPublicationsToolbar();
         if (!menu->property("rebuilds").toBool()) {
             menu->setProperty("rebuilds", true);
             connect(menu, &QMenu::aboutToShow, this, [this] { rebuildAppMenus(); });

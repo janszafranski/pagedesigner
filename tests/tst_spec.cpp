@@ -72,14 +72,15 @@ void TestSpec::initTestCase()
     const QJsonDocument index = load("assets/icons/index.json");
     QVERIFY2(!index.isNull(), "assets/icons/index.json is missing");
     for (const QJsonValue& v : index.array()) iconNames_.insert(v.toObject()["name"].toString());
-    QCOMPARE(iconNames_.size(), 398);
+    QCOMPARE(iconNames_.size(), 402);
 }
 
 void TestSpec::uiSpecParses()
 {
     QCOMPARE(spec_["scale"].toString(), QStringLiteral("100%"));
     for (const char* key : {"controlVocabulary", "regions", "menus", "standardToolbar",
-                            "attributesToolbar", "arrangeToolbar", "toolsRail",
+                            "attributesToolbar", "arrangeToolbar", "publicationsToolbar",
+                            "toolsRail",
                             "contextToolbars", "selectionOverlays", "dock", "statusBar",
                             "toolHints", "dialogs", "counts"})
         QVERIFY2(spec_.contains(key), key);

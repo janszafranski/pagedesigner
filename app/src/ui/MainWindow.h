@@ -156,6 +156,14 @@ private:
      *  default. */
     void buildBottomDock();
     void buildStatusBar();
+    /** §6.1's Publications toolbar: its publication chooser and its two
+     *  stepping buttons. The other three controls are the File and Tools
+     *  menus' own commands and `buildToolbars()` has already given them
+     *  those actions. */
+    void wirePublicationsToolbar();
+    /** Put it in step with which publications are open — the list, which one
+     *  is current, and whether there is more than one to step between. */
+    void refreshPublicationsToolbar();
     void buildCanvasArea();
     void buildContextToolbar();
 
@@ -517,6 +525,7 @@ private:
     QToolBar *m_standardBar = nullptr;
     QToolBar *m_attributesBar = nullptr;
     QToolBar *m_arrangeBar = nullptr;
+    QToolBar *m_publicationsBar = nullptr;
     QToolBar *m_contextBar = nullptr;
     QToolBar *m_toolsRail = nullptr;
 

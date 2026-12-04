@@ -330,6 +330,40 @@ Row 2, right-aligned, separated from Attributes by the flexible gap.
 | 12 | Flip Horizontal | `btn` | `arr-flip-h` | — |
 | 13 | Flip Vertical | `btn` | `arr-flip-v` | — |
 
+### 6.1 The Publications toolbar
+
+§3's View ▸ Toolbars names **five** toolbars — Standard, Attributes, Arrange,
+Tools, Publications — and §4 to §6 specified three of them. This is the fourth,
+and it is here rather than in a section of its own because the numbering has
+nowhere between §6 and §7 to put one; §7 is the Tools rail and every
+cross-reference in this document to §6 means the Arrange table above.
+
+It is the one toolbar that is about **publications** rather than about what is
+on a page: which ones are open, moving between them, and the book they form.
+Everything on it is a command the Window, File and Tools menus already have,
+so the bar and the menus are one set of commands.
+
+Hidden by default, below the Arrange toolbar's row when shown. A person with
+one publication open has nothing to switch between, which is why it is not on
+until asked for.
+
+| # | Control | Type | Icon | Shortcut |
+| --- | --- | --- | --- | --- |
+| 1 | Publication | `drop` | — | — |
+| 2 | Previous Publication | `btn` | `pub-previous` | — |
+| 3 | Next Publication | `btn` | `pub-next` | — |
+| | `sep` | `sep` | | |
+| 4 | Close Publication | `btn` | `pub-close` | — |
+| 5 | Properties | `btn` | `act-properties` | — |
+| | `sep` | `sep` | | |
+| 6 | BookPlus | `btn` | `pub-book` | — |
+
+The Publication `drop` lists every open publication by name, with the current
+one chosen; picking another brings its window to the front. Previous and Next
+step through the same list, and are disabled when there is only one — which is
+the honest state of a toolbar about a set of one, and better than two buttons
+that do nothing.
+
 ## 7. Tools rail
 
 ### 7.1 Order and grouping

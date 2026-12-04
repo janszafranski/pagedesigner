@@ -312,6 +312,12 @@ QAction *MainWindow::actionForControl(const QString &label) const
         {QStringLiteral("Print/PDF Preview"), QStringLiteral("file.print-pdf-preview")},
         {QStringLiteral("Print"), QStringLiteral("file.print")},
         {QStringLiteral("Publish PDF"), QStringLiteral("file.export.pdf")},
+        // §6.1's Publications toolbar. Close Publication is File ▸ Close
+        // under the name the bar gives it, because on a bar about
+        // publications "Close" alone could be read as closing the window.
+        {QStringLiteral("Close Publication"), QStringLiteral("file.close")},
+        {QStringLiteral("Properties"), QStringLiteral("file.properties")},
+        {QStringLiteral("BookPlus"), QStringLiteral("tools.bookplus")},
         {QStringLiteral("Cut"), QStringLiteral("edit.cut")},
         {QStringLiteral("Copy"), QStringLiteral("edit.copy")},
         {QStringLiteral("Paste"), QStringLiteral("edit.paste")},
@@ -461,6 +467,88 @@ void MainWindow::buildToolbars()
     m_arrangeBar = build(QStringLiteral("arrangeToolbar"), QStringLiteral("Arrange"),
                          QStringLiteral("arrange"), UiSpec::arrangeToolbar());
     addToolBar(Qt::TopToolBarArea, m_arrangeBar);
+
+    // §6.1's Publications toolbar: the fourth of §3's five, on a row of its
+    // own and **hidden by default**. A person with one publication open has
+    // nothing to switch between, which is why it is not on until asked for.
+    addToolBarBreak(Qt::TopToolBarArea);
+    m_publicationsBar =
+        build(QStringLiteral("publicationsToolbar"), QStringLiteral("Publications"),
+              QStringLiteral("window"), UiSpec::publicationsToolbar());
+    addToolBar(Qt::TopToolBarArea, m_publicationsBar);
+    m_publicationsBar->hide();
+    wirePublicationsToolbar();
+}
+
+void MainWindow::wirePublicationsToolbar()
+{
+    if (!m_publicationsBar)
+        return;
+    const auto find = [this](const char *label) {
+        return m_publicationsBar->findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
+        chooser->setEnabled(true);
+        chooser->setFixedWidth(Tokens::px(QStringLiteral("field-w-font"), 160));
+        connect(chooser, &QComboBox::activated, this, [this, chooser](int index) {
+            const QList<MainWindow *> windows = openWindows();
+            MainWindow *wanted = windows.value(index);
+            if (!wanted || wanted == this)
+                return;
+            wanted->raise();
+            wanted->activateWindow();
+        });
+    }
+
+    // Previous and Next step through the same list the drop-down shows, so
+    // the three controls cannot disagree about what order the publications
+    // are in.
+    const auto step = [this](int by) {
+        const QList<MainWindow *> windows = openWindows();
+        const int at = windows.indexOf(this);
+        if (at < 0 || windows.size() < 2)
+            return;
+        MainWindow *wanted = windows.at((at + by + windows.size()) % windows.size());
+        wanted->raise();
+        wanted->activateWindow();
+    };
+    if (auto *previous = qobject_cast<QToolButton *>(find("Previous Publication"))) {
+        connect(previous, &QToolButton::clicked, this, [step] { step(-1); });
+    }
+    if (auto *next = qobject_cast<QToolButton *>(find("Next Publication"))) {
+        connect(next, &QToolButton::clicked, this, [step] { step(1); });
+    }
+    // Close, Properties and BookPlus are the File and Tools menus' own
+    // commands; `build()` has already given them those actions by label, so
+    // there is nothing to connect and nothing that can disagree.
+    refreshPublicationsToolbar();
+}
+
+void MainWindow::refreshPublicationsToolbar()
+{
+    if (!m_publicationsBar)
+        return;
+    const QList<MainWindow *> windows = openWindows();
+    const auto find = [this](const char *label) {
+        return m_publicationsBar->findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+    if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
+        const QSignalBlocker block(chooser);
+        chooser->clear();
+        for (MainWindow *window : windows)
+            chooser->addItem(window->windowTitle());
+        chooser->setCurrentIndex(windows.indexOf(this));
+    }
+    // Disabled with one publication open, which is the honest state of a
+    // toolbar about a set of one and better than two buttons that do nothing.
+    const bool several = windows.size() > 1;
+    for (const char *label : {"Previous Publication", "Next Publication"}) {
+        if (QWidget *w = find(label))
+            w->setEnabled(several);
+    }
 }
 
 void MainWindow::buildContextToolbar()
@@ -2906,6 +2994,7 @@ void MainWindow::connectActions()
     wireToggle(QStringLiteral("view.toolbars.standard"), m_standardBar, true);
     wireToggle(QStringLiteral("view.toolbars.attributes"), m_attributesBar, true);
     wireToggle(QStringLiteral("view.toolbars.arrange"), m_arrangeBar, true);
+    wireToggle(QStringLiteral("view.toolbars.publications"), m_publicationsBar, false);
     wireToggle(QStringLiteral("view.toolbars.tools"), m_toolsRail, true);
     wireToggle(QStringLiteral("view.hint-bar"), m_hintBar, true);
     wireToggle(QStringLiteral("view.status-bar"), statusBar(), true);
