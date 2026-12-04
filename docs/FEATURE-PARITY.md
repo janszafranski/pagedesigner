@@ -912,4 +912,4 @@ toolbar (§6.1) and the five audited notes in **A**; OpenType features in
 
 | What | Line | Why it is not done |
 | --- | --- | --- |
-| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. Raised separately. |
+| **Place a `.jai` as its project file** | G | Blocked on **GRAPHICartist**: it needs a `--export page.png` command there to be called as a helper process, the way `tools/ppp-read.py` is. This side is [JAN-207](/JAN/issues/JAN-207), blocked on [JAN-215](/JAN/issues/JAN-215) — the export command, on GRAPHICartist's board, where it belongs. Owner: Coding Colin, there. |
