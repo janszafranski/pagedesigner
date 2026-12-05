@@ -607,7 +607,7 @@ Two lines the issue asked for by name:
 | **Add a picture** | a three-button question box — From a file… / Create with AI… / Cancel (`:13532`) | no chooser: Insert ▸ Picture ▸ From File… · From Scanner… · From Library… are separate menu items | a box asking which *kind* of picture is only needed because Python has one entry point. Three menu items are the same choice made before the click instead of after. The *AI* branch is G5 — the chooser's absence is not the gap, the branch behind it is. |
 | **User Guide**, **Quick Start Guide** | an in-app window — `QPdfView` for the PDF, `QWebEngineView` for the HTML, falling back to the system viewer (`:12732-12760`) | `QDesktopServices::openUrl` on the installed file, falling back to the online copy and naming every path it looked in (`MainWindowApp.cpp:1008-1023`) | **dropped, and this is the reason being written down.** §5 recorded the four guide *files* as present but said nothing about the viewer. Handing a PDF to the desktop honours the reader Jan has already chosen, and it keeps `QtWebEngine` — a ~150 MB dependency — out of a page-layout application. The fallback here is louder than Python's, not quieter. |
 | **Master Page Properties** | Name + Background (`:16092`) | Name is the context bar's editable Master combo, §9.35 (`MainWindow.cpp:1563-1570`, undo *Rename Master Page*); Background is §2.5's dropped field | a master page **can** be renamed here, so this is not a second JAN-258: `setMasterName` has a real caller, which is the thing JAN-258 was about. |
-| **the colour selector** | `QColorDialog` with an eyedropper pushed into it (`:9583`) | **Colour Selector** (`ColourDialogs.cpp:166`) — RGB, CMYK, HSL, Greyscale and Registration models, per-channel values, hex and a ±100 % tint | far wider, because a print application needs CMYK and a separation name. One affordance is missing from it all the same — G6. |
+| **the colour selector** | `QColorDialog` with an eyedropper pushed into it (`:9583`) | **Colour Selector** (`ColourDialogs.cpp:166`) — RGB, CMYK, HSL, Greyscale and Registration models, per-channel values, hex and a ±100 % tint | far wider, because a print application needs CMYK and a separation name. One affordance was missing from it all the same — G6, **since built**. |
 
 ### 6.4 The three gaps this dimension found
 
@@ -638,22 +638,54 @@ what his parenthesis is about. Still no data loss; now a feature decision, and
 his rather than mine: build it, or drop it with a reason. It is the largest
 single gap in this audit.
 
-#### G6 · A colour cannot be picked off the screen
+#### G6 · A colour cannot be picked off the screen — **built, JAN-282**
 
 Python's colour button offers **Pick from screen** twice over — in its popup
 menu (`:9575`) and as a button pushed into the colour dialog itself, which is
 why that dialog is built non-statically and the comment there says so
 (`:9583-9590`).
 
-Here, `grep -rni 'grabWindow\|eyedropper\|pick.*screen' app/src/` finds
-nothing, and the one `#include <QScreen>` in the tree is `MainWindowApp.cpp`'s,
-for geometry. There is no eyedropper in the Colour Selector, on the Swatches
-panel or on the Colour panel.
+When this was measured, `grep -rni 'grabWindow\|eyedropper\|pick.*screen'
+app/src/` found nothing and the one `#include <QScreen>` in the tree was
+`MainWindowApp.cpp`'s, for geometry. There is now a **Pick from Screen** in
+both places Python has one: in the Colour Selector beside its preview
+(`ColourDialogs.cpp:290`) and on the Colour panel beside *Add to Palette*
+(`ColourPanels.cpp:471`) — the panel is this build's answer to Python's
+popup-menu entry, there being no colour popup *menu* here for it to live in.
+The sampled colour arrives in whichever model the dialog is already on rather
+than switching it to RGB, because somebody who came here for CMYK wants a CMYK
+number back; on the panel it goes to the armed target like any other colour.
+The dialog around it is much the stronger of the two, so this was always one
+button and not a colour model.
 
-The dialog around it is much the stronger of the two, so G6 is one button and
-not a colour model. But sampling a colour off a logo or a photograph is a thing
-a person does constantly in a layout application, and `QScreen::grabWindow`
-plus a cursor override is a small piece of work for it.
+**The Wayland question, measured — and this is the part worth writing down.**
+`QScreen::grabWindow` is the wrong instrument for Jan's session. A Wayland
+client cannot read another client's pixels — the protocol's design, not a gap
+in it — so a grab there reaches this application's own windows and nothing
+else, which is an eyedropper that works on everything except the logo being
+sampled. The session's desktop portal is the sanctioned way in, and on Jan's
+machine it is there: `org.freedesktop.portal.Screenshot` answers at **version
+2** on the session bus, which is the version that has `PickColor`, and
+`xdg-desktop-portal-hyprland` 1.4.1 serves it by running `hyprpicker`
+(`/usr/bin/hyprpicker`, installed). Measured by calling it: `PickColor`
+returned the handle
+`/org/freedesktop/portal/desktop/request/1_2107/jan282probe` — the path derived
+from the caller's own bus name and the `handle_token` it sent, which is exactly
+what `ScreenColour.cpp` subscribes to *before* it asks, so the reply cannot
+arrive before the listener does — and `hyprpicker --format=rgb --no-fancy` came
+up on the screen. The probe was cancelled there rather than taking a colour.
+
+So **not a drop**. `ScreenColour.h` keeps the two routes apart: the portal in a
+Wayland session, a grab and a crosshair with a loupe anywhere else. Where
+neither is available — a Wayland session whose portal is missing or older than
+version 2, a build without Qt's D-Bus module, a platform whose screen cannot be
+read — both buttons are **disabled and carry the reason as their tooltip**, and
+`ScreenColour::pick()` returns an *invalid* colour rather than a colour nobody
+chose. A Pick from Screen that silently hands back black is the failure this
+avoids, and it is the side `tst_window` pins, because the suite runs offscreen
+where neither route exists.
+
+One icon, `act-pick-from-screen`, takes the set to 403.
 
 #### G7 · My Templates — the Startup Assistant has no folder of Jan's own
 
@@ -709,37 +741,41 @@ What stands between this audit and the parenthesis, as of 5 December:
 | the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
 | the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged** |
 | **G2** a page cannot be renamed | **open on `main`.** JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. |
-| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open**, and part of the install itself |
-| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
+| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **built**, JAN-279: `App::Migrate::fromPython()`, once, after a backup |
+| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **built**, JAN-279, in the same pass |
 | **G3** a file link has to be typed | §4.4 — **built**, JAN-280: *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes |
 | **G4** no centimetres | §4.4 — **built**, JAN-281: `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited |
 | **G5** Create an image with AI | §6.4 — **open, and Jan's decision**: build it, or drop it with a reason |
-| **G6** no screen colour picker | §6.4 — **open** |
+| **G6** no screen colour picker | §6.4 — **built**, JAN-282: *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland |
 | **G7** no My Templates folder | §6.4 — **open** |
 
-Six open items, and they are not equal:
+Three open items, and they are not equal:
 
-- **The two preference items are the install itself.** Nothing else can carry
-  them, and they are the only two things on this list that change what Jan sees
-  on the first run — `autoUpdate=false` and `units=px`. They are the gate.
+- **The two preference items were the install itself** — `autoUpdate=false`
+  and `units=px` are the only things on this list that change what Jan sees on
+  his first run, and nothing but the install could carry them. JAN-279 does,
+  once and after a backup (§3.1, §3.2).
 - **G2 is finished work that is not in the build** — a cherry-pick, JAN-268,
   and the cheapest item on the list.
-- **G6 is a small piece of work** — a `grabWindow` with a cursor override.
-  **G3 and G4 were the other two of them and both are built.** G3 (JAN-280)
-  was the file picker this audit costed it at, and the thing worth keeping
-  from it is what was deliberately left out: Python's **Add a File…** embeds
-  the chosen file in the publication, this build's **Browse…** only fills in
-  its path. G4 (JAN-281) was the enum value this audit costed it at, and the
-  measurement worth keeping is what it did *not* need — every units drop-down
-  and every unit-bearing spin box reads the same table, so a sixth unit
-  arrived in all of them with no edit.
+- **G3, G4 and G6 were each a small piece of work, and all three are built.**
+  G3 (JAN-280) was the file picker this audit costed it at, and the thing worth
+  keeping from it is what was deliberately left out: Python's **Add a File…**
+  embeds the chosen file in the publication, this build's **Browse…** only
+  fills in its path. G4 (JAN-281) was the enum value this audit costed it at,
+  and the measurement worth keeping is what it did *not* need — every units
+  drop-down and every unit-bearing spin box reads the same table, so a sixth
+  unit arrived in all of them with no edit. G6 (JAN-282) was **not** the
+  `grabWindow` this audit costed it at: Jan's session is Wayland, where a
+  client cannot read another client's pixels, so the colour comes through the
+  session's desktop portal — measured against his own, in §6.4.
 - **G5 and G7 are decisions before they are work**, because both are features
   this build chose not to have. Whether *chose* is the right word there is
   Jan's to say, not mine.
 
-Not one of the eight loses Jan any **data** at the swap, and that is the thing
-worth being clear about: "nothing may be lost silently" comes down to two
-renamed preference keys, one unmerged commit and five affordances.
+Not one of them loses Jan any **data** at the swap, and that is the thing
+worth being clear about: "nothing may be lost silently" now comes down to one
+unmerged commit and two affordances — G5 and G7, and both of those are
+decisions before they are work.
 
 Until they are settled the Python entry stays visible and this build keeps its
 own name. The install itself is JAN-260.

@@ -7,6 +7,7 @@
 #include "CanvasView.h"
 #include "Paint.h"
 #include "Render.h"
+#include "ScreenColour.h"
 #include "TextEditor.h"
 
 #include <QCheckBox>
@@ -464,10 +465,32 @@ void InkColourPanel::build()
                                  QStringLiteral("act-add-to-palette"));
     m_none = panelButton(this, QStringLiteral("colour"), QStringLiteral("None"),
                          QStringLiteral("act-none"));
+    // The eyedropper (G6). The Python application offers Pick from Screen from
+    // its colour button as well as from its colour dialog, and this panel is
+    // where a colour is chosen without opening a dialog at all.
+    m_fromScreen = panelButton(this, QStringLiteral("colour"),
+                               QStringLiteral("Pick from Screen"),
+                               QStringLiteral("act-pick-from-screen"));
+    m_fromScreen->setEnabled(ScreenColour::isSupported());
+    if (!ScreenColour::isSupported())
+        m_fromScreen->setToolTip(ScreenColour::unavailable());
     buttons->addWidget(m_addToPalette);
     buttons->addWidget(m_none);
+    buttons->addWidget(m_fromScreen);
     buttons->addStretch(1);
     layout->addLayout(buttons);
+    connect(m_fromScreen, &QToolButton::clicked, this, [this] {
+        const QColor sampled = ScreenColour::pick();
+        if (!sampled.isValid()) // cancelled: the panel's colour is untouched
+            return;
+        // It lands as RGB and the model follows it there, which is what this
+        // panel does with every colour it is handed — the selection's, the
+        // Picked grid's — because here the model drop-down is a view of the
+        // colour. The Colour Selector keeps the model the user chose instead,
+        // because there it is a choice and not a readout.
+        setColour(Ink::Colour::fromQColor(sampled));
+        applyColour(m_colour);
+    });
     connect(m_addToPalette, &QToolButton::clicked, this, [this] {
         if (!m_publication)
             return;
