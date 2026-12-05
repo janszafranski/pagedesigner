@@ -62,13 +62,29 @@ The limits that still hold:
 - **Never in place.** Opening a `.ppp` is an import onto a new, unsaved
   publication. The original file is not touched, and the Open dialog's
   `.ppp` path is read-only on the source, exactly as the current app does it.
-- **No Serif content ships.** The 698 templates are Jan's licensed copies and
-  they live on his disk; the app reads them from `~/serif-archive` (or the
-  copy an installer places). They are not committed to a public repository.
-  The same holds for the fourteen install-tree pictures a `.ppp` can only
-  *name* — Serif's own theme backgrounds, social icons and placeholders, off
-  Jan's own install media. The import resolves them against a copy it finds on
-  the machine and never carries one (`docs/FORMATS.md` §4.3).
+- **No Serif content ships, with one named exception.** The 698 templates are
+  Jan's licensed copies and they live on his disk; the app reads them from
+  `~/serif-archive` (or the copy an installer places). They are not committed
+  to a public repository, and neither is any Serif icon, cursor, texture,
+  border, asset-pack graphic, sample publication, help text or UI string
+  (`docs/THIRD-PARTY.md` §2.3).
+
+  The exception, decided by Jan on 5 December 2026 under JAN-251, is the
+  **fourteen install-tree pictures a `.ppp` can only *name*** — Serif's own
+  theme backgrounds, social icons and placeholders, off Jan's own WebPlus X8
+  media, 253 KiB, committed at `assets/theme-assets/` and installed beside the
+  `.ppp` helper. The rule above is about not redistributing Serif's product;
+  these fourteen are the only files whose absence makes a document the **user**
+  chose to open import *wrong* — silently, as blank frames — because the
+  publication kept the path and never the pixels. The alternative was resolving
+  them off whatever machine the import happened to run on, and that made the
+  same file import differently in two places. `docs/THIRD-PARTY.md` §2.2 is the
+  reasoning in full, `assets/theme-assets/README.md` the provenance, and
+  `docs/FORMATS.md` §4.3 how they come across.
+
+  **That is the whole of the exception**: those files, that directory. Anything
+  else of Serif's still does not ship, and adding to it needs its own decision
+  from Jan, recorded the same way.
 
 ## What "looks the same" means here
 

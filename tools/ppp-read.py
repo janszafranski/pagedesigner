@@ -30,9 +30,10 @@ handled here because the reader already knows how:
     kept nothing but an absolute Windows path, so the one case where a
     filename recovers the pixels is a local copy of that tree.
     `serif.themeassets` is the join; `find_theme_assets()` below says where
-    the copy is looked for. The files are Serif's and are **not** in this
-    repository — docs/CLEAN-ROOM.md's "no Serif content ships", the same rule
-    the 698 PagePlus templates live under.
+    the copy is looked for. The files are Serif's, and the fourteen of them
+    this needs are the one committed exception to docs/CLEAN-ROOM.md's "no
+    Serif content ships" — they live in `assets/theme-assets` and are
+    installed beside this helper (assets/theme-assets/README.md).
   * a Serif metafile, `.smf`. Not a picture format at all: a flat display list
     of drawing records, which `serif.metafile` draws as SVG. See
     `metafile_svg()`.
@@ -83,35 +84,32 @@ def theme_asset_roots() -> list[Path]:
     the list of places *this* application knows about, tried when the reader's
     own search comes up empty.
 
-    The copy is **not** in this repository and will not be: it is Serif's own
-    artwork, and docs/CLEAN-ROOM.md forbids shipping it exactly as it forbids
-    committing the 698 templates. `assets/theme-assets` is in `.gitignore` so
-    that a build tree can hold a local copy without one ever being committed.
+    The copy ships: `assets/theme-assets` is the one committed exception to
+    docs/CLEAN-ROOM.md's "no Serif content ships", because a picture the
+    publication only names is the only Serif content whose absence makes a file
+    the *user* chose to open come in wrong (assets/theme-assets/README.md). So
+    every entry here is a copy this application put in place itself, and there
+    is no search of Jan's own machine to fall back on — which is what makes the
+    import behave the same wherever it runs.
     """
     here = Path(__file__).resolve().parent
-    roots = [
-        here / "theme-assets",                       # beside the installed helper
-        here.parent / "assets" / "theme-assets",     # a build tree's local copy
+    return [
+        here / "theme-assets",                      # beside the installed helper
+        here.parent / "assets" / "theme-assets",    # running out of the source tree
         Path("/usr/share/pagedesigner/theme-assets"),
         Path("/usr/local/share/pagedesigner/theme-assets"),
     ]
-    # The collection's copy, which is where these files actually live on Jan's
-    # machine. Last, for the same reason `find_reader()` prefers the checkout:
-    # if an installer has placed a copy for this application, that is the one
-    # this application should be reading.
-    for collection in ("~/src/just-a-collection-of-apps",
-                       "~/Documents/Development/just-a-collection-of-apps"):
-        roots.append(Path(collection).expanduser() / "assets" / "theme-assets")
-    return roots
 
 
 def find_theme_assets():
     """`serif.themeassets`, pointed at a copy of Serif's install trees, or None.
 
     Returning the module rather than a path is what lets the caller say "there
-    is nowhere to look" in one test: `None` covers a reader too old to have the
-    module and a machine with no copy of the trees, and the caller does the
-    same thing in both — leaves the picture named and undrawn.
+    is nowhere to look" in one test. Now that `assets/theme-assets` is
+    committed and installed, `None` means a reader too old to have the module —
+    `serif/themeassets.py` postdates `serif/pageplus.py`, which is the one
+    `find_reader()` keys on — or a copy that did not arrive with this build. The
+    caller does the same thing either way: leaves the picture named and undrawn.
     """
     try:
         from serif import themeassets

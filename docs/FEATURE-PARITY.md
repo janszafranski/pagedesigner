@@ -328,9 +328,12 @@ context toolbar, which is where `P3` put it.
       `serif.themeassets` against a copy of that tree and is counted and
       reported; and a Serif metafile (`.smf`) — a display list, not a picture
       format — now comes across as SVG with the publication's scheme colours in
-      it. The copy of the install tree is **not** in this repository and never
-      will be (`docs/THIRD-PARTY.md` §2.2); it is searched for, and a picture
-      stays named and undrawn where there is none. `docs/FORMATS.md` §4.3.
+      it. The copy of the install tree **ships**: `assets/theme-assets/`,
+      fourteen files, the one named exception to "no Serif content ships"
+      (`docs/THIRD-PARTY.md` §2.2), so the tick does not depend on which
+      machine the import runs on. Only `webplus-x8` is in it, so the 27
+      templates that name `PagePlus\X4` paths still come in named and undrawn
+      until that media is mined (JAN-273). `docs/FORMATS.md` §4.3.
 - [x] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
       <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
       canvas renders it — driven from the running window since section **M**,

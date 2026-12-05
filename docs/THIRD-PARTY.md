@@ -68,28 +68,60 @@ Why they are compiled in rather than only installed: a publication carries a
 family *name*, so a poster set in Bebas Neue reflows on a machine that has not
 got it and nothing says why (`app/src/app/Fonts.h`).
 
-### 2.2 What is **not** here
+### 2.2 Serif's install-tree pictures — `assets/theme-assets/`
 
-- **No Serif asset of any kind**: no icon, cursor, texture, border, gallery or
-  asset-pack artwork, no sample publication, no help text, no UI string copied
-  verbatim. `docs/CLEAN-ROOM.md` forbids it, and everything that would
-  otherwise have come from one is generated instead — the 396 icons from a
+**14 files, 253 KiB, Serif's own artwork, committed.** They are the **one named
+exception** to §2.3's first bullet and to `docs/CLEAN-ROOM.md`'s "no Serif
+content ships", decided by Jan on 5 December 2026 (JAN-251). It is a real
+exception and it is written down here rather than left implicit in the tree.
+
+**What they are.** The theme backgrounds, social-media icons and placeholders a
+`.ppp` can only *name*: Serif linked them out of its own install directory and
+kept nothing but an absolute Windows path (`Embedded="0"`), so the pixels were
+never in the publication. They came off Jan's own WebPlus X8 install media
+(JAN-107, 7 November 2026; nothing was executed to get them). The set is not a
+selection by judgement — it is every install-tree path named by any document in
+`~/serif-archive/documents`. `assets/theme-assets/README.md` is the full
+provenance and layout; `docs/FORMATS.md` §4.3 is how they come across.
+
+**Why the exception.** Every other piece of Serif content this application
+touches is content the *user* chose to open. These fourteen are the only files
+whose absence makes a file the user chose to open come in **wrong** — silently,
+as blank frames — so they are load-bearing for correctness rather than
+decoration. They are also tiny (253 KiB against the templates' gigabytes), they
+are Jan's own licensed media, and resolving them at run time instead made the
+import's result depend on which machine it ran on, which is the opposite of
+what an importer should do. Committing them also aligns this repository with
+the Python collection, which has had a committed copy since the media was
+mined.
+
+**How they are handled.** `install.sh` and the CMake install both place the tree
+beside the `.ppp` helper, unconditionally and whole — the layout under the root
+is one directory per installed product, so it *is* the lookup and a flattened
+copy would resolve nothing. `tools/ppp-read.py`'s `theme_asset_roots()` looks
+beside the installed helper, then in the source tree, then in the system data
+directories; `$SERIF_THEME_ASSETS` overrides the lot.
+
+**What the exception is not.** It is these files and this directory. It is not a
+licence to add any other Serif content: §2.3 still holds for every item in it.
+
+### 2.3 What is **not** here
+
+- **No other Serif asset of any kind**: no icon, cursor, texture, border,
+  gallery or asset-pack artwork, no sample publication, no help text, no UI
+  string copied verbatim. `docs/CLEAN-ROOM.md` forbids it, and everything that
+  would otherwise have come from one is generated instead — the 396 icons from a
   geometry table (`docs/ICONS.md`), the textures and borders from closed-form
   functions (`app/src/pic/Texture.h`), the assets, gallery items and design
-  templates from the object model (`app/src/asset/Assets.h`).
+  templates from the object model (`app/src/asset/Assets.h`). The fourteen
+  install-tree pictures in §2.2 are the only exception, and it is a named one.
 - **Jan's 698 PagePlus X8 Premium templates**, and their catalogue. They are
   his licensed copies; the application reads them from `~/serif-archive` or
   wherever `PAGEDESIGNER_PAGEPLUS_TEMPLATES` points, and a machine without
-  them simply has no PagePlus section (`app/src/asset/PagePlusPack.h`).
-- **Serif's install-tree pictures** — the theme backgrounds, social icons and
-  placeholders a `.ppp` can only *name*, fourteen files off Jan's own WebPlus
-  X8 media. They are Serif's artwork and the first bullet above settles it, so
-  they are **resolved and not shipped**: `tools/ppp-read.py`'s
-  `theme_asset_roots()` searches for a copy, `$SERIF_THEME_ASSETS` overrides
-  it, `install.sh` takes a copy off the machine it is run on, the CMake install
-  of it is `OPTIONAL`, and `assets/theme-assets` is in `.gitignore` so a build
-  tree can hold a local copy without one ever being committed. A machine with
-  no copy leaves such a picture named and undrawn (`docs/FORMATS.md` §4.3).
+  them simply has no PagePlus section (`app/src/asset/PagePlusPack.h`). §2.2
+  does not reach them: they are gigabytes, and a machine without them is
+  missing a *section of the asset browser*, not drawing a user's own file
+  wrong.
 - **The `.ppp` reader.** `tools/ppp-read.py` is a thin helper that calls the
   `serif` package out of Jan's own `serif-linux` project — his code, read
   rather than vendored (`docs/FORMATS.md` §4).

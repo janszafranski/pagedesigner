@@ -422,15 +422,14 @@ install(TARGETS pagedesigner RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/ppp-read.py
         DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
 
-# Serif's own install-tree pictures, which a `.ppp` can only name. Not in this
-# repository and never will be (docs/CLEAN-ROOM.md: no Serif content ships) —
-# `assets/theme-assets` is in `.gitignore` so that a machine which has a copy
-# can put one there and have it installed beside the helper, which is the first
-# place `theme_asset_roots()` looks. OPTIONAL: on every other machine there is
-# nothing to copy and the helper leaves such a picture named and undrawn.
+# Serif's own install-tree pictures, which a `.ppp` can only name — the one
+# committed exception to "no Serif content ships" (docs/THIRD-PARTY.md §2.2,
+# assets/theme-assets/README.md). Beside the helper, which is the first place
+# `theme_asset_roots()` looks, and copied whole: the layout under the root —
+# one directory per installed product — *is* the lookup, so flattening it would
+# install files that resolve nothing.
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/assets/theme-assets
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner
-        OPTIONAL)
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
 
 # The guides, where App::Collection::guidePath() looks for them.
 install(FILES ${CMAKE_SOURCE_DIR}/docs/guide/manual.html

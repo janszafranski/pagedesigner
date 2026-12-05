@@ -133,21 +133,27 @@ mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C in
    dropped.
 
 **Both are done — JAN-251.** `docs/FORMATS.md` §4.3 is the standing
-description; what is worth keeping here is the three places the port is
-deliberately *not* a copy of the Python:
+description; what is worth keeping here is where the port does and does not
+follow the Python:
 
-- **The pictures are not shipped.** The plan said ship `assets/theme-assets`.
-  That cannot happen in this repository: `docs/THIRD-PARTY.md` §2.2 and
-  `docs/CLEAN-ROOM.md` both say no Serif asset ships and no Serif content is
-  committed, and these fourteen files are Serif's own install-tree artwork.
-  The Python collection having a committed copy is the Python collection's
-  call. So they are **resolved, not shipped**, by the same bargain the 698
-  templates and Jan's 817 licensed typefaces already live under: the helper
-  searches for a copy, `install.sh` takes one off the machine it runs on, the
-  CMake install is `OPTIONAL`, and `assets/theme-assets` is in `.gitignore` so
-  that a build tree can hold a local copy and never commit it. Behaviour on
-  Jan's machine is identical — both his archive copy and the collection's are
-  found — and the repository stays clean.
+- **The pictures ship, after all — and that is a decision, not a default.**
+  The plan said ship `assets/theme-assets`. The first pass did not, because
+  `docs/THIRD-PARTY.md` and `docs/CLEAN-ROOM.md` both said in so many words
+  that no Serif asset ships and no Serif content is committed, and these
+  fourteen files are Serif's own install-tree artwork; it resolved them off
+  whichever machine the import ran on instead. **Jan reversed that on
+  5 December 2026** and the two documents were rewritten to record the
+  exception rather than be contradicted by the tree — `docs/THIRD-PARTY.md`
+  §2.2 is now the reasoning in full and §2.3 is what still does not ship.
+
+  The argument that carried it: a resolved-at-run-time asset makes the *same
+  file import differently on two machines*, which is the one thing an importer
+  must not do, and these fourteen are the only Serif content whose absence
+  makes a document the **user** chose to open come in wrong rather than just
+  leaving a section of the asset browser empty. 253 KiB, Jan's own licensed
+  media. It also settles a disagreement: the Python collection has committed
+  its copy since the X8 media was mined, and the two projects differing about
+  the same fourteen files was part of why this was a question at all.
 - **No `pt`→`px` conversion.** The Python app scales a metafile's `width` and
   `height` by 96/72 because it works in pixels. `docs/FORMATS.md` §1 is that
   this one works in **points**, which is the unit `serif.metafile` already
@@ -156,16 +162,17 @@ deliberately *not* a copy of the Python:
   `11.242pt` as 11 user units and a browser reads it as 15.
 - **Nothing in the corpus exercises it yet, and that was measured.** Across
   all 754 `.ppp` files on this machine — Jan's 41 documents and the 713
-  templates — **none** resolves against the copy of the install trees, and
-  **none** embeds a `.smf`. The copy holds `webplus-x8` only: 27 templates do
-  name install-tree paths, but into `PagePlus\X4` and `PagePlus\X4Template`,
-  whose media has never been mined. So the Python app's `.ppp` import draws no
-  theme asset today either, and the parity gap was in the code rather than in
-  anything Jan can see. The plumbing is right, tested
+  templates — **none** resolves against the shipped install trees, and
+  **none** embeds a `.smf`. `assets/theme-assets` holds `webplus-x8` only: 27
+  templates do name install-tree paths, but into `PagePlus\X4` and
+  `PagePlus\X4Template`, whose media has never been mined. So the Python app's
+  `.ppp` import draws no theme asset today either, and the parity gap was in
+  the code rather than in anything Jan can see. The plumbing is right, tested
   (`tst_ppp::aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg`, which builds a
   `.ppp` that names `MR10005.smf` and checks the pixels come back), and the
   day the X4 media is mined into `pageplus-x4/` the import lights up with no
-  further work. Mining it is not this task.
+  further work. **Mining it is JAN-273**, raised rather than left as a note
+  here, because a note in a document is where things go to be forgotten.
 
 ## 3. Not carried over: the web-authoring inheritance
 

@@ -41,6 +41,12 @@ endforeach()
 # once the generator has produced a current one.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
 
+# `assets/theme-assets` — Serif's install-tree pictures, which a `.ppp` can only
+# name. They are committed, so the theme-asset test must not skip in a build
+# tree; this is how it finds them without being run from the source directory.
+target_compile_definitions(tst_ppp PRIVATE
+    PAGEDESIGNER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
 # `tools/check-theme.py` and `tools/check-flat.py`. Registered apart from the

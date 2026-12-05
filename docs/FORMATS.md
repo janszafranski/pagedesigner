@@ -745,19 +745,30 @@ nothing but an absolute Windows path: `Embedded="0"`, and the pixels were never
 in the file. It is the one case where a filename recovers a picture, because
 the file it names is a file Serif shipped. `serif.themeassets` is the join —
 `C:\Program Files\Serif\WebPlus\X8\Images\MR10005.smf` becomes
-`webplus-x8/Images/MR10005.smf` under a local copy of the install trees, by
-rule and not by a table — and the helper's `theme_asset_roots()` is the list of
-places that copy is looked for: beside the installed helper first, then a build
-tree's `assets/theme-assets`, then the system data directories, then the
-collection's copy. `$SERIF_THEME_ASSETS` overrides the lot, and the reader's own
-search of Jan's archive is tried before any of it.
+`webplus-x8/Images/MR10005.smf` under a copy of the install trees, by rule and
+not by a table — and the helper's `theme_asset_roots()` is the list of places
+that copy is looked for: beside the installed helper first, then the source
+tree's `assets/theme-assets`, then the system data directories.
+`$SERIF_THEME_ASSETS` overrides the lot, and the reader's own search of Jan's
+archive is tried before any of it — which on his machine finds
+`~/serif-archive/theme-assets`, the same fourteen files byte for byte, so which
+copy answers does not change what the import produces.
 
-**The copy is not in this repository and will not be.** It is Serif's own
-artwork, which `docs/CLEAN-ROOM.md` forbids shipping — the same rule the 698
-templates live under — so `assets/theme-assets` is in `.gitignore`, the CMake
-install of it is `OPTIONAL`, and `install.sh` takes a copy off the machine it is
-run on or says nothing. Where there is no copy, such a picture arrives as a
-frame carrying its filename, exactly as before.
+**The copy ships with the application.** `assets/theme-assets/` — fourteen
+files, 253 KiB — is the one named exception to `docs/CLEAN-ROOM.md`'s "no Serif
+content ships", because this is the only Serif content whose absence makes a
+document the *user* chose to open import wrong rather than merely leaving a
+section of the asset browser empty. `install.sh` and the CMake install both
+place it beside the helper, unconditionally and nested, since the layout under
+the root *is* the lookup. `docs/THIRD-PARTY.md` §2.2 is the reasoning;
+`assets/theme-assets/README.md` is the provenance and the layout.
+
+Only `webplus-x8` is in it. The 27 PagePlus templates that name
+`PagePlus\X4` and `PagePlus\X4Template` paths still arrive as frames carrying
+their filenames, because that media has not been mined (JAN-273); the day it
+is, it drops in as `pageplus-x4/` and resolves with no code change. That is
+also what a picture does when the reader is too old to have
+`serif/themeassets.py`: named, and undrawn.
 
 Resolved pictures are **counted and reported**: `PppImport::Result::themed`,
 and a sentence on the hintline. A picture that came out of Serif's install

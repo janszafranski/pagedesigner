@@ -8,13 +8,12 @@
 app/build/
 release/
 
-# Jan's licensed Serif content: read from ~/serif-archive, never committed
+# Jan's licensed Serif content: read from ~/serif-archive, never committed.
+# `assets/theme-assets/` is deliberately **not** here: the fourteen pictures a
+# `.ppp` can only name are the one committed exception, and they are committed
+# because a file the user opens otherwise imports wrong (docs/THIRD-PARTY.md
+# §2.2, assets/theme-assets/README.md).
 assets/pageplus-templates/
-# Serif's own install-tree pictures, which a `.ppp` can only name. Jan's copy
-# came off his own media and lives in ~/serif-archive and in the collection;
-# docs/CLEAN-ROOM.md forbids committing it, and a local copy here lets a build
-# tree resolve one anyway (tools/ppp-read.py's theme_asset_roots()).
-assets/theme-assets/
 
 # CMake build tree
 build/

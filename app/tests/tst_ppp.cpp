@@ -81,18 +81,17 @@ void TestPpp::initTestCase()
         }
     }
 
-    // Serif's own install-tree pictures. Not in this repository and never
-    // committed (docs/CLEAN-ROOM.md), so this is the same search the helper's
-    // `theme_asset_roots()` makes, keyed on the one file the test needs.
+    // Serif's own install-tree pictures. They are committed — the one
+    // exception to docs/CLEAN-ROOM.md's "no Serif content ships" — so the
+    // source tree always has them and the theme-asset test below does not
+    // skip. The same search the helper's `theme_asset_roots()` makes, in the
+    // same order, keyed on the one file the test needs.
     const QStringList roots = {
         qEnvironmentVariable("SERIF_THEME_ASSETS"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/theme-assets"),
-        QDir::homePath() + QStringLiteral("/serif-archive/theme-assets"),
-        QDir::homePath()
-            + QStringLiteral("/src/just-a-collection-of-apps/assets/theme-assets"),
-        QDir::homePath()
-            + QStringLiteral("/Documents/Development/just-a-collection-of-apps/assets/"
-                             "theme-assets"),
+        QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/assets/theme-assets"),
+        QStringLiteral("/usr/share/pagedesigner/theme-assets"),
+        QStringLiteral("/usr/local/share/pagedesigner/theme-assets"),
     };
     for (const QString &root : roots) {
         if (!root.isEmpty()
@@ -213,8 +212,10 @@ void TestPpp::aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg()
 {
     if (m_synthetic.isEmpty())
         QSKIP("no serif-linux checkout with serif/themeassets.py and serif/metafile.py");
-    if (m_themeAssets.isEmpty())
-        QSKIP("no copy of Serif's install trees on this machine (webplus-x8)");
+    // Not a skip: the trees are committed (assets/theme-assets), so their
+    // absence is a broken checkout and not a machine without Jan's media.
+    QVERIFY2(!m_themeAssets.isEmpty(),
+             "assets/theme-assets/webplus-x8/Images/MR10005.smf is missing from this tree");
     QString whyNot;
     if (!PppImport::available(&whyNot))
         QSKIP(qPrintable(whyNot));
