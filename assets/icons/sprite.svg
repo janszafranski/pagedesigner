@@ -364,6 +364,10 @@
 <symbol id="ic-act-do-it" viewBox="0 0 16 16"><title>Do It</title><circle class="b" cx="8" cy="8" r="6"/><path class="af" d="M6.4 5.2 11.2 8l-4.8 2.8z"/></symbol>
 <symbol id="ic-act-pin" viewBox="0 0 16 16"><title>Pin</title><circle class="b" cx="8" cy="4.6" r="3.2"/><path class="a" d="M8 7.8L8 14.2"/></symbol>
 <symbol id="ic-act-close" viewBox="0 0 16 16"><title>Close</title><path class="b" d="M5 5l6 6M11 5l-6 6"/></symbol>
+<symbol id="ic-act-float" viewBox="0 0 16 16"><title>Float</title><rect class="b" x="1.5" y="4.5" width="9" height="9"/><path class="b" d="M1.5 7L10.5 7"/><path class="a" d="M9 7.5 14.5 2M10.5 1.5h4v4"/></symbol>
+<symbol id="ic-act-dock" viewBox="0 0 16 16"><title>Dock</title><rect class="b" x="1.5" y="1.5" width="13" height="13" rx="1"/><rect class="af" x="9.5" y="1.5" width="5" height="13"/></symbol>
+<symbol id="ic-act-collapse" viewBox="0 0 16 16"><title>Collapse</title><path class="b" d="M3.5 10 8 5.5 12.5 10"/></symbol>
+<symbol id="ic-act-expand" viewBox="0 0 16 16"><title>Expand</title><path class="b" d="M3.5 6 8 10.5 12.5 6"/></symbol>
 <symbol id="ic-act-open-user-guide" viewBox="0 0 16 16"><title>Open User Guide</title><path class="b" d="M8 4.4C6.4 2.6 3.9 2.4 1.6 3v9.4c2.3-.6 4.8-.4 6.4 1.4"/><path class="b" d="M8 4.4c1.6-1.8 4.1-2 6.4-1.4V12.4c-2.3-.6-4.8-.4-6.4 1.4"/><path class="a" d="M8 4.4L8 13.8"/></symbol>
 <symbol id="ic-act-resource-manager" viewBox="0 0 16 16"><title>Resource Manager</title><rect class="b" x="1.6" y="2.5" width="12.8" height="11" rx="0.5"/><path class="b" d="M1.6 5.5L14.4 5.5"/><rect class="af" x="3.5" y="7.5" width="3.4" height="3.4"/><path class="b" d="M8.5 8.5L12.5 8.5"/><path class="b" d="M8.5 10.7L12.5 10.7"/></symbol>
 <symbol id="ic-act-anchor-properties" viewBox="0 0 16 16"><title>Anchor Properties</title><path class="b" d="M8 5.5v8M4 10.5a4 4 0 0 0 8 0"/><circle class="b" cx="8" cy="3.5" r="1.8"/><rect class="af" x="10.5" y="1.6" width="3.9" height="3.9" rx="0.5"/></symbol>

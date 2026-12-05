@@ -1,6 +1,6 @@
 # Icon set
 
-403 icons, 16×16 SVG, two-tone, drawn by us. The source of truth is the
+407 icons, 16×16 SVG, two-tone, drawn by us. The source of truth is the
 geometry table in `tools/icongen/icons_*.cpp`; everything in `assets/icons/` is
 generated from it.
 
@@ -23,11 +23,11 @@ Commit the table change and the regenerated SVGs together.
 
 ## 1. Why generated
 
-403 icons have to agree on a 16px grid, a 1px stroke, half-pixel alignment and a
-two-tone class contract. A table enforces that; 403 separately hand-edited files
+407 icons have to agree on a 16px grid, a 1px stroke, half-pixel alignment and a
+two-tone class contract. A table enforces that; 407 separately hand-edited files
 drift within a week. It also means a restyle — a different stroke weight, a
 three-tone variant for a high-contrast theme, a 20px grid for the Comfortable
-density mode — is one change to the emitter rather than 403 edits.
+density mode — is one change to the emitter rather than 407 edits.
 
 It is written in **C++17 with no Qt dependency**, built and run by
 `cmake --build`, so a clean checkout regenerates the set with nothing installed
@@ -156,7 +156,7 @@ base-toned element at all would come out blank, so it fails the build.
 | `fx-` | 2 | the filter-effects overlay (§10) |
 | `fx3d-` | 3 | Instant 3D (§9.34) |
 | `panel-` | 21 | one per Studio panel, used on the dock tab strip (§11.1) |
-| `act-` | 55 | panel actions, shared across panels (§11.4) |
+| `act-` | 59 | panel actions, shared across panels (§11.4) |
 | `mode-` | 36 | the members of every `radio` run |
 
 A `mode-` icon exists because a `radio` run is a *choice between siblings*: its
@@ -170,7 +170,7 @@ are adding.
 *derived* from its label — `UI-SPEC.md` §1.3 and §11.4 give the rule — so a
 control cannot exist without an icon id, and a control whose icon file is
 missing fails `specgen` rather than silently rendering a blank button. That is
-how all 403 of these are kept in use: `specgen` resolves every control in the
+how all 407 of these are kept in use: `specgen` resolves every control in the
 spec to an id and checks the file exists.
 
 ### 4.1 Tool coverage against the parity list
@@ -227,7 +227,7 @@ instead of scaling down.
   contact sheet reliably misses in a set this size. It caught five while this
   set was being drawn.
 
-Current status: **403/403 pass.**
+Current status: **407/407 pass.**
 
 What lint cannot catch, and so needs a human: two icons with the same
 *silhouette* but different geometry. Open `assets/icons/contact-sheet.html` and
