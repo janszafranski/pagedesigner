@@ -267,7 +267,9 @@ set(APP_SOURCES
     src/ui/StartupAssistant.cpp
     src/ui/StartupAssistant.h
     src/ui/Ruler.cpp
-    src/ui/Ruler.h)
+    src/ui/Ruler.h
+    src/ui/SizingReadout.cpp
+    src/ui/SizingReadout.h)
 
 add_library(pagedesigner-core STATIC ${APP_SOURCES})
 target_include_directories(pagedesigner-core PUBLIC src)
@@ -489,6 +491,13 @@ target_link_libraries(guidegen PRIVATE pagedesigner-core)
 # not a transcription of it. Not in ALL — it is an instrument, run by hand.
 qt_add_executable(surfacedump ${CMAKE_SOURCE_DIR}/tools/surfacedump/main.cpp)
 target_link_libraries(surfacedump PRIVATE pagedesigner-core)
+
+# shootreadout — the sizing readout (JAN-369), held open so the session can
+# photograph it. Here for surfacedump's reason, and not in ALL for the same one:
+# it links `pagedesigner-core` so the drag happens on this build's canvas, and
+# it is an instrument run by `tools/shoot-readout.py` rather than a build step.
+qt_add_executable(shootreadout ${CMAKE_SOURCE_DIR}/tools/shootreadout/main.cpp)
+target_link_libraries(shootreadout PRIVATE pagedesigner-core)
 
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
