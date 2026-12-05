@@ -2331,6 +2331,7 @@ void MainWindow::buildCanvasArea()
     });
     connect(m_canvas, &CanvasView::viewChanged, this, [this] { refreshStatusBar(); });
     connect(m_canvas, &CanvasView::hint, this, &MainWindow::showHint);
+    connect(m_canvas, &CanvasView::feedbackChanged, this, &MainWindow::showDragFeedback);
     connect(m_canvas, &CanvasView::toolFinished, this,
             [this] { setTool(QStringLiteral("pointer")); });
 
@@ -3088,8 +3089,15 @@ QString MainWindow::statusText(const QString &segment) const
 
 void MainWindow::showHint(const QString &text)
 {
+    m_hint = text;
     if (m_hintBar)
         m_hintBar->setText(text);
+}
+
+void MainWindow::showDragFeedback(const QString &text)
+{
+    if (m_hintBar)
+        m_hintBar->setText(text.isEmpty() ? m_hint : text);
 }
 
 void MainWindow::refreshStatusBar()

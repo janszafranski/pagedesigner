@@ -409,6 +409,17 @@ private:
     /** Put the View menu's toggles back in step with the canvas. */
     void refreshViewActions();
     void showHint(const QString &text);
+    /** Put the canvas's live readout on the Hintline — the angle while a
+     *  rotate drag turns, the parameter while a shape slider moves (§13.4's
+     *  tool feedback, which X9 reports there). @a text empty means the gesture
+     *  is over, and the line goes back to the hint it borrowed it from.
+     *
+     *  Whichever of this and `showHint()` spoke last holds the line. It is
+     *  deliberately not a priority: one readout — §13.4's row and column
+     *  insertion — reports a *command* and so has no release to clear it, and
+     *  a readout that outranked hints would silence every hint after one of
+     *  those for the rest of the session. */
+    void showDragFeedback(const QString &text);
     /** Bring a Studio panel to the front of its group, and its dock back if it
      *  was hidden — what clicking through to a panel has to do. */
     void showPanel(QWidget *panel);
@@ -611,6 +622,9 @@ private:
     QString m_tool = QStringLiteral("pointer");
 
     QLabel *m_hintBar = nullptr;
+    /** The last hint the Hintline was given, kept so a drag can borrow the
+     *  line and hand it back rather than leaving it blank. */
+    QString m_hint;
     QHash<QString, QWidget *> m_statusSegments;
     QLabel *m_statusTool = nullptr;
     QLabel *m_statusPointer = nullptr;

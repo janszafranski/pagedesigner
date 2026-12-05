@@ -473,6 +473,12 @@ Q_SIGNALS:
     void viewChanged();
     /** One line for the hint bar. */
     void hint(const QString &text);
+    /** The live readout changed to @a text, or to empty when the gesture that
+     *  was reporting it ended. The window puts it on the Hintline for the
+     *  length of the drag, which is where Serif puts tool feedback — see
+     *  `toolFeedback()`. Emitted on every change, so the line keeps up with
+     *  the pointer. */
+    void feedbackChanged(const QString &text);
     /** A tool finished its one action and the rail should go back to Pointer,
      *  which is what every creation tool in PagePlus does. */
     void toolFinished();

@@ -180,6 +180,23 @@ landed with `P9`.
       the grid has **become** the moment it becomes it — "+2 rows · 6 × 3",
       where every other drag's readout appears. Deletion reports the same way,
       with a minus, because the same question is being answered.
+      <br>**JAN-375 found this box ticked off a getter.** Every one of those
+      gestures did compute its line, and the only places that *read* the line
+      were `tst_window`'s assertions and a small box the canvas drew beside the
+      pointer — anchored to `QCursor::pos()`, so under the hand holding the
+      mouse. The **Hintline**, which is where X9 reports tool feedback and
+      where `CanvasView::hint()` already delivered a line, never saw it.
+      `CanvasView::feedbackChanged()` now carries it there: a drag **borrows**
+      the Hintline for the length of the gesture and gives it back to the
+      tool's own hint on release. Whichever of the two spoke last holds the
+      line, deliberately rather than by accident: row and column insertion
+      reports a *command* and so has no release to clear it, and a readout that
+      outranked hints would silence every hint after one of those.
+      `tst_hintline` is the reason to believe it — press → move → move →
+      release on the real window, with the Hintline
+      photographed idle, held and released, and the **pixels** compared, not
+      just the string. Reading the getter is exactly the test that let this sit
+      dead for four phases.
 - [x] Measurement units and publication scale, per publication
       <br>`P1`: the unit is per publication, lives in the status bar, changes the rulers and every readout, and moves nothing on the page. Section **M** landed the **publication scale** beside it: §14.2's Scale field, chosen from the draughtsman's list or typed as a ratio, and a *second lens* in front of the unit — `Units::fromPoints()` and its three siblings take it, so a 1:50 drawing's rulers count in 500mm steps and the status bar, the Transform panel, §9.2's geometry fields and the tool feedback all report the building rather than the paper. Nothing moves when it changes, exactly as with the unit, and the page size and margins stay the paper's because the paper is the paper.
 - [x] Rulers (movable origin), ruler guides, dynamic guides, dot grid, snapping, pasteboard around the page

@@ -114,6 +114,10 @@ void CanvasView::setFeedback(const QString &text)
         return;
     m_feedback = text;
     viewport()->update();
+    // The canvas draws it beside the pointer; the window puts it on the
+    // Hintline as well, which is the surface X9 reports tool feedback on and
+    // the one a hand on the mouse is not covering up.
+    Q_EMIT feedbackChanged(m_feedback);
 }
 
 QPointF CanvasView::snapPoint(const QPointF &page)

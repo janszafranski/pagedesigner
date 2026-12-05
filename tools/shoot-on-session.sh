@@ -3,6 +3,7 @@
 # it, without putting anything on a screen he is looking at.
 #
 #   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR] [--cases]
+#                             [-- ARG...]
 #
 #   --bin PATH     which binary to photograph. Default: the INSTALLED one in
 #                  the session's bin directory — the point of this script is
@@ -12,6 +13,11 @@
 #                  layout can be restored without touching his real settings.
 #   --cases        run the Studio placement case here first, under the real
 #                  wayland plugin rather than `offscreen`.
+#   -- ARG...      arguments for the binary, and its stdout and stderr are kept
+#                  beside <out.png> as <out>.log rather than discarded. That is
+#                  for the instruments that hold a gesture open to be
+#                  photographed — `shoothintline` (JAN-375) prints which
+#                  readout it is holding, which is the caption for the picture.
 #
 # Why this exists
 # ---------------
@@ -55,6 +61,7 @@ set -euo pipefail
 OUT=""
 CFG=""
 SUITE=""
+ARGS=()
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # $HOME in an agent run is a sandbox, not /home/jan. JAN-78 is the five
 # installers that got this wrong; `tools/session-paths.sh` is this project's
@@ -68,11 +75,12 @@ while [ $# -gt 0 ]; do
         --config) CFG="$2"; shift 2 ;;
         --bin)    BIN="$2"; shift 2 ;;
         --cases)  SUITE="$here/build/app/tests/tst_window"; shift ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --)       shift; ARGS=("$@"); break ;;
+        -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) OUT="$1"; shift ;;
     esac
 done
-[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR] [--cases]" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR] [--cases] [-- ARG...]" >&2; exit 2; }
 [ -x "$BIN" ] || { echo "no such binary: $BIN" >&2; exit 2; }
 command -v grim >/dev/null || { echo "grim is not installed; no way to capture the output" >&2; exit 2; }
 
@@ -97,9 +105,13 @@ pick() { python3 -c "import json,sys;print(json.load(sys.stdin)$1)"; }
 lua() { hyprctl dispatch "$1"; }
 # The count is the assertion JAN-269 and JAN-333 are both about: a float lives
 # INSIDE the window, so three of them still means one toplevel, not four.
+# The class a Qt window reports is its executable's name, so an instrument
+# built from `pagedesigner-core` counts under its own name and not the
+# application's.
+APPCLASS="$(basename "$BIN")"
 tops() {
-    j clients | python3 -c \
-        'import json,sys;print(sum(1 for c in json.load(sys.stdin) if c["class"]=="pagedesigner"))'
+    j clients | APPCLASS="$APPCLASS" python3 -c \
+        'import json,os,sys;print(sum(1 for c in json.load(sys.stdin) if c["class"]==os.environ["APPCLASS"]))'
 }
 
 # The whole of "did I leave his desktop as I found it", in one line.
@@ -148,14 +160,19 @@ if [ -n "$SUITE" ]; then
     QT_QPA_PLATFORM=wayland "$SUITE" aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat
 fi
 
-echo "=== $BIN${CFG:+, XDG_CONFIG_HOME=$CFG}"
-env ${CFG:+XDG_CONFIG_HOME="$CFG"} QT_QPA_PLATFORM=wayland "$BIN" >/dev/null 2>&1 &
+echo "=== $BIN${CFG:+, XDG_CONFIG_HOME=$CFG}${ARGS[0]+ }${ARGS[*]-}"
+if [ "${#ARGS[@]}" -gt 0 ]; then
+    env ${CFG:+XDG_CONFIG_HOME="$CFG"} QT_QPA_PLATFORM=wayland "$BIN" "${ARGS[@]}" \
+        >"${OUT%.png}.log" 2>&1 &
+else
+    env ${CFG:+XDG_CONFIG_HOME="$CFG"} QT_QPA_PLATFORM=wayland "$BIN" >/dev/null 2>&1 &
+fi
 APP_PID=$!
 for _ in $(seq 1 60); do
     sleep 0.5
     [ "$(tops)" -ge 1 ] && break
 done
 sleep 4
-echo "toplevels of class pagedesigner: $(tops)"
+echo "toplevels of class $APPCLASS: $(tops)"
 grim -o "$HL" "$OUT"
 echo "wrote $OUT"
