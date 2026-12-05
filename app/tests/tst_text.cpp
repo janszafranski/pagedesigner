@@ -1413,17 +1413,31 @@ void TestText::openTypeFeaturesAreDetectedAndChangeTheFont()
 
     // Applying it reaches the font, which is what makes the layout and the
     // renderer agree: both go through ResolvedChar::font().
+    //
+    // Flipped rather than turned on: which face comes first depends on which
+    // fonts are installed, and the first one's first feature may well be
+    // `liga`, which `defaultFeatures()` already has on. Turning on what is on
+    // is the identity (asserted above), so a test that only ever turned it on
+    // passed or failed by the font list (JAN-261). Turning the tag the other
+    // way round always says something — and for a default-on feature it says
+    // the thing that matters, because "no ligatures" has to be said out loud
+    // (`Text::applyFeatures()`).
+    const QString tag = offered.first();
     ResolvedChar plain;
     plain.family = family;
     plain.size = 32;
-    ResolvedChar featured = plain;
-    featured.features = toggleFeature(plain.features, offered.first(), true);
-    QVERIFY(featured != plain);
-    const OpenTypeFeature *feature = openTypeFeature(offered.first());
-    QVERIFY(feature);
-    const QFont withIt = featured.font();
-    const QFont withoutIt = ResolvedChar{}.font();
-    QVERIFY(withIt != withoutIt);
+    const bool wasOn = plain.features.contains(tag);
+    ResolvedChar flipped = plain;
+    flipped.features = toggleFeature(plain.features, tag, !wasOn);
+    QVERIFY2(flipped != plain, qPrintable(tag));
+    // And back again is where it started, list and all.
+    ResolvedChar returned = flipped;
+    returned.features = toggleFeature(flipped.features, tag, wasOn);
+    QCOMPARE(returned.features, plain.features);
+    QVERIFY(returned == plain);
+    // The flip reaches the QFont itself, and not by way of the family or the
+    // size: these two differ in that one feature and nothing else.
+    QVERIFY2(flipped.font() != plain.font(), qPrintable(tag));
 
     // A run's feature list survives a save and a reopen.
     CharFormat format;
