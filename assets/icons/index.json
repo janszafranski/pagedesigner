@@ -346,6 +346,7 @@
   {"name": "act-add-to-palette", "category": "act", "label": "Add to Palette", "hint": "Keep this colour in the publication palette."},
   {"name": "act-add-used-colours", "category": "act", "label": "Add Used Colours", "hint": "Collect every colour in the publication into the palette."},
   {"name": "act-replace-colour", "category": "act", "label": "Replace Colour", "hint": "Swap one colour for another throughout the publication."},
+  {"name": "act-pick-from-screen", "category": "act", "label": "Pick from Screen", "hint": "Sample a colour from anywhere on the screen."},
   {"name": "act-substitutions", "category": "act", "label": "Substitutions", "hint": "The fonts this publication names that are not installed."},
   {"name": "act-swap-all", "category": "act", "label": "Swap All Instances", "hint": "Replace one typeface with another everywhere it is used."},
   {"name": "act-include-page", "category": "act", "label": "Include Page", "hint": "Align and distribute against the page edges, not the end objects."},

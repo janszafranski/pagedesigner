@@ -31,6 +31,7 @@
 #include "ui/PictureDialogs.h"
 #include "ui/Render.h"
 #include "ui/Ruler.h"
+#include "ui/ScreenColour.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
 #include "ui/TextDialogs.h"
@@ -6688,6 +6689,54 @@ void TestWindow::theSixColourPanelsApplyToTheSelection()
     QCOMPARE(w.publication()->object(id)->line.colour().cyan(), 0.2);
     // And the fill it set before is untouched.
     QCOMPARE(w.publication()->object(id)->fill.colour().cyan(), 0.6);
+
+    // --- The eyedropper (G6) ---
+    // Pick from Screen is the one affordance of Python's colour button this
+    // build did not have. What a test can hold it to without a screen to
+    // sample is the degradation, and that is the part worth pinning: the
+    // button is there, its enabled state is the session's own answer, and
+    // where it is disabled it carries the reason. A Pick from Screen that
+    // silently handed back black would be worse than no button at all, so
+    // `pick()` has to return an *invalid* colour where it cannot sample.
+    auto *fromScreen =
+        w.findChild<QToolButton *>(QStringLiteral("panel:colour:Pick from Screen"));
+    QVERIFY(fromScreen);
+    QCOMPARE(fromScreen->isEnabled(), ScreenColour::isSupported());
+    QCOMPARE(ScreenColour::unavailable().isEmpty(), ScreenColour::isSupported());
+    if (!ScreenColour::isSupported()) {
+        QCOMPARE(fromScreen->toolTip(), ScreenColour::unavailable());
+        QVERIFY(!ScreenColour::pick().isValid());
+    }
+    // This suite runs offscreen, where there is no screen on either route —
+    // so that is the branch the run above took.
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+        QVERIFY(!ScreenColour::isSupported());
+
+    // §14.33's own copy of the button, held to the same contract. The dialog
+    // is modal, so it is inspected from a timer and then cancelled — and a
+    // cancelled Colour Selector returns the colour it was given.
+    {
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("colourSelectorDialog"));
+            QVERIFY(dialog);
+            auto *pick =
+                dialog->findChild<QPushButton *>(QStringLiteral("colourPickFromScreen"));
+            QVERIFY(pick);
+            QCOMPARE(pick->isEnabled(), ScreenColour::isSupported());
+            if (!ScreenColour::isSupported())
+                QCOMPARE(pick->toolTip(), ScreenColour::unavailable());
+            opened = true;
+            dialog->reject();
+        });
+        const Ink::Colour was = Ink::Colour::cmykPercent(10, 20, 30, 40);
+        bool accepted = true;
+        const Ink::Colour back =
+            ColourDialogs::selectColour(&w, was, w.publication(), QString(), &accepted);
+        QVERIFY(opened);
+        QVERIFY(!accepted);
+        QVERIFY(back == was);
+    }
 
     // --- Swatches: one click applies ---
     showPanel(QStringLiteral("swatches"));
