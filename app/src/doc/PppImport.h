@@ -36,6 +36,13 @@ struct Result
      *  user: an import that quietly drops things is worse than one that says
      *  what it dropped. */
     QStringList skipped;
+    /** Pictures the publication did not carry at all — Serif linked its own
+     *  theme backgrounds, social icons and placeholders out of its install
+     *  tree and kept nothing but the path — and which a local copy of that
+     *  tree got the pixels back for. Said out loud, because a picture that
+     *  came from somewhere other than the file the user opened should not look
+     *  like one that was in it. */
+    int themed = 0;
 };
 
 /** True when the helper and the reader it needs can both be found, so the

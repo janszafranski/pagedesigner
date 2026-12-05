@@ -1,10 +1,15 @@
 #include "doc/PppImport.h"
 #include "doc/Publication.h"
+#include "out/Zip.h"
+#include "pic/ImageStore.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
 
@@ -29,10 +34,17 @@ private Q_SLOTS:
     void aPublicationImports();
     void theImportIsANewUnsavedPublication();
     void theOriginalIsNotTouched();
+    void aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg();
     void somethingThatIsNotAPublicationIsRefused();
 
 private:
     QString m_fixture;
+    /** The reader's own synthetic publication, which the theme-asset test
+     *  rewrites a copy of. Separate from `m_fixture`, which may be one of
+     *  Jan's own documents and must not be assumed to hold anything. */
+    QString m_synthetic;
+    /** A copy of Serif's install trees holding `webplus-x8`, or empty. */
+    QString m_themeAssets;
 };
 
 void TestPpp::initTestCase()
@@ -49,6 +61,42 @@ void TestPpp::initTestCase()
     for (const QString &c : candidates) {
         if (QFileInfo::exists(c)) {
             m_fixture = c;
+            break;
+        }
+    }
+
+    for (const QString &root : {qEnvironmentVariable("PAGEDESIGNER_SERIF_LINUX"),
+                                QDir::homePath()
+                                    + QStringLiteral("/Documents/Development/serif-linux"),
+                                QStringLiteral("/usr/share/pagedesigner/serif-linux")}) {
+        const QString fixture =
+            root + QStringLiteral("/corpus/synthetic/fixture-publication.ppp");
+        // The two modules this test is about, as well as the fixture: an older
+        // checkout of the reader has `pageplus.py` and not these.
+        if (!root.isEmpty() && QFileInfo::exists(fixture)
+            && QFileInfo::exists(root + QStringLiteral("/serif/themeassets.py"))
+            && QFileInfo::exists(root + QStringLiteral("/serif/metafile.py"))) {
+            m_synthetic = fixture;
+            break;
+        }
+    }
+
+    // Serif's own install-tree pictures. They are committed — the one
+    // exception to docs/CLEAN-ROOM.md's "no Serif content ships" — so the
+    // source tree always has them and the theme-asset test below does not
+    // skip. The same search the helper's `theme_asset_roots()` makes, in the
+    // same order, keyed on the one file the test needs.
+    const QStringList roots = {
+        qEnvironmentVariable("SERIF_THEME_ASSETS"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/theme-assets"),
+        QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/assets/theme-assets"),
+        QStringLiteral("/usr/share/pagedesigner/theme-assets"),
+        QStringLiteral("/usr/local/share/pagedesigner/theme-assets"),
+    };
+    for (const QString &root : roots) {
+        if (!root.isEmpty()
+            && QFileInfo::exists(root + QStringLiteral("/webplus-x8/Images/MR10005.smf"))) {
+            m_themeAssets = root;
             break;
         }
     }
@@ -158,6 +206,135 @@ void TestPpp::theOriginalIsNotTouched()
                  qPrintable(QStringLiteral("the import wrote %1 next to the original")
                                 .arg(name)));
     }
+}
+
+void TestPpp::aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg()
+{
+    if (m_synthetic.isEmpty())
+        QSKIP("no serif-linux checkout with serif/themeassets.py and serif/metafile.py");
+    // Not a skip: the trees are committed (assets/theme-assets), so their
+    // absence is a broken checkout and not a machine without Jan's media.
+    QVERIFY2(!m_themeAssets.isEmpty(),
+             "assets/theme-assets/webplus-x8/Images/MR10005.smf is missing from this tree");
+    QString whyNot;
+    if (!PppImport::available(&whyNot))
+        QSKIP(qPrintable(whyNot));
+
+    // A `.ppp` that *names* a picture without carrying it — Serif's own theme
+    // backgrounds, social icons and placeholders are all linked out of its
+    // install tree with nothing but the path kept. There is no such document
+    // in the reader's corpus, so one is made here by rewriting a copy of the
+    // corpus publication's resource: the path becomes an install-tree path
+    // and the `Data=` that pointed at the embedded bytes goes away.
+    //
+    // And the picture named is one of the five `.smf` metafiles, so this is
+    // both halves at once — the resolution and the conversion — which is also
+    // the likeliest real case, five of the fourteen files being metafiles.
+    QTemporaryDir work;
+    QVERIFY(work.isValid());
+    const QString themed = work.filePath(QStringLiteral("themed.ppp"));
+
+    QString error;
+    const QHash<QString, QByteArray> parts = Out::Zip::readAll(m_synthetic, &error);
+    QVERIFY2(!parts.isEmpty(), qPrintable(error));
+    QVERIFY(parts.contains(QStringLiteral("resources.xml")));
+
+    QVector<Out::Zip::Entry> entries;
+    for (const QString &name : Out::Zip::names(m_synthetic)) {
+        Out::Zip::Entry entry;
+        entry.name = name;
+        entry.data = parts.value(name);
+        if (name == QLatin1String("resources.xml")) {
+            QString xml = QString::fromUtf8(entry.data);
+            const QString before = xml;
+            xml.replace(QRegularExpression(QStringLiteral("FileName=\"[^\"]*\" Data=\"[^\"]*\"")),
+                        QStringLiteral("FileName=\"C:\\Program Files\\Serif\\WebPlus\\X8\\Images\\"
+                                       "MR10005.smf\" Embedded=\"0\""));
+            QVERIFY2(xml != before, "the corpus publication's resource is not shaped as expected");
+            entry.data = xml.toUtf8();
+        }
+        entries.append(entry);
+    }
+    QVERIFY2(Out::Zip::writeFile(themed, entries, &error), qPrintable(error));
+
+    // The helper would find the copy on its own, through the same list this
+    // test searched. Naming the one that was found is what keeps the test from
+    // depending on *which* of those places it came from.
+    qputenv("SERIF_THEME_ASSETS", m_themeAssets.toUtf8());
+
+    QScopedPointer<Publication> p(new Publication());
+    const PppImport::Result r = PppImport::read(themed, p.data());
+    if (!r.ok && r.error.contains(QStringLiteral("serif-linux")))
+        QSKIP(qPrintable(r.error));
+    QVERIFY2(r.ok, qPrintable(r.error));
+
+    // Said out loud, because a picture that came from somewhere other than the
+    // file the user opened should not look like one that was in it.
+    QCOMPARE(r.themed, 1);
+
+    QString source;
+    Pic::Fit fit = Pic::Fit::ScaleToMaximum;
+    for (int page = 0; page < p->pageCount() && source.isEmpty(); ++page) {
+        p->setCurrentPageIndex(page);
+        for (const PageObject &o : p->objects()) {
+            if (o.type == ObjectType::Picture && !o.source.isEmpty()) {
+                source = o.source;
+                fit = o.picture.fit;
+                break;
+            }
+        }
+    }
+    QVERIFY2(source.startsWith(QStringLiteral("asset:")),
+             "the named picture did not come back as an embedded asset");
+    const QString uri = p->asset(source.mid(6));
+
+    // A metafile is a display list, not pixels: it comes across as vector.
+    QVERIFY2(uri.startsWith(QStringLiteral("data:image/svg+xml;base64,")),
+             qPrintable(uri.left(40)));
+    const QString svg =
+        QString::fromUtf8(QByteArray::fromBase64(uri.mid(uri.indexOf(QLatin1Char(',')) + 1)
+                                                     .toLatin1()));
+    QVERIFY(svg.contains(QStringLiteral("<svg")));
+    QVERIFY(svg.contains(QStringLiteral("<path")));
+
+    // And it has ink. `MR10005` names its fill by `SchemeIndex="6"`; the corpus
+    // publication has no sixth scheme entry, so what lands is the baked
+    // `#50484b` the file also carries. Either way there is a colour: a metafile
+    // whose fill resolved to nothing would pass every check above and draw an
+    // invisible band.
+    QVERIFY2(svg.contains(QStringLiteral("fill=\"#")), qPrintable(svg.left(400)));
+
+    // The size is in points, which is this application's unit, and carries no
+    // unit suffix: `serif.metafile` writes `pt`, Qt reads `11.242pt` as 11 user
+    // units and a browser reads it as 15, and one asset cannot mean two sizes.
+    // Scaling by 96/72 the way the Python PAGEdesigner does — it works in
+    // pixels — would lay every metafile out a third too large here.
+    QVERIFY2(!svg.contains(QStringLiteral("pt\"")), qPrintable(svg.left(200)));
+    QVERIFY(svg.contains(QStringLiteral("width=\"11.242\"")));
+    QVERIFY(svg.contains(QStringLiteral("height=\"598.520\"")));
+
+    // The frame is the publication's and the drawing's declared size is its
+    // own, so the frame wins rather than cropping the band by a rounding error.
+    QCOMPARE(fit, Pic::Fit::StretchToFit);
+
+    // And the point of the whole exercise: the pixels come back. The asset is
+    // put through the same reader the canvas uses, and the band's ink is in the
+    // result — an SVG that parsed but drew nothing would pass every check above
+    // and still be an empty frame on the page.
+    const Pic::Bits bits = Pic::readDataUri(uri, QSize(64, 2048));
+    QVERIFY2(bits.error.isEmpty(), qPrintable(bits.error));
+    QVERIFY(!bits.image.isNull());
+    QCOMPARE(bits.natural.toSize(), QSize(11, 598));
+    bool inked = false;
+    for (int y = 0; y < bits.image.height() && !inked; y += 8) {
+        for (int x = 0; x < bits.image.width(); ++x) {
+            if (qAlpha(bits.image.pixel(x, y)) > 0) {
+                inked = true;
+                break;
+            }
+        }
+    }
+    QVERIFY2(inked, "the metafile rendered to nothing");
 }
 
 void TestPpp::somethingThatIsNotAPublicationIsRefused()

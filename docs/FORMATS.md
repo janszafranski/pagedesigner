@@ -734,6 +734,72 @@ Does not, and is reported in the import's `skipped` list:
 the frame" settled on rather than the shrunk point sizes, so a reader that
 ignores it draws every auto-fitted frame at up to twice the right size.
 
+### 4.3 The two pictures that are not in the file
+
+A `.ppp` can hold a picture in two ways besides the ordinary one, and the
+helper handles both (JAN-251).
+
+**A picture the publication only names.** Serif linked its own theme
+backgrounds, social icons and placeholders out of its install tree and kept
+nothing but an absolute Windows path: `Embedded="0"`, and the pixels were never
+in the file. It is the one case where a filename recovers a picture, because
+the file it names is a file Serif shipped. `serif.themeassets` is the join —
+`C:\Program Files\Serif\WebPlus\X8\Images\MR10005.smf` becomes
+`webplus-x8/Images/MR10005.smf` under a copy of the install trees, by rule and
+not by a table — and the helper's `theme_asset_roots()` is the list of places
+that copy is looked for: beside the installed helper first, then the source
+tree's `assets/theme-assets`, then the system data directories.
+`$SERIF_THEME_ASSETS` overrides the lot, and the reader's own search of Jan's
+archive is tried before any of it — which on his machine finds
+`~/serif-archive/theme-assets`, the same fourteen files byte for byte, so which
+copy answers does not change what the import produces.
+
+**The copy ships with the application.** `assets/theme-assets/` — fourteen
+files, 253 KiB — is the one named exception to `docs/CLEAN-ROOM.md`'s "no Serif
+content ships", because this is the only Serif content whose absence makes a
+document the *user* chose to open import wrong rather than merely leaving a
+section of the asset browser empty. `install.sh` and the CMake install both
+place it beside the helper, unconditionally and nested, since the layout under
+the root *is* the lookup. `docs/THIRD-PARTY.md` §2.2 is the reasoning;
+`assets/theme-assets/README.md` is the provenance and the layout.
+
+Only `webplus-x8` is in it. The 27 PagePlus templates that name
+`PagePlus\X4` and `PagePlus\X4Template` paths still arrive as frames carrying
+their filenames, because that media has not been mined (JAN-273); the day it
+is, it drops in as `pageplus-x4/` and resolves with no code change. That is
+also what a picture does when the reader is too old to have
+`serif/themeassets.py`: named, and undrawn.
+
+Resolved pictures are **counted and reported**: `PppImport::Result::themed`,
+and a sentence on the hintline. A picture that came out of Serif's install
+folder rather than out of the file the user opened should not look like one
+that was in it.
+
+**A Serif metafile, `.smf`.** Not a picture format at all: a SerifXML container
+holding a flat display list of drawing records, which `serif.metafile` draws as
+SVG. It comes across as an SVG data URI, so it stays vector. Two things about
+it are easy to get wrong:
+
+- *The ink is a scheme colour.* A theme graphic carries a `SchemeIndex` beside
+  a baked RGB, and the colour the user saw is whatever that index means in the
+  publication the graphic sits in — so the publication's scheme goes in with
+  it, **whole**, gaps included. Dropping the empty entries would shift every
+  colour after the first gap onto the wrong one.
+- *The size needs no conversion here.* `serif.metafile` writes `width` and
+  `height` in the metafile's own points, and §1 of this document is that a
+  point is this application's unit, so the numbers are already right. The
+  Python PAGEdesigner scales them by 96/72 because it works in pixels
+  (`wpp_metafile_svg()`); doing that here would lay every metafile out a third
+  too large. Only the `pt` suffix is dropped, because Qt's SVG renderer reads
+  `11.242pt` as 11 user units where a browser reads it as 15 and one asset
+  cannot mean two sizes. The `viewBox` is left alone — that is the drawing's
+  own coordinate space.
+
+A metafile is placed **Stretch to Fit**, alone among imported pictures: its
+declared size is the drawing's own and the frame's is the publication's, and
+the frame is the authority. The default would crop a band that misses its
+frame by a rounding error.
+
 ## 5. PDF
 
 A placed PDF is an object of type `pdf` whose `source` is the path to the file

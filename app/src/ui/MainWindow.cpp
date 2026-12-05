@@ -4879,6 +4879,19 @@ bool MainWindow::openFile(const QString &path)
                               .arg(QFileInfo(path).fileName(),
                                    r.sourceApp.isEmpty() ? QStringLiteral("PagePlus")
                                                          : r.sourceApp);
+        if (r.themed > 0) {
+            // Said, rather than left to look like an ordinary embedded
+            // picture: these came out of a copy of Serif's install folder and
+            // not out of the file that was opened.
+            message += r.themed == 1
+                ? QStringLiteral(" One picture was not in the publication at all — Serif linked "
+                                 "it out of its own install folder and kept only the path, and it "
+                                 "is drawn from a copy of that folder.")
+                : QStringLiteral(" %1 pictures were not in the publication at all — Serif linked "
+                                 "them out of its own install folder and kept only the paths, and "
+                                 "they are drawn from a copy of that folder.")
+                      .arg(r.themed);
+        }
         if (!r.skipped.isEmpty())
             message += QStringLiteral(" Not placed: %1.")
                            .arg(r.skipped.join(QStringLiteral(", ")));

@@ -358,6 +358,15 @@ reader; the application finds it at `$PAGEDESIGNER_SERIF_LINUX`, then
 `~/Documents/Development/serif-linux`, then
 `/usr/share/pagedesigner/serif-linux`, and says so plainly when it finds none.
 
+A `.ppp` can also *name* a picture it does not carry — Serif linked its own
+theme backgrounds, social icons and placeholders out of its install tree and
+kept only the path. Those resolve against `assets/theme-assets/`, which is in
+this repository and is installed beside the reader: fourteen files, 253 KiB,
+the one named exception to "no Serif content ships" and the only Serif content
+whose absence would make a file *you* opened come in wrong — silently, as blank
+frames (`docs/THIRD-PARTY.md` §2.2, `assets/theme-assets/README.md`).
+`$SERIF_THEME_ASSETS` overrides where it is looked for. `docs/FORMATS.md` §4.3.
+
 There is no manual step and no second language toolchain in the build: both
 generators are C++17 host tools built by the same CMake project.
 
