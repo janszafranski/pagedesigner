@@ -1621,6 +1621,25 @@ void TestWindow::changingTheUnitChangesTheReadout()
     QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("141.7")),
              qPrintable(w.statusText(QStringLiteral("Selection size"))));
     QCOMPARE(w.publication()->object(id)->box, o.box);
+
+    // Centimetres, the unit PagePlus itself defaults to (G4). The drop-down
+    // carries it because it is built from `Units::all()` and not from a list
+    // of its own, and the readout states it because it asks the same table for
+    // the suffix and the decimals — which is the JAN-259 failure mode, from
+    // the other side.
+    const int cm = units->findData(int(Units::Unit::Centimetres));
+    QVERIFY(cm >= 0);
+    QCOMPARE(units->itemText(cm), QStringLiteral("cm"));
+    units->setCurrentIndex(cm);
+    Q_EMIT units->activated(cm);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->unit(), Units::Unit::Centimetres);
+    // 50 mm is 5 cm, to the hundredth of a millimetre a cm field carries.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("5.000")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).endsWith(QStringLiteral("cm")));
+    QCOMPARE(w.publication()->object(id)->box, o.box);
 }
 
 void TestWindow::thePublicationScaleIsSetInSetupAndReadEverywhere()
