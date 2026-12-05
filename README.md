@@ -318,15 +318,16 @@ Read, in this order:
 
 ```sh
 cmake -S . -B build
-cmake --build build                         # the app, the icons and the spec
-ctest --test-dir build                      # lints, the model, the running window
-cmake --install build --prefix ~/.local     # binary, .desktop, MIME, icon
+flock /var/tmp/paperclip-build.lock cmake --build build -j2  # the app, icons, spec
+ctest --test-dir build                                      # lints, model, window
+cmake --install build --prefix ~/.local                     # binary, .desktop, MIME
 ```
 
 Or, the supported way, which puts it where your desktop session will find it:
 
 ```sh
-cmake -S . -B build && cmake --build build
+cmake -S . -B build
+flock /var/tmp/paperclip-build.lock cmake --build build -j2
 ./install.sh                # install or upgrade, as "… PAGEdesigner (rebuild)"
 ./install.sh --replace      # take the plain name over from the Python build
 ./install.sh --restore      # give it back
@@ -340,6 +341,26 @@ The binary comes from `build/` unless you say otherwise — `./install.sh
 --build-dir <dir>`, or `PAGEDESIGNER_BUILD_DIR` in the environment. `ctest`
 passes its own binary directory in that way, so `ctest -R install-destinations`
 passes from an out-of-tree build and not only from `<source>/build`.
+
+**`-j2`, and the `flock`, are not decoration.** This builds on one desktop that
+is also Jan's, 8 cores and 16 GB shared by every agent run, the Paperclip server
+and Postgres. `cmake --build build` with no `-j` is one compiler per core under
+Ninja, and one `cc1plus` translation unit in this tree was measured at 998 MB:
+eight of them is more memory than everything here has to spend, which is how a
+2.7 s test case came back at 312 s with 12 GB in swap and read as a regression
+in the theme code. The lock is a single path on the machine — not in the
+checkout, where a worktree per branch means a lock per branch and nothing
+contending — so a PAGEdesigner compile also queues behind a GRAPHICartist one.
+`PAPERCLIP_BUILD_LOCK` overrides the path. Agents should go through
+`guarded-build.sh` in the `machine-capacity-and-measurement-trust` skill, which
+takes the same lock, hardcodes `-j2`, and refuses to start while the box is in
+swap so that a timing it produces is evidence:
+
+```sh
+GUARD="bash ~/.paperclip/instances/default/skills/<company>/machine-capacity-and-measurement-trust/guarded-build.sh"
+$GUARD build --target tst_spec       # cmake --build build -j2 --target tst_spec
+$GUARD --cmd ./build/tests/tst_spec  # a test binary, under the same lock
+```
 
 **The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 Python build. Two entries with one name is worse than no entry at all, so this
