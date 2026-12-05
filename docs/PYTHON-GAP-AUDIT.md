@@ -253,12 +253,12 @@ sites that own their own keys (`Session.cpp`, `MainWindow.cpp`,
 | `pin_left`, `pin_right` | `12050`, read `12041` | no equivalent — this build's dock pinning lives inside `restoreState()` and in the `workspaceLayouts` group (`Session.cpp:56`) | **dropped**, with the reason: the two applications do not have the same docks, so a boolean per side cannot mean the same thing in both. Jan has both `true`, which is this build's default (docks pinned, not auto-hiding). |
 | `geometry`, `state` | `17994`, `18111`, read `12053` | `Session.cpp` reads geometry and state **inside** `workspaceLayouts/<name>/`, never at the top level | **dropped**, with the reason: a `restoreState()` blob is keyed to its own window's object names and `LAYOUT_VERSION`; handing the Python window's blob to this one would at best be ignored and at worst place docks that do not exist. The window size resets once, on the first run. The two stale top-level keys are harmless — nothing reads them. |
 | `recent` | `16457`, read `16452` | reads **`recentFiles`** (`MainWindow.cpp:85`) | **gap** — different name, so Open Recent starts empty. See §3.2: in Jan's file this one is better lost than carried. |
-| `templatesFolder` | `9923`, read `9821` | no equivalent; `asset/Templates.*` finds packs itself | **gap, needs a decision.** Python's Startup Assistant has a "My Templates" folder a person points somewhere, defaulting to `~/Documents/pageplus-templates`. Jan has not set it, so nothing is lost at the swap — but the *affordance* has no counterpart here, and that is a dialogs-dimension line as much as a preferences one. |
+| `templatesFolder` | `9923`, read `9821` | no equivalent; `asset/Templates.*` finds packs itself | **gap — and Jan has since answered it: add it.** Python's Startup Assistant has a "My Templates" folder a person points somewhere, defaulting to `~/Documents/pageplus-templates`. Jan has not set it, so nothing is lost at the swap — but the *affordance* had no counterpart here, and that is a dialogs-dimension line as much as a preferences one. He picked `add_it` on JAN-252 (5 December); it is **built** as JAN-285, which reads it back under **Python's own key name** (`Options.h: myTemplatesFolder`, key `templatesFolder`) precisely because both applications share one `PAGEdesigner.conf` — so this is the one row of the migration table that needs no migration. See §6.4 G7, including what this line originally overstated. |
 | `serifRoot` | `16554`, `16589`, `16650`, `16701`, read `16539` | no equivalent | **gap, low stakes.** Where the Python app last found a Serif installation to import from. Jan has not set it. |
 | `pppDir`, `wppDir`, `canvaDir`, `importDir`, `placePdfDir`, `publishDir` | `16639`, `16565`, `17670`, `16503`, `12922`, `17745` | one key, **`lastDirectory`** (`MainWindow.cpp:4830`) | **present, deliberately narrower.** Six per-errand last-folders against one. Jan has none of the six set. `wppDir` is `.wpp`'s and goes with JAN-249. |
 | `bmcUrl` | `12792`, read `12783` | `App::Collection::coffeeUrl()` is a constant — `https://buymeacoffee.com/IryQXWM5Id` (`Collection.cpp:116`) | **present, as a constant rather than a setting.** It is Jan's own URL and the same one. Jan has not overridden it. |
 | `imagePainterCmd` | `18061`, read `12410` | no equivalent | **gap, needs a decision.** The command the Python app shells out to for "edit this picture elsewhere". This build has Edit ▸ Edit in Photo Filters… and Edit in Cutout… of its own, which is why nothing asked for it — but an external editor is not the same thing as a built-in one. Jan has not set it. |
-| `aiProvider`, `aiOpenAIKey`, `aiStabilityKey` | `18057`, `18059`, `18060` | nothing in `app/src/` mentions any of them | **gap, and the largest single one on this dimension.** The Python app has a picture generator with a provider choice (`pollinations` by default) and two API-key slots. This build has no such feature at all. Jan has **not** set either key in the live file, so no credential is at risk and nothing of his is lost — but "this build does not do it" is a gap and not a drop until somebody writes down that it is deliberate. |
+| `aiProvider`, `aiOpenAIKey`, `aiStabilityKey` | `18057`, `18059`, `18060` | nothing in `app/src/` mentions any of them | **gap, and the largest single one on this dimension — now answered, and answered in two halves.** The Python app has a picture generator with a provider choice (`pollinations` by default) and two API-key slots. Jan has **not** set either key in the live file, so no credential is at risk. He picked `build_pollinations` on JAN-252 (5 December): the *feature* is **built** (JAN-284), and the two key slots are **dropped** with his reason — free provider only, no API keys and no account fields. So `aiProvider` carries in effect as the single provider there is, and `aiOpenAIKey` / `aiStabilityKey` are deliberately absent rather than missing. See §6.4 G5. |
 
 Keys this build reads that the Python app never wrote — `restoreLastSession`,
 `recentCount`, `showHowTo`, `autosave`, `autosaveMinutes`, `keepBackup`,
@@ -638,6 +638,21 @@ what his parenthesis is about. Still no data loss; now a feature decision, and
 his rather than mine: build it, or drop it with a reason. It is the largest
 single gap in this audit.
 
+**Jan's answer, 5 December, JAN-252: `build_pollinations` — build it, free
+provider only, no API keys and no account fields.** It is **built** as JAN-284,
+on `origin/jan-284-ai-pictures` (`405e5b6`, `884c775`) and not yet on `main`,
+which is a `git log` statement and not a `git status` one (§6.2). Both of
+Python's routes are there — the picture's *Replace Picture…* and the Assets
+panel — behind one **Create with AI** dialog (`PictureDialogs.cpp:1016`), and
+the provider picker and the two key slots are **dropped** with his reason, so
+this application has no credential field anywhere in it. The free endpoint was
+measured against rather than assumed (`pic/AiImage.h`): no key of any kind
+answers `200 image/jpeg`, one picture per 45 seconds per address with the
+refusals named, and the free tier marks its own output whatever `nologo=true`
+asks — which the dialog says in advance rather than letting Jan find it in the
+corner of a page. Where it lands and whether it is installed are his two
+remaining questions on JAN-252 (`ai_branch`, `ai_install`), not this document's.
+
 #### G6 · A colour cannot be picked off the screen — **built, JAN-282**
 
 Python's colour button offers **Pick from screen** twice over — in its popup
@@ -687,7 +702,7 @@ where neither route exists.
 
 One icon, `act-pick-from-screen`, takes the set to 403.
 
-#### G7 · My Templates — the Startup Assistant has no folder of Jan's own
+#### G7 · My Templates — no folder of Jan's own that he points at
 
 **My Templates** is one of Python's four Startup Assistant routes (`:9698`): a
 folder a person points somewhere, kept in `templatesFolder` and defaulting to
@@ -701,6 +716,24 @@ naming one.
 as much as a preferences one"*. It is the same single gap seen twice, and it is
 counted once, here. Jan has not set `templatesFolder`, so nothing of his is
 lost at the swap; the affordance has no counterpart.
+
+**A correction to the sentence above, found on 5 December while recording Jan's
+answer.** "There is no route to a folder of the person's own" was overstated.
+The Assistant's Templates route has carried a **My Templates** node since P9
+(`StartupAssistant.cpp:553`, `cc06b69`), fed by `Asset::userTemplates()` out of
+`Asset::userTemplateDirectory()` — `…/templates` under the application's own
+data directory, which *Save as Template* writes to and the Folders page names
+(`AppDialogs.cpp:306`). So a person's own templates were always listed. What
+was genuinely absent is Python's `templatesFolder`: **a folder Jan points at**,
+anywhere he likes, and a preference naming it. That is the gap, and it is
+narrower than this section first claimed — the kind of over-reading §6.2 is
+about, caught the same way, by reading `main` rather than an impression.
+
+**Jan's answer, 5 December, JAN-252: `add_it`.** Built as JAN-285, on
+`origin/jan-285-my-templates` (`9a1af25`) and **not on `main`** — its card
+reads *done*, which is exactly the G2 shape §6.2 warns about, so it is written
+here as the branch it is. The commit adds the pointed folder as a preference
+and a fifth Assistant route over it.
 
 ---
 
@@ -733,23 +766,34 @@ preferences, file formats, help, dialogs, fonts, templates and `.wpp` each say
 present, ported, dropped-with-a-reason or gap. That was the condition, and the
 measuring part of it is met.
 
-What stands between this audit and the parenthesis, as of 5 December:
+What stands between this audit and the parenthesis — and, since **the swap has
+happened**, where each line stood when it happened. Measured against
+`main` at `a5cb8c7` and against the installed build at `7b27f67`, on
+5 December:
 
-| | |
-| --- | --- |
-| **G1** Update Contents and Index unreachable | JAN-257 — **merged** |
-| the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
-| the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged** |
-| **G2** a page cannot be renamed | **open on `main`.** JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. |
-| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **built**, JAN-279: `App::Migrate::fromPython()`, once, after a backup |
-| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **built**, JAN-279, in the same pass |
-| **G3** a file link has to be typed | §4.4 — **built**, JAN-280: *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes |
-| **G4** no centimetres | §4.4 — **built**, JAN-281: `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited |
-| **G5** Create an image with AI | §6.4 — **open, and Jan's decision**: build it, or drop it with a reason |
-| **G6** no screen colour picker | §6.4 — **built**, JAN-282: *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland |
-| **G7** no My Templates folder | §6.4 — **open** |
+| | | in the installed build |
+| --- | --- | --- |
+| **G1** Update Contents and Index unreachable | JAN-257 — **merged** | yes |
+| the bitmap-fill and photo-border picture filters | JAN-259 — **merged** | yes |
+| the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged**, and replayed against a stamped entry on the day of the swap: both appended lines survive a `pagecreator` reinstall | yes |
+| **G2** a page cannot be renamed | **merged since**, JAN-268 — and it reached the installed build by cherry-pick (`4501b8a`) before it reached `main`, which is why §6.2's lesson is in this document twice | yes, proven by `aPageIsRenamedFromThePagesPanel()` |
+| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **built and merged**, JAN-279 (`2a7adda`): `App::Migrate::fromPython()`, once, after a backup. **This was the gate** | yes — and exercised end to end against a copy of Jan's real file |
+| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **built and merged**, JAN-279, in the same pass | yes, both dropped as unreachable paths |
+| **G3** a file link has to be typed | §4.4 — **built and merged**, JAN-280 (`72eee7c`): *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes | yes |
+| **G4** no centimetres | §4.4 — **built and merged**, JAN-281 (`895dd46`): `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited | yes |
+| **G5** Create an image with AI | §6.4 — **answered `build_pollinations` and built**, JAN-284, on `origin/jan-284-ai-pictures`. Where it lands and whether it is installed are Jan's open questions on JAN-252 | **no** |
+| **G6** no screen colour picker | §6.4 — **built and merged**, JAN-282 (`2c2e85b`): *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland | **no** — it merged after the installed binary was built |
+| **G7** no My Templates folder Jan points at | §6.4 — **answered `add_it` and built**, JAN-285, on `origin/jan-285-my-templates`; not on `main` | **no** |
 
-Three open items, and they are not equal:
+So the installed build carries the gate and four of the seven G-lines, and
+three affordances — G5, G6, G7 — exist in commits it was built before. That is
+precisely the shape Jan chose: `migration_only`, *"install once the preference
+migration is in, the affordances land afterwards as updates against the
+installed build"*. G6 is the first of those updates owed, and it is owed as a
+reinstall rather than as work.
+
+The three open items as this document first listed them, and they are not
+equal:
 
 - **The two preference items were the install itself** — `autoUpdate=false`
   and `units=px` are the only things on this list that change what Jan sees on
@@ -768,14 +812,61 @@ Three open items, and they are not equal:
   `grabWindow` this audit costed it at: Jan's session is Wayland, where a
   client cannot read another client's pixels, so the colour comes through the
   session's desktop portal — measured against his own, in §6.4.
-- **G5 and G7 are decisions before they are work**, because both are features
-  this build chose not to have. Whether *chose* is the right word there is
-  Jan's to say, not mine.
+- **G5 and G7 were decisions before they were work**, because both are features
+  this build chose not to have. Whether *chose* was the right word there was
+  Jan's to say and not mine, so both were put to him rather than guessed at —
+  and he said build the one and add the other. Each is written up where it was
+  measured: G5 in §6.4, including that the free provider marks its own output;
+  G7 in §6.4, including the sentence this document had overstated.
 
 Not one of them loses Jan any **data** at the swap, and that is the thing
-worth being clear about: "nothing may be lost silently" now comes down to one
-unmerged commit and two affordances — G5 and G7, and both of those are
-decisions before they are work.
+worth being clear about: "nothing may be lost silently" came down to five
+renamed preference keys, one unmerged commit and five affordances — and the
+keys are the only one of the three that no screenshot would have revealed.
 
-Until they are settled the Python entry stays visible and this build keeps its
-own name. The install itself is JAN-260.
+### 8.1 The swap, as it was actually done — 5 December, 11:46
+
+Jan loosened his own condition before the tail of that list was closed, and did
+it deliberately: asked whether to hold the install until every item was shut or
+to install once the migration was in and fix the rest against the installed
+build, he picked **`migration_only`** (JAN-252, 5 December), releasing G3, G4
+and G6 by name. The audit's measuring half was already complete — every
+dimension §3 owed says present, ported, dropped-with-a-reason or gap — so what
+he relaxed was the porting tail, not the measurement. The gate was one commit:
+`2a7adda`, the preference migration.
+
+`install.sh --replace`, from `7b27f67` (`origin/jan-260-install`: the migration,
+`ae5d65a` cherry-picked, this document). Measured afterwards rather than
+assumed, and re-measured on the same day:
+
+| | |
+| --- | --- |
+| `~/.local/bin/pagedesigner` | 2.612-03, 21,344,744 bytes, installed 11:46 |
+| `…/applications/pagedesigner.desktop` | `Name=just a... PAGEdesigner` — the plain name; `desktop-file-validate` clean |
+| `…/applications/pagecreator.desktop` | `NoDisplay=true` and `X-PAGEdesigner-Hidden-By=pagedesigner` appended, **and nothing else changed** — its `Name` and `Exec` are the lines it always had |
+| entries whose `Name` mentions PAGEdesigner | two, of which **exactly one is visible**: the new one |
+| `tst_app` / `tst_window` | 26 / 0 and 149 / 0 on the installed tree |
+
+**Hidden, not deleted, and the reversal is a measurement too.** `install.sh`
+touches exactly one `pagecreator` path, the `.desktop`; it never goes near
+`~/.local/bin/pagecreator` or the 18,142-line
+`~/.local/share/pagecreator/pagecreator.py`. `--restore`
+strips exactly the two appended lines (`install.sh:120`), and `pagecreator`
+still runs from a terminal meanwhile. The two applications share one
+`PAGEdesigner.conf`, which is why the migration **copies** rather than renames:
+`autoUpdate=false` and `checkForUpdatesOnLaunch=false` both end up in the file,
+so the retired app's preferences are still there to be read and *"it still runs
+from a terminal"* is not hollow.
+
+Two things the swap did not take with it, each raised as its own card rather
+than fixed quietly: a `.ppp` still double-clicks into the retired app, because
+`mimeapps.list` is not part of what `--replace` writes and a `xdg-mime` write
+would land somewhere `--restore` does not read; and `install.sh --check`
+reports one false problem after a `--replace`, because it builds its reference
+by re-invoking itself with no arguments and so compares the plain name against
+the `(rebuild)` one.
+
+What is left on JAN-260 is the half no measurement can supply: **Jan's own
+judgement of the window**, asked on JAN-252's batch card with the installed
+build photographed on his real dark scheme. He judges the look on a window, and
+that was always his to say.
