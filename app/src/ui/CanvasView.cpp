@@ -2070,19 +2070,33 @@ void CanvasView::wheelEvent(QWheelEvent *event)
     // the two applications ship in one collection, so the wheel gets one
     // answer and not two. Laying a page out, the zoom is the gesture of the
     // hour and the scroll bars are right there for the other one.
-    const int dy = event->angleDelta().y();
+    //
+    // A notch is 120 of QWheelEvent's units, and a device that reports smooth
+    // scrolling rather than rotation sends an angle of nothing at all and puts
+    // the whole movement in pixelDelta. Handing that case to the base class —
+    // which is what reading angleDelta alone amounts to — means such a wheel
+    // scrolls when Jan asked it to zoom. 50px is one notch's worth of
+    // distance: Qt's own three-lines-per-notch default on a 16px line, and the
+    // same figure GRAPHICartist uses, so a touchpad covers the same ground in
+    // both applications.
+    const int angle = event->angleDelta().y();
+    const int pixels = event->pixelDelta().y();
+    const int dy = angle != 0 ? angle : qRound(pixels * (120.0 / 50.0));
     if (dy == 0) {
         QAbstractScrollArea::wheelEvent(event);
         return;
     }
 
+    // Scrolling is a distance, so it spends the pixels where there are pixels
+    // and falls back to the angle where there are not.
+    const int by = pixels != 0 ? pixels : angle;
     if (event->modifiers() & Qt::ShiftModifier) {
-        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - dy);
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - by);
         event->accept();
         return;
     }
     if (event->modifiers() & Qt::ControlModifier) {
-        verticalScrollBar()->setValue(verticalScrollBar()->value() - dy);
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - by);
         event->accept();
         return;
     }
@@ -2091,6 +2105,11 @@ void CanvasView::wheelEvent(QWheelEvent *event)
     // from 50% — so a touchpad's stream of eight-unit deltas has to bank up to
     // a notch rather than take a stop each. A change of direction forfeits
     // what is banked, so a flick back the other way answers at once.
+    //
+    // This is the one place the two applications differ on purpose:
+    // GRAPHICartist scales continuously, `zoomBy(pow(1.15, dy / 120))`, which
+    // it can because its zoom is a number. Ours is a table of named stops that
+    // the zoom box and the View menu both show, so it has to land on one.
     if ((dy > 0) != (m_wheelBank > 0))
         m_wheelBank = 0;
     m_wheelBank += dy;

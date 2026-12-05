@@ -1198,6 +1198,13 @@ void TestWindow::theWheelZoomsAndAModifierScrolls()
                           QPoint(0, dy), Qt::NoButton, mods, Qt::NoScrollPhase, false);
         QApplication::sendEvent(canvas->viewport(), &event);
     };
+    // A device that reports distance instead of rotation: the angle is empty
+    // and the whole movement is in pixelDelta.
+    const auto pixelWheel = [&](int dy) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(0, dy),
+                          QPoint(), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
 
     // The plain wheel is the zoom — JAN-336, and GRAPHICartist's mapping.
     const double hundred = canvas->zoom();
@@ -1213,6 +1220,29 @@ void TestWindow::theWheelZoomsAndAModifierScrolls()
     QCOMPARE(canvas->zoom(), hundred);
     wheel(8, Qt::NoModifier);
     QVERIFY2(canvas->zoom() > hundred, "120 units banked is one stop");
+
+    // And the hi-res wheel's own shape: eight events of fifteen are worth
+    // exactly the one event of 120 above, no more and no less. A single clean
+    // 120 would pass whatever happened to the sub-notch path, which is why
+    // Jan's wheel reached him broken.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::NoModifier);
+    const double oneNotch = canvas->zoom();
+    canvas->setZoom(1.0);
+    for (int i = 0; i < 8; ++i)
+        wheel(15, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+
+    // A smooth-scrolling device puts the movement in pixelDelta and leaves the
+    // angle empty. Reading the angle alone handed that to the scroll area, so
+    // the wheel scrolled when it was asked to zoom — the fault that reads as
+    // nothing happening at all.
+    canvas->setZoom(1.0);
+    pixelWheel(50);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    for (int i = 0; i < 10; ++i)
+        pixelWheel(-5);
+    QCOMPARE(canvas->zoom(), 1.0);
 
     // Ctrl scrolls down, Shift across. Both need something to scroll, so the
     // zoom goes up first.
