@@ -768,10 +768,12 @@ measuring part of it is met.
 
 What stands between this audit and the parenthesis — and, since **the swap has
 happened**, where each line stood when it happened. Measured against
-`main` at `a5cb8c7` and against the installed build at `7b27f67`, on
-5 December:
+`main` at `a5cb8c7` and against the first installed build, `7b27f67`, on
+5 December. That column is a record of the 11:46 install and not of the
+binary Jan is running: it was replaced at 15:01, and §8.2 re-measures every
+line against what is actually on his disk.
 
-| | | in the installed build |
+| | | in the build installed at 11:46 |
 | --- | --- | --- |
 | **G1** Update Contents and Index unreachable | JAN-257 — **merged** | yes |
 | the bitmap-fill and photo-border picture filters | JAN-259 — **merged** | yes |
@@ -866,7 +868,65 @@ reports one false problem after a `--replace`, because it builds its reference
 by re-invoking itself with no arguments and so compares the plain name against
 the `(rebuild)` one.
 
-What is left on JAN-260 is the half no measurement can supply: **Jan's own
-judgement of the window**, asked on JAN-252's batch card with the installed
-build photographed on his real dark scheme. He judges the look on a window, and
-that was always his to say.
+### 8.2 Jan's verdict, and the build he is actually running
+
+The half no measurement could supply has arrived, and it is a **no**. Asked on
+JAN-252 whether the window looks right, with the installed build photographed
+on his real dark scheme, he answered *"Opened it — the look is still wrong,
+I'll say what in a comment"* (5 December, 16:47). Offered the three faults
+measured in the source rather than having to type them, he answered *"Yes — the
+same three things, nothing to add"* (17:49):
+
+- **no outline round a studio panel** — a hairline under the title bar and
+  nothing else;
+- **no shrink/expand chevron** anywhere in the code;
+- **tear-off is the stock Qt kind**, which on his Wayland session becomes a
+  tiled window that cannot be dragged — the same fault JAN-269 fixed in
+  GRAPHICartist that morning.
+
+All three were fixed in GRAPHICartist on 5 December and **none of it carried
+across**; they are the same three complaints he made there, against a different
+application. That is **JAN-333**.
+
+**This does not reverse the swap, and it is not a condition that was skipped.**
+His own `migration_only` answer put the install ahead of the tail of the gap
+list deliberately, and a defect found by opening the installed window is
+exactly what that shape produces: the entry stands, `pagecreator` stays hidden
+and reversible, and the look is repaired against the installed build the way
+G5, G6 and G7 were. What this document has to stop saying is that his
+judgement is pending.
+
+**The installed binary is no longer the 11:46 one.** It was replaced at 15:01
+by JAN-284's install, built from `15e8d79`, and that moved three of §8's
+`no`s. Measured out of the binary on Jan's disk rather than inferred from
+commits — `/home/jan/.local/bin/pagedesigner`, 21,435,672 bytes, 2.612-03,
+15:01:34:
+
+| | in the build installed at 15:01 |
+| --- | --- |
+| **G1**–**G4**, the gate, the two JAN-83 leftovers | yes, as at 11:46 |
+| **G5** Create an image with AI | **yes** — `Create with AI…` and the free provider's endpoint are both in it |
+| **G6** no screen colour picker | **yes** — `Pick from Screen`, which is what the eyedropper is called in the UI; `eyedropper` appears only in source comments, which is why it reads as absent to anyone grepping the user-facing name |
+| **G7** no My Templates folder Jan points at | **no** — `Asset::userTemplates()` is in it, and has been since P9, but Python's `templatesFolder` key is not, and a folder Jan points at is the actual gap. JAN-285 is built on `origin/jan-285-my-templates` and is not on `main` |
+
+One trap worth writing down, because it nearly produced a false alarm here:
+these strings are `QStringLiteral`s, so they are stored UTF-16 and a plain
+ASCII `strings` reports five of the seven **absent**. `strings -a -e l` finds
+all of them. Grep the artefact for what the artefact actually contains.
+
+**And the menu entry §8.1 measured had one line wrong in it.** `install.sh`
+rewrote the entry's `Name` with an unaddressed `sed`, and the shipped entry has
+two `Name=` lines — so `[Desktop Action NewPublication]` was relabelled with
+the application's own name, and right-clicking the launcher offered *"just a...
+PAGEdesigner"* where it should have offered *"New Publication"*. On the entry
+Jan accepted this swap in order to have **one** clean name, that is the fault
+arriving one level down. `desktop-file-validate` exits 0 on it, so nothing
+flagged it. The substitution is now addressed to the `[Desktop Entry]` group
+(JAN-320), the installer test reads `Name` out of the action's group in both
+install modes, and the entry already on Jan's disk was repaired in place to
+byte-match what the fixed installer emits — a reinstall was not needed for one
+line, and reinstalling would have replaced a 15:01 binary with an older build.
+`install.sh --check`'s false problem after a `--replace`, recorded in §8.1, is
+fixed in the same pass (JAN-314): the reference install is built in the mode
+that is installed. The `.ppp` association is still the retired app's, still for
+the reason §8.1 gives, and still its own card.
