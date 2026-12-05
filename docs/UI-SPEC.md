@@ -2024,7 +2024,7 @@ phase.
 | 14.38 | Replace Colour | Format and Tools menus, Swatches panel | P6 | the colour to replace, the colour to replace it with, and how many uses will change (`x9` p. 96) |
 | 14.39 | Object Style | Format ▸ Object Style ▸ Save as Style… | P6 | the style's name and category, and which attributes it carries — fill, line, transparency, effects, border (`x5` p. 216) |
 | 14.40 | Colour Management | Tools ▸ Options, Publication Setup ▸ Intent | P6 | whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space |
-| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink |
+| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink — and a Browse… beside the target for the File kind, which fills in a path and does not embed the file |
 | 14.42 | Hyperlink Manager | §9.32 | M | every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I) |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog

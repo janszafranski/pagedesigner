@@ -345,7 +345,7 @@ same dialog. He does not have to convert anything and nothing is read-only.
 | `From Canva — PowerPoint (*.pptx)` / `Images (…)` | `10180` | `PowerPoint presentations (*.pptx)` | **present** |
 | `CSV files (*.csv)` (mail merge) | `14845` | `Delimited text (*.csv *.tsv *.txt)` | **present**, a superset |
 | `Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)` (the fill-picture picker) | `15643` | the format table again — and JAN-259 is exactly this pattern on this build's side | **present** |
-| `Documents (*.pdf *.doc *.docx *.odt *.xls *.xlsx *.ods *.ppt *.pptx *.zip *.txt *.mp3 *.mp4 *.jpg *.png)` | `14419` | see **G3** below | **gap** (affordance) |
+| `Documents (*.pdf *.doc *.docx *.odt *.xls *.xlsx *.ods *.ppt *.pptx *.zip *.txt *.mp3 *.mp4 *.jpg *.png)` | `14419` | the same fifteen, behind the Hyperlink dialog's **Browse…** — see **G3** below | **ported**, JAN-280 (the filter; not the embedding behind Python's button) |
 | `WebPlus publications (*.wpp)` | `16563` | — | **dropped**, `docs/CARRY-OVER.md` §3.1, JAN-249 |
 
 Formats this build opens that the Python app has no idea about — `.pagb` books,
@@ -365,24 +365,38 @@ this direction.
 
 ### 4.4 The two gaps this dimension found
 
-#### G3 · A file link has to be typed — no Browse…
+#### G3 · A file link has to be typed — no Browse… — **built, JAN-280**
 
 Python's hyperlink dialog offers *"A document (PDF, Word…)"* with an **Add a
 File…** button (`pagecreator.py:14416`) and that fifteen-suffix `Documents (…)`
 filter (`pagecreator.py:14419`). Here, `Doc::LinkKind::File` exists
 (`Hyperlink.h:31`), is one of the seven kinds §9.32's drop-down offers
 (`Dialogs.cpp:934`), is the one kind PDF lets Open In travel with
-(`Dialogs.cpp:1015-1019`) — and its target is `setEditable(true)` with no
-Browse button anywhere in `Dialogs.cpp`. The path is typed.
+(`Dialogs.cpp:1015-1019`) — and its target was `setEditable(true)` with no
+Browse button anywhere in `Dialogs.cpp`. The path was typed.
 
-Two notes keep this honest. The capability is **not** missing, so this is the
+Two notes kept this honest. The capability was **not** missing, so this was the
 same shape as §2.3's bullet glyph: equal in what it can do, thinner in how it
 is asked for. And the two are not the same idea underneath — Python *embeds*
 the chosen file into the publication as a base64 `data:` asset, which is a
 WEBcreator inheritance of exactly the kind JAN-249 excluded, whereas this build
 links a path on the machine the publication is read on, which is what PDF
-actually carries. **The gap is the missing file picker, not the missing
-embedding**, and it should be fixed as the former.
+actually carries. **The gap was the missing file picker, not the missing
+embedding**, and it was fixed as the former.
+
+What is there now: a **Browse…** beside the Target field, shown for the `File`
+kind and for no other, opening `QFileDialog::getOpenFileName` with Python's
+fifteen suffixes copied across unchanged and `All files (*)` behind them. It
+starts in the folder of whatever is already typed, so a near-miss is corrected
+where it stands, and otherwise in `lastDirectory` — read and not written, since
+that key is where the *publication* lives and choosing a document to link to is
+not the application moving house. The field stays editable: the picker is an
+offer, not a gate.
+
+And the embedding stayed behind. What is stored is `file:` + the path, as
+`PageObject::link` has stored every kind of target since `P1`; the publication
+gains no asset, which is the last assertion in `tst_window.cpp` ▸
+`theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped`.
 
 #### G4 · Centimetres is not one of the units — **closed**, JAN-281
 
@@ -670,22 +684,25 @@ What stands between this audit and the parenthesis, as of 5 December:
 | **G2** a page cannot be renamed | **open on `main`.** JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. |
 | **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open**, and part of the install itself |
 | **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
-| **G3** a file link has to be typed | §4.4 — **open** |
+| **G3** a file link has to be typed | §4.4 — **built**, JAN-280: *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes |
 | **G4** no centimetres | §4.4 — **built**, JAN-281: `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited |
 | **G5** Create an image with AI | §6.4 — **open, and Jan's decision**: build it, or drop it with a reason |
 | **G6** no screen colour picker | §6.4 — **open** |
 | **G7** no My Templates folder | §6.4 — **open** |
 
-Seven open items, and they are not equal:
+Six open items, and they are not equal:
 
 - **The two preference items are the install itself.** Nothing else can carry
   them, and they are the only two things on this list that change what Jan sees
   on the first run — `autoUpdate=false` and `units=px`. They are the gate.
 - **G2 is finished work that is not in the build** — a cherry-pick, JAN-268,
   and the cheapest item on the list.
-- **G3 and G6 are each a small piece of work** — a file picker, and a
-  `grabWindow` with a cursor override. **G4 was the third of them and is
-  built** (JAN-281): the enum value this audit costed it at, and the
+- **G6 is a small piece of work** — a `grabWindow` with a cursor override.
+  **G3 and G4 were the other two of them and both are built.** G3 (JAN-280)
+  was the file picker this audit costed it at, and the thing worth keeping
+  from it is what was deliberately left out: Python's **Add a File…** embeds
+  the chosen file in the publication, this build's **Browse…** only fills in
+  its path. G4 (JAN-281) was the enum value this audit costed it at, and the
   measurement worth keeping is what it did *not* need — every units drop-down
   and every unit-bearing spin box reads the same table, so a sixth unit
   arrived in all of them with no edit.
