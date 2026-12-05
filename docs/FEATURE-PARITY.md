@@ -144,6 +144,30 @@ landed with `P9`.
       that named themselves `imagesPanel`, `preflightPanel` and so on now
       carry `panel:<id>` like the other fourteen, so "which panel is this" has
       one answer however the panel was made.
+      <br>**"detachable" was a word in this box and not a thing on the
+      screen**, and JAN-333 is where that was fixed — carrying GRAPHICartist's
+      JAN-269 and JAN-270 across, because nothing in this application had them.
+      Three separate faults, all three present in the build Jan opened. §12.1's
+      float was `QDockWidget::DockWidgetFloatable`, which makes a torn-off
+      group a **desktop window**: a Wayland client cannot position one of
+      those, so on Jan's Hyprland the panel was tiled beside the publication
+      and its title bar could not be dragged a pixel. It is now a frameless
+      **child of the canvas area** — a sibling of the rail overlays above,
+      which were already built that way — and the flag is off across the whole
+      window. §12.3's collapse had **no control at all**: each group now
+      carries a chevron on a title bar of our own, `^` open and `v` shrunk, on
+      the one part of the group a collapse leaves on screen. And each group is
+      drawn inside a 1px `--border-subtle` edge with a `--surface-sunken`
+      trough in the seam, which is a deliberate exception to the flat look's
+      "no border" recorded in §12.6 and in `app/src/app/Flat.h`.
+      <br>**This box does not rest on the `offscreen` run.** That is the whole
+      lesson of JAN-269: the GRAPHICartist tear-off test passed for months
+      under `QT_QPA_PLATFORM=offscreen`, where there is no compositor to refuse
+      a window position, so the checklist ticked a feature that had never once
+      worked on Jan's desk. `tst_window`'s case asserts the one thing
+      `offscreen` can usefully say here — that no float is a top-level widget,
+      so there is nothing for a compositor to place — and the drag itself was
+      driven by hand on the real session.
 - [x] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls, and the layer and master segments click through to the Layers panel and to editing that master.
       <br>Section **M** closed the two that were not: the **cursor position**, which was built and never written to, and now reports the pointer in the publication's unit *and* its scale; and §13's **preflight dot**, which was a disabled label saying "— P8". The dot lights `--ok`, `--warn` or `--danger` from the Preflight panel's last report and goes **dim** when the publication changes, because a check that is out of date is worse than none; clicking it runs one and opens the panel. It deliberately does not run a check of its own — `refreshStatusBar()` is called on every pointer move. The audit also found the panel re-running a whole-publication preflight on every `changed()` signal, which is one per keystroke; it now coalesces them.
