@@ -611,7 +611,7 @@ Two lines the issue asked for by name:
 
 ### 6.4 The three gaps this dimension found
 
-#### G5 · Create an image with AI — reachable in the print build, and absent here
+#### G5 · Create an image with AI — reachable in the print build, and absent here — **Jan's answer: build it**, JAN-284
 
 `ai_picture()` (`pagecreator.py:14023`) opens **Create an image with AI**, a
 prompt box over `ai_generate_image()` (`:1613`) with a provider choice —
@@ -655,7 +655,7 @@ not a colour model. But sampling a colour off a logo or a photograph is a thing
 a person does constantly in a layout application, and `QScreen::grabWindow`
 plus a cursor override is a small piece of work for it.
 
-#### G7 · My Templates — the Startup Assistant has no folder of Jan's own
+#### G7 · My Templates — the Startup Assistant has no folder of Jan's own — **Jan's answer: add it**, JAN-285
 
 **My Templates** is one of Python's four Startup Assistant routes (`:9698`): a
 folder a person points somewhere, kept in `templatesFolder` and defaulting to
@@ -708,23 +708,43 @@ What stands between this audit and the parenthesis, as of 5 December:
 | **G1** Update Contents and Index unreachable | JAN-257 — **merged** |
 | the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
 | the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged** |
-| **G2** a page cannot be renamed | **open on `main`.** JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. |
-| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open**, and part of the install itself |
-| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
+| **G2** a page cannot be renamed | **still open on `main`**, and **in the build being installed**. JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. Cherry-picked onto `jan-260-install` as `4501b8a` so the installed binary has it; `main` waits on JAN-268's push. |
+| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **built and on `main`**, JAN-279, `7ec9476`: `App::Migrate::fromPython()`, called from `main()` before any preference is read. **This was the gate**, and it is met. |
+| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **built and on `main`**, JAN-279, `7ec9476`, in the same pass: a recent file has to exist on disk and a `lastDirectory` has to be a directory, so all three of his dead `/tmp` paths go and a real one elsewhere survives |
 | **G3** a file link has to be typed | §4.4 — **built**, JAN-280: *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes |
 | **G4** no centimetres | §4.4 — **built**, JAN-281: `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited |
-| **G5** Create an image with AI | §6.4 — **open, and Jan's decision**: build it, or drop it with a reason |
-| **G6** no screen colour picker | §6.4 — **open** |
-| **G7** no My Templates folder | §6.4 — **open** |
+| **G5** Create an image with AI | §6.4 — **Jan's answer, 5 December: build it.** `build_pollinations` — the free provider only, no API keys and no account fields. **JAN-284**, and it does not hold the install up |
+| **G6** no screen colour picker | §6.4 — **in flight**, JAN-282 |
+| **G7** no My Templates folder | §6.4 — **Jan's answer, 5 December: add it.** A folder of his own in the Startup Assistant. **JAN-285**, and it does not hold the install up |
 
-Six open items, and they are not equal:
+### 8.1 Jan's answer on the order, 5 December
 
-- **The two preference items are the install itself.** Nothing else can carry
-  them, and they are the only two things on this list that change what Jan sees
-  on the first run — `autoUpdate=false` and `units=px`. They are the gate.
+The two decisions this document left to him are above. He settled a third at the
+same time, and it is the one that moves this card: asked whether to hold the
+install until every item on this list was closed, or to install once the
+preference migration was in and fix the rest against the installed build, he
+chose **`migration_only`** — the looser reading of his own parenthesis,
+deliberately.
+
+So the install waits on the migration alone, which is `7ec9476`, which is in. G3
+and G4 landed anyway before he answered; **G6 (JAN-282), G5 (JAN-284) and G7
+(JAN-285) land afterwards as updates against the installed build**, and that is
+his instruction rather than a shortcut taken on his behalf.
+
+What is left, and it is not equal:
+
+- **The two preference items were the install itself**, and they are done.
+  Nothing else could carry them, and they were the only two things on this list
+  that change what Jan sees on the first run — `autoUpdate=false` and
+  `units=px`. They were the gate, and `7ec9476` met it: 26 of 26 in `tst_app`,
+  driven from a committed verbatim copy of his own ten-key file, and his file
+  itself untouched by the measuring.
 - **G2 is finished work that is not in the build** — a cherry-pick, JAN-268,
-  and the cheapest item on the list.
-- **G6 is a small piece of work** — a `grabWindow` with a cursor override.
+  and the cheapest item on the list. It is in `jan-260-install` (`4501b8a`,
+  still a clean pick over today's `main`), so the install does not wait for it;
+  what waits is the `Merge JAN-258:` record on `main`.
+- **G6 is a small piece of work** — a `grabWindow` with a cursor override,
+  and a portal call where the session is Wayland.
   **G3 and G4 were the other two of them and both are built.** G3 (JAN-280)
   was the file picker this audit costed it at, and the thing worth keeping
   from it is what was deliberately left out: Python's **Add a File…** embeds
@@ -733,13 +753,19 @@ Six open items, and they are not equal:
   measurement worth keeping is what it did *not* need — every units drop-down
   and every unit-bearing spin box reads the same table, so a sixth unit
   arrived in all of them with no edit.
-- **G5 and G7 are decisions before they are work**, because both are features
-  this build chose not to have. Whether *chose* is the right word there is
-  Jan's to say, not mine.
+- **G5 and G7 were decisions before they were work**, because both are features
+  this build chose not to have, and whether *chose* was the right word there was
+  Jan's to say rather than mine. He has said: build the AI pictures (free
+  provider only) and add the templates folder. They are JAN-284 and JAN-285 now,
+  and they are work rather than questions.
 
 Not one of the eight loses Jan any **data** at the swap, and that is the thing
-worth being clear about: "nothing may be lost silently" comes down to two
-renamed preference keys, one unmerged commit and five affordances.
+worth being clear about: "nothing may be lost silently" came down to two
+renamed preference keys, one unmerged commit and five affordances — and the two
+preference keys, the ones no screenshot would have revealed, are carried.
 
-Until they are settled the Python entry stays visible and this build keeps its
-own name. The install itself is JAN-260.
+The install itself is JAN-260: `install.sh --replace`, which gives this build
+the plain name and appends `NoDisplay=true` and
+`X-PAGEdesigner-Hidden-By=pagedesigner` to the Python entry (`install.sh:425`).
+Hidden and reversible — `--restore` strips exactly those two lines (`:120`),
+`pagecreator` still runs from a terminal, and nothing is deleted.
