@@ -30,8 +30,11 @@ if(PAGEDESIGNER_BUILD_APP)
                      ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
     # The build tree is handed to the installer rather than assumed, so this
     # passes from any binary directory and not only from <source>/build
-    # (JAN-298). Seven real installs, each updating the desktop, MIME, icon and
-    # font caches: a minute on an idle machine, and several on one that is also
-    # compiling — which is exactly when out-of-tree builds happen.
-    set_tests_properties(install-destinations PROPERTIES TIMEOUT 900)
+    # (JAN-298). Sixteen real installs, each updating the desktop, MIME, icon
+    # and font caches: a minute on an idle machine, and several on one that is
+    # also compiling — which is exactly when out-of-tree builds happen. Nine of
+    # the sixteen are the both-modes --check cases (JAN-314); every --check
+    # builds a whole reference install of its own, so the budget here is per
+    # install and not per assertion.
+    set_tests_properties(install-destinations PROPERTIES TIMEOUT 2400)
 endif()
