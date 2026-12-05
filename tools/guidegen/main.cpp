@@ -510,7 +510,8 @@ void filesAndPreferences(Guide &g)
     const QVector<QStringList> places = {
         {QStringLiteral("Settings"), xdgForm(App::preferencesPath())},
         {QStringLiteral("Recovery copies"), xdgForm(App::Session::recoveryDirectory())},
-        {QStringLiteral("Your templates"), xdgForm(Asset::userTemplateDirectory())},
+        {QStringLiteral("Templates saved from a publication"),
+         xdgForm(Asset::userTemplateDirectory())},
         {QStringLiteral("My Designs"), xdgForm(Asset::myDesignsPath())},
         {QStringLiteral("Bundled typefaces"), xdgForm(App::Fonts::sessionFontDirectory())},
     };
@@ -688,8 +689,19 @@ int main(int argc, char *argv[])
              QStringLiteral("<b>New Publication</b> — the page before the publication: "
                             "a type, a size from the stock table, and an orientation."),
              QStringLiteral("<b>Templates</b> — the design templates by family and "
-                            "kind, the theme layouts, your own saved templates, and "
-                            "the PagePlus pack when its archive is on the machine."),
+                            "kind, the theme layouts, the templates you have saved "
+                            "from a publication, and the PagePlus pack when its "
+                            "archive is on the machine. Everything on this route "
+                            "PAGEdesigner found for itself."),
+             QStringLiteral("<b>My Templates</b> — a folder of your own, wherever you "
+                            "keep it. <i>Choose folder…</i> points at it, and every "
+                            "<code>.ppp</code> and <code>.pagc</code> in that folder "
+                            "and below it is listed, under the folders you filed them "
+                            "in. Starting from one makes a new "
+                            "publication; the file you started from is never written "
+                            "to. If the folder is on a drive that is not plugged in "
+                            "the route says so and keeps the folder — plug the drive "
+                            "in and press <i>Look again</i>."),
              QStringLiteral("<b>Learn</b> — the How To topics, and this guide."),
              QStringLiteral("<b>News</b> — what this version brought.")})
         routes.append(route);

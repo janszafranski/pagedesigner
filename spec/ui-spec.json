@@ -12770,7 +12770,7 @@
       "window": "Startup Assistant",
       "openedFrom": "launch, File ▸ Startup Assistant, Help ▸ Welcome Screen",
       "phase": "P9",
-      "shape": "full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14)"
+      "shape": "full-window; Open / New Publication / Templates / My Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14). *My Templates* is the Python app's sixth route rather than X9's: a folder the user points somewhere himself, shown as his own folder tree, with unset, missing and empty each saying so (JAN-285)"
     },
     {
       "section": "14.2",

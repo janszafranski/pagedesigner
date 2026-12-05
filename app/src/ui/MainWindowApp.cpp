@@ -360,9 +360,12 @@ bool MainWindow::showStartupAssistant()
     }
     if (result != QDialog::Accepted)
         return false;
+    return startFrom(assistant.choice());
+}
 
+bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
+{
     using Choice = StartupAssistant::Choice;
-    const Choice chosen = assistant.choice();
     switch (chosen.kind) {
     case Choice::Kind::Nothing:
         return false;
@@ -438,6 +441,43 @@ bool MainWindow::showStartupAssistant()
         // A `.ppp` goes through the import path and nowhere else: read-only on
         // the original, onto a new unsaved publication (docs/CLEAN-ROOM.md).
         return openFile(path);
+    }
+
+    case Choice::Kind::TemplateFile: {
+        // One of the user's own, out of his My Templates folder (JAN-285).
+        const QFileInfo file(chosen.path);
+        if (!file.isFile()) {
+            QMessageBox::warning(this, QStringLiteral("My Templates"),
+                                 QStringLiteral("“%1” is no longer there.")
+                                     .arg(file.fileName()));
+            return false;
+        }
+        // A `.ppp` already lands on a new unsaved publication, so the ordinary
+        // import path is exactly right for it.
+        if (file.suffix().compare(QLatin1String("ppp"), Qt::CaseInsensitive) == 0)
+            return openFile(chosen.path);
+
+        if (!maybeSave())
+            return false;
+        auto *fresh = new Doc::Publication(this);
+        const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(chosen.path, fresh);
+        if (!r.ok) {
+            fresh->deleteLater();
+            QMessageBox::warning(this, QStringLiteral("My Templates"), r.error);
+            return false;
+        }
+        // Started from, not opened: the template's own path must not become the
+        // publication's, or the first Ctrl+S would write over the template.
+        fresh->setFilePath(QString());
+        fresh->setModified(true);
+        fresh->setUnit(App::preferences().unit);
+        adopt(fresh);
+        setTool(QStringLiteral("pointer"));
+        substituteMissingFonts();
+        showHint(QStringLiteral("Started from “%1”. This is a new, unsaved publication — "
+                                "the template itself is untouched.")
+                     .arg(file.completeBaseName()));
+        return true;
     }
     }
     return false;

@@ -42,6 +42,7 @@ private Q_SLOTS:
     void everyPreferenceSurvivesASaveAndALoad();
     void onlyWhatWasChangedIsWritten();
     void abadPreferenceIsClampedRatherThanTrusted();
+    void theMyTemplatesFolderIsReadUnderThePythonKeyName();
     void userDetailsHaveThreeGroupsAndSubstitute();
     void aPublicationVariableBeatsAGlobalDetail();
     void theDateFormatsAllFormatSomething();
@@ -122,6 +123,7 @@ void TestApp::everyPreferenceSurvivesASaveAndALoad()
     p.restoreLastSession = true;
     p.recentCount = 24;
     p.showHowTo = false;
+    p.myTemplatesFolder = QStringLiteral("/mnt/seagate/PagePlus Templates");
     p.autosave = false;
     p.autosaveMinutes = 3;
     p.keepBackup = true;
@@ -201,6 +203,45 @@ void TestApp::abadPreferenceIsClampedRatherThanTrusted()
     QCOMPARE(p.uiScale, 2.0);
     QCOMPARE(p.iconSize, 16);
     QCOMPARE(p.theme, QStringLiteral("system"));
+}
+
+void TestApp::theMyTemplatesFolderIsReadUnderThePythonKeyName()
+{
+    // JAN-285's migration clause, and the reason it costs nothing: the Python
+    // PAGEdesigner writes its My Templates folder as `templatesFolder` into
+    // the same `PAGEdesigner.conf` this build reads, so this build asks for
+    // that key by that name. There is no fifth-key rename to carry over,
+    // because the name was never changed.
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("templatesFolder"),
+                          QStringLiteral("/mnt/seagate/Templates"));
+        settings.sync();
+    }
+    QCOMPARE(loadPreferences().myTemplatesFolder, QStringLiteral("/mnt/seagate/Templates"));
+
+    // And a value set here goes back under the same name, so the two
+    // applications stay in step while both are installed.
+    Preferences p = loadPreferences();
+    p.myTemplatesFolder = QStringLiteral("/home/jan/Documents/pageplus-templates");
+    savePreferences(p);
+    {
+        QSettings settings;
+        QCOMPARE(settings.value(QStringLiteral("templatesFolder")).toString(),
+                 QStringLiteral("/home/jan/Documents/pageplus-templates"));
+        QVERIFY(settings.value(QStringLiteral("myTemplatesFolder")).isNull());
+    }
+
+    // Unset is unset: never-chosen is empty rather than a guessed default, so
+    // the route can say "you have not chosen a folder yet" instead of
+    // "/home/.../pageplus-templates is not there".
+    p.myTemplatesFolder.clear();
+    savePreferences(p);
+    {
+        QSettings settings;
+        QVERIFY(settings.value(QStringLiteral("templatesFolder")).isNull());
+    }
+    QVERIFY(loadPreferences().myTemplatesFolder.isEmpty());
 }
 
 void TestApp::userDetailsHaveThreeGroupsAndSubstitute()

@@ -14,6 +14,7 @@
 #include "MergeDialogs.h"
 #include "OutputDialogs.h"
 #include "PrintPreview.h"
+#include "StartupAssistant.h"
 
 #include <functional>
 #include <QPointer>
@@ -460,6 +461,11 @@ public:
      *  Startup Assistant and Help ▸ Welcome Screen. Returns false when the
      *  user closed it without choosing. */
     bool showStartupAssistant();
+    /** Act on what the Startup Assistant was told: open the file, make the
+     *  publication, import the template. Separate from the dialog so a test
+     *  can drive it — the dialog is modal, and a choice nothing can act on
+     *  outside a modal loop is a choice nothing can measure. */
+    bool startFrom(const StartupAssistant::Choice &chosen);
     /** Open the Assets browser on @a category — Insert ▸ Asset, and the
      *  Studio's own way in. */
     void showAssets(Asset::Category category = Asset::Category::Graphics);
