@@ -15,16 +15,27 @@ truth; the JSON is a build output and is never hand-edited.
 > collection and a person moving between them should not be made to re-learn how
 > a spin box looks. Everything in §3.9 (press furniture) and §5.3 (regions) is
 > this application's own, because a press sheet is not a drawing.
+>
+> JAN-336 moved the text-bearing rows of §5.2 — `--row`, `--field-h`,
+> `--menu-row` and `--tab`, all to 28 — on a measurement of what chrome text
+> actually is (see the end of §4). §5.2 is one of the shared blocks, so
+> GRAPHICartist has to follow: JAN-337 carries it across. Until it has, the two
+> documents disagree on those four rows and this is the one that was measured.
 
 ---
 
 ## 1. Principles
 
-1. **Dense first.** Chrome steals pixels from the page, and a DTP page is
-   usually taller than the screen. Every row is as short as it can be while
-   staying clickable: 24px menu rows, 26px toolbar buttons, 22px input
-   controls. We are explicitly not following touch-target guidance here; `P9`
-   adds a Comfortable density mode that scales every metric token by 1.15.
+1. **Dense first — but dense is measured from the text, not guessed.** Chrome
+   steals pixels from the page, and a DTP page is usually taller than the
+   screen. Every row is as short as it can be while the text in it still has
+   air: 28px menu rows, 26px toolbar buttons, 28px input controls. Until
+   JAN-336 these were guessed against a chrome font the application never
+   actually uses, so some were too small to fit the text and some were too
+   small to bind at all; the rule is now stated as a measurement at the end of
+   §4. We are
+   explicitly not following touch-target guidance here; `P9` adds a Comfortable
+   density mode that scales every metric token by 1.15.
 2. **Two tones, no gradients.** Chrome is flat. Depth comes from 1px borders
    and one elevation shadow for floating things (flyouts, floating panels,
    popups). No bevels, no inner glows, no fake glass.
@@ -274,6 +285,83 @@ appear in chrome.
 toolbar jitter as a value is dragged. Every `spin`, `slide` and ruler readout
 uses it.
 
+**The sizes in that table are not what chrome text actually measures, and the
+metrics below are sized against what it does.** `app/app.qss` sets no
+`font-size` at all, deliberately: §4's first line says we use the platform UI
+face so the window matches the host desktop, and a size of our own would
+override the one the desktop was asked for. So the only places the five sizes
+above are applied are the ones the application draws itself — the ruler
+numerals, the on-canvas live-feedback readout, the page-number badges. Chrome
+widgets get whatever the desktop's UI font resolves to, which on Jan's session
+(JAN-336) is **a 20 px line box**, not the 14 px `--type-sm` implies.
+
+**So the rule for every text-bearing row in §5.2 and §5.3 is: clear the line box
+with 4 px of air above and below it.** 20 + 4 + 4 = **28**, which is why `--row`,
+`--field-h`, `--menu-row`, `--tab`, `--region-menubar` and `--region-hint` are
+all 28, and `--region-status` is 32 because it has to hold a 28 px field.
+
+**Be careful how you read the old numbers, because the two kinds of token
+failed differently and only one of them was visibly squashing anything.**
+
+*The fixed heights were really that small.* `--region-status`, `--region-hint`
+and `--region-menubar` reach the widget through `setFixedHeight`, so 24, 22 and
+24 were exactly what got rendered — a 22 px hint bar really was holding a 20 px
+line of text with one pixel either side. Measured off the running window at
+3440×1440 before and after: status bar 24 → 32 px, hint bar 22 → 28 px.
+
+*The `min-height` ones were not.* `--row` and `--tab` reach the widget through
+`app.qss` as `min-height`, which is a **floor, not a height**: Qt renders
+`max(min-height, sizeHint)`. At 20 px, `--row` sat *below* the natural size of a
+row (≈27 px here) and was therefore doing nothing at all — the token looked like
+a decision and was inert. At 28 it binds, and the row height becomes ours again.
+So the gain there is a couple of pixels and, more usefully, a number that means
+something.
+
+And a thing neither token touches: the labelled fields in a Studio panel
+(`Font`, `Size`, `Tracking` …) are **not** sized from `--field-h`. That token is
+only applied where some widget calls `Tokens::px("field-h")` by hand — the
+status-bar controls and two list widgets. The panel fields are content-sized by
+Qt at ≈30 px and this change leaves them alone; the gap *between* those rows is
+`--space-2` from the panel's own layout (`app/src/ui/TextPanels.cpp`). If panel
+rows ever need more air between them, that is the lever, and it is a different
+decision from this one.
+
+**Getting that 20 px is the fiddly part, because four different settings on that
+machine will answer the question and only the last one is the one Qt obeys.**
+
+| Where you look | Answer | In force? |
+| --- | --- | --- |
+| `gsettings get org.gnome.desktop.interface font-name` | `Adwaita Sans 11` | no — nothing bridges GSettings to Qt here |
+| `fc-match` | `Noto Sans`, Qt's generic fallback at 9 pt → 17 px | no |
+| `~/.config/kdeglobals` | no `font=`, so Plasma's default Noto Sans 10 → 18 px | no — **wrong `kdeglobals`** |
+| `~/.config-ii/kdeglobals` ▸ `font=Google Sans Flex,11,…,Medium` | **20 px** | **yes** |
+
+Two things have to line up for the last row. `~/.config-ii/hypr/hyprland/env.lua:12`
+sets `QT_QPA_PLATFORMTHEME=kde` and `KDEPlasmaPlatformTheme6.so` is installed,
+so Qt takes its font from `kdeglobals` rather than from fontconfig — and the
+session also sets **`XDG_CONFIG_HOME=/home/jan/.config-ii`**, so the
+`kdeglobals` it reads is *not* the one in `~/.config`. `app/tests/CMakeLists.txt`
+already knew this about the *style* (`widgetStyle=Darkly` is in the same file);
+it governs the font the same way. Note also that `Google Sans Flex` is not
+installed, so fontconfig substitutes Noto Sans at the requested 11 pt — the
+*size* is what survives, and the size is what sets the line box.
+
+`ModernStyle::install()` does not disturb any of it: it replaces the *style*,
+and the font comes from the platform theme.
+
+Measure it the way the application sees it — session environment, session
+compositor, nothing stubbed:
+
+    env HOME=/home/jan XDG_CONFIG_HOME=/home/jan/.config-ii \
+        XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 \
+        QT_QPA_PLATFORM='wayland;xcb' QT_QPA_PLATFORMTHEME=kde ./probe
+    # QFontMetrics(qApp->font()).lineSpacing() -> 20;  QLabel sizeHint -> 21
+
+Drop `XDG_CONFIG_HOME` and it reads 18; drop `QT_QPA_PLATFORMTHEME` as well and
+it reads 17. Both are measurements of a session nobody runs. If `font=` in
+`~/.config-ii/kdeglobals` changes, or a platform theme stops being used, these
+six tokens are sized against that 20 px and nothing else — re-measure them.
+
 ---
 
 ## 5. Metrics
@@ -298,7 +386,7 @@ uses it.
 | `--btn` | 26 | square toolbar button, 16px icon centred |
 | `--btn-arrow` | 11 | the dropdown half of a `split` |
 | `--btn-sm` | 20 | panel-header buttons, 16px icon, 2px air |
-| `--field-h` | 22 | every `drop` / `combo` / `spin` / `slide` / `text` |
+| `--field-h` | 28 | every `drop` / `combo` / `spin` / `slide` / `text` |
 | `--field-w-num` | 56 | a length or size field, e.g. `210 mm` |
 | `--field-w-num-sm` | 44 | a percentage or count, e.g. `100%`, `3` |
 | `--field-w-angle` | 52 | `-12.5°` |
@@ -311,10 +399,10 @@ uses it.
 | `--gallery-cell` | 44 | a cell in a toolbar `gallery` popup |
 | `--asset-cell` | 72 | a cell in the Assets / Gallery panel grid |
 | `--page-thumb-w` | 64 | a page thumbnail in the Pages panel |
-| `--row` | 20 | a `tree` or list row inside a panel |
-| `--menu-row` | 24 | a menu item row |
+| `--row` | 28 | a `tree` or list row inside a panel |
+| `--menu-row` | 28 | a menu item row |
 | `--menu-gutter` | 20 | the check/icon column of a menu |
-| `--tab` | 24 | a Studio tab-strip tab |
+| `--tab` | 28 | a Studio tab-strip tab |
 | `--sep` | 7 | a `sep`: 1px rule with 3px either side |
 | `--indent` | 12 | one `tree` indent level |
 | `--toggle-col` | 16 | a per-row toggle column in a `tree` |
@@ -335,7 +423,7 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | Token | px | Notes |
 | --- | --- | --- |
 | `--region-title` | 30 | 56 when the Publications tab strip is showing |
-| `--region-menubar` | 24 | |
+| `--region-menubar` | 28 | one line of chrome text, with air |
 | `--region-toolbar` | 32 | each of the three toolbar rows |
 | `--region-context` | 32 | the context toolbar; never hidden |
 | `--region-tools` | 34 | the Tools rail, left edge |
@@ -347,8 +435,8 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | `--region-studio-rail` | 26 | collapsed Studio |
 | `--region-bottom` | 148 | the bottom dock (Chart Data, WritePlus preview) |
 | `--region-bottom-grip` | 12 | collapsed bottom dock |
-| `--region-status` | 24 | |
-| `--region-hint` | 22 | |
+| `--region-status` | 32 | holds a `--field-h` control, so it has to clear 28 |
+| `--region-hint` | 28 | one line of chrome text, with air |
 | `--region-canvas-min-w` | 320 | the window stops shrinking past this |
 | `--region-canvas-min-h` | 240 | |
 | `--window-min-w` | 1024 | |

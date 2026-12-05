@@ -137,7 +137,8 @@ private Q_SLOTS:
     void thePageIsCentredAndFitAtStartUp();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
-    void theWheelZoomsWithControlAndScrollsWithout();
+    void theWheelZoomsAndAModifierScrolls();
+    void aFitFollowsTheWindowUntilSomethingElseSetsTheZoom();
     void panningMovesTheView();
     void theRulerOriginMoves();
     void theRulersAgreeWithTheCanvas();
@@ -1099,8 +1100,10 @@ void TestWindow::thePageIsCentredAndFitAtStartUp()
     w.resize(1200, 800);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
-    w.canvas()->zoomToFitPage();
-
+    // No zoomToFitPage() here on purpose: the constructor's own fit is the
+    // thing under test. It runs before the window has a layout, so until
+    // JAN-336 it measured an unsized viewport, landed on the 5% floor and
+    // stayed there — a new publication opened as a postage stamp.
     CanvasView *canvas = w.canvas();
     const QRectF page = canvas->toViewport(canvas->pageRect());
 
@@ -1117,7 +1120,17 @@ void TestWindow::thePageIsCentredAndFitAtStartUp()
                             .arg(page.height())
                             .arg(canvas->viewport()->height())));
     QVERIFY(page.width() <= canvas->viewport()->width() + 1);
-    QVERIFY(page.width() > 10);
+    // And it fills the window it was fitted to. "Inside the viewport" is also
+    // true of the 5% stamp, so the test that would have caught JAN-336 is this
+    // one: a fit page is within a hair's breadth of one edge of its viewport.
+    QVERIFY2(page.height() > canvas->viewport()->height() - 40
+                 || page.width() > canvas->viewport()->width() - 40,
+             qPrintable(QStringLiteral("page is %1×%2 in a %3×%4 viewport, zoom %5")
+                            .arg(page.width())
+                            .arg(page.height())
+                            .arg(canvas->viewport()->width())
+                            .arg(canvas->viewport()->height())
+                            .arg(canvas->zoom())));
 
     // The pasteboard surrounds the page rather than the page sitting in a
     // corner (parity A, "pasteboard around the page").
@@ -1170,33 +1183,84 @@ void TestWindow::theZoomToolMarqueeZoomsToTheMarquee()
              qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(w.canvas()->zoom())));
 }
 
-void TestWindow::theWheelZoomsWithControlAndScrollsWithout()
+void TestWindow::theWheelZoomsAndAModifierScrolls()
 {
     MainWindow w;
     w.resize(1200, 800);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     w.action(QStringLiteral("view.actual-size"))->trigger();
-    const double zoom = w.canvas()->zoom();
-    const int scrolled = w.canvas()->verticalScrollBar()->value();
+    CanvasView *canvas = w.canvas();
 
-    const QPoint at(w.canvas()->viewport()->width() / 2,
-                    w.canvas()->viewport()->height() / 2);
-    QWheelEvent zoomIn(QPointF(at), w.canvas()->viewport()->mapToGlobal(at), QPoint(),
-                       QPoint(0, 120), Qt::NoButton, Qt::ControlModifier,
-                       Qt::NoScrollPhase, false);
-    QApplication::sendEvent(w.canvas()->viewport(), &zoomIn);
-    QVERIFY2(w.canvas()->zoom() > zoom,
-             "Ctrl and the wheel is zoom");
+    const QPoint at(canvas->viewport()->width() / 2, canvas->viewport()->height() / 2);
+    const auto wheel = [&](int dy, Qt::KeyboardModifiers mods) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(),
+                          QPoint(0, dy), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
 
-    const double afterZoom = w.canvas()->zoom();
-    QWheelEvent plain(QPointF(at), w.canvas()->viewport()->mapToGlobal(at), QPoint(),
-                      QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
-                      false);
-    QApplication::sendEvent(w.canvas()->viewport(), &plain);
-    QCOMPARE(w.canvas()->zoom(), afterZoom); // a plain wheel is not zoom
-    QVERIFY(w.canvas()->verticalScrollBar()->value() != scrolled
-            || w.canvas()->verticalScrollBar()->maximum() == 0);
+    // The plain wheel is the zoom — JAN-336, and GRAPHICartist's mapping.
+    const double hundred = canvas->zoom();
+    wheel(120, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "a plain wheel up is zoom in");
+    wheel(-120, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+
+    // A touchpad's small deltas bank up rather than taking a stop each: eight
+    // units is not a notch, and fifteen of them are.
+    for (int i = 0; i < 14; ++i)
+        wheel(8, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+    wheel(8, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "120 units banked is one stop");
+
+    // Ctrl scrolls down, Shift across. Both need something to scroll, so the
+    // zoom goes up first.
+    canvas->setZoom(4.0);
+    const int down = canvas->verticalScrollBar()->value();
+    const int across = canvas->horizontalScrollBar()->value();
+    QVERIFY(canvas->verticalScrollBar()->maximum() > 0);
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+
+    wheel(-120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->verticalScrollBar()->value() > down, "Ctrl and the wheel scrolls down");
+    QCOMPARE(canvas->horizontalScrollBar()->value(), across);
+
+    wheel(-120, Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across,
+             "Shift and the wheel scrolls across");
+}
+
+void TestWindow::aFitFollowsTheWindowUntilSomethingElseSetsTheZoom()
+{
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+
+    // Fit Page is owed until it is settled, so the window getting bigger
+    // re-fits rather than leaving the page where a smaller window put it. This
+    // is the mechanism that rescues the constructor's fit of a publication
+    // adopted before there was a layout to measure (JAN-336).
+    w.action(QStringLiteral("view.fit-page"))->trigger();
+    const double fitted = canvas->zoom();
+    const int wasTall = canvas->viewport()->height();
+    w.resize(1600, 1100);
+    QTRY_VERIFY(canvas->viewport()->height() > wasTall);
+    QVERIFY2(canvas->zoom() > fitted * 1.1,
+             qPrintable(QStringLiteral("%1 -> %2").arg(fitted).arg(canvas->zoom())));
+
+    // A zoom somebody chose settles the debt: the window changing shape must
+    // not take 100% away from them.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(canvas->zoom(), 1.0);
+    const int wasTaller = canvas->viewport()->height();
+    w.resize(1200, 800);
+    QTRY_VERIFY(canvas->viewport()->height() < wasTaller);
+    QCOMPARE(canvas->zoom(), 1.0);
 }
 
 void TestWindow::panningMovesTheView()
@@ -5958,6 +6022,16 @@ void TestWindow::theSquareCropToolCropsTheFrameAndThenTheContent()
     MainWindow w;
     Scene scene(&w);
     QVERIFY(QTest::qWaitForWindowExposed(&w));
+    // Drag at a zoom this test chose, because `dragOnCanvas` rounds the grab
+    // and release points to whole viewport pixels and the crop is read back in
+    // points. Until JAN-336 this test did not have to say so: a window opened
+    // at the 5% floor, where one pixel is exactly 15 points, and 60 points of
+    // drag came back as 60. That was the arithmetic of a bug — a fit measured
+    // against a viewport that did not exist yet — and now that a window opens
+    // at a real fitted zoom, a pixel is a fraction of a point and the round
+    // trip is lossy. 50% keeps the whole page in view and makes the 60-point
+    // drag exactly 40 pixels.
+    w.canvas()->setZoom(0.5);
     w.canvas()->setViewOption(QStringLiteral("snapping"), false);
     const QString path = testPicture(QStringLiteral("crop.png"), 400, 400);
     QVERIFY(!path.isEmpty());

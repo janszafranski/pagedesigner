@@ -61,7 +61,7 @@
 <table>
 <tr><th>Region</th><th>Size</th><th>Notes</th></tr>
 <tr><td>Title bar</td><td>30 h</td><td>frameless; grows to 56 to host the Publications tab strip when more than one publication is open</td></tr>
-<tr><td>Menu bar</td><td>24 h</td><td></td></tr>
+<tr><td>Menu bar</td><td>28 h</td><td></td></tr>
 <tr><td>Standard toolbar</td><td>32 h</td><td></td></tr>
 <tr><td>Attributes toolbar</td><td>32 h</td><td>shares row 2 with Arrange, left-aligned</td></tr>
 <tr><td>Arrange toolbar</td><td>32 h</td><td>shares row 2 with Attributes, right-aligned</td></tr>
@@ -72,8 +72,8 @@
 <tr><td>Canvas</td><td>flex</td><td>min 320×240 before the dock is forced to collapse</td></tr>
 <tr><td>Studio dock</td><td>272 w</td><td>right edge</td></tr>
 <tr><td>Bottom dock</td><td>148 h</td><td>hosts Chart Data and the WritePlus preview</td></tr>
-<tr><td>Status bar</td><td>24 h</td><td></td></tr>
-<tr><td>Hint bar</td><td>22 h</td><td></td></tr>
+<tr><td>Status bar</td><td>32 h</td><td>holds a `--field-h` control, so it has to clear 28</td></tr>
+<tr><td>Hint bar</td><td>28 h</td><td></td></tr>
 </table>
 <h3>The Tools rail</h3>
 <p>Each slot has a single-key shortcut, and eight of them are flyouts holding a family — the Smart Shapes slot alone holds 24. The hint bar's line for each is the third column, which is what it says when you hover.</p>
@@ -118,6 +118,9 @@
 <tr><td>How To</td><td>overlay over the canvas, pinnable, 320px</td></tr>
 </table>
 <div class="note"><b>Assets, Gallery and How To open over the canvas</b> rather than in the dock, and each can be pinned. Three browsers each wanting 420px would make the dock too wide for the page. Unpinned, a browser closes once you have inserted something; pinned, it stays — which is what you want when you are placing twenty.</div>
+<h3>The mouse wheel</h3>
+<p><b>The wheel zooms</b>, in and out about the pointer, so the place you are looking at is the place that stays still. Hold <b>Shift</b> to scroll across instead, or <b>Ctrl</b> to scroll down. That is the opposite way round from most of the desktop, and it is the same as GRAPHICartist: the two applications ship together and you are holding one mouse.</p>
+<p>A notch of the wheel is one step of the Zoom box's own list of percentages, so the wheel can only land somewhere you could have typed. The Pan tool and the scroll bars are still there for getting about, and <b>View ▸ Fit Page</b> (<b>Ctrl+0</b>) always brings the whole page back.</p>
 <h2 id="how-do-i">How do I…?</h2>
 <p>The same topics the <b>How To</b> panel carries — <b>Help ▸ How To Panel</b> — where each one also has a <b>Do It</b> button that runs the command it is about.</p>
 <h3>Starting out</h3>

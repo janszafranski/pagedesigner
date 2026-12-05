@@ -135,7 +135,7 @@
     },
     {
       "region": "Menu bar",
-      "size": "24 h",
+      "size": "28 h",
       "resizable": "",
       "collapsible": "",
       "notes": null
@@ -212,14 +212,14 @@
     },
     {
       "region": "Status bar",
-      "size": "24 h",
+      "size": "32 h",
       "resizable": "",
       "collapsible": "no",
-      "notes": null
+      "notes": "holds a `--field-h` control, so it has to clear 28"
     },
     {
       "region": "Hint bar",
-      "size": "22 h",
+      "size": "28 h",
       "resizable": "",
       "collapsible": "yes (Tools ▸ Options)",
       "notes": null

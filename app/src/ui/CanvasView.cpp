@@ -22,7 +22,8 @@ using Doc::Snap::Source;
 
 namespace {
 
-/** The zoom stops Ctrl+plus and the status bar's slider step through. */
+/** The zoom stops Ctrl+plus, the wheel and the status bar's slider step
+ *  through. */
 const double kZoomStops[] = {0.05,  0.1,  0.125, 0.25, 0.333, 0.5,  0.667,
                              0.75,  1.0,  1.25,  1.5,  2.0,   3.0,  4.0,
                              6.0,   8.0,  12.0,  16.0, 24.0,  32.0};
@@ -512,6 +513,24 @@ void CanvasView::resizeEvent(QResizeEvent *event)
 {
     QAbstractScrollArea::resizeEvent(event);
     updateScrollBars();
+    // A fit is measured against the viewport, so it is only as good as the
+    // viewport was when it was asked for — and the first one is asked for from
+    // MainWindow's constructor, before the window has a layout. Redo it here
+    // while one is owed. The scroll bars are AlwaysOn, so nothing a fit does
+    // resizes the viewport again and this cannot chase its own tail.
+    switch (m_owedFit) {
+    case OwedFit::None:
+        break;
+    case OwedFit::Page:
+        zoomToFitPage();
+        break;
+    case OwedFit::Width:
+        zoomToFitWidth();
+        break;
+    case OwedFit::Spread:
+        zoomToFitSpread();
+        break;
+    }
     Q_EMIT viewChanged();
 }
 
@@ -525,6 +544,10 @@ void CanvasView::scrollContentsBy(int dx, int dy)
 
 void CanvasView::setZoom(double zoom, const QPoint &anchor)
 {
+    // A zoom somebody asked for settles any fit still owed, including when it
+    // is the zoom the view is already at: "100%" twice over still means the
+    // person wants 100% and not whatever the next window resize would fit.
+    m_owedFit = OwedFit::None;
     const double next = qBound(kZoomMin, zoom, kZoomMax);
     if (qFuzzyCompare(next, m_zoom))
         return;
@@ -553,6 +576,7 @@ void CanvasView::zoomToFitPage()
     const QRectF page = pageRect();
     if (page.isEmpty())
         return;
+    m_owedFit = OwedFit::Page;
     const double dpi = logicalDpiX() > 0 ? logicalDpiX() : 96.0;
     const double pad = 24.0;
     const double zx = (viewport()->width() - pad) / (page.width() * dpi / 72.0);
@@ -573,6 +597,7 @@ void CanvasView::zoomToFitSpread()
     const QRectF layout = layoutRect();
     if (layout.isEmpty())
         return;
+    m_owedFit = OwedFit::Spread;
     const double dpi = logicalDpiX() > 0 ? logicalDpiX() : 96.0;
     const double pad = 24.0;
     const double zx = (viewport()->width() - pad) / (layout.width() * dpi / 72.0);
@@ -601,6 +626,7 @@ void CanvasView::zoomToFitWidth()
     const QRectF page = pageRect();
     if (page.isEmpty())
         return;
+    m_owedFit = OwedFit::Width;
     const double dpi = logicalDpiX() > 0 ? logicalDpiX() : 96.0;
     const double pad = 24.0;
     m_zoom = qBound(kZoomMin, (viewport()->width() - pad) / (page.width() * dpi / 72.0), kZoomMax);
@@ -621,6 +647,7 @@ void CanvasView::zoomToRect(const QRectF &pageRectIn)
     const QRectF r = pageRectIn.normalized();
     if (r.width() < 0.5 || r.height() < 0.5)
         return;
+    m_owedFit = OwedFit::None;
     const double dpi = logicalDpiX() > 0 ? logicalDpiX() : 96.0;
     const double zx = viewport()->width() / (r.width() * dpi / 72.0);
     const double zy = viewport()->height() / (r.height() * dpi / 72.0);
@@ -2036,18 +2063,47 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void CanvasView::wheelEvent(QWheelEvent *event)
 {
-    // Ctrl+wheel zooms about the pointer; a plain wheel scrolls, which is the
-    // behaviour every application on the desktop has.
-    if (event->modifiers() & Qt::ControlModifier) {
-        const int steps = event->angleDelta().y();
-        if (steps > 0)
-            zoomIn(event->position().toPoint());
-        else if (steps < 0)
-            zoomOut(event->position().toPoint());
+    // The plain wheel is the zoom, about the pointer; Shift scrolls across and
+    // Ctrl scrolls down. That is the other way round from most of the desktop,
+    // and it is GRAPHICartist's mapping — `app/src/CanvasView.cpp` ▸
+    // `wheelEvent` there. Jan asked for it on JAN-252 and JAN-336 settled it:
+    // the two applications ship in one collection, so the wheel gets one
+    // answer and not two. Laying a page out, the zoom is the gesture of the
+    // hour and the scroll bars are right there for the other one.
+    const int dy = event->angleDelta().y();
+    if (dy == 0) {
+        QAbstractScrollArea::wheelEvent(event);
+        return;
+    }
+
+    if (event->modifiers() & Qt::ShiftModifier) {
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - dy);
         event->accept();
         return;
     }
-    QAbstractScrollArea::wheelEvent(event);
+    if (event->modifiers() & Qt::ControlModifier) {
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - dy);
+        event->accept();
+        return;
+    }
+
+    // Spend whole notches only. The zoom table is coarse — 100% is two stops
+    // from 50% — so a touchpad's stream of eight-unit deltas has to bank up to
+    // a notch rather than take a stop each. A change of direction forfeits
+    // what is banked, so a flick back the other way answers at once.
+    if ((dy > 0) != (m_wheelBank > 0))
+        m_wheelBank = 0;
+    m_wheelBank += dy;
+    const QPoint at = event->position().toPoint();
+    while (m_wheelBank >= 120) {
+        m_wheelBank -= 120;
+        zoomIn(at);
+    }
+    while (m_wheelBank <= -120) {
+        m_wheelBank += 120;
+        zoomOut(at);
+    }
+    event->accept();
 }
 
 bool CanvasView::event(QEvent *event)

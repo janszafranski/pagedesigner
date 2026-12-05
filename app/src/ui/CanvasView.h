@@ -346,6 +346,17 @@ public:
     /** Set the zoom, keeping @a anchor (in viewport coordinates) still. A null
      *  anchor keeps the centre of the view still. */
     void setZoom(double zoom, const QPoint &anchor = QPoint(-1, -1));
+    /** Fit the page, and keep fitting it until something else sets the zoom.
+     *
+     *  The "keep" matters because of when this is first called: `MainWindow`'s
+     *  constructor adopts a default publication, and at that point the window
+     *  has not been laid out, so the viewport is still Qt's unsized default. A
+     *  fit measured against that lands on the 5% floor, which is how a new
+     *  publication came up as a postage stamp in a field of grey (JAN-336).
+     *  `resizeEvent` re-runs the fit while one is owed, so the first real
+     *  layout puts it right; `setZoom`, `zoomIn`/`Out` and `zoomToRect` all
+     *  clear the debt, so a zoom a person chose is never overruled by a
+     *  window resize. */
     void zoomToFitPage();
     void zoomToFitWidth();
     /** Fit the whole layout — the spread, or the sheet in booklet view. */
@@ -611,6 +622,13 @@ private:
     int m_multiRows = 1;
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
+    /** The fit still owed to the next real layout — see `zoomToFitPage()`. */
+    enum class OwedFit { None, Page, Width, Spread };
+    OwedFit m_owedFit = OwedFit::None;
+    /** Wheel notches banked but not yet spent on a zoom stop. A mouse sends
+     *  120 at a time and a touchpad a handful, and without this the touchpad
+     *  would cross the whole stop table in one flick. */
+    int m_wheelBank = 0;
     QPointF m_rulerOrigin;
     ViewMode m_viewMode = ViewMode::Page;
     mutable bool m_layoutDirty = true;

@@ -122,7 +122,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ▣ just a… PAGEdesigner — untitled-1.pagc                      ─  □  ✕       │ 30  title bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 24  menu bar
+│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 28  menu bar
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ [new][open][save]│[pdf][print][preview]│[cut][copy][paste]│[undo][redo]│[⌕] │ 32  Standard
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -148,9 +148,9 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ├────┴──┴─────────────────────────────────────────────────────┴────────────────┤
 │ ═════════════════ bottom dock grip (collapsed) ══════════════════════════════│ 12
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 24  status bar
+│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 32  status bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 22  hint bar
+│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 28  hint bar
 └──────────────────────────────────────────────────────────────────────────────┘
   34      20                                                        272
 tool rail v.ruler                                                 Studio dock
@@ -161,7 +161,7 @@ tool rail v.ruler                                                 Studio dock
 | Region | Size | Resizable | Collapsible | Notes |
 | --- | --- | --- | --- | --- |
 | Title bar | 30 h | — | — | frameless; grows to 56 to host the Publications tab strip when more than one publication is open |
-| Menu bar | 24 h | — | — | |
+| Menu bar | 28 h | — | — | |
 | Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | |
 | Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned |
 | Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned |
@@ -172,12 +172,31 @@ tool rail v.ruler                                                 Studio dock
 | Canvas | flex | — | — | min 320×240 before the dock is forced to collapse |
 | Studio dock | 272 w | 220–480 | yes → 26 rail | right edge |
 | Bottom dock | 148 h | 96 – 50% of canvas | yes → 12 grip | hosts Chart Data and the WritePlus preview |
-| Status bar | 24 h | — | no | |
-| Hint bar | 22 h | — | yes (Tools ▸ Options) | |
+| Status bar | 32 h | — | no | holds a `--field-h` control, so it has to clear 28 |
+| Hint bar | 28 h | — | yes (Tools ▸ Options) | |
 
-Minimum window **1024 × 700**. At 1280 × 800 the canvas viewport is
-**974 × 582** with the bottom dock collapsed, which shows an A4 portrait page
-at 61% — so the default zoom on a new A4 publication is Fit Page, not 100%.
+Minimum window **1024 × 700**.
+
+**A new publication opens at Fit Page, not 100%.** The numbers below are read
+off the running window rather than derived, because the derived one that used
+to be here (`974 × 582`, "A4 at 61%") did not follow from any dpi basis:
+
+| Window | Canvas viewport | A4 portrait opens at |
+| --- | --- | --- |
+| 1280 × 800 | 935 × 579 | **49%** |
+| 2934 × 1440 (a maximised window on a 3440 × 1440 screen) | — | **106%** |
+
+Both measured with the bottom dock collapsed, on a 96 dpi screen at scale 1.
+Fit Page rather than Fit Width is the open zoom because fitting the width of
+A4 to a screen that wide would land near 400%.
+
+> Until JAN-336 neither number was what you got. `MainWindow`'s constructor
+> adopts a default publication, and `zoomToFitPage()` divides by the viewport —
+> but at that point the window has not been laid out, so the viewport is still
+> Qt's unsized default and the fit landed on the 5% floor and stayed there. A
+> new publication opened as a postage stamp. A fit is now *owed* until a real
+> layout arrives and `CanvasView::resizeEvent` redeems it; any deliberate zoom
+> settles the debt, so a resize never overrules a zoom somebody chose.
 
 ### 2.3 Region priority when space runs out
 
@@ -198,9 +217,12 @@ some of them do not.
 
 ## 3. Menu bar
 
-24px tall, 11px text, 8px horizontal padding per item. Alt-accelerators on the
-underlined letter. Menus are 24px rows with a 20px left gutter for the
+28px tall, 8px horizontal padding per item. Alt-accelerators on the
+underlined letter. Menus are 28px rows with a 20px left gutter for the
 check/icon column and right-aligned shortcut text in `--text-muted`.
+
+The text size is the desktop's, not ours — see `docs/DESIGN-TOKENS.md` §4, which
+also explains why these rows are 28 and not the 24 they were before JAN-336.
 
 Read the Contents column as a `·`-separated sequence. `—` is a separator.
 `Label ▸ (a, b, c)` is a submenu. A trailing `[Key]` is the shortcut.
@@ -1315,7 +1337,7 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 ### 11.1 Structure
 
 272px wide at the right edge, between the context toolbar and the status bar.
-Three stacked **groups**, each with its own 24px tab strip and its own body.
+Three stacked **groups**, each with its own 28px tab strip and its own body.
 A group's height is user-draggable; group 3 takes the remainder.
 
 | Group | Default height | Tabs |
@@ -1898,7 +1920,7 @@ so it does not change with zoom.
 
 ### 13.5 Status bar
 
-24px. Eleven segments, left to right, each separated by a 1px
+32px. Eleven segments, left to right, each separated by a 1px
 `--border-subtle`:
 
 | # | Segment | Width | Contents |
@@ -1920,8 +1942,8 @@ that never collapse are the ones you navigate with.
 
 ### 13.6 Hint bar
 
-22px, one line, `--type-sm` in `--text-muted`, 8px left padding. The hint
-derives from, in order:
+28px, one line, in `--text-muted`, 8px left padding. The hint derives from, in
+order:
 
 1. the control under the pointer, if any — its `hint` from
    `assets/icons/index.json`;
@@ -1972,6 +1994,32 @@ Per-tool idle hints:
 The hint bar is the cheapest parity surface in the application and the easiest
 to leave empty. Every control in §4 to §11 has a string, and
 `tools/specgen --check` fails the build if one is missing.
+
+### 13.7 The mouse wheel
+
+| Gesture | What it does |
+| --- | --- |
+| Wheel | Zoom in and out, about the pointer |
+| `Shift`+wheel | Scroll across |
+| `Ctrl`+wheel | Scroll down |
+
+This is deliberately **not** the desktop's usual wheel-scrolls / Ctrl-zooms
+arrangement, and it is deliberately the same as GRAPHICartist's, which chose it
+first. Two reasons, in order:
+
+1. **One collection, one wheel.** The two applications ship together and a
+    person moving between them is holding one mouse. A gesture that means zoom
+    in one window and scroll in the other is worse than either choice.
+2. **The zoom is the gesture of the hour.** Laying out a page is a sequence of
+    "closer — now the whole page — now closer again", where scrolling is what
+    the scroll bars and the Pan tool are for. PagePlus X5 put the wheel on
+    scroll (`docs/reference/pageplus-x5-user-guide.txt` line 1570) and Jan
+    overruled it for this collection on JAN-252; JAN-336 is where it changed.
+
+A wheel notch is one step of the Zoom combo's own table, not a continuous
+factor, so the percentage a wheel lands on is one the Zoom combo could also
+have been set to. Deltas smaller than a notch are banked until they make one,
+which is what keeps a touchpad from crossing the whole table in a flick.
 
 ---
 
