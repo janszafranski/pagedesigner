@@ -6331,7 +6331,15 @@ void TestWindow::createWithAiPlacesAPictureByBothRoutes()
             // assertion about the window that is on screen.
             QVERIFY(dialog->findChildren<QComboBox *>().isEmpty());
             QVERIFY(dialog->findChildren<QLineEdit *>().isEmpty());
-            QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("aiProvider")));
+            // What it does say is who makes the picture, what it costs, and
+            // that the free service puts its own mark in the corner — which
+            // it does even with `nologo=true`, measured against the live
+            // endpoint. A watermark found on the proof is found too late.
+            auto *provider = dialog->findChild<QLabel *>(QStringLiteral("aiProvider"));
+            QVERIFY(provider);
+            QVERIFY(provider->text().contains(QStringLiteral("Pollinations")));
+            QVERIFY(provider->text().contains(QStringLiteral("no account")));
+            QVERIFY(provider->text().contains(QStringLiteral("mark")));
             text->setPlainText(QStringLiteral("a calm watercolour of a lighthouse"));
             asked = true;
             dialog->accept();

@@ -35,6 +35,12 @@
 //    get busyMessage() and not a message about the description. Both refusals
 //    advertise an API key; this application does not take one and says
 //    "wait", which is the honest version of the same information.
+//  * `nologo=true` is sent, as the Python app sends it, and the free tier
+//    **marks the picture anyway** — a small `pollinations.ai` in the corner.
+//    That is the free service's own attribution and this does not go looking
+//    for a way round it; the dialog says so instead, because the next thing
+//    this application does with a picture is put it in a press-ready PDF and
+//    a mark discovered on the proof is a mark discovered too late.
 //
 // Synchronous, for the reason `app/src/app/Update.h` gives about the update
 // check: this is only ever called from a dialog the user has just pressed

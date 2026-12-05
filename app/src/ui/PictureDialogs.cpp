@@ -1027,11 +1027,19 @@ QString aiPrompt(QWidget *parent)
     prompt->setFixedHeight(84);
     layout->addWidget(prompt);
 
-    // One provider, named, with what it costs and what it needs. There is no
-    // control under this line because there is nothing to configure: the
-    // whole point of JAN-284 is that this application never asks for a key.
+    // One provider, named, with what it costs, what it needs and what it puts
+    // on the picture. There is no control under this line because there is
+    // nothing to configure: the whole point of JAN-284 is that this
+    // application never asks for a key.
+    //
+    // The watermark is said here rather than discovered on a proof. The free
+    // service marks what it makes, and a page-layout application whose next
+    // step is a press-ready PDF has to say so before the picture is on the
+    // page, not after.
     auto *who = new QLabel(QStringLiteral("Made by <b>%1</b> — free, no account and no "
-                                          "sign-in. It needs the internet.")
+                                          "sign-in. It needs the internet, and it puts "
+                                          "a small <b>%1</b> mark in the corner of what "
+                                          "it makes.")
                                .arg(Pic::Ai::providerName()),
                            &dialog);
     who->setObjectName(QStringLiteral("aiProvider"));
