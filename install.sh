@@ -336,6 +336,12 @@ log "Installing the application"
 install -Dm755 "$EXE" "$BIN/$ID"
 
 log "Installing the shared files"
+# The banner is what just a... CREATORsuite draws this app's launcher row with,
+# and it is the one piece of this install another program reads. Without it the
+# collection's launcher falls back to downloading the artwork, so the row is
+# blank on a machine with no network — graphicartist/install.sh has had this
+# line all along and this one had never had it (JAN-316).
+install -Dm644 "$SRC/assets/brand/banner.png" "$DATA/banner.png"
 # The `.ppp` reader, which is a helper process rather than a second parser —
 # docs/FORMATS.md §4. PppImport::helperPath() looks beside the binary's data
 # first, which is here.
