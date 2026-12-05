@@ -62,6 +62,8 @@ set(APP_SOURCES
     src/app/Flat.h
     src/app/Fonts.cpp
     src/app/Fonts.h
+    src/app/Migrate.cpp
+    src/app/Migrate.h
     src/app/Options.cpp
     src/app/Options.h
     src/app/Session.cpp

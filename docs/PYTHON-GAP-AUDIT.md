@@ -305,7 +305,34 @@ So the install owes three things on this dimension, and only three:
    value only where this build's own key is absent, so a later edit here always
    wins. `autoUpdate=false` and `units=px` are the two that actually change
    what Jan sees.
+   **Built**, JAN-279: `App::Migrate::fromPython()`
+   (`app/src/app/Migrate.h`), called from `main()` before anything reads a
+   preference.
 2. **Clear the two JAN-83 leftovers**, rather than migrate them.
+   **Built**, JAN-279, in the same pass and by the only rule that can be
+   stated without naming a temporary directory: a recent file has to exist on
+   disk, and a `lastDirectory` has to be a directory. Both of Jan's point into
+   a `/tmp` folder that was deleted, so both go.
+
+   Two notes on how, because both were decisions:
+
+   * **It is in the application, not in `install.sh`.** The script writes no
+     settings at all — `--where` says so and says why: where they go is
+     QStandardPaths' decision and only the binary can answer it. It also
+     settles the decoy for nothing. Nothing in `Migrate.cpp` names a path, so
+     the only file it can ever touch is the one the same run would read and
+     write anyway; a run without Jan's `XDG_CONFIG_HOME` migrates the empty
+     `~/.config` file and finds nothing in it.
+   * **It is one-shot, with a `migratedFrom=python` marker, and it leaves the
+     Python keys alone.** `pagecreator` still runs from a terminal after the
+     swap and needs its own names, which is exactly why a second migration
+     must not happen: Jan ticks update checking back on here, Python writes
+     `autoUpdate=false` again next week, and a migration that ran twice would
+     take it straight back off.
+
+   Both are driven from a copy of Jan's own ten-key file, committed as
+   `app/tests/fixtures/jans-PAGEdesigner.conf` —
+   `tst_app::jansOwnFileCarriesAcrossAndHisLeftoversGo`.
 3. **Write down `aiProvider`/`aiOpenAIKey`/`aiStabilityKey` and
    `imagePainterCmd` as dropped, with a reason**, or build them. They are
    unset in Jan's file either way, so this is a paperwork decision and not a
