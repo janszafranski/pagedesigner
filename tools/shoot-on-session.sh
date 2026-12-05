@@ -3,7 +3,7 @@
 # it, without putting anything on a screen he is looking at.
 #
 #   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config]
-#                             [--click X,Y] [--cases]
+#                             [--click X,Y] [--cases] [--suite NAME] [-- ARG...]
 #
 #   --bin PATH     which binary to photograph. Default: the INSTALLED one in
 #                  the session's bin directory — the point of this script is
@@ -34,6 +34,16 @@
 #                  application ever hears about.
 #   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
+#   --suite NAME   the same, for every case of one test binary in
+#                  `build/app/tests/`. For a suite that needs this venue
+#                  throughout rather than in two places — `tst_hintline`
+#                  (JAN-375) photographs the Hintline, so it wants a window a
+#                  compositor really laid out.
+#   -- ARG...      arguments for the binary. That is for the instruments that
+#                  hold a gesture open to be photographed — `shoothintline`
+#                  (JAN-375) prints which readout it is holding, which is the
+#                  caption for the picture, and the launch below keeps its
+#                  stdout and stderr in <out.png>.log either way.
 #
 # The application is launched with the SESSION's `$HOME` and XDG roots, which
 # the resolver below supplies. Anything less is a photograph of a desktop that
@@ -96,6 +106,8 @@ OUT=""
 CFG=""
 SAFE_CFG=""
 SUITE=""
+CASES=()
+ARGS=()
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # $HOME in an agent run is a sandbox, not /home/jan. JAN-78 is the five
 # installers that got this wrong; `tools/session-paths.sh` is this project's
@@ -111,12 +123,17 @@ while [ $# -gt 0 ]; do
         --safe-config) SAFE_CFG=1; shift ;;
         --bin)    BIN="$2"; shift 2 ;;
         --click)  CLICKS+=("$2"); shift 2 ;;
-        --cases)  SUITE="$here/build/app/tests/tst_window"; shift ;;
-        -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --cases)  SUITE="$here/build/app/tests/tst_window"
+                  CASES=(aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
+                         theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut)
+                  shift ;;
+        --suite)  SUITE="$here/build/app/tests/$2"; CASES=(); shift 2 ;;
+        --)       shift; ARGS=("$@"); break ;;
+        -h|--help) sed -n '2,46p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) OUT="$1"; shift ;;
     esac
 done
-[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--click X,Y] [--cases]" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--click X,Y] [--cases] [--suite NAME] [-- ARG...]" >&2; exit 2; }
 [ -x "$BIN" ] || { echo "no such binary: $BIN" >&2; exit 2; }
 command -v grim >/dev/null || { echo "grim is not installed; no way to capture the output" >&2; exit 2; }
 if [ ${#CLICKS[@]} -gt 0 ]; then
@@ -150,9 +167,13 @@ pick() { python3 -c "import json,sys;print(json.load(sys.stdin)$1)"; }
 lua() { hyprctl dispatch "$1"; }
 # The count is the assertion JAN-269 and JAN-333 are both about: a float lives
 # INSIDE the window, so three of them still means one toplevel, not four.
+# The class a Qt window reports is its executable's name, so an instrument
+# built from `pagedesigner-core` counts under its own name and not the
+# application's.
+APPCLASS="$(basename "$BIN")"
 tops() {
-    j clients | python3 -c \
-        'import json,sys;print(sum(1 for c in json.load(sys.stdin) if c["class"]=="pagedesigner"))'
+    j clients | APPCLASS="$APPCLASS" python3 -c \
+        'import json,os,sys;print(sum(1 for c in json.load(sys.stdin) if c["class"]==os.environ["APPCLASS"]))'
 }
 
 # The same count, and the monitor, for OUR window alone.
@@ -168,10 +189,10 @@ tops() {
 # `$APP_PID` is the launched process, so this is the window we are responsible
 # for and the only one we may photograph or send input to.
 ours() {
-    j clients | python3 -c \
-        "import json,sys
+    j clients | APPCLASS="$APPCLASS" python3 -c \
+        "import json,os,sys
 print(next((str(c['monitor']) for c in json.load(sys.stdin)
-            if c['class']=='pagedesigner' and c.get('pid')==$1), ''))"
+            if c['class']==os.environ['APPCLASS'] and c.get('pid')==$1), ''))"
 }
 
 # The whole of "did I leave his desktop as I found it", in one line.
@@ -229,13 +250,24 @@ if [ -n "$SUITE" ]; then
     # under `set -e` a single red case exits before `grim` ever runs, so the
     # one artefact Jan can actually look at is lost to a test result he could
     # have read underneath it.
-    for case_name in aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
-                     theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut; do
+    #
+    # `--suite` leaves the list empty, which runs the whole binary as one
+    # bounded case. That is for a suite every one of whose cases needs this
+    # venue rather than a couple — `tst_hintline` (JAN-375), where the thing
+    # under test is whether a readout reaches a surface a person can read, so
+    # the photographs in it are of a window a compositor really laid out.
+    for case_name in ${CASES[@]+"${CASES[@]}"}; do
         echo "=== $case_name under QT_QPA_PLATFORM=wayland, on $HL"
         rc=0
         QT_QPA_PLATFORM=wayland timeout "${CASE_TIMEOUT:-90}" "$SUITE" "$case_name" || rc=$?
         [ "$rc" -eq 0 ] || echo "=== $case_name exit=$rc (124 = timed out)"
     done
+    if [ ${#CASES[@]} -eq 0 ]; then
+        echo "=== $(basename "$SUITE"), every case, under QT_QPA_PLATFORM=wayland, on $HL"
+        rc=0
+        QT_QPA_PLATFORM=wayland timeout "${CASE_TIMEOUT:-90}" "$SUITE" || rc=$?
+        [ "$rc" -eq 0 ] || echo "=== $(basename "$SUITE") exit=$rc (124 = timed out)"
+    fi
 fi
 
 #  * HOME and the XDG roots are the session's, not this run's. This was the
@@ -332,14 +364,14 @@ fi
 # it because QT_FORCE_STDERR_LOGGING is exported at the top of the file — on its
 # own it collects an empty file. Do not drop one without the other.
 echo "=== app log: $OUT.log"
-echo "=== $BIN, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
+echo "=== $BIN${ARGS[0]+ }${ARGS[*]-}, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
 cp -f "$XDGS_DATA_HOME/justapps/theme.json" "$SHOT_TMP/theme.json" 2>/dev/null || true
 env HOME="$XDGS_HOME" \
     XDG_CONFIG_HOME="${CFG:-$XDGS_CONFIG_HOME}" \
     XDG_DATA_HOME="${DATA:-$XDGS_DATA_HOME}" \
     XDG_STATE_HOME="$XDGS_STATE_HOME" \
     JUSTA_THEME_FILE="$SHOT_TMP/theme.json" \
-    QT_QPA_PLATFORM=wayland "$BIN" >"$OUT.log" 2>&1 &
+    QT_QPA_PLATFORM=wayland "$BIN" "${ARGS[@]}" >"$OUT.log" 2>&1 &
 APP_PID=$!
 # Waiting on OUR window and not on the count, so that a window Jan already has
 # open does not satisfy the wait before ours exists — see `ours`.
@@ -348,7 +380,7 @@ for _ in $(seq 1 60); do
     [ -n "$(ours "$APP_PID")" ] && break
 done
 sleep 4
-echo "toplevels of class pagedesigner: $(tops) (ours is pid $APP_PID)"
+echo "toplevels of class $APPCLASS: $(tops) (ours is pid $APP_PID)"
 
 # The focus check above is not enough on its own, and this is the one that is
 # actually load-bearing. `MainWindow` calls `restoreGeometry()` with the
@@ -594,10 +626,10 @@ fi
 # no window there; it is the buffer, and no check against the window list can
 # see it. Photographing the window's own box is the only framing that cannot
 # contain anything but the window.
-read -r shot_x shot_y shot_w shot_h < <(j clients | python3 -c \
-    "import json,sys
+read -r shot_x shot_y shot_w shot_h < <(j clients | APPCLASS="$APPCLASS" python3 -c \
+    "import json,os,sys
 ours=[c for c in json.load(sys.stdin)
-      if c['class']=='pagedesigner' and c.get('pid')==$APP_PID]
+      if c['class']==os.environ['APPCLASS'] and c.get('pid')==$APP_PID]
 c=max(ours, key=lambda c: c['size'][0]*c['size'][1])
 print(c['at'][0], c['at'][1], c['size'][0], c['size'][1])")
 echo "frame: ${shot_w}x${shot_h} at $shot_x,$shot_y"

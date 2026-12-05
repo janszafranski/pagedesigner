@@ -22,6 +22,7 @@ set(APP_TESTS
     tst_app        # preferences, fonts, autosave, layouts, updates, siblings
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_readout    # the sizing readout, driven as press-move-move-release
+    tst_hintline   # the drag readout on the Hintline, driven as a drag
     tst_ppp        # Serif .ppp, read-only
     tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
@@ -137,6 +138,10 @@ set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
 # Hyprland and photographs it, because this suite has already shipped a fault
 # that passed offscreen for weeks (JAN-218's menu bar).
 set_tests_properties(tst_readout PROPERTIES DEPENDS spec-lint)
+
+# And so is the Hintline the drag readout is read off, and the tool hints it
+# borrows the line from — both come out of the specification.
+set_tests_properties(tst_hintline PROPERTIES DEPENDS spec-lint)
 
 # `assets/theme-assets` — Serif's install-tree pictures, which a `.ppp` can only
 # name. They are committed, so the theme-asset test must not skip in a build
