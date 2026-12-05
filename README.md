@@ -398,6 +398,31 @@ SVGs are build outputs and are never hand-edited — but they *are* committed,
 so a reader of the repository can see what the spec resolves to without
 building it.
 
+## Committing
+
+Work goes on a branch named after its issue and lands on `main` by merge, and
+there is a hook in the repository that holds to it:
+
+```sh
+tools/githooks/install.sh    # once per clone, and again after a hook changes
+```
+
+It installs `tools/githooks/pre-commit`, which refuses a direct commit onto
+`main`. Branch commits and merges are untouched — git runs `pre-merge-commit`
+for a merge, so landing a reviewed branch still works — and `git commit
+--no-verify` is there when you mean it.
+
+It is worth one sentence on why that hook is *copied* into the repository's
+`hooks` directory rather than pointed at with `core.hooksPath`. A relative
+`core.hooksPath` resolves against each worktree's own checked-out tree, so the
+guard would exist only on the branches that happen to contain it, and would be
+missing exactly where it is wanted — on a worktree sitting on `main`. The
+copy applies to every worktree whatever each has checked out. Measured both
+ways on JAN-301.
+
+Six unreviewed commits reached a workspace's `main` in ninety minutes on
+5 December 2026, which is what the guard is for (JAN-290, JAN-301).
+
 ## Why a rebuild and not a patch
 
 There is already a **just a... PAGEdesigner** on Jan's disk:
@@ -495,6 +520,7 @@ just-a-pagedesigner/
 ├── spec/                 ui-spec.json, tokens.json — generated     (P0)
 ├── tests/                tst_spec.cpp — the generators' own test   (P0)
 └── tools/
+    ├── githooks/         the commit guard, and its installer
     ├── icongen/          the icon geometry table and its emitter   (P0)
     ├── ppp-read.py       the Serif reader, as a helper process     (P1)
     └── specgen/          docs/*.md -> spec/*.json, and the lints   (P0)
