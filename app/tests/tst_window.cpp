@@ -217,6 +217,7 @@ private Q_SLOTS:
     void everyCanvasGestureIsOneUndoEntry();
     void theModalObjectDialogsAreOneUndoEntryEach();
     void theHyperlinkToolBarAndManagerGiveAndListEveryLink();
+    void theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped();
     void everyHyperlinkKindReachesThePublishedPdf();
     void insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize();
     void docxAndOdtImportTheirWordsIntoAFrame();
@@ -5302,6 +5303,106 @@ void TestWindow::theHyperlinkToolBarAndManagerGiveAndListEveryLink()
     QCOMPARE(w.undoStack()->count(), 1);
     QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Remove Hyperlink"));
     QCOMPARE(p->hyperlinks().size(), 1);
+}
+
+void TestWindow::theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped()
+{
+    // §4.4's G3. `LinkKind::File` could always hold a path; what it could not
+    // do was offer to find one, and a path that has to be typed is a path
+    // typed wrong. Python's hyperlink dialog has had its "Add a File…" since
+    // it had the kind.
+    //
+    // What is *not* carried across is what that button does next: Python reads
+    // the file and stores its bytes in the publication as a base64 `data:`
+    // asset, which is the WEBcreator inheritance JAN-249 excluded. The last
+    // two assertions here are that exclusion, held: what is stored is the
+    // path, which is what a PDF Launch action carries.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A document to link to, written here so the test owns every byte of it.
+    const QString brief = m_dir.filePath(QStringLiteral("the-brief.pdf"));
+    {
+        QFile file(brief);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("%PDF-1.7\n% not a readable PDF, and nothing here reads it\n");
+    }
+
+    Doc::Publication *p = w.publication();
+    const QString button = scene.shape(QStringLiteral("rectangle"), QRectF(80, 80, 160, 60));
+    w.canvas()->setSelection({button});
+    w.undoStack()->clear();
+
+    bool browsed = false;
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("hyperlinkDialog"));
+        QVERIFY(dialog);
+        auto *kind = dialog->findChild<QComboBox *>(QStringLiteral("linkKind"));
+        auto *target = dialog->findChild<QComboBox *>(QStringLiteral("linkTarget"));
+        auto *browse = dialog->findChild<QPushButton *>(QStringLiteral("linkBrowse"));
+        QVERIFY(kind && target && browse);
+        // The picker belongs to the one kind whose target is a path. Page's
+        // target is a list of this publication's pages and Internet's is not
+        // on this machine at all, so for those the button is not there.
+        QCOMPARE(kind->currentData().toInt(), int(Doc::LinkKind::Page));
+        QVERIFY(!browse->isVisibleTo(dialog));
+        kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::Internet)));
+        QApplication::processEvents();
+        QVERIFY(!browse->isVisibleTo(dialog));
+
+        kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::File)));
+        QApplication::processEvents();
+        QVERIFY(browse->isVisibleTo(dialog));
+        // Still typeable: the picker is an offer, not a gate.
+        QVERIFY(target->isEditable());
+
+        QTimer::singleShot(0, dialog, [&, dialog] {
+            auto *chooser = dialog->findChild<QFileDialog *>();
+            QVERIFY(chooser);
+            // Python's fifteen suffixes (`pagecreator.py:14419`), so a person
+            // arriving from that application is offered the set they know.
+            const QString documents = chooser->nameFilters().value(0);
+            for (const QString &suffix :
+                 {QStringLiteral("*.pdf"), QStringLiteral("*.docx"), QStringLiteral("*.odt"),
+                  QStringLiteral("*.xlsx"), QStringLiteral("*.pptx"), QStringLiteral("*.zip"),
+                  QStringLiteral("*.mp4"), QStringLiteral("*.png")})
+                QVERIFY2(documents.contains(suffix),
+                         qPrintable(QStringLiteral("%1 is not offered: %2")
+                                        .arg(suffix, documents)));
+            // And a way past the filter, for the file the list has no suffix
+            // for.
+            QVERIFY(chooser->nameFilters().contains(QStringLiteral("All files (*)")));
+            chooser->selectFile(brief);
+            browsed = true;
+            // QFileDialog makes accept() protected so that it can do the
+            // selection work; it is still QDialog's slot, so this is the same
+            // call pressing Open makes.
+            QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+        });
+        browse->click();
+        QApplication::processEvents();
+        QVERIFY2(browsed, "Browse… opened no file chooser");
+        // The picker fills the field in. It is the field that is applied, so
+        // what was chosen can still be corrected before Apply.
+        QCOMPARE(target->currentText(), brief);
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("insert.hyperlink"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Insert ▸ Hyperlink never opened the dialog");
+
+    // The path, stored as the one string `PageObject::link` has always been —
+    // and no asset, of any kind, added to the publication.
+    QCOMPARE(p->object(button)->link, QStringLiteral("file:") + brief);
+    QCOMPARE(Doc::linkTarget(p->object(button)->link), brief);
+    QCOMPARE(Doc::linkKind(p->object(button)->link), Doc::LinkKind::File);
+    QVERIFY2(!p->toJson().contains(QStringLiteral("assets")),
+             "linking to a file embedded it in the publication");
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Hyperlink"));
 }
 
 void TestWindow::everyHyperlinkKindReachesThePublishedPdf()

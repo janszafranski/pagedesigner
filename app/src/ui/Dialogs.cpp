@@ -11,15 +11,19 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSettings>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QVBoxLayout>
 
 namespace Impose = Doc::Impose;
@@ -941,7 +945,22 @@ bool hyperlink(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *u
     // the publication, and editable for the kinds whose target is typed.
     auto *target = new QComboBox(&dialog);
     target->setObjectName(QStringLiteral("linkTarget"));
-    form->addRow(QStringLiteral("Target"), target);
+
+    // A file's target is a path, and a path is the one typed target a machine
+    // can answer better than a person — so the File kind gets a picker beside
+    // the field. It fills the field in; it does not embed the file. The Python
+    // app's Add a File… reads the bytes and stores them as a base64 `data:`
+    // asset, which is the WEBcreator inheritance JAN-249 excluded; a PDF link
+    // carries a path, so a path is what this writes.
+    auto *browse = new QPushButton(QStringLiteral("Browse…"), &dialog);
+    browse->setObjectName(QStringLiteral("linkBrowse"));
+    browse->setAutoDefault(false);
+    auto *targetRow = new QWidget(&dialog);
+    auto *targetLayout = new QHBoxLayout(targetRow);
+    targetLayout->setContentsMargins(0, 0, 0, 0);
+    targetLayout->addWidget(target, 1);
+    targetLayout->addWidget(browse);
+    form->addRow(QStringLiteral("Target"), targetRow);
 
     auto *tooltip = new QLineEdit(&dialog);
     tooltip->setObjectName(QStringLiteral("linkTooltip"));
@@ -1015,8 +1034,11 @@ bool hyperlink(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *u
         case Doc::LinkKind::File:
             target->setEditable(true);
             target->setCurrentText(value);
-            note->setText(QStringLiteral("A file on the machine the publication is read on. "
-                                         "This is the one kind PDF lets Open In travel with."));
+            note->setText(QStringLiteral("A file on the machine the publication is read on — "
+                                         "Browse… fills in its path, which is what is "
+                                         "linked; the file itself is not copied into the "
+                                         "publication. This is the one kind PDF lets Open In "
+                                         "travel with."));
             break;
         case Doc::LinkKind::None:
             break;
@@ -1024,7 +1046,32 @@ bool hyperlink(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *u
         // Open In is §9.32's "Internet Page only" control, plus the one kind
         // the format can actually carry it on.
         openIn->setEnabled(which == Doc::LinkKind::Internet || which == Doc::LinkKind::File);
+        browse->setVisible(which == Doc::LinkKind::File);
     };
+
+    QObject::connect(browse, &QPushButton::clicked, &dialog, [&dialog, target] {
+        // The folder to start in: whatever is already typed, so a near-miss is
+        // corrected where it stands, and otherwise the folder the application
+        // last opened from. `lastDirectory` is read and not written — it is
+        // the publication's folder, and choosing a document to link to is not
+        // the application changing where its own files live.
+        const QString typed = target->currentText().trimmed();
+        const QString where =
+            typed.isEmpty() ? QSettings()
+                                  .value(QStringLiteral("lastDirectory"),
+                                         QStandardPaths::writableLocation(
+                                             QStandardPaths::DocumentsLocation))
+                                  .toString()
+                            : typed;
+        // Python's fifteen suffixes (`pagecreator.py:14419`), which is the set
+        // a person arriving from that application will expect to see offered.
+        const QString path = QFileDialog::getOpenFileName(
+            &dialog, QStringLiteral("Choose a document to link to"), where,
+            QStringLiteral("Documents (*.pdf *.doc *.docx *.odt *.xls *.xlsx *.ods *.ppt "
+                           "*.pptx *.zip *.txt *.mp3 *.mp4 *.jpg *.png);;All files (*)"));
+        if (!path.isEmpty())
+            target->setCurrentText(path);
+    });
 
     const Doc::LinkKind existingKind = Doc::linkKind(existing);
     const Doc::LinkKind startKind =
