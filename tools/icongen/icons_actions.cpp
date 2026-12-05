@@ -170,6 +170,15 @@ void addActions(Table& t)
        p("a", "M7.2 6.6h1.6M8.8 6.6 7.8 5.6M8.8 6.6 7.8 7.6"),
        p("a", "M8.8 9.4H7.2M7.2 9.4 8.2 8.4M7.2 9.4 8.2 10.4")});
 
+    // The eyedropper. A screen with a drop on it rather than a pipette: at
+    // 16px a pipette is a diagonal sliver, and *where* the colour comes from is
+    // the whole point of this one.
+    A(t, "act-pick-from-screen", "Pick from Screen",
+      "Sample a colour from anywhere on the screen.",
+      {r("b", 1.5, 2.5, 13, 9, 0.5), r("b", 7.5, 11.5, 1, 1.5),
+       l("b", 5.5, 13.5, 10.5, 13.5),
+       p("af", "M8 4.6c1.6 2 2.4 3.3 2.4 4.1a2.4 2.4 0 0 1-4.8 0c0-.8.8-2.1 2.4-4.1z")});
+
     A(t, "act-substitutions", "Substitutions",
       "The fonts this publication names that are not installed.",
       {p("b", "M2.4 11.5 5.4 3.5l3 8"), l("b", 3.4, 9, 7.4, 9),

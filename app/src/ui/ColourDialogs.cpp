@@ -1,5 +1,6 @@
 #include "ColourDialogs.h"
 
+#include "../IconLoader.h"
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
 #include "../pic/ImageStore.h"
@@ -7,6 +8,7 @@
 #include "Dialogs.h"
 #include "Paint.h"
 #include "Render.h"
+#include "ScreenColour.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -61,6 +63,35 @@ QIcon swatchIcon(const Ink::Colour &colour, const Ink::Context &ink, int size = 
     }
     p.end();
     return QIcon(pixmap);
+}
+
+/** @a rgb expressed in @a space, keeping @a tint.
+ *
+ *  The model drop-down and the eyedropper both need exactly this. Changing the
+ *  model **converts** the colour rather than reinterpreting its numbers — the
+ *  colour on screen stays the colour on screen, which is the only behaviour
+ *  that is not a trap — and a colour sampled off the screen arrives as sRGB
+ *  and has to land in whichever model the dialog is on. */
+Ink::Colour inSpace(const QColor &rgb, Ink::Space space, double tint)
+{
+    switch (space) {
+    case Ink::Space::Cmyk: {
+        double in[3] = {rgb.redF(), rgb.greenF(), rgb.blueF()};
+        double out[4];
+        Ink::rgbToCmyk(in, out);
+        return Ink::Colour::cmyk(out[0], out[1], out[2], out[3]).withTint(tint);
+    }
+    case Ink::Space::Hsl:
+        return Ink::Colour::hsl(qMax(0, rgb.hue()), rgb.hslSaturationF(), rgb.lightnessF())
+            .withTint(tint);
+    case Ink::Space::Grey:
+        return Ink::Colour::grey(1.0 - rgb.lightnessF()).withTint(tint);
+    case Ink::Space::Registration:
+        // Registration is every plate at once and has no numbers to carry.
+        return Ink::Colour::registration();
+    default:
+        return Ink::Colour::fromQColor(rgb).withTint(tint);
+    }
 }
 
 /** The selection's first object, which is what a dialog over a selection shows
@@ -252,7 +283,22 @@ Ink::Colour selectColour(QWidget *parent, const Ink::Colour &initial,
     auto *preview = new QLabel(&dialog);
     preview->setObjectName(QStringLiteral("colourPreview"));
     preview->setFixedHeight(28);
-    layout->addWidget(preview);
+
+    // The eyedropper (G6), beside the preview because the preview is what it
+    // fills in. Python puts the same button in its colour dialog, and this is
+    // the one affordance of its colour button this build did not have.
+    auto *fromScreen = new QPushButton(QStringLiteral("Pick from Screen"), &dialog);
+    fromScreen->setObjectName(QStringLiteral("colourPickFromScreen"));
+    fromScreen->setIcon(Icons::icon(QStringLiteral("act-pick-from-screen")));
+    fromScreen->setEnabled(ScreenColour::isSupported());
+    fromScreen->setToolTip(ScreenColour::isSupported()
+                               ? QStringLiteral("Sample a colour from anywhere on the "
+                                                "screen.")
+                               : ScreenColour::unavailable());
+    auto *previewRow = new QHBoxLayout;
+    previewRow->addWidget(preview, 1);
+    previewRow->addWidget(fromScreen);
+    layout->addLayout(previewRow);
 
     bool updating = false;
     const auto showColour = [&] {
@@ -376,36 +422,23 @@ Ink::Colour selectColour(QWidget *parent, const Ink::Colour &initial,
     QObject::connect(model, &QComboBox::currentIndexChanged, &dialog, [&] {
         if (updating)
             return;
-        // Changing the model **converts** the colour into that space rather
-        // than reinterpreting its numbers: the colour on screen stays the
-        // colour on screen, which is the only behaviour that is not a trap.
-        const Ink::Space want = Ink::Space(model->currentData().toInt());
-        const QColor rgb = Ink::display(colour, ink);
-        switch (want) {
-        case Ink::Space::Rgb:
-            colour = Ink::Colour::fromQColor(rgb).withTint(colour.tint);
-            break;
-        case Ink::Space::Cmyk: {
-            double in[3] = {rgb.redF(), rgb.greenF(), rgb.blueF()};
-            double out[4];
-            Ink::rgbToCmyk(in, out);
-            colour = Ink::Colour::cmyk(out[0], out[1], out[2], out[3]).withTint(colour.tint);
-            break;
-        }
-        case Ink::Space::Hsl:
-            colour = Ink::Colour::hsl(qMax(0, rgb.hue()), rgb.hslSaturationF(),
-                                      rgb.lightnessF())
-                         .withTint(colour.tint);
-            break;
-        case Ink::Space::Grey:
-            colour = Ink::Colour::grey(1.0 - rgb.lightnessF()).withTint(colour.tint);
-            break;
-        case Ink::Space::Registration:
-            colour = Ink::Colour::registration();
-            break;
-        default:
-            break;
-        }
+        // Changing the model converts the colour into that space rather than
+        // reinterpreting its numbers — see inSpace().
+        colour = inSpace(Ink::display(colour, ink),
+                         Ink::Space(model->currentData().toInt()), colour.tint);
+        showColour();
+    });
+    QObject::connect(fromScreen, &QPushButton::clicked, &dialog, [&] {
+        const QColor sampled = ScreenColour::pick();
+        // Cancelled, or a session that cannot sample: leave the colour alone.
+        // Never a colour the user did not choose.
+        if (!sampled.isValid())
+            return;
+        // Into the model the dialog is already on, not back to RGB: somebody
+        // who came here for CMYK wants the sampled colour in CMYK. It clears
+        // the spot box by the same logic — a spot colour names an ink, and a
+        // pixel is not an ink.
+        colour = inSpace(sampled, Ink::Space(model->currentData().toInt()), tint->value());
         showColour();
     });
     QObject::connect(tint, &QDoubleSpinBox::valueChanged, &dialog,

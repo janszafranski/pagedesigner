@@ -31,6 +31,7 @@
 #include "ui/PictureDialogs.h"
 #include "ui/Render.h"
 #include "ui/Ruler.h"
+#include "ui/ScreenColour.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
 #include "ui/TextDialogs.h"
@@ -218,6 +219,7 @@ private Q_SLOTS:
     void everyCanvasGestureIsOneUndoEntry();
     void theModalObjectDialogsAreOneUndoEntryEach();
     void theHyperlinkToolBarAndManagerGiveAndListEveryLink();
+    void theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped();
     void everyHyperlinkKindReachesThePublishedPdf();
     void insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize();
     void docxAndOdtImportTheirWordsIntoAFrame();
@@ -1620,6 +1622,25 @@ void TestWindow::changingTheUnitChangesTheReadout()
     // lens, not a stored value.
     QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("141.7")),
              qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QCOMPARE(w.publication()->object(id)->box, o.box);
+
+    // Centimetres, the unit PagePlus itself defaults to (G4). The drop-down
+    // carries it because it is built from `Units::all()` and not from a list
+    // of its own, and the readout states it because it asks the same table for
+    // the suffix and the decimals — which is the JAN-259 failure mode, from
+    // the other side.
+    const int cm = units->findData(int(Units::Unit::Centimetres));
+    QVERIFY(cm >= 0);
+    QCOMPARE(units->itemText(cm), QStringLiteral("cm"));
+    units->setCurrentIndex(cm);
+    Q_EMIT units->activated(cm);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->unit(), Units::Unit::Centimetres);
+    // 50 mm is 5 cm, to the hundredth of a millimetre a cm field carries.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("5.000")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).endsWith(QStringLiteral("cm")));
     QCOMPARE(w.publication()->object(id)->box, o.box);
 }
 
@@ -5391,6 +5412,106 @@ void TestWindow::theHyperlinkToolBarAndManagerGiveAndListEveryLink()
     QCOMPARE(p->hyperlinks().size(), 1);
 }
 
+void TestWindow::theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped()
+{
+    // §4.4's G3. `LinkKind::File` could always hold a path; what it could not
+    // do was offer to find one, and a path that has to be typed is a path
+    // typed wrong. Python's hyperlink dialog has had its "Add a File…" since
+    // it had the kind.
+    //
+    // What is *not* carried across is what that button does next: Python reads
+    // the file and stores its bytes in the publication as a base64 `data:`
+    // asset, which is the WEBcreator inheritance JAN-249 excluded. The last
+    // two assertions here are that exclusion, held: what is stored is the
+    // path, which is what a PDF Launch action carries.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A document to link to, written here so the test owns every byte of it.
+    const QString brief = m_dir.filePath(QStringLiteral("the-brief.pdf"));
+    {
+        QFile file(brief);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("%PDF-1.7\n% not a readable PDF, and nothing here reads it\n");
+    }
+
+    Doc::Publication *p = w.publication();
+    const QString button = scene.shape(QStringLiteral("rectangle"), QRectF(80, 80, 160, 60));
+    w.canvas()->setSelection({button});
+    w.undoStack()->clear();
+
+    bool browsed = false;
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("hyperlinkDialog"));
+        QVERIFY(dialog);
+        auto *kind = dialog->findChild<QComboBox *>(QStringLiteral("linkKind"));
+        auto *target = dialog->findChild<QComboBox *>(QStringLiteral("linkTarget"));
+        auto *browse = dialog->findChild<QPushButton *>(QStringLiteral("linkBrowse"));
+        QVERIFY(kind && target && browse);
+        // The picker belongs to the one kind whose target is a path. Page's
+        // target is a list of this publication's pages and Internet's is not
+        // on this machine at all, so for those the button is not there.
+        QCOMPARE(kind->currentData().toInt(), int(Doc::LinkKind::Page));
+        QVERIFY(!browse->isVisibleTo(dialog));
+        kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::Internet)));
+        QApplication::processEvents();
+        QVERIFY(!browse->isVisibleTo(dialog));
+
+        kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::File)));
+        QApplication::processEvents();
+        QVERIFY(browse->isVisibleTo(dialog));
+        // Still typeable: the picker is an offer, not a gate.
+        QVERIFY(target->isEditable());
+
+        QTimer::singleShot(0, dialog, [&, dialog] {
+            auto *chooser = dialog->findChild<QFileDialog *>();
+            QVERIFY(chooser);
+            // Python's fifteen suffixes (`pagecreator.py:14419`), so a person
+            // arriving from that application is offered the set they know.
+            const QString documents = chooser->nameFilters().value(0);
+            for (const QString &suffix :
+                 {QStringLiteral("*.pdf"), QStringLiteral("*.docx"), QStringLiteral("*.odt"),
+                  QStringLiteral("*.xlsx"), QStringLiteral("*.pptx"), QStringLiteral("*.zip"),
+                  QStringLiteral("*.mp4"), QStringLiteral("*.png")})
+                QVERIFY2(documents.contains(suffix),
+                         qPrintable(QStringLiteral("%1 is not offered: %2")
+                                        .arg(suffix, documents)));
+            // And a way past the filter, for the file the list has no suffix
+            // for.
+            QVERIFY(chooser->nameFilters().contains(QStringLiteral("All files (*)")));
+            chooser->selectFile(brief);
+            browsed = true;
+            // QFileDialog makes accept() protected so that it can do the
+            // selection work; it is still QDialog's slot, so this is the same
+            // call pressing Open makes.
+            QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+        });
+        browse->click();
+        QApplication::processEvents();
+        QVERIFY2(browsed, "Browse… opened no file chooser");
+        // The picker fills the field in. It is the field that is applied, so
+        // what was chosen can still be corrected before Apply.
+        QCOMPARE(target->currentText(), brief);
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("insert.hyperlink"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Insert ▸ Hyperlink never opened the dialog");
+
+    // The path, stored as the one string `PageObject::link` has always been —
+    // and no asset, of any kind, added to the publication.
+    QCOMPARE(p->object(button)->link, QStringLiteral("file:") + brief);
+    QCOMPARE(Doc::linkTarget(p->object(button)->link), brief);
+    QCOMPARE(Doc::linkKind(p->object(button)->link), Doc::LinkKind::File);
+    QVERIFY2(!p->toJson().contains(QStringLiteral("assets")),
+             "linking to a file embedded it in the publication");
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Hyperlink"));
+}
+
 void TestWindow::everyHyperlinkKindReachesThePublishedPdf()
 {
     // §9.32's six target kinds, each written into a published PDF as the thing
@@ -6674,6 +6795,54 @@ void TestWindow::theSixColourPanelsApplyToTheSelection()
     QCOMPARE(w.publication()->object(id)->line.colour().cyan(), 0.2);
     // And the fill it set before is untouched.
     QCOMPARE(w.publication()->object(id)->fill.colour().cyan(), 0.6);
+
+    // --- The eyedropper (G6) ---
+    // Pick from Screen is the one affordance of Python's colour button this
+    // build did not have. What a test can hold it to without a screen to
+    // sample is the degradation, and that is the part worth pinning: the
+    // button is there, its enabled state is the session's own answer, and
+    // where it is disabled it carries the reason. A Pick from Screen that
+    // silently handed back black would be worse than no button at all, so
+    // `pick()` has to return an *invalid* colour where it cannot sample.
+    auto *fromScreen =
+        w.findChild<QToolButton *>(QStringLiteral("panel:colour:Pick from Screen"));
+    QVERIFY(fromScreen);
+    QCOMPARE(fromScreen->isEnabled(), ScreenColour::isSupported());
+    QCOMPARE(ScreenColour::unavailable().isEmpty(), ScreenColour::isSupported());
+    if (!ScreenColour::isSupported()) {
+        QCOMPARE(fromScreen->toolTip(), ScreenColour::unavailable());
+        QVERIFY(!ScreenColour::pick().isValid());
+    }
+    // This suite runs offscreen, where there is no screen on either route —
+    // so that is the branch the run above took.
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+        QVERIFY(!ScreenColour::isSupported());
+
+    // §14.33's own copy of the button, held to the same contract. The dialog
+    // is modal, so it is inspected from a timer and then cancelled — and a
+    // cancelled Colour Selector returns the colour it was given.
+    {
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("colourSelectorDialog"));
+            QVERIFY(dialog);
+            auto *pick =
+                dialog->findChild<QPushButton *>(QStringLiteral("colourPickFromScreen"));
+            QVERIFY(pick);
+            QCOMPARE(pick->isEnabled(), ScreenColour::isSupported());
+            if (!ScreenColour::isSupported())
+                QCOMPARE(pick->toolTip(), ScreenColour::unavailable());
+            opened = true;
+            dialog->reject();
+        });
+        const Ink::Colour was = Ink::Colour::cmykPercent(10, 20, 30, 40);
+        bool accepted = true;
+        const Ink::Colour back =
+            ColourDialogs::selectColour(&w, was, w.publication(), QString(), &accepted);
+        QVERIFY(opened);
+        QVERIFY(!accepted);
+        QVERIFY(back == was);
+    }
 
     // --- Swatches: one click applies ---
     showPanel(QStringLiteral("swatches"));
