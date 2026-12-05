@@ -1,0 +1,45 @@
+#!/bin/sh
+# pre-commit — refuse a direct commit onto main.
+#
+# Six commits reached the project workspace's local `main` in ninety minutes on
+# 2026-12-05 — JAN-279, JAN-280, JAN-281, JAN-282 and two instalments of
+# JAN-260's audit — none of them reviewed, and that `main` ended two commits
+# behind `origin/main`. Work goes on a branch named after its issue and lands
+# through a pull request; that is JAN-268's rule and this is the guard for it
+# (JAN-290 wrote the guard, JAN-301 moved it into the repository).
+#
+# **This file is the guard. The copy in `.git/hooks` is the installation.**
+# Git will not run a hook out of the working tree, so `tools/githooks/install.sh`
+# copies this file into the repository's shared `hooks` directory. Edit it here
+# and re-run the installer; do not edit the copy, which no one reviews and which
+# the next clone will not have.
+#
+# The copy deliberately is *not* a `core.hooksPath` pointer at this directory.
+# A relative `core.hooksPath` resolves against each worktree's own checked-out
+# tree, so the guard would exist only on the branches that happen to contain
+# this file — and would be absent exactly where it is needed, on a worktree
+# sitting on `main`. A copy in the shared `hooks` directory applies to every
+# worktree whatever each one has checked out.
+#
+# Merges are not affected: git runs `pre-merge-commit`, not `pre-commit`, for a
+# merge, so landing a reviewed branch into `main` still works.
+#
+# To commit to main anyway:   git commit --no-verify
+# To switch the guard off:    rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"
+# To put it back:             tools/githooks/install.sh
+
+branch=$(git symbolic-ref --quiet --short HEAD) || exit 0  # detached HEAD: allow
+
+[ "$branch" = "main" ] || exit 0
+
+printf '\n  Refusing a direct commit onto main.\n\n' >&2
+printf '  Put this on a branch named after its issue instead:\n\n' >&2
+printf '      git switch -c jan-NNN-short-description\n      git commit\n\n' >&2
+printf '  then open a pull request. Landing happens by merge, which this\n' >&2
+printf '  hook does not block.\n\n' >&2
+printf '  If you meant it:  git commit --no-verify\n' >&2
+printf '  The guard is tools/githooks/pre-commit (JAN-290, JAN-301); remove\n' >&2
+printf '  this installation with\n' >&2
+printf '      rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"\n\n' >&2
+
+exit 1
