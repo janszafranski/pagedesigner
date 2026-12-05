@@ -966,7 +966,7 @@ namespace {
  *  its suffix.
  *
  *  Beside the file is the obvious place, and it is not where Jan's library
- *  keeps them: his 698 are `pageplus-templates/Templates/<family>/<pack>/*.ppp`
+ *  keeps them: his 698 are `pageplus-templates/Templates/<family>/<pack>/<n>.ppp`
  *  with every preview in a *parallel* `pageplus-templates/gallery/` tree of the
  *  same shape — which is how Serif shipped them, and how
  *  `tools/pageplus-catalogue.py` records them (`preview` beside `ppp` in
