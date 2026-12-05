@@ -52,22 +52,6 @@ private:
 
 void TestPpp::initTestCase()
 {
-    // The reader's own corpus first, then Jan's archive. Either will do.
-    const QStringList candidates = {
-        QDir::homePath()
-            + QStringLiteral("/Documents/Development/serif-linux/corpus/synthetic/"
-                             "fixture-publication.ppp"),
-        QDir::homePath()
-            + QStringLiteral("/serif-archive/documents/pagepublisher/untitled-publications/"
-                             "Publication1a.ppp"),
-    };
-    for (const QString &c : candidates) {
-        if (QFileInfo::exists(c)) {
-            m_fixture = c;
-            break;
-        }
-    }
-
     for (const QString &root : {qEnvironmentVariable("PAGEDESIGNER_SERIF_LINUX"),
                                 QDir::homePath()
                                     + QStringLiteral("/Documents/Development/serif-linux"),
@@ -80,6 +64,28 @@ void TestPpp::initTestCase()
             && QFileInfo::exists(root + QStringLiteral("/serif/themeassets.py"))
             && QFileInfo::exists(root + QStringLiteral("/serif/metafile.py"))) {
             m_synthetic = fixture;
+            break;
+        }
+    }
+
+    // The reader's own corpus first — wherever the loop above found it, so that
+    // `PAGEDESIGNER_SERIF_LINUX` moves every test in this file and not only the
+    // two that read it directly. A run under a harness that rewrites `HOME`
+    // otherwise skips all five of them and reports a pass. Then the same
+    // location under the real home, for an older checkout the loop above
+    // rejects, and then Jan's archive. Any of the three will do.
+    const QStringList candidates = {
+        m_synthetic,
+        QDir::homePath()
+            + QStringLiteral("/Documents/Development/serif-linux/corpus/synthetic/"
+                             "fixture-publication.ppp"),
+        QDir::homePath()
+            + QStringLiteral("/serif-archive/documents/pagepublisher/untitled-publications/"
+                             "Publication1a.ppp"),
+    };
+    for (const QString &c : candidates) {
+        if (!c.isEmpty() && QFileInfo::exists(c)) {
+            m_fixture = c;
             break;
         }
     }
