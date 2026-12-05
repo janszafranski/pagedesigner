@@ -1556,6 +1556,7 @@ the body's controls change with the model.
 | Out of Gamut | `label` | shown with `--mark-out-of-gamut` when outside the output profile |
 | Add to Palette | `btn` | |
 | None | `btn` | |
+| Pick from Screen | `btn` | the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h` |
 | Picked Colours | `grid` | 20px cells, the last 20 colours used |
 
 #### Swatches — group 3
@@ -2016,7 +2017,7 @@ phase.
 | 14.30 | Page Manager | Pages panel | P2 | insert or delete several pages in one operation |
 | 14.31 | Replicate | Edit menu `[Ctrl+Shift+D]` | P4 | step and repeat: how many across and down, the step or the gap between the copies, and a staggered row |
 | 14.32 | Rotate and Shear | Arrange menu | P4 | the numeric form of the Rotate tool: angle, which of the nine points it turns about, and the two shears (`x5` p. 76) |
-| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours and an out-of-gamut mark |
+| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours, an out-of-gamut mark and **Pick from Screen** — the sampled colour arrives in whichever model the dialog is on |
 | 14.34 | Fill | Format menu, §9.26's Edit Fill | P6 | the gradient editor: the fill type, every key colour and its position, add and delete a stop, reverse, and the bitmap gallery with its scale, rotation and repeat |
 | 14.35 | Transparency | Format menu, Transparency panel | P6 | the same editor applied to opacity, plus the blend mode |
 | 14.36 | Line and Border | Format menu, Line panel | P6 | two menu options: Line (width, style, cap, join, mitre, alignment, both endings, end scale, calligraphic angle) and Border (the photo-based borders, weight, which edges, tile or stretch, alignment, behind contents, scale with object, and Save Border) |

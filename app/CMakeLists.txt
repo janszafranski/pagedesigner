@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 402-icon set are compiled in
+# The UI specification, the design tokens and the 403-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
@@ -260,6 +260,8 @@ set(APP_SOURCES
     src/ui/Render.cpp
     src/ui/RenderContent.cpp
     src/ui/Render.h
+    src/ui/ScreenColour.cpp
+    src/ui/ScreenColour.h
     src/ui/StartupAssistant.cpp
     src/ui/StartupAssistant.h
     src/ui/Ruler.cpp
@@ -322,6 +324,26 @@ else()
     message(STATUS "mail merge: Qt SQL not found, CSV and HTML table sources only\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
                    "   Debian/Ubuntu: sudo apt install libqt6sql6 qt6-base-dev")
+endif()
+
+# ----------------------------------------------------------------- qt dbus
+# The eyedropper's Wayland route (G6). A Wayland client cannot read another
+# client's pixels, so `QScreen::grabWindow` is not the way in there; the
+# session's desktop portal is, over D-Bus
+# (`org.freedesktop.portal.Screenshot.PickColor`). Optional for the same reason
+# Qt SQL is: a machine without Qt's D-Bus module is a machine where a Wayland
+# session's Pick from Screen button is disabled and says why, rather than one
+# where the build fails. ScreenColour::isSupported() reports which build and
+# which session this is, and both buttons that offer the pick read it.
+find_package(Qt6 6.5 QUIET COMPONENTS DBus)
+if(Qt6DBus_FOUND)
+    message(STATUS "eyedropper: Qt D-Bus found, the Wayland portal route is available")
+    target_link_libraries(pagedesigner-core PRIVATE Qt6::DBus)
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_QTDBUS)
+else()
+    message(STATUS "eyedropper: Qt D-Bus not found, no screen pick in a Wayland session\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
+                   "   Debian/Ubuntu: sudo apt install qt6-base-dev")
 endif()
 
 # ---------------------------------------------------------------- littlecms
