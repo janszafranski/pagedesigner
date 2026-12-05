@@ -10,6 +10,8 @@ double toPoints(Unit unit)
     switch (unit) {
     case Unit::Millimetres:
         return 72.0 / 25.4;
+    case Unit::Centimetres:
+        return 72.0 / 2.54;
     case Unit::Points:
         return 1.0;
     case Unit::Inches:
@@ -49,6 +51,8 @@ QString suffix(Unit unit)
     switch (unit) {
     case Unit::Millimetres:
         return QStringLiteral("mm");
+    case Unit::Centimetres:
+        return QStringLiteral("cm");
     case Unit::Points:
         return QStringLiteral("pt");
     case Unit::Inches:
@@ -66,6 +70,8 @@ QString name(Unit unit)
     switch (unit) {
     case Unit::Millimetres:
         return QStringLiteral("Millimetres");
+    case Unit::Centimetres:
+        return QStringLiteral("Centimetres");
     case Unit::Points:
         return QStringLiteral("Points");
     case Unit::Inches:
@@ -108,7 +114,8 @@ Unit fromToken(const QString &t, bool *ok)
 
 QList<Unit> all()
 {
-    return {Unit::Millimetres, Unit::Points, Unit::Inches, Unit::Picas, Unit::Pixels};
+    return {Unit::Millimetres, Unit::Centimetres, Unit::Points,
+            Unit::Inches, Unit::Picas, Unit::Pixels};
 }
 
 int decimals(Unit unit)
@@ -116,6 +123,8 @@ int decimals(Unit unit)
     switch (unit) {
     case Unit::Millimetres:
         return 2;
+    case Unit::Centimetres:
+        return 3; // the same hundredth of a millimetre a mm field carries
     case Unit::Points:
         return 1;
     case Unit::Inches:

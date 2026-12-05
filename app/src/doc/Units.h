@@ -14,6 +14,7 @@ namespace Units {
 
 enum class Unit {
     Millimetres,
+    Centimetres,
     Points,
     Inches,
     Picas,
@@ -45,7 +46,7 @@ double fromPoints(double points, Unit unit, double scale = 1.0);
 /** @a value, read as @a unit at @a scale, in points. */
 double pointsFrom(double value, Unit unit, double scale = 1.0);
 
-/** The suffix shown after a number: "mm", "pt", "in", "p", "px". */
+/** The suffix shown after a number: "mm", "cm", "pt", "in", "p", "px". */
 QString suffix(Unit unit);
 
 /** The unit's name for a menu or a drop-down: "Millimetres". */
@@ -61,7 +62,10 @@ Unit fromToken(const QString &token, bool *ok = nullptr);
 QList<Unit> all();
 
 /** How many decimals a field in @a unit shows — mm two, points one, inches
- *  three, because that is the precision each is read at in practice. */
+ *  three, because that is the precision each is read at in practice.
+ *  Centimetres get three, which is millimetres' own hundredth of a millimetre:
+ *  a field that reads in cm can then state any measurement a field reading in
+ *  mm can, so switching unit never rounds the geometry a person commits. */
 int decimals(Unit unit);
 
 /** @a points as a string a person reads: "142.00 mm". Picas come out as

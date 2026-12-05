@@ -384,18 +384,40 @@ links a path on the machine the publication is read on, which is what PDF
 actually carries. **The gap is the missing file picker, not the missing
 embedding**, and it should be fixed as the former.
 
-#### G4 · Centimetres is not one of the units
+#### G4 · Centimetres is not one of the units — **closed**, JAN-281
 
 Python's ruler offers five: `UNITS = ('px', 'cm', 'mm', 'in', 'pt')`
-(`pagecreator.py:8668`). This build offers five too — millimetres, points,
-inches, picas, pixels (`Units.h:16-22`) — but they are not the same five:
-picas in, **centimetres out**. `grep -i centimet app/src/` is empty.
+(`pagecreator.py:8668`). This build offered five too — millimetres, points,
+inches, picas, pixels — but they were not the same five: picas in,
+**centimetres out**. `grep -i centimet app/src/` was empty.
 
-Jan has `units=px`, so nothing of his is lost. It is a gap rather than a drop
+Jan has `units=px`, so nothing of his was lost. It was a gap rather than a drop
 all the same, and a wider one than the Python dimension shows: PagePlus's own
 default unit is centimetres (`docs/reference/pageplus-x5-user-guide.txt:1995`),
-so a person arriving from either application may go looking for it. One enum
-value, one row in `toPoints()` and one in `suffix()`.
+so a person arriving from either application may go looking for it.
+
+Closed as the audit said it would be: `Units::Unit::Centimetres`, and one row
+each in `toPoints()` (72/2.54, which is ten millimetres exactly),
+`suffix()`, `name()` and `decimals()` — `Units.h:15-22`, `Units.cpp`.
+`token()` returns the suffix, so the token is `cm` and no fifth row was
+needed; the drop-down order comes from `all()`, where it sits beside
+millimetres. Three decimals rather than millimetres' two, so a cm field states
+the same hundredth of a millimetre a mm field does and switching unit cannot
+round the geometry a person then commits.
+
+Nothing else needed touching, and that is the measurement worth recording:
+the Preferences ▸ Units drop-down (`AppDialogs.cpp:102`), the status bar's
+units drop-down (`MainWindow.cpp:2514`), the context bar's Measurement Unit
+(`MainWindow.cpp:1359`) and all ten unit-bearing spin boxes build themselves
+from `Units::all()`, `Units::suffix()` and `Units::decimals()` rather than from
+lists of their own — so the new unit arrived in every one of them with no edit.
+That is the JAN-259 failure mode not repeating.
+
+One thing the Python dimension did not show: `App::Migrate` copies Jan's
+`units` value across verbatim, and `Units::fromToken` silently fell back to
+millimetres for anything it did not know. A Python user with `units=cm` would
+have been moved to millimetres without being told. All five of Python's tokens
+now resolve, which `tst_units` asserts by name.
 
 ---
 
@@ -649,20 +671,24 @@ What stands between this audit and the parenthesis, as of 5 December:
 | **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open**, and part of the install itself |
 | **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
 | **G3** a file link has to be typed | §4.4 — **open** |
-| **G4** no centimetres | §4.4 — **open** |
+| **G4** no centimetres | §4.4 — **built**, JAN-281: `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited |
 | **G5** Create an image with AI | §6.4 — **open, and Jan's decision**: build it, or drop it with a reason |
 | **G6** no screen colour picker | §6.4 — **open** |
 | **G7** no My Templates folder | §6.4 — **open** |
 
-Eight open items, and they are not equal:
+Seven open items, and they are not equal:
 
 - **The two preference items are the install itself.** Nothing else can carry
   them, and they are the only two things on this list that change what Jan sees
   on the first run — `autoUpdate=false` and `units=px`. They are the gate.
 - **G2 is finished work that is not in the build** — a cherry-pick, JAN-268,
   and the cheapest item on the list.
-- **G3, G4 and G6 are each a small piece of work** — a file picker, an enum
-  value with two table rows, a `grabWindow` and a cursor override.
+- **G3 and G6 are each a small piece of work** — a file picker, and a
+  `grabWindow` with a cursor override. **G4 was the third of them and is
+  built** (JAN-281): the enum value this audit costed it at, and the
+  measurement worth keeping is what it did *not* need — every units drop-down
+  and every unit-bearing spin box reads the same table, so a sixth unit
+  arrived in all of them with no edit.
 - **G5 and G7 are decisions before they are work**, because both are features
   this build chose not to have. Whether *chose* is the right word there is
   Jan's to say, not mine.
