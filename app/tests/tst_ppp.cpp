@@ -1,3 +1,4 @@
+#include "doc/PagcFile.h"
 #include "doc/PppImport.h"
 #include "doc/Publication.h"
 #include "out/Zip.h"
@@ -6,6 +7,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
@@ -35,6 +37,7 @@ private Q_SLOTS:
     void theImportIsANewUnsavedPublication();
     void theOriginalIsNotTouched();
     void aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg();
+    void bothAssetKindsSurviveASaveAndReopen();
     void somethingThatIsNotAPublicationIsRefused();
 
 private:
@@ -335,6 +338,187 @@ void TestPpp::aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg()
         }
     }
     QVERIFY2(inked, "the metafile rendered to nothing");
+}
+
+namespace {
+
+/** One placed picture, as both tests below want to see it: the data URI it
+ *  draws and the fit it was placed with. */
+struct Placed
+{
+    QString uri;
+    Pic::Fit fit = Pic::Fit::ScaleToMaximum;
+};
+
+/** Every embedded picture in @a p, page order, resolved to the URI it draws.
+ *  The asset keys themselves are not compared: the helper derives them from
+ *  Python's `hash()`, which is salted per process, so the same picture read
+ *  twice is the same bytes under a different name. */
+QVector<Placed> placedPictures(Publication *p)
+{
+    QVector<Placed> out;
+    const int current = p->currentPageIndex();
+    for (int page = 0; page < p->pageCount(); ++page) {
+        p->setCurrentPageIndex(page);
+        for (const PageObject &o : p->objects()) {
+            if (o.type != ObjectType::Picture
+                || !o.source.startsWith(QStringLiteral("asset:")))
+                continue;
+            out.append({p->asset(o.source.mid(6)), o.picture.fit});
+        }
+    }
+    p->setCurrentPageIndex(current);
+    return out;
+}
+
+} // namespace
+
+void TestPpp::bothAssetKindsSurviveASaveAndReopen()
+{
+    if (m_synthetic.isEmpty())
+        QSKIP("no serif-linux checkout with serif/themeassets.py and serif/metafile.py");
+    QVERIFY2(!m_themeAssets.isEmpty(),
+             "assets/theme-assets/webplus-x8/Images/MR10005.smf is missing from this tree");
+    QString whyNot;
+    if (!PppImport::available(&whyNot))
+        QSKIP(qPrintable(whyNot));
+
+    // One publication carrying **both** kinds, each on its own, which is the
+    // case the test above does not reach: there the single picture is a named
+    // theme asset *and* a metafile, so a break in either plain path — raster
+    // theme assets resolving, embedded metafiles converting — would still pass
+    // it. Here the social icon proves resolution without conversion and the
+    // embedded band proves conversion without resolution.
+    //
+    // Then the whole thing is saved and reopened, because an import that draws
+    // and a `.pagc` that keeps what was drawn are two different claims: the
+    // pictures live in the publication's asset table, and a `.ppp` is gone from
+    // the import's point of view the moment it is read.
+    QTemporaryDir work;
+    QVERIFY(work.isValid());
+    const QString both = work.filePath(QStringLiteral("both.ppp"));
+
+    QString error;
+    const QHash<QString, QByteArray> parts = Out::Zip::readAll(m_synthetic, &error);
+    QVERIFY2(!parts.isEmpty(), qPrintable(error));
+
+    const QString band = m_themeAssets
+        + QStringLiteral("/webplus-x8/Images/MR10005.smf");
+    QFile bandFile(band);
+    QVERIFY2(bandFile.open(QIODevice::ReadOnly), qPrintable(band));
+    const QByteArray bandBytes = bandFile.readAll();
+    QVERIFY(!bandBytes.isEmpty());
+
+    QVector<Out::Zip::Entry> entries;
+    bool rewroteResources = false;
+    bool rewroteSpread = false;
+    for (const QString &name : Out::Zip::names(m_synthetic)) {
+        Out::Zip::Entry entry;
+        entry.name = name;
+        entry.data = parts.value(name);
+        if (name == QLatin1String("resources.xml")) {
+            // Two resources where the corpus has one: the first keeps nothing
+            // but an install-tree path (`Embedded="0"`, no `Data=`), the second
+            // names a member of this container.
+            QString xml = QString::fromUtf8(entry.data);
+            static const QRegularExpression resource(
+                QStringLiteral("<_object _id=\"700\"[^>]*/>"));
+            const QRegularExpressionMatch m = resource.match(xml);
+            QVERIFY2(m.hasMatch(), "the corpus publication's resource is not shaped as expected");
+            xml.replace(m.capturedStart(), m.capturedLength(),
+                        QStringLiteral(
+                            "<_object _id=\"700\" _class=\"BitmapResource\" FileName=\""
+                            "C:\\Program Files\\Serif\\WebPlus\\X8\\Images\\"
+                            "Alleberry_twitter.png\" Embedded=\"0\" OriginalSize=\"34,34\""
+                            " Width=\"34\" Height=\"34\"/>"
+                            "<_object _id=\"701\" _class=\"BitmapResource\" FileName=\"band.smf\""
+                            " Data=\"_bin_images\\band.smf\" OriginalSize=\"11,598\""
+                            " Width=\"11\" Height=\"598\"/>"));
+            entry.data = xml.toUtf8();
+            rewroteResources = true;
+        } else if (name == QLatin1String("spreads/1.xml")) {
+            // A second picture frame beside the corpus one, showing the
+            // metafile. Placed elsewhere on the page so a reader that dropped
+            // the transforms could not pass by stacking them.
+            QString xml = QString::fromUtf8(entry.data);
+            const QString frame =
+                QStringLiteral("<BitmapResource _ref=\"700\"/></_item>");
+            QVERIFY2(xml.contains(frame), "the corpus spread's picture frame has moved");
+            xml.replace(frame,
+                        frame
+                            + QStringLiteral(
+                                "<_item _class=\"BitmapObject\" BBox=\"0,0,11000,598000\""
+                                " Transform=\"_arr_d:6:1;0;100000;0;1;100000\">"
+                                "<BitmapResource _ref=\"701\"/></_item>"));
+            entry.data = xml.toUtf8();
+            rewroteSpread = true;
+        }
+        entries.append(entry);
+    }
+    QVERIFY(rewroteResources);
+    QVERIFY(rewroteSpread);
+
+    Out::Zip::Entry metafile;
+    metafile.name = QStringLiteral("images/band.smf");
+    metafile.data = bandBytes;
+    entries.append(metafile);
+    QVERIFY2(Out::Zip::writeFile(both, entries, &error), qPrintable(error));
+
+    qputenv("SERIF_THEME_ASSETS", m_themeAssets.toUtf8());
+
+    QScopedPointer<Publication> p(new Publication());
+    const PppImport::Result r = PppImport::read(both, p.data());
+    if (!r.ok && r.error.contains(QStringLiteral("serif-linux")))
+        QSKIP(qPrintable(r.error));
+    QVERIFY2(r.ok, qPrintable(r.error));
+
+    // One of the two came from outside the file. The embedded metafile does
+    // not count: it was in the container, like any other picture.
+    QCOMPARE(r.themed, 1);
+
+    const QVector<Placed> imported = placedPictures(p.data());
+    QCOMPARE(imported.size(), 2);
+
+    // Save and reopen, then the same two pictures again — byte for byte, since
+    // an asset that lost a chunk would still start `data:image/...`.
+    const QString saved = work.filePath(QStringLiteral("both.pagc"));
+    QVERIFY2(PagcFile::write(saved, p.data(), &error), qPrintable(error));
+
+    QScopedPointer<Publication> reopened(new Publication());
+    const PagcFile::ReadResult back = PagcFile::read(saved, reopened.data());
+    QVERIFY2(back.ok, qPrintable(back.error));
+
+    const QVector<Placed> after = placedPictures(reopened.data());
+    QCOMPARE(after.size(), imported.size());
+    for (int i = 0; i < after.size(); ++i) {
+        QCOMPARE(after.at(i).uri, imported.at(i).uri);
+        QCOMPARE(after.at(i).fit, imported.at(i).fit);
+    }
+
+    // And each kind is what it should be, in the reopened publication rather
+    // than the imported one — the raster as pixels at the size the file on
+    // Serif's install tree is, the metafile as vector at its own declared
+    // size, stretched because that size is the drawing's and not the frame's.
+    int rasters = 0;
+    int vectors = 0;
+    for (const Placed &placed : after) {
+        const Pic::Bits bits = Pic::readDataUri(placed.uri, QSize(1024, 2048));
+        QVERIFY2(bits.error.isEmpty(), qPrintable(bits.error));
+        QVERIFY(!bits.image.isNull());
+        if (placed.uri.startsWith(QStringLiteral("data:image/png;base64,"))) {
+            ++rasters;
+            QCOMPARE(bits.natural.toSize(), QSize(34, 34));
+            QCOMPARE(placed.fit, Pic::Fit::ScaleToMaximum);
+        } else if (placed.uri.startsWith(QStringLiteral("data:image/svg+xml;base64,"))) {
+            ++vectors;
+            QCOMPARE(bits.natural.toSize(), QSize(11, 598));
+            QCOMPARE(placed.fit, Pic::Fit::StretchToFit);
+        } else {
+            QFAIL(qPrintable(placed.uri.left(40)));
+        }
+    }
+    QCOMPARE(rasters, 1);
+    QCOMPARE(vectors, 1);
 }
 
 void TestPpp::somethingThatIsNotAPublicationIsRefused()
