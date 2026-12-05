@@ -62,6 +62,12 @@ Measured on 4 December 2026: Python `1.49-00` as installed at
 `~/.local/share/pagecreator/pagecreator.py` (byte-identical to the checkout),
 against this repository at `9cbc713`.
 
+§3 onwards are instalment two, measured on 5 December 2026 against the same
+Python source and this repository at `4e5504c`. Those dimensions are not walked
+windows — they are read off the two sources and off Jan's own settings file, and
+each table below names the line it was read from so the reading can be checked
+rather than believed.
+
 ---
 
 ## 2. The clickable surface
@@ -192,31 +198,244 @@ Nothing on this dimension to close.
 
 ---
 
-## 3. Dimensions still to measure
+## 3. Preferences — what Jan has set, and what reaches the new window
 
-This document is instalment one: the surface a person clicks. The condition Jan
-wrote is wider than that, and these are the dimensions not yet measured. Each
-is a line that must say present / ported / dropped / gap before the install in
-JAN-252 happens.
+This is the dimension with the sharpest edge on it, because it is the only one
+where a thing can be lost *without anybody clicking anything*. Both
+applications are `QSettings(ORG, 'PAGEdesigner')` with the same organisation —
+`pagecreator.py:39` says `ORG = "justapagecreator"` and
+`app/src/app/Options.h` says the same and says why — so **they share one file**
+and the question is not where the file is but whether the new reader asks for
+the key the old writer wrote.
+
+Measured on 5 December 2026 against the file Jan actually has, which is
+`/home/jan/.config-ii/justapagecreator/PAGEdesigner.conf` and not
+`~/.config/...`: his session sets `XDG_CONFIG_HOME=/home/jan/.config-ii`, which
+is the JAN-78 fix Options.h's last paragraph is about. There is a second,
+nearly empty file at `~/.config/justapagecreator/PAGEdesigner.conf` holding one
+line — written by a run that did not have his environment — and it is a
+decoy; the live one is `.config-ii`.
+
+### 3.1 Every key the Python app writes, against every key this build reads
+
+Python's writers are `pagecreator.py`; this build's reader is
+`App::loadPreferences()` (`app/src/app/Options.cpp:118`), plus four other
+sites that own their own keys (`Session.cpp`, `MainWindow.cpp`,
+`FontCatalogue.cpp`, `PhotoFilter.cpp`).
+
+| Python key | written at | this build | verdict |
+| --- | --- | --- | --- |
+| `showStartup` | `10192`, read `9768` | reads **`showStartupAssistant`** (`Options.cpp:124`) | **gap** — different name, so the Startup Assistant checkbox does not travel. Both default to `true`, so Jan's *current* value survives by coincidence; the moment he unticks it in the Python app before the swap, the tick comes back. |
+| `units` | `11126`, read `10571` | reads **`unit`** (`Options.cpp:122`) | **gap** — different name. Jan has `units=px`; the new window would come up in millimetres. The *value* is understood: `Units::token(Pixels)` is `"px"` (`Units.cpp:81` → `suffix()`), so a one-line migration is all this needs. |
+| `smartguides` | `16448`, read `10574` | reads **`dynamicGuides`** (`Options.cpp:138`) | **gap** — different name. Both default `true`. |
+| `autoUpdate` | `18064`, read `18026` | reads **`checkForUpdatesOnLaunch`** (`Options.cpp:167`) | **gap, and the worst of them.** Jan's file says `autoUpdate=false` — he turned it off deliberately. This build defaults `checkForUpdatesOnLaunch` to `true`, so the swap would silently *switch his update checking back on*. A preference a person has gone and changed is exactly the kind that must not be reverted by an install. |
+| `updateRepo` | read `17887` | reads **`updateRepo`** (`Options.cpp:164`) | **present** — same name, carries across. |
+| `updateBranch` | `18062`, read `17890` | reads **`updateBranch`** (`Options.cpp:165`) | **present** — same name. |
+| `updatePath` | `18063`, read `17891` | no equivalent | **dropped**, with the reason: it is the path of the Python *script* the updater overwrites in place. A compiled application does not update itself by replacing one file, and `app/src/app/Update.cpp` carries the mechanism, not the source (`docs/CARRY-OVER.md` §1). Nothing for Jan to lose; the key is meaningless off the Python app. |
+| `rulers` | `16407`, read `10818` | no preference; the action defaults checked (`MainWindow.cpp:3379`) | **present in effect.** Jan has `rulers=true` and the new window shows rulers out of the box. A *hidden* ruler would not travel, which is the same shape of near-miss as `showStartup`. |
+| `grid`, `snap`, `baseline` | `16419`, `16445`, `16422`/`16440` | View ▸ Grid, View ▸ Snap To ▸ Grid, Text ▸ Baseline Grid exist; none is persisted | **gap, small and shared.** These three are *view* toggles that the Python app happens to remember and this build does not — neither for Python's keys nor under its own. Jan has none of the three set, so nothing of his is lost today. |
+| `pin_left`, `pin_right` | `12050`, read `12041` | no equivalent — this build's dock pinning lives inside `restoreState()` and in the `workspaceLayouts` group (`Session.cpp:56`) | **dropped**, with the reason: the two applications do not have the same docks, so a boolean per side cannot mean the same thing in both. Jan has both `true`, which is this build's default (docks pinned, not auto-hiding). |
+| `geometry`, `state` | `17994`, `18111`, read `12053` | `Session.cpp` reads geometry and state **inside** `workspaceLayouts/<name>/`, never at the top level | **dropped**, with the reason: a `restoreState()` blob is keyed to its own window's object names and `LAYOUT_VERSION`; handing the Python window's blob to this one would at best be ignored and at worst place docks that do not exist. The window size resets once, on the first run. The two stale top-level keys are harmless — nothing reads them. |
+| `recent` | `16457`, read `16452` | reads **`recentFiles`** (`MainWindow.cpp:85`) | **gap** — different name, so Open Recent starts empty. See §3.2: in Jan's file this one is better lost than carried. |
+| `templatesFolder` | `9923`, read `9821` | no equivalent; `asset/Templates.*` finds packs itself | **gap, needs a decision.** Python's Startup Assistant has a "My Templates" folder a person points somewhere, defaulting to `~/Documents/pageplus-templates`. Jan has not set it, so nothing is lost at the swap — but the *affordance* has no counterpart here, and that is a dialogs-dimension line as much as a preferences one. |
+| `serifRoot` | `16554`, `16589`, `16650`, `16701`, read `16539` | no equivalent | **gap, low stakes.** Where the Python app last found a Serif installation to import from. Jan has not set it. |
+| `pppDir`, `wppDir`, `canvaDir`, `importDir`, `placePdfDir`, `publishDir` | `16639`, `16565`, `17670`, `16503`, `12922`, `17745` | one key, **`lastDirectory`** (`MainWindow.cpp:4830`) | **present, deliberately narrower.** Six per-errand last-folders against one. Jan has none of the six set. `wppDir` is `.wpp`'s and goes with JAN-249. |
+| `bmcUrl` | `12792`, read `12783` | `App::Collection::coffeeUrl()` is a constant — `https://buymeacoffee.com/IryQXWM5Id` (`Collection.cpp:116`) | **present, as a constant rather than a setting.** It is Jan's own URL and the same one. Jan has not overridden it. |
+| `imagePainterCmd` | `18061`, read `12410` | no equivalent | **gap, needs a decision.** The command the Python app shells out to for "edit this picture elsewhere". This build has Edit ▸ Edit in Photo Filters… and Edit in Cutout… of its own, which is why nothing asked for it — but an external editor is not the same thing as a built-in one. Jan has not set it. |
+| `aiProvider`, `aiOpenAIKey`, `aiStabilityKey` | `18057`, `18059`, `18060` | nothing in `app/src/` mentions any of them | **gap, and the largest single one on this dimension.** The Python app has a picture generator with a provider choice (`pollinations` by default) and two API-key slots. This build has no such feature at all. Jan has **not** set either key in the live file, so no credential is at risk and nothing of his is lost — but "this build does not do it" is a gap and not a drop until somebody writes down that it is deliberate. |
+
+Keys this build reads that the Python app never wrote — `restoreLastSession`,
+`recentCount`, `showHowTo`, `autosave`, `autosaveMinutes`, `keepBackup`,
+`snapTolerance`, `crosshairCursor`, `theme`, `iconSize`, `showTooltips`,
+`showHintBar`, `uiScale`, `largeHandles`, `highContrastSelection`, `colour`,
+`lastSeenVersion`, `newPublication`, the `details` group, `lastSession`,
+`workspaceLayout`, `fonts/recent`, `fonts/favourites`,
+`photoFilterFavourites` — are all additions, each taking its struct default on
+a machine that has never seen them. Nothing to adjudicate: a key that was
+never written cannot be lost.
+
+### 3.2 What is in Jan's file right now
+
+Ten keys. Verbatim, with the two byte-array blobs elided:
+
+```
+[General]
+autoUpdate=false
+geometry=@ByteArray(...)
+lastDirectory=/tmp/paperclip-run-jan-245-725ae56d-e2d-M3ll4r
+pin_left=true
+pin_right=true
+recentFiles=/tmp/paperclip-run-jan-245-725ae56d-e2d-M3ll4r/jans-fonts-control.pagc, …/jans-fonts.pagc
+rulers=true
+showStartup=true
+state=@ByteArray(...)
+units=px
+```
+
+Two of those ten are **not Jan's at all**, and they are the two written in this
+build's own key names: `lastDirectory` and `recentFiles` point into
+`/tmp/paperclip-run-jan-245-…`, an agent's temporary directory that no longer
+exists. That is JAN-83 reaching Jan's real configuration file: a run with his
+`XDG_CONFIG_HOME` but an agent's `$HOME` saved two throwaway test publications
+and they are now the whole of his Open Recent. After the swap the first thing
+File ▸ Open Recent would offer him is two files in a deleted temp folder.
+They want clearing as part of the install, not carrying.
+
+So the install owes three things on this dimension, and only three:
+
+1. **Read the five renamed keys once** — `showStartup` → `showStartupAssistant`,
+   `units` → `unit`, `smartguides` → `dynamicGuides`, `autoUpdate` →
+   `checkForUpdatesOnLaunch`, `recent` → `recentFiles` — taking the Python
+   value only where this build's own key is absent, so a later edit here always
+   wins. `autoUpdate=false` and `units=px` are the two that actually change
+   what Jan sees.
+2. **Clear the two JAN-83 leftovers**, rather than migrate them.
+3. **Write down `aiProvider`/`aiOpenAIKey`/`aiStabilityKey` and
+   `imagePainterCmd` as dropped, with a reason**, or build them. They are
+   unset in Jan's file either way, so this is a paperwork decision and not a
+   data-loss one.
+
+---
+
+## 4. File formats
+
+`docs/FORMATS.md` is this build's own format table; the question here is only
+whether anything the Python app opens, places, saves or exports has no answer.
+Measured by taking every quoted filter string out of `pagecreator.py` (21 of
+them) and every one out of `app/src/` and matching them.
+
+### 4.1 The publication itself
+
+| | Python | this build |
+| --- | --- | --- |
+| native | `.pagc` — `EXT = ".pagc"` (`pagecreator.py:40`), dialog filter *"PAGEdesigner publications (*.pagc)"* (`16733`) | **the same extension and the same dialog words** (`PagcFile.cpp:276,281`) |
+
+**This is the line the whole swap rests on and it is clean.**
+`docs/FORMATS.md:9` says this build reads `.pagc` versions 1, 2, 3 and 4 and
+writes 4, and §3 of that document — *"`.pagc`, version 1 — the Python
+PAGEdesigner's files"* — is the Python schema written out. Every publication
+Jan has made in the Python app opens in this one, under the same name, from the
+same dialog. He does not have to convert anything and nothing is read-only.
+
+### 4.2 Open, import and place
+
+| Python filter | `pagecreator.py` | this build | verdict |
+| --- | ---: | --- | --- |
+| `PagePlus publications (*.ppp)` | `16637` | `Serif PagePlus publications (*.ppp *.PPP)` — and the uppercase variant Serif's own discs use | **present** |
+| `PDF documents (*.pdf)` (Place PDF) | `12920` | `PDF documents (*.pdf)`, and PDF is row 8 of the picture table (`ImageStore.cpp:45`) so a PDF places as a picture too | **present** |
+| `Pictures (*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.tif *.tiff)` | `13803`, and five narrower picture pickers at `1492`, `13542`, `14251`, `15851`, `15924` | `Pic::openFilter()`, built from the twelve-row format table — the nine Python suffixes plus Photoshop, camera RAW (31 suffixes), JPEG XR and GRAPHICartist `.jai` | **present**, a superset |
+| `All importable (*.ppp *.pdf *.pptx *.png *.jpg *.jpeg *.svg)` | `10178` | File ▸ Import ▸ has a named item per format rather than one combined filter | **present**, renamed — §2.1's pattern |
+| `Canva-compatible files (*.pptx *.pdf *.png *.jpg *.jpeg *.svg)` | `17667` | `Everything Canva writes (*.pptx *.pdf *.png *.jpg *.jpeg *.svg)` — the same six | **present**, renamed |
+| `From Canva — PowerPoint (*.pptx)` / `Images (…)` | `10180` | `PowerPoint presentations (*.pptx)` | **present** |
+| `CSV files (*.csv)` (mail merge) | `14845` | `Delimited text (*.csv *.tsv *.txt)` | **present**, a superset |
+| `Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)` (the fill-picture picker) | `15643` | the format table again — and JAN-259 is exactly this pattern on this build's side | **present** |
+| `Documents (*.pdf *.doc *.docx *.odt *.xls *.xlsx *.ods *.ppt *.pptx *.zip *.txt *.mp3 *.mp4 *.jpg *.png)` | `14419` | see **G3** below | **gap** (affordance) |
+| `WebPlus publications (*.wpp)` | `16563` | — | **dropped**, `docs/CARRY-OVER.md` §3.1, JAN-249 |
+
+Formats this build opens that the Python app has no idea about — `.pagb` books,
+EPS, ICC profiles, iCalendar, HTML, Word and OpenDocument text, database files,
+font files, Photoshop, camera RAW, JPEG XR, `.jai` — need no adjudication in
+this direction.
+
+### 4.3 Save and export
+
+| Python | `pagecreator.py` | this build | verdict |
+| --- | ---: | --- | --- |
+| `PAGEdesigner publications (*.pagc)` | `16733` | the same | **present** |
+| `PDF documents (*.pdf)` | `17408` | File ▸ Publish as PDF… — section J, far wider | **present** |
+| `EPUB eBooks (*.epub)` | `17298` | `EPUB books (*.epub)` | **present** |
+| `PowerPoint presentations (*.pptx)` (For Canva) | `17536` | `PowerPoint (*.pptx);;PDF (*.pdf);;Pictures (…);;` | **present**, a superset |
+| Export As Picture: `PNG`, `JPEG`, `TIFF`, `BMP`, `WebP` image | `17644-17645` | `Pic::saveFilter()` — every table row with `canWrite`, which is QImageWriter's writable set: the five plus GIF | **present**, a superset |
+
+### 4.4 The two gaps this dimension found
+
+#### G3 · A file link has to be typed — no Browse…
+
+Python's hyperlink dialog offers *"A document (PDF, Word…)"* with an **Add a
+File…** button (`pagecreator.py:14416`) and that fifteen-suffix `Documents (…)`
+filter (`pagecreator.py:14419`). Here, `Doc::LinkKind::File` exists
+(`Hyperlink.h:31`), is one of the seven kinds §9.32's drop-down offers
+(`Dialogs.cpp:934`), is the one kind PDF lets Open In travel with
+(`Dialogs.cpp:1015-1019`) — and its target is `setEditable(true)` with no
+Browse button anywhere in `Dialogs.cpp`. The path is typed.
+
+Two notes keep this honest. The capability is **not** missing, so this is the
+same shape as §2.3's bullet glyph: equal in what it can do, thinner in how it
+is asked for. And the two are not the same idea underneath — Python *embeds*
+the chosen file into the publication as a base64 `data:` asset, which is a
+WEBcreator inheritance of exactly the kind JAN-249 excluded, whereas this build
+links a path on the machine the publication is read on, which is what PDF
+actually carries. **The gap is the missing file picker, not the missing
+embedding**, and it should be fixed as the former.
+
+#### G4 · Centimetres is not one of the units
+
+Python's ruler offers five: `UNITS = ('px', 'cm', 'mm', 'in', 'pt')`
+(`pagecreator.py:8668`). This build offers five too — millimetres, points,
+inches, picas, pixels (`Units.h:16-22`) — but they are not the same five:
+picas in, **centimetres out**. `grep -i centimet app/src/` is empty.
+
+Jan has `units=px`, so nothing of his is lost. It is a gap rather than a drop
+all the same, and a wider one than the Python dimension shows: PagePlus's own
+default unit is centimetres (`docs/reference/pageplus-x5-user-guide.txt:1995`),
+so a person arriving from either application may go looking for it. One enum
+value, one row in `toPoints()` and one in `suffix()`.
+
+---
+
+## 5. Help and guides — restated with its measurement
+
+Audited 4 December 2026 and reported clean in a comment; the condition says
+this document, so here it is.
+
+| | Python | this build | verdict |
+| --- | --- | --- | --- |
+| the Help menu, item for item | Jan's own order | the same order | **present** |
+| Buy Me a Coffee | `bmcUrl`, defaulting to Jan's | `App::Collection::coffeeUrl()` → `https://buymeacoffee.com/IryQXWM5Id` (`Collection.cpp:116`) — the identical URL | **present** |
+| the hidden "Update Available" item | shown only once a check has seen a newer version | `Preferences::lastSeenVersion` (`Options.h`) holds what the last check saw, so the item can appear without going to the network | **ported** |
+| the updater itself | overwrites `updatePath` in place | `app/src/app/Update.cpp` — the mechanism carried over, the source not (`docs/CARRY-OVER.md` §1) | **ported**, and `updatePath` is §3.1's one drop |
+| `manual.html` / `manual.pdf`, `quickstart.html` / `quickstart.pdf` | four files beside `pagecreator.py` | `docs/guide/` | **present** |
+
+---
+
+## 6. The one dimension still to measure
 
 | | what is still owed |
 | --- | --- |
-| **File formats** | started, not finished. One line already found: the bitmap-fill and photo-border pickers hardcode `Pictures (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)` (`ColourDialogs.cpp:644,1163`) while `Pic::openFilter()` — the one answer to "what can this installation place" — also covers GIF, SVG, PDF, Photoshop, camera RAW and GRAPHICartist `.jai`. Python's own picture pickers take `.gif` and `.svg`. The two sites should ask the format table. **JAN-259.** |
-| **Dialogs** | the Python app's dialogs by title against this build's, including the Startup Assistant's sections and the Cutout / PhotoLab studios. |
-| **Preferences** | Python's `QSettings` keys against `app/src/app/Options.h`: anything Jan has set that would not survive. |
-| **Help and guides** | audited on 4 December and reported clean — item for item in Jan's order, Buy Me a Coffee on the same URL, the hidden "Update Available" item and the ported updater. To be restated here with its measurement. |
-| **Fonts** | audited and clean: 65 faces in `assets/fonts/`, name set identical to `apps/pagecreator/fonts/` (`comm -23` empty), and Jan's own recovered Windows faces proven to render in the running window (JAN-245, 4 December). |
-| **Templates and assets** | the 698 X8 templates are offered (`PagePlusPack.cpp`, 713 `.ppp` on disk). The pictures inside them are JAN-248. `.ppp` theme assets and `.smf` metafiles are JAN-251. |
+| **Dialogs** | the Python app's dialogs by title against this build's, including the Startup Assistant's sections and the Cutout / PhotoLab studios. Two of its lines are already answered from the other side — §3.1's `templatesFolder` (the Startup Assistant's My Templates folder has no counterpart) and §4.4's G3 (the hyperlink dialog's file picker) — and the rest wants the same by-title walk §2 did for menus. |
+| **Fonts** | measured, clean: 65 faces in `assets/fonts/`, name set identical to `apps/pagecreator/fonts/` (`comm -23` empty), and Jan's own recovered Windows faces proven to render in the running window (JAN-245, 4 December). |
+| **Templates and assets** | the 698 X8 templates are offered (`PagePlusPack.cpp`, 713 `.ppp` on disk). The pictures inside them were JAN-248, now merged. `.ppp` theme assets and `.smf` metafiles are JAN-251. |
 | **`.wpp` / WebPlus** | **dropped**, with its reason, in `docs/CARRY-OVER.md` §3.1 (JAN-249). Staff Manager's call, confirmed: WEBcreator owns it. |
 
 ---
 
-## 4. What this means for the name
+## 7. What this means for the name
 
 PagePlus parity is 153/153, but that is not what earns the plain menu entry —
-this document is. Two gaps (G1 → JAN-257, G2 → JAN-258) and one format-filter line (JAN-259) stand between
-the audit and *"everything added to it that is still missing on the new one"*,
-and the dimensions in §3 are not yet measured. Until they are, the Python entry
-stays visible and this build keeps its own. The install itself is JAN-260, and
-it is blocked on those three and on JAN-254 — the `pagecreator` installer would
-otherwise un-hide the Python entry on its next run.
+this document is.
+
+Settled since instalment one: **the destination is replacement**, not two
+entries. Jan answered the `pagedesigner_menu` question on JAN-252 twice — in
+his own words on 4 December (*"Wait until it has the flat look, then install it
+replacing the former (after you have taken everything added to it that is still
+missing on the new one"*) and by picking `replace` on 5 December. Retired means
+hidden and reversible, exactly as the GRAPHICartist entry is: `pagecreator`
+still runs from a terminal, `install.sh --restore` puts the menu entry back,
+and nothing is deleted.
+
+What stands between this audit and the parenthesis, as of 5 December:
+
+| | |
+| --- | --- |
+| **G1** Update Contents and Index unreachable | JAN-257 — **merged** |
+| **G2** a page cannot be renamed | JAN-258 — **open**, the work is on `jan-258-page-rename` and not yet on `main` |
+| the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
+| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open** |
+| **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
+| **G3** a file link has to be typed | §4.4 — **open** |
+| **G4** no centimetres | §4.4 — **open** |
+| the Dialogs dimension | §6 — **not yet measured** |
+| the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **open** |
+
+Until those are closed the Python entry stays visible and this build keeps its
+own name. The install itself is JAN-260.
