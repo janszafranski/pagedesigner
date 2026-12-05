@@ -118,6 +118,30 @@ grep -q "^Exec=$WORK/bin/pagedesigner" "$WORK/share/applications/pagedesigner.de
     || fail "the menu entry does not run the installed command by absolute path"
 ok "the menu entry names the installed command"
 
+# --- the desktop action ---------------------------------------------------
+# The right-click entry on the launcher. Its `Name` is the action's own, and the
+# installer used to overwrite it with the application's label — so the menu
+# offered a second copy of the application's name instead of "New Publication"
+# (JAN-320). Its `Exec`, unlike its `Name`, *does* have to be rewritten: it
+# runs the same command, and by absolute path for the same reason as above.
+#
+# Read out of the action's group rather than off a line number, so that this
+# says what it means if another action is added.
+action_field() { # action_field <entry> <key>
+    sed -n "/^\[Desktop Action NewPublication\]/,/^\[/{s/^$2=//p;}" "$1"
+}
+assert_action_intact() { # assert_action_intact <what was installed>
+    local entry="$WORK/share/applications/pagedesigner.desktop" name runs
+    name="$(action_field "$entry" Name)"
+    runs="$(action_field "$entry" Exec)"
+    [ "$name" = 'New Publication' ] \
+        || fail "$1 labelled the desktop action \"$name\", not \"New Publication\""
+    [ "$runs" = "$WORK/bin/pagedesigner" ] \
+        || fail "$1 left the desktop action running \"$runs\", not the installed command"
+}
+assert_action_intact "the default install"
+ok "the desktop action still offers \"New Publication\", running the installed command"
+
 # --- the name collision --------------------------------------------------
 # "just a... PAGEdesigner" is already in Jan's menu, pointing at the Python
 # build. Two entries with one name is worse than no entry at all, so by default
@@ -144,6 +168,9 @@ PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace \
 grep -q '^Name=just a\.\.\. PAGEdesigner$' \
     "$WORK/share/applications/pagedesigner.desktop" \
     || fail "--replace did not take the plain name"
+# The mode decides the entry's label, and the label is what used to leak into
+# the action, so the action is checked in this mode too (JAN-320).
+assert_action_intact "--replace"
 grep -q '^NoDisplay=true$' "$WORK/share/applications/pagecreator.desktop" \
     || fail "--replace did not hide the Python entry"
 grep -q '^Exec=pagecreator' "$WORK/share/applications/pagecreator.desktop" \
@@ -252,7 +279,7 @@ ok "--check catches a stale entry on a --replace install and says how to fix it"
 # Appending a stale line and rewriting the Name together would fail for either
 # reason and prove neither.
 install_as --replace
-sed -i 's/^Name=.*/Name=something else entirely/' "$ENTRY"
+sed -i '/^\[Desktop Entry\]/,/^\[/ s/^Name=.*/Name=something else entirely/' "$ENTRY"
 if check_as stale-name.log; then
     fail "--check passed with a Name it never writes"
 fi
