@@ -220,6 +220,13 @@ void MainWindow::buildRailOverlays()
         m_assetsPanel->refresh();
         showHint(QStringLiteral("Kept in this publication — it travels with the file."));
     });
+    // The same method the Insert menu item calls, because the Python app's two
+    // routes are two ways into one generator and not two features. An
+    // unpinned overlay closes after it, as an insertion does.
+    connect(m_assetsPanel, &AssetsPanel::aiImageRequested, this, [this] {
+        createPictureWithAiDialog();
+        m_assetsOverlay->usedOnce();
+    });
 
     m_galleryPanel = new GalleryPanel(m_canvasArea);
     m_galleryOverlay =

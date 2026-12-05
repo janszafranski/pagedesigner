@@ -486,4 +486,13 @@ if [ -z "$REFERENCE" ]; then
            warn "  $BIN/$ID" ;;
     esac
     log "To confirm it landed where your session looks:  bash $SRC/install.sh --check"
+    # The one part of the install that changes a preference, said out loud.
+    # Both applications are QSettings("justapagecreator", "PAGEdesigner") and
+    # share one file, but five of the keys were renamed, so the first run
+    # carries those five across — once, and after copying the file beside
+    # itself (app/src/app/Migrate.h). This script still writes no settings of
+    # its own; it only says what the binary will do.
+    log "Its first run carries your pagecreator preferences across — the"
+    log "  update-check and unit choices among them — after copying"
+    log "  $(app_path_of settings) beside itself."
 fi

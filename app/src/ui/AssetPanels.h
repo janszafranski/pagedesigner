@@ -111,6 +111,10 @@ Q_SIGNALS:
      *  and the publication and so are the window's to perform. */
     void addToMyDesignsRequested();
     void addToPublicationRequested();
+    /** AI Image — the Python app's second way into the picture generator
+     *  (docs/CARRY-OVER.md §1), and the window's to perform for the same
+     *  reason: it puts a picture in the publication. */
+    void aiImageRequested();
 
 private:
     void fillPacks();

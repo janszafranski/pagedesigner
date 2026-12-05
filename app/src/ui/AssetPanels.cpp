@@ -220,6 +220,19 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     theirs->setObjectName(QStringLiteral("assetAddToPublication"));
     layout->addWidget(theirs);
 
+    // AI Image — the Python app puts this button on its Assets panel
+    // (docs/CARRY-OVER.md §1), and it is the second way into the one
+    // generator Insert ▸ Picture ▸ Create with AI… also reaches. It wears the
+    // picture tool's icon rather than one of its own: this is a `wordButton`,
+    // where the words are the point, and the icon set is a closed table
+    // (docs/ICONS.md) that a feature port is not the occasion to grow.
+    auto *ai = wordButton(this, QStringLiteral("tool-picture"),
+                          QStringLiteral("AI image…"));
+    ai->setObjectName(QStringLiteral("assetAiImage"));
+    ai->setToolTip(QStringLiteral("Describe a picture and have one made. Free, no "
+                                 "account — it needs the internet."));
+    layout->addWidget(ai);
+
     connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] {
         const QTreeWidgetItem *item = m_tree->currentItem();
         if (!item)
@@ -262,6 +275,7 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     connect(m_insert, &QToolButton::clicked, this, [this] { insertCurrent(); });
     connect(mine, &QToolButton::clicked, this, &AssetsPanel::addToMyDesignsRequested);
     connect(theirs, &QToolButton::clicked, this, &AssetsPanel::addToPublicationRequested);
+    connect(ai, &QToolButton::clicked, this, &AssetsPanel::aiImageRequested);
 
     showCategory(Asset::Category::Graphics);
 }

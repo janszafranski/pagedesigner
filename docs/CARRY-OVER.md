@@ -38,6 +38,7 @@ port it, lift it outright.
 | **Export for Canva** (PowerPoint / PDF / images) | `export_canva()` :15966 | P8 | |
 | **Shared `just a...` folders** in Documents and Pictures, created on demand | `:45–47` | P5 | One picture library across the whole collection. |
 | **Picture from Library…** — the shared image-library picker | `picture_from_library()` :12348, swatch grid :156 | P5 | |
+| **Create with AI…** — a picture from a description, by both of its routes: the picture-replace flow (`pick_picture()` :13530) and the Assets panel's AI image button (`asset_add_ai()` :13824) | `ai_generate_image()` :1613, `ai_picture()` :14023 | JAN-284 | **The feature carries; the provider picker does not.** The Python app offers three providers and two of them want the user's own API key, kept in `PAGEdesigner.conf` and typed into a settings page. Jan settled JAN-284 as `build_pollinations`: carry Pollinations, which is free and needs no account, no sign-in and no key, and have **no credential field anywhere in this application or its settings file**. `Pic::Ai` is the whole of it — and it was measured against the live endpoint before being built on: keyless still works, and the free tier's price is one picture every 45 seconds per address, which the window reports as a wait rather than as an HTTP code. |
 | **Fill with Placeholder Text** (F5) | `fill_placeholder_text()` :11272 | P3 | |
 | **Launch a sibling `just a...` app**, or explain how to install it | `:11186` | P9 | The collection behaving as a collection. |
 | **Insert → QR Code** | `qr_dialog()` :13225 | P5 | X9 has QR codes too, but this implementation is ours and works. |
@@ -225,6 +226,15 @@ Confirmed present on disk at audit time:
 ~/.local/share/pagecreator/
 ~/.local/state/PAGEdesignerstaterc
 ```
+
+The names did not move, so no directory needed migrating — but five of the
+*keys inside* that one shared file did, which is the same shape of loss by a
+smaller door. `showStartup`, `units`, `smartguides`, `autoUpdate` and `recent`
+are what the Python app writes; this build reads `showStartupAssistant`,
+`unit`, `dynamicGuides`, `checkForUpdatesOnLaunch` and `recentFiles`.
+`App::Migrate::fromPython()` carries them once, on the first run, and
+`app/src/app/Migrate.h` is the argument for every part of how
+(JAN-279, measured in `docs/PYTHON-GAP-AUDIT.md` §3.1 and §3.2).
 
 ## 5. The current app is not deleted and not frozen
 

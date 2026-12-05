@@ -2,6 +2,7 @@
 
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
+#include "../pic/AiImage.h"
 #include "../pic/PictureLibrary.h"
 
 #include <QCheckBox>
@@ -1006,6 +1007,60 @@ QString pickFromLibrary(QWidget *parent)
     if (dialog.exec() != QDialog::Accepted)
         return QString();
     return chosen;
+}
+
+QString aiPrompt(QWidget *parent)
+{
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("aiPromptDialog"));
+    dialog.setWindowTitle(QStringLiteral("Create with AI"));
+    dialog.setMinimumWidth(480);
+    auto *layout = new QVBoxLayout(&dialog);
+
+    auto *ask = new QLabel(QStringLiteral("<b>Describe the picture you want:</b>"), &dialog);
+    layout->addWidget(ask);
+
+    auto *prompt = new QPlainTextEdit(&dialog);
+    prompt->setObjectName(QStringLiteral("aiPromptText"));
+    prompt->setPlaceholderText(
+        QStringLiteral("a calm watercolour of a lighthouse at dawn, soft colours"));
+    prompt->setFixedHeight(84);
+    layout->addWidget(prompt);
+
+    // One provider, named, with what it costs, what it needs and what it puts
+    // on the picture. There is no control under this line because there is
+    // nothing to configure: the whole point of JAN-284 is that this
+    // application never asks for a key.
+    //
+    // The watermark is said here rather than discovered on a proof. The free
+    // service marks what it makes, and a page-layout application whose next
+    // step is a press-ready PDF has to say so before the picture is on the
+    // page, not after.
+    auto *who = new QLabel(QStringLiteral("Made by <b>%1</b> — free, no account and no "
+                                          "sign-in. It needs the internet, and it puts "
+                                          "a small <b>%1</b> mark in the corner of what "
+                                          "it makes.")
+                               .arg(Pic::Ai::providerName()),
+                           &dialog);
+    who->setObjectName(QStringLiteral("aiProvider"));
+    who->setWordWrap(true);
+    layout->addWidget(who);
+
+    auto *buttons = okCancel(&dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Generate"));
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+    layout->addWidget(buttons);
+
+    // Generate is off until there is something to generate from, which is a
+    // better answer to an empty box than a message box about it.
+    QObject::connect(prompt, &QPlainTextEdit::textChanged, &dialog, [prompt, buttons] {
+        buttons->button(QDialogButtonBox::Ok)
+            ->setEnabled(!prompt->toPlainText().simplified().isEmpty());
+    });
+
+    if (dialog.exec() != QDialog::Accepted)
+        return QString();
+    return prompt->toPlainText().simplified();
 }
 
 } // namespace PictureDialogs
