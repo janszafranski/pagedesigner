@@ -454,9 +454,17 @@ install -d "$APPS"
 # The shipped entry says `Exec=pagedesigner`, which only works if the command
 # directory is on PATH — and a desktop launcher often has a shorter PATH than
 # your shell. The absolute path goes in, the way every other installer here
-# does it.
+# does it — in the actions as well as the entry, which run the same command.
+#
+# The `Name`, unlike the command, belongs to one group, so that substitution is
+# addressed to `[Desktop Entry]`. Unaddressed it rewrote the `[Desktop Action
+# NewPublication]` name too, and the launcher's right-click menu offered a
+# second copy of the application's own name instead of "New Publication"
+# (JAN-320). Addressing the first `Name=` would do the same job on today's
+# file; the group is the address because it is the actual rule, and so does not
+# quietly depend on `[Desktop Entry]` coming first.
 sed -e "s|^Exec=$ID|Exec=$BIN/$ID|" -e "s|^TryExec=$ID|TryExec=$BIN/$ID|" \
-    -e "s|^Name=.*|Name=$LABEL|" \
+    -e "/^\[Desktop Entry\]/,/^\[/ s|^Name=.*|Name=$LABEL|" \
     "$SRC/packaging/$ID.desktop" > "$DESKTOP"
 chmod 644 "$DESKTOP"
 
