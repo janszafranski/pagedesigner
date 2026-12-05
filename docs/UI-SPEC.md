@@ -1564,6 +1564,7 @@ the body's controls change with the model.
 | Out of Gamut | `label` | shown with `--mark-out-of-gamut` when outside the output profile |
 | Add to Palette | `btn` | |
 | None | `btn` | |
+| Pick from Screen | `btn` | the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h` |
 | Picked Colours | `grid` | 20px cells, the last 20 colours used |
 
 #### Swatches — group 3
@@ -2026,7 +2027,7 @@ phase.
 | 14.30 | Page Manager | Pages panel | P2 | insert or delete several pages in one operation |
 | 14.31 | Replicate | Edit menu `[Ctrl+Shift+D]` | P4 | step and repeat: how many across and down, the step or the gap between the copies, and a staggered row |
 | 14.32 | Rotate and Shear | Arrange menu | P4 | the numeric form of the Rotate tool: angle, which of the nine points it turns about, and the two shears (`x5` p. 76) |
-| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours and an out-of-gamut mark |
+| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours, an out-of-gamut mark and **Pick from Screen** — the sampled colour arrives in whichever model the dialog is on |
 | 14.34 | Fill | Format menu, §9.26's Edit Fill | P6 | the gradient editor: the fill type, every key colour and its position, add and delete a stop, reverse, and the bitmap gallery with its scale, rotation and repeat |
 | 14.35 | Transparency | Format menu, Transparency panel | P6 | the same editor applied to opacity, plus the blend mode |
 | 14.36 | Line and Border | Format menu, Line panel | P6 | two menu options: Line (width, style, cap, join, mitre, alignment, both endings, end scale, calligraphic angle) and Border (the photo-based borders, weight, which edges, tile or stretch, alignment, behind contents, scale with object, and Save Border) |
@@ -2034,7 +2035,7 @@ phase.
 | 14.38 | Replace Colour | Format and Tools menus, Swatches panel | P6 | the colour to replace, the colour to replace it with, and how many uses will change (`x9` p. 96) |
 | 14.39 | Object Style | Format ▸ Object Style ▸ Save as Style… | P6 | the style's name and category, and which attributes it carries — fill, line, transparency, effects, border (`x5` p. 216) |
 | 14.40 | Colour Management | Tools ▸ Options, Publication Setup ▸ Intent | P6 | whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space |
-| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink |
+| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink — and a Browse… beside the target for the File kind, which fills in a path and does not embed the file |
 | 14.42 | Hyperlink Manager | §9.32 | M | every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I) |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog

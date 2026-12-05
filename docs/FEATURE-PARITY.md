@@ -58,7 +58,7 @@ or the running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 21 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (402 since section **M** added §6.1's four Publications-toolbar icons).
+> and `docs/ICONS.md` the icon set it names (403: 402 came with section **M**'s four Publications-toolbar icons, and `act-pick-from-screen` with the eyedropper of audit gap **G6**).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
@@ -125,7 +125,7 @@ landed with `P9`.
       and BookPlus take the File and Tools menus' own actions, and the
       publication list is put in step by Window ▸ Open Publications' own
       rebuild so the menu and the bar cannot fall out of step. Four new icons,
-      `pub-*` (`docs/ICONS.md`), taking the set to 402.
+      `pub-*` (`docs/ICONS.md`), taking the set to 402 — 403 since G6's eyedropper.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [x] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout

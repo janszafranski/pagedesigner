@@ -165,6 +165,9 @@ private:
     QLabel *m_gamut = nullptr;
     QToolButton *m_addToPalette = nullptr;
     QToolButton *m_none = nullptr;
+    /** The eyedropper (G6). Disabled, with the reason on it, where the session
+     *  cannot sample the screen — see `ScreenColour.h`. */
+    QToolButton *m_fromScreen = nullptr;
     QListWidget *m_picked = nullptr;
     /** The last twenty colours used, newest first — the panel's own history
      *  rather than the publication's, so it survives closing a file. */

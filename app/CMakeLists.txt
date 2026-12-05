@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 402-icon set are compiled in
+# The UI specification, the design tokens and the 403-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
@@ -62,6 +62,8 @@ set(APP_SOURCES
     src/app/Flat.h
     src/app/Fonts.cpp
     src/app/Fonts.h
+    src/app/Migrate.cpp
+    src/app/Migrate.h
     src/app/Options.cpp
     src/app/Options.h
     src/app/Session.cpp
@@ -260,6 +262,8 @@ set(APP_SOURCES
     src/ui/Render.cpp
     src/ui/RenderContent.cpp
     src/ui/Render.h
+    src/ui/ScreenColour.cpp
+    src/ui/ScreenColour.h
     src/ui/StartupAssistant.cpp
     src/ui/StartupAssistant.h
     src/ui/Ruler.cpp
@@ -322,6 +326,26 @@ else()
     message(STATUS "mail merge: Qt SQL not found, CSV and HTML table sources only\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
                    "   Debian/Ubuntu: sudo apt install libqt6sql6 qt6-base-dev")
+endif()
+
+# ----------------------------------------------------------------- qt dbus
+# The eyedropper's Wayland route (G6). A Wayland client cannot read another
+# client's pixels, so `QScreen::grabWindow` is not the way in there; the
+# session's desktop portal is, over D-Bus
+# (`org.freedesktop.portal.Screenshot.PickColor`). Optional for the same reason
+# Qt SQL is: a machine without Qt's D-Bus module is a machine where a Wayland
+# session's Pick from Screen button is disabled and says why, rather than one
+# where the build fails. ScreenColour::isSupported() reports which build and
+# which session this is, and both buttons that offer the pick read it.
+find_package(Qt6 6.5 QUIET COMPONENTS DBus)
+if(Qt6DBus_FOUND)
+    message(STATUS "eyedropper: Qt D-Bus found, the Wayland portal route is available")
+    target_link_libraries(pagedesigner-core PRIVATE Qt6::DBus)
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_QTDBUS)
+else()
+    message(STATUS "eyedropper: Qt D-Bus not found, no screen pick in a Wayland session\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
+                   "   Debian/Ubuntu: sudo apt install qt6-base-dev")
 endif()
 
 # ---------------------------------------------------------------- littlecms
@@ -458,6 +482,13 @@ set_target_properties(pagedesigner PROPERTIES
 # read out of the same code the window is built from.
 qt_add_executable(guidegen ${CMAKE_SOURCE_DIR}/tools/guidegen/main.cpp)
 target_link_libraries(guidegen PRIVATE pagedesigner-core)
+
+# surfacedump — this window's menus, bars, panels and rail as JSON, for the
+# Python-vs-Qt audit in docs/PYTHON-GAP-AUDIT.md. Here for guidegen's reason:
+# it links `pagedesigner-core`, so the surface it reports is this build's and
+# not a transcription of it. Not in ALL — it is an instrument, run by hand.
+qt_add_executable(surfacedump ${CMAKE_SOURCE_DIR}/tools/surfacedump/main.cpp)
+target_link_libraries(surfacedump PRIVATE pagedesigner-core)
 
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
