@@ -267,6 +267,28 @@ public:
      *  the grid has become the moment it becomes it. */
     void showFeedback(const QString &text) { setFeedback(text); }
 
+    /** What the last repaint handed the sizing readout (JAN-369).
+     *
+     *  The readout is two labels drawn on a live sizing box's own right and
+     *  bottom edges, and the one thing a static check cannot see is a canvas
+     *  that carries the drawing and never calls it — so this is what the
+     *  gesture test reads back. `painted` is the number of readouts drawn in
+     *  the last frame: zero on an idle canvas, zero again once the button comes
+     *  up, and one while a box is being sized. Nothing in the window reads
+     *  it. */
+    struct Readout {
+        int painted = 0;
+        /** The box, in the viewport's own pixels, as it was handed over. */
+        QRectF box;
+        /** Its two lengths, in `unit`, and the two labels as drawn. */
+        double across = 0;
+        double down = 0;
+        Units::Unit unit = Units::Unit::Millimetres;
+        QString along;
+        QString beside;
+    };
+    Readout sizingReadout() const { return m_readout; }
+
     /** What a marquee or a lasso does to the selection it finds (§9.4). */
     enum class SelectionMode {
         Replace,
@@ -573,6 +595,12 @@ private:
     void paintGuides(QPainter &p, const Placement &placement);
     void paintSelection(QPainter &p);
     void paintSnapFeedback(QPainter &p);
+    /** The box a live gesture is sizing, in page points, or a null rectangle
+     *  when nothing is being dragged. */
+    QRectF readoutBox() const;
+    /** JAN-369: the box's own two lengths on its right and bottom edges while
+     *  it is being dragged, in the publication's own measurement unit. */
+    void paintSizingReadout(QPainter &p);
     /** The offset of the current page in the scene — zero in page view. */
     QPointF currentPageOrigin() const;
 
@@ -643,6 +671,11 @@ private:
     /** The guide a ruler drag made, so the drag can move it and the release
      *  can keep or discard it. */
     QString m_rulerGuide;
+
+    /** What the last frame handed the sizing readout. Rebuilt by every
+     *  paintEvent, which is what makes "nothing is drawn now" a thing a test
+     *  can ask. */
+    Readout m_readout;
 
     /** What the last snap landed on, for the lines drawn while dragging. */
     bool m_snappedX = false;
