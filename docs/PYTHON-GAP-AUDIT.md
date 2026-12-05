@@ -426,14 +426,22 @@ by reading the two sources for the call that gives a window its title —
 this side `setWindowTitle` plus the four helpers that pass a title through
 (`makeDialog` in `ContentDialogs.cpp:49` and `MergeDialogs.cpp:33`,
 `panelDialog`/`makeDialog` in `TextDialogs.cpp:46`, `askLength` in
-`ContentDialogs.cpp:596`, `reportResult` in `OutputDialogs.cpp:1452`). Call
+`ContentDialogs.cpp:595`, `reportResult` in `OutputDialogs.cpp:1452`). Call
 sites, not grep totals: a helper is counted once per caller, because that is
 once per window a person can be looking at.
 
 | | Python | this build |
 | --- | ---: | ---: |
-| dialogs, by title | 69 | 92 |
-| of those, reachable in the print build | **45** | 92 |
+| dialogs, by title | 69 | 93 |
+| of those, reachable in the print build | **45** | 93 |
+
+**Measured against `main` at `95eeb49`, and that qualification is load-bearing.**
+The first pass of this section was taken from a working tree that had JAN-258's
+branch checked out underneath it, and it reported 92 dialogs including a **Page
+Properties** window that is not on `main` at all. Every line number below was
+re-read against `main` afterwards. The lesson is the one §1 already gives for
+`PC_SRC`: name the commit, then check the citation against it, because a shared
+working tree is not a commit.
 
 ### 6.1 Twenty-four of Python's sixty-nine cannot be opened at all
 
@@ -473,8 +481,9 @@ The honest denominator for this dimension is therefore **45**, not 69.
 
 ### 6.2 Present, most of them under X8's name
 
-Forty-one of the forty-five. The renames follow §2.1's rule — PagePlus X8's
-vocabulary, because the specification is X8's menu tree.
+Forty of the forty-five — the forty-first is G2, below. The renames follow
+§2.1's rule: PagePlus X8's vocabulary, because the specification is X8's menu
+tree.
 
 | Python | this build |
 | --- | --- |
@@ -494,16 +503,26 @@ vocabulary, because the specification is X8's menu tree.
 | Export PDF | **Publish PDF** (`OutputDialogs.cpp:753`) |
 | Export As Picture | **Export as Picture** (`OutputDialogs.cpp:980`) |
 | Find & Replace | **Find and Replace** (`TextDialogs.cpp:847`) |
-| Transform | **Rotate and Shear** (`Dialogs.cpp:892`) and the Transform panel |
+| Transform | **Rotate and Shear** (`Dialogs.cpp:849`) and the Transform panel |
 | QR Code | **QR Code Content** (`PictureDialogs.cpp:747`) |
 | Calendar | **Calendar Properties** (`ContentDialogs.cpp:783`) |
 | Chart | the **Chart Data** and **Charts** panels (§2.6) |
 
-The rest are title-for-title: Character, Baseline Grid, Spell Check, Replace
-Colour, Filter Effects, Table of Contents, Convert Text to Table, Page
-Properties, Preflight Check, Print, Print / PDF Preview, Picture from Library,
-Move Repeated Objects to Master Page, About, the colour selector and the
-Startup Assistant.
+The rest are title-for-title: Character, Baseline Grid
+(`TextDialogs.cpp:565`), Spell Check, Replace Colour, Filter Effects, Table of
+Contents, Convert Text to Table, Preflight Check, Print, Print / PDF Preview,
+Picture from Library, Move Repeated Objects to Master Page, About, the colour
+selector and the Startup Assistant.
+
+**And one that is not present on `main`: Page Properties.** Python's is
+`form_dialog(self, 'Page Properties', …)` (`:15055`); the window here, with the
+page-name field that renames a page, is commit `ae5d65a` on the
+`jan-258-page-rename` branch and `grep pageProperties app/src/ui/Dialogs.cpp`
+on `main` finds nothing. So **§2.4's G2 is still open on `main`** even though
+JAN-258 is marked done: the work exists, it was never merged, and JAN-268 is
+the card for cherry-picking it. This section nearly recorded it as present,
+which is precisely the failure the audit is supposed to prevent — a line ticked
+against work that is not in the build Jan would be given.
 
 Two lines the issue asked for by name:
 
@@ -624,9 +643,9 @@ What stands between this audit and the parenthesis, as of 5 December:
 | | |
 | --- | --- |
 | **G1** Update Contents and Index unreachable | JAN-257 — **merged** |
-| **G2** a page cannot be renamed | JAN-258 — **merged** |
 | the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
 | the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged** |
+| **G2** a page cannot be renamed | **open on `main`.** JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. |
 | **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open**, and part of the install itself |
 | **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
 | **G3** a file link has to be typed | §4.4 — **open** |
@@ -635,20 +654,22 @@ What stands between this audit and the parenthesis, as of 5 December:
 | **G6** no screen colour picker | §6.4 — **open** |
 | **G7** no My Templates folder | §6.4 — **open** |
 
-Seven open items, and they are not equal:
+Eight open items, and they are not equal:
 
 - **The two preference items are the install itself.** Nothing else can carry
   them, and they are the only two things on this list that change what Jan sees
   on the first run — `autoUpdate=false` and `units=px`. They are the gate.
+- **G2 is finished work that is not in the build** — a cherry-pick, JAN-268,
+  and the cheapest item on the list.
 - **G3, G4 and G6 are each a small piece of work** — a file picker, an enum
   value with two table rows, a `grabWindow` and a cursor override.
 - **G5 and G7 are decisions before they are work**, because both are features
   this build chose not to have. Whether *chose* is the right word there is
   Jan's to say, not mine.
 
-Not one of the seven loses Jan any **data** at the swap, and that is the thing
-worth being clear about: the audit's four months of "nothing may be lost
-silently" comes down to two renamed preference keys and five affordances.
+Not one of the eight loses Jan any **data** at the swap, and that is the thing
+worth being clear about: "nothing may be lost silently" comes down to two
+renamed preference keys, one unmerged commit and five affordances.
 
 Until they are settled the Python entry stays visible and this build keeps its
 own name. The install itself is JAN-260.
