@@ -55,4 +55,13 @@ bool qrContent(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *u
  *  Library (docs/CARRY-OVER.md §1). Returns the chosen path, or empty. */
 QString pickFromLibrary(QWidget *parent);
 
+/** Create with AI (docs/CARRY-OVER.md §1): asks for the description and
+ *  nothing else. Returns the prompt, or empty when the dialog was cancelled or
+ *  left blank.
+ *
+ *  There is no provider to choose and no key to type, which is the whole of
+ *  JAN-284: one free provider, named in the dialog so a person knows where the
+ *  picture is coming from, and no field anywhere that holds a credential. */
+QString aiPrompt(QWidget *parent);
+
 } // namespace PictureDialogs

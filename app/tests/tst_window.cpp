@@ -31,6 +31,8 @@
 #include "ui/PictureDialogs.h"
 #include "ui/Render.h"
 #include "ui/Ruler.h"
+#include "out/PictureExport.h"
+#include "pic/AiImage.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
 #include "ui/TextDialogs.h"
@@ -51,7 +53,9 @@
 #include "text/Placeholder.h"
 
 #include <QAction>
+#include <QBuffer>
 #include <QCheckBox>
+#include <QHostAddress>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
@@ -72,6 +76,8 @@
 #include <QSignalSpy>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QAbstractItemModel>
 #include <QDialog>
 #include <QMouseEvent>
@@ -231,6 +237,8 @@ private Q_SLOTS:
     void aQrCodeDrawsItsOwnModulesOnThePage();
     void theImagesPanelAndItsReportSayWhatWillGoWrong();
     void theFourPictureDialogsAreOneUndoEntryEach();
+    void createWithAiPlacesAPictureByBothRoutes();
+    void createWithAiWithNoNetworkSaysSoAndChangesNothing();
     void sectionGRendersItsOwnPage();
 
     // --- colour, fills, transparency and effects (parity H) ---
@@ -6173,6 +6181,384 @@ void TestWindow::theFourPictureDialogsAreOneUndoEntryEach()
         QVERIFY(code->qr.code().isValid());
         QVERIFY(w.publication()->toJson() != before);
     }
+}
+
+namespace {
+
+/** A picture provider on the loopback interface, so that Create with AI can be
+ *  driven end to end with no internet and no stubbed-out code path.
+ *
+ *  It answers one HTTP request with whatever bytes it was given and remembers
+ *  what was asked of it — which is how the "no accounts, no API keys" line
+ *  gets asserted rather than described: the request that went out is right
+ *  here, and there is nothing in it.
+ *
+ *  Constructing it points `Pic::Ai` at the stub and destroying it puts the
+ *  real endpoint back, so a failed assertion cannot leave the generator aimed
+ *  at a dead port for the rest of the run. */
+class StubProvider
+{
+public:
+    explicit StubProvider(const QByteArray &body)
+        : m_body(body)
+    {
+        m_listening = m_server.listen(QHostAddress::LocalHost, 0);
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
+            QTcpSocket *socket = m_server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                m_request += socket->readAll();
+                if (!m_request.contains("\r\n\r\n"))
+                    return;
+                socket->write("HTTP/1.1 " + m_status + "\r\nContent-Type: " + m_type
+                              + "\r\nContent-Length: "
+                              + QByteArray::number(m_body.size())
+                              + "\r\nConnection: close\r\n\r\n" + m_body);
+                socket->flush();
+                socket->disconnectFromHost();
+            });
+            QObject::connect(socket, &QTcpSocket::disconnected, socket,
+                             &QObject::deleteLater);
+        });
+        Pic::Ai::setEndpoint(endpoint());
+    }
+    ~StubProvider() { Pic::Ai::setEndpoint(QString()); }
+
+    StubProvider(const StubProvider &) = delete;
+    StubProvider &operator=(const StubProvider &) = delete;
+
+    bool isListening() const { return m_listening; }
+    QString endpoint() const
+    {
+        return QStringLiteral("http://127.0.0.1:%1/prompt/").arg(m_server.serverPort());
+    }
+    /** Everything the client sent, headers and all. */
+    QString request() const { return QString::fromUtf8(m_request); }
+    /** The request line's path, still percent-encoded. */
+    QString path() const
+    {
+        const QString line = request().section(QStringLiteral("\r\n"), 0, 0);
+        return line.section(QLatin1Char(' '), 1, 1);
+    }
+    void forget() { m_request.clear(); }
+    /** What the next request gets. A generator that answered with the same
+     *  bytes twice would make "replace this picture" a no-op, and the undo
+     *  stack — which compares documents — would rightly record nothing. */
+    void setBody(const QByteArray &body) { m_body = body; }
+    /** Answer the next request the way the live free endpoint refuses one. */
+    void setRefusal(const QByteArray &status, const QByteArray &body)
+    {
+        m_status = status;
+        m_type = "application/json; charset=utf-8";
+        m_body = body;
+    }
+
+private:
+    QTcpServer m_server;
+    QByteArray m_status = "200 OK";
+    QByteArray m_type = "image/png";
+    QByteArray m_body;
+    QByteArray m_request;
+    bool m_listening = false;
+};
+
+/** Within @a slack on every channel. Embedding an opaque picture stores it as
+ *  a JPEG (`pic/ImageStore.h`), so a flat colour comes back a shade or two off
+ *  and an exact comparison would be asserting that the embedder is lossless,
+ *  which it is deliberately not. */
+bool closeTo(const QColor &a, const QColor &b, int slack = 8)
+{
+    return qAbs(a.red() - b.red()) <= slack && qAbs(a.green() - b.green()) <= slack
+        && qAbs(a.blue() - b.blue()) <= slack;
+}
+
+/** A @a side × @a side PNG of one flat colour, as the bytes a provider would
+ *  answer with. */
+QByteArray flatPng(const QColor &colour, int side = 256)
+{
+    QImage image(side, side, QImage::Format_RGB32);
+    image.fill(colour);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return png;
+}
+
+} // namespace
+
+void TestWindow::createWithAiPlacesAPictureByBothRoutes()
+{
+    // docs/CARRY-OVER.md §1's Create with AI, by both of the routes the Python
+    // app has: Insert ▸ Picture ▸ Create with AI… and the Assets panel's AI
+    // image button. One generator, two ways in.
+    //
+    // Flat, unusual colours, so that finding these pictures again on a
+    // reopened page and in an exported render is a pixel comparison rather
+    // than a guess. Two of them, because the third generation *replaces* a
+    // picture and a provider that answered twice with the same bytes would
+    // make that a no-op.
+    const QColor firstColour(0, 128, 96);
+    const QColor replacedColour(192, 64, 16);
+
+    StubProvider provider(flatPng(firstColour));
+    QVERIFY2(provider.isListening(), "the stub provider could not take a port");
+
+    const QString file = m_dir.filePath(QStringLiteral("ai-pictures.pagc"));
+    QStringList placed;
+    QHash<QString, QColor> expected;
+
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+        // --- route one: the menu item ------------------------------------
+        const QString command = QStringLiteral("insert.picture.create-with-ai");
+        QVERIFY(w.action(command) != nullptr);
+        QVERIFY(w.isImplemented(command));
+        QVERIFY(w.action(command)->isEnabled());
+
+        w.undoStack()->clear();
+        bool asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"));
+            QVERIFY(text);
+            // The dialog asks for one thing. There is no provider dropdown and
+            // no single-line field, which is where an API key would have to
+            // go: JAN-284's "no credential field anywhere in the UI", as an
+            // assertion about the window that is on screen.
+            QVERIFY(dialog->findChildren<QComboBox *>().isEmpty());
+            QVERIFY(dialog->findChildren<QLineEdit *>().isEmpty());
+            QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("aiProvider")));
+            text->setPlainText(QStringLiteral("a calm watercolour of a lighthouse"));
+            asked = true;
+            dialog->accept();
+        });
+        w.action(command)->trigger();
+        QApplication::processEvents();
+        QVERIFY2(asked, "Create with AI never asked for a description");
+
+        QCOMPARE(w.publication()->objects().size(), 1);
+        const PageObject first = w.publication()->objects().first();
+        QCOMPARE(first.type, ObjectType::Picture);
+        // Embedded, because there is no file for a generated picture to call
+        // home — the same choice From Scanner makes.
+        QVERIFY(first.picture.isEmbedded());
+        QCOMPARE(first.picture.pixelWidth, 256);
+        QCOMPARE(first.picture.pixelHeight, 256);
+        QVERIFY(!first.box.isEmpty());
+        QCOMPARE(w.canvas()->selection(), QStringList{first.id});
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Create Picture with AI"));
+        QVERIFY(w.hintText().contains(QStringLiteral("Pollinations")));
+
+        // What went over the wire: the description as the path, and **nothing
+        // else**. No Authorization header, no key, nothing that could be one.
+        QVERIFY2(provider.path().startsWith(QStringLiteral("/prompt/a%20calm%20watercolour")),
+                 qPrintable(provider.path()));
+        const QString sent = provider.request().toLower();
+        for (const char *word : {"authorization", "api-key", "apikey", "x-api",
+                                 "bearer", "token", "secret"})
+            QVERIFY2(!sent.contains(QLatin1String(word)), word);
+
+        // --- route two: the Assets panel's button ------------------------
+        auto *button =
+            w.assetsPanel()->findChild<QToolButton *>(QStringLiteral("assetAiImage"));
+        QVERIFY2(button, "the Assets panel has no AI image button");
+        QCOMPARE(button->text(), QStringLiteral("AI image…"));
+
+        provider.forget();
+        w.canvas()->setSelection({});
+        w.undoStack()->clear();
+        asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"));
+            QVERIFY(text);
+            text->setPlainText(QStringLiteral("a brass compass on an old chart"));
+            asked = true;
+            dialog->accept();
+        });
+        button->click();
+        QApplication::processEvents();
+        QVERIFY2(asked, "the Assets panel's AI image button asked nothing");
+
+        // A second picture on the page, from the second route, through the
+        // same generator.
+        QCOMPARE(w.publication()->objects().size(), 2);
+        const PageObject second = w.publication()->objects().last();
+        QVERIFY(second.id != first.id);
+        QCOMPARE(second.type, ObjectType::Picture);
+        QVERIFY(second.picture.isEmbedded());
+        QCOMPARE(second.picture.pixelWidth, 256);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Create Picture with AI"));
+        QVERIFY2(provider.path().startsWith(QStringLiteral("/prompt/a%20brass%20compass")),
+                 qPrintable(provider.path()));
+
+        // --- and it is the replace flow with a frame selected ------------
+        provider.forget();
+        provider.setBody(flatPng(replacedColour));
+        w.canvas()->setSelection({second.id});
+        w.undoStack()->clear();
+        asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"))
+                ->setPlainText(QStringLiteral("the same compass, in ink"));
+            asked = true;
+            dialog->accept();
+        });
+        w.action(command)->trigger();
+        QApplication::processEvents();
+        QVERIFY(asked);
+        // Replaced, not added: still two objects, and the undo entry is the
+        // one §9.17's Replace Picture pushes.
+        QCOMPARE(w.publication()->objects().size(), 2);
+        QCOMPARE(w.publication()->objects().last().id, second.id);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Replace Picture"));
+
+        // An ordinary picture, so it resizes like one — the frame takes the
+        // new size and the pixels come with it.
+        PageObject resized = w.publication()->objects().last();
+        resized.box = QRectF(300, 300, 120, 120);
+        w.undoStack()->begin();
+        w.publication()->updateObject(resized);
+        w.undoStack()->commit(QStringLiteral("Resize"));
+        QCOMPARE(w.publication()->object(second.id)->box, QRectF(300, 300, 120, 120));
+        QVERIFY(!Doc::pictureImage(w.publication(), *w.publication()->object(second.id))
+                     .isNull());
+
+        for (const PageObject &o : w.publication()->objects())
+            placed << o.id;
+        expected.insert(first.id, firstColour);
+        expected.insert(second.id, replacedColour);
+
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+        QVERIFY(QFileInfo::exists(file));
+        QVERIFY(w.maybeSave());
+    }
+
+    // --- it survives save, reopen and export -----------------------------
+    MainWindow reopened;
+    reopened.resize(1200, 900);
+    reopened.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&reopened));
+    QVERIFY2(reopened.openFile(file), qPrintable(reopened.hintText()));
+
+    QStringList found;
+    for (const PageObject &o : reopened.publication()->objects()) {
+        found << o.id;
+        QCOMPARE(o.type, ObjectType::Picture);
+        QVERIFY(o.picture.isEmbedded());
+        QCOMPARE(o.picture.pixelWidth, 256);
+        const QImage image = Doc::pictureImage(reopened.publication(), o);
+        QVERIFY2(!image.isNull(), qPrintable(o.id));
+        // The pixels are the generated ones, not a grey box where a link used
+        // to point: the picture travelled in the file.
+        const QColor pixel = image.pixelColor(image.width() / 2, image.height() / 2);
+        const QColor want = expected.value(o.id);
+        QVERIFY2(closeTo(pixel, want), qPrintable(QStringLiteral("%1 came back %2, not %3")
+                                                      .arg(o.id, pixel.name(), want.name())));
+    }
+    QCOMPARE(found, placed);
+
+    // Exported as a picture: the generated picture is really on the page the
+    // renderer draws, which is the same renderer the printer and the PDF
+    // writer use.
+    Out::PictureRequest request;
+    request.area = Out::PictureArea::Selection;
+    request.sizeBy = Out::SizeBy::Dpi;
+    request.dpi = 150;
+    request.supersample = false;
+    const QImage rendered =
+        Out::renderPicture(reopened.publication(), request, {placed.last()});
+    QVERIFY(!rendered.isNull());
+    const QColor middle = rendered.pixelColor(rendered.width() / 2, rendered.height() / 2);
+    QVERIFY2(closeTo(middle, replacedColour), qPrintable(middle.name()));
+
+    // And into a PDF, as a real image XObject.
+    const QString pdf = m_dir.filePath(QStringLiteral("ai-pictures.pdf"));
+    const Out::PdfResult written =
+        Out::publishPdf(reopened.publication(), Out::Job(),
+                        Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(written.ok, qPrintable(written.error));
+    QFile out(pdf);
+    QVERIFY(out.open(QIODevice::ReadOnly));
+    QVERIFY(out.readAll().contains("/Subtype /Image"));
+
+    // --- and nothing about it is kept anywhere ---------------------------
+    // The route has run three times by now. If this feature wanted to remember
+    // a credential, a provider choice or an endpoint, it would be in the
+    // preferences file — so this is JAN-284's "no credential field in the
+    // settings file", asserted against the file itself.
+    const QString conf = App::preferencesPath();
+    if (QFileInfo::exists(conf)) {
+        QFile settings(conf);
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(settings.readAll()).toLower();
+        for (const char *word : {"apikey", "api_key", "api-key", "openai", "stability",
+                                 "pollinations", "token", "secret", "password", "bearer",
+                                 "credential"})
+            QVERIFY2(!text.contains(QLatin1String(word)), word);
+    }
+}
+
+void TestWindow::createWithAiWithNoNetworkSaysSoAndChangesNothing()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // No network, as the window meets it: an address with nothing listening.
+    // Port 1 on the loopback interface refuses every connection and needs no
+    // DNS, so this is the same answer with the internet and without it.
+    Pic::Ai::setEndpoint(QStringLiteral("http://127.0.0.1:1/"));
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    QString error;
+    const QString id =
+        w.createPictureWithAi(QStringLiteral("a lighthouse at dawn"), &error);
+    Pic::Ai::setEndpoint(QString());
+
+    QVERIFY2(id.isEmpty(), "a failed generation still put something on the page");
+    // The sentence, word for word. Not an empty frame, and not a stack trace:
+    // it says what is wrong and what to do about it.
+    QCOMPARE(error,
+             QStringLiteral("Creating a picture needs the internet, and Pollinations "
+                            "could not be reached. Check your connection and try again."));
+    // And the publication is untouched — no half-placed frame, and nothing on
+    // the undo stack to put back.
+    QCOMPARE(w.publication()->toJson(), before);
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    // And the other refusal a person will meet — the free service's own
+    // one-at-a-time limit — comes through as a wait rather than as an HTTP
+    // code or a complaint about the description.
+    StubProvider limited{QByteArray()};
+    QVERIFY(limited.isListening());
+    limited.setRefusal("402 Payment Required",
+                       R"({"status":402,"success":false,"error":{"code":"FREE_LIMIT",)"
+                       R"("message":"Free limit reached: 1 image every 45 seconds per )"
+                       R"(IP. Retry after 32s, or get unlimited images with a )"
+                       R"(Pollinations API key at https://enter.pollinations.ai/"}})");
+
+    error.clear();
+    QVERIFY(w.createPictureWithAi(QStringLiteral("a lighthouse at dawn"), &error).isEmpty());
+    QCOMPARE(error,
+             QStringLiteral("Pollinations makes one free picture at a time, and asks for "
+                            "another 32 seconds before the next one. Try again then."));
+    // The offer of an API key in that refusal is not taken up, and nothing on
+    // screen repeats it: this application has no field to put one in.
+    QVERIFY(!error.contains(QStringLiteral("key")));
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QCOMPARE(w.undoStack()->count(), 0);
 }
 
 void TestWindow::sectionGRendersItsOwnPage()

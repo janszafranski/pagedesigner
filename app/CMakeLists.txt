@@ -155,6 +155,8 @@ set(APP_SOURCES
     src/out/PrintJob.h
     src/out/Zip.cpp
     src/out/Zip.h
+    src/pic/AiImage.cpp
+    src/pic/AiImage.h
     src/pic/Cutout.cpp
     src/pic/Cutout.h
     src/pic/ImageStore.cpp

@@ -1,4 +1,5 @@
 #include "doc/Publication.h"
+#include "pic/AiImage.h"
 #include "pic/Cutout.h"
 #include "pic/ImageStore.h"
 #include "pic/JxrDecode.h"
@@ -22,6 +23,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrlQuery>
 
 /** The symbols `theFrozenSymbolsHaveNotMoved()` expects, as
  *  `version/level/mask/sha1` lines — see that test for why they are ours and
@@ -128,6 +130,11 @@ private Q_SLOTS:
     void autoFlowFillsTheEmptyFramesInPageOrder();
     void aQrCodeObjectKeepsItselfSquareAndRefusesWhatWillNotFit();
     void aPictureSurvivesSaveAndReopen();
+
+    // --- Create with AI (docs/CARRY-OVER.md §1) ---
+    void theAiGeneratorAsksPollinationsForNothingButAPicture();
+    void withNoNetworkTheAiGeneratorSaysSoInASentence();
+    void theFreeLimitIsAWaitAndNotAFault();
 
 private:
     /** One QR code worth encoding: what it says, at what level, and the
@@ -2145,6 +2152,126 @@ void TestPictures::aPictureSurvivesSaveAndReopen()
     QCOMPARE(Doc::typeFromToken(Doc::typeToken(Doc::ObjectType::QrCode), &ok),
              Doc::ObjectType::QrCode);
     QVERIFY(ok);
+}
+
+// ------------------------------------------------------------ Create with AI
+
+void TestPictures::theAiGeneratorAsksPollinationsForNothingButAPicture()
+{
+    // One provider, and the free one. The Python app has three and two of them
+    // want an API key; JAN-284 settles that this application carries the
+    // feature without the provider picker or the key fields.
+    QCOMPARE(Ai::providerName(), QStringLiteral("Pollinations"));
+    QCOMPARE(Ai::defaultEndpoint(),
+             QStringLiteral("https://image.pollinations.ai/prompt/"));
+    QCOMPARE(Ai::endpoint(), Ai::defaultEndpoint());
+    QCOMPARE(Ai::defaultSize(), QSize(1024, 1024));
+
+    const QUrl url = Ai::imageUrl(QStringLiteral("a calm watercolour of a lighthouse"),
+                                  QSize(1024, 1024));
+    QCOMPARE(url.scheme(), QStringLiteral("https"));
+    QCOMPARE(url.host(), QStringLiteral("image.pollinations.ai"));
+    // The prompt is the path, and every character of it is encoded — a
+    // description with a slash in it cannot climb out of its segment.
+    QCOMPARE(url.path(), QStringLiteral("/prompt/a calm watercolour of a lighthouse"));
+    QCOMPARE(Ai::imageUrl(QStringLiteral("a/b"), QSize(8, 8)).path(),
+             QStringLiteral("/prompt/a/b"));
+    QVERIFY(Ai::imageUrl(QStringLiteral("a/b"), QSize(8, 8))
+                .toString(QUrl::FullyEncoded)
+                .contains(QStringLiteral("/prompt/a%2Fb")));
+
+    const QUrlQuery query(url);
+    QCOMPARE(query.queryItemValue(QStringLiteral("width")), QStringLiteral("1024"));
+    QCOMPARE(query.queryItemValue(QStringLiteral("height")), QStringLiteral("1024"));
+    QCOMPARE(query.queryItemValue(QStringLiteral("nologo")), QStringLiteral("true"));
+    QCOMPARE(query.queryItemValue(QStringLiteral("model")), QStringLiteral("flux"));
+
+    // Nothing in the request is a credential, and there is nowhere for one to
+    // come from: no user info, and no query item that could carry a key. This
+    // is the whole of the "no accounts, no API keys" line, asserted rather
+    // than described.
+    QVERIFY(url.userInfo().isEmpty());
+    QCOMPARE(query.queryItems().size(), 4);
+    for (const auto &item : query.queryItems()) {
+        const QString name = item.first.toLower();
+        QVERIFY2(!name.contains(QStringLiteral("key"))
+                     && !name.contains(QStringLiteral("token"))
+                     && !name.contains(QStringLiteral("secret"))
+                     && !name.contains(QStringLiteral("auth")),
+                 qPrintable(item.first));
+    }
+}
+
+void TestPictures::withNoNetworkTheAiGeneratorSaysSoInASentence()
+{
+    // An empty description does not reach the network at all.
+    const Ai::Result nothing = Ai::generate(QStringLiteral("   "), QSize(64, 64), 1000);
+    QVERIFY(!nothing.ok);
+    QVERIFY(nothing.image.isNull());
+    QCOMPARE(nothing.error,
+             QStringLiteral("Describe the picture you want, then press Generate."));
+
+    // No network, as the code meets it: an address with nothing listening on
+    // it. Port 1 on the loopback interface refuses every connection and needs
+    // no DNS, so this is the same answer on a machine with the internet and on
+    // one without.
+    Ai::setEndpoint(QStringLiteral("http://127.0.0.1:1/"));
+    const Ai::Result failed =
+        Ai::generate(QStringLiteral("a lighthouse at dawn"), QSize(64, 64), 4000);
+    Ai::setEndpoint(QString());
+    QCOMPARE(Ai::endpoint(), Ai::defaultEndpoint());
+
+    QVERIFY(!failed.ok);
+    // Not a silent empty frame, and not a stack trace: the sentence, word for
+    // word, because the words are the deliverable.
+    QCOMPARE(failed.error,
+             QStringLiteral("Creating a picture needs the internet, and Pollinations "
+                            "could not be reached. Check your connection and try again."));
+    QVERIFY(failed.image.isNull());
+
+    // And the other three sentences say what happened and what to do about
+    // it, each naming the provider rather than a host or an error code.
+    QCOMPARE(Ai::timedOutMessage(120000),
+             QStringLiteral("Pollinations did not answer within 120 seconds. It may be "
+                            "busy — try again in a moment."));
+    QCOMPARE(Ai::refusedMessage(429),
+             QStringLiteral("Pollinations would not make that picture (HTTP 429). Try "
+                            "again in a moment, or describe the picture differently."));
+    QCOMPARE(Ai::notAPictureMessage(),
+             QStringLiteral("Pollinations answered with something that is not a picture. "
+                            "Try again in a moment."));
+}
+
+void TestPictures::theFreeLimitIsAWaitAndNotAFault()
+{
+    // The refusal a person will actually meet, which is not "no network" and
+    // is not the description's fault: the free service serves one picture
+    // every 45 seconds per address. This is the body the live endpoint sent on
+    // 2026-12-05, kept verbatim so that a change in its shape fails here
+    // rather than turning into an unhelpful "HTTP 402" on screen.
+    const QByteArray refusal =
+        R"({"status":402,"success":false,"error":{"code":"FREE_LIMIT","message":)"
+        R"("Free limit reached: 1 image every 45 seconds per IP. Retry after 32s, or )"
+        R"(get unlimited images with a Pollinations API key at )"
+        R"(https://enter.pollinations.ai/?ref=image","timestamp":)"
+        R"("2026-12-05T11:33:58.725Z"}})";
+    // It sends no Retry-After header with it, so the seconds have to come out
+    // of the sentence.
+    QCOMPARE(Ai::retryAfterSeconds(QByteArray(), refusal), 32);
+    // A header wins where there is one, which is the ordinary HTTP way of
+    // saying it.
+    QCOMPARE(Ai::retryAfterSeconds("17", refusal), 17);
+    QCOMPARE(Ai::retryAfterSeconds("not a number", refusal), 32);
+    // And a refusal that does not say gets 0 rather than a guess.
+    QCOMPARE(Ai::retryAfterSeconds(QByteArray(), "{\"error\":{\"code\":\"X\"}}"), 0);
+    QCOMPARE(Ai::retryAfterSeconds(QByteArray(), "<html>a proxy's error page</html>"), 0);
+
+    QCOMPARE(Ai::busyMessage(32),
+             QStringLiteral("Pollinations makes one free picture at a time, and asks for "
+                            "another 32 seconds before the next one. Try again then."));
+    QCOMPARE(Ai::busyMessage(0),
+             QStringLiteral("Pollinations makes one free picture at a time and is busy "
+                            "just now. Give it a minute and try again."));
 }
 
 QTEST_MAIN(TestPictures)

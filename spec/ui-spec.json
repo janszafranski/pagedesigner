@@ -985,6 +985,12 @@
             },
             {
               "kind": "item",
+              "label": "Create with AI…",
+              "id": "create-with-ai",
+              "shortcut": null
+            },
+            {
+              "kind": "item",
               "label": "Empty Picture Frame",
               "id": "empty-picture-frame",
               "shortcut": null
@@ -12413,6 +12419,15 @@
             ]
           },
           {
+            "label": "AI Image…",
+            "type": "btn",
+            "count": 1,
+            "values": "describe a picture and have one made — CARRY-OVER §1, the Python app's own Assets-panel button; the same command as Insert ▸ Picture ▸ Create with AI…",
+            "icons": [
+              "tool-picture"
+            ]
+          },
+          {
             "label": "Insert",
             "type": "btn",
             "count": 1,
@@ -12537,7 +12552,7 @@
   },
   "panelCounts": {
     "panels": 21,
-    "panelControls": 206
+    "panelControls": 207
   },
   "statusBar": [
     {
@@ -13054,7 +13069,7 @@
     }
   ],
   "counts": {
-    "menuItems": 293,
+    "menuItems": 294,
     "contextToolbars": 35,
     "contextControls": 429,
     "toolsRailSlots": 19,

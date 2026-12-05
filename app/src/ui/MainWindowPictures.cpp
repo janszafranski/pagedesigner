@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "../Tokens.h"
+#include "../pic/AiImage.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
 #include "CanvasView.h"
@@ -9,6 +10,7 @@
 #include "Render.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -22,6 +24,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProcess>
+#include <QProgressDialog>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -74,6 +77,8 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("insert.picture.empty-picture-frame"),
          [this] { insertEmptyPictureFrame(); });
     wire(QStringLiteral("insert.picture.from-scanner"), [this] { insertPictureFromScanner(); });
+    wire(QStringLiteral("insert.picture.create-with-ai"),
+         [this] { createPictureWithAiDialog(); });
     wire(QStringLiteral("insert.qr-code"), [this] { insertQrCode(); });
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
@@ -179,6 +184,90 @@ void MainWindow::insertPictureFromScanner()
     m_undo->commit(QStringLiteral("Insert Scanned Picture"));
     m_undo->breakMerge();
     m_canvas->setSelection({id});
+}
+
+QString MainWindow::createPictureWithAi(const QString &prompt, QString *error)
+{
+    const auto fail = [error](const QString &sentence) {
+        if (error)
+            *error = sentence;
+        return QString();
+    };
+    if (!m_publication || !m_undo)
+        return fail(QStringLiteral("There is no publication open to put a picture in."));
+
+    const Pic::Ai::Result made = Pic::Ai::generate(prompt);
+    if (!made.ok)
+        return fail(made.error);
+
+    // Through a file and then embedded, which is the route
+    // insertPictureFromScanner() already takes and for the same reason: there
+    // is no file for this picture to call home, so it travels in the
+    // publication. Everything after this line is the ordinary picture path,
+    // which is what makes a generated picture place, replace, resize, save,
+    // reopen and export like any other — there is no second kind of picture.
+    QTemporaryDir directory;
+    if (!directory.isValid())
+        return fail(QStringLiteral("Could not make a temporary file for the picture."));
+    const QString path = directory.filePath(QStringLiteral("ai-picture.png"));
+    if (!made.image.save(path, "PNG"))
+        return fail(QStringLiteral("Could not write the picture to %1.").arg(path));
+
+    // The same target rule as insertPicture(): with a picture frame selected
+    // this is §9.17's Replace Picture, and with none it places a new one.
+    const QString frame = pictureTarget();
+    QString why;
+    QString id;
+    m_undo->begin();
+    if (!frame.isEmpty()) {
+        if (m_publication->setPictureSource(frame, path, true, &why))
+            id = frame;
+    } else {
+        id = m_publication->placePicture(QRectF(), path, true, &why);
+    }
+    if (id.isEmpty()) {
+        m_undo->abandon();
+        return fail(why.isEmpty() ? Pic::Ai::notAPictureMessage() : why);
+    }
+    m_undo->commit(frame.isEmpty() ? QStringLiteral("Create Picture with AI")
+                                   : QStringLiteral("Replace Picture"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
+    if (error)
+        error->clear();
+    return id;
+}
+
+void MainWindow::createPictureWithAiDialog()
+{
+    const QString prompt = PictureDialogs::aiPrompt(this);
+    if (prompt.isEmpty())
+        return;
+
+    // A generated picture takes as long as it takes, so the window says what
+    // it is waiting for. Modal and without a Cancel button, as the Python
+    // app's progress dialog is: the request is synchronous, so there is
+    // nothing a Cancel could honestly stop.
+    QProgressDialog waiting(QStringLiteral("Asking %1 for your picture…")
+                                .arg(Pic::Ai::providerName()),
+                            QString(), 0, 0, this);
+    waiting.setWindowTitle(QStringLiteral("Create with AI"));
+    waiting.setWindowModality(Qt::ApplicationModal);
+    waiting.setMinimumDuration(0);
+    waiting.show();
+    QApplication::processEvents();
+
+    QString error;
+    const QString id = createPictureWithAi(prompt, &error);
+    waiting.close();
+
+    if (id.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Create with AI"), error);
+        return;
+    }
+    showHint(QStringLiteral("Made by %1 and embedded in this publication. It is an "
+                            "ordinary picture now — crop it, resize it, filter it.")
+                 .arg(Pic::Ai::providerName()));
 }
 
 void MainWindow::insertQrCode()
