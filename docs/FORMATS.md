@@ -19,9 +19,10 @@ font size in the model and in the file is a point.
 
 It is what PostScript, PDF, `QPageLayout` and `QPdfWriter` all count in, so
 placing a PDF and printing a page need no conversion and cannot drift. The
-measurement unit a person reads and types through — millimetres, points,
-inches, picas, pixels — is a property of the publication and a **lens**, never
-a stored value: changing it moves nothing on the page. `app/src/doc/Units.h`.
+measurement unit a person reads and types through — millimetres, centimetres,
+points, inches, picas, pixels — is a property of the publication and a **lens**,
+never a stored value: changing it moves nothing on the page.
+`app/src/doc/Units.h`.
 
 Pixels are 96 to the inch, the CSS reference pixel. That is not an arbitrary
 choice: it is the unit the Python PAGEdesigner's files are written in, and

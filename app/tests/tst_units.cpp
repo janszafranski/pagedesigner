@@ -37,6 +37,11 @@ void TestUnits::conversionsAreExact()
     // in — so the conversion of its files is exact, not approximate.
     QCOMPARE(Units::toPoints(Unit::Pixels), 0.75);
     QVERIFY(qFuzzyCompare(Units::toPoints(Unit::Millimetres), 72.0 / 25.4));
+    // Centimetres (G4): PagePlus's own default unit, and one of Python's five.
+    // Ten millimetres, exactly — not a second approximation of the inch.
+    QVERIFY(qFuzzyCompare(Units::toPoints(Unit::Centimetres), 72.0 / 2.54));
+    QVERIFY(qFuzzyCompare(Units::toPoints(Unit::Centimetres),
+                          10.0 * Units::toPoints(Unit::Millimetres)));
 }
 
 void TestUnits::everyUnitRoundTrips_data()
@@ -64,6 +69,11 @@ void TestUnits::a4IsA4()
     // 210 × 297 mm is 595.28 × 841.89 points, which is what a PDF calls A4.
     QVERIFY(qAbs(Units::pointsFrom(210, Unit::Millimetres) - 595.276) < 0.01);
     QVERIFY(qAbs(Units::pointsFrom(297, Unit::Millimetres) - 841.89) < 0.01);
+    // And 21 × 29.7 cm, which is the same sheet stated in PagePlus's unit.
+    QVERIFY(qFuzzyCompare(Units::pointsFrom(21, Unit::Centimetres),
+                          Units::pointsFrom(210, Unit::Millimetres)));
+    QVERIFY(qFuzzyCompare(Units::pointsFrom(29.7, Unit::Centimetres),
+                          Units::pointsFrom(297, Unit::Millimetres)));
     // And 794 × 1123 pixels, which is what the Python app stored for A4.
     QVERIFY(qAbs(Units::pointsFrom(794, Unit::Pixels) - 595.5) < 0.6);
     QVERIFY(qAbs(Units::pointsFrom(1123, Unit::Pixels) - 842.25) < 0.6);
@@ -121,6 +131,8 @@ void TestUnits::parseTakesAnySuffix_data()
 
     QTest::newRow("bare number in mm") << QStringLiteral("10") << Units::pointsFrom(10, Unit::Millimetres);
     QTest::newRow("millimetres") << QStringLiteral("10mm") << Units::pointsFrom(10, Unit::Millimetres);
+    QTest::newRow("centimetres") << QStringLiteral("10cm") << Units::pointsFrom(10, Unit::Centimetres);
+    QTest::newRow("centimetre is ten millimetres") << QStringLiteral("2.54cm") << 72.0;
     QTest::newRow("points override") << QStringLiteral("36pt") << 36.0;
     QTest::newRow("inches") << QStringLiteral("1in") << 72.0;
     QTest::newRow("inch mark") << QStringLiteral("2\"") << 144.0;
@@ -168,6 +180,15 @@ void TestUnits::tokensNameEveryUnit()
         QCOMPARE(Units::fromToken(Units::token(u), &ok), u);
         QVERIFY(ok);
         QVERIFY(!Units::name(u).isEmpty());
+    }
+    // Every token the Python PAGEdesigner could have written into `units`
+    // (`pagecreator.py:8668`) names a unit here, so the preference carried over
+    // by `App::Migrate` reads as the unit Jan chose rather than falling back to
+    // millimetres. `cm` was the one that fell back before G4.
+    for (const char *token : {"px", "cm", "mm", "in", "pt"}) {
+        bool known = false;
+        Units::fromToken(QLatin1String(token), &known);
+        QVERIFY2(known, token);
     }
     bool ok = true;
     Units::fromToken(QStringLiteral("cubits"), &ok);

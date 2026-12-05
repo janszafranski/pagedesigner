@@ -1,5 +1,6 @@
 #include "app/Collection.h"
 #include "app/Fonts.h"
+#include "app/Migrate.h"
 #include "app/Options.h"
 #include "app/Session.h"
 #include "app/Update.h"
@@ -45,6 +46,11 @@ private Q_SLOTS:
     void userDetailsHaveThreeGroupsAndSubstitute();
     void aPublicationVariableBeatsAGlobalDetail();
     void theDateFormatsAllFormatSomething();
+
+    // --- the swap from the Python app ---
+    void jansOwnFileCarriesAcrossAndHisLeftoversGo();
+    void aPreferenceSetInThisBuildBeatsAStalePythonOne();
+    void aBackupThatCannotBeMadeStopsEverythingAndSaysSo();
 
     // --- the bundled typefaces ---
     void theBundledTypefacesAreCompiledInAndRegister();
@@ -274,6 +280,180 @@ void TestApp::theDateFormatsAllFormatSomething()
         rendered.append(text);
     }
     QCOMPARE(when.toString(formats.at(4)), QStringLiteral("2026-12-04"));
+}
+
+// ------------------------------------------- the swap from the Python app
+
+void TestApp::jansOwnFileCarriesAcrossAndHisLeftoversGo()
+{
+    // Jan's own file, verbatim — the ten keys docs/PYTHON-GAP-AUDIT.md §3.2
+    // measured on 5 December 2026, copied out of
+    // `~/.config-ii/justapagecreator/PAGEdesigner.conf`. Starting from a
+    // hand-written approximation of it would be a test of the approximation.
+    QFile source(QStringLiteral(PAGEDESIGNER_SOURCE_DIR
+                                "/app/tests/fixtures/jans-PAGEdesigner.conf"));
+    QVERIFY2(source.open(QIODevice::ReadOnly), qPrintable(source.fileName()));
+    const QByteArray original = source.readAll();
+    source.close();
+
+    const QString path = preferencesPath();
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    {
+        QFile file(path);
+        QVERIFY2(file.open(QIODevice::WriteOnly | QIODevice::Truncate), qPrintable(path));
+        QCOMPARE(file.write(original), qint64(original.size()));
+    }
+    // sync() reloads a file that changed behind QSettings' back. Without it
+    // the migration would run against what `init()` left cached rather than
+    // against the file just written.
+    QSettings().sync();
+    QCOMPARE(QSettings().value(QStringLiteral("autoUpdate")).toString(),
+             QStringLiteral("false"));
+
+    const Migrate::Report report = Migrate::fromPython();
+    QVERIFY2(report.ran, qPrintable(report.problem));
+    QVERIFY(report.problem.isEmpty());
+
+    // The one line `main()` prints to stderr, which is the only account of
+    // this a person ever gets. It has to name what moved and where the file
+    // as it was is kept, or the backup is a file nobody knows about.
+    const QString summary = report.summary();
+    QVERIFY2(summary.contains(QStringLiteral("autoUpdate → checkForUpdatesOnLaunch")),
+             qPrintable(summary));
+    QVERIFY2(summary.contains(report.backup), qPrintable(summary));
+
+    // The file as it was, kept before a byte of it was rewritten.
+    QVERIFY(!report.backup.isEmpty());
+    QFile backup(report.backup);
+    QVERIFY2(backup.open(QIODevice::ReadOnly), qPrintable(report.backup));
+    QCOMPARE(backup.readAll(), original);
+    backup.close();
+
+    // `autoUpdate=false` and `units=px` are the two that change what Jan sees
+    // on the first run; `showStartup` is the one that travels by coincidence
+    // today and would not the moment he unticked it.
+    const Preferences p = loadPreferences();
+    QCOMPARE(p.checkForUpdatesOnLaunch, false);
+    QCOMPARE(p.unit, Units::Unit::Pixels);
+    QCOMPARE(p.showStartupAssistant, true);
+    // Three of the five: his file has no `smartguides` and no `recent`.
+    QCOMPARE(report.carried.size(), 3);
+
+    // JAN-83's leftovers — two throwaway publications an agent's run saved
+    // into his real file, and the directory they were in, all three under
+    // /tmp and all three gone. Cleared, not carried.
+    QSettings settings;
+    QVERIFY(settings.value(QStringLiteral("recentFiles")).toStringList().isEmpty());
+    QVERIFY(!settings.contains(QStringLiteral("lastDirectory")));
+    QCOMPARE(report.cleared.size(), 3);
+
+    // The Python keys stay where they are: the Python app may still be run
+    // from a terminal after the swap, and it reads its own names.
+    QCOMPARE(settings.value(QStringLiteral("autoUpdate")).toString(),
+             QStringLiteral("false"));
+    QCOMPARE(settings.value(QStringLiteral("units")).toString(), QStringLiteral("px"));
+
+    // Which is why a second run has to be a no-op. Jan ticks update checking
+    // back on in the new window; a migration that ran again — because Python
+    // had been run once more in between — would take it straight back off.
+    settings.setValue(QStringLiteral("checkForUpdatesOnLaunch"), true);
+    settings.sync();
+    const Migrate::Report again = Migrate::fromPython();
+    QVERIFY(!again.ran);
+    QVERIFY(again.backup.isEmpty());
+    QVERIFY(again.summary().isEmpty()); // and says nothing, having done nothing
+    QCOMPARE(loadPreferences().checkForUpdatesOnLaunch, true);
+
+    // The backup this test already took is a second away at most, and the
+    // name carries a timestamp to the second. A run that comes round again —
+    // which is what the failure path above is for — has to be able to name a
+    // copy of its own rather than give up because `QFile::copy` will not
+    // write over the first one. Only the marker is taken away, so the file is
+    // still there to be copied.
+    settings.remove(QStringLiteral("migratedFrom"));
+    settings.sync();
+    const Migrate::Report third = Migrate::fromPython();
+    QVERIFY2(third.ran, qPrintable(third.problem));
+    QVERIFY(!third.backup.isEmpty());
+    QVERIFY2(third.backup != report.backup, qPrintable(third.backup));
+    QVERIFY(QFile::exists(report.backup)); // and the first one is still there
+}
+
+void TestApp::aBackupThatCannotBeMadeStopsEverythingAndSaysSo()
+{
+    // The backup is not a nicety: the file holds a preference Jan set by hand
+    // and there is no second copy of it. So a run that cannot take one must do
+    // nothing at all — and must not write the marker, or the one chance would
+    // be spent on the run that failed.
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("autoUpdate"), false);
+        settings.sync();
+    }
+
+    const QString directory = QFileInfo(preferencesPath()).absolutePath();
+    QVERIFY(QFile::setPermissions(directory,
+                                  QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const Migrate::Report report = Migrate::fromPython();
+    QVERIFY(QFile::setPermissions(directory, QFileDevice::ReadOwner
+                                                 | QFileDevice::WriteOwner
+                                                 | QFileDevice::ExeOwner));
+
+    QVERIFY(!report.ran);
+    QVERIFY(report.carried.isEmpty());
+    // And it is said out loud, because a migration that did not happen and
+    // said nothing looks exactly like one that did.
+    QVERIFY2(report.problem.contains(QStringLiteral("could not copy")),
+             qPrintable(report.problem));
+    QCOMPARE(report.summary(), report.problem);
+
+    QSettings after;
+    after.sync();
+    QVERIFY(!after.contains(QStringLiteral("migratedFrom")));
+    QVERIFY(!after.contains(QStringLiteral("checkForUpdatesOnLaunch")));
+}
+
+void TestApp::aPreferenceSetInThisBuildBeatsAStalePythonOne()
+{
+    // A recent file that is actually on disk, so the clean-up can be shown to
+    // take only what is not there: the rule is that the file has to exist,
+    // not that Open Recent is emptied.
+    const QString kept =
+        QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/kept.pagc");
+    {
+        QFile keeper(kept);
+        QVERIFY(keeper.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        keeper.write("not a publication, but it is on disk");
+    }
+
+    {
+        QSettings settings;
+        // This build's own answer, set in the new window...
+        settings.setValue(QStringLiteral("unit"), QStringLiteral("pt"));
+        // ...against the Python app's, which is the older of the two whatever
+        // it says.
+        settings.setValue(QStringLiteral("units"), QStringLiteral("px"));
+        settings.setValue(QStringLiteral("autoUpdate"), false);
+        settings.setValue(QStringLiteral("smartguides"), false);
+        settings.setValue(QStringLiteral("showStartup"), false);
+        settings.setValue(QStringLiteral("recent"),
+                          QStringList{kept, QStringLiteral("/nowhere/gone.pagc")});
+        settings.sync();
+    }
+
+    const Migrate::Report report = Migrate::fromPython();
+    QVERIFY(report.ran);
+
+    const Preferences p = loadPreferences();
+    QCOMPARE(p.unit, Units::Unit::Points); // ours, not the Python app's px
+    QCOMPARE(p.checkForUpdatesOnLaunch, false);
+    QCOMPARE(p.dynamicGuides, false);
+    QCOMPARE(p.showStartupAssistant, false);
+    QCOMPARE(report.carried.size(), 4);
+
+    QCOMPARE(QSettings().value(QStringLiteral("recentFiles")).toStringList(),
+             QStringList{kept});
+    QCOMPARE(report.cleared.size(), 1);
 }
 
 // ------------------------------------------------------------------- fonts

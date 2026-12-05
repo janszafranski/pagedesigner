@@ -263,6 +263,15 @@ Confirmed present on disk at audit time:
 ~/.local/state/PAGEdesignerstaterc
 ```
 
+The names did not move, so no directory needed migrating — but five of the
+*keys inside* that one shared file did, which is the same shape of loss by a
+smaller door. `showStartup`, `units`, `smartguides`, `autoUpdate` and `recent`
+are what the Python app writes; this build reads `showStartupAssistant`,
+`unit`, `dynamicGuides`, `checkForUpdatesOnLaunch` and `recentFiles`.
+`App::Migrate::fromPython()` carries them once, on the first run, and
+`app/src/app/Migrate.h` is the argument for every part of how
+(JAN-279, measured in `docs/PYTHON-GAP-AUDIT.md` §3.1 and §3.2).
+
 ## 5. The current app is not deleted and not frozen
 
 It works, Jan uses it, and it stays installable and updatable until the

@@ -393,6 +393,15 @@ session's own directories, and `ctest -R guides-portable` runs the lint again
 under a different `$HOME` and different XDG directories. `pagedesigner
 --paths` and **Tools ▸ Options ▸ Where** are where the resolved answer lives.
 
+That includes the two PDFs, which are the files `install.sh` actually installs.
+Qt stamps the clock into a finished PDF, and numbers its embedded font subsets
+in the order of a hash table the OS seeds afresh every run — so the same guide
+printed twice used to differ in most of its bytes, which left the lint nothing
+to compare and committed a fifth of a megabyte of binary on every regeneration.
+Both are pinned, so regenerating the guides without changing them now leaves
+`git status` empty and a stale PDF fails `guides-lint` exactly as a stale HTML
+file does.
+
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,
 so a reader of the repository can see what the spec resolves to without
