@@ -21,6 +21,7 @@ set(APP_TESTS
     tst_assets     # assets, the gallery, templates, theme layouts, How To
     tst_app        # preferences, fonts, autosave, layouts, updates, siblings
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
+    tst_readout    # the sizing readout, driven as press-move-move-release
     tst_ppp        # Serif .ppp, read-only
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
@@ -40,6 +41,12 @@ endforeach()
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
+# The readout test builds the same window, and it says in its own output which
+# platform plugin it drove. Offscreen here like everything else, and *not* only
+# offscreen: `tools/shoot-readout.py` runs the same gesture on Jan's live
+# Hyprland and photographs it, because this suite has already shipped a fault
+# that passed offscreen for weeks (JAN-218's menu bar).
+set_tests_properties(tst_readout PROPERTIES DEPENDS spec-lint)
 
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
