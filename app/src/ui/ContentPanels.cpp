@@ -52,7 +52,7 @@ ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
     setObjectName(QStringLiteral("panel:chart-data"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(padding(), padding(), padding(), padding());
-    layout->setSpacing(padding() / 2);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     auto *top = new QHBoxLayout;
     top->addWidget(new QLabel(QStringLiteral("Chart"), this));
@@ -348,7 +348,7 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
     setObjectName(QStringLiteral("panel:charts"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(padding(), padding(), padding(), padding());
-    layout->setSpacing(padding() / 2);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     // `X9` p. 73: "The tab offers three buttons called Chart, Axes, and
     // Series." Three buttons that swap the body, and nothing else.

@@ -147,7 +147,7 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:character"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(pad(), pad(), pad(), pad());
-    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_font = new QComboBox(this);
     m_font->setEditable(true);
@@ -396,7 +396,7 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:paragraph"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(pad(), pad(), pad(), pad());
-    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     struct Align { const char *name; const char *icon; Text::Align value; };
     static const Align aligns[] = {
@@ -603,7 +603,7 @@ TextStylesPanel::TextStylesPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:text-styles"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(pad(), pad(), pad(), pad());
-    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_kind = new QComboBox(this);
     m_kind->addItem(QStringLiteral("Paragraph styles"), int(Text::StyleKind::Paragraph));
@@ -774,7 +774,7 @@ FontsPanel::FontsPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:fonts"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(pad(), pad(), pad(), pad());
-    layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_filter = new QLineEdit(this);
     m_filter->setPlaceholderText(QStringLiteral("Search fonts…"));

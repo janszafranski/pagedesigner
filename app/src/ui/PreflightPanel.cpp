@@ -1,6 +1,7 @@
 #include "PreflightPanel.h"
 
 #include "../IconLoader.h"
+#include "../Tokens.h"
 #include "../doc/UndoStack.h"
 
 #include <QCheckBox>
@@ -66,7 +67,7 @@ void PreflightPanel::build()
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(4);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     auto *top = new QHBoxLayout;
     m_severity = new QComboBox(this);

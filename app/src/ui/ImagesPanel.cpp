@@ -62,7 +62,7 @@ void ImagesPanel::build()
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(4);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     auto *top = new QHBoxLayout;
     m_filter = new QLineEdit(this);

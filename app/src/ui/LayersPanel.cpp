@@ -44,7 +44,7 @@ void LayersPanel::build()
     auto *layout = new QVBoxLayout(this);
     const int pad = Tokens::px(QStringLiteral("space-3"), 6);
     layout->setContentsMargins(pad, pad, pad, pad);
-    layout->setSpacing(pad);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("panel:layers:tree"));

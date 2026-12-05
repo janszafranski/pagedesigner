@@ -42,7 +42,7 @@ void PagesPanel::build()
     auto *layout = new QVBoxLayout(this);
     const int pad = Tokens::px(QStringLiteral("space-3"), 6);
     layout->setContentsMargins(pad, pad, pad, pad);
-    layout->setSpacing(pad);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     const auto strip = [this](const QString &name, int height) {
         auto *list = new QListWidget(this);

@@ -77,7 +77,7 @@ void TransformPanel::build()
     auto *layout = new QVBoxLayout(this);
     const int pad = Tokens::px(QStringLiteral("space-3"), 6);
     layout->setContentsMargins(pad, pad, pad, pad);
-    layout->setSpacing(pad);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     // Position and size: a 2 × 2 with the aspect lock between the size pair,
     // which is the shape §11.3 specifies.
@@ -415,7 +415,7 @@ void AlignPanel::build()
     auto *layout = new QVBoxLayout(this);
     const int pad = Tokens::px(QStringLiteral("space-3"), 6);
     layout->setContentsMargins(pad, pad, pad, pad);
-    layout->setSpacing(pad);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     const auto run = [this, &layout](const QString &title, const QString &prefix,
                                      const QStringList &labels, const QStringList &icons,

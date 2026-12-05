@@ -156,7 +156,7 @@ AssetsPanel::AssetsPanel(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(4);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_search = new QLineEdit(this);
     m_search->setObjectName(QStringLiteral("assetSearch"));
@@ -422,7 +422,7 @@ GalleryPanel::GalleryPanel(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(4);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_search = new QLineEdit(this);
     m_search->setObjectName(QStringLiteral("gallerySearch"));
@@ -589,7 +589,7 @@ HowToPanel::HowToPanel(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(4);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-panel-row"), 8));
 
     m_search = new QLineEdit(this);
     m_search->setObjectName(QStringLiteral("howToSearch"));

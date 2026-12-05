@@ -321,10 +321,10 @@ And a thing neither token touches: the labelled fields in a Studio panel
 (`Font`, `Size`, `Tracking` …) are **not** sized from `--field-h`. That token is
 only applied where some widget calls `Tokens::px("field-h")` by hand — the
 status-bar controls and two list widgets. The panel fields are content-sized by
-Qt at ≈30 px and this change leaves them alone; the gap *between* those rows is
-`--space-2` from the panel's own layout (`app/src/ui/TextPanels.cpp`). If panel
-rows ever need more air between them, that is the lever, and it is a different
-decision from this one.
+Qt at ≈30 px and this change leaves them alone. The air between those rows comes
+from the panel's own layout instead, and **that** is what answers the right-hand
+dock: `--space-panel-row` in §5.1, 4px to 8px, which is where Jan's "especially
+on the right tab" was actually fixed.
 
 **Getting that 20 px is the fiddly part, because four different settings on that
 machine will answer the question and only the last one is the one Qt obeys.**
@@ -373,11 +373,42 @@ six tokens are sized against that 20 px and nothing else — re-measure them.
 | `--space-0` | 0 | |
 | `--space-1` | 2 | inside a control, between an icon and its arrow |
 | `--space-2` | 4 | between controls in a toolbar group |
-| `--space-3` | 6 | toolbar end padding, panel row gap |
+| `--space-3` | 6 | toolbar end padding |
 | `--space-4` | 8 | panel body padding, dialog control gap |
 | `--space-5` | 12 | between panel sections |
 | `--space-6` | 16 | dialog margin |
 | `--space-7` | 24 | Startup Assistant gutters |
+| `--space-panel-row` | 8 | the gap **between** rows down a panel |
+
+`--space-panel-row` is a token of its own rather than a use of `--space-4`
+because the two answer different questions. Within one row — a label and the
+field it names — `--space-2` is right: the parts belong together and the gap
+says so. Down a column of twenty rows of 20px text it is not, and the Studio
+dock at 3440 × 1440 read as a block of prose rather than a list of controls.
+That is Jan's "especially on the right tab… add a bit of line spacing"
+(JAN-336), and the gap is one of only two places the air can come from: **Qt
+Style Sheets parse `line-height` and then ignore it**, so a line value in a type
+scale is a mockup number. On screen the air in a panel is the gap between its
+rows and the height of each row, and nothing else.
+
+Anything stacking rows down a panel uses this; anything spacing one row's own
+parts does not. It replaced four different numbers — `--space-2` in the text
+panels, `--space-3` in Layers, Pages and Object, a bare `4` in Preflight,
+Assets, Images and Colour, and `padding() / 2` in the chart panels — which is
+why the gap had never really been a decision anywhere.
+
+**8 is GRAPHICartist's `--sp-panel-row`, deliberately** (`mockups/tokens.css`
+there, JAN-337). Jan asked for one metric across the collection, so the number
+is shared and only the prefix differs. The rest of the suite, including the seven
+Python applications that have no spacing token at all, is JAN-353.
+
+Its sibling there, `--sp-row-pad`, has no counterpart here and should not get
+one. GRAPHICartist's list rows are content-sized, so padding on the item is the
+only way to give them air; ours are floored by `--row` (§5.2) at 28px, which is
+already 8px round a 20px line box where that change bought GRAPHICartist 23px.
+Same pitch, reached from the other end — and adding padding on top of a
+`min-height` would stack, since Qt's box model measures `min-height` against the
+content rect.
 
 ### 5.2 Controls
 
