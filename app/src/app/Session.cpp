@@ -176,8 +176,17 @@ QVector<Recovery> pendingRecoveries()
             recovery.title = QStringLiteral("Untitled Publication");
         if (!recovery.original.isEmpty()) {
             const QFileInfo original(recovery.original);
+            // `<=` and not `<`, because the two sides are not the same clock
+            // read at the same moment: `saved` is the wall clock written into
+            // the sidecar when the copy was taken, and `lastModified()` is the
+            // file system's mtime for the original, both truncated to the
+            // millisecond. An autosave taken immediately after a save — which
+            // is the ordinary case, not a corner — lands in the same
+            // millisecond often enough to matter, and a strict `<` then calls
+            // the fresh copy stale. The copy is written *after* the original,
+            // so a tie means newer.
             recovery.newerThanOriginal =
-                !original.exists() || original.lastModified() < recovery.saved;
+                !original.exists() || original.lastModified() <= recovery.saved;
         }
         out.append(recovery);
     }

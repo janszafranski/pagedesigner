@@ -3,6 +3,7 @@
 #include "../doc/Hyperlink.h"
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
+#include "../pic/ImageStore.h"
 #include "ColourDialogs.h"
 
 #include <QCheckBox>
@@ -68,6 +69,13 @@ QString describe(const Doc::PageSetup &setup, int pageCount)
 }
 
 } // namespace
+
+// ------------------------------------------------------ the picture filter
+
+QString pictureFilter()
+{
+    return Pic::openFilter();
+}
 
 // ------------------------------------------------------- §14.2 page setup
 
@@ -485,6 +493,49 @@ bool pageManager(QWidget *parent, Doc::Publication *publication, Doc::UndoStack 
         publication->removePages(indices);
     }
     undo->commit(insert ? QStringLiteral("Insert Pages") : QStringLiteral("Delete Pages"));
+    undo->breakMerge();
+    return true;
+}
+
+// --------------------------------------------------------- page properties
+
+bool pageProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (!publication || !undo)
+        return false;
+    const int index = publication->currentPageIndex();
+    if (index < 0 || index >= publication->pageCount())
+        return false;
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("pagePropertiesDialog"));
+    dialog.setWindowTitle(QStringLiteral("Page Properties"));
+    auto *form = new QFormLayout(&dialog);
+
+    auto *name = new QLineEdit(publication->page(index).title, &dialog);
+    name->setObjectName(QStringLiteral("pagePropertiesName"));
+    name->selectAll();
+
+    // Which page is being named, because the panel's strip is behind a modal
+    // window by the time the user is reading this.
+    form->addRow(QStringLiteral("Page"),
+                 new QLabel(publication->pageNumberText(index), &dialog));
+    form->addRow(QStringLiteral("Page name"), name);
+    form->addRow(okCancel(&dialog));
+
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+
+    // An emptied field is a cancelled rename rather than a page with no name:
+    // every page has one from the moment it is added, the Pages panel's tooltip
+    // is it, and a blank there would read as a bug.
+    const QString title = name->text().trimmed();
+    if (title.isEmpty() || title == publication->page(index).title)
+        return false;
+
+    undo->begin();
+    publication->setPageTitle(index, title);
+    undo->commit(QStringLiteral("Rename Page"));
     undo->breakMerge();
     return true;
 }

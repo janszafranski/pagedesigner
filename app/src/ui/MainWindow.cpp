@@ -411,6 +411,20 @@ void MainWindow::buildMenus()
             m_actions.insert(QStringLiteral("view.appearance"),
                              appearance->menuAction());
         }
+        // Tools ▸ Update Contents and Index is not in the specification either,
+        // and for the same reason: PagePlus X8 had no command of this name, so
+        // writing one into X8's menu tree would be putting words in its mouth.
+        // It is here because the Python PAGEdesigner's Insert ▸ Update Table of
+        // Contents is a thing Jan has today (JAN-252's condition), and because
+        // `Preflight.cpp`'s "text.generated-stale" fix tells the reader to run
+        // exactly this item. Appended at the foot of Tools, the View ▸
+        // Appearance way.
+        if (m.id == QLatin1String("tools")) {
+            menu->addSeparator();
+            menu->addAction(makeAction(QStringLiteral("tools.update-contents-and-index"),
+                                       QStringLiteral("Update Contents and Index"),
+                                       QString(), QString()));
+        }
     }
 
     // Last, and after every menu exists: the bar has to be re-stated once the
@@ -1940,6 +1954,9 @@ void MainWindow::buildStudio()
                 connect(m_pagesPanel, &PagesPanel::pageManagerRequested, this, [this] {
                     Dialogs::pageManager(this, m_publication, m_undo);
                 });
+                connect(m_pagesPanel, &PagesPanel::pagePropertiesRequested, this, [this] {
+                    Dialogs::pageProperties(this, m_publication, m_undo);
+                });
                 connect(m_pagesPanel, &PagesPanel::masterEditRequested, this,
                         [this](const QString &id) { editMaster(id); });
                 built = m_pagesPanel;
@@ -3079,6 +3096,15 @@ void MainWindow::refreshStatusBar()
         const QSignalBlocker block(m_statusPage);
         m_statusPage->setMaximum(qMax(1, m_publication->pageCount()));
         m_statusPage->setValue(m_publication->currentPageIndex() + 1);
+        // §13.5 gives the page's *number* a segment and its name none, so the
+        // name is on the field the number is typed into. It is the only place
+        // on the bar a renamed page can show, and it has to show somewhere:
+        // the name is a property of the page the user is looking at.
+        const QString title = m_publication->page(m_publication->currentPageIndex()).title;
+        m_statusPage->setToolTip(
+            title.isEmpty()
+                ? QStringLiteral("Type a page number to go to it")
+                : QStringLiteral("%1 (type a page number to go to it)").arg(title));
     }
     if (m_statusPageOf)
         m_statusPageOf->setText(QStringLiteral("/ %1").arg(m_publication->pageCount()));

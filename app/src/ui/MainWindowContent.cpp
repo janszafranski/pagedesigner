@@ -163,6 +163,12 @@ void MainWindow::connectContentActions()
          [this] { runMerge(MergeDialogs::Action::ToPublications); });
     wire(QStringLiteral("tools.mail-and-photo-merge.merge-to-labels"),
          [this] { runMerge(MergeDialogs::Action::ToLabels); });
+    // Appended to the menu in `buildMenus()` rather than specified; see the
+    // comment there. Wiring it is also what keeps it out of
+    // `markUnimplemented()`'s sweep, and what makes the preflight check's
+    // "Run Tools ▸ Update Contents and Index" true.
+    wire(QStringLiteral("tools.update-contents-and-index"),
+         [this] { updateGeneratedText(); });
 
     // Insert ▸ Mail and Photo Merge Field is a submenu in the specification
     // and its items are the data's own fields, so it is filled in when it is
@@ -366,6 +372,11 @@ int MainWindow::updateGeneratedText()
     const int rebuilt = m_publication->updateGeneratedText();
     if (rebuilt == 0) {
         m_undo->abandon();
+        // Reachable from Tools now, so it has to say something: a menu item
+        // that does nothing and says nothing reads as a broken one. Zero means
+        // the publication has no generated frame at all, which is the only way
+        // `Publication::updateGeneratedText()` rebuilds nothing.
+        showHint(QStringLiteral("There is no contents list or index to update."));
         return 0;
     }
     m_undo->commit(QStringLiteral("Update Contents and Index"));

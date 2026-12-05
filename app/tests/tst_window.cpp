@@ -162,6 +162,7 @@ private Q_SLOTS:
 
     // --- P2: pages, masters, layers, guides and snapping ---
     void thePagesPanelIsAReadWritePanel();
+    void aPageIsRenamedFromThePagesPanel();
     void theLayersPanelShowsLocksAndReordersLayers();
     void draggingFromARulerMakesAGuide();
     void theGuideToolSelectsMovesAndDeletesGuides();
@@ -251,6 +252,7 @@ private Q_SLOTS:
     void theChartPanelsDriveTheSelectedChart();
     void aCalendarAndItsEventsReachThePage();
     void aContentsListAndAnIndexGenerateAndUpdate();
+    void theToolsMenuRebuildsAStaleContentsList();
     void aConnectorKeepsHoldWhenItsShapesMove();
     void theContentDialogsAreOneUndoEntryEach();
     void aFiveHundredRecordMergeProducesEveryRecord();
@@ -1943,6 +1945,111 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     w.action(QStringLiteral("edit.undo"))->trigger();
     QApplication::processEvents();
     QCOMPARE(w.publication()->masterForPage(0)->id, w.publication()->masters().first().id);
+}
+
+void TestWindow::aPageIsRenamedFromThePagesPanel()
+{
+    // A page keeps the name it was created with unless something can change it,
+    // and until now nothing in this build reached `setPageTitle()` — the model
+    // has carried the name, saved it and shown it since the pages work landed,
+    // and no window wrote to it — the Python-vs-Qt gap audit's finding G2.
+    // This drives the rename the way a person does: the Pages panel's context
+    // item, the dialog it opens, and then the two places the name shows.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
+    QVERIFY(pages);
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    QVERIFY(newPage);
+    newPage->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->pageCount(), 2);
+    QCOMPARE(w.publication()->currentPageIndex(), 1);
+
+    // The strip offers it on a right-click: Qt builds that menu out of the
+    // widget's own actions, so the policy and the action are the menu.
+    QCOMPARE(pages->contextMenuPolicy(), Qt::ActionsContextMenu);
+    auto *properties = w.findChild<QAction *>(QStringLiteral("panel:pages:pageProperties"));
+    QVERIFY(properties);
+    QVERIFY(pages->actions().contains(properties));
+
+    const QString was = w.publication()->page(1).title;
+    QVERIFY(!was.isEmpty());
+    QCOMPARE(pages->item(1)->toolTip(), was);
+
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("pagePropertiesName"));
+        QVERIFY(name);
+        QCOMPARE(name->text(), was);
+        name->setText(QStringLiteral("Contents"));
+        opened = true;
+        dialog->accept();
+    });
+    properties->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Page Properties never opened");
+    QCOMPARE(w.publication()->page(1).title, QStringLiteral("Contents"));
+
+    // The panel's strip is where the name is shown, so it follows. The row
+    // label is still the page number and its master's badge — a rename changes
+    // no page id, which is the branch of refresh() this exercises.
+    QCOMPARE(pages->item(1)->toolTip(), QStringLiteral("Contents"));
+    QVERIFY2(pages->item(1)->text().startsWith(w.publication()->pageNumberText(1)),
+             qPrintable(pages->item(1)->text()));
+    QVERIFY(!pages->item(1)->text().contains(QStringLiteral("Contents")));
+
+    // And §13's bar follows, on the field the page number is typed into: the
+    // status bar has no segment of its own for a page's name.
+    auto *number = w.findChild<QSpinBox *>(QStringLiteral("statusPageNumber"));
+    QVERIFY(number);
+    QVERIFY2(number->toolTip().contains(QStringLiteral("Contents")),
+             qPrintable(number->toolTip()));
+
+    // One named undo entry, like every other model change.
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rename Page"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->page(1).title, was);
+    QCOMPARE(pages->item(1)->toolTip(), was);
+    QVERIFY2(number->toolTip().contains(was), qPrintable(number->toolTip()));
+
+    // Cancelling changes nothing, and neither does emptying the field: every
+    // page has a name from the moment it is added.
+    opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("pagePropertiesName"));
+        QVERIFY(name);
+        name->clear();
+        opened = true;
+        dialog->accept();
+    });
+    const int entries = w.undoStack()->count();
+    properties->trigger();
+    QApplication::processEvents();
+    QVERIFY(opened);
+    QCOMPARE(w.publication()->page(1).title, was);
+    QCOMPARE(w.undoStack()->count(), entries);
+
+    // Double-clicking a page row opens the same window, the way
+    // double-clicking a master edits the master.
+    opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        opened = true;
+        dialog->reject();
+    });
+    Q_EMIT pages->itemDoubleClicked(pages->item(1));
+    QApplication::processEvents();
+    QVERIFY2(opened, "double-clicking a page opened nothing");
 }
 
 void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
@@ -7515,6 +7622,112 @@ void TestWindow::aContentsListAndAnIndexGenerateAndUpdate()
     for (const Text::Paragraph &paragraph : indexStory->paragraphs)
         indexText += paragraph.text + QLatin1Char('\n');
     QVERIFY2(indexText.contains(QStringLiteral("Harbour")), qPrintable(indexText));
+}
+
+/** JAN-257. Rebuilding a generated list had no route through the window at all
+ *  — only the Preflight panel's fix button — while the preflight check itself
+ *  told the reader to "Run Tools ▸ Update Contents and Index", an item that did
+ *  not exist. Both halves are asserted here: the item is in the Tools menu and
+ *  rebuilds a stale list, and the check's own instruction names it. */
+void TestWindow::theToolsMenuRebuildsAStaleContentsList()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The item is appended in code rather than specified, so the test asks the
+    // menu bar for it the way a reader would find it, and not just `action()`.
+    QMenu *tools = w.menuBar()->findChild<QMenu *>(QStringLiteral("tools"),
+                                                   Qt::FindDirectChildrenOnly);
+    QVERIFY(tools);
+    QAction *update = w.action(QStringLiteral("tools.update-contents-and-index"));
+    QVERIFY(update);
+    QCOMPARE(update->text(), QStringLiteral("Update Contents and Index"));
+    QVERIFY2(tools->actions().contains(update), "it should be in the Tools menu");
+    QVERIFY2(update->isEnabled(), "wired, so not dated by markUnimplemented()");
+
+    // On a publication with nothing generated it says so rather than looking
+    // broken, which is the cost of being a menu item and not a fix button.
+    update->trigger();
+    QApplication::processEvents();
+    QVERIFY2(w.hintText().contains(QStringLiteral("no contents list or index")),
+             qPrintable(w.hintText()));
+
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(40, 40, 400, 300));
+    const QString storyId = p->object(frame)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.paragraphs.clear();
+        Text::Paragraph heading;
+        heading.style = QStringLiteral("Heading 1");
+        heading.text = QStringLiteral("The Harbour");
+        heading.normalise();
+        story.paragraphs << heading;
+        p->setStory(story);
+    }
+
+    Content::TocSettings toc = Content::TocSettings::forStyles(p->textStyles());
+    toc.levels.insert(QStringLiteral("Heading 1"), 1);
+    const QString list = p->insertContents(QRectF(40, 380, 400, 160), toc);
+    QVERIFY(!list.isEmpty());
+
+    // Stale it the way editing a heading does.
+    {
+        Text::Story story = *p->story(storyId);
+        story.paragraphs[0].text = QStringLiteral("The Pier");
+        story.paragraphs[0].runs.clear();
+        story.paragraphs[0].normalise();
+        p->setStory(story);
+    }
+    const auto listText = [&] {
+        QString out;
+        for (const Text::Paragraph &paragraph : p->story(p->object(list)->storyId)->paragraphs)
+            out += paragraph.text + QLatin1Char('\n');
+        return out;
+    };
+    QVERIFY2(!listText().contains(QStringLiteral("The Pier")), qPrintable(listText()));
+
+    update->trigger();
+    QApplication::processEvents();
+    QVERIFY2(listText().contains(QStringLiteral("The Pier")), qPrintable(listText()));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Update Contents and Index"));
+
+    // And the preflight check's instruction, which is where a reader is sent
+    // from: the menu path it names has to resolve in this window's menu bar.
+    {
+        // A list that has not been built at all, which is what the check looks
+        // for: `buildContents()` never leaves a frame genuinely empty, so this
+        // is the state a file arrives in rather than one the dialogs make.
+        Text::Story emptied = *p->story(p->object(list)->storyId);
+        emptied.paragraphs.clear();
+        p->setStory(emptied);
+        QVERIFY(p->storyForFrame(list)->isEmpty());
+        const Out::Report report =
+            Out::run(p, Out::Profile::press(),
+                     {QStringLiteral("text.generated-stale")});
+        QVERIFY2(!report.issues.isEmpty(), "the stale list should be reported");
+
+        const QString detail = report.issues.first().detail;
+        QVERIFY2(detail.contains(QStringLiteral("▸")), qPrintable(detail));
+        // "Run Tools ▸ Update Contents and Index." → ("Tools", "Update …")
+        const QStringList path = detail.mid(detail.indexOf(QStringLiteral("Run ")) + 4)
+                                     .chopped(1)
+                                     .split(QStringLiteral(" ▸ "));
+        QCOMPARE(path.size(), 2);
+        QMenu *named = nullptr;
+        for (QAction *a : w.menuBar()->actions())
+            if (a->text() == path.first())
+                named = a->menu();
+        QVERIFY2(named, qPrintable(QStringLiteral("no %1 menu").arg(path.first())));
+        bool found = false;
+        for (QAction *a : named->actions())
+            if (a->text() == path.at(1))
+                found = true;
+        QVERIFY2(found, qPrintable(QStringLiteral("the preflight check sends the reader to "
+                                                  "%1 ▸ %2, which the window has not got")
+                                       .arg(path.first(), path.at(1))));
+    }
 }
 
 void TestWindow::aConnectorKeepsHoldWhenItsShapesMove()
