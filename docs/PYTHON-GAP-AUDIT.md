@@ -422,8 +422,8 @@ offer, not a gate.
 
 And the embedding stayed behind. What is stored is `file:` + the path, as
 `PageObject::link` has stored every kind of target since `P1`; the publication
-gains no asset, which is the last assertion in `tst_window.cpp` ▸
-`theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped`.
+gains no asset, which is the last assertion in
+`tst_window.cpp` ▸ `theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped`.
 
 #### G4 · Centimetres is not one of the units — **closed**, JAN-281
 
@@ -741,7 +741,7 @@ What stands between this audit and the parenthesis, as of 5 December:
 | the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
 | the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged** |
 | **G2** a page cannot be renamed | **open on `main`.** JAN-258 is done and `ae5d65a` does it, but the commit is on `jan-258-page-rename` and was never merged — JAN-268. Verified from the other side in §6.2: `main` has no Page Properties dialog. |
-| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **built**, JAN-279: `App::Migrate::fromPython()`, once, after a backup |
+| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **built**, JAN-279: `App::Migrate::fromPython()`, one-shot, from `main()` |
 | **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **built**, JAN-279, in the same pass |
 | **G3** a file link has to be typed | §4.4 — **built**, JAN-280: *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes |
 | **G4** no centimetres | §4.4 — **built**, JAN-281: `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited |
@@ -749,33 +749,31 @@ What stands between this audit and the parenthesis, as of 5 December:
 | **G6** no screen colour picker | §6.4 — **built**, JAN-282: *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland |
 | **G7** no My Templates folder | §6.4 — **open** |
 
-Three open items, and they are not equal:
+Three open items — G2, G5 and G7 — and they are not equal:
 
-- **The two preference items were the install itself** — `autoUpdate=false`
-  and `units=px` are the only things on this list that change what Jan sees on
-  his first run, and nothing but the install could carry them. JAN-279 does,
-  once and after a backup (§3.1, §3.2).
+- **The two preference items are the install itself.** Nothing else can carry
+  them, and they are the only two things on this list that change what Jan sees
+  on the first run — `autoUpdate=false` and `units=px`. They are the gate.
 - **G2 is finished work that is not in the build** — a cherry-pick, JAN-268,
   and the cheapest item on the list.
 - **G3, G4 and G6 were each a small piece of work, and all three are built.**
   G3 (JAN-280) was the file picker this audit costed it at, and the thing worth
   keeping from it is what was deliberately left out: Python's **Add a File…**
-  embeds the chosen file in the publication, this build's **Browse…** only
-  fills in its path. G4 (JAN-281) was the enum value this audit costed it at,
-  and the measurement worth keeping is what it did *not* need — every units
-  drop-down and every unit-bearing spin box reads the same table, so a sixth
-  unit arrived in all of them with no edit. G6 (JAN-282) was **not** the
-  `grabWindow` this audit costed it at: Jan's session is Wayland, where a
-  client cannot read another client's pixels, so the colour comes through the
-  session's desktop portal — measured against his own, in §6.4.
+  embeds the file, this build's **Browse…** only fills in its path. G4
+  (JAN-281) was the enum value this audit
+  costed it at, and the measurement worth keeping is what it did *not* need:
+  every units drop-down and every unit-bearing spin box reads the same table,
+  so a sixth unit arrived in all of them with no edit. G6 (JAN-282) was not the
+  `grabWindow` this audit guessed at: Jan's session is Wayland, where a client
+  cannot read another client's pixels, so it goes through the desktop portal —
+  measured against his own, in §6.4.
 - **G5 and G7 are decisions before they are work**, because both are features
   this build chose not to have. Whether *chose* is the right word there is
   Jan's to say, not mine.
 
-Not one of them loses Jan any **data** at the swap, and that is the thing
-worth being clear about: "nothing may be lost silently" now comes down to one
-unmerged commit and two affordances — G5 and G7, and both of those are
-decisions before they are work.
+Not one of the eight loses Jan any **data** at the swap, and that is the thing
+worth being clear about: "nothing may be lost silently" comes down to two
+renamed preference keys, one unmerged commit and four affordances.
 
 Until they are settled the Python entry stays visible and this build keeps its
 own name. The install itself is JAN-260.
