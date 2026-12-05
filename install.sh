@@ -12,6 +12,11 @@
 #   ./install.sh --uninstall  remove everything this script installs
 #   ./install.sh --help       this text
 #
+# The binary it installs comes from a build tree, which is handed to it rather
+# than assumed: `--build-dir <dir>`, or `PAGEDESIGNER_BUILD_DIR` in the
+# environment, defaulting to `<source>/build`. Out-of-tree builds are the normal
+# thing when two branches of this repository are being built at once (JAN-298).
+#
 # The name. "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 # Python build in just-a-collection-of-apps. **Two entries with one name is
 # worse than no entry at all**, so by default this one is labelled "(rebuild)"
@@ -46,16 +51,22 @@ WHERE=0
 UNINSTALL=0
 REPLACE=0
 RESTORE=0
-for arg in "$@"; do
-    case "$arg" in
+# The build tree. `<source>/build` is the default, not the only answer: a test
+# run by ctest knows its own binary directory and nothing else does (JAN-298).
+BUILD="${PAGEDESIGNER_BUILD_DIR:-$SRC/build}"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --check) CHECK=1 ;;
         --where) WHERE=1 ;;
         --uninstall) UNINSTALL=1 ;;
         --replace|--replace-pagecreator) REPLACE=1 ;;
         --restore|--restore-pagecreator) RESTORE=1 ;;
-        -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) die "unknown option: $arg (try --help)" ;;
+        --build-dir) [ "$#" -ge 2 ] || die "--build-dir needs a directory"; BUILD="$2"; shift ;;
+        --build-dir=*) BUILD="${1#--build-dir=}" ;;
+        -h|--help) sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "unknown option: $1 (try --help)" ;;
     esac
+    shift
 done
 
 # A reference build (--check) runs this same script into a throwaway tree, so
@@ -92,7 +103,7 @@ PYTHON_DESKTOP="$APPS/pagecreator.desktop"
 HIDDEN_BY="X-PAGEdesigner-Hidden-By=pagedesigner"
 SIZES=(32 48 64 128 256)
 VERSION="$(cat "$SRC/VERSION")"
-EXE="$SRC/build/app/$ID"
+EXE="$BUILD/app/$ID"
 
 # Ask the installed binary where it keeps its files, under the roots the
 # SESSION resolves rather than this shell's. Offscreen, because QApplication
@@ -139,6 +150,10 @@ if [ "$WHERE" = 1 ]; then
     printf '  %-14s %s\n' 'file types' "$MIME/packages/$ID.xml"
     printf '  %-14s %s\n' 'icons'     "$ICONS/<size>/apps/$ID.png"
     printf '  %-14s %s\n' 'fonts'     "$FONTDIR"
+    echo
+    # Where the binary is taken *from*, which is the one path here that is not a
+    # destination — and the one a run from an out-of-tree build has to see.
+    printf '  %-14s %s\n' 'binary'    "$EXE"
     echo
     # This script writes no settings at all; the application does, through
     # QStandardPaths. Asking the installed binary is the only honest way to say
@@ -206,9 +221,10 @@ if [ "$CHECK" = 1 ]; then
     trap 'rm -rf "$WORK"' EXIT
 
     if [ ! -x "$EXE" ]; then
-        STALE+=("$EXE is not built — run: cmake --build build")
+        STALE+=("$EXE is not built — run: cmake --build $BUILD")
     else
         if ! PAGEDESIGNER_REFERENCE_BUILD=1 \
+             PAGEDESIGNER_BUILD_DIR="$BUILD" \
              XDG_SESSION_PATHS_HOME="$WORK" \
              XDG_SESSION_PATHS_XDG_CONFIG_HOME="$WORK/config" \
              XDG_SESSION_PATHS_XDG_DATA_HOME="$WORK/share" \
@@ -320,7 +336,8 @@ fi
 # -------------------------------------------------------------------- install
 
 [ -x "$EXE" ] || die "$EXE is not built. Run:
-     cmake -S . -B build && cmake --build build"
+     cmake -S $SRC -B $BUILD && cmake --build $BUILD
+   or point this at the build tree you have:  --build-dir <dir>"
 
 if [ -z "$REFERENCE" ]; then
     printf '%s %s — installing for your session:\n' "$LABEL" "$VERSION"
