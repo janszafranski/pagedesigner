@@ -30,6 +30,12 @@ export XDG_SESSION_PATHS_XDG_CONFIG_HOME="$WORK/config"
 export XDG_SESSION_PATHS_XDG_DATA_HOME="$WORK/share"
 export XDG_SESSION_PATHS_BIN_DIR="$WORK/bin"
 
+# And the build tree is the one ctest gave us, not `<source>/build`. Without
+# this the whole test only passes from a single build directory, which is a test
+# that gets ignored — two branches of this repository being built at once is the
+# ordinary case (JAN-298).
+export PAGEDESIGNER_BUILD_DIR="$BUILD"
+
 # ---------------------------------------------------------------------- --help
 bash "$SRC/install.sh" --help | grep -q -- '--where' || fail "--help does not mention --where"
 ok "--help"
@@ -53,6 +59,20 @@ for what in command payload menu icons fonts; do
 done
 printf '%s\n' "$WHERE" | grep -q 'source: the' || fail "--where does not say which resolver it used"
 ok "--where resolves into the session it was given"
+
+# ------------------------------------------------------- where the binary is from
+# The three ways of naming the build tree, checked against --where because it is
+# the one that costs nothing: the environment (set above), the flag, and the
+# `<source>/build` default when neither is given.
+printf '%s\n' "$WHERE" | grep -q "^  binary  *$BUILD/app/pagedesigner$" \
+    || fail "--where does not take the build tree from PAGEDESIGNER_BUILD_DIR"
+bash "$SRC/install.sh" --build-dir /nonexistent-build --where \
+    | grep -q '^  binary  */nonexistent-build/app/pagedesigner$' \
+    || fail "--build-dir does not override PAGEDESIGNER_BUILD_DIR"
+env -u PAGEDESIGNER_BUILD_DIR bash "$SRC/install.sh" --where \
+    | grep -q "^  binary  *$SRC/build/app/pagedesigner$" \
+    || fail "with neither given, the build tree is not <source>/build"
+ok "the build tree is handed in, and defaults to <source>/build"
 
 # The vendored resolver is a fallback, not a fork. When the collection is on
 # this machine the two have to be identical, or the fallback is a different

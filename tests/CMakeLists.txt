@@ -28,5 +28,10 @@ if(PAGEDESIGNER_BUILD_APP)
     add_test(NAME install-destinations
              COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/install-test.sh
                      ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
-    set_tests_properties(install-destinations PROPERTIES TIMEOUT 300)
+    # The build tree is handed to the installer rather than assumed, so this
+    # passes from any binary directory and not only from <source>/build
+    # (JAN-298). Seven real installs, each updating the desktop, MIME, icon and
+    # font caches: a minute on an idle machine, and several on one that is also
+    # compiling — which is exactly when out-of-tree builds happen.
+    set_tests_properties(install-destinations PROPERTIES TIMEOUT 900)
 endif()

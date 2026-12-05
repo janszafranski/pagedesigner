@@ -336,6 +336,11 @@ cmake -S . -B build && cmake --build build
 ./uninstall.sh              # take it away, and leave your work
 ```
 
+The binary comes from `build/` unless you say otherwise — `./install.sh
+--build-dir <dir>`, or `PAGEDESIGNER_BUILD_DIR` in the environment. `ctest`
+passes its own binary directory in that way, so `ctest -R install-destinations`
+passes from an out-of-tree build and not only from `<source>/build`.
+
 **The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 Python build. Two entries with one name is worse than no entry at all, so this
 one installs as *"(rebuild)"* and leaves the Python one exactly as it is until
