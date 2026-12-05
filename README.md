@@ -336,6 +336,11 @@ cmake -S . -B build && cmake --build build
 ./uninstall.sh              # take it away, and leave your work
 ```
 
+The binary comes from `build/` unless you say otherwise — `./install.sh
+--build-dir <dir>`, or `PAGEDESIGNER_BUILD_DIR` in the environment. `ctest`
+passes its own binary directory in that way, so `ctest -R install-destinations`
+passes from an out-of-tree build and not only from `<source>/build`.
+
 **The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 Python build. Two entries with one name is worse than no entry at all, so this
 one installs as *"(rebuild)"* and leaves the Python one exactly as it is until
@@ -384,10 +389,44 @@ session's own directories, and `ctest -R guides-portable` runs the lint again
 under a different `$HOME` and different XDG directories. `pagedesigner
 --paths` and **Tools ▸ Options ▸ Where** are where the resolved answer lives.
 
+That includes the two PDFs, which are the files `install.sh` actually installs.
+Qt stamps the clock into a finished PDF, and numbers its embedded font subsets
+in the order of a hash table the OS seeds afresh every run — so the same guide
+printed twice used to differ in most of its bytes, which left the lint nothing
+to compare and committed a fifth of a megabyte of binary on every regeneration.
+Both are pinned, so regenerating the guides without changing them now leaves
+`git status` empty and a stale PDF fails `guides-lint` exactly as a stale HTML
+file does.
+
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,
 so a reader of the repository can see what the spec resolves to without
 building it.
+
+## Committing
+
+Work goes on a branch named after its issue and lands on `main` by merge, and
+there is a hook in the repository that holds to it:
+
+```sh
+tools/githooks/install.sh    # once per clone, and again after a hook changes
+```
+
+It installs `tools/githooks/pre-commit`, which refuses a direct commit onto
+`main`. Branch commits and merges are untouched — git runs `pre-merge-commit`
+for a merge, so landing a reviewed branch still works — and `git commit
+--no-verify` is there when you mean it.
+
+It is worth one sentence on why that hook is *copied* into the repository's
+`hooks` directory rather than pointed at with `core.hooksPath`. A relative
+`core.hooksPath` resolves against each worktree's own checked-out tree, so the
+guard would exist only on the branches that happen to contain it, and would be
+missing exactly where it is wanted — on a worktree sitting on `main`. The
+copy applies to every worktree whatever each has checked out. Measured both
+ways on JAN-301.
+
+Six unreviewed commits reached a workspace's `main` in ninety minutes on
+5 December 2026, which is what the guard is for (JAN-290, JAN-301).
 
 ## Why a rebuild and not a patch
 
@@ -486,6 +525,7 @@ just-a-pagedesigner/
 ├── spec/                 ui-spec.json, tokens.json — generated     (P0)
 ├── tests/                tst_spec.cpp — the generators' own test   (P0)
 └── tools/
+    ├── githooks/         the commit guard, and its installer
     ├── icongen/          the icon geometry table and its emitter   (P0)
     ├── ppp-read.py       the Serif reader, as a helper process     (P1)
     └── specgen/          docs/*.md -> spec/*.json, and the lints   (P0)

@@ -340,6 +340,10 @@ private:
     void insertPictureFromLibrary();
     void insertEmptyPictureFrame();
     void insertPictureFromScanner();
+    /** Insert ▸ Picture ▸ Create with AI…, and the Assets panel's AI Image
+     *  button: ask for the description, then createPictureWithAi(). Both ways
+     *  in are this one method, because they are one feature. */
+    void createPictureWithAiDialog();
     void insertQrCode();
     /** §9.16's AutoFlow Pictures: choose several files and fill the empty
      *  frames with them. */
@@ -493,6 +497,18 @@ public:
      *  Returns the copy's path. The test drives it; so does Save, which
      *  clears it. */
     QString writeRecoveryCopy();
+
+    /** Create with AI (docs/CARRY-OVER.md §1): make a picture from @a prompt
+     *  and put it where §9.17's Replace Picture would put one — into the
+     *  selected picture frame, or on the page when no frame is selected.
+     *  Returns the object's id, or empty with the sentence to show in
+     *  @a error.
+     *
+     *  The prompt is a parameter and the failure comes back rather than being
+     *  shown, so that the test drives the whole route — both ways in — with no
+     *  dialog and no network. `createPictureWithAiDialog()` is the three lines
+     *  that ask for the prompt and show the message. */
+    QString createPictureWithAi(const QString &prompt, QString *error = nullptr);
 
     /** The three overlays, for the test. */
     RailOverlay *assetsOverlay() const { return m_assetsOverlay; }

@@ -985,6 +985,12 @@
             },
             {
               "kind": "item",
+              "label": "Create with AI…",
+              "id": "create-with-ai",
+              "shortcut": null
+            },
+            {
+              "kind": "item",
               "label": "Empty Picture Frame",
               "id": "empty-picture-frame",
               "shortcut": null
@@ -11742,6 +11748,15 @@
             ]
           },
           {
+            "label": "Pick from Screen",
+            "type": "btn",
+            "count": 1,
+            "values": "the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h`",
+            "icons": [
+              "act-pick-from-screen"
+            ]
+          },
+          {
             "label": "Picked Colours",
             "type": "grid",
             "count": 1,
@@ -12413,6 +12428,15 @@
             ]
           },
           {
+            "label": "AI Image…",
+            "type": "btn",
+            "count": 1,
+            "values": "describe a picture and have one made — CARRY-OVER §1, the Python app's own Assets-panel button; the same command as Insert ▸ Picture ▸ Create with AI…",
+            "icons": [
+              "tool-picture"
+            ]
+          },
+          {
             "label": "Insert",
             "type": "btn",
             "count": 1,
@@ -12537,7 +12561,7 @@
   },
   "panelCounts": {
     "panels": 21,
-    "panelControls": 206
+    "panelControls": 208
   },
   "statusBar": [
     {
@@ -12987,7 +13011,7 @@
       "window": "Colour Selector",
       "openedFrom": "More Colours… in any colour popup, the Colour panel",
       "phase": "P6",
-      "shape": "one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours and an out-of-gamut mark"
+      "shape": "one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours, an out-of-gamut mark and **Pick from Screen** — the sampled colour arrives in whichever model the dialog is on"
     },
     {
       "section": "14.34",
@@ -13043,7 +13067,7 @@
       "window": "Hyperlink",
       "openedFrom": "Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32",
       "phase": "M",
-      "shape": "§9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink"
+      "shape": "§9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink — and a Browse… beside the target for the File kind, which fills in a path and does not embed the file"
     },
     {
       "section": "14.42",
@@ -13054,10 +13078,10 @@
     }
   ],
   "counts": {
-    "menuItems": 293,
+    "menuItems": 294,
     "contextToolbars": 35,
     "contextControls": 429,
     "toolsRailSlots": 19,
-    "iconsNamed": 400
+    "iconsNamed": 401
   }
 }

@@ -39,18 +39,24 @@
 #include "doc/PagcFile.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHashSeed>
 #include <QPageSize>
 #include <QPdfWriter>
+#include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTextDocument>
 #include <QTextStream>
+#include <QUuid>
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 
 namespace {
 
@@ -601,33 +607,135 @@ bool writeFile(const QString &path, const QString &text, QString *error)
     return true;
 }
 
+/** The one date in a generated guide that is not a fact about the guide.
+ *
+ *  `QPdfWriter` stamps the clock into a finished file in five places — the Info
+ *  dictionary's `/CreationDate` and `/ModDate`, and `xmp:CreateDate`,
+ *  `xmp:ModifyDate` and `xmp:MetadataDate` in the XMP packet — and offers no
+ *  hook for any of them. A guide carrying the clock is a guide that is never
+ *  byte-identical twice, which leaves `--check` nothing to compare and commits
+ *  a fifth of a megabyte of binary on every regeneration for no change at all
+ *  (JAN-213).
+ *
+ *  So it is pinned, and pinned to a constant here rather than to anything the
+ *  environment offers: `SOURCE_DATE_EPOCH` is the convention for build output,
+ *  but these two files are *committed*, and honouring it would make the
+ *  committed bytes a function of whoever last exported them — the same session
+ *  dependency JAN-211 took out of the HTML. The date a reader wants is the
+ *  version, and that is on the guide's own title page.
+ *
+ *  Both forms are fixed-width, which is what lets them be rewritten in place:
+ *  no `/Length` and no xref offset moves, so the file needs no reserialising. */
+constexpr auto kPinnedInfoDate = "D:20260101000000Z";         // 17 bytes
+constexpr auto kPinnedXmpDate = "2026-01-01T00:00:00+00:00";  // 25 bytes
+
+/** The clock stamps in a finished PDF, replaced by the pinned date.
+ *
+ *  The patterns are anchored to the keys Qt writes them under, so no byte of a
+ *  compressed stream that happens to read like a date is touched, and they
+ *  match the UTC spelling only: `D:…+01'00'` is six bytes longer than `D:…Z`
+ *  and would move every offset after it. `main()` pins `TZ` for that reason,
+ *  and a pattern that then matches nothing is a failed build rather than a PDF
+ *  whose xref table is a lie. */
+bool pinDates(const QString &path, QString *error)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadWrite)) {
+        *error = QStringLiteral("%1: %2").arg(path, f.errorString());
+        return false;
+    }
+    // Latin-1 round-trips every byte value, so this is exact on binary.
+    QString pdf = QString::fromLatin1(f.readAll());
+    const qsizetype size = pdf.size();
+
+    struct Stamp
+    {
+        QRegularExpression pattern;
+        QString pinned;
+    };
+    const Stamp stamps[] = {
+        {QRegularExpression(QStringLiteral(R"(/(CreationDate|ModDate) \(D:\d{14}Z\))")),
+         QStringLiteral("/\\1 (%1)").arg(QLatin1StringView(kPinnedInfoDate))},
+        {QRegularExpression(QStringLiteral(
+             R"((xmp:(?:Create|Modify|Metadata)Date=")\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00)")),
+         QStringLiteral("\\1%1").arg(QLatin1StringView(kPinnedXmpDate))},
+    };
+    for (const Stamp &stamp : stamps) {
+        if (!stamp.pattern.match(pdf).hasMatch()) {
+            *error = QStringLiteral(
+                         "%1: no timestamp matching /%2/ to pin. Qt writes PDF dates in "
+                         "local time, so this is what a session outside UTC looks like; "
+                         "guidegen pins TZ=UTC in main() and something has got past it.")
+                         .arg(path, stamp.pattern.pattern());
+            return false;
+        }
+        pdf.replace(stamp.pattern, stamp.pinned);
+    }
+    // Fixed-width by construction; asserted because getting it wrong would
+    // invalidate every xref offset past the Info dictionary, and a PDF reader
+    // would be the first thing to notice.
+    if (pdf.size() != size) {
+        *error = QStringLiteral("%1: pinning the date changed its length by %2 bytes")
+                     .arg(path)
+                     .arg(pdf.size() - size);
+        return false;
+    }
+    f.seek(0);
+    f.write(pdf.toLatin1());
+    return true;
+}
+
 /** The same HTML, printed. `QTextDocument` understands the subset this guide
  *  is written in, and `QPdfWriter` is the same Qt the application links — so
  *  the PDF needs nothing on the machine that the application does not already
- *  need. */
+ *  need.
+ *
+ *  A pure function of `html`, `title` and the fonts: see `pinDates()` for the
+ *  clock, and the `setDocumentId()` call below for the other thing Qt would
+ *  otherwise make up fresh each run. */
 bool writePdf(const QString &path, const QString &html, const QString &title,
               QString *error)
 {
     QDir().mkpath(QFileInfo(path).absolutePath());
-    QPdfWriter writer(path);
-    writer.setPageSize(QPageSize(QPageSize::A4));
-    writer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout::Millimeter);
-    writer.setTitle(title);
-    writer.setCreator(QStringLiteral("just a... PAGEdesigner %1 (tools/guidegen)")
-                          .arg(QStringLiteral(PAGEDESIGNER_VERSION)));
-    QTextDocument document;
-    document.setHtml(html);
-    // Deliberately **not** setPageSize(): a QTextDocument that has been given
-    // one is already paginated and print() lays it out as-is, at whatever that
-    // size was — and the device's own width is in 1200-dpi units, so the guide
-    // came out as three enormous pages. Left unset, print() paginates to the
-    // writer's A4.
-    document.print(&writer);
+    {
+        QPdfWriter writer(path);
+        writer.setPageSize(QPageSize(QPageSize::A4));
+        writer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout::Millimeter);
+        writer.setTitle(title);
+        writer.setCreator(QStringLiteral("just a... PAGEdesigner %1 (tools/guidegen)")
+                              .arg(QStringLiteral(PAGEDESIGNER_VERSION)));
+        // Left to itself Qt mints a random UUID per run, for the XMP packet's
+        // `xmpMM:DocumentID` and for the trailer's `/ID`. The identifier is
+        // meant to say *which version of this document* this is, so it is the
+        // document: an MD5 of the HTML, which is 16 bytes and so is a UUID
+        // already. Same guide, same id; changed guide, changed id.
+        writer.setDocumentId(QUuid::fromRfc4122(
+            QCryptographicHash::hash(html.toUtf8(), QCryptographicHash::Md5)));
+        QTextDocument document;
+        document.setHtml(html);
+        // Deliberately **not** setPageSize(): a QTextDocument that has been given
+        // one is already paginated and print() lays it out as-is, at whatever that
+        // size was — and the device's own width is in 1200-dpi units, so the guide
+        // came out as three enormous pages. Left unset, print() paginates to the
+        // writer's A4.
+        document.print(&writer);
+    }
+    // Scoped, because the writer flushes the xref table and the trailer from
+    // its destructor: there is no finished file to pin a date in until here.
     if (!QFileInfo(path).isFile() || QFileInfo(path).size() == 0) {
         *error = QStringLiteral("%1 came out empty").arg(path);
         return false;
     }
-    return true;
+    return pinDates(path, error);
+}
+
+/** The bytes of a file, or nothing when it cannot be read. */
+std::optional<QByteArray> contents(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    return f.readAll();
 }
 
 } // namespace
@@ -637,6 +745,20 @@ int main(int argc, char *argv[])
     // QGuiApplication and not QCoreApplication: QTextDocument lays text out,
     // which needs a font database. Offscreen, so this runs with no display.
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    // UTC, before Qt can read the zone: `QPdfWriter` writes its dates in local
+    // time, and `D:20260101000000+01'00'` is six bytes wider than the same
+    // instant as `D:20260101000000Z`. Pinning the zone is what keeps the stamp
+    // a fixed width, which is what lets `pinDates()` rewrite it in place. Here
+    // and not in the `guides` target's environment because a guide regenerated
+    // by hand has to come out the same as one regenerated by the build.
+    qputenv("TZ", "UTC");
+    // The font objects in a PDF are written in the order `QPdfEngine` walks its
+    // own QHash of them, and Qt seeds every QHash from the OS at startup — so
+    // the same guide printed twice came out with its font subsets numbered
+    // differently, which moved 35039 of quickstart.pdf's 44901 bytes between
+    // two runs of identical content. This is the larger half of JAN-213: the
+    // date was never the only thing making the file unrepeatable.
+    QHashSeed::setDeterministicGlobalSeed();
     QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator"));
     QCoreApplication::setApplicationName(QStringLiteral("PAGEdesigner"));
@@ -783,29 +905,56 @@ int main(int argc, char *argv[])
     }
 
     if (check) {
-        // The lint: the guide on disk is the guide this build would write. It
-        // only checks the HTML — a PDF carries a creation date and so is never
-        // byte-identical twice, which would make a check of it a check of the
-        // clock.
+        // The lint: all four guides on disk are the guides this build would
+        // write. The PDFs are in it because they are now a pure function of the
+        // repository — see `pinDates()`. Before JAN-213 they were not, and so
+        // the two files `install.sh` actually installs were the two nothing
+        // checked: a stale or hand-edited PDF passed every test there was.
+        const QString stale =
+            QStringLiteral(" is not what this build would write. Run: cmake --build "
+                           "build --target guides\n");
+        const QString missing =
+            QStringLiteral(" is missing. Run: cmake --build build --target guides\n");
+        // The fresh PDFs go somewhere that is not the repository: a `--check`
+        // that wrote to docs/guide/ would make the tree dirty to prove it was
+        // clean.
+        QTemporaryDir scratch;
+        if (!scratch.isValid()) {
+            QTextStream(stderr)
+                << "guidegen --check: " << scratch.errorString() << '\n';
+            return 1;
+        }
         for (const auto &document : documents) {
-            const QString path =
+            const QString html =
                 QStringLiteral("%1/%2.html").arg(directory, document.stem);
-            QFile f(path);
-            if (!f.open(QIODevice::ReadOnly)) {
-                QTextStream(stderr)
-                    << "guidegen --check: " << path
-                    << " is missing. Run: cmake --build build --target guides\n";
+            const std::optional<QByteArray> committedHtml = contents(html);
+            if (!committedHtml) {
+                QTextStream(stderr) << "guidegen --check: " << html << missing;
                 return 1;
             }
-            if (QString::fromUtf8(f.readAll()) != document.html) {
-                QTextStream(stderr)
-                    << "guidegen --check: " << path
-                    << " is not what this build would write. Run: cmake --build build "
-                       "--target guides\n";
+            if (QString::fromUtf8(*committedHtml) != document.html) {
+                QTextStream(stderr) << "guidegen --check: " << html << stale;
+                return 1;
+            }
+
+            const QString pdf = QStringLiteral("%1/%2.pdf").arg(directory, document.stem);
+            const std::optional<QByteArray> committedPdf = contents(pdf);
+            if (!committedPdf) {
+                QTextStream(stderr) << "guidegen --check: " << pdf << missing;
+                return 1;
+            }
+            const QString fresh =
+                scratch.filePath(QStringLiteral("%1.pdf").arg(document.stem));
+            if (!writePdf(fresh, document.html, document.title, &error)) {
+                QTextStream(stderr) << "guidegen --check: " << error << '\n';
+                return 1;
+            }
+            if (contents(fresh) != committedPdf) {
+                QTextStream(stderr) << "guidegen --check: " << pdf << stale;
                 return 1;
             }
         }
-        QTextStream(stdout) << "guidegen: both guides are current\n";
+        QTextStream(stdout) << "guidegen: both guides are current, HTML and PDF\n";
         return 0;
     }
 

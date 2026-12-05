@@ -5,6 +5,7 @@
 #include "../doc/UndoStack.h"
 #include "Render.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -73,6 +74,16 @@ void PagesPanel::build()
     m_pages->setMovement(QListView::Snap);
     m_pages->setDragDropMode(QAbstractItemView::InternalMove);
     m_pages->setDefaultDropAction(Qt::MoveAction);
+    // Right-click a page for Page Properties — the Python PAGEdesigner's
+    // Format ▸ Page Properties…, which is where a page is renamed. The strip is
+    // where the name is shown, so it is where the name is edited; Qt builds the
+    // menu from the widget's own actions.
+    m_pages->setContextMenuPolicy(Qt::ActionsContextMenu);
+    auto *properties = new QAction(QStringLiteral("Page Properties…"), m_pages);
+    properties->setObjectName(QStringLiteral("panel:pages:pageProperties"));
+    connect(properties, &QAction::triggered, this,
+            [this] { Q_EMIT pagePropertiesRequested(); });
+    m_pages->addAction(properties);
 
     // The specification's divider between the two strips.
     auto *split = new QSplitter(Qt::Vertical, this);
@@ -259,6 +270,10 @@ void PagesPanel::build()
         if (item)
             Q_EMIT masterEditRequested(item->data(Qt::UserRole).toString());
     });
+    // Double-clicking a master edits it, so double-clicking a page opens the
+    // one window a page has. currentRowChanged has already made it current.
+    connect(m_pages, &QListWidget::itemDoubleClicked, this,
+            [this] { Q_EMIT pagePropertiesRequested(); });
 
     // The drag put the row somewhere else; move the *page* to match, then let
     // refresh() rebuild the strip from the publication. Both happen *after*
@@ -318,6 +333,18 @@ QString PagesPanel::pageLabel(int index) const
     const QString number = m_publication->pageNumberText(index);
     return badge.isEmpty() ? number
                            : QStringLiteral("%1 \u00B7 %2").arg(number, badge);
+}
+
+QString PagesPanel::pageTooltip(int index) const
+{
+    if (!m_publication || index < 0 || index >= m_publication->pageCount())
+        return {};
+    const Doc::Page &page = m_publication->page(index);
+    return page.masterIds.size() > 1
+               ? QStringLiteral("%1 — %2 masters")
+                     .arg(page.title)
+                     .arg(page.masterIds.size())
+               : page.title;
 }
 
 QSize PagesPanel::thumbnailSize() const
@@ -401,8 +428,13 @@ void PagesPanel::refresh()
     m_pageIds = ids;
 
     if (samePages) {
-        for (int i = 0; i < m_pages->count(); ++i)
+        for (int i = 0; i < m_pages->count(); ++i) {
             m_pages->item(i)->setText(pageLabel(i));
+            // Renaming a page changes no page id, so this is the branch a
+            // rename comes down: the name lives in the tooltip and it has to
+            // follow here too, not only in the rebuild below.
+            m_pages->item(i)->setToolTip(pageTooltip(i));
+        }
         if (editing.isEmpty())
             m_pages->setCurrentRow(m_publication->currentPageIndex());
         const QSignalBlocker blockAssign(m_assign);
@@ -423,11 +455,7 @@ void PagesPanel::refresh()
         auto *item = new QListWidgetItem(pageLabel(i), m_pages);
         item->setData(Qt::UserRole, page.id);
         item->setIcon(QIcon(QPixmap::fromImage(Render::thumbnail(m_publication, i, size))));
-        item->setToolTip(page.masterIds.size() > 1
-                             ? QStringLiteral("%1 — %2 masters")
-                                   .arg(page.title)
-                                   .arg(page.masterIds.size())
-                             : page.title);
+        item->setToolTip(pageTooltip(i));
     }
     if (editing.isEmpty()) {
         m_pages->setCurrentRow(m_publication->currentPageIndex());

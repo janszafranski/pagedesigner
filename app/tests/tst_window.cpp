@@ -31,6 +31,9 @@
 #include "ui/PictureDialogs.h"
 #include "ui/Render.h"
 #include "ui/Ruler.h"
+#include "out/PictureExport.h"
+#include "pic/AiImage.h"
+#include "ui/ScreenColour.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
 #include "ui/TextDialogs.h"
@@ -51,7 +54,9 @@
 #include "text/Placeholder.h"
 
 #include <QAction>
+#include <QBuffer>
 #include <QCheckBox>
+#include <QHostAddress>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
@@ -72,6 +77,8 @@
 #include <QSignalSpy>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QAbstractItemModel>
 #include <QDialog>
 #include <QMouseEvent>
@@ -163,6 +170,7 @@ private Q_SLOTS:
 
     // --- P2: pages, masters, layers, guides and snapping ---
     void thePagesPanelIsAReadWritePanel();
+    void aPageIsRenamedFromThePagesPanel();
     void theLayersPanelShowsLocksAndReordersLayers();
     void draggingFromARulerMakesAGuide();
     void theGuideToolSelectsMovesAndDeletesGuides();
@@ -218,6 +226,7 @@ private Q_SLOTS:
     void everyCanvasGestureIsOneUndoEntry();
     void theModalObjectDialogsAreOneUndoEntryEach();
     void theHyperlinkToolBarAndManagerGiveAndListEveryLink();
+    void theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped();
     void everyHyperlinkKindReachesThePublishedPdf();
     void insertPlacePdfPutsAPdfPageOnThePageAtItsTrueSize();
     void docxAndOdtImportTheirWordsIntoAFrame();
@@ -232,6 +241,8 @@ private Q_SLOTS:
     void aQrCodeDrawsItsOwnModulesOnThePage();
     void theImagesPanelAndItsReportSayWhatWillGoWrong();
     void theFourPictureDialogsAreOneUndoEntryEach();
+    void createWithAiPlacesAPictureByBothRoutes();
+    void createWithAiWithNoNetworkSaysSoAndChangesNothing();
     void sectionGRendersItsOwnPage();
 
     // --- colour, fills, transparency and effects (parity H) ---
@@ -1624,6 +1635,25 @@ void TestWindow::changingTheUnitChangesTheReadout()
     QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("141.7")),
              qPrintable(w.statusText(QStringLiteral("Selection size"))));
     QCOMPARE(w.publication()->object(id)->box, o.box);
+
+    // Centimetres, the unit PagePlus itself defaults to (G4). The drop-down
+    // carries it because it is built from `Units::all()` and not from a list
+    // of its own, and the readout states it because it asks the same table for
+    // the suffix and the decimals — which is the JAN-259 failure mode, from
+    // the other side.
+    const int cm = units->findData(int(Units::Unit::Centimetres));
+    QVERIFY(cm >= 0);
+    QCOMPARE(units->itemText(cm), QStringLiteral("cm"));
+    units->setCurrentIndex(cm);
+    Q_EMIT units->activated(cm);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->unit(), Units::Unit::Centimetres);
+    // 50 mm is 5 cm, to the hundredth of a millimetre a cm field carries.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("5.000")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).endsWith(QStringLiteral("cm")));
+    QCOMPARE(w.publication()->object(id)->box, o.box);
 }
 
 void TestWindow::thePublicationScaleIsSetInSetupAndReadEverywhere()
@@ -1948,6 +1978,111 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     w.action(QStringLiteral("edit.undo"))->trigger();
     QApplication::processEvents();
     QCOMPARE(w.publication()->masterForPage(0)->id, w.publication()->masters().first().id);
+}
+
+void TestWindow::aPageIsRenamedFromThePagesPanel()
+{
+    // A page keeps the name it was created with unless something can change it,
+    // and until now nothing in this build reached `setPageTitle()` — the model
+    // has carried the name, saved it and shown it since the pages work landed,
+    // and no window wrote to it — the Python-vs-Qt gap audit's finding G2.
+    // This drives the rename the way a person does: the Pages panel's context
+    // item, the dialog it opens, and then the two places the name shows.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
+    QVERIFY(pages);
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    QVERIFY(newPage);
+    newPage->click();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->pageCount(), 2);
+    QCOMPARE(w.publication()->currentPageIndex(), 1);
+
+    // The strip offers it on a right-click: Qt builds that menu out of the
+    // widget's own actions, so the policy and the action are the menu.
+    QCOMPARE(pages->contextMenuPolicy(), Qt::ActionsContextMenu);
+    auto *properties = w.findChild<QAction *>(QStringLiteral("panel:pages:pageProperties"));
+    QVERIFY(properties);
+    QVERIFY(pages->actions().contains(properties));
+
+    const QString was = w.publication()->page(1).title;
+    QVERIFY(!was.isEmpty());
+    QCOMPARE(pages->item(1)->toolTip(), was);
+
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("pagePropertiesName"));
+        QVERIFY(name);
+        QCOMPARE(name->text(), was);
+        name->setText(QStringLiteral("Contents"));
+        opened = true;
+        dialog->accept();
+    });
+    properties->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Page Properties never opened");
+    QCOMPARE(w.publication()->page(1).title, QStringLiteral("Contents"));
+
+    // The panel's strip is where the name is shown, so it follows. The row
+    // label is still the page number and its master's badge — a rename changes
+    // no page id, which is the branch of refresh() this exercises.
+    QCOMPARE(pages->item(1)->toolTip(), QStringLiteral("Contents"));
+    QVERIFY2(pages->item(1)->text().startsWith(w.publication()->pageNumberText(1)),
+             qPrintable(pages->item(1)->text()));
+    QVERIFY(!pages->item(1)->text().contains(QStringLiteral("Contents")));
+
+    // And §13's bar follows, on the field the page number is typed into: the
+    // status bar has no segment of its own for a page's name.
+    auto *number = w.findChild<QSpinBox *>(QStringLiteral("statusPageNumber"));
+    QVERIFY(number);
+    QVERIFY2(number->toolTip().contains(QStringLiteral("Contents")),
+             qPrintable(number->toolTip()));
+
+    // One named undo entry, like every other model change.
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rename Page"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->page(1).title, was);
+    QCOMPARE(pages->item(1)->toolTip(), was);
+    QVERIFY2(number->toolTip().contains(was), qPrintable(number->toolTip()));
+
+    // Cancelling changes nothing, and neither does emptying the field: every
+    // page has a name from the moment it is added.
+    opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("pagePropertiesName"));
+        QVERIFY(name);
+        name->clear();
+        opened = true;
+        dialog->accept();
+    });
+    const int entries = w.undoStack()->count();
+    properties->trigger();
+    QApplication::processEvents();
+    QVERIFY(opened);
+    QCOMPARE(w.publication()->page(1).title, was);
+    QCOMPARE(w.undoStack()->count(), entries);
+
+    // Double-clicking a page row opens the same window, the way
+    // double-clicking a master edits the master.
+    opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pagePropertiesDialog"));
+        QVERIFY(dialog);
+        opened = true;
+        dialog->reject();
+    });
+    Q_EMIT pages->itemDoubleClicked(pages->item(1));
+    QApplication::processEvents();
+    QVERIFY2(opened, "double-clicking a page opened nothing");
 }
 
 void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
@@ -5289,6 +5424,106 @@ void TestWindow::theHyperlinkToolBarAndManagerGiveAndListEveryLink()
     QCOMPARE(p->hyperlinks().size(), 1);
 }
 
+void TestWindow::theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped()
+{
+    // §4.4's G3. `LinkKind::File` could always hold a path; what it could not
+    // do was offer to find one, and a path that has to be typed is a path
+    // typed wrong. Python's hyperlink dialog has had its "Add a File…" since
+    // it had the kind.
+    //
+    // What is *not* carried across is what that button does next: Python reads
+    // the file and stores its bytes in the publication as a base64 `data:`
+    // asset, which is the WEBcreator inheritance JAN-249 excluded. The last
+    // two assertions here are that exclusion, held: what is stored is the
+    // path, which is what a PDF Launch action carries.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A document to link to, written here so the test owns every byte of it.
+    const QString brief = m_dir.filePath(QStringLiteral("the-brief.pdf"));
+    {
+        QFile file(brief);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("%PDF-1.7\n% not a readable PDF, and nothing here reads it\n");
+    }
+
+    Doc::Publication *p = w.publication();
+    const QString button = scene.shape(QStringLiteral("rectangle"), QRectF(80, 80, 160, 60));
+    w.canvas()->setSelection({button});
+    w.undoStack()->clear();
+
+    bool browsed = false;
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("hyperlinkDialog"));
+        QVERIFY(dialog);
+        auto *kind = dialog->findChild<QComboBox *>(QStringLiteral("linkKind"));
+        auto *target = dialog->findChild<QComboBox *>(QStringLiteral("linkTarget"));
+        auto *browse = dialog->findChild<QPushButton *>(QStringLiteral("linkBrowse"));
+        QVERIFY(kind && target && browse);
+        // The picker belongs to the one kind whose target is a path. Page's
+        // target is a list of this publication's pages and Internet's is not
+        // on this machine at all, so for those the button is not there.
+        QCOMPARE(kind->currentData().toInt(), int(Doc::LinkKind::Page));
+        QVERIFY(!browse->isVisibleTo(dialog));
+        kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::Internet)));
+        QApplication::processEvents();
+        QVERIFY(!browse->isVisibleTo(dialog));
+
+        kind->setCurrentIndex(kind->findData(int(Doc::LinkKind::File)));
+        QApplication::processEvents();
+        QVERIFY(browse->isVisibleTo(dialog));
+        // Still typeable: the picker is an offer, not a gate.
+        QVERIFY(target->isEditable());
+
+        QTimer::singleShot(0, dialog, [&, dialog] {
+            auto *chooser = dialog->findChild<QFileDialog *>();
+            QVERIFY(chooser);
+            // Python's fifteen suffixes (`pagecreator.py:14419`), so a person
+            // arriving from that application is offered the set they know.
+            const QString documents = chooser->nameFilters().value(0);
+            for (const QString &suffix :
+                 {QStringLiteral("*.pdf"), QStringLiteral("*.docx"), QStringLiteral("*.odt"),
+                  QStringLiteral("*.xlsx"), QStringLiteral("*.pptx"), QStringLiteral("*.zip"),
+                  QStringLiteral("*.mp4"), QStringLiteral("*.png")})
+                QVERIFY2(documents.contains(suffix),
+                         qPrintable(QStringLiteral("%1 is not offered: %2")
+                                        .arg(suffix, documents)));
+            // And a way past the filter, for the file the list has no suffix
+            // for.
+            QVERIFY(chooser->nameFilters().contains(QStringLiteral("All files (*)")));
+            chooser->selectFile(brief);
+            browsed = true;
+            // QFileDialog makes accept() protected so that it can do the
+            // selection work; it is still QDialog's slot, so this is the same
+            // call pressing Open makes.
+            QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+        });
+        browse->click();
+        QApplication::processEvents();
+        QVERIFY2(browsed, "Browse… opened no file chooser");
+        // The picker fills the field in. It is the field that is applied, so
+        // what was chosen can still be corrected before Apply.
+        QCOMPARE(target->currentText(), brief);
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("insert.hyperlink"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Insert ▸ Hyperlink never opened the dialog");
+
+    // The path, stored as the one string `PageObject::link` has always been —
+    // and no asset, of any kind, added to the publication.
+    QCOMPARE(p->object(button)->link, QStringLiteral("file:") + brief);
+    QCOMPARE(Doc::linkTarget(p->object(button)->link), brief);
+    QCOMPARE(Doc::linkKind(p->object(button)->link), Doc::LinkKind::File);
+    QVERIFY2(!p->toJson().contains(QStringLiteral("assets")),
+             "linking to a file embedded it in the publication");
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Hyperlink"));
+}
+
 void TestWindow::everyHyperlinkKindReachesThePublishedPdf()
 {
     // §9.32's six target kinds, each written into a published PDF as the thing
@@ -6179,6 +6414,392 @@ void TestWindow::theFourPictureDialogsAreOneUndoEntryEach()
     }
 }
 
+namespace {
+
+/** A picture provider on the loopback interface, so that Create with AI can be
+ *  driven end to end with no internet and no stubbed-out code path.
+ *
+ *  It answers one HTTP request with whatever bytes it was given and remembers
+ *  what was asked of it — which is how the "no accounts, no API keys" line
+ *  gets asserted rather than described: the request that went out is right
+ *  here, and there is nothing in it.
+ *
+ *  Constructing it points `Pic::Ai` at the stub and destroying it puts the
+ *  real endpoint back, so a failed assertion cannot leave the generator aimed
+ *  at a dead port for the rest of the run. */
+class StubProvider
+{
+public:
+    explicit StubProvider(const QByteArray &body)
+        : m_body(body)
+    {
+        m_listening = m_server.listen(QHostAddress::LocalHost, 0);
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
+            QTcpSocket *socket = m_server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                m_request += socket->readAll();
+                if (!m_request.contains("\r\n\r\n"))
+                    return;
+                socket->write("HTTP/1.1 " + m_status + "\r\nContent-Type: " + m_type
+                              + "\r\nContent-Length: "
+                              + QByteArray::number(m_body.size())
+                              + "\r\nConnection: close\r\n\r\n" + m_body);
+                socket->flush();
+                socket->disconnectFromHost();
+            });
+            QObject::connect(socket, &QTcpSocket::disconnected, socket,
+                             &QObject::deleteLater);
+        });
+        Pic::Ai::setEndpoint(endpoint());
+    }
+    ~StubProvider() { Pic::Ai::setEndpoint(QString()); }
+
+    StubProvider(const StubProvider &) = delete;
+    StubProvider &operator=(const StubProvider &) = delete;
+
+    bool isListening() const { return m_listening; }
+    QString endpoint() const
+    {
+        return QStringLiteral("http://127.0.0.1:%1/prompt/").arg(m_server.serverPort());
+    }
+    /** Everything the client sent, headers and all. */
+    QString request() const { return QString::fromUtf8(m_request); }
+    /** The request line's path, still percent-encoded. */
+    QString path() const
+    {
+        const QString line = request().section(QStringLiteral("\r\n"), 0, 0);
+        return line.section(QLatin1Char(' '), 1, 1);
+    }
+    void forget() { m_request.clear(); }
+    /** What the next request gets. A generator that answered with the same
+     *  bytes twice would make "replace this picture" a no-op, and the undo
+     *  stack — which compares documents — would rightly record nothing. */
+    void setBody(const QByteArray &body) { m_body = body; }
+    /** Answer the next request the way the live free endpoint refuses one. */
+    void setRefusal(const QByteArray &status, const QByteArray &body)
+    {
+        m_status = status;
+        m_type = "application/json; charset=utf-8";
+        m_body = body;
+    }
+
+private:
+    QTcpServer m_server;
+    QByteArray m_status = "200 OK";
+    QByteArray m_type = "image/png";
+    QByteArray m_body;
+    QByteArray m_request;
+    bool m_listening = false;
+};
+
+/** Within @a slack on every channel. Embedding an opaque picture stores it as
+ *  a JPEG (`pic/ImageStore.h`), so a flat colour comes back a shade or two off
+ *  and an exact comparison would be asserting that the embedder is lossless,
+ *  which it is deliberately not. */
+bool closeTo(const QColor &a, const QColor &b, int slack = 8)
+{
+    return qAbs(a.red() - b.red()) <= slack && qAbs(a.green() - b.green()) <= slack
+        && qAbs(a.blue() - b.blue()) <= slack;
+}
+
+/** A @a side × @a side PNG of one flat colour, as the bytes a provider would
+ *  answer with. */
+QByteArray flatPng(const QColor &colour, int side = 256)
+{
+    QImage image(side, side, QImage::Format_RGB32);
+    image.fill(colour);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return png;
+}
+
+} // namespace
+
+void TestWindow::createWithAiPlacesAPictureByBothRoutes()
+{
+    // docs/CARRY-OVER.md §1's Create with AI, by both of the routes the Python
+    // app has: Insert ▸ Picture ▸ Create with AI… and the Assets panel's AI
+    // image button. One generator, two ways in.
+    //
+    // Flat, unusual colours, so that finding these pictures again on a
+    // reopened page and in an exported render is a pixel comparison rather
+    // than a guess. Two of them, because the third generation *replaces* a
+    // picture and a provider that answered twice with the same bytes would
+    // make that a no-op.
+    const QColor firstColour(0, 128, 96);
+    const QColor replacedColour(192, 64, 16);
+
+    StubProvider provider(flatPng(firstColour));
+    QVERIFY2(provider.isListening(), "the stub provider could not take a port");
+
+    const QString file = m_dir.filePath(QStringLiteral("ai-pictures.pagc"));
+    QStringList placed;
+    QHash<QString, QColor> expected;
+
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+        // --- route one: the menu item ------------------------------------
+        const QString command = QStringLiteral("insert.picture.create-with-ai");
+        QVERIFY(w.action(command) != nullptr);
+        QVERIFY(w.isImplemented(command));
+        QVERIFY(w.action(command)->isEnabled());
+
+        w.undoStack()->clear();
+        bool asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"));
+            QVERIFY(text);
+            // The dialog asks for one thing. There is no provider dropdown and
+            // no single-line field, which is where an API key would have to
+            // go: JAN-284's "no credential field anywhere in the UI", as an
+            // assertion about the window that is on screen.
+            QVERIFY(dialog->findChildren<QComboBox *>().isEmpty());
+            QVERIFY(dialog->findChildren<QLineEdit *>().isEmpty());
+            // What it does say is who makes the picture, what it costs, and
+            // that the free service puts its own mark in the corner — which
+            // it does even with `nologo=true`, measured against the live
+            // endpoint. A watermark found on the proof is found too late.
+            auto *provider = dialog->findChild<QLabel *>(QStringLiteral("aiProvider"));
+            QVERIFY(provider);
+            QVERIFY(provider->text().contains(QStringLiteral("Pollinations")));
+            QVERIFY(provider->text().contains(QStringLiteral("no account")));
+            QVERIFY(provider->text().contains(QStringLiteral("mark")));
+            text->setPlainText(QStringLiteral("a calm watercolour of a lighthouse"));
+            asked = true;
+            dialog->accept();
+        });
+        w.action(command)->trigger();
+        QApplication::processEvents();
+        QVERIFY2(asked, "Create with AI never asked for a description");
+
+        QCOMPARE(w.publication()->objects().size(), 1);
+        const PageObject first = w.publication()->objects().first();
+        QCOMPARE(first.type, ObjectType::Picture);
+        // Embedded, because there is no file for a generated picture to call
+        // home — the same choice From Scanner makes.
+        QVERIFY(first.picture.isEmbedded());
+        QCOMPARE(first.picture.pixelWidth, 256);
+        QCOMPARE(first.picture.pixelHeight, 256);
+        QVERIFY(!first.box.isEmpty());
+        QCOMPARE(w.canvas()->selection(), QStringList{first.id});
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Create Picture with AI"));
+        QVERIFY(w.hintText().contains(QStringLiteral("Pollinations")));
+
+        // What went over the wire: the description as the path, and **nothing
+        // else**. No Authorization header, no key, nothing that could be one.
+        QVERIFY2(provider.path().startsWith(QStringLiteral("/prompt/a%20calm%20watercolour")),
+                 qPrintable(provider.path()));
+        const QString sent = provider.request().toLower();
+        for (const char *word : {"authorization", "api-key", "apikey", "x-api",
+                                 "bearer", "token", "secret"})
+            QVERIFY2(!sent.contains(QLatin1String(word)), word);
+
+        // --- route two: the Assets panel's button ------------------------
+        auto *button =
+            w.assetsPanel()->findChild<QToolButton *>(QStringLiteral("assetAiImage"));
+        QVERIFY2(button, "the Assets panel has no AI image button");
+        QCOMPARE(button->text(), QStringLiteral("AI image…"));
+
+        provider.forget();
+        w.canvas()->setSelection({});
+        w.undoStack()->clear();
+        asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"));
+            QVERIFY(text);
+            text->setPlainText(QStringLiteral("a brass compass on an old chart"));
+            asked = true;
+            dialog->accept();
+        });
+        button->click();
+        QApplication::processEvents();
+        QVERIFY2(asked, "the Assets panel's AI image button asked nothing");
+
+        // A second picture on the page, from the second route, through the
+        // same generator.
+        QCOMPARE(w.publication()->objects().size(), 2);
+        const PageObject second = w.publication()->objects().last();
+        QVERIFY(second.id != first.id);
+        QCOMPARE(second.type, ObjectType::Picture);
+        QVERIFY(second.picture.isEmbedded());
+        QCOMPARE(second.picture.pixelWidth, 256);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Create Picture with AI"));
+        QVERIFY2(provider.path().startsWith(QStringLiteral("/prompt/a%20brass%20compass")),
+                 qPrintable(provider.path()));
+
+        // --- and it is the replace flow with a frame selected ------------
+        provider.forget();
+        provider.setBody(flatPng(replacedColour));
+        w.canvas()->setSelection({second.id});
+        w.undoStack()->clear();
+        asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"))
+                ->setPlainText(QStringLiteral("the same compass, in ink"));
+            asked = true;
+            dialog->accept();
+        });
+        w.action(command)->trigger();
+        QApplication::processEvents();
+        QVERIFY(asked);
+        // Replaced, not added: still two objects, and the undo entry is the
+        // one §9.17's Replace Picture pushes.
+        QCOMPARE(w.publication()->objects().size(), 2);
+        QCOMPARE(w.publication()->objects().last().id, second.id);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Replace Picture"));
+
+        // An ordinary picture, so it resizes like one — the frame takes the
+        // new size and the pixels come with it.
+        PageObject resized = w.publication()->objects().last();
+        resized.box = QRectF(300, 300, 120, 120);
+        w.undoStack()->begin();
+        w.publication()->updateObject(resized);
+        w.undoStack()->commit(QStringLiteral("Resize"));
+        QCOMPARE(w.publication()->object(second.id)->box, QRectF(300, 300, 120, 120));
+        QVERIFY(!Doc::pictureImage(w.publication(), *w.publication()->object(second.id))
+                     .isNull());
+
+        for (const PageObject &o : w.publication()->objects())
+            placed << o.id;
+        expected.insert(first.id, firstColour);
+        expected.insert(second.id, replacedColour);
+
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+        QVERIFY(QFileInfo::exists(file));
+        QVERIFY(w.maybeSave());
+    }
+
+    // --- it survives save, reopen and export -----------------------------
+    MainWindow reopened;
+    reopened.resize(1200, 900);
+    reopened.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&reopened));
+    QVERIFY2(reopened.openFile(file), qPrintable(reopened.hintText()));
+
+    QStringList found;
+    for (const PageObject &o : reopened.publication()->objects()) {
+        found << o.id;
+        QCOMPARE(o.type, ObjectType::Picture);
+        QVERIFY(o.picture.isEmbedded());
+        QCOMPARE(o.picture.pixelWidth, 256);
+        const QImage image = Doc::pictureImage(reopened.publication(), o);
+        QVERIFY2(!image.isNull(), qPrintable(o.id));
+        // The pixels are the generated ones, not a grey box where a link used
+        // to point: the picture travelled in the file.
+        const QColor pixel = image.pixelColor(image.width() / 2, image.height() / 2);
+        const QColor want = expected.value(o.id);
+        QVERIFY2(closeTo(pixel, want), qPrintable(QStringLiteral("%1 came back %2, not %3")
+                                                      .arg(o.id, pixel.name(), want.name())));
+    }
+    QCOMPARE(found, placed);
+
+    // Exported as a picture: the generated picture is really on the page the
+    // renderer draws, which is the same renderer the printer and the PDF
+    // writer use.
+    Out::PictureRequest request;
+    request.area = Out::PictureArea::Selection;
+    request.sizeBy = Out::SizeBy::Dpi;
+    request.dpi = 150;
+    request.supersample = false;
+    const QImage rendered =
+        Out::renderPicture(reopened.publication(), request, {placed.last()});
+    QVERIFY(!rendered.isNull());
+    const QColor middle = rendered.pixelColor(rendered.width() / 2, rendered.height() / 2);
+    QVERIFY2(closeTo(middle, replacedColour), qPrintable(middle.name()));
+
+    // And into a PDF, as a real image XObject.
+    const QString pdf = m_dir.filePath(QStringLiteral("ai-pictures.pdf"));
+    const Out::PdfResult written =
+        Out::publishPdf(reopened.publication(), Out::Job(),
+                        Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(written.ok, qPrintable(written.error));
+    QFile out(pdf);
+    QVERIFY(out.open(QIODevice::ReadOnly));
+    QVERIFY(out.readAll().contains("/Subtype /Image"));
+
+    // --- and nothing about it is kept anywhere ---------------------------
+    // The route has run three times by now. If this feature wanted to remember
+    // a credential, a provider choice or an endpoint, it would be in the
+    // preferences file — so this is JAN-284's "no credential field in the
+    // settings file", asserted against the file itself.
+    const QString conf = App::preferencesPath();
+    if (QFileInfo::exists(conf)) {
+        QFile settings(conf);
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(settings.readAll()).toLower();
+        for (const char *word : {"apikey", "api_key", "api-key", "openai", "stability",
+                                 "pollinations", "token", "secret", "password", "bearer",
+                                 "credential"})
+            QVERIFY2(!text.contains(QLatin1String(word)), word);
+    }
+}
+
+void TestWindow::createWithAiWithNoNetworkSaysSoAndChangesNothing()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // No network, as the window meets it: an address with nothing listening.
+    // Port 1 on the loopback interface refuses every connection and needs no
+    // DNS, so this is the same answer with the internet and without it.
+    Pic::Ai::setEndpoint(QStringLiteral("http://127.0.0.1:1/"));
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    QString error;
+    const QString id =
+        w.createPictureWithAi(QStringLiteral("a lighthouse at dawn"), &error);
+    Pic::Ai::setEndpoint(QString());
+
+    QVERIFY2(id.isEmpty(), "a failed generation still put something on the page");
+    // The sentence, word for word. Not an empty frame, and not a stack trace:
+    // it says what is wrong and what to do about it.
+    QCOMPARE(error,
+             QStringLiteral("Creating a picture needs the internet, and Pollinations "
+                            "could not be reached. Check your connection and try again."));
+    // And the publication is untouched — no half-placed frame, and nothing on
+    // the undo stack to put back.
+    QCOMPARE(w.publication()->toJson(), before);
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    // And the other refusal a person will meet — the free service's own
+    // one-at-a-time limit — comes through as a wait rather than as an HTTP
+    // code or a complaint about the description.
+    StubProvider limited{QByteArray()};
+    QVERIFY(limited.isListening());
+    limited.setRefusal("402 Payment Required",
+                       R"({"status":402,"success":false,"error":{"code":"FREE_LIMIT",)"
+                       R"("message":"Free limit reached: 1 image every 45 seconds per )"
+                       R"(IP. Retry after 32s, or get unlimited images with a )"
+                       R"(Pollinations API key at https://enter.pollinations.ai/"}})");
+
+    error.clear();
+    QVERIFY(w.createPictureWithAi(QStringLiteral("a lighthouse at dawn"), &error).isEmpty());
+    QCOMPARE(error,
+             QStringLiteral("Pollinations makes one free picture at a time, and asks for "
+                            "another 32 seconds before the next one. Try again then."));
+    // The offer of an API key in that refusal is not taken up, and nothing on
+    // screen repeats it: this application has no field to put one in.
+    QVERIFY(!error.contains(QStringLiteral("key")));
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QCOMPARE(w.undoStack()->count(), 0);
+}
+
 void TestWindow::sectionGRendersItsOwnPage()
 {
     // The phase, on one page, written out as a picture — the way
@@ -6572,6 +7193,54 @@ void TestWindow::theSixColourPanelsApplyToTheSelection()
     QCOMPARE(w.publication()->object(id)->line.colour().cyan(), 0.2);
     // And the fill it set before is untouched.
     QCOMPARE(w.publication()->object(id)->fill.colour().cyan(), 0.6);
+
+    // --- The eyedropper (G6) ---
+    // Pick from Screen is the one affordance of Python's colour button this
+    // build did not have. What a test can hold it to without a screen to
+    // sample is the degradation, and that is the part worth pinning: the
+    // button is there, its enabled state is the session's own answer, and
+    // where it is disabled it carries the reason. A Pick from Screen that
+    // silently handed back black would be worse than no button at all, so
+    // `pick()` has to return an *invalid* colour where it cannot sample.
+    auto *fromScreen =
+        w.findChild<QToolButton *>(QStringLiteral("panel:colour:Pick from Screen"));
+    QVERIFY(fromScreen);
+    QCOMPARE(fromScreen->isEnabled(), ScreenColour::isSupported());
+    QCOMPARE(ScreenColour::unavailable().isEmpty(), ScreenColour::isSupported());
+    if (!ScreenColour::isSupported()) {
+        QCOMPARE(fromScreen->toolTip(), ScreenColour::unavailable());
+        QVERIFY(!ScreenColour::pick().isValid());
+    }
+    // This suite runs offscreen, where there is no screen on either route —
+    // so that is the branch the run above took.
+    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+        QVERIFY(!ScreenColour::isSupported());
+
+    // §14.33's own copy of the button, held to the same contract. The dialog
+    // is modal, so it is inspected from a timer and then cancelled — and a
+    // cancelled Colour Selector returns the colour it was given.
+    {
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("colourSelectorDialog"));
+            QVERIFY(dialog);
+            auto *pick =
+                dialog->findChild<QPushButton *>(QStringLiteral("colourPickFromScreen"));
+            QVERIFY(pick);
+            QCOMPARE(pick->isEnabled(), ScreenColour::isSupported());
+            if (!ScreenColour::isSupported())
+                QCOMPARE(pick->toolTip(), ScreenColour::unavailable());
+            opened = true;
+            dialog->reject();
+        });
+        const Ink::Colour was = Ink::Colour::cmykPercent(10, 20, 30, 40);
+        bool accepted = true;
+        const Ink::Colour back =
+            ColourDialogs::selectColour(&w, was, w.publication(), QString(), &accepted);
+        QVERIFY(opened);
+        QVERIFY(!accepted);
+        QVERIFY(back == was);
+    }
 
     // --- Swatches: one click applies ---
     showPanel(QStringLiteral("swatches"));

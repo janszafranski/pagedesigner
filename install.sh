@@ -8,9 +8,15 @@
 #   ./install.sh --restore     put the Python build's menu entry back
 #   ./install.sh --where      print the destinations, and where each came from
 #   ./install.sh --check      report whether the install matches this checkout
-#                             AND whether it is where your session will find it
+#                             AND whether it is where your session will find it,
+#                             in the mode that is installed (--replace or not)
 #   ./install.sh --uninstall  remove everything this script installs
 #   ./install.sh --help       this text
+#
+# The binary it installs comes from a build tree, which is handed to it rather
+# than assumed: `--build-dir <dir>`, or `PAGEDESIGNER_BUILD_DIR` in the
+# environment, defaulting to `<source>/build`. Out-of-tree builds are the normal
+# thing when two branches of this repository are being built at once (JAN-298).
 #
 # The name. "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 # Python build in just-a-collection-of-apps. **Two entries with one name is
@@ -46,16 +52,22 @@ WHERE=0
 UNINSTALL=0
 REPLACE=0
 RESTORE=0
-for arg in "$@"; do
-    case "$arg" in
+# The build tree. `<source>/build` is the default, not the only answer: a test
+# run by ctest knows its own binary directory and nothing else does (JAN-298).
+BUILD="${PAGEDESIGNER_BUILD_DIR:-$SRC/build}"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --check) CHECK=1 ;;
         --where) WHERE=1 ;;
         --uninstall) UNINSTALL=1 ;;
         --replace|--replace-pagecreator) REPLACE=1 ;;
         --restore|--restore-pagecreator) RESTORE=1 ;;
-        -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) die "unknown option: $arg (try --help)" ;;
+        --build-dir) [ "$#" -ge 2 ] || die "--build-dir needs a directory"; BUILD="$2"; shift ;;
+        --build-dir=*) BUILD="${1#--build-dir=}" ;;
+        -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "unknown option: $1 (try --help)" ;;
     esac
+    shift
 done
 
 # A reference build (--check) runs this same script into a throwaway tree, so
@@ -74,10 +86,12 @@ ID=pagedesigner
 # Pre-release beside a Python build that is the one opening Jan's publications
 # today. The parenthesis is the whole distinction, so it goes in the Name rather
 # than only in the Comment, where a menu would never show it.
+LABEL_PLAIN="just a... PAGEdesigner"
+LABEL_REBUILD="$LABEL_PLAIN (rebuild)"
 if [ "$REPLACE" = 1 ]; then
-    LABEL="just a... PAGEdesigner"
+    LABEL="$LABEL_PLAIN"
 else
-    LABEL="just a... PAGEdesigner (rebuild)"
+    LABEL="$LABEL_REBUILD"
 fi
 BIN="$XDGS_BIN_DIR"
 DATA="$XDGS_DATA_HOME/$ID"
@@ -92,7 +106,21 @@ PYTHON_DESKTOP="$APPS/pagecreator.desktop"
 HIDDEN_BY="X-PAGEdesigner-Hidden-By=pagedesigner"
 SIZES=(32 48 64 128 256)
 VERSION="$(cat "$SRC/VERSION")"
-EXE="$SRC/build/app/$ID"
+EXE="$BUILD/app/$ID"
+
+# The mode is part of what is installed, not only of the command line. It is the
+# one thing that changes a file --check compares — the entry's `Name` — so a
+# --check that always built its reference without `--replace` reported exactly
+# one problem against a --replace install, every time, and offered a "fix" that
+# would rename the entry back and un-take the name (JAN-314). So when --check is
+# not told the mode, it reads it off the entry that is there. Only the two names
+# this script writes are recognised: a third one is a stale entry and is still
+# reported as one, below.
+if [ "$CHECK" = 1 ] && [ "$REPLACE" = 0 ] && [ -f "$DESKTOP" ] && \
+   [ "$(sed -n 's/^Name=//p' "$DESKTOP" | head -1)" = "$LABEL_PLAIN" ]; then
+    REPLACE=1
+    LABEL="$LABEL_PLAIN"
+fi
 
 # Ask the installed binary where it keeps its files, under the roots the
 # SESSION resolves rather than this shell's. Offscreen, because QApplication
@@ -139,6 +167,10 @@ if [ "$WHERE" = 1 ]; then
     printf '  %-14s %s\n' 'file types' "$MIME/packages/$ID.xml"
     printf '  %-14s %s\n' 'icons'     "$ICONS/<size>/apps/$ID.png"
     printf '  %-14s %s\n' 'fonts'     "$FONTDIR"
+    echo
+    # Where the binary is taken *from*, which is the one path here that is not a
+    # destination — and the one a run from an out-of-tree build has to see.
+    printf '  %-14s %s\n' 'binary'    "$EXE"
     echo
     # This script writes no settings at all; the application does, through
     # QStandardPaths. Asking the installed binary is the only honest way to say
@@ -205,15 +237,22 @@ if [ "$CHECK" = 1 ]; then
     WORK="$(mktemp -d "${TMPDIR:-/tmp}/pagedesigner-check.XXXXXX")"
     trap 'rm -rf "$WORK"' EXIT
 
+    # The reference install is made in the same mode as the one being checked,
+    # or its menu entry carries the other `Name` and every --replace install
+    # looks stale (JAN-314).
+    MODE=()
+    [ "$REPLACE" = 1 ] && MODE=(--replace)
+
     if [ ! -x "$EXE" ]; then
-        STALE+=("$EXE is not built — run: cmake --build build")
+        STALE+=("$EXE is not built — run: cmake --build $BUILD")
     else
         if ! PAGEDESIGNER_REFERENCE_BUILD=1 \
+             PAGEDESIGNER_BUILD_DIR="$BUILD" \
              XDG_SESSION_PATHS_HOME="$WORK" \
              XDG_SESSION_PATHS_XDG_CONFIG_HOME="$WORK/config" \
              XDG_SESSION_PATHS_XDG_DATA_HOME="$WORK/share" \
              XDG_SESSION_PATHS_BIN_DIR="$WORK/bin" \
-             bash "$SRC/install.sh" >"$WORK/log" 2>&1; then
+             bash "$SRC/install.sh" "${MODE[@]}" >"$WORK/log" 2>&1; then
             printf 'could not build a reference install:\n' >&2
             cat "$WORK/log" >&2
             exit 1
@@ -313,14 +352,18 @@ if [ "$CHECK" = 1 ]; then
     echo >&2
     xdg_session_paths_report >&2
     echo >&2
-    printf 'Fix it with:  bash %s/install.sh\n' "$SRC" >&2
+    # In the mode that is installed. Plain `install.sh` against a --replace
+    # install would rename the entry to "(rebuild)" and give the name back to
+    # the Python build, which is not a fix for anything (JAN-314).
+    printf 'Fix it with:  bash %s/install.sh%s\n' "$SRC" "${MODE[*]:+ ${MODE[*]}}" >&2
     exit 1
 fi
 
 # -------------------------------------------------------------------- install
 
 [ -x "$EXE" ] || die "$EXE is not built. Run:
-     cmake -S . -B build && cmake --build build"
+     cmake -S $SRC -B $BUILD && cmake --build $BUILD
+   or point this at the build tree you have:  --build-dir <dir>"
 
 if [ -z "$REFERENCE" ]; then
     printf '%s %s — installing for your session:\n' "$LABEL" "$VERSION"
@@ -411,9 +454,17 @@ install -d "$APPS"
 # The shipped entry says `Exec=pagedesigner`, which only works if the command
 # directory is on PATH — and a desktop launcher often has a shorter PATH than
 # your shell. The absolute path goes in, the way every other installer here
-# does it.
+# does it — in the actions as well as the entry, which run the same command.
+#
+# The `Name`, unlike the command, belongs to one group, so that substitution is
+# addressed to `[Desktop Entry]`. Unaddressed it rewrote the `[Desktop Action
+# NewPublication]` name too, and the launcher's right-click menu offered a
+# second copy of the application's own name instead of "New Publication"
+# (JAN-320). Addressing the first `Name=` would do the same job on today's
+# file; the group is the address because it is the actual rule, and so does not
+# quietly depend on `[Desktop Entry]` coming first.
 sed -e "s|^Exec=$ID|Exec=$BIN/$ID|" -e "s|^TryExec=$ID|TryExec=$BIN/$ID|" \
-    -e "s|^Name=.*|Name=$LABEL|" \
+    -e "/^\[Desktop Entry\]/,/^\[/ s|^Name=.*|Name=$LABEL|" \
     "$SRC/packaging/$ID.desktop" > "$DESKTOP"
 chmod 644 "$DESKTOP"
 
@@ -469,4 +520,13 @@ if [ -z "$REFERENCE" ]; then
            warn "  $BIN/$ID" ;;
     esac
     log "To confirm it landed where your session looks:  bash $SRC/install.sh --check"
+    # The one part of the install that changes a preference, said out loud.
+    # Both applications are QSettings("justapagecreator", "PAGEdesigner") and
+    # share one file, but five of the keys were renamed, so the first run
+    # carries those five across — once, and after copying the file beside
+    # itself (app/src/app/Migrate.h). This script still writes no settings of
+    # its own; it only says what the binary will do.
+    log "Its first run carries your pagecreator preferences across — the"
+    log "  update-check and unit choices among them — after copying"
+    log "  $(app_path_of settings) beside itself."
 fi

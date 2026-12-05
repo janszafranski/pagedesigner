@@ -210,7 +210,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 | **File** | New… `[Ctrl+N]` · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Properties… · — · Exit `[Ctrl+Q]` |
 | **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit Story… `[Ctrl+Shift+W]` |
 | **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
-| **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break · Frame Break · Page Break `[Ctrl+Return]` · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
+| **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Create with AI…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break · Frame Break · Page Break `[Ctrl+Return]` · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
 | **Format** | Character… `[Ctrl+Alt+C]` · Paragraph… `[Ctrl+Alt+M]` · Bullets and Numbering… · Tabs… · — · Text Styles ▸ · Text Style Palette… · Clear Formatting · Reapply Style · — · Bold `[Ctrl+B]` · Italic `[Ctrl+I]` · Underline `[Ctrl+U]` · Strikethrough · Case ▸ (Sentence, lower, UPPER, Title, tOGGLE, Small Caps) · Superscript `[Ctrl+Shift+=]` · Subscript `[Ctrl+Shift+-]` · OpenType Features ▸ · — · Align Left `[Ctrl+Shift+L]` · Align Centre `[Ctrl+Shift+E]` · Align Right `[Ctrl+Shift+R]` · Justify `[Ctrl+Shift+J]` · — · Line and Border… · Fill… · Transparency… · Filter Effects… · Instant 3D… · — · Object Style ▸ (Apply, Save as Style…, Clear) · Format Painter `[Ctrl+Shift+F]` · — · Colour Schemes… · Replace Colour… · — · Page Number Format… |
 | **Table** | Insert Table… · — · Insert ▸ (Rows Above, Rows Below, Columns Left, Columns Right) · Delete ▸ (Rows, Columns, Table) · Select ▸ (Cell, Row, Column, Table) · — · Merge Cells · Split Cells… · — · Row Height… · Column Width… · Distribute Rows Evenly · Distribute Columns Evenly · AutoFit to Contents · — · Cell Properties… · Borders and Fills… · Table Format… · Save Format… · — · Sort… · Insert Function… · Recalculate `[F9]` · — · Convert Text to Table… · Convert Table to Text… |
 | **Text** | Text Frame Properties… · Frame Columns… · — · Link Frames · Unlink Frame · AutoFlow · Auto-frame · — · Fit Text · Enlarge Text to Fit · Shrink Text on Overflow · Autofit Options ▸ (No Autofit, Shrink on Overflow, Autofit, Auto-frame) · — · Text Wrap… · Edit Wrap Outline · — · Anchor Object… · Anchor Properties… · — · Baseline Grid… · Lock to Baseline · — · Path Text ▸ (None, Straight, Top Circle, Bottom Circle, Freehand, Curved) · — · Spell Check… `[F7]` · Spell as You Type · AutoCorrect… · Hyphenation… · Language ▸ · Word Count… · — · Fill with Placeholder Text · Edit Story… |
@@ -238,6 +238,14 @@ Notes on the three shortcut choices that differ from convention:
 
 The Help menu is item for item the one `docs/CARRY-OVER.md` §1 requires,
 including Buy Me a Coffee in last place.
+
+Three items in this table are the current app's rather than PagePlus's, and
+they are here for the reason `docs/CARRY-OVER.md` §1 gives: From Canva… and For
+Canva…, Picture ▸ From Library…, and **Picture ▸ Create with AI…** — which is
+also what the Python app calls it. Create with AI… takes a description and
+makes a picture from the one free provider; it has no settings, because
+JAN-284 settles that this application carries the feature and not the
+provider picker or the API-key fields that came with it.
 
 ---
 
@@ -1556,6 +1564,7 @@ the body's controls change with the model.
 | Out of Gamut | `label` | shown with `--mark-out-of-gamut` when outside the output profile |
 | Add to Palette | `btn` | |
 | None | `btn` | |
+| Pick from Screen | `btn` | the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h` |
 | Picked Colours | `grid` | 20px cells, the last 20 colours used |
 
 #### Swatches — group 3
@@ -1683,6 +1692,7 @@ The Asset Browser (x9. 36).
 | Browse | `btn` | adds a pack or folder to the browser |
 | Add to My Designs | `btn` | global reuse |
 | Add to This Publication | `btn` | current publication only |
+| AI Image… | `btn` | describe a picture and have one made — CARRY-OVER §1, the Python app's own Assets-panel button; the same command as Insert ▸ Picture ▸ Create with AI… |
 | Insert | `btn` | drag onto the page also works |
 | Cell Size | `drop` | Small, Medium, Large |
 
@@ -1763,6 +1773,7 @@ that differ only by their noun are five chances to draw the same icon twice.
 | Images | Go to Picture | `act-go-to-object` |
 | Images | Relink | `pic-relink` |
 | Assets | Add to This Publication | `act-add-to-publication` |
+| Assets | AI Image… | `tool-picture` |
 | How To | Open User Guide | `act-open-user-guide` |
 
 ---
@@ -2016,7 +2027,7 @@ phase.
 | 14.30 | Page Manager | Pages panel | P2 | insert or delete several pages in one operation |
 | 14.31 | Replicate | Edit menu `[Ctrl+Shift+D]` | P4 | step and repeat: how many across and down, the step or the gap between the copies, and a staggered row |
 | 14.32 | Rotate and Shear | Arrange menu | P4 | the numeric form of the Rotate tool: angle, which of the nine points it turns about, and the two shears (`x5` p. 76) |
-| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours and an out-of-gamut mark |
+| 14.33 | Colour Selector | More Colours… in any colour popup, the Colour panel | P6 | one colour, in any model: RGB, CMYK, HSL, greyscale or registration, with a tint, a spot-colour box, the publication palette, the scheme colours, an out-of-gamut mark and **Pick from Screen** — the sampled colour arrives in whichever model the dialog is on |
 | 14.34 | Fill | Format menu, §9.26's Edit Fill | P6 | the gradient editor: the fill type, every key colour and its position, add and delete a stop, reverse, and the bitmap gallery with its scale, rotation and repeat |
 | 14.35 | Transparency | Format menu, Transparency panel | P6 | the same editor applied to opacity, plus the blend mode |
 | 14.36 | Line and Border | Format menu, Line panel | P6 | two menu options: Line (width, style, cap, join, mitre, alignment, both endings, end scale, calligraphic angle) and Border (the photo-based borders, weight, which edges, tile or stretch, alignment, behind contents, scale with object, and Save Border) |
@@ -2024,7 +2035,7 @@ phase.
 | 14.38 | Replace Colour | Format and Tools menus, Swatches panel | P6 | the colour to replace, the colour to replace it with, and how many uses will change (`x9` p. 96) |
 | 14.39 | Object Style | Format ▸ Object Style ▸ Save as Style… | P6 | the style's name and category, and which attributes it carries — fill, line, transparency, effects, border (`x5` p. 216) |
 | 14.40 | Colour Management | Tools ▸ Options, Publication Setup ▸ Intent | P6 | whether colour management is on, the publication's primary colour mode, the RGB, CMYK, greyscale and display profiles, the rendering intent, black point compensation, and whether a placed picture is converted to the working space |
-| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink |
+| 14.41 | Hyperlink | Insert ▸ Hyperlink… `[Ctrl+K]`, the Hyperlink tool, §9.32 | M | §9.32's four fields as a form: the target kind, the target, the PDF tooltip and Open In, with Apply and Remove Hyperlink — and a Browse… beside the target for the File kind, which fills in a path and does not embed the file |
 | 14.42 | Hyperlink Manager | §9.32 | M | every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I) |
 
 ### 14.27 Print/PDF Preview is a mode, not a dialog
