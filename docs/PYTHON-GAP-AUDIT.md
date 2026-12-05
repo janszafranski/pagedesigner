@@ -35,9 +35,25 @@ windows and walking them:
 ```sh
 cmake --build build --target surfacedump
 QT_QPA_PLATFORM=offscreen ./build/app/surfacedump > /tmp/qt.json
+
+# PC_SRC absolute, and a throwaway XDG_CONFIG_HOME: see the two notes below.
+PC_SRC=/home/jan/.local/share/pagecreator/pagecreator.py \
+XDG_CONFIG_HOME=$(mktemp -d) \
 QT_QPA_PLATFORM=offscreen python3 tools/surfacedump/python-surface.py > /tmp/py.json
+
 python3 tools/surfacedump/surface-diff.py /tmp/py.json /tmp/qt.json
 ```
+
+**Pass `PC_SRC`, and point `XDG_CONFIG_HOME` somewhere throwaway.** The script
+defaults `PC_SRC` to `expanduser("~/.local/share/pagecreator/pagecreator.py")`,
+which resolves against whatever `$HOME` the caller has — under an agent's
+temporary `$HOME` that is a `FileNotFoundError`, the JAN-83 shape again. And
+the dump *constructs* `MainWindow`, which is the same `QSettings(ORG,
+'PAGEdesigner')` object §3 is about: run it against Jan's real
+`XDG_CONFIG_HOME` and the measurement can write to the file it is measuring.
+Both runs behind this document were checked with `md5sum` of
+`/home/jan/.config-ii/justapagecreator/PAGEdesigner.conf` before and after, and
+it was untouched.
 
 `tools/surfacedump/` is that instrument: `main.cpp` links `pagedesigner-core`
 and reports this build's own menus, bars, panels and rail; `python-surface.py`
@@ -394,22 +410,197 @@ this document, so here it is.
 | Buy Me a Coffee | `bmcUrl`, defaulting to Jan's | `App::Collection::coffeeUrl()` → `https://buymeacoffee.com/IryQXWM5Id` (`Collection.cpp:116`) — the identical URL | **present** |
 | the hidden "Update Available" item | shown only once a check has seen a newer version | `Preferences::lastSeenVersion` (`Options.h`) holds what the last check saw, so the item can appear without going to the network | **ported** |
 | the updater itself | overwrites `updatePath` in place | `app/src/app/Update.cpp` — the mechanism carried over, the source not (`docs/CARRY-OVER.md` §1) | **ported**, and `updatePath` is §3.1's one drop |
-| `manual.html` / `manual.pdf`, `quickstart.html` / `quickstart.pdf` | four files beside `pagecreator.py` | `docs/guide/` | **present** |
+| `manual.html` / `manual.pdf`, `quickstart.html` / `quickstart.pdf` | four files beside `pagecreator.py` | `docs/guide/` | **present** — the four *files*. The *window* they open in is not the same, and §6.3 is where that is adjudicated. |
 
 ---
 
-## 6. The one dimension still to measure
+## 6. Dialogs
 
-| | what is still owed |
+Instalment three, measured 5 December 2026 against the same two sources and
+this repository at `95eeb49`.
+
+A dialog is not on a menu, so §2's instrument cannot see it. These were counted
+by reading the two sources for the call that gives a window its title —
+`setWindowTitle` on the Python side, plus its two title-taking helpers
+`form_dialog` (`pagecreator.py:9641`) and `library_picker` (`:1466`); and on
+this side `setWindowTitle` plus the four helpers that pass a title through
+(`makeDialog` in `ContentDialogs.cpp:49` and `MergeDialogs.cpp:33`,
+`panelDialog`/`makeDialog` in `TextDialogs.cpp:46`, `askLength` in
+`ContentDialogs.cpp:596`, `reportResult` in `OutputDialogs.cpp:1452`). Call
+sites, not grep totals: a helper is counted once per caller, because that is
+once per window a person can be looking at.
+
+| | Python | this build |
+| --- | ---: | ---: |
+| dialogs, by title | 69 | 92 |
+| of those, reachable in the print build | **45** | 92 |
+
+### 6.1 Twenty-four of Python's sixty-nine cannot be opened at all
+
+The trap §1 warns about on the tool rail is worse on this dimension, and it has
+to be cleared before any of the rest means anything. **Twenty-four** of the
+Python app's dialogs are the WEBcreator half, and none of them has a trigger in
+the print build:
+
+- **Nine** are opened by a `WEB_TOOLS` tool — Navigation Bar, Share Buttons,
+  Edit Form, Search Box, Edit HTML Fragment, YouTube Video, Google Map,
+  News Feed, Photo Gallery. `WEB_TOOLS` is the ten ids hidden from the rail
+  (`pagecreator.py:8447`); the rail as built is ten entries and holds none of
+  them.
+- **Thirteen** are the publishing and SEO set — Publish your site, Your site is
+  ready — put it online, Netlify deploy, GitHub publish, Live site updated,
+  Check Links, Import Website, Open WebPlus Site, Site-wide SEO,
+  SEO — *page*, Auto-generate SEO, Add News from a Link, and Preview — *file*
+  (`DevicePreviewDialog`, the Website / Tablet / Phone widths, `:16796`).
+- **Two** are reachable in neither build: Custom CSS and Insert Index Page.
+  Both have a `QAction` built in `build_menus` (`:10832`, `:10783`) that is
+  then never added to a menu, a toolbar or a context menu. The comment above
+  the Custom CSS action still says it is created early *"so it can appear both
+  in the Insert menu and on the left tool rail"*; it appears in neither. Insert
+  Index Page builds *"a grouped, hyperlinked index of every other page in the
+  **site**"* (`:14897`) — a sitemap, not a print index, and not the same thing
+  as §2.4's G1.
+
+This was verified rather than assumed, and the assumption it replaces was mine:
+the menu bar has **no** web entries to adjudicate. `build_menus` has no
+print/web conditional in it at all (`:10825`) — the web items are simply never
+passed to `menu()`. Re-running §1's instrument reproduces instalment one's
+figures exactly — 7 menus, 168 entries, 10 tools — and none of the 168 is a web
+entry, so §2's adjudication has no hole in it. The web half is **dropped**, by
+the same reasoning and the same owner as JAN-249's `.wpp`: WEBcreator owns it.
+
+The honest denominator for this dimension is therefore **45**, not 69.
+
+### 6.2 Present, most of them under X8's name
+
+Forty-one of the forty-five. The renames follow §2.1's rule — PagePlus X8's
+vocabulary, because the specification is X8's menu tree.
+
+| Python | this build |
 | --- | --- |
-| **Dialogs** | the Python app's dialogs by title against this build's, including the Startup Assistant's sections and the Cutout / PhotoLab studios. Two of its lines are already answered from the other side — §3.1's `templatesFolder` (the Startup Assistant's My Templates folder has no counterpart) and §4.4's G3 (the hyperlink dialog's file picker) — and the rest wants the same by-title walk §2 did for menus. |
+| Settings | **Options** (`AppDialogs.cpp:89`) |
+| Document Setup | **Publication Setup** (`Dialogs.cpp:89`) |
+| Guides & Columns | **Layout Guides** (`Dialogs.cpp:374`) |
+| Insert Page | **Page Manager** (`Dialogs.cpp:459`) |
+| Create Table | **Insert Table** (`ContentDialogs.cpp:161`) |
+| Edit Table | **Table Formats** (`ContentDialogs.cpp:211`) |
+| Frame Properties | **Text Frame Properties** (`TextDialogs.cpp:138`) / **Picture Frame Properties** (`PictureDialogs.cpp:227`) — two, because the controls are not the same |
+| Cutout Studio | **Cutout** (`PictureDialogs.cpp:349`) |
+| PhotoLab — Adjust Picture | **Photo Filters** (`PictureDialogs.cpp:486`) |
+| Colour Scheme | **Colour Schemes** (`ColourDialogs.cpp:1487`) |
+| Picture / Texture Fill | **Fill** — `Fill::Kind::Bitmap` (`ColourDialogs.cpp:470`); its picture filter was JAN-259 |
+| Linear / Radial Gradient | **Fill** / **Line Fill**, gradient kinds (`ColourDialogs.cpp:470`) |
+| Transparency Gradient | **Transparency** (`ColourDialogs.cpp:726`) |
+| Export PDF | **Publish PDF** (`OutputDialogs.cpp:753`) |
+| Export As Picture | **Export as Picture** (`OutputDialogs.cpp:980`) |
+| Find & Replace | **Find and Replace** (`TextDialogs.cpp:847`) |
+| Transform | **Rotate and Shear** (`Dialogs.cpp:892`) and the Transform panel |
+| QR Code | **QR Code Content** (`PictureDialogs.cpp:747`) |
+| Calendar | **Calendar Properties** (`ContentDialogs.cpp:783`) |
+| Chart | the **Chart Data** and **Charts** panels (§2.6) |
+
+The rest are title-for-title: Character, Baseline Grid, Spell Check, Replace
+Colour, Filter Effects, Table of Contents, Convert Text to Table, Page
+Properties, Preflight Check, Print, Print / PDF Preview, Picture from Library,
+Move Repeated Objects to Master Page, About, the colour selector and the
+Startup Assistant.
+
+Two lines the issue asked for by name:
+
+- **The Startup Assistant's sections.** Python offers four routes — Design
+  Templates, My Templates, New Publication, Open (`:9697-9700`). This build
+  offers five, plus a sixth the route list does not show: Open, New, Templates,
+  Learn, News (`StartupAssistant.cpp:106`) and typing, which is *"a route of
+  its own"* (`:166`). Design Templates → **Templates**, New Publication →
+  **New**, Open → **Open**. Learn, News and Search are additions. **My
+  Templates is the one with no counterpart** — G7 below.
+- **The Cutout / PhotoLab studios.** Both present, renamed, and reached from
+  Edit rather than Format — §2.1 already has the menu side of that.
+
+### 6.3 Different in shape, with the reason
+
+| | Python | this build | why |
+| --- | --- | --- | --- |
+| **Crop Picture** | a modal dialog (`:13561`) | no dialog — cropping happens on the canvas, and the undo entry is called *Crop Picture* (`CanvasPictures.cpp:199`, `:614`) | the same §2.2 shape: reached somewhere other than a dialog. Dragging a crop beats typing one, and PagePlus's own Crop tool works this way. |
+| **Add a picture** | a three-button question box — From a file… / Create with AI… / Cancel (`:13532`) | no chooser: Insert ▸ Picture ▸ From File… · From Scanner… · From Library… are separate menu items | a box asking which *kind* of picture is only needed because Python has one entry point. Three menu items are the same choice made before the click instead of after. The *AI* branch is G5 — the chooser's absence is not the gap, the branch behind it is. |
+| **User Guide**, **Quick Start Guide** | an in-app window — `QPdfView` for the PDF, `QWebEngineView` for the HTML, falling back to the system viewer (`:12732-12760`) | `QDesktopServices::openUrl` on the installed file, falling back to the online copy and naming every path it looked in (`MainWindowApp.cpp:1008-1023`) | **dropped, and this is the reason being written down.** §5 recorded the four guide *files* as present but said nothing about the viewer. Handing a PDF to the desktop honours the reader Jan has already chosen, and it keeps `QtWebEngine` — a ~150 MB dependency — out of a page-layout application. The fallback here is louder than Python's, not quieter. |
+| **Master Page Properties** | Name + Background (`:16092`) | Name is the context bar's editable Master combo, §9.35 (`MainWindow.cpp:1563-1570`, undo *Rename Master Page*); Background is §2.5's dropped field | a master page **can** be renamed here, so this is not a second JAN-258: `setMasterName` has a real caller, which is the thing JAN-258 was about. |
+| **the colour selector** | `QColorDialog` with an eyedropper pushed into it (`:9583`) | **Colour Selector** (`ColourDialogs.cpp:166`) — RGB, CMYK, HSL, Greyscale and Registration models, per-channel values, hex and a ±100 % tint | far wider, because a print application needs CMYK and a separation name. One affordance is missing from it all the same — G6. |
+
+### 6.4 The three gaps this dimension found
+
+#### G5 · Create an image with AI — reachable in the print build, and absent here
+
+`ai_picture()` (`pagecreator.py:14023`) opens **Create an image with AI**, a
+prompt box over `ai_generate_image()` (`:1613`) with a provider choice —
+Pollinations by default, free and accountless, with OpenAI and Stability behind
+the two API keys. It is reachable in the print build **two ways**, neither of
+them a web tool:
+
+- the picture object's own affordances — the context bar's *Replace Picture…*
+  (`:12322`), the right-click menu's *Replace Picture…* (`:16393`), and
+  double-clicking a picture (`:12650`, `:12710`, `:12999`) — all of which call
+  `pick_picture()`, whose question box offers *Create with AI…* (`:13536`);
+- the **Assets** panel's *AI image…* button (`:11745`). The Assets dock is one
+  of this build's own fourteen, so that panel is not web-only either.
+
+`grep -rni 'pollinations\|stability\|openai' app/src/` is empty. This build has
+no such feature.
+
+This changes §3.1's reading of `aiProvider` / `aiOpenAIKey` /
+`aiStabilityKey`. There, with only the settings file to go on, it looked like
+paperwork: the keys are unset in Jan's file, so no credential and no data are
+at risk. Measured from this side it is an **affordance Jan can reach today in
+two clicks and will not be able to reach after the swap** — which is precisely
+what his parenthesis is about. Still no data loss; now a feature decision, and
+his rather than mine: build it, or drop it with a reason. It is the largest
+single gap in this audit.
+
+#### G6 · A colour cannot be picked off the screen
+
+Python's colour button offers **Pick from screen** twice over — in its popup
+menu (`:9575`) and as a button pushed into the colour dialog itself, which is
+why that dialog is built non-statically and the comment there says so
+(`:9583-9590`).
+
+Here, `grep -rni 'grabWindow\|eyedropper\|pick.*screen' app/src/` finds
+nothing, and the one `#include <QScreen>` in the tree is `MainWindowApp.cpp`'s,
+for geometry. There is no eyedropper in the Colour Selector, on the Swatches
+panel or on the Colour panel.
+
+The dialog around it is much the stronger of the two, so G6 is one button and
+not a colour model. But sampling a colour off a logo or a photograph is a thing
+a person does constantly in a layout application, and `QScreen::grabWindow`
+plus a cursor override is a small piece of work for it.
+
+#### G7 · My Templates — the Startup Assistant has no folder of Jan's own
+
+**My Templates** is one of Python's four Startup Assistant routes (`:9698`): a
+folder a person points somewhere, kept in `templatesFolder` and defaulting to
+`~/Documents/pageplus-templates` (`:9923`, read `:9821`). This build's
+Assistant has a **Templates** route, and it is the 698 X8 templates
+(`StartupAssistant.cpp:106`, `PagePlusPack.cpp`) — the packs it finds for
+itself. There is no route to a folder of the person's own, and no preference
+naming one.
+
+§3.1 found this from the settings side and called it *"a dialogs-dimension line
+as much as a preferences one"*. It is the same single gap seen twice, and it is
+counted once, here. Jan has not set `templatesFolder`, so nothing of his is
+lost at the swap; the affordance has no counterpart.
+
+---
+
+## 7. The dimensions that were already clean
+
+| | |
+| --- | --- |
 | **Fonts** | measured, clean: 65 faces in `assets/fonts/`, name set identical to `apps/pagecreator/fonts/` (`comm -23` empty), and Jan's own recovered Windows faces proven to render in the running window (JAN-245, 4 December). |
 | **Templates and assets** | the 698 X8 templates are offered (`PagePlusPack.cpp`, 713 `.ppp` on disk). The pictures inside them were JAN-248, now merged. `.ppp` theme assets and `.smf` metafiles are JAN-251. |
-| **`.wpp` / WebPlus** | **dropped**, with its reason, in `docs/CARRY-OVER.md` §3.1 (JAN-249). Staff Manager's call, confirmed: WEBcreator owns it. |
+| **`.wpp` / WebPlus** | **dropped**, with its reason, in `docs/CARRY-OVER.md` §3.1 (JAN-249). Staff Manager's call, confirmed: WEBcreator owns it. §6.1 corroborates it from a third side: the Python app's own print build cannot open its web dialogs either. |
 
 ---
 
-## 7. What this means for the name
+## 8. What this means for the name
 
 PagePlus parity is 153/153, but that is not what earns the plain menu entry —
 this document is.
@@ -423,19 +614,41 @@ hidden and reversible, exactly as the GRAPHICartist entry is: `pagecreator`
 still runs from a terminal, `install.sh --restore` puts the menu entry back,
 and nothing is deleted.
 
+**Every dimension §3 owed now has its measurement.** The clickable surface,
+preferences, file formats, help, dialogs, fonts, templates and `.wpp` each say
+present, ported, dropped-with-a-reason or gap. That was the condition, and the
+measuring part of it is met.
+
 What stands between this audit and the parenthesis, as of 5 December:
 
 | | |
 | --- | --- |
 | **G1** Update Contents and Index unreachable | JAN-257 — **merged** |
-| **G2** a page cannot be renamed | JAN-258 — **open**, the work is on `jan-258-page-rename` and not yet on `main` |
+| **G2** a page cannot be renamed | JAN-258 — **merged** |
 | the bitmap-fill and photo-border picture filters | JAN-259 — **merged** |
-| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open** |
+| the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **merged** |
+| **the five renamed preference keys**, and `autoUpdate=false` above all | §3.1 — **open**, and part of the install itself |
 | **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **open**, and part of the install itself |
 | **G3** a file link has to be typed | §4.4 — **open** |
 | **G4** no centimetres | §4.4 — **open** |
-| the Dialogs dimension | §6 — **not yet measured** |
-| the `pagecreator` installer un-hiding the entry on its next run | JAN-254 — **open** |
+| **G5** Create an image with AI | §6.4 — **open, and Jan's decision**: build it, or drop it with a reason |
+| **G6** no screen colour picker | §6.4 — **open** |
+| **G7** no My Templates folder | §6.4 — **open** |
 
-Until those are closed the Python entry stays visible and this build keeps its
+Seven open items, and they are not equal:
+
+- **The two preference items are the install itself.** Nothing else can carry
+  them, and they are the only two things on this list that change what Jan sees
+  on the first run — `autoUpdate=false` and `units=px`. They are the gate.
+- **G3, G4 and G6 are each a small piece of work** — a file picker, an enum
+  value with two table rows, a `grabWindow` and a cursor override.
+- **G5 and G7 are decisions before they are work**, because both are features
+  this build chose not to have. Whether *chose* is the right word there is
+  Jan's to say, not mine.
+
+Not one of the seven loses Jan any **data** at the swap, and that is the thing
+worth being clear about: the audit's four months of "nothing may be lost
+silently" comes down to two renamed preference keys and five affordances.
+
+Until they are settled the Python entry stays visible and this build keeps its
 own name. The install itself is JAN-260.
