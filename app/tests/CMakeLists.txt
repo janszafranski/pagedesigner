@@ -80,7 +80,9 @@ set_tests_properties(tst_theme PROPERTIES
     TIMEOUT 300)
 
 # The guides are generated from the specification, so a stale one is a guide
-# that describes a window this build no longer has.
+# that describes a window this build no longer has. All four files, HTML and
+# PDF: the PDFs were outside this lint until JAN-213 made them repeatable, and
+# they are the two the installer installs.
 add_test(NAME guides-lint COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
 set_tests_properties(guides-lint PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
