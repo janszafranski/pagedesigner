@@ -2,6 +2,7 @@
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "app/Fonts.h"
+#include "app/Migrate.h"
 #include "app/Options.h"
 #include "app/Session.h"
 #include "asset/Assets.h"
@@ -141,6 +142,25 @@ int main(int argc, char *argv[])
                               QStringLiteral("This build is incomplete.\n\n%1").arg(error));
         return 2;
     }
+
+    // The Python app's five renamed preference keys, once. The position is the
+    // argument, from three sides: before anything reads a preference, after
+    // the two installer options above because `--paths` is a question and
+    // must not change the file it is asked about, and after the spec because
+    // a build that cannot open a window has no business rewriting settings.
+    // `app/src/app/Migrate.h` is the rest of it; `autoUpdate=false` is the key
+    // that would otherwise switch Jan's update checking back on at the swap.
+    //
+    // The one line it has to say is written here and to stderr, like the two
+    // options above, and not with qInfo inside Migrate.cpp. On this machine Qt
+    // is built against journald, so qInfo and qWarning go to
+    // `journalctl --user` and never to the stream the person running the
+    // install is actually watching — measured, 5 December 2026. Said once, in
+    // the run that did it, because that is the only run that can say it: what
+    // moved, what was dropped, and where the file as it was is kept.
+    const QString moved = App::Migrate::fromPython().summary();
+    if (!moved.isEmpty())
+        QTextStream(stderr) << moved << '\n';
 
     // The bundled typefaces, before any window exists: every family drop-down
     // and the Fonts panel are filled from QFontDatabase as they are built, and
