@@ -317,16 +317,35 @@ CanvasView {
     border-right: @@hairline solid @border-subtle;
 }
 
+/* A line until it is pointed at (tokens §5.2). The bar's extent is
+ * @@scrollbar in both states — a bar that grew under the pointer would reflow
+ * the view it scrolls — and the padding is what makes the thumb a 4px line at
+ * rest: it shrinks the groove the thumb is laid out in, and the bar's own
+ * hover, which fires anywhere over the bar's full width, drops it again. The
+ * padding is here rather than as a margin on the handle because Qt will not
+ * carry a widget-level :hover into a sub-control, and the handle's own :hover
+ * wants the pointer inside a 4px rect.
+ *
+ * The track is not painted at all. It used to be @surface-sunken, which is what
+ * made this application's bars read as a gutter with a bar in it rather than as
+ * a scroll bar — the thing JAN-351 is about. */
 QScrollBar:vertical {
-    background: @surface-sunken;
+    background: transparent;
     width: @@scrollbar;
     margin: 0;
+    padding: 0 @@scrollbar-inset;
 }
 
 QScrollBar:horizontal {
-    background: @surface-sunken;
+    background: transparent;
     height: @@scrollbar;
     margin: 0;
+    padding: @@scrollbar-inset 0;
+}
+
+QScrollBar:vertical:hover,
+QScrollBar:horizontal:hover {
+    padding: 0;
 }
 
 QScrollBar::handle {

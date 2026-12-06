@@ -74,6 +74,8 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
+#include <QScrollArea>
+#include <QHoverEvent>
 #include <QScrollBar>
 #include <QSlider>
 #include <QSettings>
@@ -277,6 +279,7 @@ private Q_SLOTS:
     // --- assets, templates and the way in (parity K and L, `P9`) ---
     void theStartupAssistantWearsTheWordmark();
     void theFlatStyleDrawsTheGlyphsAStylesheetCannotReach();
+    void aScrollBarIsALineUntilItIsPointedAt();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
     void aTemplateFromTheAssistantBecomesThePublication();
@@ -9570,6 +9573,101 @@ void TestWindow::theFlatStyleDrawsTheGlyphsAStylesheetCannotReach()
     // so a different picture.
     QVERIFY(partial != on);
     QVERIFY(partial != off);
+}
+
+// JAN-351, and in pixels, because "too wide" was a measurement and not a taste.
+// Three things have to hold at once, and the stylesheet can satisfy any two of
+// them while breaking the third:
+//
+//   * the bar reserves `--scrollbar` in both states, so growing the thumb under
+//     the pointer cannot reflow the view being scrolled;
+//   * at rest the thumb is that less twice `--scrollbar-inset` — a 4px line —
+//     and nothing at all is painted in the strip either side of it, which is
+//     where this application's `--surface-sunken` track used to be;
+//   * the pointer anywhere over the bar fills the full width, including over a
+//     part of the bar the thumb is nowhere near. That last clause is the whole
+//     reason the inset is the bar's padding rather than the thumb's margin:
+//     `QScrollBar:hover::handle` is not a selector Qt honours, and
+//     `QScrollBar::handle:hover` wants the pointer inside a 4px rect.
+//
+// The hover is sent rather than pointed. WA_UnderMouse plus a QHoverEvent is
+// what a real pointer over the bar leaves behind, and it is the only form of it
+// a headless run has.
+void TestWindow::aScrollBarIsALineUntilItIsPointedAt()
+{
+    QString error;
+    const QString qss = Tokens::stylesheet(&error);
+    QVERIFY2(!qss.isEmpty(), qPrintable(error));
+
+    const int extent = Tokens::px(QStringLiteral("scrollbar"));
+    const int inset = Tokens::px(QStringLiteral("scrollbar-inset"));
+    const int atRest = extent - 2 * inset;
+    QCOMPARE(atRest, 4);
+
+    // What is behind the bar is the scroll area itself, which app.qss paints
+    // @surface-panel. "The track is not drawn" and "the gutter is the panel it
+    // runs down" are the same statement, so that tone is what the strip either
+    // side of the thumb has to measure.
+    const QColor behind = Tokens::colour(QStringLiteral("surface-panel"));
+    QVERIFY(behind.isValid());
+    QVERIFY(behind != Tokens::colour(QStringLiteral("border-strong")));
+
+    QWidget host;
+    host.setStyleSheet(qss);                // the sheet main.cpp puts on the app
+    host.resize(240, 180);
+
+    auto *area = new QScrollArea(&host);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setGeometry(10, 10, 220, 160);
+    area->setWidget(new QLabel(QStringLiteral("x\n").repeated(200)));
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    QScrollBar *bar = area->verticalScrollBar();
+    QVERIFY(bar->isVisible());
+    QCOMPARE(bar->width(), extent);
+
+    // The widest run of pixels across the bar that is not the host showing
+    // through, and whether the inset strips are clear of all of them.
+    const auto thumb = [&](bool *gutterClear) {
+        const QImage shot = host.grab().toImage();
+        const QPoint at = bar->mapTo(&host, QPoint());
+        int widest = 0;
+        if (gutterClear)
+            *gutterClear = true;
+        for (int y = at.y(); y < at.y() + bar->height(); ++y) {
+            int run = 0;
+            for (int x = at.x(); x < at.x() + bar->width(); ++x) {
+                if (shot.pixelColor(x, y) == behind)
+                    continue;
+                ++run;
+                const int into = x - at.x();
+                if (gutterClear && (into < inset || into >= extent - inset))
+                    *gutterClear = false;
+            }
+            widest = qMax(widest, run);
+        }
+        return widest;
+    };
+
+    bool gutterClear = false;
+    QCOMPARE(thumb(&gutterClear), atRest);
+    QVERIFY2(gutterClear, "something is painted in the strip either side of the "
+                          "resting line — the track is back");
+
+    // Over the bar near its foot, which is page area and not the thumb: the
+    // thumb is at the top, 24px of a 160px bar.
+    bar->setAttribute(Qt::WA_UnderMouse, true);
+    const QPointF spot(bar->width() / 2.0, bar->height() - 4.0);
+    QHoverEvent entered(QEvent::HoverEnter, spot, bar->mapToGlobal(spot), QPointF(-1, -1));
+    qApp->sendEvent(bar, &entered);
+    QHoverEvent moved(QEvent::HoverMove, spot, bar->mapToGlobal(spot),
+                      spot - QPointF(0, 1));
+    qApp->sendEvent(bar, &moved);
+
+    QCOMPARE(bar->width(), extent);         // nothing reflowed
+    QCOMPARE(thumb(nullptr), extent);
+    bar->setAttribute(Qt::WA_UnderMouse, false);
 }
 
 void TestWindow::theStartupAssistantOffersEveryRoute()

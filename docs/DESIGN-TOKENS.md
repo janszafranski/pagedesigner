@@ -319,7 +319,8 @@ uses it.
 | `--indent` | 12 | one `tree` indent level |
 | `--toggle-col` | 16 | a per-row toggle column in a `tree` |
 | `--indicator` | 14 | the tick box of a `check`, a menu check and an item-view check |
-| `--scrollbar` | 12 | a scroll bar, both the painted bar and the room left for it |
+| `--scrollbar` | 10 | the room a scroll bar takes, at rest and hovered alike |
+| `--scrollbar-inset` | 3 | the strip either side of the thumb at rest, so the thumb is 4px |
 | `--slider-track` | 4 | |
 | `--slider-thumb` | 12 | |
 | `--handle` | 7 | an on-canvas resize handle |
@@ -327,6 +328,27 @@ uses it.
 | `--hairline` | 1 | 2 at 150% and above |
 | `--radius` | 3 | buttons, fields, panels |
 | `--radius-lg` | 6 | floating panels, dialogs, popups |
+
+A scroll bar is a line until it is pointed at. `--scrollbar` is the room it
+takes and does not change with state — a bar that grew under the pointer would
+reflow the view it is scrolling — and `--scrollbar-inset` is how much of that
+room is left empty either side of the thumb at rest, which leaves a 4px line.
+Hovering the bar drops the inset and the thumb fills the 10px. Jan, 5 December,
+across all three code bases: *"The scroll bars throughout the new apps seems too
+wide. Make them narrower (possibly practically just lines that grow when hovered
+over)."* This application was the widest of the three and the one he will have
+been looking at: a 12px bar with a 12px thumb in it, on a painted
+`--surface-sunken` track. The track is gone with it; what is behind the bar
+shows through.
+
+The inset is **the bar's own padding**, not a margin on the thumb, and that is
+forced rather than chosen. Qt will not carry a widget-level `:hover` into a
+sub-control — `QScrollBar:hover::handle` is not a selector it honours, measured
+on Qt 6.12 — and `QScrollBar::handle:hover` only fires with the pointer inside
+the thumb's own rect, which at 4px wide is a target nobody hits on purpose.
+Padding on the `QScrollBar` rule shrinks the groove the thumb is laid out in,
+and `QScrollBar:…:hover` on that same rule fires anywhere over the bar's full
+width, which is the behaviour the paragraph above describes.
 
 ### 5.3 Regions
 
