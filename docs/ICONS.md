@@ -5,10 +5,10 @@ geometry table in `tools/icongen/icons_*.cpp`; everything in `assets/icons/` is
 generated from it.
 
 ```
-cmake --build build                      # regenerates the whole set
-./build/tools/icongen assets/icons       # the same thing, by hand
-./build/tools/icongen assets/icons --check   # lint only, writes nothing
-ctest --test-dir build -R icons-lint     # the lint as a test
+flock /var/tmp/paperclip-build.lock cmake --build build -j2  # regenerates the whole set
+./build/tools/icongen assets/icons                          # the same thing, by hand
+./build/tools/icongen assets/icons --check                  # lint only, writes nothing
+ctest --test-dir build -R icons-lint                        # the lint as a test
 ```
 
 Commit the table change and the regenerated SVGs together.
@@ -242,7 +242,7 @@ look at it at 16px before adding to the set.
 2. Use the `p` / `r` / `c` / `l` / `pg` helpers and the shared fragments
    (`frame`, `page`, `lines`, `star`, `polyN`). They take the tone class as the
    first argument, which keeps the two-tone contract visible at the call site.
-3. `cmake --build build`.
+3. `flock /var/tmp/paperclip-build.lock cmake --build build -j2`.
 4. Open the contact sheet and check it at 16px against its neighbours. The
    question to answer is "could I confuse this with anything already in the
    set?", not "is this pretty".
