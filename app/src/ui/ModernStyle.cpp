@@ -255,8 +255,11 @@ int ModernStyle::pixelMetric(PixelMetric metric, const QStyleOption *opt, const 
     case PM_ScrollBarExtent:
         // app.qss draws the bar at @@scrollbar; without this the scroll area
         // keeps Fusion's wider idea of how much room to leave for it, and the
-        // gap shows as dead chrome down the side of every panel.
-        return tk("scrollbar", 12);
+        // gap shows as dead chrome down the side of every panel. The fallback
+        // has to be the token's own value, not an older one: a layout that
+        // reserved 12 for a bar painted at 10 is the same dead strip by
+        // another route.
+        return tk("scrollbar", 10);
     default:
         break;
     }
