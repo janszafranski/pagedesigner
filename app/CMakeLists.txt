@@ -521,10 +521,28 @@ include(GNUInstallDirs)
 # Status 1 is a refusal and must stop the install. Anything else — no bash, the
 # script missing from a stripped source tree — is a warning: a guard that
 # cannot run is not grounds for refusing to install software.
+# The payload directory is handed over as well, so the guard can ask the
+# question `main` cannot: does this tree carry the commit already installed
+# there? Two sibling branches each a single commit ahead of `main` both satisfy
+# the ancestry check and neither carries the other, so only the stamp beside
+# the installed files can tell them apart. Measured here on JAN-366, where the
+# installed build came from `jan-369-sizing-readout` and an install from
+# `jan-351-hairline-scrollbars` would have removed the sizing readout with
+# nothing said (JAN-412).
+#
+# Empty for a DESTDIR build, deliberately: that path stages a package, the
+# staging directory is not what is installed on this machine, and guarding
+# against it would be guarding against nothing. The guard drops an empty
+# payload argument and asks the `main` question alone.
 install(CODE "
+if(DEFINED ENV{DESTDIR})
+    set(isg_payload \"\")
+else()
+    set(isg_payload \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/pagedesigner\")
+endif()
 execute_process(
     COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
-            --guard \"${CMAKE_SOURCE_DIR}\"
+            --guard \"${CMAKE_SOURCE_DIR}\" \"\${isg_payload}\"
     RESULT_VARIABLE guard_status)
 if(guard_status EQUAL 1)
     message(FATAL_ERROR \"refusing to install: see above, or set INSTALL_SOURCE_GUARD_FORCE=1 to install this tree deliberately\")

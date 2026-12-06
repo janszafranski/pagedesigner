@@ -412,8 +412,15 @@ fi
 # a refusal would surface as "could not build a reference install" instead of
 # as the sentence the guard wrote. --check asks the ancestry question itself,
 # further up.
+# $DATA as well as the checkout. Shown the payload, the guard asks a second
+# question: does this tree carry the commit that is already installed there?
+# Topology against `main` cannot answer that one — two sibling branches each a
+# single commit ahead of `main` both pass it, and installing either removes the
+# other's work. Measured here on JAN-366: the installed build came from
+# `jan-369-sizing-readout`, and `jan-351-hairline-scrollbars` would have taken
+# the sizing readout off the machine with nothing said. That is JAN-412.
 if [ -z "$REFERENCE" ]; then
-    install_source_guard "$SRC"
+    install_source_guard "$SRC" "$DATA"
 fi
 
 [ -x "$EXE" ] || die "$EXE is not built. Run:
