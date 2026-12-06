@@ -2000,10 +2000,14 @@ to leave empty. Every control in §4 to §11 has a string, and
 | Gesture | What it does |
 | --- | --- |
 | Wheel | Zoom in and out, about the pointer |
+| `Ctrl`+wheel | Zoom in and out, about the pointer — the same step |
 | `Shift`+wheel | Scroll across |
-| `Ctrl`+wheel | Scroll down |
 
-This is deliberately **not** the desktop's usual wheel-scrolls / Ctrl-zooms
+Scrolling down is the scroll bars, which are always on, and `PageUp`/`PageDown`.
+It is the one gesture the wheel does not have, and the only one with somewhere
+else to go.
+
+The plain wheel is deliberately **not** the desktop's usual wheel-scrolls
 arrangement, and it is deliberately the same as GRAPHICartist's, which chose it
 first. Two reasons, in order:
 
@@ -2015,6 +2019,13 @@ first. Two reasons, in order:
     the scroll bars and the Pan tool are for. PagePlus X5 put the wheel on
     scroll (`docs/reference/pageplus-x5-user-guide.txt` line 1570) and Jan
     overruled it for this collection on JAN-252; JAN-336 is where it changed.
+
+`Ctrl`+wheel keeps the meaning it has everywhere else — every browser, Inkscape,
+GIMP, VS Code — rather than the vertical scroll it was first given here.
+Fighting that habit is a small irritation on every document, and a modifier that
+does nothing surprising is worth more than one that does something unique.
+GRAPHICartist took the same decision on JAN-360, so the two still agree. When
+`Ctrl` and `Shift` are both held, `Shift` wins.
 
 A wheel notch is one step of the Zoom combo's own table, not a continuous
 factor, so the percentage a wheel lands on is one the Zoom combo could also

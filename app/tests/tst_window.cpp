@@ -137,7 +137,7 @@ private Q_SLOTS:
     void thePageIsCentredAndFitAtStartUp();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
-    void theWheelZoomsAndAModifierScrolls();
+    void theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross();
     void aFitFollowsTheWindowUntilSomethingElseSetsTheZoom();
     void panningMovesTheView();
     void theRulerOriginMoves();
@@ -1183,7 +1183,7 @@ void TestWindow::theZoomToolMarqueeZoomsToTheMarquee()
              qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(w.canvas()->zoom())));
 }
 
-void TestWindow::theWheelZoomsAndAModifierScrolls()
+void TestWindow::theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross()
 {
     MainWindow w;
     w.resize(1200, 800);
@@ -1244,23 +1244,46 @@ void TestWindow::theWheelZoomsAndAModifierScrolls()
         pixelWheel(-5);
     QCOMPARE(canvas->zoom(), 1.0);
 
-    // Ctrl scrolls down, Shift across. Both need something to scroll, so the
-    // zoom goes up first.
+    // Ctrl+wheel zooms as well — JAN-336's second answer, and GRAPHICartist's
+    // JAN-360. It used to scroll down, which is the one of the three bindings
+    // no other application has. The assertion that says it is not a scroll any
+    // more is that the zoom moves, and the one that says Ctrl is a plain
+    // no-op modifier rather than a precision step of its own is that it lands
+    // on exactly the stop the bare wheel landed on.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    wheel(-120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Shift scrolls across, and still wins when both are held: scrolling
+    // across is the gesture with nowhere else to live. It needs something to
+    // scroll, so the zoom goes up first.
     canvas->setZoom(4.0);
     const int down = canvas->verticalScrollBar()->value();
     const int across = canvas->horizontalScrollBar()->value();
     QVERIFY(canvas->verticalScrollBar()->maximum() > 0);
     QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
 
-    wheel(-120, Qt::ControlModifier);
-    QCOMPARE(canvas->zoom(), 4.0);
-    QVERIFY2(canvas->verticalScrollBar()->value() > down, "Ctrl and the wheel scrolls down");
-    QCOMPARE(canvas->horizontalScrollBar()->value(), across);
-
     wheel(-120, Qt::ShiftModifier);
     QCOMPARE(canvas->zoom(), 4.0);
     QVERIFY2(canvas->horizontalScrollBar()->value() > across,
              "Shift and the wheel scrolls across");
+    QCOMPARE(canvas->verticalScrollBar()->value(), down);
+
+    const int across2 = canvas->horizontalScrollBar()->value();
+    wheel(-120, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across2,
+             "Ctrl+Shift and the wheel still scrolls across");
+
+    // Scrolling down keeps a home without the wheel: the bars are always on
+    // (CanvasView's constructor) and the keyboard falls through to the scroll
+    // area, which is what makes giving Ctrl to the zoom cost nothing.
+    const int down2 = canvas->verticalScrollBar()->value();
+    QTest::keyClick(canvas, Qt::Key_PageDown);
+    QVERIFY2(canvas->verticalScrollBar()->value() > down2,
+             "PageDown no longer scrolls down");
 }
 
 void TestWindow::aFitFollowsTheWindowUntilSomethingElseSetsTheZoom()

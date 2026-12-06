@@ -2063,13 +2063,24 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void CanvasView::wheelEvent(QWheelEvent *event)
 {
-    // The plain wheel is the zoom, about the pointer; Shift scrolls across and
-    // Ctrl scrolls down. That is the other way round from most of the desktop,
-    // and it is GRAPHICartist's mapping — `app/src/CanvasView.cpp` ▸
-    // `wheelEvent` there. Jan asked for it on JAN-252 and JAN-336 settled it:
+    // The plain wheel is the zoom, about the pointer, and so is Ctrl+wheel;
+    // Shift scrolls across. The plain half is the other way round from most of
+    // the desktop, and it is GRAPHICartist's mapping — `app/src/CanvasView.cpp`
+    // ▸ `wheelEvent` there. Jan asked for it on JAN-252 and JAN-336 settled it:
     // the two applications ship in one collection, so the wheel gets one
     // answer and not two. Laying a page out, the zoom is the gesture of the
     // hour and the scroll bars are right there for the other one.
+    //
+    // Ctrl+wheel zooming is the second answer on JAN-336. It cost nothing to
+    // give back: Ctrl+wheel is zoom in every browser and in Inkscape, GIMP and
+    // VS Code, so fighting that habit would be a small irritation on every
+    // document, and GRAPHICartist took the same decision on JAN-360. It makes
+    // Ctrl a modifier that does nothing surprising, which is worth more than
+    // one that does something unique. The vertical scroll it displaces is not
+    // homeless — this canvas is a QAbstractScrollArea with its bars always on
+    // (see the constructor), and PageUp/PageDown fall through to the base
+    // class — whereas scrolling across has nowhere else to live, so Shift
+    // still wins when both are held.
     //
     // A notch is 120 of QWheelEvent's units, and a device that reports smooth
     // scrolling rather than rotation sends an angle of nothing at all and puts
@@ -2089,14 +2100,9 @@ void CanvasView::wheelEvent(QWheelEvent *event)
 
     // Scrolling is a distance, so it spends the pixels where there are pixels
     // and falls back to the angle where there are not.
-    const int by = pixels != 0 ? pixels : angle;
     if (event->modifiers() & Qt::ShiftModifier) {
+        const int by = pixels != 0 ? pixels : angle;
         horizontalScrollBar()->setValue(horizontalScrollBar()->value() - by);
-        event->accept();
-        return;
-    }
-    if (event->modifiers() & Qt::ControlModifier) {
-        verticalScrollBar()->setValue(verticalScrollBar()->value() - by);
         event->accept();
         return;
     }

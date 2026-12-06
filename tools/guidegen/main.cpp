@@ -368,14 +368,16 @@ void theWindow(Guide &g)
     g.section(QStringLiteral("The mouse wheel"));
     g.prose(QStringLiteral(
         "<b>The wheel zooms</b>, in and out about the pointer, so the place you are "
-        "looking at is the place that stays still. Hold <b>Shift</b> to scroll across "
-        "instead, or <b>Ctrl</b> to scroll down. That is the opposite way round from "
-        "most of the desktop, and it is the same as GRAPHICartist: the two "
-        "applications ship together and you are holding one mouse."));
+        "looking at is the place that stays still. <b>Ctrl</b> and the wheel zooms "
+        "too, the way it does everywhere else. Hold <b>Shift</b> to scroll across "
+        "instead. A plain wheel zooming is the opposite way round from most of the "
+        "desktop, and it is the same as GRAPHICartist: the two applications ship "
+        "together and you are holding one mouse."));
     g.prose(QStringLiteral(
         "A notch of the wheel is one step of the Zoom box's own list of percentages, "
-        "so the wheel can only land somewhere you could have typed. The Pan tool and "
-        "the scroll bars are still there for getting about, and "
+        "so the wheel can only land somewhere you could have typed. To scroll down, "
+        "use the scroll bar or <b>Page Up</b> and <b>Page Down</b>; the Pan tool is "
+        "there for getting about in any direction, and "
         "<b>View ▸ Fit Page</b> (<b>Ctrl+0</b>) always brings the whole page back."));
 }
 
