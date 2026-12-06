@@ -10,6 +10,8 @@
 #   ./install.sh --check      report whether the install matches this checkout
 #                             AND whether it is where your session will find it,
 #                             in the mode that is installed (--replace or not)
+#   ./install.sh --force      install even when `main` holds commits this tree
+#                             does not — a one-off, and recorded as one
 #   ./install.sh --uninstall  remove everything this script installs
 #   ./install.sh --help       this text
 #
@@ -37,6 +39,16 @@
 # `tools/xdg-session-paths.sh` — found rather than copied. `tools/session-paths.sh`
 # explains why that distinction is load-bearing, and JAN-78 is the five
 # installers it had already bitten.
+#
+# The branch. This replaces the whole application and not just the change the
+# branch you are on made to it, so installing from a tree that `main` has moved
+# past takes other people's landed work off the machine, silently — which is
+# what happened to four of the seven Python applications on 5 December, with
+# nine worktrees of this fleet live at the time (JAN-368). So the tree is
+# checked against `main` before anything is copied, the commit installed is
+# recorded beside the payload as `.installed-from`, and `--check` reads it
+# back. `tools/install-source-guard.sh` is all three, and the reasoning. The
+# `cmake --install` path has the same guard, through `app/CMakeLists.txt`.
 set -euo pipefail
 
 SRC="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,11 +72,15 @@ while [ "$#" -gt 0 ]; do
         --check) CHECK=1 ;;
         --where) WHERE=1 ;;
         --uninstall) UNINSTALL=1 ;;
+        # One escape, shared with the other two code bases and with the
+        # `cmake --install` path, which has no flags to pass: the flag sets the
+        # environment variable the guard actually reads.
+        --force) INSTALL_SOURCE_GUARD_FORCE=1 ;;
         --replace|--replace-pagecreator) REPLACE=1 ;;
         --restore|--restore-pagecreator) RESTORE=1 ;;
         --build-dir) [ "$#" -ge 2 ] || die "--build-dir needs a directory"; BUILD="$2"; shift ;;
         --build-dir=*) BUILD="${1#--build-dir=}" ;;
-        -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (try --help)" ;;
     esac
     shift
@@ -77,6 +93,13 @@ REFERENCE="${PAGEDESIGNER_REFERENCE_BUILD:-}"
 # shellcheck source=tools/session-paths.sh
 . "$SRC/tools/session-paths.sh"
 pd_resolve_session_paths "$SRC" || exit 1
+
+# Vendored rather than found, unlike the resolver above: the `cmake --install`
+# path runs it as a command out of this source tree, and a guard that could be
+# absent is not a guard. tools/test-install-guard.sh in the collection compares
+# the three copies byte for byte.
+# shellcheck source=tools/install-source-guard.sh
+. "$SRC/tools/install-source-guard.sh"
 
 # QGuiApplication::setDesktopFileName() in app/src/main.cpp says
 # "pagedesigner", so that is the stem of the entry: a compositor matches the
@@ -162,6 +185,10 @@ if [ "$WHERE" = 1 ]; then
     echo
     printf '  %-14s %s\n' 'command'   "$BIN/$ID"
     printf '  %-14s %s\n' 'payload'   "$DATA"
+    # Which commit the payload came from, read back out of it — the one
+    # question about an install that the checkout you are standing in cannot
+    # answer (JAN-368).
+    install_source_report "$DATA"
     printf '  %-14s %s\n' 'menu'      "$DESKTOP"
     printf '  %-14s %s\n' 'label'     "$LABEL"
     printf '  %-14s %s\n' 'file types' "$MIME/packages/$ID.xml"
@@ -338,19 +365,33 @@ if [ "$CHECK" = 1 ]; then
             STALE+=("tools/vendor/xdg-session-paths.sh has drifted from $PD_RESOLVER — re-copy it")
     fi
 
+    # --- which commit --------------------------------------------------------
+    # A divergence here is the JAN-368 symptom by itself: this payload came
+    # from a branch that is not the one in front of you, so a change one of
+    # them made is not on the machine. The note is the other case — an install
+    # made before any of this existed — and is printed rather than counted,
+    # because a --check that cries wolf gets ignored along with its real
+    # findings.
+    install_source_check "$SRC" "$DATA" STALE
+    NOTE="$(install_source_check_note "$DATA")"
+
     if [ "${#STALE[@]}" -eq 0 ]; then
         printf '%s %s matches this checkout and is where your session looks:\n' "$LABEL" "$VERSION"
         xdg_session_paths_report
         printf '  %-14s %s\n' 'command'  "$BIN/$ID"
         printf '  %-14s %s\n' 'settings' "$(app_path_of settings)"
         printf '  %-14s %s\n' 'resolver' "$PD_RESOLVER ($PD_RESOLVER_SOURCE)"
+        install_source_report "$DATA"
+        [ -n "$NOTE" ] && printf '  %-14s %s\n' 'note' "$NOTE"
         exit 0
     fi
 
     printf '%s: %s problem(s)\n' "$LABEL" "${#STALE[@]}" >&2
     printf '  - %s\n' "${STALE[@]}" >&2
+    [ -n "$NOTE" ] && printf '  (%s)\n' "$NOTE" >&2
     echo >&2
     xdg_session_paths_report >&2
+    install_source_report "$DATA" >&2
     echo >&2
     # In the mode that is installed. Plain `install.sh` against a --replace
     # install would rename the entry to "(rebuild)" and give the name back to
@@ -360,6 +401,20 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 # -------------------------------------------------------------------- install
+
+# Before anything is copied: is this tree one that carries `main`? Asked first
+# because it is the cheapest check and the most serious failure — an install
+# from a stale branch succeeds completely, and takes someone else's landed work
+# with it.
+#
+# Not in a reference build. --check runs this same script into a throwaway tree
+# from this same checkout, so the guard would reach the same verdict twice, and
+# a refusal would surface as "could not build a reference install" instead of
+# as the sentence the guard wrote. --check asks the ancestry question itself,
+# further up.
+if [ -z "$REFERENCE" ]; then
+    install_source_guard "$SRC"
+fi
 
 [ -x "$EXE" ] || die "$EXE is not built. Run:
      cmake -S $SRC -B $BUILD && cmake --build $BUILD
@@ -509,6 +564,12 @@ if [ -z "$REFERENCE" ] && command -v ldd >/dev/null; then
 fi
 
 if [ -z "$REFERENCE" ]; then
+    # Last, and only on a run that got here: the commit these files came from,
+    # written into the payload so that "what is actually on this machine" is a
+    # question with an answer. A run that died above stamps nothing, which is
+    # the point of it being here rather than beside the guard.
+    install_source_record "$SRC" "$DATA"
+
     echo
     log "Done. Open \"$LABEL\" from your menu, or run: $ID"
     # `command -v pagedesigner` asks about *this* shell's PATH; what matters is

@@ -333,6 +333,8 @@ cmake -S . -B build && cmake --build build
 ./install.sh --where        # print the destinations, and where each came from
 ./install.sh --check        # does the install match this checkout, and is it
                             # where your session looks?
+./install.sh --force        # install even when `main` has commits this tree
+                            # has not — a one-off, and recorded as one
 ./uninstall.sh              # take it away, and leave your work
 ```
 
@@ -353,6 +355,21 @@ never from the shell the installer runs in, by the collection's own
 `tools/xdg-session-paths.sh` — *found* rather than copied, which is the JAN-78
 fix as this project was asked to make it. `tools/session-paths.sh` says why,
 and `./install.sh --where` says which copy it used.
+
+**The branch.** An install replaces the whole application and not just the
+change the branch you are on made to it, so installing from a tree that `main`
+has moved past takes other people's landed work off the machine and says
+nothing — which is what happened to four of the seven Python applications on
+5 December, with nine worktrees of this fleet live at the time. So an install
+**refuses** to run from a tree that is not a descendant of `main`, names the
+commits that would be lost, and offers `--force` for a deliberate one-off; and
+every install writes `.installed-from` beside its payload, naming the commit,
+the branch and the worktree it came from, which `--where` prints and `--check`
+reports against the checkout you are standing in. `cmake --install` is guarded
+the same way, through `app/CMakeLists.txt`, with `INSTALL_SOURCE_GUARD_FORCE=1`
+as the escape it has no flag for. `tools/install-source-guard.sh` is all of it,
+and the reasoning; the collection's `tools/test-install-guard.sh` is the suite,
+and it keeps this copy byte-for-byte identical to the other two.
 
 Needs Qt 6.5 or newer with Widgets, Network, Svg, PrintSupport, Pdf and Test.
 To build only the generators — which need nothing but CMake and a C++17 compiler —
