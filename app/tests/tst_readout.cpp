@@ -43,6 +43,11 @@
 //
 // Every assertion in this file was watched failing against a deliberately
 // broken build before it was trusted — see the JAN-369 and JAN-415 threads.
+// For the five JAN-415 cases that was five mutations of the shipped code: the
+// position taken from the box's centre rather than its top-left, the ruler
+// origin left unsubtracted, the travel threshold in `readoutMoveBox()` dropped,
+// and — for the repaint — *both* of the release path's two `update()` calls
+// removed at once, because either one alone covers for the other.
 
 #include "Tokens.h"
 #include "UiSpec.h"
@@ -795,6 +800,15 @@ void TestReadout::theMovesReleaseAsksForARepaint()
     // drag state being cleared is not the same thing as the labels coming off
     // the screen, and this is the half of "it goes on release" that a
     // photograph cannot ask about.
+    //
+    // Two things ask for that repaint, and this counts the pair rather than
+    // either one: the `Drag::Move` arm of mouseReleaseEvent() calls
+    // `viewport()->update()`, and the `setFeedback(QString())` just above it
+    // calls it too whenever a move left any feedback text set. Deleting one of
+    // them on its own leaves this green, which was checked — so neither is
+    // dead code on the strength of this test passing. The explicit one is what
+    // carries a move that set no feedback, and it is the one still standing if
+    // the feedback text ever stops being set during a drag.
     PaintCounter counter(vp);
     QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier,
                         QPoint(qRound(mid.box.center().x()), qRound(mid.box.center().y())));
