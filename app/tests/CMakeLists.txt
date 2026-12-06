@@ -32,9 +32,24 @@ foreach(test ${APP_TESTS})
     add_test(NAME ${test} COMMAND ${test})
     # Offscreen, so the suite runs over ssh and in CI with no display, and so a
     # test cannot be affected by whatever window manager is running.
+    #
+    # The budget is the shared one, for every test nobody has had to time. It
+    # is deliberately far larger than any of them needs: 180 was set in 870b1f0,
+    # the first commit of this repository, and it is the number tst_window and
+    # tst_theme both outgrew without anyone noticing until the suite started
+    # failing on a busy machine (JAN-308, JAN-388, JAN-396). The rest of this
+    # group is nowhere near it -- measured on an idle box, `ctest -j1` over the
+    # thirteen of them runs in 23.92s in total, the slowest being tst_publish at
+    # 11.10s and ten of them under 3s -- but that is exactly the position
+    # tst_window was in when 180 was chosen for it.
+    #
+    # So the same reasoning as tst_window below: a hung Qt test hangs for good,
+    # so the only thing this number has to beat is "forever". 600s leaves any
+    # test here room to grow by a factor of fifty before the number is a lie
+    # again, and still reports a wedged one inside ten minutes.
     set_tests_properties(${test} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
-        TIMEOUT 180)
+        TIMEOUT 600)
 endforeach()
 
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
