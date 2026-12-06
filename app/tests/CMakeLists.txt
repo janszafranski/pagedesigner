@@ -39,7 +39,22 @@ endforeach()
 
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
-set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
+#
+# It also gets its own budget. The 180s above suits the model tests, which are
+# seconds each; tst_window builds and drives the real window 149 times over.
+# That is the one it was timing out on (JAN-308), and the reason is the spread
+# between an idle machine and a busy one rather than any one number: the same
+# test measures 137s with nothing else running and 325s against its 180s while
+# another build's suite had the other cores. tst_theme below is worse -- 159s
+# idle, 455s loaded against its 300s.
+#
+# So the budget cannot be a tight multiple of the idle time, because then
+# machine load decides the result and the suite fails where nothing is wrong.
+# A test budget is there to stop a hang, and a hung Qt test hangs for good --
+# which means the only thing it has to beat is "forever". 900s is a shade over
+# twice the slowest loaded measurement above and still a quarter of an hour, so
+# it is clear of a loaded machine without letting a wedged test sit all day.
+set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
 
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
@@ -77,10 +92,12 @@ add_test(NAME tst_theme COMMAND tst_theme)
 set_tests_properties(tst_theme PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=kde;QT_STYLE_OVERRIDE=darkly;QT_LOGGING_RULES=qt.qpa.*=false"
     DEPENDS spec-lint
-    TIMEOUT 300)
+    TIMEOUT 900) # see tst_window above: 159s idle but 455s loaded, past its 300
 
 # The guides are generated from the specification, so a stale one is a guide
-# that describes a window this build no longer has.
+# that describes a window this build no longer has. All four files, HTML and
+# PDF: the PDFs were outside this lint until JAN-213 made them repeatable, and
+# they are the two the installer installs.
 add_test(NAME guides-lint COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
 set_tests_properties(guides-lint PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"

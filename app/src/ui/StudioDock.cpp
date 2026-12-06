@@ -1,0 +1,471 @@
+#include "ui/StudioDock.h"
+
+#include "IconLoader.h"
+#include "Tokens.h"
+
+#include <QDockWidget>
+#include <QEvent>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace {
+
+int tk(const char *name, int fallback)
+{
+    return Tokens::px(QLatin1String(name), fallback);
+}
+
+/** The height of a panel title bar.
+ *
+ *  Derived rather than its own token: it is exactly a panel-header button with
+ *  the surrounding air the token table already names, so a change to `--btn-sm`
+ *  moves the bar with it instead of leaving the two to drift apart.
+ *  `--space-1` is the 2px the `--btn-sm` note already describes. */
+int titleBarHeight()
+{
+    return tk("btn-sm", 20) + 2 * tk("space-1", 2);
+}
+
+/** The hairline JAN-270 draws round each group, so one section can be told from
+ *  the next. Qt reserves no layout space for a stylesheet border on a plain
+ *  QWidget — the floating panel is spelled the same way, a 1px layout margin
+ *  with the paint in `app.qss` — so the chrome heights here have to carry it. */
+int groupEdge()
+{
+    return tk("hairline", 1);
+}
+
+/** The margin inside a floating panel's edge that resizes rather than does
+ *  nothing. Four pixels is a splitter's hit area halved, which is as thin as a
+ *  frameless edge can be and still be catchable. */
+constexpr int kResizeMargin = 4;
+
+/** §12.1's floor for a float: small enough to park a tool column in a corner,
+ *  big enough that the title bar is not the whole panel. */
+constexpr int kFloatMinWidth = 180;
+constexpr int kFloatMinHeight = 140;
+
+QToolButton *headerButton(const QString &iconId, const QString &tip, QWidget *parent)
+{
+    auto *b = new QToolButton(parent);
+    b->setObjectName(QStringLiteral("panelHeaderButton"));
+    const int side = tk("btn-sm", 20);
+    b->setFixedSize(side, side);
+    b->setToolTip(tip);
+    b->setIcon(Icons::icon(iconId));
+    // A 16px icon in a 20px button, which is the 2px of air `--btn-sm`'s own
+    // note describes. Without this the button takes the style's default icon
+    // size and the glyph is clipped by the fixed square above.
+    const int icon = tk("icon", 16);
+    b->setIconSize(QSize(icon, icon));
+    b->setAutoRaise(true);
+    return b;
+}
+
+QLabel *headerTitle(const QString &text, QWidget *parent)
+{
+    auto *title = new QLabel(text, parent);
+    title->setObjectName(QStringLiteral("panelTitle"));
+    // A label's own minimum is its text, which would stop a narrow float from
+    // closing at all. The buttons are the part of the bar that must always fit.
+    title->setMinimumWidth(0);
+    QFont bold = title->font();
+    bold.setBold(true);
+    title->setFont(bold);
+    return title;
+}
+
+} // namespace
+
+// ============================================================ FloatingPanel ===
+
+FloatingPanel::FloatingPanel(const QString &name, QWidget *body, QWidget *parent)
+    : QWidget(parent) // a child of the canvas area, not a toplevel — see the header
+    , m_name(name)
+    , m_body(body)
+{
+    setObjectName(QStringLiteral("floatingPanel"));
+    setMinimumSize(kFloatMinWidth, kFloatMinHeight);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus); // so Esc during a drag reaches keyPressEvent
+    // A frameless *window* got its background from being a window. A child
+    // widget has to ask for the stylesheet's, and a float with no background of
+    // its own is a panel you can read the page through.
+    setAttribute(Qt::WA_StyledBackground, true);
+
+    auto *v = new QVBoxLayout(this);
+    const int edge = groupEdge();
+    v->setContentsMargins(edge, edge, edge, edge); // the hairline is drawn by app.qss
+    v->setSpacing(0);
+
+    m_titleBar = new QWidget(this);
+    m_titleBar->setObjectName(QStringLiteral("floatTitle"));
+    m_titleBar->setFixedHeight(titleBarHeight());
+    m_titleBar->setCursor(Qt::SizeAllCursor);
+    auto *h = new QHBoxLayout(m_titleBar);
+    h->setContentsMargins(tk("space-3", 6), 0, tk("space-1", 2), 0);
+    h->setSpacing(tk("space-1", 2));
+    m_title = headerTitle(name, m_titleBar);
+    h->addWidget(m_title);
+    h->addStretch(1);
+
+    m_dock = headerButton(QStringLiteral("act-dock"), tr("Dock"), m_titleBar);
+    m_dock->setObjectName(QStringLiteral("floatDock:%1").arg(name));
+    connect(m_dock, &QToolButton::clicked, this, &FloatingPanel::dockRequested);
+    h->addWidget(m_dock);
+
+    m_close = headerButton(QStringLiteral("act-close"), tr("Close"), m_titleBar);
+    m_close->setObjectName(QStringLiteral("floatClose:%1").arg(name));
+    connect(m_close, &QToolButton::clicked, this, &FloatingPanel::closeRequested);
+    h->addWidget(m_close);
+
+    v->addWidget(m_titleBar);
+
+    body->setParent(this);
+    body->show();
+    v->addWidget(body, 1);
+
+    // The buttons are children of the title bar and get their own clicks; what
+    // is left over is a drag of the panel, which the filter below picks up.
+    m_titleBar->installEventFilter(this);
+}
+
+bool FloatingPanel::eventFilter(QObject *watched, QEvent *e)
+{
+    if (watched != m_titleBar)
+        return QWidget::eventFilter(watched, e);
+    auto *me = static_cast<QMouseEvent *>(e);
+    switch (e->type()) {
+    case QEvent::MouseButtonPress:
+        if (me->button() == Qt::LeftButton) {
+            raise(); // the one you touch comes to the front of the others
+            setFocus(Qt::MouseFocusReason);
+            m_moving = true;
+            m_grab = me->globalPosition().toPoint();
+            m_startGeom = geometry();
+            return true;
+        }
+        break;
+    case QEvent::MouseMove:
+        if (m_moving) {
+            const QPoint at = me->globalPosition().toPoint();
+            // Parent coordinates, so this is Qt's arithmetic and not a request
+            // to a compositor that will refuse it.
+            setFloatGeometry(
+                QRect(m_startGeom.topLeft() + (at - m_grab), m_startGeom.size()));
+            return true;
+        }
+        break;
+    case QEvent::MouseButtonRelease:
+        if (m_moving) {
+            m_moving = false;
+            return true;
+        }
+        break;
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, e);
+}
+
+QRect FloatingPanel::clampedToHost(const QRect &want) const
+{
+    QWidget *host = parentWidget();
+    if (!host)
+        return want;
+    QRect r = want;
+    // Moved, never resized: the size is the person's and the position is the
+    // only thing in dispute. Top and left are hard stops, so a float can never
+    // be pushed off the top of the page; the other two leave the title bar on
+    // screen, which is the part that has to be grabbable to undo this. A float
+    // wider or taller than the host sits flush and overflows, which is visible
+    // and recoverable — unlike one parked outside.
+    r.moveLeft(qBound(0, r.x(), qMax(0, host->width() - r.width())));
+    r.moveTop(qBound(0, r.y(), qMax(0, host->height() - titleBarHeight())));
+    return r;
+}
+
+void FloatingPanel::setFloatGeometry(const QRect &want)
+{
+    m_wanted = want;
+    setGeometry(clampedToHost(want));
+}
+
+void FloatingPanel::reclamp()
+{
+    if (m_wanted.isNull())
+        m_wanted = geometry();
+    setGeometry(clampedToHost(m_wanted));
+}
+
+Qt::Edges FloatingPanel::edgeAt(const QPoint &p) const
+{
+    Qt::Edges edges;
+    if (p.x() <= kResizeMargin)
+        edges |= Qt::LeftEdge;
+    if (p.x() >= width() - kResizeMargin)
+        edges |= Qt::RightEdge;
+    if (p.y() <= kResizeMargin)
+        edges |= Qt::TopEdge;
+    if (p.y() >= height() - kResizeMargin)
+        edges |= Qt::BottomEdge;
+    return edges;
+}
+
+void FloatingPanel::applyCursor(Qt::Edges edges)
+{
+    const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
+    const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
+    if (horizontal && vertical) {
+        // Top-left and bottom-right lie along the same diagonal.
+        const bool down =
+            (edges & (Qt::LeftEdge | Qt::TopEdge)) == (Qt::LeftEdge | Qt::TopEdge)
+            || (edges & (Qt::RightEdge | Qt::BottomEdge))
+                   == (Qt::RightEdge | Qt::BottomEdge);
+        setCursor(down ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+    } else if (horizontal) {
+        setCursor(Qt::SizeHorCursor);
+    } else if (vertical) {
+        setCursor(Qt::SizeVerCursor);
+    } else {
+        unsetCursor();
+    }
+}
+
+void FloatingPanel::mousePressEvent(QMouseEvent *e)
+{
+    raise();
+    m_resizing =
+        e->button() == Qt::LeftButton ? edgeAt(e->position().toPoint()) : Qt::Edges();
+    if (!m_resizing) {
+        QWidget::mousePressEvent(e);
+        return;
+    }
+    m_grab = e->globalPosition().toPoint();
+    m_startGeom = geometry();
+}
+
+void FloatingPanel::mouseMoveEvent(QMouseEvent *e)
+{
+    if (!m_resizing) {
+        applyCursor(edgeAt(e->position().toPoint()));
+        QWidget::mouseMoveEvent(e);
+        return;
+    }
+    const QPoint delta = e->globalPosition().toPoint() - m_grab;
+    QRect r = m_startGeom;
+    if (m_resizing & Qt::LeftEdge)
+        r.setLeft(qMin(r.left() + delta.x(), r.right() - minimumWidth()));
+    if (m_resizing & Qt::RightEdge)
+        r.setRight(qMax(r.right() + delta.x(), r.left() + minimumWidth()));
+    if (m_resizing & Qt::TopEdge)
+        r.setTop(qMin(r.top() + delta.y(), r.bottom() - minimumHeight()));
+    if (m_resizing & Qt::BottomEdge)
+        r.setBottom(qMax(r.bottom() + delta.y(), r.top() + minimumHeight()));
+    // The edge being dragged stops at the host's own, so a float cannot be
+    // stretched to a side you can no longer reach. Clamping the dragged edge
+    // and not the whole rect is what keeps the opposite edge still.
+    if (QWidget *host = parentWidget()) {
+        if (m_resizing & Qt::LeftEdge)
+            r.setLeft(qMin(qMax(0, r.left()), m_startGeom.right() - minimumWidth()));
+        if (m_resizing & Qt::TopEdge)
+            r.setTop(qMin(qMax(0, r.top()), m_startGeom.bottom() - minimumHeight()));
+        if (m_resizing & Qt::RightEdge)
+            r.setRight(
+                qMax(qMin(host->width() - 1, r.right()), r.left() + minimumWidth()));
+        if (m_resizing & Qt::BottomEdge)
+            r.setBottom(
+                qMax(qMin(host->height() - 1, r.bottom()), r.top() + minimumHeight()));
+    }
+    m_wanted = r;
+    setGeometry(r);
+}
+
+void FloatingPanel::mouseReleaseEvent(QMouseEvent *e)
+{
+    m_resizing = Qt::Edges();
+    QWidget::mouseReleaseEvent(e);
+}
+
+void FloatingPanel::keyPressEvent(QKeyEvent *e)
+{
+    // §12.2: Esc during a drag cancels it and the panel returns.
+    if (e->key() == Qt::Key_Escape && m_moving) {
+        m_moving = false;
+        setFloatGeometry(m_startGeom);
+        e->accept();
+        return;
+    }
+    QWidget::keyPressEvent(e);
+}
+
+void FloatingPanel::leaveEvent(QEvent *e)
+{
+    unsetCursor();
+    QWidget::leaveEvent(e);
+}
+
+// =============================================================== StudioDock ===
+
+StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
+    : QObject(parent ? parent : dock)
+    , m_dock(dock)
+    , m_floatHost(floatHost)
+    , m_name(dock->windowTitle())
+{
+    m_titleBar = new QWidget(m_dock);
+    m_titleBar->setObjectName(QStringLiteral("dockTitle:%1").arg(m_name));
+    // The name carries the group so the test can reach one bar; the paint comes
+    // off this property, because `app.qss` has no prefix form of an attribute
+    // match to put twelve names behind.
+    m_titleBar->setProperty("studioTitle", true);
+    m_titleBar->setAttribute(Qt::WA_StyledBackground, true);
+    m_titleBar->setFixedHeight(titleBarHeight());
+    auto *h = new QHBoxLayout(m_titleBar);
+    h->setContentsMargins(tk("space-3", 6), 0, tk("space-1", 2), 0);
+    h->setSpacing(tk("space-1", 2));
+    h->addWidget(headerTitle(m_name, m_titleBar));
+    h->addStretch(1);
+
+    m_floatButton = headerButton(QStringLiteral("act-float"),
+                                 tr("Float this panel over the page"), m_titleBar);
+    m_floatButton->setObjectName(QStringLiteral("dockFloat:%1").arg(m_name));
+    connect(m_floatButton, &QToolButton::clicked, this, [this] { setFloating(true); });
+    h->addWidget(m_floatButton);
+
+    m_chevron = headerButton(QStringLiteral("act-collapse"),
+                             tr("Shrink this section"), m_titleBar);
+    m_chevron->setObjectName(QStringLiteral("dockCollapse:%1").arg(m_name));
+    connect(m_chevron, &QToolButton::clicked, this,
+            [this] { setCollapsed(!m_collapsed); });
+    h->addWidget(m_chevron);
+
+    QToolButton *close = headerButton(QStringLiteral("act-close"),
+                                      tr("Close this section"), m_titleBar);
+    close->setObjectName(QStringLiteral("dockClose:%1").arg(m_name));
+    connect(close, &QToolButton::clicked, m_dock, &QWidget::hide);
+    h->addWidget(close);
+
+    m_dock->setTitleBarWidget(m_titleBar);
+}
+
+int StudioDock::collapsedHeight() const
+{
+    // The title bar plus the hairline above and below the body it no longer
+    // shows. A docked QDockWidget adds no frame of its own — the style's
+    // `PM_DockWidgetFrameWidth` is for a floating one, and nothing here ever
+    // floats — so this is the whole of it.
+    return titleBarHeight() + 2 * groupEdge();
+}
+
+void StudioDock::applyChevron()
+{
+    // The chevron reads the state it would take you to, and says so: ^ to
+    // shrink while the section is open, v to expand while it is shrunk.
+    m_chevron->setIcon(Icons::icon(m_collapsed ? QStringLiteral("act-expand")
+                                               : QStringLiteral("act-collapse")));
+    m_chevron->setToolTip(m_collapsed ? tr("Open this section again")
+                                      : tr("Shrink this section"));
+}
+
+void StudioDock::setCollapsed(bool on)
+{
+    if (m_collapsed == on)
+        return;
+    // A floating group has no height in the dock to give up. Put it back first,
+    // which is also what somebody clicking the chevron on a float's old slot
+    // would mean by it.
+    if (on && isFloating())
+        setFloating(false);
+
+    m_collapsed = on;
+    applyChevron();
+
+    QWidget *body = m_dock->widget();
+    if (on) {
+        m_openMinimum = m_dock->minimumHeight();
+        m_openMaximum = m_dock->maximumHeight();
+        if (body)
+            body->hide();
+        // **Fixed, not capped.** A maximum alone is not binding here: with only
+        // one set, QDockAreaLayout handed this group 20px for a 24px title bar
+        // and clipped 4px off the bottom of the bar the chevron sits on — a
+        // collapse you cannot undo, which is the whole of JAN-270 again
+        // (measured: "dock 20 high, max 20, floor 26, title bar 24").
+        // setFixedHeight sets the minimum too, so the layout cannot take the
+        // bar's height away from it.
+        //
+        // The title bar stays rather than being hidden, because it is what a
+        // shrunk section is clicked on to come back. The height the group is no
+        // longer using goes to whichever groups are still open, which is what
+        // the dock layout does with it once this one stops asking for any.
+        m_dock->setFixedHeight(collapsedHeight());
+    } else {
+        m_dock->setMinimumHeight(m_openMinimum);
+        m_dock->setMaximumHeight(m_openMaximum > 0 ? m_openMaximum
+                                                   : QWIDGETSIZE_MAX);
+        if (body)
+            body->show();
+    }
+    Q_EMIT collapsedChanged(on);
+}
+
+void StudioDock::setFloating(bool on)
+{
+    if (on == isFloating())
+        return;
+
+    if (on) {
+        // Expanding first: a shrunk group has no body on screen to tear off,
+        // and a float that opens showing nothing is not what the button says.
+        if (m_collapsed)
+            setCollapsed(false);
+        QWidget *body = m_dock->widget();
+        if (!body || !m_floatHost)
+            return;
+
+        // Taking the widget away from the dock has to be explicit: setWidget on
+        // a dock that already has one does not release the old one, and
+        // re-parenting it behind the layout's back leaves the dock holding a
+        // pointer to a widget that is no longer in it.
+        const QSize was = body->size();
+        m_dock->setWidget(nullptr);
+
+        m_float = new FloatingPanel(m_name, body, m_floatHost);
+        connect(m_float, &FloatingPanel::dockRequested, this,
+                [this] { setFloating(false); });
+        connect(m_float, &FloatingPanel::closeRequested, this, [this] {
+            setFloating(false);
+            m_dock->hide();
+        });
+        // §12.2: a panel floats where it was, not centred — which for a button
+        // press is the slot it came out of, nudged clear of the dock edge so
+        // the float is visibly not in it any more.
+        const QPoint at = m_floatHost->mapFromGlobal(m_dock->mapToGlobal(QPoint(0, 0)));
+        const int nudge = tk("space-4", 8);
+        m_float->setFloatGeometry(
+            QRect(QPoint(at.x() - was.width() - nudge, qMax(0, at.y())),
+                  was.expandedTo(QSize(kFloatMinWidth, kFloatMinHeight))));
+        m_float->show();
+        m_float->raise();
+        // The group is empty now, so there is nothing for it to be: hidden is
+        // §12.1's Floating seen from the dock's side.
+        m_dock->hide();
+    } else {
+        QWidget *body = m_float->body();
+        FloatingPanel *gone = m_float;
+        m_float = nullptr;
+        // Out of the float before it is destroyed, or the body goes with it.
+        body->setParent(m_dock);
+        m_dock->setWidget(body);
+        body->show();
+        gone->deleteLater();
+        m_dock->show();
+        m_dock->raise();
+    }
+    Q_EMIT floatingChanged(on);
+}

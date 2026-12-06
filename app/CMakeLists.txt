@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 403-icon set are compiled in
+# The UI specification, the design tokens and the 407-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
@@ -266,6 +266,8 @@ set(APP_SOURCES
     src/ui/ScreenColour.h
     src/ui/StartupAssistant.cpp
     src/ui/StartupAssistant.h
+    src/ui/StudioDock.cpp
+    src/ui/StudioDock.h
     src/ui/Ruler.cpp
     src/ui/Ruler.h)
 
@@ -503,6 +505,34 @@ add_custom_target(guides
 # -------------------------------------------------------------------- install
 include(GNUInstallDirs)
 
+# Is this tree one that carries `main`? FIRST, before a single file is copied,
+# and the same question `install.sh` asks — `cmake --install` is the other way
+# this application reaches a machine, and it overwrites the same two
+# directories. An install from a branch that `main` has moved past succeeds
+# completely and takes other people's landed work with it, which is what
+# happened to four of the seven Python applications on 5 December with nine
+# worktrees of this fleet live (JAN-368).
+#
+# The guard is a shell script rather than CMake: it is one file shared by the
+# three code bases that install here, and `install.sh` sources the same one.
+# `INSTALL_SOURCE_GUARD_FORCE=1 cmake --install ...` is the escape, because
+# there is no `--force` to pass through this path.
+#
+# Status 1 is a refusal and must stop the install. Anything else — no bash, the
+# script missing from a stripped source tree — is a warning: a guard that
+# cannot run is not grounds for refusing to install software.
+install(CODE "
+execute_process(
+    COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
+            --guard \"${CMAKE_SOURCE_DIR}\"
+    RESULT_VARIABLE guard_status)
+if(guard_status EQUAL 1)
+    message(FATAL_ERROR \"refusing to install: see above, or set INSTALL_SOURCE_GUARD_FORCE=1 to install this tree deliberately\")
+elseif(NOT guard_status EQUAL 0)
+    message(WARNING \"could not run tools/install-source-guard.sh (\${guard_status}); installing without checking this tree against main\")
+endif()
+")
+
 install(TARGETS pagedesigner RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # The `.ppp` reader helper goes beside the binary's data, which is the first
@@ -525,6 +555,19 @@ install(FILES ${CMAKE_SOURCE_DIR}/packaging/pagedesigner-mime.xml
 install(FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
         RENAME pagedesigner.svg)
+
+# Last: the commit these files came from, written into the payload so that
+# "which of the worktrees is this?" has an answer on the machine rather than
+# only in the checkout that produced it. `install.sh --check` reads it back.
+#
+# A DESTDIR build is stamped too, deliberately: the package then carries the
+# commit it was built from, which is the same question one step removed.
+install(CODE "
+execute_process(
+    COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
+            --record \"${CMAKE_SOURCE_DIR}\"
+            \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/pagedesigner\")
+")
 
 # The databases the desktop reads are caches, so they are refreshed after an
 # install into a real prefix. DESTDIR builds (a package) skip it: the package

@@ -237,6 +237,28 @@ void addActions(Table& t)
 
     A(t, "act-close", "Close", "Close this browser.", {cross("b")});
 
+    // ------------------------------------------------- a dock group's chrome ---
+    // §12.1's Floating and §12.3's collapse, as buttons on a Studio group's
+    // own title bar. Same reasoning as the two above: not panel controls, so
+    // the spec's label-derived run does not produce them.
+    //
+    // The chevron reads the state it would take you to — `^` to shrink while
+    // the section is open, `v` to expand while it is shrunk — so the pair is
+    // one button in one place rather than a control that vanishes along with
+    // what it hid (JAN-270).
+    A(t, "act-float", "Float", "Float this panel over the page.",
+      {r("b", 1.5, 4.5, 9, 9), l("b", 1.5, 7, 10.5, 7),
+       p("a", "M9 7.5 14.5 2M10.5 1.5h4v4")});
+
+    A(t, "act-dock", "Dock", "Put this panel back in the Studio.",
+      {r("b", 1.5, 1.5, 13, 13, 1), r("af", 9.5, 1.5, 5, 13)});
+
+    A(t, "act-collapse", "Collapse", "Shrink this section to its tab strip.",
+      {p("b", "M3.5 10 8 5.5 12.5 10")});
+
+    A(t, "act-expand", "Expand", "Open this section again.",
+      {p("b", "M3.5 6 8 10.5 12.5 6")});
+
     A(t, "act-open-user-guide", "Open User Guide", "Open the full user guide.",
       {p("b", "M8 4.4C6.4 2.6 3.9 2.4 1.6 3v9.4c2.3-.6 4.8-.4 6.4 1.4"),
        p("b", "M8 4.4c1.6-1.8 4.1-2 6.4-1.4V12.4c-2.3-.6-4.8-.4-6.4 1.4"),
