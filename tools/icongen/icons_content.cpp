@@ -251,6 +251,12 @@ void addContent(Table& t)
       {r("b", 1.6, 2.5, 9.5, 9.5, 0.5), p("bf", "M2.6 11.5 5 8.4l1.8 2.2 1.3-1.5 1.6 2.4z"),
        l("a", 13, 3.5, 13, 13.5), c("af", 13, 6.5, 1.5), c("af", 13, 11, 1.5)});
 
+    I(t, "pic-edit-in-paintcanvas", "pic", "Edit in PAINTcanvas",
+      "Open the picture in PAINTcanvas and take the saved result back.",
+      {r("b", 1.6, 2.5, 9.5, 9.5, 0.5), p("bf", "M2.6 11.5 5 8.4l1.8 2.2 1.3-1.5 1.6 2.4z"),
+       p("af", "M13.9 2.1a1.5 1.5 0 0 1 0 2.1l-4 4-2.1-2.1 4-4a1.5 1.5 0 0 1 2.1 0z"),
+       p("a", "M7.4 6.5 6.7 9.3l2.8-.7")});
+
     // ---------------------------------------------------------------- qr- ---
     I(t, "qr-edit-content", "qr", "Edit Content",
       "Choose what the QR code encodes.",

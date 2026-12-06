@@ -98,7 +98,7 @@ bool Preferences::operator==(const Preferences &o) const
     return unit == o.unit && showStartupAssistant == o.showStartupAssistant
         && restoreLastSession == o.restoreLastSession && recentCount == o.recentCount
         && showHowTo == o.showHowTo && myTemplatesFolder == o.myTemplatesFolder
-        && autosave == o.autosave
+        && pictureEditorCommand == o.pictureEditorCommand && autosave == o.autosave
         && autosaveMinutes == o.autosaveMinutes && keepBackup == o.keepBackup
         && qFuzzyCompare(snapTolerance + 1.0, o.snapTolerance + 1.0)
         && dynamicGuides == o.dynamicGuides && crosshairCursor == o.crosshairCursor
@@ -133,6 +133,11 @@ Preferences loadPreferences()
     // the same name is the migration (Options.h, and the `templatesFolder` row
     // of docs/PYTHON-GAP-AUDIT.md §3.1).
     p.myTemplatesFolder = settings.value(QStringLiteral("templatesFolder")).toString();
+    // The Python app's own key, under the Python app's own name — the two
+    // share this file, so there is nothing for Migrate::fromPython() to do
+    // with it (Options.h, docs/PYTHON-GAP-AUDIT.md §3.1).
+    p.pictureEditorCommand =
+        settings.value(QStringLiteral("imagePainterCmd")).toString().trimmed();
 
     p.autosave = settings.value(QStringLiteral("autosave"), d.autosave).toBool();
     p.autosaveMinutes = qBound(
@@ -204,6 +209,7 @@ void savePreferences(const Preferences &p)
     put(settings, QStringLiteral("recentCount"), p.recentCount, d.recentCount);
     put(settings, QStringLiteral("showHowTo"), p.showHowTo, d.showHowTo);
     put(settings, QStringLiteral("templatesFolder"), p.myTemplatesFolder, QString());
+    put(settings, QStringLiteral("imagePainterCmd"), p.pictureEditorCommand, QString());
 
     put(settings, QStringLiteral("autosave"), p.autosave, d.autosave);
     put(settings, QStringLiteral("autosaveMinutes"), p.autosaveMinutes, d.autosaveMinutes);

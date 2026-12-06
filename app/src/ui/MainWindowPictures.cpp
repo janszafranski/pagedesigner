@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "../Tokens.h"
+#include "../app/Collection.h"
 #include "../pic/AiImage.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
@@ -14,9 +15,12 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -25,9 +29,12 @@
 #include <QPainter>
 #include <QProcess>
 #include <QProgressDialog>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 
 // The window's half of section G: the menu items that place, replace, adjust
 // and export a picture, the Images panel, and the five context toolbars
@@ -82,6 +89,7 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("insert.qr-code"), [this] { insertQrCode(); });
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
+    wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
     wire(QStringLiteral("file.export.picture"), [this] { exportAsPicture(); });
     wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
 
@@ -101,6 +109,7 @@ void MainWindow::refreshPictureActions()
     };
     enable(QStringLiteral("edit.edit-in-cutout"), picture);
     enable(QStringLiteral("edit.edit-in-photo-filters"), picture);
+    enable(QStringLiteral("edit.edit-in-paintcanvas"), picture);
     enable(QStringLiteral("tools.convert-to.picture"), anything);
 }
 
@@ -354,6 +363,182 @@ void MainWindow::editInPhotoFilters()
     if (id.isEmpty())
         return;
     PictureDialogs::photoFilters(this, m_publication, m_undo, id);
+}
+
+QString MainWindow::pictureEditPath(const PageObject &object)
+{
+    if (m_pictureEditDir.isEmpty()) {
+        m_pictureEditDir = QDir::tempPath()
+            + QStringLiteral("/pagedesigner-edits-%1").arg(QCoreApplication::applicationPid());
+    }
+    // A directory per object, because the file's *name* is a human one and two
+    // pictures on a page may share it — and the watched path is the key the
+    // saved file is matched back by, so two objects sharing one path would
+    // mean the second edit landing on the first picture.
+    const QString folder = m_pictureEditDir + QLatin1Char('/') + object.id;
+    if (!QDir().mkpath(folder))
+        return {};
+
+    const Pic::Bits bits = Doc::pictureBits(m_publication, object);
+    if (bits.image.isNull())
+        return {};
+    // That name is what the editor's title bar and this window's hint both
+    // show, so it is the object's where it has one — reduced to the characters
+    // a file name can hold, which is what the Python app does to its asset
+    // names (`pagecreator.py:12513`).
+    QString base = object.name.isEmpty() ? QStringLiteral("picture") : object.name;
+    static const QRegularExpression unsafe(QStringLiteral("[^A-Za-z0-9._-]+"));
+    base.replace(unsafe, QStringLiteral("-"));
+    base = base.mid(0, 64);
+    if (base.isEmpty())
+        base = QStringLiteral("picture");
+    // PNG whatever it came in as. An embedded picture's bytes may be a JPEG
+    // XR or a PSD this build can read and cannot write, and a round trip
+    // through a lossy format to come back into the same publication would
+    // cost a generation of quality for nothing.
+    const QString path = folder + QLatin1Char('/') + base + QStringLiteral(".png");
+    if (!bits.image.save(path, "PNG"))
+        return {};
+    return path;
+}
+
+void MainWindow::editInPaintCanvas()
+{
+    const QString id = pictureTarget();
+    if (id.isEmpty())
+        return;
+    const PageObject *object = m_publication->object(id);
+    if (!object || object->source.isEmpty()) {
+        showHint(QStringLiteral("That frame has no picture in it yet."));
+        return;
+    }
+
+    const App::Collection::PictureEditor editor =
+        App::Collection::pictureEditor(App::preferences().pictureEditorCommand);
+    if (!editor.isInstalled()) {
+        // The same offer the Python app makes (`pagecreator.py:12489`), and
+        // out of the same table the Launch Another just a… App menu uses, so
+        // there is one opinion in this application about what is installed.
+        const App::Collection::Sibling paint =
+            App::Collection::siblingFor(QStringLiteral("paint"));
+        if (QMessageBox::question(
+                this, QStringLiteral("Edit in %1").arg(paint.name),
+                App::Collection::installHint(paint)
+                    + QStringLiteral("\n\nOpen the collection's page now?"))
+            == QMessageBox::Yes)
+            QDesktopServices::openUrl(QUrl(App::Collection::onlineGuideUrl()));
+        return;
+    }
+
+    const bool embedded = object->picture.isEmbedded();
+    QString path = object->source;
+    if (embedded) {
+        path = pictureEditPath(*object);
+        if (path.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Edit in %1").arg(editor.name),
+                                 QStringLiteral("Could not write the picture out to edit."));
+            return;
+        }
+    } else if (!QFileInfo::exists(path)) {
+        // A linked picture is edited where it lives, so a file that is not
+        // there is a Relink and not an edit — and saying which is more use
+        // than opening an editor on nothing.
+        QMessageBox::warning(this, QStringLiteral("Edit in %1").arg(editor.name),
+                             QStringLiteral("%1 is not there any more. Relink the picture "
+                                            "first — §9.17's Relink, or the Images panel.")
+                                 .arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+
+    if (!App::Collection::openInEditor(editor.executable, path)) {
+        QMessageBox::warning(this, QStringLiteral("Edit in %1").arg(editor.name),
+                             QStringLiteral("Could not start %1.").arg(editor.executable));
+        return;
+    }
+
+    if (!m_pictureEditWatcher) {
+        m_pictureEditWatcher = new QFileSystemWatcher(this);
+        connect(m_pictureEditWatcher, &QFileSystemWatcher::fileChanged, this,
+                &MainWindow::pictureEditSaved);
+    }
+    m_pictureEdits.insert(path, PictureEdit{id, embedded, editor.name});
+    if (!m_pictureEditWatcher->files().contains(path))
+        m_pictureEditWatcher->addPath(path);
+
+    showHint(QStringLiteral("Editing “%1” in %2 — save there (Ctrl+S) and it updates here.")
+                 .arg(QFileInfo(path).completeBaseName(), editor.name));
+}
+
+void MainWindow::pictureEditSaved(const QString &path)
+{
+    // An editor writes a file in more than one step, and the first of them
+    // truncates it — the Python app waits 400 ms for the same reason
+    // (`pagecreator.py:12531`). Reading on the first signal gets a half-file
+    // or no file at all.
+    QTimer::singleShot(400, this, [this, path] {
+        const PictureEdit edit = m_pictureEdits.value(path);
+        if (edit.objectId.isEmpty())
+            return;
+        // A save that replaced the file rather than rewriting it takes the
+        // watch with it, so the watch is put back before anything else.
+        if (m_pictureEditWatcher && QFileInfo::exists(path)
+            && !m_pictureEditWatcher->files().contains(path))
+            m_pictureEditWatcher->addPath(path);
+        if (!m_publication->object(edit.objectId)) {
+            // The picture was deleted while the editor had it. Nothing to
+            // update, and nothing to say either: deleting it was deliberate.
+            m_pictureEdits.remove(path);
+            return;
+        }
+        if (reimportEditedPicture(edit.objectId, path, edit.wasEmbedded))
+            showHint(QStringLiteral("Picture updated from %1.").arg(edit.editorName));
+    });
+}
+
+bool MainWindow::reimportEditedPicture(const QString &objectId, const QString &path,
+                                       bool wasEmbedded)
+{
+    if (!QFileInfo::exists(path) || !m_publication->object(objectId))
+        return false;
+
+    // The decoded copy has to go, or the page redraws the bitmap that was
+    // there before the edit — the same line updateChangedPictures() opens
+    // with, and for the same reason.
+    Pic::Store::instance().forget(path);
+    QString error;
+    m_undo->begin();
+    if (!m_publication->relinkPicture(objectId, path, &error)) {
+        m_undo->abandon();
+        showHint(QStringLiteral("Could not read the saved picture: %1").arg(error));
+        return false;
+    }
+    // Back the way it went out. Relinking first and embedding second is what
+    // keeps the pan, the zoom, the crop and the filters — relink is the
+    // operation that deliberately keeps them — and both halves are inside one
+    // begin()/commit(), so it is one undo entry and not two.
+    //
+    // It embeds as a *new* asset rather than overwriting the one the picture
+    // already had, and that is deliberate even though it leaves the previous
+    // version in `assets()`. Asset keys are content-addressed, and
+    // `Pic::Store::raw()` relies on exactly that to cache an embedded picture
+    // with nothing to stat: "the source string already changes when the bits
+    // do". Writing new bytes under the old key would satisfy that cache from
+    // the copy decoded before the edit — the picture would come back and the
+    // page would not show it.
+    //
+    // The cost is that the version before the edit stays in `assets()`, and
+    // `toJson()` writes every asset, so it stays in the saved file too. That
+    // is true of every embed here — Replace Picture and Convert to Picture
+    // both leave the previous bytes behind in the same way — and collecting
+    // unreferenced assets is a question about the model rather than about this
+    // command, so this does not open it.
+    if (wasEmbedded)
+        m_publication->embedPicture(objectId);
+    m_undo->commit(QStringLiteral("Edit in PAINTcanvas"));
+    m_undo->breakMerge();
+    if (m_imagesPanel)
+        m_imagesPanel->refresh();
+    return true;
 }
 
 void MainWindow::goToObject(const QString &objectId, int page)
@@ -928,6 +1113,8 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
             return button([this] { editInCutout(); });
         if (label == QLatin1String("Photo Filters"))
             return button([this] { editInPhotoFilters(); });
+        if (label == QLatin1String("Edit in PAINTcanvas"))
+            return button([this] { editInPaintCanvas(); });
         if (label == QLatin1String("Export as Picture"))
             return button([this] { exportAsPicture(); });
         return false;
