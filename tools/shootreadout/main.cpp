@@ -14,7 +14,10 @@
 // box's position while it is being moved. A move needs something already on the
 // canvas to move, so that box is dragged out and *released* first, and then
 // picked up by its middle with the Pointer and taken somewhere with the button
-// still down.
+// still down. `--tool` has no say in that mode: a move is a Pointer gesture
+// whatever drew the thing being moved, and the scaffolding box is always a
+// rectangle because a text frame's creation ends in its editor and the press
+// that should pick the frame up would go there instead.
 //
 // It is a tool and not a mode of the application, for `surfacedump`'s reason:
 // it links `pagedesigner-core`, so the window it drags on is this build's
@@ -23,7 +26,7 @@
 //
 //     shootreadout                       # frame drag, 220x150, holds for 60s
 //     shootreadout --tool pointer        # the marquee instead
-//     shootreadout --mode move           # the position readout
+//     shootreadout --mode move           # the position readout (ignores --tool)
 //     shootreadout --box 300x200 --hold 20
 //
 // `tools/shoot-readout.py` is what drives it on Jan's Hyprland and runs `grim`;
@@ -160,27 +163,47 @@ int main(int argc, char *argv[])
     QTimer::singleShot(2500, window, [&, window] {
         CanvasView *canvas = window->canvas();
         QWidget *vp = canvas->viewport();
-        canvas->setTool(parser.value(toolOption));
+        const bool moving = mode == QLatin1String("move");
+        // A move is always a Pointer gesture, so `--tool` picks the tool that
+        // drags the box *out* — and that one may not be a textual frame.
+        // Finishing a text frame's creation opens its editor
+        // (`CanvasView.cpp`, the `Drag::Create` arm), and the press that should
+        // then pick the frame up goes to the editor instead of starting a move,
+        // so nothing is ever moved and nothing is drawn. A rectangle is the
+        // plain case: created, selected, Pointer back, no editor.
+        const QString drawWith = moving ? QStringLiteral("rectangle")
+                                        : parser.value(toolOption);
+        canvas->setTool(drawWith);
         const int margin = 24;
         // A move takes the box half its own width down and right of where it
         // was drawn, so the room it needs is one and a half boxes rather than
         // one — and the labels still have to be clear of the edge at the end of
         // the gesture, not at the start of it.
-        const double span = mode == QLatin1String("move") ? 1.5 : 1.0;
-        const int w = qMin(wantW, int((vp->width() - margin - kRoomRight) / span));
-        const int h = qMin(wantH, int((vp->height() - margin - kRoomBelow) / span));
+        const double span = moving ? 1.5 : 1.0;
+        // Where the drag starts. A size is a length and reads the same wherever
+        // the box is, but a position is reported off the rulers' own zero, so a
+        // box dragged out of the viewport's top-left corner sits *left of and
+        // above* the page and the readout correctly says so with two negative
+        // numbers. Correct, and a confusing thing to photograph — so the move
+        // starts from the page's own corner instead and the photograph shows
+        // the coordinates a person would recognise.
+        const QPointF origin = moving ? canvas->toViewport(QPointF(0, 0)) : QPointF(0, 0);
+        const int left = qMax(margin, int(origin.x()) + margin);
+        const int top = qMax(margin, int(origin.y()) + margin);
+        const int w = qMin(wantW, int((vp->width() - left - kRoomRight) / span));
+        const int h = qMin(wantH, int((vp->height() - top - kRoomBelow) / span));
         if (w < 40 || h < 30) {
             err << "the canvas came up " << vp->width() << "x" << vp->height()
                 << ", which has no room to drag a box and read the labels beside it\n";
             QCoreApplication::exit(1);
             return;
         }
-        const QPointF from(margin, margin);
-        const QPointF to(margin + w, margin + h);
+        const QPointF from(left, top);
+        const QPointF to(left + w, top + h);
         vp->setFocus();
         post(vp, QEvent::MouseButtonPress, from, Qt::LeftButton);
         sweep(vp, from, to);
-        if (mode == QLatin1String("move")) {
+        if (moving) {
             // The box the move needs something to move. Releasing a creation
             // tool's drag makes the object, selects it and hands the Pointer
             // back, which is the state a person moves something from; then it
@@ -197,12 +220,12 @@ int main(int argc, char *argv[])
         vp->update();
         QApplication::processEvents();
         const CanvasView::Readout r = canvas->sizingReadout();
-        const bool want = mode == QLatin1String("move")
+        const bool want = moving
             ? r.kind == CanvasView::Readout::Kind::Position
             : r.kind == CanvasView::Readout::Kind::Size;
         if (r.painted != 1 || !want) {
             err << "the " << mode << " drag was performed and the canvas drew no "
-                << (mode == QLatin1String("move") ? "position" : "size") << " readout\n";
+                << (moving ? "position" : "size") << " readout\n";
             QCoreApplication::exit(1);
             return;
         }
