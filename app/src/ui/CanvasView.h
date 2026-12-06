@@ -661,6 +661,23 @@ private:
 
     bool m_spacePanning = false;
 
+    /** JAN-417: right-drag pans, without the right button losing what it
+     *  already means. A right-press cannot act and cannot pan either, so it
+     *  arms a candidate and the pointer decides: past
+     *  `QApplication::startDragDistance()` it is a pan and the right-click for
+     *  that press is cancelled for good; released under it, the press and the
+     *  release are replayed into this canvas as the click they turned out to
+     *  be. Nothing in this view answers the right button today — the press
+     *  handler hands it to `QAbstractScrollArea` and the base class does
+     *  nothing with it — and replaying rather than doing nothing is what keeps
+     *  that true on the day it does. */
+    enum class RightPan { None, Armed, Panning };
+    RightPan m_rightPan = RightPan::None;
+    QPoint m_rightPressViewport;   // where it went down, in viewport pixels
+    QPoint m_rightPanBars;         // the scroll bars when it went down
+    Qt::KeyboardModifiers m_rightPressMods = Qt::NoModifier;
+    bool m_rightReplay = false;    // inside the replay, so it cannot re-arm
+
     /** The object whose wrap outline is being edited, and which of its nodes
      *  is under the pointer. */
     QString m_wrapOutlineId;

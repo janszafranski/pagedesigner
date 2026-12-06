@@ -151,6 +151,8 @@ private Q_SLOTS:
     void theZoomToolMarqueeZoomsToTheMarquee();
     void theWheelZoomsWithControlAndScrollsWithout();
     void panningMovesTheView();
+    void aRightDragPansAndARightPressAloneDoesNot();
+    void aRightPressUnderTheThresholdNeverPans();
     void theRulerOriginMoves();
     void theRulersAgreeWithTheCanvas();
     void pageToViewportRoundTrips();
@@ -1370,6 +1372,113 @@ void TestWindow::panningMovesTheView()
              qPrintable(QStringLiteral("%1 -> %2")
                             .arg(before)
                             .arg(canvas->horizontalScrollBar()->value())));
+}
+
+// =============================================================================
+// JAN-417: right-drag moves the page. Jan, on JAN-412: *"ALSO can you make the
+// right-click drag move the page/document in all the apps"*.
+//
+// Nothing in this canvas answers the right button today -- `mousePressEvent`
+// hands anything that is not the middle or left button to QAbstractScrollArea,
+// which does nothing with it -- so there is no menu here to protect. What there
+// is to get right is the threshold, and the fact that the *press* must not act:
+// the kit is a state machine and PAGEdesigner's copy of it has to be the same
+// state machine as the other seven applications'.
+// =============================================================================
+
+void TestWindow::aRightDragPansAndARightPressAloneDoesNot()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    const int before = canvas->horizontalScrollBar()->value();
+
+    // The Pointer, deliberately: the point of the card is that this works in
+    // every tool rather than only in the one that was already a pan.
+    railButton(&w, QStringLiteral("pointer"))->click();
+    const QPoint from(400, 300);
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    QApplication::processEvents();
+    QCOMPARE(canvas->horizontalScrollBar()->value(), before);   // the press decides nothing
+
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(60 * step / 4, 0));
+    QApplication::processEvents();
+    const int during = canvas->horizontalScrollBar()->value();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(60, 0));
+    QApplication::processEvents();
+
+    // Dragging left scrolls right: the page follows the hand, exactly as the
+    // Hand tool and the middle button already did.
+    QVERIFY2(during > before,
+             qPrintable(QStringLiteral("a right-drag did not pan: %1 -> %2")
+                            .arg(before).arg(during)));
+    QCOMPARE(canvas->horizontalScrollBar()->value(), during);   // and the release held it
+    // It panned by the distance dragged, from where the button went down —
+    // clamped at the end of the bar, which is the bar's business and not this
+    // card's. Written as a clamp rather than as `before + 60` so the case does
+    // not depend on the window the compositor happened to give it.
+    QCOMPARE(during, qMin(before + 60, canvas->horizontalScrollBar()->maximum()));
+
+    // And the right button did not leave the canvas in a drag of its own: a
+    // marquee would have selected whatever the 60px band crossed.
+    QVERIFY2(canvas->selection().isEmpty(), "a right-drag selected something");
+}
+
+void TestWindow::aRightPressUnderTheThresholdNeverPans()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    railButton(&w, QStringLiteral("pointer"))->click();
+
+    // Written off Qt's own threshold rather than a hard-coded 10, because that
+    // is the number the kit asks, and a platform theme is allowed to change it.
+    const int thr = QApplication::startDragDistance();
+    QVERIFY2(thr >= 4, "the platform's drag threshold is too small to test either side of");
+    const int under = (thr - 2) / 2;            // manhattan travel of thr-2
+    const QPoint from(400, 300);
+
+    const int before = canvas->horizontalScrollBar()->value();
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(under, under) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(under, under));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() == before,
+             qPrintable(QStringLiteral("a right-press that wobbled %1px (threshold %2) "
+                                       "panned: %3 -> %4")
+                            .arg(under * 2).arg(thr).arg(before)
+                            .arg(canvas->horizontalScrollBar()->value())));
+
+    // One pixel the other side of the line and it is a pan.
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(thr, thr) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(thr, thr));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() != before,
+             qPrintable(QStringLiteral("a right-drag of %1px (threshold %2) did not pan")
+                            .arg(thr * 2).arg(thr)));
 }
 
 void TestWindow::theRulerOriginMoves()
