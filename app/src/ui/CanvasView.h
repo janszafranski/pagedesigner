@@ -267,20 +267,32 @@ public:
      *  the grid has become the moment it becomes it. */
     void showFeedback(const QString &text) { setFeedback(text); }
 
-    /** What the last repaint handed the sizing readout (JAN-369).
+    /** What the last repaint handed the sizing readout (JAN-369, JAN-415).
      *
-     *  The readout is two labels drawn on a live sizing box's own right and
-     *  bottom edges, and the one thing a static check cannot see is a canvas
-     *  that carries the drawing and never calls it — so this is what the
-     *  gesture test reads back. `painted` is the number of readouts drawn in
-     *  the last frame: zero on an idle canvas, zero again once the button comes
-     *  up, and one while a box is being sized. Nothing in the window reads
+     *  The readout is two labels drawn on a live box's own right and bottom
+     *  edges, and the one thing a static check cannot see is a canvas that
+     *  carries the drawing and never calls it — so this is what the gesture
+     *  test reads back. `painted` is the number of readouts drawn in the last
+     *  frame: zero on an idle canvas, zero again once the button comes up, and
+     *  one while a box is being sized or moved. Nothing in the window reads
      *  it. */
     struct Readout {
+        /** Which of the widget's two readouts was drawn. A gesture is one or
+         *  the other and never both. */
+        enum class Kind {
+            None,
+            Size,
+            Position,
+        };
         int painted = 0;
+        Kind kind = Kind::None;
         /** The box, in the viewport's own pixels, as it was handed over. */
         QRectF box;
-        /** Its two lengths, in `unit`, and the two labels as drawn. */
+        /** The two numbers reported, in `unit`: the box's width and height for
+         *  a `Size` readout, the X and Y of its top-left corner — off the ruler
+         *  origin — for a `Position` one. `along` is the label drawn along the
+         *  bottom edge and `beside` the one down the right, so each of them
+         *  keeps its axis across both kinds. */
         double across = 0;
         double down = 0;
         Units::Unit unit = Units::Unit::Millimetres;
@@ -598,8 +610,12 @@ private:
     /** The box a live gesture is sizing, in page points, or a null rectangle
      *  when nothing is being dragged. */
     QRectF readoutBox() const;
+    /** The box a live gesture is only *moving*, in page points, or a null
+     *  rectangle (JAN-415). */
+    QRectF readoutMoveBox() const;
     /** JAN-369: the box's own two lengths on its right and bottom edges while
-     *  it is being dragged, in the publication's own measurement unit. */
+     *  it is being sized, in the publication's own measurement unit. JAN-415:
+     *  its position on those same two edges while it is being moved. */
     void paintSizingReadout(QPainter &p);
     /** The offset of the current page in the scene — zero in page view. */
     QPointF currentPageOrigin() const;

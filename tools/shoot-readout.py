@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Photograph the sizing readout mid-drag, on Jan's own session.
+"""Photograph the readout mid-drag, on Jan's own session: the size of a box
+being sized, and (JAN-415) the position of one being moved.
 
 JAN-369. The native PAGEdesigner's half of JAN-355, which did this for the
 `just a...` collection's Python apps and said why a `QWidget::grab()` is not
@@ -17,8 +18,9 @@ captures the window off the compositor. So what comes out has been through the
 whole stack: Hyprland, the Wayland buffer, his fonts, his palette, his display
 scale.
 
-    tools/shoot-readout.py                      # the frame drag
+    tools/shoot-readout.py                      # the frame drag, both readouts
     tools/shoot-readout.py --tool pointer       # the marquee instead
+    tools/shoot-readout.py --mode move          # just the position readout
     tools/shoot-readout.py --out DIR --build DIR
 
 Two things this cannot do, both of which the collection's copy ran into first.
@@ -46,6 +48,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+#: The two readouts the one widget draws: the size of a box being sized
+#: (JAN-369) and the position of one being moved (JAN-415). A move is two
+#: gestures — the box has to be drawn and released before there is anything to
+#: pick up — and `shootreadout` performs both of them.
+MODES = ("sizing", "move")
 
 
 def hypr_env() -> dict:
@@ -83,9 +91,9 @@ def window_geometry(env: dict, pid: int) -> str | None:
     return None
 
 
-def shoot(binary: Path, tool: str, box: str, out: Path, env: dict) -> int:
+def shoot(binary: Path, tool: str, box: str, mode: str, out: Path, env: dict) -> int:
     proc = subprocess.Popen(
-        [str(binary), "--tool", tool, "--box", box, "--hold", "45"],
+        [str(binary), "--tool", tool, "--box", box, "--mode", mode, "--hold", "45"],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     try:
@@ -104,8 +112,9 @@ def shoot(binary: Path, tool: str, box: str, out: Path, env: dict) -> int:
             return 1
         # The drag is posted 2.5s after the window maps, and the canvas has to
         # repaint and the compositor has to commit the new buffer before there
-        # is anything to photograph.
-        time.sleep(6.0)
+        # is anything to photograph. A move is two gestures rather than one, so
+        # it gets longer.
+        time.sleep(6.0 if mode == "sizing" else 8.0)
         caption = ""
         if proc.poll() is not None:
             tail = (proc.stderr.read() or "").strip()[-400:]
@@ -140,9 +149,10 @@ def main() -> int:
     ap.add_argument("--tool", default="frame-text",
                     help="the tool to drag with; \"pointer\" marquees instead")
     ap.add_argument("--box", default="220x150", help="the box to drag out, WxH")
+    ap.add_argument("--mode", choices=MODES, help="shoot one of the two readouts")
     ap.add_argument("--build", default=str(ROOT / "build"), help="the build tree")
-    ap.add_argument("--out", default="/tmp/jan369/pagedesigner-sizing-readout.png",
-                    help="where the PNG goes")
+    ap.add_argument("--out", default="/tmp/jan415",
+                    help="the directory the PNGs go in")
     args = ap.parse_args()
 
     binary = Path(args.build) / "app" / "shootreadout"
@@ -150,9 +160,14 @@ def main() -> int:
         print(f"{binary} is not built -- cmake --build {args.build} --target shootreadout",
               file=sys.stderr)
         return 1
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    return shoot(binary, args.tool, args.box, out, hypr_env())
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    env = hypr_env()
+    bad = 0
+    for mode in ([args.mode] if args.mode else list(MODES)):
+        out = out_dir / f"pagedesigner-{mode}-readout.png"
+        bad += shoot(binary, args.tool, args.box, mode, out, env)
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

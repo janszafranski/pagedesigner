@@ -1,4 +1,4 @@
-// The sizing readout, driven as a drag (JAN-369).
+// The sizing readout, driven as a drag (JAN-369, JAN-415).
 //
 // `just a... PAGEdesigner` ships twice on Jan's machine — this native binary,
 // and the Python collection's `pagecreator.py` — under one menu name. JAN-355
@@ -27,8 +27,22 @@
 // gesture that commits almost nothing on release, which is what makes "the
 // pixels went back to what they were" a fair question to ask.
 //
+// **Which point X and Y report.** "Position" is ambiguous — a box has four
+// corners and a centre — so JAN-415 decided it rather than assuming it:
+//
+//     X / Y are the top-left corner of the box being moved, in the
+//     publication's unit, with the origin the rulers use.
+//
+// `theMoveReportsTheTopLeftAndOnlyTheTopLeft` is why that is believable rather
+// than merely written. It performs a real move and compares what the readout
+// was handed against all five candidate points computed independently from the
+// publication's own model, requiring the top-left and *only* the top-left: a
+// square box in a symmetric place would satisfy two readings at once, so the
+// box is deliberately neither, and the test says so if the candidates ever stop
+// being distinguishable.
+//
 // Every assertion in this file was watched failing against a deliberately
-// broken build before it was trusted — see the JAN-369 thread.
+// broken build before it was trusted — see the JAN-369 and JAN-415 threads.
 
 #include "Tokens.h"
 #include "UiSpec.h"
@@ -41,9 +55,11 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QEvent>
 #include <QFont>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -85,6 +101,38 @@ int differing(const QImage &a, const QImage &b, const QRect &band, double dpr)
     return n;
 }
 
+/** How many repaints a widget actually performed.
+ *
+ *  The move's release is checked with this rather than with a photograph,
+ *  because `QWidget::grab()` repaints the widget on its way to photographing
+ *  it: "nothing is drawn afterwards" stays true of a canvas that cleared its
+ *  drag state and forgot to ask for a repaint, which on a real screen leaves
+ *  both labels sitting there until something else happens to repaint it. So
+ *  nothing may be grabbed between resetting this and reading it. */
+class PaintCounter : public QObject
+{
+public:
+    explicit PaintCounter(QWidget *on) { on->installEventFilter(this); }
+    int painted = 0;
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint)
+            ++painted;
+        return false;
+    }
+};
+
+/** The object the move tests drag about: neither square nor symmetrically
+ *  placed, so that its four corners and its centre are five distinguishable
+ *  points and "the top-left and only the top-left" is a question with an
+ *  answer. */
+QRectF movableBox()
+{
+    return QRectF(70, 50, 160, 90);
+}
+
 } // namespace
 
 class TestReadout : public QObject
@@ -105,6 +153,13 @@ private slots:
     void aClickDrawsNothing();
     void theLengthsAreInThePublicationsOwnUnit();
 
+    // --- the position half (JAN-415)
+    void aMoveSaysWhereItIsAndStopsOnRelease();
+    void theMoveReportsTheTopLeftAndOnlyTheTopLeft();
+    void theMoveReportsOffTheRulersOwnZero();
+    void aClickOnAnObjectDrawsNothing();
+    void theMovesReleaseAsksForARepaint();
+
 private:
     /** A window with a publication, shown, at actual size, with snapping off —
      *  so a drag of 220 × 150 viewport pixels is 220 × 150 points of page and
@@ -113,6 +168,12 @@ private:
     /** The drag this file performs, in viewport pixels: as far from the top
      *  left of the canvas as leaves room for both labels. */
     QRect dragRect(const CanvasView *canvas) const;
+    /** One rectangle on the page, selected with the Pointer: what a move needs,
+     *  which is something already there to move. Returns its id. */
+    QString placeMovable(MainWindow *w) const;
+    /** Press in the middle of @a from and sweep to @a from shifted by @a by,
+     *  both in page points, leaving the button down. */
+    void beginMove(CanvasView *canvas, const QRectF &from, const QPointF &by) const;
 
     QTemporaryDir m_dir;
 };
@@ -159,6 +220,34 @@ QRect TestReadout::dragRect(const CanvasView *canvas) const
     const int w = qMin(220, seen.width() - margin - kRoomRight);
     const int h = qMin(150, seen.height() - margin - kRoomBelow);
     return QRect(margin, margin, w, h);
+}
+
+QString TestReadout::placeMovable(MainWindow *w) const
+{
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.box = movableBox();
+    const QString id = w->publication()->addObject(o);
+    w->undoStack()->clear();
+    w->canvas()->setTool(QStringLiteral("pointer"));
+    w->canvas()->setSelection({id});
+    QApplication::processEvents();
+    return id;
+}
+
+void TestReadout::beginMove(CanvasView *canvas, const QRectF &from, const QPointF &by) const
+{
+    QWidget *vp = canvas->viewport();
+    const QPoint grab = canvas->toViewport(from.center()).toPoint();
+    const QPoint to = canvas->toViewport(from.center() + by).toPoint();
+    QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, grab);
+    // Several moves rather than one jump, as the sizing drags do — and the
+    // canvas does not call a move a move until the pointer has travelled more
+    // than two pixels, so one of these has to be past that.
+    for (int step = 1; step <= 4; ++step) {
+        QTest::mouseMove(vp, grab + (to - grab) * step / 4);
+        QApplication::processEvents();
+    }
 }
 
 // --------------------------------------------------------------- the wording
@@ -465,6 +554,255 @@ void TestReadout::theLengthsAreInThePublicationsOwnUnit()
     QCOMPARE(px.painted, 1);
     // Pixels are the one unit worded without a decimal, as in the collection.
     QCOMPARE(px.along, QStringLiteral("%1 px").arg(qRound(px.across)));
+}
+
+// ------------------------------------------------- the position half (JAN-415)
+
+void TestReadout::aMoveSaysWhereItIsAndStopsOnRelease()
+{
+    MainWindow w;
+    openWindow(&w);
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    const QString id = placeMovable(&w);
+
+    vp->grab();
+    QCOMPARE(canvas->sizingReadout().painted, 0);
+
+    beginMove(canvas, movableBox(), QPointF(90, 60));
+    const QPixmap heldShot = vp->grab();
+    const double dpr = heldShot.devicePixelRatio();
+    const QImage held = heldShot.toImage();
+
+    const CanvasView::Readout mid = canvas->sizingReadout();
+    QCOMPARE(mid.painted, 1);
+    // Position and not size: the one thing a move must not do is hand the
+    // sizing readout a length that will not change for the whole gesture.
+    QCOMPARE(mid.kind, CanvasView::Readout::Kind::Position);
+    QCOMPARE(mid.unit, w.publication()->unit());
+
+    // What it should have said, worked out from the publication's own model
+    // rather than from the drag: this is where the object actually is now.
+    const PageObject *object = w.publication()->object(id);
+    QVERIFY(object);
+    const QRectF now = object->bounds();
+    const Units::Unit unit = w.publication()->unit();
+    const double scale = w.publication()->scale();
+    const double wantX = Units::fromPoints(now.left(), unit, scale);
+    const double wantY = Units::fromPoints(now.top(), unit, scale);
+    QVERIFY2(qAbs(mid.across - wantX) < 0.05 && qAbs(mid.down - wantY) < 0.05,
+             qPrintable(QStringLiteral("the move reports %1, %2 for an object at %3, %4")
+                            .arg(mid.across)
+                            .arg(mid.down)
+                            .arg(wantX)
+                            .arg(wantY)));
+    QCOMPARE(mid.along, SizingReadout::readoutLength(mid.across, unit));
+    QCOMPARE(mid.beside, SizingReadout::readoutLength(mid.down, unit));
+    // It moved: a readout that reported where the object started would be as
+    // useless as one that reported its unchanging width.
+    QVERIFY2(now.left() - movableBox().left() > 20,
+             qPrintable(QStringLiteral("the object only moved from %1 to %2")
+                            .arg(movableBox().left())
+                            .arg(now.left())));
+    // The box is documented to be in the viewport's own pixels, so the labels
+    // sit on the object as it stands this frame and not where it came from.
+    const QRectF wantBox = canvas->toViewport(now);
+    const double slip = qMax(qMax(qAbs(mid.box.left() - wantBox.left()),
+                                  qAbs(mid.box.top() - wantBox.top())),
+                             qMax(qAbs(mid.box.right() - wantBox.right()),
+                                  qAbs(mid.box.bottom() - wantBox.bottom())));
+    QVERIFY2(slip <= 2.0,
+             qPrintable(QStringLiteral("the box handed to the readout is %1px off the object "
+                                       "being moved")
+                            .arg(slip)));
+
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(now.center()).toPoint());
+    QApplication::processEvents();
+    const QImage after = vp->grab().toImage();
+    QVERIFY2(canvas->sizingReadout().painted == 0,
+             "the readout was still painted after the button came up — it is supposed to go "
+             "when the move does");
+
+    // And in pixels. The object does not move between these two frames — it is
+    // where the drag left it in both — so anything that differs beside or below
+    // it is the two labels, and they are gone.
+    const QRect bands[2] = {
+        QRect(qRound(mid.box.right()) + 8, qRound(mid.box.center().y()) - 9, 110, 18),
+        QRect(qRound(mid.box.center().x()) - 55, qRound(mid.box.bottom()) + 8, 110, 30),
+    };
+    const char *where[2] = {"past the right edge", "below the bottom edge"};
+    for (int i = 0; i < 2; ++i) {
+        const int went = differing(held, after, bands[i], dpr);
+        QVERIFY2(went >= 0, qPrintable(QStringLiteral("%1 fell outside the photograph")
+                                           .arg(QLatin1String(where[i]))));
+        QVERIFY2(went >= 20,
+                 qPrintable(QStringLiteral("nothing was drawn %1 while the object was being "
+                                           "moved (%2 pixels differ from the released canvas)")
+                                .arg(QLatin1String(where[i]))
+                                .arg(went)));
+    }
+
+    qInfo("readout: move on a %dx%d canvas at %gx — %s along the bottom, %s down the right, "
+          "both gone on release",
+          vp->width(), vp->height(), dpr, qPrintable(mid.along), qPrintable(mid.beside));
+}
+
+void TestReadout::theMoveReportsTheTopLeftAndOnlyTheTopLeft()
+{
+    MainWindow w;
+    openWindow(&w);
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    const QString id = placeMovable(&w);
+
+    beginMove(canvas, movableBox(), QPointF(110, 70));
+    vp->grab();
+    const CanvasView::Readout mid = canvas->sizingReadout();
+    QCOMPARE(mid.painted, 1);
+    QCOMPARE(mid.kind, CanvasView::Readout::Kind::Position);
+
+    // The five candidate points, computed from the publication rather than from
+    // anything the readout touched.
+    const PageObject *object = w.publication()->object(id);
+    QVERIFY(object);
+    const QRectF now = object->bounds();
+    struct Candidate {
+        const char *name;
+        QPointF at;
+    };
+    const Candidate candidates[5] = {
+        {"the top-left corner", now.topLeft()},
+        {"the top-right corner", now.topRight()},
+        {"the bottom-left corner", now.bottomLeft()},
+        {"the bottom-right corner", now.bottomRight()},
+        {"the centre", now.center()},
+    };
+    const Units::Unit unit = w.publication()->unit();
+    const double scale = w.publication()->scale();
+    const auto reading = [&](const QPointF &at) {
+        return QPointF(Units::fromPoints(at.x(), unit, scale),
+                       Units::fromPoints(at.y(), unit, scale));
+    };
+    const QPointF said(mid.across, mid.down);
+    const QPointF wanted = reading(candidates[0].at);
+    QVERIFY2(QLineF(said, wanted).length() < 0.05,
+             qPrintable(QStringLiteral("the move reports %1, %2 and the top-left corner is "
+                                       "%3, %4")
+                            .arg(said.x())
+                            .arg(said.y())
+                            .arg(wanted.x())
+                            .arg(wanted.y())));
+    for (int i = 1; i < 5; ++i) {
+        const QPointF other = reading(candidates[i].at);
+        // The box is deliberately neither square nor symmetrically placed, so
+        // every other candidate is a different answer. If that ever stops being
+        // true the test is passing by luck and says so rather than passing.
+        QVERIFY2(QLineF(wanted, other).length() > 1.0,
+                 qPrintable(QStringLiteral("%1 is indistinguishable from the top-left corner, "
+                                           "so this pins nothing")
+                                .arg(QLatin1String(candidates[i].name))));
+        QVERIFY2(QLineF(said, other).length() > QLineF(said, wanted).length(),
+                 qPrintable(QStringLiteral("the move reports %1, %2, which is %3 and not the "
+                                           "top-left corner")
+                                .arg(said.x())
+                                .arg(said.y())
+                                .arg(QLatin1String(candidates[i].name))));
+    }
+
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(now.center()).toPoint());
+}
+
+void TestReadout::theMoveReportsOffTheRulersOwnZero()
+{
+    MainWindow w;
+    openWindow(&w);
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    const QString id = placeMovable(&w);
+
+    // `Ruler::paintEvent` labels its ticks `at - rulerOrigin()`, so an origin
+    // dragged off the corner of the page moves what every tick says — and the
+    // readout has to move with it or the two disagree about where the object is.
+    const QPointF zero(30, 20);
+    canvas->setRulerOrigin(zero);
+    QApplication::processEvents();
+
+    beginMove(canvas, movableBox(), QPointF(90, 60));
+    vp->grab();
+    const CanvasView::Readout mid = canvas->sizingReadout();
+    QCOMPARE(mid.painted, 1);
+    QCOMPARE(mid.kind, CanvasView::Readout::Kind::Position);
+
+    const PageObject *object = w.publication()->object(id);
+    QVERIFY(object);
+    const QRectF now = object->bounds();
+    const Units::Unit unit = w.publication()->unit();
+    const double scale = w.publication()->scale();
+    const double wantX = Units::fromPoints(now.left() - zero.x(), unit, scale);
+    const double wantY = Units::fromPoints(now.top() - zero.y(), unit, scale);
+    QVERIFY2(qAbs(mid.across - wantX) < 0.05 && qAbs(mid.down - wantY) < 0.05,
+             qPrintable(QStringLiteral("with the rulers zeroed at 30, 20 the move reports "
+                                       "%1, %2 and should report %3, %4")
+                            .arg(mid.across)
+                            .arg(mid.down)
+                            .arg(wantX)
+                            .arg(wantY)));
+    // And the origin is doing work: page zero would be a different answer.
+    QVERIFY(qAbs(Units::fromPoints(now.left(), unit, scale) - wantX) > 1.0);
+
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(now.center()).toPoint());
+}
+
+void TestReadout::aClickOnAnObjectDrawsNothing()
+{
+    MainWindow w;
+    openWindow(&w);
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    placeMovable(&w);
+
+    // A press on an object is a Move drag from its very first event — that is
+    // how the canvas lets you pick something up without a separate gesture — so
+    // this is the case the position readout has to decline. Clicking an object
+    // to select it should not flash a coordinate at you.
+    const QPoint at = canvas->toViewport(movableBox().center()).toPoint();
+    QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, at);
+    QApplication::processEvents();
+    vp->grab();
+    QCOMPARE(canvas->sizingReadout().painted, 0);
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, at);
+    QApplication::processEvents();
+    vp->grab();
+    QCOMPARE(canvas->sizingReadout().painted, 0);
+}
+
+void TestReadout::theMovesReleaseAsksForARepaint()
+{
+    MainWindow w;
+    openWindow(&w);
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    placeMovable(&w);
+
+    beginMove(canvas, movableBox(), QPointF(90, 60));
+    const CanvasView::Readout mid = canvas->sizingReadout();
+    QCOMPARE(mid.painted, 1);
+
+    // Nothing may be grabbed from here to the count: see `PaintCounter`. The
+    // drag state being cleared is not the same thing as the labels coming off
+    // the screen, and this is the half of "it goes on release" that a
+    // photograph cannot ask about.
+    PaintCounter counter(vp);
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier,
+                        QPoint(qRound(mid.box.center().x()), qRound(mid.box.center().y())));
+    QApplication::processEvents();
+    QVERIFY2(counter.painted >= 1,
+             "the move's release cleared the drag and asked for no repaint, so both labels "
+             "stay on the canvas until something else happens to repaint it");
+    QCOMPARE(canvas->sizingReadout().painted, 0);
 }
 
 QTEST_MAIN(TestReadout)

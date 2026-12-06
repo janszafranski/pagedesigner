@@ -9,7 +9,9 @@ class QFont;
 class QPainter;
 class QWidget;
 
-// The sizing readout (JAN-369) — what a box being dragged says about itself.
+// The sizing readout (JAN-369, JAN-415) — what a box being dragged says about
+// itself: how big it is while it is being sized, where it is while it is only
+// being moved.
 //
 // Serif, DrawPlus X8 user guide p. 18: "Ruler units used by DrawPlus determine
 // the units displayed on the rulers and the reported units shown when
@@ -18,6 +20,12 @@ class QWidget;
 // "around the object" is the placement. Jan supplied the half the guide leaves
 // out: the vertical length down the right edge, the horizontal along the
 // bottom, in a small font.
+//
+// "Positioning *and* scaling" is two readouts on one widget, not two widgets.
+// `drawSize()` is the scaling half and `drawPosition()` the positioning half
+// (JAN-415); they share every pixel of the drawing, and a gesture is one or the
+// other, never both — a move changes no length and a resize is not where the
+// object is going.
 //
 // This is the native application's copy of the behaviour the `just a...`
 // collection's `tools/check-readout.py` holds as a stamped Python kit
@@ -78,7 +86,22 @@ QFont readoutFont(const QWidget *host);
  *
  *  @a along and @a beside, when given, receive the two labels as they were
  *  drawn. The gesture test reads them back; nothing in the window does. */
-void draw(QPainter &p, const QWidget *host, const QRectF &box, double across, double down,
-          Units::Unit unit, QString *along = nullptr, QString *beside = nullptr);
+void drawSize(QPainter &p, const QWidget *host, const QRectF &box, double across, double down,
+              Units::Unit unit, QString *along = nullptr, QString *beside = nullptr);
+
+/** The position of a live *moving* box, on the same two edges: X along the
+ *  bottom, Y down the right (JAN-415).
+ *
+ *  Same two edges, same font, same chip, same lifecycle as `drawSize()` — each
+ *  edge keeps the axis it already reports when the box is being sized, so
+ *  switching gesture does not switch the axes under the user.
+ *
+ *  @a box is the box in @a host's pixels; @a x and @a y are its **top-left
+ *  corner** in @a unit, already converted, with the origin the canvas's own
+ *  rulers use. Which corner is a decision and not an accident: see "Which point
+ *  X and Y report" in `tst_readout.cpp`, which asserts it against every other
+ *  candidate. */
+void drawPosition(QPainter &p, const QWidget *host, const QRectF &box, double x, double y,
+                  Units::Unit unit, QString *along = nullptr, QString *beside = nullptr);
 
 } // namespace SizingReadout

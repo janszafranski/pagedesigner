@@ -38,36 +38,17 @@ QRectF chipFor(const QFontMetricsF &fm, const QString &text, double cx, double c
     return r;
 }
 
-} // namespace
-
-namespace SizingReadout {
-
-QString readoutLength(double value, Units::Unit unit)
-{
-    const int decimals = unit == Units::Unit::Pixels ? 0 : 1;
-    return QString::number(value, 'f', decimals) + QLatin1Char(' ') + Units::suffix(unit);
-}
-
-QFont readoutFont(const QWidget *host)
-{
-    QFont f = host->font();
-    double pt = f.pointSizeF();
-    if (pt <= 0) // a pixel-sized font has no point size
-        pt = kPointMin + kPointDrop;
-    f.setPointSizeF(std::max(kPointMin, pt - kPointDrop));
-    f.setBold(false);
-    f.setItalic(false);
-    return f;
-}
-
-void draw(QPainter &p, const QWidget *host, const QRectF &box, double across, double down,
-          Units::Unit unit, QString *along, QString *beside)
+/** The drawing both readouts are: @a along on the bottom edge of @a box,
+ *  @a beside down its right edge, in the host's own pixels and in the small
+ *  font. Returns false for a click-sized box, which is drawn as nothing. */
+bool drawEdges(QPainter &p, const QWidget *host, const QRectF &box, const QString &along,
+               const QString &beside)
 {
     const QRectF r = box.normalized();
-    if (r.width() < kMinPx && r.height() < kMinPx)
-        return;
+    if (r.width() < SizingReadout::kMinPx && r.height() < SizingReadout::kMinPx)
+        return false;
 
-    const QFont font = readoutFont(host);
+    const QFont font = SizingReadout::readoutFont(host);
     const QFontMetricsF fm(font);
     // The chip is the selection's own colour, so the two labels read as part of
     // the box they are measuring rather than as a third thing on the canvas.
@@ -91,16 +72,18 @@ void draw(QPainter &p, const QWidget *host, const QRectF &box, double across, do
     p.setFont(font);
     p.setClipping(false);
 
-    // The horizontal length along the bottom edge, the vertical down the right:
-    // each label sits outside the edge whose length it is reporting.
-    const QString bottom = readoutLength(across, unit);
-    const QString right = readoutLength(down, unit);
+    // The horizontal reading along the bottom edge, the vertical down the
+    // right: each label sits outside the edge whose axis it is reporting.
     const QRectF places[2] = {
-        chipFor(fm, bottom, r.center().x(), r.bottom() + kGap + (fm.height() + kPad) / 2, bounds),
-        chipFor(fm, right, r.right() + kGap + (fm.horizontalAdvance(right) + kPad * 2) / 2,
+        chipFor(fm, along, r.center().x(),
+                r.bottom() + SizingReadout::kGap + (fm.height() + SizingReadout::kPad) / 2,
+                bounds),
+        chipFor(fm, beside,
+                r.right() + SizingReadout::kGap
+                    + (fm.horizontalAdvance(beside) + SizingReadout::kPad * 2) / 2,
                 r.center().y(), bounds),
     };
-    const QString texts[2] = {bottom, right};
+    const QString texts[2] = {along, beside};
     for (int i = 0; i < 2; ++i) {
         p.setPen(Qt::NoPen);
         p.setBrush(chip);
@@ -109,7 +92,55 @@ void draw(QPainter &p, const QWidget *host, const QRectF &box, double across, do
         p.drawText(places[i], Qt::AlignCenter, texts[i]);
     }
     p.restore();
+    return true;
+}
 
+} // namespace
+
+namespace SizingReadout {
+
+QString readoutLength(double value, Units::Unit unit)
+{
+    const int decimals = unit == Units::Unit::Pixels ? 0 : 1;
+    return QString::number(value, 'f', decimals) + QLatin1Char(' ') + Units::suffix(unit);
+}
+
+QFont readoutFont(const QWidget *host)
+{
+    QFont f = host->font();
+    double pt = f.pointSizeF();
+    if (pt <= 0) // a pixel-sized font has no point size
+        pt = kPointMin + kPointDrop;
+    f.setPointSizeF(std::max(kPointMin, pt - kPointDrop));
+    f.setBold(false);
+    f.setItalic(false);
+    return f;
+}
+
+void drawSize(QPainter &p, const QWidget *host, const QRectF &box, double across, double down,
+              Units::Unit unit, QString *along, QString *beside)
+{
+    // The horizontal length along the bottom edge, the vertical down the right:
+    // each label sits outside the edge whose length it is reporting.
+    const QString bottom = readoutLength(across, unit);
+    const QString right = readoutLength(down, unit);
+    if (!drawEdges(p, host, box, bottom, right))
+        return;
+    if (along)
+        *along = bottom;
+    if (beside)
+        *beside = right;
+}
+
+void drawPosition(QPainter &p, const QWidget *host, const QRectF &box, double x, double y,
+                  Units::Unit unit, QString *along, QString *beside)
+{
+    // X along the bottom and Y down the right: the same axis on the same edge
+    // as when the box is being sized.
+    const QString bottom = readoutLength(x, unit);
+    const QString right = readoutLength(y, unit);
+    if (!drawEdges(p, host, box, bottom, right))
+        return;
     if (along)
         *along = bottom;
     if (beside)
