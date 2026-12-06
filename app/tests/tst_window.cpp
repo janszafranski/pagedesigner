@@ -240,6 +240,7 @@ private Q_SLOTS:
     void aQrCodeDrawsItsOwnModulesOnThePage();
     void theImagesPanelAndItsReportSayWhatWillGoWrong();
     void theFourPictureDialogsAreOneUndoEntryEach();
+    void aPictureEditedElsewhereComesBackAsOneUndoEntry();
     void createWithAiPlacesAPictureByBothRoutes();
     void createWithAiWithNoNetworkSaysSoAndChangesNothing();
     void sectionGRendersItsOwnPage();
@@ -6408,6 +6409,99 @@ void TestWindow::theFourPictureDialogsAreOneUndoEntryEach()
         QVERIFY(code->qr.code().isValid());
         QVERIFY(w.publication()->toJson() != before);
     }
+}
+
+void TestWindow::aPictureEditedElsewhereComesBackAsOneUndoEntry()
+{
+    // Edit in PAINTcanvas — audit gap G8 — driven at the operation rather than
+    // at the button, because the window's own route starts another application
+    // and a test suite must not. What is worth pinning is what happens to the
+    // document: one named undo entry, the pan and zoom kept, and an embedded
+    // picture that comes back embedded instead of leaving the publication
+    // linked to a file in a temporary folder.
+    const QString action = QStringLiteral("edit.edit-in-paintcanvas");
+    const QString linkedPath = testPicture(QStringLiteral("edit-linked.png"), 200, 200);
+    QVERIFY(!linkedPath.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // It is in the menu, it is wired, and it asks for a picture first — the
+    // same three things §9.17's other two Edit-in items are held to.
+    QVERIFY2(w.action(action), "Edit ▸ Edit in PAINTcanvas… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY(!w.action(action)->isEnabled());
+
+    const QString linked = scene.picture(linkedPath, QRectF(100, 100, 144, 144));
+    QVERIFY(!linked.isEmpty());
+    w.canvas()->setSelection({linked});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+
+    // A pan and a zoom, so that what the round trip must not throw away is on
+    // the object before it goes out.
+    {
+        PageObject edited = *w.publication()->object(linked);
+        edited.picture.zoom = 1.4;
+        edited.picture.pan = QPointF(6, -4);
+        w.publication()->updateObject(edited);
+    }
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    // The editor saves: a different picture, at the same path, at a new size.
+    QImage repainted(300, 300, QImage::Format_ARGB32);
+    repainted.fill(QColor(12, 34, 56));
+    QVERIFY(repainted.save(linkedPath));
+
+    QVERIFY(w.reimportEditedPicture(linked, linkedPath, false));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *after = w.publication()->object(linked);
+    QVERIFY(after);
+    QCOMPARE(after->picture.pixelWidth, 300);
+    QCOMPARE(after->picture.pixelHeight, 300);
+    QVERIFY(!after->picture.isEmbedded());
+    QCOMPARE(after->picture.zoom, 1.4);
+    QCOMPARE(after->picture.pan, QPointF(6, -4));
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+
+    // An embedded picture goes out to a file and comes back **embedded**: the
+    // publication keeps the bytes, and `source` is an asset key and not the
+    // courier's path.
+    const QString embeddedPath = testPicture(QStringLiteral("edit-embedded.png"), 160, 160);
+    QVERIFY(!embeddedPath.isEmpty());
+    const QString embedded =
+        w.publication()->placePicture(QRectF(320, 320, 120, 120), embeddedPath, true);
+    QVERIFY(!embedded.isEmpty());
+    QVERIFY(w.publication()->object(embedded)->picture.isEmbedded());
+    w.undoStack()->clear();
+
+    const QString courier = m_dir.filePath(QStringLiteral("edit-courier.png"));
+    QImage saved(220, 110, QImage::Format_ARGB32);
+    saved.fill(QColor(200, 30, 90));
+    QVERIFY(saved.save(courier));
+
+    QVERIFY(w.reimportEditedPicture(embedded, courier, true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *back = w.publication()->object(embedded);
+    QVERIFY(back);
+    QVERIFY2(back->picture.isEmbedded(), "an embedded picture must not come back linked");
+    QVERIFY2(back->source.startsWith(QStringLiteral("asset:")), qPrintable(back->source));
+    QCOMPARE(back->picture.pixelWidth, 220);
+    QCOMPARE(back->picture.pixelHeight, 110);
+
+    // And a file that is not there changes nothing and pushes nothing: an
+    // editor that was closed without saving is not an edit.
+    const QJsonObject unchanged = w.publication()->toJson();
+    QVERIFY(!w.reimportEditedPicture(embedded, m_dir.filePath(QStringLiteral("gone.png")),
+                                     true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QVERIFY(w.publication()->toJson() == unchanged);
 }
 
 namespace {

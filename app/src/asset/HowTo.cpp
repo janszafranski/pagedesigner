@@ -110,6 +110,15 @@ const Recipe kTopics[] = {
       "Nothing is applied to the file. Switch the stack off and the original "
       "is back.",
       nullptr}},
+    {"edit-in-paintcanvas", "Pictures", "Edit a picture in another application",
+     "edit.edit-in-paintcanvas",
+     "paintcanvas paint external editor round trip gimp krita imagepainter",
+     {"Select the picture and choose Edit ▸ Edit in PAINTcanvas.",
+      "Save there and the picture updates here, as one undo step.",
+      "A linked picture is edited where it lives; an embedded one is sent out "
+      "to a temporary file and comes back embedded.",
+      "Tools ▸ Options ▸ General ▸ Edit pictures in names a different editor.",
+      nullptr}},
 
     // --- Layout ---
     {"master-pages", "Layout", "Put something on every page",

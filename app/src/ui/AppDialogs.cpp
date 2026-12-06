@@ -121,6 +121,20 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     recent->setRange(1, 50);
     recent->setValue(p.recentCount);
     generalForm->addRow(QStringLiteral("Files in Open Recent"), recent);
+
+    // Edit ▸ Edit in PAINTcanvas hands a picture to this. One line edit
+    // rather than a Browse… button, because what belongs here is a *command*
+    // and `$PATH` is where a command is looked for — the same shape the
+    // Python app's own Settings gives it (`pagecreator.py:18090`), whose own
+    // placeholder reads "paint (just a… PAINTcanvas)".
+    auto *painter = new QLineEdit(p.pictureEditorCommand, general);
+    painter->setObjectName(QStringLiteral("optionsPictureEditor"));
+    painter->setPlaceholderText(QStringLiteral("just a… %1")
+                                    .arg(App::Collection::pictureEditor(QString()).name));
+    painter->setToolTip(QStringLiteral(
+        "The picture editor Edit ▸ Edit in PAINTcanvas opens a picture in.\n"
+        "Leave it empty for just a… PAINTcanvas."));
+    generalForm->addRow(QStringLiteral("Edit pictures in"), painter);
     tabs->addTab(general, QStringLiteral("General"));
 
     // --- Saving ---
@@ -341,6 +355,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     p.showStartupAssistant = startup->isChecked();
     p.restoreLastSession = restore->isChecked();
     p.recentCount = recent->value();
+    p.pictureEditorCommand = painter->text().trimmed();
     p.autosave = autosave->isChecked();
     p.autosaveMinutes = interval->value();
     p.keepBackup = backup->isChecked();

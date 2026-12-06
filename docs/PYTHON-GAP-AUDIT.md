@@ -257,7 +257,7 @@ sites that own their own keys (`Session.cpp`, `MainWindow.cpp`,
 | `serifRoot` | `16554`, `16589`, `16650`, `16701`, read `16539` | no equivalent | **gap, low stakes.** Where the Python app last found a Serif installation to import from. Jan has not set it. |
 | `pppDir`, `wppDir`, `canvaDir`, `importDir`, `placePdfDir`, `publishDir` | `16639`, `16565`, `17670`, `16503`, `12922`, `17745` | one key, **`lastDirectory`** (`MainWindow.cpp:4830`) | **present, deliberately narrower.** Six per-errand last-folders against one. Jan has none of the six set. `wppDir` is `.wpp`'s and goes with JAN-249. |
 | `bmcUrl` | `12792`, read `12783` | `App::Collection::coffeeUrl()` is a constant — `https://buymeacoffee.com/IryQXWM5Id` (`Collection.cpp:116`) | **present, as a constant rather than a setting.** It is Jan's own URL and the same one. Jan has not overridden it. |
-| `imagePainterCmd` | `18061`, read `12410` | no equivalent | **gap, needs a decision.** The command the Python app shells out to for "edit this picture elsewhere". This build has Edit ▸ Edit in Photo Filters… and Edit in Cutout… of its own, which is why nothing asked for it — but an external editor is not the same thing as a built-in one. Jan has not set it. |
+| `imagePainterCmd` | `18129`, read `12478` — re-measured, see §6.4 G8 | reads **`imagePainterCmd`** (`Options.cpp:135`, written `206`) | **present, same name** — JAN-356. The command the Python app shells out to for "edit this picture elsewhere". This build has Edit ▸ Edit in Photo Filters… and Edit in Cutout… of its own, which is why nothing asked for it — but an external editor is not the same thing as a built-in one, and the affordance over this key is **G8**. Read under the Python app's own name rather than renamed, so this is the one carried key with **nothing to migrate**: the two applications share one file. Jan has not set it. |
 | `aiProvider`, `aiOpenAIKey`, `aiStabilityKey` | `18057`, `18059`, `18060` | nothing in `app/src/` mentions any of them | **gap, and the largest single one on this dimension — now answered, and answered in two halves.** The Python app has a picture generator with a provider choice (`pollinations` by default) and two API-key slots. Jan has **not** set either key in the live file, so no credential is at risk. He picked `build_pollinations` on JAN-252 (5 December): the *feature* is **built** (JAN-284), and the two key slots are **dropped** with his reason — free provider only, no API keys and no account fields. So `aiProvider` carries in effect as the single provider there is, and `aiOpenAIKey` / `aiStabilityKey` are deliberately absent rather than missing. See §6.4 G5. |
 
 Keys this build reads that the Python app never wrote — `restoreLastSession`,
@@ -337,6 +337,15 @@ So the install owes three things on this dimension, and only three:
    `imagePainterCmd` as dropped, with a reason**, or build them. They are
    unset in Jan's file either way, so this is a paperwork decision and not a
    data-loss one.
+
+   **Both halves are now answered, and both were built rather than dropped.**
+   The AI keys went to Jan, who said build it: one provider and **no key
+   fields at all**, with the reason written into `pic/AiImage.h` (JAN-284,
+   G5). `imagePainterCmd` was built as **G8** (JAN-356) — and it is the only
+   key on this dimension that needed *nothing* adding to
+   `Migrate::fromPython()`, because it is read under the Python app's own name
+   out of the file the two applications share. All three of the things this
+   dimension owed are discharged; none of them is still a decision.
 
 ---
 
@@ -609,7 +618,7 @@ Two lines the issue asked for by name:
 | **Master Page Properties** | Name + Background (`:16092`) | Name is the context bar's editable Master combo, §9.35 (`MainWindow.cpp:1563-1570`, undo *Rename Master Page*); Background is §2.5's dropped field | a master page **can** be renamed here, so this is not a second JAN-258: `setMasterName` has a real caller, which is the thing JAN-258 was about. |
 | **the colour selector** | `QColorDialog` with an eyedropper pushed into it (`:9583`) | **Colour Selector** (`ColourDialogs.cpp:166`) — RGB, CMYK, HSL, Greyscale and Registration models, per-channel values, hex and a ±100 % tint | far wider, because a print application needs CMYK and a separation name. One affordance was missing from it all the same — G6, **since built**. |
 
-### 6.4 The three gaps this dimension found
+### 6.4 The four gaps this dimension found
 
 #### G5 · Create an image with AI — reachable in the print build, and absent here
 
@@ -735,6 +744,126 @@ reads *done*, which is exactly the G2 shape §6.2 warns about, so it is written
 here as the branch it is. The commit adds the pointed folder as a preference
 and a fifth Assistant route over it.
 
+#### G8 · Edit in PAINTcanvas — the picture handed to another editor and taken back — **built, JAN-356**
+
+**The eighth, and it is the one this document went to press without.** Found
+from the settings side in §3.1 as `imagePainterCmd` and named in §3's own
+instruction 3, it was then left out of §8's table — so the table that claims to
+be the complete list of what stands between this audit and the parenthesis was
+one affordance short, and §8's closing sentence counted it short too. That is
+the fault being corrected here, and it is worth being plain about the shape of
+it: a gap found in one dimension has to be *counted* in another, and the
+counting is where this one fell through.
+
+`edit_in_paint()` (`pagecreator.py:12484`) writes the selected picture out,
+opens it in another editor, watches the file and puts the saved result back on
+the page. **Re-measured against the file as it is now** — `1.49-00`, **18,210** lines,
+5 December, and the installed copy at
+`~/.local/share/pagecreator/pagecreator.py` is still byte-identical to the
+checkout (`md5sum` agrees, which is the §1 check) — because the numbers this
+gap was raised with were a revision old and every one of them had moved by
+about twenty lines. §1's own instruction is to re-grep rather than trust them,
+and it earns its keep here. Note that the file is longer than the 18,139 lines
+§1 and `docs/CARRY-OVER.md`'s header name, so neither document's numbers are
+interchangeable with these.
+
+It is reachable three ways, which is **G5's shape exactly** and why it is
+counted on this dimension rather than on §2's: not one of them is a menu entry,
+so none is among Python's 168.
+
+| route | where | and the correction |
+| --- | --- | --- |
+| the **Apps** toolbar | `:11078`–`:11084` | this was raised as *"the picture object's context bar"* and it is not one. `QToolBar('Apps')` is a **permanent top toolbar** holding two buttons, *Edit in PAINTcanvas* and *WEBcreator*, with the text beside the icon. So the affordance is not tucked into a selection-dependent bar at all: it is one of the two most prominent buttons in the window, and the rebuild's answer has to be at least as reachable as a menu item. |
+| the **Assets** panel's button | `:11815`–`:11818` | beside *Browse…*, *Open…* and *AI image…* — the same panel G5's AI button is on, and one of this build's own fourteen docks. |
+| the **right-click** menu on a picture asset | `:16465` | the only one of the three that is given the asset key directly rather than reading the selection. |
+
+The editor is configurable — `imagePainterCmd`, written at `:18129` and read at
+`:12478`, with the Settings field at `:18090` whose placeholder is *"paint (just
+a… PAINTcanvas)"*, so blank means PAINTcanvas — and it offers to install
+PAINTcanvas when it is missing (`:12489`). The promise it makes is at `:12520`:
+*"Editing “%s” in PAINTcanvas — save there (Ctrl+S) and it updates here."*
+
+`grep -rn 'imagePainterCmd' app/src/` was empty and `paintcanvas` appeared
+once, in `Collection.cpp:29` — the Launch Another just a… App list, which
+starts the application but does not hand it a picture.
+
+**Measured before costing it, and the measurement changed the answer.** Three
+quarters of the round trip was already built, in two named undoable steps:
+
+- `Publication::extractPicture()` (`doc/Pictures.cpp:255`) writes an embedded
+  picture out **and relinks to it**, and its own comment says what for — *"the
+  picture is now a file that can be edited in another application and updated
+  here"*;
+- `Publication::updateChangedPictures()` (`:309`) re-reads every linked picture
+  whose file has moved on, forgetting the decoded copy, as the one undo entry
+  *Update Pictures*.
+
+Both are reachable today, as **Extract** and **Update** in the Images panel and
+in the Resource Manager. So this build already did the data half of the round
+trip, in three steps a person drives by hand. What was absent was the
+convenience and the preference: hand the file to the editor for me, and notice
+when I save instead of making me come back and click Update.
+
+**Built, and it is a composition rather than new machinery.**
+`App::Collection::pictureEditor()` resolves the editor — the collection's own
+PAINTcanvas unless `imagePainterCmd` names something else, out of the same
+sibling table the Launch Another just a… App menu reads, so there is one
+opinion in the application about what is installed. The install offer is kept,
+and the key is editable as *Edit pictures in* on §14.26's General page. One
+icon, `pic-edit-in-paintcanvas`, takes the set to 404.
+
+**Two surfaces, and they are the two its siblings have.** Edit ▸ **Edit in
+PAINTcanvas…** and a §9.17 context-bar button — exactly where Edit in Cutout…
+and Edit in Photo Filters… are, which §2.1 already records as this build's
+answer to Python's *Format ▸ Cutout Studio…* and *Format ▸ PhotoLab…*. Python's
+three routes are not matched one for one on purpose: there is no on-canvas
+right-click menu in this build at all (§2.2's shape, and `grep -rn
+'ContextMenuPolicy' app/src/ui/` finds one, the Pages panel's), and a permanent
+top toolbar of two buttons is a window this application does not have. What the
+measurement above demands is that the affordance be *no less* reachable than a
+menu item, and a menu item plus the bar that appears whenever a picture is
+selected is more reachable than one of the two, not fewer.
+
+Three things it does that the Python app does not, each a decision and not an
+embellishment:
+
+| | |
+| --- | --- |
+| **the re-import is undoable** | `_reimport_paint()` (`:12534`) does not call `self.commit()` — compare `adjust_picture()` (`:12549`) immediately below it, which does. So in the Python app a picture that comes back from PAINTcanvas **cannot be undone**. Here it is one entry, *Edit in PAINTcanvas*, which is the bar every other operation in this build is held to. |
+| **an embedded picture comes back embedded** | Python always exports a copy; this build sends a **linked** picture to the editor as the file it already links to, and an **embedded** one out to a temporary file and back in embedded — relink first and embed second, inside one `begin()`/`commit()`. Relinking first is what keeps the pan, the zoom, the crop and the filters, because relink is the operation that deliberately keeps them. A round trip that quietly turned a self-contained publication into one linking into `/tmp` would be a worse bug than the missing affordance. |
+| **a missing linked file says so** | editing a linked picture whose file has gone is a Relink and not an edit, and naming which is more use than opening an editor on nothing. |
+
+**One thing it deliberately does not do, and the reason is a cache invariant.**
+An embedded picture comes back as a *new* asset rather than new bytes written
+under the key it already had — which leaves the pre-edit version in
+`assets()`, and `toJson()` writes every asset, so it stays in the saved file.
+The obvious tidier answer is wrong here: asset keys are content-addressed, and
+`Pic::Store::raw()` relies on precisely that to cache an embedded picture when
+there is no file to stat — *"the source string already changes when the bits
+do"* (`ImageStore.cpp:678`). New bytes under the old key would be served from
+the copy decoded before the edit, so the picture would come back and the page
+would not show it. The same leftover is true of Replace Picture and of Convert
+to Picture, which is why collecting unreferenced assets is a question about the
+model and not about this command. `Publication::setAsset()` has **no caller in
+`app/src/`** and this did not become its first one.
+
+Two things kept **exactly** as Python has them, because both are load-bearing:
+the 400 ms wait before reading a saved file, since an editor writes in more
+than one step and the first truncates (`:12531`–`:12532`); and the
+`imagepainter` sentinel, which is how the Python app spells *"our own
+editor"* — the word names the Serif program PAINTcanvas stands in for, and a
+settings file already holding it must not send this looking for a command
+nobody has (`:12479`).
+
+**And `imagePainterCmd` needed no migration at all**, which is the one line of
+§3.1's reading that this corrects. It is read and written under the Python
+app's own name, not renamed; both applications are
+`QSettings("justapagecreator", "PAGEdesigner")` and so share one file, so
+reading the same name **is** the carry-across. Unlike the five keys
+`Migrate::fromPython()` has to copy, there is nothing to copy. Jan has not set
+it, so nothing of his was at risk either way — this was always an affordance
+item and never a data one.
+
 ---
 
 ## 7. The dimensions that were already clean
@@ -786,9 +915,10 @@ line against what is actually on his disk.
 | **G5** Create an image with AI | §6.4 — **answered `build_pollinations` and built**, JAN-284, on `origin/jan-284-ai-pictures`. Where it lands and whether it is installed are Jan's open questions on JAN-252 | **no** |
 | **G6** no screen colour picker | §6.4 — **built and merged**, JAN-282 (`2c2e85b`): *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland | **no** — it merged after the installed binary was built |
 | **G7** no My Templates folder Jan points at | §6.4 — **answered `add_it` and built**, JAN-285, on `origin/jan-285-my-templates`; not on `main` | **no** |
+| **G8** Edit in PAINTcanvas — no picture handed to another editor and taken back | §6.4 — **built**, JAN-356, on `origin/jan-356-edit-in-paintcanvas`; not on `main`. **This line is the one this table went to press without**: §3.1 found it, §3's instruction 3 named it, and §8 did not carry it, which is why the closing sentence below used to count one affordance short | **no** |
 
-So the installed build carries the gate and four of the seven G-lines, and
-three affordances — G5, G6, G7 — exist in commits it was built before. That is
+So the installed build carries the gate and four of the eight G-lines, and
+four affordances — G5, G6, G7, G8 — exist in commits it was built before. That is
 precisely the shape Jan chose: `migration_only`, *"install once the preference
 migration is in, the affordances land afterwards as updates against the
 installed build"*. G6 is the first of those updates owed, and it is owed as a
@@ -820,11 +950,23 @@ equal:
   and he said build the one and add the other. Each is written up where it was
   measured: G5 in §6.4, including that the free provider marks its own output;
   G7 in §6.4, including the sentence this document had overstated.
+- **G8 was never listed at all, and that is its own lesson.** It was measured
+  on this dimension's own terms — found in §3.1, named in §3's instruction 3 —
+  and then not carried into the table that counts. A gap found while measuring
+  one dimension and owed by another is exactly the one that falls through, so
+  the answer is not "look harder" but **count where it is owed, not where it
+  was found**: G8 is written up in §6.4 beside G5, whose shape it shares, and
+  it has a row here. It is also the one line of this list that turned out to
+  be *cheaper* than the audit costed it at rather than different in kind —
+  three quarters of it was already built, which is in §6.4.
 
 Not one of them loses Jan any **data** at the swap, and that is the thing
 worth being clear about: "nothing may be lost silently" came down to five
-renamed preference keys, one unmerged commit and five affordances — and the
+renamed preference keys, one unmerged commit and six affordances — and the
 keys are the only one of the three that no screenshot would have revealed.
+Six, not five: the count in this sentence was wrong until G8 was written down,
+and it was wrong in the direction that matters, because the affordance it
+missed was one nobody was tracking.
 
 ### 8.1 The swap, as it was actually done — 5 December, 11:46
 
@@ -908,11 +1050,18 @@ commits — `/home/jan/.local/bin/pagedesigner`, 21,435,672 bytes, 2.612-03,
 | **G5** Create an image with AI | **yes** — `Create with AI…` and the free provider's endpoint are both in it |
 | **G6** no screen colour picker | **yes** — `Pick from Screen`, which is what the eyedropper is called in the UI; `eyedropper` appears only in source comments, which is why it reads as absent to anyone grepping the user-facing name |
 | **G7** no My Templates folder Jan points at | **no** — `Asset::userTemplates()` is in it, and has been since P9, but Python's `templatesFolder` key is not, and a folder Jan points at is the actual gap. JAN-285 is built on `origin/jan-285-my-templates` and is not on `main` |
+| **G8** Edit in PAINTcanvas | **no** — and the discriminator is the *preference*, not the name: `imagePainterCmd` is absent from the binary in both encodings, while `PAINTcanvas` is present exactly once and as plain ASCII, which is the `const char*` sibling table `Collection.cpp:29` builds the Launch Another just a… App menu from. One occurrence is the launcher entry; the round trip would bring the key. JAN-356 is built on `origin/jan-356-edit-in-paintcanvas` and is not on `main` |
 
-One trap worth writing down, because it nearly produced a false alarm here:
-these strings are `QStringLiteral`s, so they are stored UTF-16 and a plain
-ASCII `strings` reports five of the seven **absent**. `strings -a -e l` finds
-all of them. Grep the artefact for what the artefact actually contains.
+Two traps worth writing down, because both nearly produced a false alarm here.
+The first: these strings are `QStringLiteral`s, so they are stored UTF-16 and a
+plain ASCII `strings` reports five of the seven **absent**. `strings -a -e l`
+finds all of them. The second is the other half of the same lesson, and G8's
+row is where it bit: a `const char*` table is *not* UTF-16, so
+`strings -a -e l` misses `PAINTcanvas` entirely and the plain `strings` finds
+it — and a label that lives only in the embedded `ui-spec.json` is inside a
+compressed resource and is in neither list. **Read both encodings, and do not
+take a missing label for a missing feature.** Grep the artefact for what the
+artefact actually contains.
 
 **And the menu entry §8.1 measured had one line wrong in it.** `install.sh`
 rewrote the entry's `Name` with an unaddressed `sed`, and the shipped entry has

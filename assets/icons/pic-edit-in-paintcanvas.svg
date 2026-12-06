@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Edit in PAINTcanvas" shape-rendering="geometricPrecision"><title>Edit in PAINTcanvas</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="b" x="1.6" y="2.5" width="9.5" height="9.5" rx="0.5"/><path class="bf" d="M2.6 11.5 5 8.4l1.8 2.2 1.3-1.5 1.6 2.4z"/><path class="af" d="M13.9 2.1a1.5 1.5 0 0 1 0 2.1l-4 4-2.1-2.1 4-4a1.5 1.5 0 0 1 2.1 0z"/><path class="a" d="M7.4 6.5 6.7 9.3l2.8-.7"/></svg>

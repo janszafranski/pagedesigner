@@ -170,5 +170,63 @@ QString installHint(const Sibling &sibling)
         .arg(sibling.name);
 }
 
+Sibling siblingFor(const QString &command)
+{
+    const QVector<Sibling> all = siblings();
+    for (const Sibling &one : all) {
+        if (one.command == command)
+            return one;
+    }
+    // `siblings()` folds two commands into one application, so a lookup by
+    // the folded-away command — `draw`, on a machine that has
+    // `graphicartist` — has to answer with the application rather than with
+    // nothing.
+    for (const SiblingRecipe &recipe : kSiblings) {
+        if (command != QLatin1String(recipe.command))
+            continue;
+        for (const Sibling &one : all) {
+            if (one.name == QString::fromLatin1(recipe.name))
+                return one;
+        }
+    }
+    return {};
+}
+
+PictureEditor pictureEditor(const QString &configured)
+{
+    const Sibling paint = siblingFor(QStringLiteral("paint"));
+    PictureEditor editor;
+    editor.executable = paint.executable;
+    editor.name = paint.name;
+
+    const QString wanted = configured.trimmed();
+    // Blank means PAINTcanvas — and so does `imagepainter`, because that is
+    // how the Python app spells "our own editor": the word names the Serif
+    // program PAINTcanvas stands in for, and a settings file already holding
+    // it must not send this looking for a command nobody has
+    // (`pagecreator.py:12479`, in `_paint_exe()`).
+    if (wanted.isEmpty()
+        || wanted.compare(QLatin1String("imagepainter"), Qt::CaseInsensitive) == 0)
+        return editor;
+
+    const QString found = commandPath(wanted);
+    if (found.isEmpty())
+        return editor;
+    editor.executable = found;
+    editor.name = QFileInfo(found).fileName();
+    editor.isSibling = false;
+    return editor;
+}
+
+bool openInEditor(const QString &executable, const QString &path)
+{
+    if (executable.isEmpty() || path.isEmpty())
+        return false;
+    // Detached for the same reason launch() is, and with the picture as its
+    // argument: the editor outlives this window, and the round trip is a
+    // person saving in their own time.
+    return QProcess::startDetached(executable, {path});
+}
+
 } // namespace Collection
 } // namespace App

@@ -46,6 +46,7 @@ class Ruler;
 class RulerCorner;
 class QTimer;
 class QAction;
+class QFileSystemWatcher;
 class QActionGroup;
 class QComboBox;
 class QLabel;
@@ -355,6 +356,23 @@ private:
     void convertToPicture();
     void editInCutout();
     void editInPhotoFilters();
+    /** Edit ▸ Edit in PAINTcanvas…, and §9.17's button: hand the selected
+     *  picture to the editor §14.26 names and take the saved result back.
+     *
+     *  The Python app's own round trip (`pagecreator.py:12467`), and the one
+     *  item of its eight that §8 of the gap audit had no answer for — JAN-356.
+     *  Three quarters of it was already here: a linked picture is edited in
+     *  place and re-read the way Update Pictures re-reads it, and an embedded
+     *  one goes out to a temporary file and comes back embedded. What this
+     *  adds is the launch and the watch. */
+    void editInPaintCanvas();
+    /** Write @a object's embedded picture out to a file the editor can open,
+     *  and answer where. Empty when it could not be written. */
+    QString pictureEditPath(const Doc::PageObject &object);
+    /** The watcher's answer: @a path has been saved in the editor, so put it
+     *  back on the page as one undo entry. Deferred, because an editor writes
+     *  a file in more than one step and the first of them is a truncation. */
+    void pictureEditSaved(const QString &path);
     /** Re-read every linked picture whose file has changed. */
     void updateChangedPictures();
 
@@ -475,6 +493,17 @@ public:
      *  tolerance, the hint bar, the crosshair. Called after the dialog and at
      *  construction. */
     void applyPreferences();
+
+    /** Put the picture saved at @a path back into @a objectId as one undo
+     *  entry, embedding it again when @a wasEmbedded. The operation half of
+     *  Edit in PAINTcanvas, with the launch and the watch left out.
+     *
+     *  Public because the test drives it: the window's own route to here
+     *  starts another application, which a test suite must not do, and the
+     *  thing worth pinning is what happens to the document and to the undo
+     *  stack rather than whether `startDetached()` works. */
+    bool reimportEditedPicture(const QString &objectId, const QString &path,
+                               bool wasEmbedded);
 
     /** A workspace layout: apply one, and take the current arrangement as
      *  one. Public because the test drives them. */
@@ -625,6 +654,29 @@ private:
     LayersPanel *m_layersPanel = nullptr;
     PreflightPanel *m_preflightPanel = nullptr;
     ImagesPanel *m_imagesPanel = nullptr;
+    /** One picture handed to an outside editor by Edit in PAINTcanvas. */
+    struct PictureEdit
+    {
+        QString objectId;
+        /** Embedded when it went out, so it comes back embedded: the round
+         *  trip must not quietly turn a self-contained publication into one
+         *  that links to a file in /tmp. */
+        bool wasEmbedded = false;
+        /** What the editor is called, so the hint on the way back names the
+         *  application the person was just in. */
+        QString editorName;
+    };
+    /** The pictures out at an editor, by the path being watched. Kept for the
+     *  life of the window because a person may edit, save, look, and save
+     *  again — which is two undo entries and not one, the same as doing it
+     *  twice by hand. */
+    QHash<QString, PictureEdit> m_pictureEdits;
+    QFileSystemWatcher *m_pictureEditWatcher = nullptr;
+    /** Where an embedded picture goes out to: one directory under the
+     *  session's temporary folder, made on the first edit and removed with
+     *  the window. A temporary file and not the shared Pictures folder,
+     *  because the publication keeps the bytes — the file is a courier. */
+    QString m_pictureEditDir;
     CharacterPanel *m_characterPanel = nullptr;
     ParagraphPanel *m_paragraphPanel = nullptr;
     TextStylesPanel *m_textStylesPanel = nullptr;

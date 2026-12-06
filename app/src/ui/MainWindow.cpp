@@ -265,6 +265,10 @@ MainWindow::~MainWindow()
     // m_actions that no longer exists. So the connections go first.
     for (QObject *child : findChildren<QObject *>())
         child->disconnect(this);
+    // What Edit in PAINTcanvas wrote out goes with the window. The bytes are
+    // in the publication either way, so there is nothing here to keep.
+    if (!m_pictureEditDir.isEmpty())
+        QDir(m_pictureEditDir).removeRecursively();
 }
 
 // ------------------------------------------------------------------ actions

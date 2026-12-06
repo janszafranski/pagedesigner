@@ -77,6 +77,8 @@ private Q_SLOTS:
     // --- the collection ---
     void theGuidesAreLookedForInEveryPlaceTheyCouldBe();
     void theSiblingsAreListedWhetherInstalledOrNot();
+    void thePictureEditorIsPaintCanvasUnlessTheOldKeySaysOtherwise();
+    void thePythonsOwnPictureEditorKeyNeedsNoMigration();
 
 private:
     QString m_home;
@@ -128,6 +130,7 @@ void TestApp::everyPreferenceSurvivesASaveAndALoad()
     p.restoreLastSession = true;
     p.recentCount = 24;
     p.showHowTo = false;
+    p.pictureEditorCommand = QStringLiteral("krita");
     p.autosave = false;
     p.autosaveMinutes = 3;
     p.keepBackup = true;
@@ -848,6 +851,97 @@ void TestApp::theSiblingsAreListedWhetherInstalledOrNot()
     QVERIFY(names.contains(QStringLiteral("GRAPHICartist")));
     QVERIFY(names.contains(QStringLiteral("PAINTcanvas")));
     QVERIFY(!names.contains(QStringLiteral("PAGEdesigner")));
+
+    // A lookup by command answers with the application, including by the
+    // command that `siblings()` folds away.
+    QCOMPARE(Collection::siblingFor(QStringLiteral("paint")).name,
+             QStringLiteral("PAINTcanvas"));
+    QCOMPARE(Collection::siblingFor(QStringLiteral("draw")).name,
+             QStringLiteral("GRAPHICartist"));
+    QVERIFY(Collection::siblingFor(QStringLiteral("nothing-of-the-sort")).name.isEmpty());
+}
+
+void TestApp::thePictureEditorIsPaintCanvasUnlessTheOldKeySaysOtherwise()
+{
+    // Edit in PAINTcanvas resolves its editor the way the Python app's
+    // `_paint_exe()` does (`pagecreator.py:12476`), and this pins the three
+    // answers that are not "run what it says".
+    const QString paintcanvas = QStringLiteral("PAINTcanvas");
+
+    // Empty means the collection's own, which is what blank means there too.
+    Collection::PictureEditor editor = Collection::pictureEditor(QString());
+    QCOMPARE(editor.name, paintcanvas);
+    QVERIFY(editor.isSibling);
+
+    // And so does `imagepainter`, in any case: it is the Python app's word for
+    // the Serif program PAINTcanvas stands in for, not a command to look for.
+    for (const QString &sentinel : {QStringLiteral("imagepainter"),
+                                    QStringLiteral("ImagePainter"),
+                                    QStringLiteral("  imagepainter  ")}) {
+        editor = Collection::pictureEditor(sentinel);
+        QCOMPARE(editor.name, paintcanvas);
+        QVERIFY(editor.isSibling);
+    }
+
+    // A command that is set and is not installed falls back rather than
+    // failing, and the name reported is the one that would actually run — so
+    // a hint cannot name an application the person never opened.
+    editor = Collection::pictureEditor(QStringLiteral("no-such-picture-editor-9c1f"));
+    QCOMPARE(editor.name, paintcanvas);
+    QVERIFY(editor.isSibling);
+
+    // A command that is there wins, and stops being the sibling — which is
+    // what turns the install offer off.
+    const QString shell = QStandardPaths::findExecutable(QStringLiteral("sh"));
+    if (!shell.isEmpty()) {
+        editor = Collection::pictureEditor(QStringLiteral("sh"));
+        QCOMPARE(editor.executable, shell);
+        QCOMPARE(editor.name, QStringLiteral("sh"));
+        QVERIFY(!editor.isSibling);
+    }
+}
+
+void TestApp::thePythonsOwnPictureEditorKeyNeedsNoMigration()
+{
+    // The one key on this dimension that is read under the Python app's own
+    // name rather than renamed. Both applications are
+    // QSettings("justapagecreator", "PAGEdesigner"), so they share this file
+    // and reading the same name *is* the carry-across — there is nothing for
+    // Migrate::fromPython() to copy (docs/PYTHON-GAP-AUDIT.md §3.1, §6.4 G8).
+    {
+        QSettings python;
+        python.setValue(QStringLiteral("imagePainterCmd"), QStringLiteral("gimp"));
+        python.sync();
+    }
+
+    // No migration call between the write and the read, on purpose.
+    QCOMPARE(loadPreferences().pictureEditorCommand, QStringLiteral("gimp"));
+
+    // And a migration does not disturb it: the key is not one of the five it
+    // renames, and running it must not take the Python app's value away —
+    // `pagecreator` still runs from a terminal after the swap and reads it.
+    const Migrate::Report report = Migrate::fromPython();
+    QVERIFY(report.ran);
+    for (const QString &carried : report.carried)
+        QVERIFY2(!carried.contains(QStringLiteral("imagePainterCmd")), qPrintable(carried));
+    QCOMPARE(loadPreferences().pictureEditorCommand, QStringLiteral("gimp"));
+    {
+        QSettings after;
+        QCOMPARE(after.value(QStringLiteral("imagePainterCmd")).toString(),
+                 QStringLiteral("gimp"));
+    }
+
+    // Clearing it in this build's own dialog clears the shared key rather than
+    // leaving a value nothing reads.
+    Preferences p = loadPreferences();
+    p.pictureEditorCommand.clear();
+    savePreferences(p);
+    {
+        QSettings cleared;
+        QVERIFY(!cleared.contains(QStringLiteral("imagePainterCmd")));
+    }
+    QCOMPARE(Collection::pictureEditor(loadPreferences().pictureEditorCommand).name,
+             QStringLiteral("PAINTcanvas"));
 }
 
 QTEST_MAIN(TestApp)

@@ -590,6 +590,12 @@
         },
         {
           "kind": "item",
+          "label": "Edit in PAINTcanvas…",
+          "id": "edit-in-paintcanvas",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Edit Story…",
           "id": "edit-story",
           "shortcut": "Ctrl+Shift+W"
@@ -7629,6 +7635,22 @@
         {
           "kind": "control",
           "n": 20,
+          "label": "Edit in PAINTcanvas",
+          "type": "btn",
+          "count": 1,
+          "zone": "D",
+          "values": null,
+          "default": null,
+          "notes": "sel, hands the picture to the editor §14.26 names and takes the saved result back",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-edit-in-paintcanvas"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 21,
           "label": "Export as Picture",
           "type": "btn",
           "count": 1,
@@ -12969,7 +12991,7 @@
       "window": "Options",
       "openedFrom": "Tools menu",
       "phase": "P9",
-      "shape": "units, autosave interval, colour management, appearance, accessibility, snapping tolerance"
+      "shape": "units, autosave interval, colour management, appearance, accessibility, snapping tolerance, the outside picture editor Edit in PAINTcanvas uses"
     },
     {
       "section": "14.28",
@@ -13078,10 +13100,10 @@
     }
   ],
   "counts": {
-    "menuItems": 294,
+    "menuItems": 295,
     "contextToolbars": 35,
-    "contextControls": 429,
+    "contextControls": 430,
     "toolsRailSlots": 19,
-    "iconsNamed": 401
+    "iconsNamed": 402
   }
 }

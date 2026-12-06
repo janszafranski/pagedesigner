@@ -72,7 +72,7 @@ void TestSpec::initTestCase()
     const QJsonDocument index = load("assets/icons/index.json");
     QVERIFY2(!index.isNull(), "assets/icons/index.json is missing");
     for (const QJsonValue& v : index.array()) iconNames_.insert(v.toObject()["name"].toString());
-    QCOMPARE(iconNames_.size(), 403);
+    QCOMPARE(iconNames_.size(), 404);
 }
 
 void TestSpec::uiSpecParses()

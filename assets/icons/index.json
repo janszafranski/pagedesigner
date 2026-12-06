@@ -288,6 +288,7 @@
   {"name": "pic-export-as-picture", "category": "pic", "label": "Export as Picture", "hint": "Write the selection out as a PNG, JPEG or SVG."},
   {"name": "pic-cutout", "category": "pic", "label": "Cutout", "hint": "Brush away the background and keep the subject."},
   {"name": "pic-photo-filters", "category": "pic", "label": "Photo Filters", "hint": "Non-destructive adjustments and effects, with masking."},
+  {"name": "pic-edit-in-paintcanvas", "category": "pic", "label": "Edit in PAINTcanvas", "hint": "Open the picture in PAINTcanvas and take the saved result back."},
   {"name": "qr-edit-content", "category": "qr", "label": "Edit Content", "hint": "Choose what the QR code encodes."},
   {"name": "qr-lock-square", "category": "qr", "label": "Lock Square", "hint": "Keep the code square, which is what scanners expect."},
   {"name": "panel-pages", "category": "panel", "label": "Pages", "hint": "Page thumbnails: add, remove, reorder, assign a master."},
