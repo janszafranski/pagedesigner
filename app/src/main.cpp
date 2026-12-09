@@ -5,6 +5,7 @@
 #include "app/Migrate.h"
 #include "app/Options.h"
 #include "app/Session.h"
+#include "app/SuiteTheme.h"
 #include "asset/Assets.h"
 #include "app/DesktopTheme.h"
 #include "asset/Templates.h"
@@ -114,6 +115,11 @@ int main(int argc, char *argv[])
         say("templates", Asset::userTemplateDirectory());
         say("designs", Asset::myDesignsPath());
         say("fonts", App::Fonts::sessionFontDirectory());
+        // The one setting that is under none of the roots above, because it is
+        // not ours alone: the collection's colour-scheme mode (JAN-256,
+        // app/src/app/SuiteTheme.h). "Which file is my theme actually in" is
+        // exactly the kind of question this switch exists to answer.
+        say("suite-theme", SuiteTheme::path());
         return 0;
     }
 

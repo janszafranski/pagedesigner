@@ -500,4 +500,15 @@ the check that makes the dark theme work without a second pass, and it is
 cheaper to enforce from the first commit than to retrofit.
 
 Theme selection follows the desktop (`QStyleHints::colorScheme`), with an
-explicit override in Tools ▸ Options ▸ Appearance.
+explicit override in Tools ▸ Options ▸ Appearance and in View ▸ Appearance.
+
+That override is **one setting for the whole "just a…" collection**, not this
+application's own: it is kept in `~/.local/share/justapps/theme.json` as
+`{"mode": "auto"|"light"|"dark"}`, which the seven Python applications and
+`just a… GRAPHICartist` read and write too (JAN-256, JAN-309). So a scheme
+picked in any of their windows moves this one while it is open, and a scheme
+picked here moves theirs. `PAGEdesigner.conf`'s `theme` key — "system", "light"
+or "dark" — shadows that file, and is what a machine with none of the rest of
+the collection installed reads on its next launch. `app/src/app/SuiteTheme.h`
+carries the reasoning, including why the path is expanded from `$HOME` rather
+than from `XDG_DATA_HOME`.
