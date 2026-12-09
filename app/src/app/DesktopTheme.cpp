@@ -1,6 +1,8 @@
 #include "DesktopTheme.h"
 
 #include "Flat.h"
+#include "Options.h"
+#include "SuiteTheme.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 
@@ -16,7 +18,6 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QStyleHints>
 #include <QTimer>
 #include <QWidget>
@@ -154,16 +155,6 @@ QString stateHome()
     return envOr("XDG_STATE_HOME", QDir::homePath() + QStringLiteral("/.local/state"));
 }
 
-/** The override, once for the whole suite rather than seven times — the same
- *  argument as one shared recents list. PAGEdesigner joins that file rather
- *  than keeping a preference of its own, so Jan choosing Dark in DRAWartist is
- *  Dark here too. */
-QString settingsPath()
-{
-    return envOr("XDG_DATA_HOME", QDir::homePath() + QStringLiteral("/.local/share"))
-         + QStringLiteral("/justapps/theme.json");
-}
-
 QColor pick(const QHash<QString, QColor> &roles, const QStringList &names)
 {
     for (const QString &n : names) {
@@ -268,6 +259,24 @@ bool desktopPolarity(bool *known)
 
 Mode g_mode = Mode::Auto;
 bool g_modeLoaded = false;
+SuiteTheme::Follower *g_shared = nullptr;
+
+/** Keep the `theme` preference in step with @a mode.
+ *
+ *  The shared file is the home of the setting and this is its shadow, so it
+ *  follows every change that passes through the window rather than being the
+ *  thing that was set: `theme` is what a machine with no suite installed reads
+ *  on its next launch, and §14.26's Appearance page shows it. Written only when
+ *  it moved — `savePreferences` rewrites the whole file. */
+void shadow(Mode mode)
+{
+    const QString key = preferenceKey(mode);
+    if (App::preferences().theme == key)
+        return;
+    App::Preferences p = App::preferences();
+    p.theme = key;
+    App::setPreferences(p);
+}
 
 // --------------------------------------------------------------- the follower
 
@@ -523,6 +532,22 @@ QString modeLabel(Mode m)
     return QStringLiteral("Follow desktop");
 }
 
+QString preferenceKey(Mode m)
+{
+    // "system" where the suite says `auto`, and the same two words otherwise.
+    // `Options.cpp` reads anything that is not light or dark as "system", so
+    // this is the spelling that survives a save and a load.
+    return m == Mode::Auto ? QStringLiteral("system") : modeKey(m);
+}
+
+Mode modeFromPreference(const QString &key)
+{
+    // Auto for "system" and for anything else, which is the same answer
+    // `Options.cpp` gives a key it does not recognise: following the desktop is
+    // the default, including the default for nonsense.
+    return modeFromKey(key, Mode::Auto);
+}
+
 // ----------------------------------------------------------------- the scheme
 
 QString schemePath()
@@ -762,54 +787,82 @@ Mode mode()
     g_modeLoaded = true;
 
     // PAGEdesigner's own name first, then the suite's — a session that exports
-    // JUSTA_THEME for the collection should carry this app with it.
+    // JUSTA_THEME for the collection should carry this app with it. Either of
+    // them pins the mode for the run: an override that the next write from
+    // another application could overturn is not an override.
     for (const char *name : {"PAGEDESIGNER_THEME", "JUSTA_THEME"}) {
         const QString env = qEnvironmentVariable(name);
         if (!env.isEmpty()) {
             const Mode m = modeFromKey(env, Mode::Auto);
             if (modeKey(m) == env.trimmed().toLower()) {
                 g_mode = m;
+                SuiteTheme::pinForThisRun();
                 return g_mode;
             }
         }
     }
 
-    QFile f(settingsPath());
-    if (f.open(QIODevice::ReadOnly)) {
-        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-        g_mode = modeFromKey(doc.object().value(QStringLiteral("mode")).toString(),
-                             Mode::Auto);
+    // The collection's one copy of the mode is where it lives (JAN-256,
+    // SuiteTheme.h), so it wins; our own `theme` preference is its shadow, and
+    // is all a machine with no suite installed has.
+    if (const std::optional<Mode> shared = SuiteTheme::read()) {
+        g_mode = *shared;
+        return g_mode;
     }
+    g_mode = modeFromPreference(App::preferences().theme);
     return g_mode;
 }
 
 void setMode(Mode m)
 {
-    if (mode() == m)
-        return;
+    // Before the write, because the write is what the comparison would
+    // otherwise be reading back.
+    const bool moved = mode() != m;
     g_mode = m;
 
-    // Remember the override across launches, for the whole suite. A read-only
-    // home is not worth a dialog: the choice still holds for this launch.
-    const QString path = settingsPath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QSaveFile f(path);
-    if (f.open(QIODevice::WriteOnly)) {
-        QJsonObject o;
-        o.insert(QStringLiteral("mode"), modeKey(m));
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
-        f.commit();
-    }
+    // Through the follower where there is one, so the change coming back
+    // through the watcher is recognised as ours and not reported as somebody
+    // else's. A read-only home is not worth a dialog: the choice still holds
+    // for this launch.
+    if (SuiteTheme::Follower *watcher = shared())
+        watcher->setMode(m);
+    else
+        SuiteTheme::write(m);
+    shadow(m);
 
-    if (g_follower)
+    if (moved && g_follower)
         g_follower->apply();
 }
 
 void install()
 {
-    if (g_follower || !qApp)
+    if (!qApp)
         return;
-    g_follower = new Follower(qApp);
+    shared();
+    if (!g_follower)
+        g_follower = new Follower(qApp);
+}
+
+SuiteTheme::Follower *shared()
+{
+    if (g_shared || !qApp)
+        return g_shared;
+    g_shared = new SuiteTheme::Follower(qApp);
+    // The other direction, and the one nothing in this build could see before:
+    // a Light or Dark picked in GRAPHICartist or in one of the seven Python
+    // windows while this one is open. Neither `colorSchemeChanged` nor the
+    // scheme file's own watcher says anything about it — both of those are the
+    // *desktop* changing, and a fixed scheme chosen elsewhere is not that.
+    QObject::connect(g_shared, &SuiteTheme::Follower::modeChanged, g_shared, [](Mode m) {
+        if (g_modeLoaded && g_mode == m)
+            return;
+        g_mode = m;
+        g_modeLoaded = true;
+        shadow(m);
+        if (g_follower)
+            g_follower->apply();
+    });
+    return g_shared;
 }
 
 QString describe()
@@ -848,6 +901,13 @@ QMenu *appearanceMenu(QWidget *parent)
     };
     refresh();
     QObject::connect(menu, &QMenu::aboutToShow, menu, refresh);
+    // And when the mode is set in another "just a..." window, rather than only
+    // the next time this menu is opened: a tick that is only correct once
+    // somebody looks at it cannot be asserted, and a window that followed a
+    // scheme set elsewhere while its menu disagreed would look like a window
+    // that changed itself.
+    if (SuiteTheme::Follower *watcher = shared())
+        QObject::connect(watcher, &SuiteTheme::Follower::modeChanged, menu, refresh);
     menu->setToolTipsVisible(true);
     return menu;
 }

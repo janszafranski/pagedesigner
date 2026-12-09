@@ -9,6 +9,10 @@ class QMenu;
 class QMenuBar;
 class QWidget;
 
+namespace SuiteTheme {
+class Follower;
+}
+
 // Jan's desktop scheme, read from the file the desktop actually writes.
 //
 // Ported from the suite's `desktop theme kit` (`apps/pagecreator/pagecreator.py`
@@ -40,6 +44,13 @@ class QWidget;
 // guides, handles, nodes, marks, the page itself — are deliberately *not* in the
 // override, because they are the work rather than the window. Flatten the
 // window, never the work (spec R10).
+//
+// **Where the choice is kept.** Not here, and not ours alone: the Follow
+// desktop / Light / Dark *mode* is one setting for the whole collection, in
+// `~/.local/share/justapps/theme.json` — see `SuiteTheme.h` for the file, and
+// JAN-256 for the decision. This file is what a mode means and what a window
+// does about it; that one is where it is written down and how a scheme picked
+// in another "just a..." window reaches this one.
 namespace DesktopTheme {
 
 /** Follow the desktop, or override it. Auto is the default and the point:
@@ -51,10 +62,23 @@ enum class Mode {
 };
 
 /** 'auto' / 'light' / 'dark', and back. The strings are the suite's, because
- *  the saved file is shared with it. */
+ *  the saved file is shared with it — `SuiteTheme.h`, and this is the only
+ *  place a mode is ever spelled for that file. */
 QString modeKey(Mode mode);
 Mode modeFromKey(const QString &key, Mode fallback = Mode::Auto);
 QString modeLabel(Mode mode);
+
+/** The `theme` preference's spelling of a mode, and back: "system", "light" or
+ *  "dark" (§14.26's Appearance page).
+ *
+ *  A second vocabulary for the same three values, which is not something to be
+ *  pleased about — but the preference is the key Jan's `PAGEdesigner.conf`
+ *  already has and renaming it would lose his setting (docs/CARRY-OVER.md §4,
+ *  JAN-279). "system" ⇄ `auto` is the whole of the mapping and it is the half
+ *  that can go wrong silently: "system" written into the shared file would read
+ *  as nonsense to the other seven applications, which fall back to `auto`. */
+QString preferenceKey(Mode mode);
+Mode modeFromPreference(const QString &key);
 
 /** The file the desktop writes its live scheme into.
  *
@@ -116,14 +140,32 @@ Resolved resolve(Mode mode);
 QHash<QString, QColor> overridesFor(const QPalette &pal);
 
 /** The mode in force before any menu choice. `PAGEDESIGNER_THEME` or
- *  `JUSTA_THEME` wins for one launch; otherwise whatever was last chosen from
- *  the menu; otherwise Auto, because following the desktop is the default. */
+ *  `JUSTA_THEME` wins for one launch; otherwise the collection's shared
+ *  `theme.json`, which is where the mode lives (`SuiteTheme.h`); otherwise our
+ *  own `theme` preference, which is that file's shadow and all a machine with
+ *  no suite installed has; otherwise Auto, because following the desktop is the
+ *  default. */
 Mode mode();
+
+/** Set it, and remember it in both the places it belongs: the collection's
+ *  shared `theme.json`, which moves the other seven applications, and the
+ *  `theme` preference, which is read on a machine where that file does not
+ *  exist. Repaints an open window rather than waiting for the next launch. */
 void setMode(Mode mode);
 
-/** Follow the desktop from now on, and keep following it. Call once, before any
- *  window. Idempotent; the follower is parented to the application. */
+/** Follow the desktop from now on, and keep following it — and follow the
+ *  collection's shared mode file too, so a scheme picked in another "just a..."
+ *  window reaches this one. Call once, before any window. Idempotent; both
+ *  followers are parented to the application. */
 void install();
+
+/** The shared file's follower, created on first use. Null only before there is
+ *  a QApplication.
+ *
+ *  Public so a test can drive it with `check()` rather than waiting on a
+ *  QFileSystemWatcher, which is not synchronous — a test that waited on one
+ *  would be a test that sometimes waits forever. */
+SuiteTheme::Follower *shared();
 
 /** One line: which mode is in force, what it resolved to, and from where — so
  *  "it is still grey" can be read off the menu instead of out of a debugger. */

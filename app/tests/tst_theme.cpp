@@ -31,17 +31,22 @@
 #include "UiSpec.h"
 #include "app/DesktopTheme.h"
 #include "app/Flat.h"
+#include "app/Options.h"
+#include "app/SuiteTheme.h"
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
 #include <QTemporaryDir>
@@ -97,6 +102,7 @@ private slots:
     void theWorkKeepsTheSpecsColours();
     void anOverrideCannotInventAToken();
     void theModeIsRememberedAcrossLaunches();
+    void theColourSchemeModeIsReadAndWrittenInTheSuitesOwnSpelling();
 
     // --- the flat guard: tone steps, and nothing but tone steps
     void theLadderSeparates_data();
@@ -114,6 +120,8 @@ private slots:
     void theMenuBarFollowsTheScheme();
     void appearanceOffersThreeModes();
     void aWallpaperChangeRepaintsAnOpenWindow();
+    void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
+    void anOlderPreferenceDoesNotDragTheCollection();
 
 private:
     /** A scheme fixture copied into a writable path, so
@@ -124,6 +132,9 @@ private:
 
     QTemporaryDir m_dir;
     QString m_live;
+    /** The collection's shared mode file, for this run only — see
+     *  `initTestCase`. */
+    QString m_themeFile;
     /** The platform style's name, captured before any stylesheet exists.
      *
      *  It has to be captured rather than asked for later: once a stylesheet is
@@ -142,11 +153,64 @@ void TestTheme::initTestCase()
     QVERIFY2(UiSpec::load(&error), qPrintable(error));
     QVERIFY(m_dir.isValid());
 
-    // The theme override is remembered in a shared file, and this test writes
-    // it. Point the whole XDG tree at a temporary directory first, or the run
-    // sets Jan's own suite-wide Appearance choice as a side effect.
+    // The theme override is remembered in a file shared with the whole
+    // collection, and this test writes it. It is resolved from `$HOME` and not
+    // from `XDG_DATA_HOME` — deliberately, because the seven Python
+    // applications resolve it that way (JAN-309, `SuiteTheme.h`) — so pointing
+    // the XDG tree somewhere temporary is no longer enough to keep this run out
+    // of it: without the override below, the suite would set the colour scheme
+    // of every "just a..." window on the machine it is running on.
+    m_themeFile = m_dir.filePath(QStringLiteral("justapps/theme.json"));
+    qputenv("JUSTA_THEME_FILE", m_themeFile.toUtf8());
+    // The directory, now, because several cases below write the shared file
+    // directly with QFile to play the part of another application. Only
+    // `SuiteTheme::write` creates it, so without this they pass in a whole run —
+    // after some earlier case has written through `setMode` — and fail run on
+    // their own, which is the worst of both. `write` creating the directory is
+    // still covered, by the spelling case's own `spelling/` path.
+    QVERIFY(QDir().mkpath(QFileInfo(m_themeFile).absolutePath()));
+    // The data and state roots as well, which is not about the theme file: the
+    // window this test builds has recovery copies and a scheme file of its own
+    // to resolve, and neither belongs in Jan's.
     qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("data")).toUtf8());
     qputenv("XDG_STATE_HOME", m_dir.filePath(QStringLiteral("state")).toUtf8());
+    // And the `theme` preference is that file's shadow, so this run writes
+    // `PAGEdesigner.conf` too. Redirected through QSettings::setPath rather
+    // than by moving `XDG_CONFIG_HOME`, which would be the obvious way and is
+    // the wrong one *here*: this test's whole point is a real window under
+    // Jan's own style, and `XDG_CONFIG_HOME` is where the platform theme reads
+    // `kdeglobals` and fontconfig reads its user configuration from. Moving it
+    // would change what this window is painted and typeset with in order to
+    // relocate one settings file. The organisation and application names are
+    // the ones `main()` sets, because the point is to write the file the
+    // application writes.
+    QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator"));
+    QCoreApplication::setApplicationName(QStringLiteral("PAGEdesigner"));
+    // NativeFormat, and the distinction is the whole of it. On Unix the native
+    // format *behaves* as the ini one — same parser, same file — but
+    // `setPath`'s registry is keyed on the format enum, so redirecting
+    // `IniFormat` leaves `QSettings()` resolving from `XDG_CONFIG_HOME` exactly
+    // as before, and writes Jan's own file while looking redirected. (It is not
+    // even the same name: `IniFormat` would write `PAGEdesigner.ini`.)
+    // `Options.cpp`'s `openSettings()` default-constructs, which is
+    // `NativeFormat`, so that is the key to move. `tst_window` redirects
+    // `IniFormat` and is still safe, for two reasons this test cannot borrow:
+    // it also calls `setDefaultFormat(IniFormat)`, which makes the
+    // default-constructed QSettings an ini one, and it runs under
+    // `justapagecreator-test`/`PAGEdesigner-test` rather than the real names.
+    // This test wants the real names — the point is the file the application
+    // writes — so moving the native key is what is left.
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                       m_dir.filePath(QStringLiteral("config")));
+    // Asserted rather than assumed: if the redirect ever stopped working, this
+    // run would quietly rewrite Jan's own preferences file instead.
+    QVERIFY2(App::preferencesPath().startsWith(m_dir.path()),
+             qPrintable(App::preferencesPath()));
+    // A session that exports either of these pins the mode for the run, which
+    // would leave half of this test following nothing. Jan's does not today,
+    // but a guard that only works in one session is not a guard.
+    qunsetenv("PAGEDESIGNER_THEME");
+    qunsetenv("JUSTA_THEME");
 
     m_live = m_dir.filePath(QStringLiteral("scheme.json"));
     qputenv("JUSTA_SCHEME_FILE", m_live.toUtf8());
@@ -400,13 +464,12 @@ void TestTheme::theModeIsRememberedAcrossLaunches()
 {
     // The file is the suite's, not this application's: Jan choosing Dark in
     // DRAWartist is Dark here too, for the same reason the recents list is one
-    // list. `initTestCase` has pointed XDG_DATA_HOME at a temporary directory,
-    // so this is not his real choice being rewritten.
+    // list. `initTestCase` has pointed `JUSTA_THEME_FILE` at a temporary
+    // directory, so this is not his real choice being rewritten.
     DesktopTheme::setMode(DesktopTheme::Mode::Dark);
     QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
 
-    const QString path = QDir(qEnvironmentVariable("XDG_DATA_HOME"))
-                             .filePath(QStringLiteral("justapps/theme.json"));
+    const QString path = SuiteTheme::path();
     QFile f(path);
     QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
     QCOMPARE(QJsonDocument::fromJson(f.readAll())
@@ -427,6 +490,106 @@ void TestTheme::theModeIsRememberedAcrossLaunches()
              DesktopTheme::Mode::Auto);
 
     DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+}
+
+void TestTheme::theColourSchemeModeIsReadAndWrittenInTheSuitesOwnSpelling()
+{
+    // Where the file is, before what is in it. It is expanded from `$HOME` the
+    // way the seven Python applications expand it, and *not* through
+    // `XDG_DATA_HOME`: going through the data root is more correct in the
+    // abstract and silently stops sharing the file on a session that moves it —
+    // which is Jan's session, and which is the whole point of JAN-309.
+    const QByteArray overrideWas = qgetenv("JUSTA_THEME_FILE");
+    const QByteArray dataWas = qgetenv("XDG_DATA_HOME");
+    const QString literal =
+        QDir(QDir::homePath()).filePath(QStringLiteral(".local/share/justapps/theme.json"));
+    qunsetenv("JUSTA_THEME_FILE");
+    QCOMPARE(SuiteTheme::path(), literal);
+    qputenv("XDG_DATA_HOME", "/nonexistent/jan-309");
+    QCOMPARE(SuiteTheme::path(), literal);
+    qputenv("XDG_DATA_HOME", dataWas);
+
+    // The rest on a file of this case's own, because the first assertion below
+    // is about there not being one yet.
+    const QString file = m_dir.filePath(QStringLiteral("spelling/theme.json"));
+    qputenv("JUSTA_THEME_FILE", file.toUtf8());
+    QCOMPARE(SuiteTheme::path(), file);
+
+    // No file is "the suite has no opinion", which is a different answer from
+    // `auto` — "follow the desktop" — and the callers rely on the difference: a
+    // machine with no suite installed must fall back to our own `theme`
+    // preference rather than be forced to auto.
+    QVERIFY(!SuiteTheme::read().has_value());
+
+    const auto modeInFile = [&file] {
+        QFile f(file);
+        if (!f.open(QIODevice::ReadOnly))
+            return QStringLiteral("<absent>");
+        return QJsonDocument::fromJson(f.readAll())
+            .object()
+            .value(QStringLiteral("mode"))
+            .toString();
+    };
+
+    struct Case
+    {
+        DesktopTheme::Mode mode;
+        const char *theirs;     // the shared file's spelling
+        const char *preference; // and `PAGEdesigner.conf`'s
+    };
+    // `auto` is the one that can go wrong silently in both directions: their
+    // reader falls back to it for a mode it does not recognise, so a spelling
+    // mistake here would set the whole collection back to following the desktop
+    // and nothing would fail. Hence the bytes rather than a round trip through
+    // our own reader, which would accept a spelling theirs does not.
+    for (const Case &c : {Case{DesktopTheme::Mode::Auto, "auto", "system"},
+                          Case{DesktopTheme::Mode::Light, "light", "light"},
+                          Case{DesktopTheme::Mode::Dark, "dark", "dark"}}) {
+        QVERIFY(SuiteTheme::write(c.mode));
+        QCOMPARE(modeInFile(), QString::fromLatin1(c.theirs));
+        const std::optional<DesktopTheme::Mode> back = SuiteTheme::read();
+        QVERIFY2(back.has_value(), c.theirs);
+        QCOMPARE(*back, c.mode);
+
+        // And the other half of the mapping, which is this build's own trap:
+        // the preference says "system" where the collection says `auto`, so a
+        // preference key written into the shared file would read as nonsense to
+        // the other seven — and they would fall back to auto.
+        QCOMPARE(DesktopTheme::preferenceKey(c.mode), QString::fromLatin1(c.preference));
+        QCOMPARE(DesktopTheme::modeFromPreference(QString::fromLatin1(c.preference)), c.mode);
+    }
+
+    // Writing the mode that is already there does not touch the file: this is a
+    // file seven other applications read, and a window repainting itself in the
+    // scheme it is already in has no business rewriting it.
+    QVERIFY(SuiteTheme::write(DesktopTheme::Mode::Dark));
+    const QDateTime stamp = QFileInfo(file).lastModified();
+    QTest::qWait(20);
+    QVERIFY(SuiteTheme::write(DesktopTheme::Mode::Dark));
+    QCOMPARE(QFileInfo(file).lastModified(), stamp);
+
+    // A mode none of the three — a hand-edited file, or a later version of the
+    // suite — and a file that is not JSON at all are both "no opinion", not a
+    // scheme. Falling back to our own preference is right; inventing light is
+    // not.
+    for (const QByteArray &body :
+         {QByteArrayLiteral("{\"mode\": \"midnight\"}"), QByteArrayLiteral("{not json"),
+          QByteArrayLiteral("[1,2,3]")}) {
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(body);
+        f.close();
+        QVERIFY2(!SuiteTheme::read().has_value(), body.constData());
+    }
+
+    // An unrecognised *preference* is "follow the desktop" rather than a
+    // refusal, for the same reason `Options.cpp` reads one as "system": the
+    // default is the answer to nonsense.
+    QCOMPARE(DesktopTheme::modeFromPreference(QStringLiteral("midnight")),
+             DesktopTheme::Mode::Auto);
+
+    qputenv("JUSTA_THEME_FILE", overrideWas);
+    QCOMPARE(SuiteTheme::path(), m_themeFile);
 }
 
 // ------------------------------------------------------------ the flat guard
@@ -856,6 +1019,194 @@ void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
     // Back where it started, which also proves the second change was followed
     // rather than the first one simply holding.
     QCOMPARE(qApp->palette().color(QPalette::Window), before);
+}
+
+// JAN-309, and the half of JAN-256 this build was left out of. Jan sets the
+// colour scheme once and expects every "just a..." window to follow; the seven
+// Python applications and GRAPHICartist keep one copy of the mode for the whole
+// collection in `~/.local/share/justapps/theme.json`, and until this card
+// PAGEdesigner wrote a file of its own name under its own data root — the same
+// path on a plain session, and a different one on Jan's (JAN-78).
+//
+// Two directions, and the second is the one nothing could see: a scheme picked
+// *here* has to reach them, and a scheme picked *there* has to reach a window
+// of ours that is already open, with no restart. `ApplicationPaletteChange`
+// cannot stand in for the second — a fixed Light or Dark chosen elsewhere is
+// not the desktop changing.
+void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+    DesktopTheme::install();
+
+    MainWindow window;
+    window.resize(1280, 820);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QMenuBar *bar = window.menuBar();
+    QVERIFY(bar);
+    qApp->processEvents();
+
+    QMenu *view = window.findChild<QMenu *>(QStringLiteral("view"));
+    QVERIFY2(view, "the window has no View menu");
+    QMenu *appearance = view->findChild<QMenu *>(QStringLiteral("view.appearance"),
+                                                 Qt::FindDirectChildrenOnly);
+    QVERIFY2(appearance, "View has no Appearance submenu");
+    const QList<QAction *> acts = appearance->actions();
+    QCOMPARE(acts.size(), 3);
+    const auto ticked = [&acts] {
+        for (QAction *a : acts) {
+            if (a->isChecked())
+                return a->text();
+        }
+        return QString();
+    };
+
+    // The bytes, not a round trip through our own reader: that reader would
+    // accept a spelling theirs does not, and the failure would be silent —
+    // their `theme_mode()` falls back to `auto`, so the collection would go
+    // back to following the desktop the next time one of the seven opened.
+    const auto sharedMode = [] {
+        QFile f(SuiteTheme::path());
+        if (!f.open(QIODevice::ReadOnly))
+            return QStringLiteral("<absent>");
+        return QJsonDocument::fromJson(f.readAll())
+            .object()
+            .value(QStringLiteral("mode"))
+            .toString();
+    };
+
+    // --- outwards: the menu moves the whole collection ---------------------
+
+    acts.at(1)->trigger(); // Light
+    QCOMPARE(sharedMode(), QStringLiteral("light"));
+
+    acts.at(0)->trigger(); // Follow desktop
+    QCOMPARE(sharedMode(), QStringLiteral("auto"));
+    // And our own `theme` preference is kept in step as the shadow a machine
+    // with no suite installed reads — in *its* spelling, which says "system"
+    // where the shared file says `auto`. Read back off the disk, because what
+    // this is for is the next launch rather than this one.
+    QCOMPARE(App::loadPreferences().theme, QStringLiteral("system"));
+    acts.at(2)->trigger(); // Dark
+    QCOMPARE(App::loadPreferences().theme, QStringLiteral("dark"));
+
+    // --- inwards: GRAPHICartist moves this window --------------------------
+
+    // From the baked light set, so that the check below cannot pass because the
+    // scheme this ran on happened to be dark already.
+    acts.at(1)->trigger(); // Light
+    qApp->processEvents();
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Light);
+    const QColor wasPaintedIn = barPixel(&window, bar);
+    QVERIFY(wasPaintedIn.isValid());
+
+    QSignalSpy moved(DesktopTheme::shared(), &SuiteTheme::Follower::modeChanged);
+    QVERIFY(moved.isValid());
+
+    // Written the way they write it — `json.dump({'mode': mode})`, no schema
+    // key and no indent — so this is their file and not a fixture of ours.
+    const auto writeAsTheSuiteWould = [](const QByteArray &mode) {
+        QFile f(SuiteTheme::path());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"mode\": \"" + mode + "\"}");
+    };
+
+    writeAsTheSuiteWould("dark");
+    // `check()` rather than waiting on the QFileSystemWatcher: a watcher is not
+    // synchronous, and a case that waited on one would be a case that sometimes
+    // waits forever on a filesystem that does not report.
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Dark);
+    // The tick moved without the menu having been opened: a tick that is only
+    // correct once somebody looks at it is a window disagreeing with itself.
+    QCOMPARE(ticked(), QStringLiteral("Dark"));
+    // And so did the shadow, so the next launch of this application alone
+    // remembers what was picked in the other one.
+    QCOMPARE(App::loadPreferences().theme, QStringLiteral("dark"));
+
+    // The window, and not only the numbers — a tick saying Dark over a window
+    // still painted light is the failure this case is here to catch. A pass of
+    // the event loop later, because the repaint goes through the palette event.
+    qApp->processEvents();
+    const QColor now = barPixel(&window, bar);
+    QVERIFY2(Flat::dl(now, Flat::tone(qApp->palette(), 0)) < 1.0,
+             qPrintable(QStringLiteral("the menu bar is %1, not %2: it did not repaint for "
+                                       "a scheme set in another application")
+                            .arg(now.name(), Flat::tone(qApp->palette(), 0).name())));
+    QVERIFY2(Flat::dl(now, wasPaintedIn) > Flat::ToneMinDL,
+             "the window was already in this scheme, so the check above proved nothing");
+
+    // A write of the mode that is already in force is not a change, and must
+    // not be reported as one.
+    writeAsTheSuiteWould("dark");
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+
+    // Nothing the collection understands is "no opinion", not a scheme: a
+    // half-written file must not drag an open window to light.
+    QFile bad(SuiteTheme::path());
+    QVERIFY(bad.open(QIODevice::WriteOnly));
+    bad.write(QByteArrayLiteral("{not json"));
+    bad.close();
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Dark);
+
+    // And a scheme picked *here* does not then come back through the watcher as
+    // somebody else's — the echo this would otherwise have.
+    acts.at(1)->trigger(); // Light
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Light);
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+}
+
+void TestTheme::anOlderPreferenceDoesNotDragTheCollection()
+{
+    // The `theme` preference is the shared file's shadow, which means it can be
+    // older than the file: the collection moved while this application was
+    // closed, or §14.26's Appearance combo was wired to nothing, which it was
+    // until JAN-309. Dark picked elsewhere, "light" left behind here.
+    stage(QStringLiteral("scheme-light.json"));
+    DesktopTheme::install();
+
+    QFile shared(SuiteTheme::path());
+    QVERIFY(shared.open(QIODevice::WriteOnly));
+    shared.write(QByteArrayLiteral("{\"mode\": \"dark\"}"));
+    shared.close();
+    DesktopTheme::shared()->check();
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+
+    App::Preferences stale = App::preferences();
+    stale.theme = QStringLiteral("light");
+    App::setPreferences(stale);
+
+    // Building a window reads the preferences. A window opening is not somebody
+    // choosing a scheme, so the file the other seven read has to come out of it
+    // untouched — writing the shadow back on launch would have moved the whole
+    // collection to light, and nothing in this application would have said so.
+    MainWindow window;
+    window.resize(640, 480);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QFile back(SuiteTheme::path());
+    QVERIFY(back.open(QIODevice::ReadOnly));
+    QCOMPARE(QJsonDocument::fromJson(back.readAll())
+                 .object()
+                 .value(QStringLiteral("mode"))
+                 .toString(),
+             QStringLiteral("dark"));
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Dark);
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
 }
 
 QTEST_MAIN(TestTheme)
