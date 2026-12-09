@@ -15,6 +15,7 @@
 
 #include "../IconLoader.h"
 #include "../app/Collection.h"
+#include "../app/DesktopTheme.h"
 #include "../app/Fonts.h"
 #include "../app/Session.h"
 #include "../app/Update.h"
@@ -455,9 +456,29 @@ bool MainWindow::showStartupAssistant()
 void MainWindow::showOptions(const QString &page)
 {
     App::Preferences p = App::preferences();
+    // The Appearance page shows the scheme the window is *in*, which is the
+    // collection's shared mode and not necessarily what `theme` says: the
+    // preference is that file's shadow, and on the first run after JAN-309 it
+    // can still hold a value from when this page was wired to nothing. Put in
+    // step here rather than written back on launch — a window opening is not
+    // somebody changing a setting.
+    p.theme = DesktopTheme::preferenceKey(DesktopTheme::mode());
     if (!AppDialogs::options(this, &p, page))
         return;
     App::setPreferences(p);
+    // The Appearance page's Theme and View ▸ Appearance are two controls for one
+    // setting, so the dialog's answer goes where the menu's goes: the
+    // collection's shared `theme.json` (JAN-256, app/src/app/SuiteTheme.h), with
+    // the preference kept as its shadow. Through `setMode` rather than applied
+    // here, or picking Dark in Options would repaint this window and leave the
+    // other seven — and the menu's tick — behind.
+    //
+    // Here and not in `applyPreferences`, which also runs when the window is
+    // built and when the update settings are saved: the shadow can be older
+    // than the shared file — the suite moved while this application was closed,
+    // or §14.26's combo was wired to nothing before JAN-309 — and a stale
+    // shadow written back on launch would drag the whole collection with it.
+    DesktopTheme::setMode(DesktopTheme::modeFromPreference(p.theme));
     applyPreferences();
     showHint(QStringLiteral("Preferences saved to %1").arg(App::preferencesPath()));
 }
@@ -485,6 +506,10 @@ void MainWindow::applyPreferences()
     }
     rebuildRecentMenu();
     refreshViewActions();
+    // Deliberately not the colour scheme: that one is kept in a file shared
+    // with the rest of the collection and `theme` is only its shadow, so it is
+    // set where somebody actually chose it — `showOptions` above, and
+    // View ▸ Appearance.
 }
 
 // ------------------------------------------------------- autosave, recovery
