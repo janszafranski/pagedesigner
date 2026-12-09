@@ -11,10 +11,12 @@
 
 #include <functional>
 
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTest>
 
@@ -29,6 +31,15 @@ QJsonDocument load(const QString& relative)
     if (err.error != QJsonParseError::NoError)
         qWarning("%s: %s", qPrintable(relative), qPrintable(err.errorString()));
     return doc;
+}
+
+/** What `mine` has and `theirs` does not, sorted, for a failure message: a
+ *  count on its own does not say which icon was missed. */
+QString only(const QSet<QString>& mine, const QSet<QString>& theirs)
+{
+    QStringList out = (mine - theirs).values();
+    out.sort();
+    return out.join(QStringLiteral(", "));
 }
 
 } // namespace
@@ -48,6 +59,8 @@ private slots:
     void everyPanelHasATabIconAndControls();
     void everyNamedIconExists();
     void everyIconHasALabelAndAHint();
+    void theIconIndexIsTheIconsOnDisk();
+    void theReadmeCountsTheIconsThereAre();
     void tokensParse();
     void tokenMetricsAreIntegers();
     void bothThemesDefineEverySemanticSurface();
@@ -72,7 +85,22 @@ void TestSpec::initTestCase()
     const QJsonDocument index = load("assets/icons/index.json");
     QVERIFY2(!index.isNull(), "assets/icons/index.json is missing");
     for (const QJsonValue& v : index.array()) iconNames_.insert(v.toObject()["name"].toString());
-    QCOMPARE(iconNames_.size(), 403);
+    // How many there are is not written down here. This file used to carry the
+    // number, and it went 396, 398, 402, 403 -- raised three times by commits
+    // that added icons and left behind by the ones that forgot. That is what
+    // JAN-308 was filed for, and while the issue sat waiting it happened
+    // *again*: the icon set reached 407 with this line still reading 403, so
+    // the number was wrong twice over the span it existed. An assertion that a
+    // passing build has to be reminded of only ever tested whether somebody
+    // remembered.
+    //
+    // What is worth asserting is that every name is distinct: `iconNames_` is
+    // a set and the rest of this test looks icons up through it, so a
+    // duplicate name would quietly shrink the set it checks against. The size
+    // the set *should* be is checked against the icons on disk, in
+    // theIconIndexIsTheIconsOnDisk below.
+    QCOMPARE(iconNames_.size(), index.array().size());
+    QVERIFY(!iconNames_.isEmpty());
 }
 
 void TestSpec::uiSpecParses()
@@ -228,6 +256,77 @@ void TestSpec::everyIconHasALabelAndAHint()
         QVERIFY2(i["name"].toString().startsWith(i["category"].toString() + "-"),
                  qPrintable(i["name"].toString()));
     }
+}
+
+void TestSpec::theIconIndexIsTheIconsOnDisk()
+{
+    // The size of the icon set, checked against something that moves with it
+    // instead of against a number in this file. `icongen` writes the SVGs,
+    // `index.json` and `icons.qrc` in one pass, so they agree when it has
+    // just run -- but the application does not read `index.json` to decide
+    // what to embed: app/CMakeLists.txt globs `assets/icons/*.svg`. So the set
+    // that ships is the glob and the set every other icon assertion here
+    // reasons about is `index.json`, and where those differ this test is
+    // checking a list the window does not have.
+    //
+    // sprite.svg is the whole set as one <symbol> sheet for the documentation
+    // rather than an icon, and that glob excludes it for the same reason.
+    QDir dir(QStringLiteral(REPO_ROOT) + "/assets/icons");
+    QSet<QString> onDisk;
+    for (const QString& file : dir.entryList({QStringLiteral("*.svg")}, QDir::Files)) {
+        if (file == QLatin1String("sprite.svg")) continue;
+        onDisk.insert(file.chopped(4));
+    }
+    QVERIFY2(!onDisk.isEmpty(), "assets/icons/ holds no SVGs; run cmake --build first");
+    QVERIFY2(only(onDisk, iconNames_).isEmpty(),
+             qPrintable("SVGs with no index.json entry: " + only(onDisk, iconNames_)));
+    QVERIFY2(only(iconNames_, onDisk).isEmpty(),
+             qPrintable("index.json entries with no SVG: " + only(iconNames_, onDisk)));
+
+    // And icons.qrc, which is the list that is actually compiled in. It names
+    // the two files that are not icons as well.
+    QFile qrc(QStringLiteral(REPO_ROOT) + "/assets/icons/icons.qrc");
+    QVERIFY2(qrc.open(QIODevice::ReadOnly | QIODevice::Text), "assets/icons/icons.qrc");
+    const QString text = QString::fromUtf8(qrc.readAll());
+    static const QRegularExpression entry(QStringLiteral("<file>([^<]+)</file>"));
+    QSet<QString> listed;
+    QRegularExpressionMatchIterator it = entry.globalMatch(text);
+    while (it.hasNext()) listed.insert(it.next().captured(1));
+
+    QSet<QString> expected{QStringLiteral("sprite.svg"), QStringLiteral("index.json")};
+    for (const QString& name : iconNames_) expected.insert(name + QStringLiteral(".svg"));
+    QVERIFY2(only(expected, listed).isEmpty(),
+             qPrintable("not in icons.qrc: " + only(expected, listed)));
+    QVERIFY2(only(listed, expected).isEmpty(),
+             qPrintable("icons.qrc names what is not there: " + only(listed, expected)));
+}
+
+void TestSpec::theReadmeCountsTheIconsThereAre()
+{
+    // The third place the size of the icon set is written down, and the one
+    // that had drifted furthest: the README said 398 in two places while there
+    // were 407, because it is prose and nothing read it. It is worth a number
+    // rather than "a few hundred" -- a reader sizing up the generator wants
+    // the order of it -- so the number stays and this makes it one that cannot
+    // rot.
+    QFile readme(QStringLiteral(REPO_ROOT) + "/README.md");
+    QVERIFY2(readme.open(QIODevice::ReadOnly | QIODevice::Text), "README.md");
+    const QString text = QString::fromUtf8(readme.readAll());
+
+    // "407 SVGs" and "407 generated SVGs", wherever they are written.
+    static const QRegularExpression claim(QStringLiteral("(\\d+) (?:generated )?SVGs"));
+    int found = 0;
+    QRegularExpressionMatchIterator it = claim.globalMatch(text);
+    while (it.hasNext()) {
+        const int said = it.next().captured(1).toInt();
+        QCOMPARE(said, iconNames_.size());
+        ++found;
+    }
+    // If the phrasing changes this stops checking anything, so say so loudly
+    // rather than passing an empty loop.
+    QVERIFY2(found >= 2, qPrintable(QStringLiteral("README.md no longer says \"N SVGs\" "
+                                                   "where this test can see it; found %1")
+                                        .arg(found)));
 }
 
 void TestSpec::tokensParse()

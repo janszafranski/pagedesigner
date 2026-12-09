@@ -37,7 +37,8 @@ export XDG_SESSION_PATHS_BIN_DIR="$WORK/bin"
 export PAGEDESIGNER_BUILD_DIR="$BUILD"
 
 # ---------------------------------------------------------------------- --help
-bash "$SRC/install.sh" --help | grep -q -- '--where' || fail "--help does not mention --where"
+printf '%s\n' "$(bash "$SRC/install.sh" --help)" | grep -q -- '--where' \
+    || fail "--help does not mention --where"
 ok "--help"
 
 # --------------------------------------------------------------------- --where
@@ -66,10 +67,13 @@ ok "--where resolves into the session it was given"
 # `<source>/build` default when neither is given.
 printf '%s\n' "$WHERE" | grep -q "^  binary  *$BUILD/app/pagedesigner$" \
     || fail "--where does not take the build tree from PAGEDESIGNER_BUILD_DIR"
-bash "$SRC/install.sh" --build-dir /nonexistent-build --where \
+# Into a variable and not down a pipe: `grep -q` stops reading at the first
+# match, --where still has lines to print, and with `pipefail` that SIGPIPE is
+# a test that fails about one time in three for no reason at all.
+printf '%s\n' "$(bash "$SRC/install.sh" --build-dir /nonexistent-build --where)" \
     | grep -q '^  binary  */nonexistent-build/app/pagedesigner$' \
     || fail "--build-dir does not override PAGEDESIGNER_BUILD_DIR"
-env -u PAGEDESIGNER_BUILD_DIR bash "$SRC/install.sh" --where \
+printf '%s\n' "$(env -u PAGEDESIGNER_BUILD_DIR bash "$SRC/install.sh" --where)" \
     | grep -q "^  binary  *$SRC/build/app/pagedesigner$" \
     || fail "with neither given, the build tree is not <source>/build"
 ok "the build tree is handed in, and defaults to <source>/build"
@@ -114,6 +118,30 @@ grep -q "^Exec=$WORK/bin/pagedesigner" "$WORK/share/applications/pagedesigner.de
     || fail "the menu entry does not run the installed command by absolute path"
 ok "the menu entry names the installed command"
 
+# --- the desktop action ---------------------------------------------------
+# The right-click entry on the launcher. Its `Name` is the action's own, and the
+# installer used to overwrite it with the application's label — so the menu
+# offered a second copy of the application's name instead of "New Publication"
+# (JAN-320). Its `Exec`, unlike its `Name`, *does* have to be rewritten: it
+# runs the same command, and by absolute path for the same reason as above.
+#
+# Read out of the action's group rather than off a line number, so that this
+# says what it means if another action is added.
+action_field() { # action_field <entry> <key>
+    sed -n "/^\[Desktop Action NewPublication\]/,/^\[/{s/^$2=//p;}" "$1"
+}
+assert_action_intact() { # assert_action_intact <what was installed>
+    local entry="$WORK/share/applications/pagedesigner.desktop" name runs
+    name="$(action_field "$entry" Name)"
+    runs="$(action_field "$entry" Exec)"
+    [ "$name" = 'New Publication' ] \
+        || fail "$1 labelled the desktop action \"$name\", not \"New Publication\""
+    [ "$runs" = "$WORK/bin/pagedesigner" ] \
+        || fail "$1 left the desktop action running \"$runs\", not the installed command"
+}
+assert_action_intact "the default install"
+ok "the desktop action still offers \"New Publication\", running the installed command"
+
 # --- the name collision --------------------------------------------------
 # "just a... PAGEdesigner" is already in Jan's menu, pointing at the Python
 # build. Two entries with one name is worse than no entry at all, so by default
@@ -140,6 +168,9 @@ PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace \
 grep -q '^Name=just a\.\.\. PAGEdesigner$' \
     "$WORK/share/applications/pagedesigner.desktop" \
     || fail "--replace did not take the plain name"
+# The mode decides the entry's label, and the label is what used to leak into
+# the action, so the action is checked in this mode too (JAN-320).
+assert_action_intact "--replace"
 grep -q '^NoDisplay=true$' "$WORK/share/applications/pagecreator.desktop" \
     || fail "--replace did not hide the Python entry"
 grep -q '^Exec=pagecreator' "$WORK/share/applications/pagecreator.desktop" \
@@ -189,6 +220,86 @@ fi
 grep -q 'VERSION is not the version in this checkout' "$WORK/check2.log" \
     || { cat "$WORK/check2.log" >&2; fail "--check did not name the tampered file"; }
 ok "--check notices a changed file and names it"
+
+# ------------------------------------------------- --check in both modes (JAN-314)
+#
+# The mode decides the menu entry's `Name`, and the entry is one of the files
+# --check compares. A --check that always built its reference without
+# `--replace` therefore reported exactly one problem against a `--replace`
+# install — the mode Jan installs in — every time, and the fix it suggested
+# would have renamed the entry back. So: clean in the mode Jan installs in, and
+# still loud about a genuinely stale entry in both.
+#
+# Every install and every --check here is a whole real install, which is why
+# this section only spends one on a case no other case reaches: a clean default
+# install is already checked above, and a foreign `Name` is only worth testing
+# against the bare spelling, which is the one that reads the `Name`.
+install_as() { # install_as [--replace]
+    PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" "$@" \
+        >"$WORK/install-mode.log" 2>&1 \
+        || { cat "$WORK/install-mode.log" >&2; fail "install ${*:-(default)} failed"; }
+}
+check_as() { # check_as <log name> [--replace]
+    local log="$1"; shift
+    PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --check "$@" \
+        >"$WORK/$log" 2>&1
+}
+ENTRY="$WORK/share/applications/pagedesigner.desktop"
+
+# The --replace install: the one that reported a problem every time. Asked
+# without the flag, --check has to work out for itself which mode is installed;
+# asked with it, it has to agree.
+install_as --replace
+check_as check-replace.log \
+    || { cat "$WORK/check-replace.log" >&2; fail "--check reported a problem against a clean --replace install"; }
+check_as check-replace-spelt.log --replace \
+    || { cat "$WORK/check-replace-spelt.log" >&2; fail "--check --replace reported a problem against a clean --replace install"; }
+ok "--check passes on a --replace install, with and without the flag"
+
+# And it is still loud about an entry that really is stale. Not the Name line:
+# any difference at all in the file has to be caught.
+printf 'X-Stale=yes\n' >> "$ENTRY"
+if check_as stale-replace.log; then
+    fail "--check passed with a stale menu entry on a --replace install"
+fi
+grep -q 'pagedesigner.desktop is not the version in this checkout' "$WORK/stale-replace.log" \
+    || { cat "$WORK/stale-replace.log" >&2; fail "--check did not name the stale entry on a --replace install"; }
+# The fix it offers is the mode that is installed. Plain `install.sh` here would
+# rename the entry to "(rebuild)" and give the name back to the Python build,
+# which is not a fix for anything.
+grep -qxF "Fix it with:  bash $SRC/install.sh --replace" "$WORK/stale-replace.log" \
+    || { cat "$WORK/stale-replace.log" >&2; fail "--check offered the wrong mode on a --replace install"; }
+ok "--check catches a stale entry on a --replace install and says how to fix it"
+
+# Reading the mode off the installed entry must not mean believing whatever it
+# says: a `Name` that is neither of the two this script writes is itself a stale
+# entry, and has to be reported as one rather than taken for a mode.
+#
+# Reinstalled first, so that the `Name` is the *only* thing wrong with the file.
+# Appending a stale line and rewriting the Name together would fail for either
+# reason and prove neither.
+install_as --replace
+sed -i '/^\[Desktop Entry\]/,/^\[/ s/^Name=.*/Name=something else entirely/' "$ENTRY"
+if check_as stale-name.log; then
+    fail "--check passed with a Name it never writes"
+fi
+ok "--check catches an entry labelled with neither name"
+
+# The same entry, stale the same way as above, on a default install — where it
+# carries the other name and the fix carries no flag.
+install_as
+printf 'X-Stale=yes\n' >> "$ENTRY"
+if check_as stale-default.log; then
+    fail "--check passed with a stale menu entry on a default install"
+fi
+grep -q 'pagedesigner.desktop is not the version in this checkout' "$WORK/stale-default.log" \
+    || { cat "$WORK/stale-default.log" >&2; fail "--check did not name the stale entry on a default install"; }
+grep -qxF "Fix it with:  bash $SRC/install.sh" "$WORK/stale-default.log" \
+    || { cat "$WORK/stale-default.log" >&2; fail "--check offered the wrong mode on a default install"; }
+ok "--check catches a stale entry on a default install and says how to fix it"
+
+# Back to a clean default install for the uninstall checks that follow.
+install_as
 
 # ----------------------------------------------------------------- --uninstall
 bash "$SRC/uninstall.sh" >"$WORK/uninstall.log" 2>&1 || fail "uninstall failed"

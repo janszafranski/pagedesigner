@@ -31,6 +31,7 @@
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
+#include "StudioDock.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -215,6 +216,21 @@ QWidget *widgetForControl(const UiSpec::Control &c, QWidget *parent)
     // No icon in the set: show the label's initial rather than an empty square.
     w->setText(c.label.left(1));
     return w;
+}
+
+/** The dock group @a w sits in, or null.
+ *
+ *  An *ancestor* walk and not `parentWidget()`: a Studio tab strip is a
+ *  grandchild of its dock now — it hangs inside the `#dockGroup` wrapper that
+ *  JAN-270's hairline is drawn on — and a floating panel has no dock ancestor
+ *  at all, which is the right answer rather than a miss. */
+QDockWidget *dockHolding(QWidget *w)
+{
+    for (QWidget *p = w; p; p = p->parentWidget()) {
+        if (auto *dock = qobject_cast<QDockWidget *>(p))
+            return dock;
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -1933,8 +1949,20 @@ void MainWindow::buildStudio()
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("studio:%1").arg(group.group));
         dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
-        dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
-                          | QDockWidget::DockWidgetClosable);
+        // Movable, never floatable. `DockWidgetFloatable` makes a torn-off
+        // group a *desktop window*, and a Wayland client cannot position one of
+        // those: Hyprland tiled it beside the publication and its title bar
+        // could not be dragged a pixel (JAN-269). §12.1's float is
+        // `StudioDock`'s instead — a frameless child of the canvas area, which
+        // is Qt's own arithmetic and owes the compositor nothing. Movable is
+        // untouched: dragging a group between the main window's own dock areas
+        // never creates a toplevel, so that half of §12.2 always worked.
+        //
+        // Closable is off for the same kind of reason: the stock close box
+        // lives on the stock title bar, and `StudioDock` replaces that bar to
+        // put §12.3's chevron somewhere a collapse cannot hide it (JAN-270).
+        // The replacement carries Close itself.
+        dock->setFeatures(QDockWidget::DockWidgetMovable);
 
         auto *tabs = new QTabWidget(dock);
         tabs->setTabPosition(QTabWidget::North);
@@ -2116,8 +2144,30 @@ void MainWindow::buildStudio()
             rememberPanelSite(panel, name, scroll, tabs, index);
         }
 
-        dock->setWidget(tabs);
+        // The tab strip in a wrapper rather than straight into the dock, so
+        // JAN-270's hairline has something to be drawn on: Qt reserves no
+        // layout space for a stylesheet border on a QDockWidget, and a border
+        // with no space reserved for it is painted over by the first child.
+        // `app.qss`'s `#dockGroup` is the paint; the 1px margin here is the
+        // room. A visible outline round a panel is a deliberate exception to
+        // the flat look's "no border anywhere in the ladder" — Jan has now
+        // asked for one three times, and the amendment is recorded in UI-SPEC
+        // §12.6 and in the flat notes in `app/src/app/Flat.h`.
+        auto *groupBody = new QWidget(dock);
+        groupBody->setObjectName(QStringLiteral("dockGroup"));
+        groupBody->setAttribute(Qt::WA_StyledBackground, true);
+        auto *groupLayout = new QVBoxLayout(groupBody);
+        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        groupLayout->setContentsMargins(edge, edge, edge, edge);
+        groupLayout->setSpacing(0);
+        groupLayout->addWidget(tabs);
+
+        dock->setWidget(groupBody);
         addDockWidget(Qt::RightDockWidgetArea, dock);
+        // §12.1's float and §12.3's collapse, on a title bar of our own. The
+        // canvas area is the float host and not the window: a float is a child
+        // widget there, for the reason StudioDock.h sets out at length.
+        m_studioDocks.append(new StudioDock(dock, m_canvasArea, this));
         docks.append(dock);
         // "flex, min 180px" parses to 180, so a flexible group asks for its
         // minimum and the layout gives it the slack.
@@ -2137,6 +2187,15 @@ void MainWindow::buildStudio()
     buildBottomDock();
 }
 
+StudioDock *MainWindow::studioDock(const QString &group) const
+{
+    for (StudioDock *dock : m_studioDocks) {
+        if (dock->groupName() == group)
+            return dock;
+    }
+    return nullptr;
+}
+
 void MainWindow::buildBottomDock()
 {
     // §12's bottom dock: one group per publication mode, collapsed by
@@ -2148,7 +2207,10 @@ void MainWindow::buildBottomDock()
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("bottomDock:%1").arg(group.group));
         dock->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea);
-        dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
+        // Not floatable, for the Wayland reason buildStudio() gives in full.
+        // The bottom dock's own collapse is §12.3's 12px grip rather than a
+        // chevron, so it keeps the stock title bar.
+        dock->setFeatures(QDockWidget::DockWidgetMovable
                           | QDockWidget::DockWidgetClosable);
 
         auto *tabs = new QTabWidget(dock);
@@ -2826,7 +2888,7 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
                 site.tabs->setTabIcon(index, icon);
         }
         site.tabs->setCurrentIndex(index);
-        if (auto *dock = qobject_cast<QDockWidget *>(site.tabs->parentWidget())) {
+        if (QDockWidget *dock = dockHolding(site.tabs)) {
             dock->show();
             dock->raise();
         }

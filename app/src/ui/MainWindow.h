@@ -31,6 +31,7 @@ class InkColourPanel;
 class InkTransparencyPanel;
 class LinePanel;
 class SchemesPanel;
+class StudioDock;
 class StylesPanel;
 class SwatchesPanel;
 class CharacterPanel;
@@ -504,6 +505,19 @@ public:
      *  that ask for the prompt and show the message. */
     QString createPictureWithAi(const QString &prompt, QString *error = nullptr);
 
+    /** The Studio groups' own chrome — §12.3's chevron and §12.1's float, in
+     *  §11's group order. The GUI test drives the real buttons through these: a
+     *  `findChildren` sweep over a QDockWidget cannot tell the chevron from the
+     *  float button, and a test that clicks the wrong one proves nothing
+     *  (JAN-333). */
+    const QList<StudioDock *> &studioDocks() const { return m_studioDocks; }
+    /** The group of that name, or null. */
+    StudioDock *studioDock(const QString &group) const;
+    /** The canvas and its two rulers as one widget — what §12.1's floats and
+     *  §12.1's rail overlays are laid over and clamped to. Both are children
+     *  of it rather than windows of their own (JAN-269). */
+    QWidget *canvasArea() const { return m_canvasArea; }
+
     /** The three overlays, for the test. */
     RailOverlay *assetsOverlay() const { return m_assetsOverlay; }
     RailOverlay *galleryOverlay() const { return m_galleryOverlay; }
@@ -647,6 +661,8 @@ private:
     RailOverlay *m_assetsOverlay = nullptr;
     RailOverlay *m_galleryOverlay = nullptr;
     RailOverlay *m_howToOverlay = nullptr;
+    /** §12's Studio groups, in the order §11 lists them. */
+    QList<StudioDock *> m_studioDocks;
     /** The autosave timer, and the key this window's recovery copy is kept
      *  under — stable for the life of the window, so two unsaved
      *  publications cannot overwrite one another's copy. */

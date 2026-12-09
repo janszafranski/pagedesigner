@@ -14,6 +14,7 @@
 #include "ui/ObjectPanels.h"
 #include "ui/PreflightPanel.h"
 #include "ui/PrintPreview.h"
+#include "ui/StudioDock.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
 #include "out/Zip.h"
@@ -62,6 +63,8 @@
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QDockWidget>
+#include <QLayout>
+#include <QMargins>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QFile>
@@ -71,6 +74,8 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
+#include <QScrollArea>
+#include <QHoverEvent>
 #include <QScrollBar>
 #include <QSlider>
 #include <QSettings>
@@ -131,6 +136,7 @@ private Q_SLOTS:
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
+    void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
@@ -271,6 +277,7 @@ private Q_SLOTS:
     // --- assets, templates and the way in (parity K and L, `P9`) ---
     void theStartupAssistantWearsTheWordmark();
     void theFlatStyleDrawsTheGlyphsAStylesheetCannotReach();
+    void aScrollBarIsALineUntilItIsPointedAt();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
     void aTemplateFromTheAssistantBecomesThePublication();
@@ -362,6 +369,20 @@ QString TestWindow::testPicture(const QString &name, int width, int height) cons
 QToolButton *TestWindow::railButton(MainWindow *w, const QString &id) const
 {
     return w->findChild<QToolButton *>(QStringLiteral("tool:%1").arg(id));
+}
+
+/** A Studio group's tab strip.
+ *
+ *  Not `dock->widget()`: the strip hangs inside the `#dockGroup` wrapper that
+ *  JAN-270's hairline is drawn on, because Qt reserves no layout space for a
+ *  stylesheet border on a QDockWidget. Direct children only, so a panel that
+ *  has a tab widget of its own cannot be mistaken for the group's. */
+QTabWidget *groupTabs(QDockWidget *dock)
+{
+    QWidget *body = dock->widget();
+    if (!body)
+        return nullptr; // the group is floating, so it has no strip in the dock
+    return body->findChild<QTabWidget *>(QString(), Qt::FindDirectChildrenOnly);
 }
 
 void TestWindow::chooseTool(MainWindow *w, const QString &id) const
@@ -889,7 +910,7 @@ void TestWindow::theStudioIsTheSpecifiedStudio()
         if (!d->objectName().startsWith(QLatin1String("studio:")))
             continue;
         ++studios;
-        auto *tabs = qobject_cast<QTabWidget *>(d->widget());
+        QTabWidget *tabs = groupTabs(d);
         QVERIFY(tabs);
         for (int i = 0; i < tabs->count(); ++i)
             tabsSeen.append(tabs->tabText(i));
@@ -940,7 +961,7 @@ void TestWindow::theStudioDocksDoNotOverlapEachOther()
 
             // and nothing inside a dock is bigger than the dock, which is the
             // same fault seen from the panel's end.
-            auto *tabs = qobject_cast<QTabWidget *>(d->widget());
+            QTabWidget *tabs = groupTabs(d);
             QVERIFY(tabs);
             QWidget *page = tabs->currentWidget();
             QVERIFY(page);
@@ -969,6 +990,122 @@ void TestWindow::theStudioDocksDoNotOverlapEachOther()
     check(QSize(1200, 800), "at 1200x800");
     // and at the smallest window there is, where the column is tightest.
     check(w.minimumSizeHint(), "at the minimum size");
+}
+
+void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
+{
+    // JAN-333, carrying JAN-269 and JAN-270 across from GRAPHICartist. Three
+    // separate faults Jan reported on the installed build, and each one of
+    // them had the same shape: the behaviour was in the *other* application.
+    //
+    // **The last assertion here is the one that matters, and it is also the
+    // only one of the three this executable can honestly make.** The float
+    // test on the GRAPHICartist side passed for months under
+    // QT_QPA_PLATFORM=offscreen, which is exactly where the fault cannot be
+    // seen: there is no compositor to refuse a window position, so a toplevel
+    // float "worked" in the test and had never once worked on Jan's desktop.
+    // So this does not try to prove a drag moves anything — it proves the
+    // thing offscreen *can* prove, which is that no float is a top-level
+    // window in the first place. If none of them is a window, there is nothing
+    // for a compositor to place, and that is the whole of the JAN-269 fix.
+    // The drag itself is checked by hand on the real session; see the issue.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QCOMPARE(w.studioDocks().size(), UiSpec::dockGroups().size());
+
+    for (StudioDock *group : w.studioDocks()) {
+        const QString where = group->groupName();
+        QDockWidget *dock = group->dockWidget();
+
+        // --- no stock floating, anywhere. That flag is the fault (JAN-269).
+        QVERIFY2(!dock->features().testFlag(QDockWidget::DockWidgetFloatable),
+                 qPrintable(where));
+        QVERIFY2(!dock->isFloating(), qPrintable(where));
+
+        // --- the edge (JAN-270): a wrapper inside the dock with room for a
+        // border, because Qt reserves none for one on a QDockWidget itself.
+        QWidget *body = dock->widget();
+        QVERIFY2(body, qPrintable(where));
+        QCOMPARE(body->objectName(), QStringLiteral("dockGroup"));
+        QVERIFY2(body->layout(), qPrintable(where));
+        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        QCOMPARE(body->layout()->contentsMargins(), QMargins(edge, edge, edge, edge));
+
+        // --- the chevron (JAN-270): it is on the group's title bar, which is
+        // the one part a collapse leaves on screen, and it *flips* rather than
+        // staying put or disappearing.
+        QToolButton *chevron = group->collapseButton();
+        QVERIFY2(chevron, qPrintable(where));
+        QVERIFY2(group->titleBar()->isAncestorOf(chevron), qPrintable(where));
+        QVERIFY(!group->isCollapsed());
+        const QString openTip = chevron->toolTip();
+
+        chevron->click();
+        QApplication::processEvents();
+        QVERIFY2(group->isCollapsed(), qPrintable(where));
+        QVERIFY2(chevron->isVisible(), qPrintable(where)); // it did not hide itself
+        QVERIFY2(chevron->toolTip() != openTip, qPrintable(where)); // it reads "expand"
+        QVERIFY2(!body->isVisible(), qPrintable(where));
+        // The height it actually settles at, not the cap it was given. Those
+        // are not the same question, and the difference was a real bug: with
+        // only a maximum set, QDockAreaLayout gave the group 20px for a 24px
+        // title bar and clipped the bottom off the bar the chevron sits on.
+        // So the lower bound is asserted too — a section collapsed past its
+        // own title bar is one you cannot open again, which is JAN-270's fault
+        // wearing a different hat.
+        const QString geom = QStringLiteral("%1: dock %2 high, max %3, floor %4, "
+                                            "title bar %5")
+                                 .arg(where)
+                                 .arg(dock->height())
+                                 .arg(dock->maximumHeight())
+                                 .arg(group->collapsedHeight())
+                                 .arg(group->titleBar()->height());
+        QVERIFY2(dock->height() <= group->collapsedHeight(), qPrintable(geom));
+        QVERIFY2(dock->height() >= group->titleBar()->height(), qPrintable(geom));
+        QVERIFY2(group->titleBar()->isVisible(), qPrintable(geom));
+
+        chevron->click();
+        QApplication::processEvents();
+        QVERIFY2(!group->isCollapsed(), qPrintable(where));
+        QCOMPARE(chevron->toolTip(), openTip);
+        QVERIFY2(body->isVisible(), qPrintable(where));
+
+        // --- the float: in the window, over the canvas area, and back again
+        // with the same body widget. The same widget and not a rebuilt one is
+        // what keeps a floating Colour panel connected to the selection.
+        QTabWidget *wasTabs = groupTabs(dock);
+        QVERIFY2(wasTabs, qPrintable(where));
+        group->floatButton()->click();
+        QApplication::processEvents();
+
+        FloatingPanel *floater = group->floatingPanel();
+        QVERIFY2(floater, qPrintable(where));
+        QVERIFY2(!floater->isWindow(), qPrintable(where));
+        QVERIFY2(floater->parentWidget() == w.canvasArea(), qPrintable(where));
+        QVERIFY2(floater->body() == body, qPrintable(where));
+        QVERIFY2(floater->isAncestorOf(wasTabs), qPrintable(where));
+        QVERIFY2(!dock->isVisible(), qPrintable(where));
+        // Clamped inside the host: a float parked outside the canvas area is a
+        // panel you cannot pick up again.
+        const QRect host = w.canvasArea()->rect();
+        QVERIFY2(floater->geometry().left() >= host.left(), qPrintable(where));
+        QVERIFY2(floater->geometry().top() >= host.top(), qPrintable(where));
+
+        floater->dockButton()->click();
+        QApplication::processEvents();
+        QVERIFY2(!group->isFloating(), qPrintable(where));
+        QVERIFY2(dock->widget() == body, qPrintable(where));
+        QVERIFY2(groupTabs(dock) == wasTabs, qPrintable(where));
+        QVERIFY2(dock->isVisible(), qPrintable(where));
+    }
+
+    // Not one toplevel came out of any of that — which is the assertion the
+    // GRAPHICartist checklist should have been making all along.
+    for (QWidget *top : QApplication::topLevelWidgets())
+        QVERIFY2(!qobject_cast<FloatingPanel *>(top), qPrintable(top->objectName()));
 }
 
 void TestWindow::theStatusBarIsTheSpecifiedStatusBar()
@@ -9327,6 +9464,101 @@ void TestWindow::theFlatStyleDrawsTheGlyphsAStylesheetCannotReach()
     // so a different picture.
     QVERIFY(partial != on);
     QVERIFY(partial != off);
+}
+
+// JAN-351, and in pixels, because "too wide" was a measurement and not a taste.
+// Three things have to hold at once, and the stylesheet can satisfy any two of
+// them while breaking the third:
+//
+//   * the bar reserves `--scrollbar` in both states, so growing the thumb under
+//     the pointer cannot reflow the view being scrolled;
+//   * at rest the thumb is that less twice `--scrollbar-inset` — a 4px line —
+//     and nothing at all is painted in the strip either side of it, which is
+//     where this application's `--surface-sunken` track used to be;
+//   * the pointer anywhere over the bar fills the full width, including over a
+//     part of the bar the thumb is nowhere near. That last clause is the whole
+//     reason the inset is the bar's padding rather than the thumb's margin:
+//     `QScrollBar:hover::handle` is not a selector Qt honours, and
+//     `QScrollBar::handle:hover` wants the pointer inside a 4px rect.
+//
+// The hover is sent rather than pointed. WA_UnderMouse plus a QHoverEvent is
+// what a real pointer over the bar leaves behind, and it is the only form of it
+// a headless run has.
+void TestWindow::aScrollBarIsALineUntilItIsPointedAt()
+{
+    QString error;
+    const QString qss = Tokens::stylesheet(&error);
+    QVERIFY2(!qss.isEmpty(), qPrintable(error));
+
+    const int extent = Tokens::px(QStringLiteral("scrollbar"));
+    const int inset = Tokens::px(QStringLiteral("scrollbar-inset"));
+    const int atRest = extent - 2 * inset;
+    QCOMPARE(atRest, 4);
+
+    // What is behind the bar is the scroll area itself, which app.qss paints
+    // @surface-panel. "The track is not drawn" and "the gutter is the panel it
+    // runs down" are the same statement, so that tone is what the strip either
+    // side of the thumb has to measure.
+    const QColor behind = Tokens::colour(QStringLiteral("surface-panel"));
+    QVERIFY(behind.isValid());
+    QVERIFY(behind != Tokens::colour(QStringLiteral("border-strong")));
+
+    QWidget host;
+    host.setStyleSheet(qss);                // the sheet main.cpp puts on the app
+    host.resize(240, 180);
+
+    auto *area = new QScrollArea(&host);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setGeometry(10, 10, 220, 160);
+    area->setWidget(new QLabel(QStringLiteral("x\n").repeated(200)));
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    QScrollBar *bar = area->verticalScrollBar();
+    QVERIFY(bar->isVisible());
+    QCOMPARE(bar->width(), extent);
+
+    // The widest run of pixels across the bar that is not the host showing
+    // through, and whether the inset strips are clear of all of them.
+    const auto thumb = [&](bool *gutterClear) {
+        const QImage shot = host.grab().toImage();
+        const QPoint at = bar->mapTo(&host, QPoint());
+        int widest = 0;
+        if (gutterClear)
+            *gutterClear = true;
+        for (int y = at.y(); y < at.y() + bar->height(); ++y) {
+            int run = 0;
+            for (int x = at.x(); x < at.x() + bar->width(); ++x) {
+                if (shot.pixelColor(x, y) == behind)
+                    continue;
+                ++run;
+                const int into = x - at.x();
+                if (gutterClear && (into < inset || into >= extent - inset))
+                    *gutterClear = false;
+            }
+            widest = qMax(widest, run);
+        }
+        return widest;
+    };
+
+    bool gutterClear = false;
+    QCOMPARE(thumb(&gutterClear), atRest);
+    QVERIFY2(gutterClear, "something is painted in the strip either side of the "
+                          "resting line — the track is back");
+
+    // Over the bar near its foot, which is page area and not the thumb: the
+    // thumb is at the top, 24px of a 160px bar.
+    bar->setAttribute(Qt::WA_UnderMouse, true);
+    const QPointF spot(bar->width() / 2.0, bar->height() - 4.0);
+    QHoverEvent entered(QEvent::HoverEnter, spot, bar->mapToGlobal(spot), QPointF(-1, -1));
+    qApp->sendEvent(bar, &entered);
+    QHoverEvent moved(QEvent::HoverMove, spot, bar->mapToGlobal(spot),
+                      spot - QPointF(0, 1));
+    qApp->sendEvent(bar, &moved);
+
+    QCOMPARE(bar->width(), extent);         // nothing reflowed
+    QCOMPARE(thumb(nullptr), extent);
+    bar->setAttribute(Qt::WA_UnderMouse, false);
 }
 
 void TestWindow::theStartupAssistantOffersEveryRoute()

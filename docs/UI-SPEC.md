@@ -1789,8 +1789,26 @@ layout:
 | --- | --- |
 | **Tabbed** | in a Studio group or the bottom dock, sharing a tab strip |
 | **Docked solo** | its own group in the Studio, its own full-width strip |
-| **Floating** | a top-level window, `--shadow-float`, always above the main window, resizable to its own minimum |
+| **Floating** | a frameless panel laid **over the canvas area**, `--shadow-float`, resizable from any edge to its own minimum of 180×140 |
 | **Rail** | collapsed to a 26px rail button; clicking opens it as an overlay over the canvas, with a pin button that converts it to Docked solo |
+
+**Floating is a child widget, not a top-level window** — amended, and this is
+the amendment (JAN-333, after JAN-269 on GRAPHICartist). It used to read "a
+top-level window, always above the main window", which cannot be built on
+Wayland: a client is not allowed to position its own toplevels. Qt accepts
+`move()` and `setGeometry()` on one, applies the size, silently drops the
+position and reports success — so every frame of a title-bar drag worked and
+nothing on screen moved. Worse, a new toplevel with no compositor float rule is
+*tiled*: on Jan's Hyprland, tearing a panel off shoved the publication window
+aside, parked the panel beside it, and left a title bar that could not be
+dragged a pixel. `QDockWidget::DockWidgetFloatable` is therefore off across the
+whole window, and §12.1's float is a frameless child of the canvas area
+instead — where `move()` is Qt's own arithmetic and owes the compositor nothing.
+`app/src/ui/StudioDock.h` is the implementation and carries the measurement.
+
+The Rail state above was already built this way, for the same reason
+(`ui/AssetPanels.h`'s `RailOverlay`); the two are siblings now rather than one
+overlay and one window.
 
 ### 12.2 Dragging
 
@@ -1813,6 +1831,22 @@ layout:
 - A collapsed Studio still responds to View ▸ Studio ▸ *panel*: the dock
   expands and brings that panel forward.
 
+**Each group also carries its own chevron, on its own title bar** — `^` while
+the section is open, `v` while it is shrunk, the same button in the same place
+(JAN-333, after JAN-270). Three things are being fixed by that one sentence.
+Double-clicking the tab strip was the only gesture the clause above offered and
+nothing on screen advertises it. The chevron cannot go in the panel *header*,
+because the header is what a collapse hides, and a toggle that disappears at
+the moment it would read "expand" is a one-way button. And the icon has to
+*flip* rather than stay put, because a chevron that means "shrink" and a
+chevron that means "open again" are two states of one control.
+
+The title bar that carries it is ours and not `QDockWidget`'s stock one, which
+is also where §12.1's **Float** button and the group's **Close** button now
+live. `QDockWidget::DockWidgetFloatable` and `DockWidgetClosable` are both off:
+their buttons are on the bar this replaces, and the first of them is the
+JAN-269 fault.
+
 ### 12.4 Resize
 
 - Group seams drag vertically; the last group absorbs the remainder.
@@ -1834,6 +1868,29 @@ Three layouts ship: **Default**, **Typography** (group 2 expanded, Character
 and Paragraph solo, Pages collapsed to rail) and **Layout** (Pages solo and
 tall, Transform and Align in group 2, text panels on the rail). View ▸
 Workspace ▸ Save Layout adds the user's own.
+
+### 12.6 A group has a visible edge
+
+Each Studio group is drawn inside a 1px `--border-subtle` outline, and the seam
+the dock layout drags between two of them is a `--surface-sunken` trough.
+
+**This is a deliberate exception to the flat look's "no border anywhere in the
+ladder"** (`app/src/app/Flat.h`, JAN-204's flat spec). It is recorded here
+rather than argued again each time it comes up: Jan asked three times for an
+edge he could see round a panel, and tone alone was not telling two stacked
+panels apart on his scheme. GRAPHICartist took the same exception first
+(JAN-270) and this is the carried version of it, so the two applications in the
+suite do not disagree about what a panel looks like.
+
+It stays *inside* the ladder rather than escaping it. `--border-subtle` is a
+tone step off the surface, not a drawn line, which is the condition the flat
+guard measures (`app/tests/tst_theme.cpp`, `chromeHasNoGradient`): a hairline
+two rungs off its surface would read as a box drawn round the thing, and that
+is the look the flat spec replaced. Checked in both schemes.
+
+Qt reserves no layout space for a stylesheet border on a `QDockWidget`, so the
+outline is drawn on a wrapper inside it (`#dockGroup`) which carries the 1px
+margin the paint needs. The same spelling is used for a float.
 
 ---
 
