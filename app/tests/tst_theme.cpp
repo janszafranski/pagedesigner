@@ -1096,8 +1096,17 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     // From the baked light set, so that the check below cannot pass because the
     // scheme this ran on happened to be dark already.
     acts.at(1)->trigger(); // Light
-    qApp->processEvents();
     QCOMPARE(Tokens::theme(), Tokens::Theme::Light);
+    // Waited for rather than read straight off, and *asserted* rather than
+    // assumed: a stylesheet that has been set is not yet a window that has been
+    // re-polished, and that difference is the whole of "it repainted". Reading
+    // the baseline one `processEvents()` after the trigger is what let this case
+    // compare dark against dark below and call it a pass.
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+                 qPrintable(QStringLiteral("the menu bar is %1, not the light scheme's %2: "
+                                           "this case cannot prove anything from here")
+                                .arg(barPixel(&window, bar).name(),
+                                     Flat::tone(qApp->palette(), 0).name())));
     const QColor wasPaintedIn = barPixel(&window, bar);
     QVERIFY(wasPaintedIn.isValid());
 
@@ -1128,14 +1137,16 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     QCOMPARE(App::loadPreferences().theme, QStringLiteral("dark"));
 
     // The window, and not only the numbers — a tick saying Dark over a window
-    // still painted light is the failure this case is here to catch. A pass of
-    // the event loop later, because the repaint goes through the palette event.
-    qApp->processEvents();
+    // still painted light is the failure this case is here to catch, and the one
+    // it did catch: the menu bar was re-stated once when the window built its
+    // menus and never again, so it sat in the scheme it was born in while every
+    // other surface followed. See `DesktopTheme.cpp`'s `restyle`.
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+                 qPrintable(QStringLiteral("the menu bar is %1, not %2: it did not repaint "
+                                           "for a scheme set in another application")
+                                .arg(barPixel(&window, bar).name(),
+                                     Flat::tone(qApp->palette(), 0).name())));
     const QColor now = barPixel(&window, bar);
-    QVERIFY2(Flat::dl(now, Flat::tone(qApp->palette(), 0)) < 1.0,
-             qPrintable(QStringLiteral("the menu bar is %1, not %2: it did not repaint for "
-                                       "a scheme set in another application")
-                            .arg(now.name(), Flat::tone(qApp->palette(), 0).name())));
     QVERIFY2(Flat::dl(now, wasPaintedIn) > Flat::ToneMinDL,
              "the window was already in this scheme, so the check above proved nothing");
 

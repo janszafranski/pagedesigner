@@ -9,9 +9,6 @@
 #include <QSaveFile>
 #include <QTimer>
 
-#include <execinfo.h>
-#include <cstdio>
-
 namespace SuiteTheme {
 
 namespace {
@@ -59,13 +56,6 @@ std::optional<DesktopTheme::Mode> read()
 
 bool write(DesktopTheme::Mode mode)
 {
-    if (qEnvironmentVariableIsSet("JAN309_TRACE")) {
-        void *frames[24];
-        const int n = backtrace(frames, 24);
-        fprintf(stderr, "\n=== SuiteTheme::write(%s) ===\n",
-                qUtf8Printable(DesktopTheme::modeKey(mode)));
-        backtrace_symbols_fd(frames, n, 2);
-    }
     // Nothing to say: the file already says this, and a window repainting
     // itself in the scheme it is already in has no business touching a file
     // seven other applications read.

@@ -261,6 +261,14 @@ Mode g_mode = Mode::Auto;
 bool g_modeLoaded = false;
 SuiteTheme::Follower *g_shared = nullptr;
 
+void stateBar(QMenuBar *bar);
+
+/** Marks a menu bar `applyToMenuBar` has taken charge of, so `restyle` can find
+ *  the bars whose tones it has to re-state. A property rather than a type test:
+ *  `BarPalette` lives in this file's anonymous namespace and has no Q_OBJECT to
+ *  be found by. */
+const char *const kGuardedBar = "pagedesigner_barPalette";
+
 /** Keep the `theme` preference in step with @a mode.
  *
  *  The shared file is the home of the setting and this is its shadow, so it
@@ -331,8 +339,8 @@ public:
             return;
         }
 
-        // Setting the same palette again would still raise
-        // ApplicationPaletteChange and rebuild every computed tone for nothing.
+        // Setting the same palette again would repaint every widget and re-state
+        // every computed tone for nothing.
         QVector<QRgb> mark;
         mark.reserve(roleMap().size());
         for (const RoleMap &entry : roleMap())
@@ -381,7 +389,23 @@ private:
      *  afterwards does not reach it, so a widget sheet naming a role stays on
      *  the old scheme's value while everything Qt draws itself has already
      *  repainted. Setting the same string again is enough to make Qt
-     *  re-resolve it. */
+     *  re-resolve it.
+     *
+     *  The third is the menu bar, and it is the same fault one step further on.
+     *  Its sheet carries *computed* tones — `Flat::tone`, which a stylesheet
+     *  cannot express, because Qt does no arithmetic on `palette()` — so there
+     *  is no `palette()` reference for the pass above to find and re-resolve.
+     *  Re-stating it had been left to `QEvent::ApplicationPaletteChange`
+     *  reaching `BarPalette`, and **that event never arrives at a widget**: on
+     *  Qt 6.12, `QApplication::setPalette` sends it to the application object
+     *  alone, and all a widget sees is `PaletteChange` (39) and `StyleChange`
+     *  (100). Measured on the bar's own filter, which logged 39 and 100 on
+     *  every scheme change and 38 never. So the bar was stated once when the
+     *  window built its menus and then never again: picking Light left the
+     *  whole window light with the menu bar still dark, which is JAN-309's
+     *  `theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections` on its
+     *  pixel check. Done here instead, where the scheme moving is actually
+     *  known rather than inferred from an event. */
     void restyle()
     {
         // The icon cache is keyed by theme and holds recoloured pixmaps, so it
@@ -400,6 +424,9 @@ private:
             const QString sheet = w->styleSheet();
             if (!sheet.isEmpty() && sheet.contains(QStringLiteral("palette(")))
                 w->setStyleSheet(sheet);
+            auto *bar = qobject_cast<QMenuBar *>(w);
+            if (bar && bar->property(kGuardedBar).toBool())
+                stateBar(bar);
         }
     }
 
@@ -437,8 +464,18 @@ void stateBar(QMenuBar *bar)
     bar->setPalette(pal);
 }
 
-/** Keeps a menu bar's palette the application's, however often it is taken, and
- *  re-states its computed tones when the scheme moves. See `applyToMenuBar`. */
+/** Keeps a menu bar's palette the application's, however often the style takes
+ *  it. See `applyToMenuBar`.
+ *
+ *  Only the palette. Re-stating the bar's *computed tones* when the scheme moves
+ *  used to be here too, on `QEvent::ApplicationPaletteChange` — and that event
+ *  never arrives at a widget: on Qt 6.12 `QApplication::setPalette` sends it to
+ *  the application object alone, so a filter on the bar sees `PaletteChange`
+ *  (39) and `StyleChange` (100) and nothing else. Measured, not read: this
+ *  filter logged 39 and 100 on every scheme change in
+ *  `theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections` and 38 not
+ *  once. So that job now belongs to `Follower::restyle`, which knows the scheme
+ *  moved rather than waiting to be told. */
 class BarPalette : public QObject
 {
 public:
@@ -449,8 +486,7 @@ public:
 
     bool eventFilter(QObject *obj, QEvent *ev) override
     {
-        const bool appPalette = ev->type() == QEvent::ApplicationPaletteChange;
-        if (m_busy || (!appPalette && ev->type() != QEvent::PaletteChange))
+        if (m_busy || ev->type() != QEvent::PaletteChange)
             return false;
         auto *bar = qobject_cast<QMenuBar *>(obj);
         if (!bar)
@@ -460,15 +496,8 @@ public:
         // PaletteChange our own setPalette provokes is ignored, so even a style
         // that never agrees costs one setPalette per event and not a recursion.
         m_busy = true;
-        if (appPalette) {
-            // The scheme itself moved, so the bar's two computed tones are
-            // stale. The sheet states them as literals — Qt cannot do
-            // arithmetic on `palette()` inside a stylesheet — which is exactly
-            // why a sheet with a computed tone in it has to be set again.
-            stateBar(bar);
-        } else if (drifted(bar)) {
+        if (drifted(bar))
             bar->setPalette(qApp->palette());
-        }
         m_busy = false;
         return false;
     }
@@ -919,13 +948,11 @@ void applyToMenuBar(QMenuBar *bar)
     stateBar(bar);
 
     // Idempotent: the window re-states its bar whenever it rebuilds its menus,
-    // and a second filter would do the same work twice. Marked with a property
-    // rather than found by type — `BarPalette` lives in this file's anonymous
-    // namespace and has no Q_OBJECT to be found by.
-    static const char *const guarded = "pagedesigner_barPalette";
-    if (!bar->property(guarded).toBool()) {
+    // and a second filter would do the same work twice. The property is also
+    // what `Follower::restyle` finds the bar by when the scheme moves.
+    if (!bar->property(kGuardedBar).toBool()) {
         bar->installEventFilter(new BarPalette(bar));
-        bar->setProperty(guarded, true);
+        bar->setProperty(kGuardedBar, true);
     }
 }
 
