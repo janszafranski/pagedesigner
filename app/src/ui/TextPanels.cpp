@@ -13,6 +13,7 @@
 #include <QShowEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -69,6 +70,35 @@ QIcon swatchIcon(const QColor &colour)
     p.setBrush(colour.isValid() ? colour : QColor(Qt::white));
     p.drawRect(0, 0, 15, 15);
     return QIcon(pixmap);
+}
+
+/** The size a row of @a text drawn in @a face takes, measured from @a base.
+ *
+ *  This exists to keep a list of *every installed family* out of Qt's text
+ *  shaper, and it is worth a great deal more than it looks (JAN-364).
+ *
+ *  A row with a font of its own and no size hint is measured by
+ *  `QCommonStylePrivate::viewItemSize`, which shapes the row's text in that
+ *  font. Shaping a string the font cannot spell — and a symbol or icon or
+ *  CJK-only face cannot spell its own Latin name — sends Qt to fontconfig for
+ *  fallback families, which is an `FcFontSort` across every font installed on
+ *  the machine. One row of that is cheap. Seven hundred rows of it, re-measured
+ *  every time the whole application is restyled, is not: measured here on 711
+ *  families, one `QApplication::setStyleSheet` took 20 seconds, and the third
+ *  in a row took 50. That is what a wallpaper change cost, and it is why
+ *  `tst_theme`'s `aWallpaperChangeRepaintsAnOpenWindow` could not finish.
+ *
+ *  A hint set up front avoids all of it, because `QStyledItemDelegate::sizeHint`
+ *  returns `Qt::SizeHintRole` without shaping anything. The height is the
+ *  face's own, so rows still differ the way the faces do; only the width is
+ *  approximated from @a base, and width in a list decides a scrollbar. Both are
+ *  pure `QFontMetrics` — ascent and descent off the primary engine, no shaping
+ *  and so no fallback query. The row is still *drawn* in its own face, and the
+ *  dozen rows on screen shape as they always did. */
+QSize fontRowHint(const QFontMetrics &base, const QFont &face, const QString &text)
+{
+    return QSize(base.horizontalAdvance(text) + pad() * 2,
+                 QFontMetrics(face).height() + 2);
 }
 
 } // namespace
@@ -282,10 +312,13 @@ void CharacterPanel::fillFontList()
     m_font->addItems(Text::FontCatalogue::installed());
     // Each row drawn in its own face — the `fontbox` control type, which is
     // one of the two this application has that Qt does not (§1.2).
+    const QFontMetrics base(m_font->font());
     for (int i = 0; i < m_font->count(); ++i) {
-        QFont face(m_font->itemText(i));
+        const QString family = m_font->itemText(i);
+        QFont face(family);
         face.setPointSize(10);
         m_font->setItemData(i, face, Qt::FontRole);
+        m_font->setItemData(i, fontRowHint(base, face, family), Qt::SizeHintRole);
     }
     m_font->setCurrentText(was);
 }
@@ -881,6 +914,7 @@ void FontsPanel::rebuild()
         break;
     }
     const QString filter = m_filter->text().trimmed();
+    const QFontMetrics base(m_list->font());
     for (const QString &family : families) {
         if (!filter.isEmpty() && !family.contains(filter, Qt::CaseInsensitive))
             continue;
@@ -888,6 +922,7 @@ void FontsPanel::rebuild()
         QFont face(family);
         face.setPointSize(11);
         item->setFont(face);
+        item->setSizeHint(fontRowHint(base, face, family));
         if (item->text() == was)
             m_list->setCurrentItem(item);
     }

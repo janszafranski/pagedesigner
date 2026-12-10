@@ -332,9 +332,10 @@ public:
             return;
         m_wearing = mark;
 
-        m_app->setPalette(r.palette);
+        // The tokens first, because the sheet is substituted from them; the
+        // palette inside `restyle`, because it has to go on *after* the sheet.
         Tokens::setOverrides(overridesFor(r.palette));
-        restyle();
+        restyle(&r.palette);
     }
 
 private:
@@ -359,21 +360,34 @@ private:
         }
     }
 
-    /** Re-resolve the application stylesheet, and re-apply every widget sheet
-     *  that *names* a palette role.
+    /** Re-resolve the application stylesheet, set @a palette if there is one,
+     *  and re-apply every widget sheet that *names* a palette role.
      *
      *  The first is this repository's own mechanism: `app.qss` is substituted
      *  from the tokens, so re-running it is how a scheme change reaches every
      *  surface at once.
      *
-     *  The second is JAN-206's other half, and it is the part nobody had seen:
+     *  The last is JAN-206's other half, and it is the part nobody had seen:
      *  Qt resolves `palette(mid)` inside a stylesheet when the *sheet* is
      *  parsed and then keeps the colour. Changing the application palette
      *  afterwards does not reach it, so a widget sheet naming a role stays on
      *  the old scheme's value while everything Qt draws itself has already
      *  repainted. Setting the same string again is enough to make Qt
-     *  re-resolve it. */
-    void restyle()
+     *  re-resolve it.
+     *
+     *  **The three are in that order, and the order is worth a factor of two
+     *  to three.** `QApplication::setPalette` marks every widget's resolved
+     *  palette dirty, and a `setStyleSheet` behind it then has to repolish and
+     *  re-lay-out all of them from nothing rather than once (JAN-364).
+     *
+     *  Setting the sheet before the palette is safe rather than merely faster,
+     *  and for a reason particular to this repository: `app.qss` names no
+     *  palette role — it cannot, every colour in it is `@token`-substituted,
+     *  and the tokens were set from this very palette before we were called.
+     *  So there is nothing in the application sheet for a stale palette to be
+     *  resolved against. The handful of *widget* sheets that do name a role
+     *  are the loop at the end, which runs after the palette, where it must. */
+    void restyle(const QPalette *palette = nullptr)
     {
         // The icon cache is keyed by theme and holds recoloured pixmaps, so it
         // has to be dropped before anything repaints off it — otherwise the
@@ -385,6 +399,9 @@ private:
         if (!error.isEmpty())
             qWarning("%s", qPrintable(error));
         m_app->setStyleSheet(qss);
+
+        if (palette)
+            m_app->setPalette(*palette);
 
         const QList<QWidget *> widgets = m_app->allWidgets();
         for (QWidget *w : widgets) {
