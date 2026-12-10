@@ -361,6 +361,10 @@
   <file>act-do-it.svg</file>
   <file>act-pin.svg</file>
   <file>act-close.svg</file>
+  <file>act-float.svg</file>
+  <file>act-dock.svg</file>
+  <file>act-collapse.svg</file>
+  <file>act-expand.svg</file>
   <file>act-open-user-guide.svg</file>
   <file>act-resource-manager.svg</file>
   <file>act-anchor-properties.svg</file>

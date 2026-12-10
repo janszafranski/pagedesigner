@@ -333,6 +333,8 @@ cmake -S . -B build && cmake --build build
 ./install.sh --where        # print the destinations, and where each came from
 ./install.sh --check        # does the install match this checkout, and is it
                             # where your session looks?
+./install.sh --force        # install even when `main` has commits this tree
+                            # has not — a one-off, and recorded as one
 ./uninstall.sh              # take it away, and leave your work
 ```
 
@@ -354,6 +356,21 @@ never from the shell the installer runs in, by the collection's own
 fix as this project was asked to make it. `tools/session-paths.sh` says why,
 and `./install.sh --where` says which copy it used.
 
+**The branch.** An install replaces the whole application and not just the
+change the branch you are on made to it, so installing from a tree that `main`
+has moved past takes other people's landed work off the machine and says
+nothing — which is what happened to four of the seven Python applications on
+5 December, with nine worktrees of this fleet live at the time. So an install
+**refuses** to run from a tree that is not a descendant of `main`, names the
+commits that would be lost, and offers `--force` for a deliberate one-off; and
+every install writes `.installed-from` beside its payload, naming the commit,
+the branch and the worktree it came from, which `--where` prints and `--check`
+reports against the checkout you are standing in. `cmake --install` is guarded
+the same way, through `app/CMakeLists.txt`, with `INSTALL_SOURCE_GUARD_FORCE=1`
+as the escape it has no flag for. `tools/install-source-guard.sh` is all of it,
+and the reasoning; the collection's `tools/test-install-guard.sh` is the suite,
+and it keeps this copy byte-for-byte identical to the other two.
+
 Needs Qt 6.5 or newer with Widgets, Network, Svg, PrintSupport, Pdf and Test.
 To build only the generators — which need nothing but CMake and a C++17 compiler —
 configure with `-DPAGEDESIGNER_BUILD_APP=OFF`.
@@ -368,7 +385,7 @@ generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
-| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 398 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 407 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
 | the specification, `app/src/asset/`, `app/src/app/` | `guidegen` | `docs/guide/` — the User Guide and the Quick Start, HTML and PDF |
@@ -516,7 +533,7 @@ just-a-pagedesigner/
 │                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
-│   └── icons/            398 generated SVGs, sprite, index, .qrc   (P0)
+│   └── icons/            407 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)

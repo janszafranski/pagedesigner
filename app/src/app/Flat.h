@@ -21,6 +21,24 @@
 // This half is deliberately free of widgets: it takes colours and palettes and
 // returns colours. That is what lets `tests/check-flat` measure the ladder
 // without building a window, and `DesktopTheme` is the half that does.
+// ------------------------------------------------- the one recorded exception
+//
+// "no border" above has exactly one: **a Studio group is drawn inside a 1px
+// `--border-subtle` outline**, with a `--surface-sunken` trough in the seam
+// between two of them. UI-SPEC §12.6 is where it is argued and `app/app.qss`'s
+// `#dockGroup` is where it is drawn. The short version: Jan asked three times
+// for an edge he could see round a panel, and tone alone was not telling two
+// stacked panels apart on his scheme. GRAPHICartist took the same exception
+// first (JAN-270); this is the carried version, so the two applications do not
+// disagree about what a panel looks like.
+//
+// It is an exception to the *rule* and not an escape from the *ladder*. The
+// edge tokens stay within one tone step of their surface, which is what
+// `tst_theme.cpp`'s `chromeHasNoGradient` measures — a hairline two rungs off
+// reads as a box drawn round the thing, and that is the look this replaced.
+// Nothing else in the chrome has gained a border, and nothing has gained a
+// gradient, a shadow or a bevel.
+
 namespace Flat {
 
 /** Three radii and no others. Flush for anything full-bleed — panels, docks,
