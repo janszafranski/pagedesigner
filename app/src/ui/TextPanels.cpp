@@ -30,7 +30,7 @@ namespace {
 
 int pad()
 {
-    return Tokens::px(QStringLiteral("space-3"), 6);
+    return Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset — see ColourPanels
 }
 
 QToolButton *toggle(QWidget *parent, const QString &icon, const QString &tip)
@@ -182,6 +182,16 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_font = new QComboBox(this);
     m_font->setEditable(true);
     m_font->setObjectName(QStringLiteral("character:font"));
+    // An editable QComboBox sizes its own *minimum* to the longest item it
+    // holds, and this one holds every family on the machine — so with the Noto
+    // set installed the fontbox demanded more width than the Studio dock has,
+    // and the panel answered with a horizontal scroll bar and a chevron clipped
+    // off its right edge. --field-w-font is the width DESIGN-TOKENS §5.2 gives
+    // a fontbox; the row still stretches it past that whenever there is room,
+    // it just may not ask for more (JAN-450).
+    m_font->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_font->setMinimumContentsLength(1);
+    m_font->setMinimumWidth(Tokens::px(QStringLiteral("field-w-font"), 160));
     layout->addWidget(row(QStringLiteral("Font"), m_font));
 
     m_size = spin(this, 1, 1638, QStringLiteral(" pt"), 2);
