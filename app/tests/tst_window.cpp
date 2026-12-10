@@ -9606,11 +9606,31 @@ void TestWindow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
     auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
     auto *start = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
     QVERIFY(preview && caption && start);
-    const QRect previewRect(preview->mapTo(&assistant, QPoint()), preview->size());
-    const QRect captionRect(caption->mapTo(&assistant, QPoint()), caption->size());
-    const QRect startRect(start->mapTo(&assistant, QPoint()), start->size());
+    const auto rectOf = [&assistant](QWidget *w) {
+        return QRect(w->mapTo(&assistant, QPoint()), w->size());
+    };
+    // Read when the layout has settled, not the moment the resize is asked
+    // for. 680 is shorter than this dialog's own minimum, so the resize is
+    // clamped and the window is laid out twice; read in between, the three
+    // rects come from two different passes — a preview from one beside a
+    // caption from the other — and report an overlap that was never drawn.
+    // The wait itself asserts nothing, deliberately: an overlap that is real
+    // rather than mid-flight outlives it, and is then reported with its own
+    // numbers by the check below rather than as a lambda that returned false.
+    // Its answer is discarded rather than asserted on for that reason: running
+    // out is not the failure, overlapping after it is.
+    (void)QTest::qWaitFor(
+        [&] {
+            return !rectOf(preview).intersects(rectOf(caption))
+                && !rectOf(caption).intersects(rectOf(start));
+        },
+        5000);
+    const QRect previewRect = rectOf(preview);
+    const QRect captionRect = rectOf(caption);
+    const QRect startRect = rectOf(start);
     QVERIFY2(!previewRect.intersects(captionRect),
-             qPrintable(QStringLiteral("preview %1,%2 %3x%4 overlaps caption %5,%6 %7x%8")
+             qPrintable(QStringLiteral("in a %9x%10 dialog, preview %1,%2 %3x%4 overlaps "
+                                       "caption %5,%6 %7x%8")
                             .arg(previewRect.x())
                             .arg(previewRect.y())
                             .arg(previewRect.width())
@@ -9618,7 +9638,9 @@ void TestWindow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
                             .arg(captionRect.x())
                             .arg(captionRect.y())
                             .arg(captionRect.width())
-                            .arg(captionRect.height())));
+                            .arg(captionRect.height())
+                            .arg(assistant.width())
+                            .arg(assistant.height())));
     QVERIFY(!captionRect.intersects(startRect));
     // And the caption got the height its own wrapped text needs, rather than
     // a fixed guess the longest path overruns.
