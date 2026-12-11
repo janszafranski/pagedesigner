@@ -46,6 +46,7 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QToolButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
@@ -119,6 +120,8 @@ private slots:
     void theMenuBarFollowsTheScheme_data();
     void theMenuBarFollowsTheScheme();
     void appearanceOffersThreeModes();
+    void theBarsToggleIsAtTheEndOfTheMenuBar();
+    void theBarsToggleCyclesTheModeAndFollowsTheMenu();
     void aWallpaperChangeRepaintsAnOpenWindow();
     void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
     void anOlderPreferenceDoesNotDragTheCollection();
@@ -958,6 +961,78 @@ void TestTheme::appearanceOffersThreeModes()
     qApp->processEvents();
     QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Auto);
     QVERIFY(DesktopTheme::describe().startsWith(QStringLiteral("Following the desktop")));
+}
+
+void TestTheme::theBarsToggleIsAtTheEndOfTheMenuBar()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // The right-hand end of a QMenuBar is its corner widget; there is nowhere
+    // else to put one (JAN-461). This test only asks *where* it is and whether
+    // it names the mode in force — it changes no mode, because after
+    // `DesktopTheme::install()` every mode change re-resolves the scheme and
+    // re-applies the application stylesheet, and doing that repeatedly through
+    // a whole MainWindow costs minutes. What the toggle *does* is the next test
+    // and does not need a window to be true.
+    auto *toggle = qobject_cast<QToolButton *>(
+        window.menuBar()->cornerWidget(Qt::TopRightCorner));
+    QVERIFY2(toggle, "the menu bar has no appearance toggle in its top-right corner");
+    QVERIFY2(toggle->text().contains(DesktopTheme::modeLabel(DesktopTheme::mode())),
+             qPrintable(QStringLiteral("toggle says \"%1\" in %2")
+                            .arg(toggle->text(),
+                                 DesktopTheme::modeLabel(DesktopTheme::mode()))));
+
+    // Rebuilding the menus must not leave a second button behind.
+    QCOMPARE(window.menuBar()->findChildren<QToolButton *>(
+                 QStringLiteral("appearanceToggle")).size(), 1);
+}
+
+void TestTheme::theBarsToggleCyclesTheModeAndFollowsTheMenu()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+
+    // The control on its own, with no window around it. Both of these are the
+    // same widgets the window builds, wired by the same two calls.
+    QWidget holder;
+    auto *toggle = qobject_cast<QToolButton *>(DesktopTheme::appearanceToggle(&holder));
+    QVERIFY(toggle);
+    QScopedPointer<QMenu> appearance(DesktopTheme::appearanceMenu(&holder));
+    QVERIFY(!appearance.isNull());
+
+    const auto names = [toggle](DesktopTheme::Mode m) {
+        return toggle->text().contains(DesktopTheme::modeLabel(m));
+    };
+
+    // Auto → Light → Dark → Auto, all the way round. Auto has to be reachable
+    // by clicking, or the toggle is something you can fall out of and only the
+    // menu can get you back from.
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+    qApp->processEvents();
+    QVERIFY(names(DesktopTheme::Mode::Auto));
+    for (const DesktopTheme::Mode want : {DesktopTheme::Mode::Light, DesktopTheme::Mode::Dark,
+                                          DesktopTheme::Mode::Auto}) {
+        toggle->click();
+        qApp->processEvents();
+        QCOMPARE(DesktopTheme::mode(), want);
+        QVERIFY2(names(want), qPrintable(QStringLiteral("after clicking to %1 the toggle says \"%2\"")
+                                             .arg(DesktopTheme::modeLabel(want), toggle->text())));
+    }
+
+    // And the half that was actually broken. `SuiteTheme::Follower` stays quiet
+    // about a write this process made — deliberately, so the two ends do not
+    // chase each other — so a control listening only to the Follower would sit
+    // on the bar naming a mode the window had already left. The menu got away
+    // with it by re-reading on `aboutToShow`; a button on screen the whole time
+    // cannot. Set the mode from the *menu*, and the button has to move.
+    appearance->actions().at(1)->trigger(); // Light
+    qApp->processEvents();
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Light);
+    QVERIFY2(names(DesktopTheme::Mode::Light),
+             qPrintable(QStringLiteral("menu set Light, toggle still says \"%1\"")
+                            .arg(toggle->text())));
 }
 
 void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
