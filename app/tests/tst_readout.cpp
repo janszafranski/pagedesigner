@@ -210,7 +210,14 @@ void TestReadout::init()
 
 void TestReadout::openWindow(MainWindow *w) const
 {
-    w->resize(1280, 900);
+    // 1280 was this fixture's width while the Studio was 272 wide and the Tools
+    // rail's edge was a hairline. JAN-461 took the Studio to 320 and JAN-309
+    // took that edge to the 4px region seam, which is 51px off the canvas — and
+    // the move test photographs a 110px band to the *right* of the object it
+    // drags, so the band fell off the viewport entirely and `differing()`
+    // returned -1. The window is given those 51px back rather than the bands
+    // being moved: what the test is about is the readout, not the width.
+    w->resize(1331, 900);
     w->show();
     QVERIFY(QTest::qWaitForWindowExposed(w));
     w->action(QStringLiteral("view.actual-size"))->trigger();

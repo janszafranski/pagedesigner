@@ -290,14 +290,20 @@ QPushButton:default {
     border-color: @accent;
 }
 
+/* The ring stays on `@accent` through hover and press rather than following the
+ * fill. It is the same line `QPushButton:default` already draws, so the button
+ * does not change shape under the pointer — and `tst_theme`'s
+ * `noControlIsOutlinedAtRest` only admits four tokens into a border, which is
+ * JAN-461's rule and is right: a token that is a *tone of the fill* on one
+ * scheme is a visible outline on the other, and that is the whole bug. */
 QPushButton:default:hover {
     background: @accent-hover;
-    border-color: @accent-hover;
+    border-color: @accent;
 }
 
 QPushButton:default:pressed {
     background: @accent-press;
-    border-color: @accent-press;
+    border-color: @accent;
 }
 
 QPushButton:disabled {
