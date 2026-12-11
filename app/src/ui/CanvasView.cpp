@@ -611,6 +611,11 @@ void CanvasView::zoomToFitWidth()
     Q_EMIT viewChanged();
 }
 
+void CanvasView::zoomToDefault()
+{
+    zoomToFitWidth();
+}
+
 void CanvasView::zoomActualSize()
 {
     setZoom(1.0);

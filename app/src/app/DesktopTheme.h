@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QObject>
 #include <QPalette>
 #include <QString>
 
@@ -153,6 +154,32 @@ Mode mode();
  *  exist. Repaints an open window rather than waiting for the next launch. */
 void setMode(Mode mode);
 
+/** Says so whenever the mode in force changes, *including* a change made in
+ *  this process.
+ *
+ *  `SuiteTheme::Follower::modeChanged` deliberately stays quiet for a write
+ *  this process made — it has to, or picking Dark here would come back through
+ *  the watcher as somebody else picking Dark and the two would chase each
+ *  other. That is right for anything which *reacts* to the mode and wrong for
+ *  anything which *displays* it: a control showing the mode needs both halves
+ *  or it sits in the corner of the window naming a mode the window has already
+ *  left. `appearanceMenu` papers over the gap by re-reading on `aboutToShow`,
+ *  which a menu can do because it is only ever seen while opening; a button on
+ *  the menu bar is on screen the whole time and cannot.
+ *
+ *  Connect to this *and* to the Follower's signal to catch both directions. */
+class Notifier : public QObject
+{
+    Q_OBJECT
+
+Q_SIGNALS:
+    void modeChanged(Mode mode);
+};
+
+/** The notifier, created on first use. Null only before there is a
+ *  QApplication, like everything else parented to it here. */
+Notifier *notifier();
+
 /** Follow the desktop from now on, and keep following it — and follow the
  *  collection's shared mode file too, so a scheme picked in another "just a..."
  *  window reaches this one. Call once, before any window. Idempotent; both
@@ -174,6 +201,19 @@ QString describe();
 /** A Follow desktop / Light / Dark submenu, already wired. Returned rather than
  *  inserted, so the caller puts it where its own menus make sense. */
 QMenu *appearanceMenu(QWidget *parent);
+
+/** The same three modes as one button, for the far end of the menu bar: it
+ *  shows the mode in force and a click advances to the next (JAN-461).
+ *
+ *  View ▸ Appearance already sets the mode and keeps doing so — this is not a
+ *  second way to decide, it is the same `setMode()` with a shorter path to it.
+ *  It exists because trying a scheme on is an *iterative* act: Jan's reason for
+ *  asking was to see the window in light, which means light, dark, light again,
+ *  and three menu levels each time is three levels too many.
+ *
+ *  Like the menu, it re-reads the mode when another "just a..." window sets it,
+ *  so the button cannot sit there naming a mode the window is no longer in. */
+QWidget *appearanceToggle(QWidget *parent);
 
 /** The window's menu bar, on the ladder and following the scheme (JAN-218).
  *

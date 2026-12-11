@@ -348,6 +348,22 @@ public:
     void setZoom(double zoom, const QPoint &anchor = QPoint(-1, -1));
     void zoomToFitPage();
     void zoomToFitWidth();
+    /** The view a publication opens at, and the view it returns to when the
+     *  paper it is on changes under it.
+     *
+     *  Fit *width*, not fit page (JAN-461). The difference is the whole of the
+     *  annotation "screen width (default)" on Jan's marked-up screen: fitting
+     *  the page means fitting its *longer* side, so on a portrait page in a
+     *  landscape window the height decides the zoom and the width is left with
+     *  two columns of empty desk either side — a page small in the middle of a
+     *  lot of nothing, which is what the picture shows.
+     *
+     *  Named rather than spelled out at each of its four call sites, because
+     *  "the default view" is one decision and four copies of it is three
+     *  chances to change it in three places. View ▸ Fit Page and the Fit button
+     *  deliberately do not come through here: those are a person asking for
+     *  that view by name, and they should keep giving it. */
+    void zoomToDefault();
     /** Fit the whole layout — the spread, or the sheet in booklet view. */
     void zoomToFitSpread();
     void zoomActualSize();

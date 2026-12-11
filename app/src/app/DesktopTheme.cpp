@@ -20,6 +20,7 @@
 #include <QRegularExpression>
 #include <QStyleHints>
 #include <QTimer>
+#include <QToolButton>
 #include <QWidget>
 
 namespace DesktopTheme {
@@ -260,6 +261,7 @@ bool desktopPolarity(bool *known)
 Mode g_mode = Mode::Auto;
 bool g_modeLoaded = false;
 SuiteTheme::Follower *g_shared = nullptr;
+Notifier *g_notifier = nullptr;
 
 void stateBar(QMenuBar *bar);
 
@@ -474,7 +476,17 @@ void stateBar(QMenuBar *bar)
                        "border-bottom:%3px solid %4;border-radius:%5px;}"
                        "QMenuBar::item{background:transparent;color:%2;border:none;"
                        "border-radius:%6px;padding:%7px %8px;}"
-                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%9;}")
+                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%9;}"
+                       // The appearance toggle is a corner widget, and a corner
+                       // widget is a child of the bar rather than one of its
+                       // items — `QMenuBar::item` does not reach it, so without
+                       // this it is the one thing on the bar still wearing the
+                       // platform style's button. Same ink, same hover, same
+                       // radius as an item, so it reads as part of the bar.
+                       "QMenuBar QToolButton{background:transparent;color:%2;"
+                       "border:none;border-radius:%6px;padding:%7px %8px;}"
+                       "QMenuBar QToolButton:hover,"
+                       "QMenuBar QToolButton:pressed{background:%9;}")
             .arg(body.name(), ink)
             .arg(seam)
             .arg(Flat::seam().name())
@@ -883,6 +895,23 @@ void setMode(Mode m)
 
     if (moved && g_follower)
         g_follower->apply();
+
+    // Last, and only when it moved: everything showing the mode now has to be
+    // told, because the watcher will not tell them — it recognised that write
+    // as ours and stayed quiet on purpose.
+    if (moved) {
+        if (Notifier *n = notifier())
+            Q_EMIT n->modeChanged(m);
+    }
+}
+
+Notifier *notifier()
+{
+    if (g_notifier || !qApp)
+        return g_notifier;
+    g_notifier = new Notifier;
+    g_notifier->setParent(qApp);
+    return g_notifier;
 }
 
 void install()
@@ -959,8 +988,77 @@ QMenu *appearanceMenu(QWidget *parent)
     // that changed itself.
     if (SuiteTheme::Follower *watcher = shared())
         QObject::connect(watcher, &SuiteTheme::Follower::modeChanged, menu, refresh);
+    // And when it is set from the menu-bar toggle, which is this window and so
+    // is the half the watcher stays quiet about.
+    if (Notifier *n = notifier())
+        QObject::connect(n, &Notifier::modeChanged, menu, refresh);
     menu->setToolTipsVisible(true);
     return menu;
+}
+
+QWidget *appearanceToggle(QWidget *parent)
+{
+    auto *button = new QToolButton(parent);
+    button->setObjectName(QStringLiteral("appearanceToggle"));
+    button->setAutoRaise(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+
+    // A glyph and the word, not a glyph alone. The three states are a sun, a
+    // moon and a half-disc, and nobody reads a half-disc as "following the
+    // desktop" — the icon is the thing you find again, the word is the thing
+    // you can act on the first time.
+    const auto glyph = [](Mode m) {
+        switch (m) {
+        case Mode::Light:
+            return QStringLiteral("☀");
+        case Mode::Dark:
+            return QStringLiteral("☾");
+        case Mode::Auto:
+            break;
+        }
+        return QStringLiteral("◐");
+    };
+    // Auto → Light → Dark → Auto. Auto is in the cycle rather than being a
+    // thing you can only get back to from the menu: a toggle you can fall out
+    // of and not climb back into is a trap.
+    const auto next = [](Mode m) {
+        switch (m) {
+        case Mode::Auto:
+            return Mode::Light;
+        case Mode::Light:
+            return Mode::Dark;
+        case Mode::Dark:
+            break;
+        }
+        return Mode::Auto;
+    };
+
+    const auto refresh = [button, glyph, next] {
+        const Mode m = mode();
+        button->setText(QStringLiteral("%1  %2").arg(glyph(m), modeLabel(m)));
+        button->setToolTip(QStringLiteral("%1\nClick for %2.")
+                               .arg(describe(), modeLabel(next(m))));
+        // The name is what the picture cannot say, and a bare glyph says
+        // nothing at all to a screen reader.
+        button->setAccessibleName(
+            QStringLiteral("Appearance: %1").arg(modeLabel(m)));
+    };
+    refresh();
+
+    QObject::connect(button, &QToolButton::clicked, button,
+                     [next] { setMode(next(mode())); });
+    // The button does not relabel itself on click: `setMode` says the mode
+    // moved and *that* is what relabels it, by the same path as a change made
+    // from View ▸ Appearance or from another "just a..." window. One way in, so
+    // the two routes cannot drift apart.
+    if (Notifier *n = notifier())
+        QObject::connect(n, &Notifier::modeChanged, button, refresh);
+    if (SuiteTheme::Follower *watcher = shared())
+        QObject::connect(watcher, &SuiteTheme::Follower::modeChanged, button, refresh);
+
+    return button;
 }
 
 void applyToMenuBar(QMenuBar *bar)

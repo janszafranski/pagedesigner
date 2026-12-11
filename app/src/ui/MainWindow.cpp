@@ -443,6 +443,19 @@ void MainWindow::buildMenus()
         }
     }
 
+    // The appearance toggle, at the far end of the bar (JAN-461). A corner
+    // widget rather than an item after a stretch, because a menu bar has no
+    // stretch to put one after: `setCornerWidget` is the only way Qt gives you
+    // the right-hand end of this bar, and it is the end Jan asked for.
+    //
+    // Set once. `buildMenus` runs again whenever the menus are rebuilt, and a
+    // second toggle would be a second button each time — so the existing one is
+    // kept rather than replaced. It is the same control either way.
+    if (!menuBar()->cornerWidget(Qt::TopRightCorner)) {
+        menuBar()->setCornerWidget(DesktopTheme::appearanceToggle(menuBar()),
+                                   Qt::TopRightCorner);
+    }
+
     // Last, and after every menu exists: the bar has to be re-stated once the
     // style has finished polishing it. See `DesktopTheme::applyToMenuBar` —
     // Jan's `darkly` pins its own palette onto the bar `QMainWindow` builds,
@@ -1350,7 +1363,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Paper Size"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
             return true;
         }
@@ -1365,7 +1378,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Page Orientation"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
         }
         if (label == QLatin1String("Measurement Unit")) {
@@ -4794,7 +4807,7 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_undo, &Doc::UndoStack::stateChanged, this, &MainWindow::refreshEditActions);
 
     m_canvas->setPublication(m_publication, m_undo);
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     if (m_pagesPanel)
         m_pagesPanel->setPublication(m_publication, m_undo);
     if (m_layersPanel) {
@@ -5237,7 +5250,7 @@ void MainWindow::publicationSetupDialog()
 {
     if (!Dialogs::publicationSetup(this, m_publication, m_undo))
         return;
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     refreshTitle();
     refreshStatusBar();
     if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {
