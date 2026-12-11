@@ -3,6 +3,7 @@
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
 #include "Render.h"
+#include "SizingReadout.h"
 #include "TextEditor.h"
 
 #include <QApplication>
@@ -2382,6 +2383,9 @@ void CanvasView::refreshMisspellings()
 void CanvasView::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
+    // Cleared here rather than where the readout is painted, so that a frame
+    // which returns early still reports honestly that it drew no labels.
+    m_readout = Readout();
     QPainter p(viewport());
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
@@ -2466,6 +2470,92 @@ void CanvasView::paintEvent(QPaintEvent *event)
         p.setPen(pen);
         p.setBrush(QColor(47, 111, 208, 28));
         p.drawRect(v);
+    }
+
+    // Last, so the two labels are over everything they are measuring.
+    paintSizingReadout(p);
+}
+
+QRectF CanvasView::readoutBox() const
+{
+    switch (m_drag) {
+    case Drag::Create:
+    case Drag::Marquee:
+    case Drag::ZoomMarquee:
+        // The rubber band itself, which is the box being sized.
+        return m_marquee;
+    case Drag::Resize:
+        // `applyResize` has already moved the objects, so the selection's
+        // bounds are the box as it stands this frame.
+        return selectionBounds();
+    case Drag::CropHandle:
+        // The Square Crop tool's frame drag changes the frame's size, so it is
+        // one of these. Crop Content does not — it scales the photograph inside
+        // a frame that stays put — and neither do Rotate or Shear: a label that
+        // reported the same two numbers for the whole gesture would be
+        // furniture rather than feedback. Move is out of *this* one for the same
+        // reason and is `readoutMoveBox()` instead, where it reports where the
+        // box is rather than how long it is (JAN-415).
+        return m_cropMode == CropMode::Frame ? selectionBounds() : QRectF();
+    default:
+        return QRectF();
+    }
+}
+
+QRectF CanvasView::readoutMoveBox() const
+{
+    // One gesture: the Pointer dragging the selection about. `m_dragMoved` is
+    // the canvas's own "the pointer has travelled far enough to be a drag"
+    // flag — the press that selects an object sets a Move drag up on its first
+    // event, so without it a plain click would flash a position at you.
+    if (m_drag != Drag::Move || !m_dragMoved)
+        return QRectF();
+    // `applyMove` has already moved the objects, so the selection's bounds are
+    // where the box stands this frame — the same rect a resize reports above.
+    return selectionBounds();
+}
+
+void CanvasView::paintSizingReadout(QPainter &p)
+{
+    const QRectF sized = readoutBox();
+    // Sizing wins if both are ever live, and they cannot both be: a move
+    // changes no length and a resize is not where the object is going.
+    const QRectF moved = sized.isNull() ? readoutMoveBox() : QRectF();
+    const QRectF box = sized.isNull() ? moved : sized;
+    if (box.isNull() || !m_publication)
+        return;
+
+    // Everything in the document is in points; the unit and the publication
+    // scale are the lens a person reads through (app/src/doc/Units.h), and the
+    // rulers and the status bar read through the same one.
+    const Units::Unit unit = m_publication->unit();
+    const double scale = m_publication->scale();
+    m_readout.painted = 1;
+    m_readout.kind = sized.isNull() ? Readout::Kind::Position : Readout::Kind::Size;
+    m_readout.box = toViewport(box);
+    m_readout.unit = unit;
+    if (m_readout.kind == Readout::Kind::Size) {
+        m_readout.across = Units::fromPoints(box.width(), unit, scale);
+        m_readout.down = Units::fromPoints(box.height(), unit, scale);
+        SizingReadout::drawSize(p, viewport(), m_readout.box, m_readout.across, m_readout.down,
+                                unit, &m_readout.along, &m_readout.beside);
+    } else {
+        // The box's top-left corner, off the point the rulers call zero —
+        // `Ruler::paintEvent` labels its ticks `at - rulerOrigin()` through the
+        // same `Units::fromPoints`, so the readout and the rulers cannot
+        // disagree about where the thing is. Negative is possible and is shown:
+        // an object dragged above the origin is at a negative coordinate and
+        // saying so is the point.
+        const QPointF at = box.topLeft() - m_rulerOrigin;
+        m_readout.across = Units::fromPoints(at.x(), unit, scale);
+        m_readout.down = Units::fromPoints(at.y(), unit, scale);
+        SizingReadout::drawPosition(p, viewport(), m_readout.box, m_readout.across,
+                                    m_readout.down, unit, &m_readout.along, &m_readout.beside);
+    }
+    if (m_readout.along.isEmpty()) {
+        // A click-sized box: the kit drew nothing.
+        m_readout.painted = 0;
+        m_readout.kind = Readout::Kind::None;
     }
 }
 
