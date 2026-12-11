@@ -5,10 +5,13 @@
 
 #include <QDockWidget>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -43,6 +46,19 @@ int groupEdge()
  *  nothing. Four pixels is a splitter's hit area halved, which is as thin as a
  *  frameless edge can be and still be catchable. */
 constexpr int kResizeMargin = 4;
+
+/** What UI-SPEC's own tables put between the panel names of a group, so the
+ *  header reads the way §11.1 reads. */
+QString join()
+{
+    return QStringLiteral(" · ");
+}
+
+/** How many items the title bar's layout has gaps between: the label, the
+ *  stretch, and the three buttons. Spelled out because `headerRoom()` has to
+ *  subtract them before the label has been laid out even once. */
+constexpr int kHeaderGaps = 4;
+constexpr int kHeaderButtons = 3;
 
 /** §12.1's floor for a float: small enough to park a tool column in a corner,
  *  big enough that the title bar is not the whole panel. */
@@ -83,7 +99,8 @@ QLabel *headerTitle(const QString &text, QWidget *parent)
 
 // ============================================================ FloatingPanel ===
 
-FloatingPanel::FloatingPanel(const QString &name, QWidget *body, QWidget *parent)
+FloatingPanel::FloatingPanel(const QString &name, const QString &shown, QWidget *body,
+                             QWidget *parent)
     : QWidget(parent) // a child of the canvas area, not a toplevel — see the header
     , m_name(name)
     , m_body(body)
@@ -109,7 +126,10 @@ FloatingPanel::FloatingPanel(const QString &name, QWidget *body, QWidget *parent
     auto *h = new QHBoxLayout(m_titleBar);
     h->setContentsMargins(tk("space-3", 6), 0, tk("space-1", 2), 0);
     h->setSpacing(tk("space-1", 2));
-    m_title = headerTitle(name, m_titleBar);
+    // The header the group had, carried out with it; the object names below
+    // stay on the identity, which is why the two are not the same string.
+    m_title = headerTitle(shown, m_titleBar);
+    m_title->setToolTip(shown);
     h->addWidget(m_title);
     h->addStretch(1);
 
@@ -328,7 +348,11 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     auto *h = new QHBoxLayout(m_titleBar);
     h->setContentsMargins(tk("space-3", 6), 0, tk("space-1", 2), 0);
     h->setSpacing(tk("space-1", 2));
-    h->addWidget(headerTitle(m_name, m_titleBar));
+    // Built with no text: §11.1's group number is the identity above, not
+    // something to read, and `refreshHeaderName()` at the end of this
+    // constructor puts the panels' own names there instead (JAN-453).
+    m_title = headerTitle(QString(), m_titleBar);
+    h->addWidget(m_title);
     h->addStretch(1);
 
     m_floatButton = headerButton(QStringLiteral("act-float"),
@@ -351,6 +375,117 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     h->addWidget(close);
 
     m_dock->setTitleBarWidget(m_titleBar);
+
+    // The header names the panels, so it has to be told when the bar gets wider
+    // or narrower — one more name may now fit, or one fewer.
+    m_titleBar->installEventFilter(this);
+    // A tab coming or going is not a signal QTabBar emits, so the two it does
+    // emit are taken where they help — a reorder, and the current tab moving
+    // because one before it was removed — and `MainWindow::setPanelVisible()`,
+    // which is the only thing that adds or removes one, calls the refresh
+    // itself. Between them nothing changes the strip unseen.
+    if (QTabBar *bar = strip()) {
+        connect(bar, &QTabBar::tabMoved, this, &StudioDock::refreshHeaderName);
+        connect(bar, &QTabBar::currentChanged, this, &StudioDock::refreshHeaderName);
+    }
+    refreshHeaderName();
+}
+
+QTabBar *StudioDock::strip() const
+{
+    // The dock holds `#dockGroup`, the wrapper JAN-270's hairline is painted
+    // on, and the strip is inside that — so this is a search rather than a
+    // cast. A floating group's strip has gone out of the dock with its body,
+    // which is why it is looked up each time instead of being kept.
+    QWidget *body = m_dock->widget();
+    if (!body)
+        return nullptr;
+    auto *tabs = qobject_cast<QTabWidget *>(body);
+    if (!tabs)
+        tabs = body->findChild<QTabWidget *>();
+    return tabs ? tabs->findChild<QTabBar *>() : nullptr;
+}
+
+int StudioDock::headerRoom() const
+{
+    const QMargins pad = m_titleBar->layout()->contentsMargins();
+    const int gaps = kHeaderGaps * m_titleBar->layout()->spacing();
+    const int buttons = kHeaderButtons * tk("btn-sm", 20);
+    // Until the dock layout has had its say the bar is still on Qt's default
+    // child geometry — 100px wide, which would fit one name and is not a
+    // measurement of anything. So the *specified* Studio stands in until the
+    // first real resize: §11.1's 272px, less JAN-270's hairline down each side
+    // of the group. `buildStudio()` resizes the docks to exactly that, so the
+    // header is right from the first paint rather than one resize later, and a
+    // test that never shows the window still sees a sensible one.
+    const int bar = m_laidOut ? m_titleBar->width()
+                              : tk("region-studio", 272) - 2 * groupEdge();
+    return bar - pad.left() - pad.right() - gaps - buttons;
+}
+
+QStringList StudioDock::panelNames() const
+{
+    QStringList names;
+    if (QTabBar *bar = strip()) {
+        for (int i = 0; i < bar->count(); ++i)
+            names.append(bar->tabText(i));
+    }
+    return names;
+}
+
+QString StudioDock::fitted(const QStringList &names, int room, const QFontMetrics &metrics)
+{
+    // Every panel closed out of this group. Saying so is honest; saying
+    // "Group 1" would be the placeholder back again.
+    if (names.isEmpty())
+        return tr("No panels");
+
+    QString candidate;
+    for (int take = names.size(); take >= 1; --take) {
+        candidate = QStringList(names.mid(0, take)).join(join());
+        const int rest = names.size() - take;
+        if (rest > 0)
+            candidate += QStringLiteral(" +%1").arg(rest);
+        if (take == 1 || metrics.horizontalAdvance(candidate) <= room)
+            break;
+    }
+    return candidate;
+}
+
+QString StudioDock::headerName() const
+{
+    return fitted(panelNames(), headerRoom(), m_title->fontMetrics());
+}
+
+void StudioDock::refreshHeaderName()
+{
+    // A floating group has handed its strip to the FloatingPanel, so there is
+    // nothing here to read a name off. The bar keeps the one it had — the
+    // section is not empty, it is elsewhere — and `setFloating(false)` asks
+    // again once the strip is back.
+    if (isFloating())
+        return;
+    const QStringList names = panelNames();
+    const QString name = fitted(names, headerRoom(), m_title->fontMetrics());
+    // The whole list on hover, so a `+4` is never a dead end.
+    m_title->setToolTip(names.join(join()));
+    if (m_title->text() == name)
+        return;
+    m_title->setText(name);
+    // And wherever Qt itself names a dock — its own dock-area popup menu — so
+    // the number does not survive anywhere on screen. `m_name` keeps it: the
+    // object names and the saved layouts are keyed on the identity, not on a
+    // title that renames itself when a panel is closed.
+    m_dock->setWindowTitle(name);
+}
+
+bool StudioDock::eventFilter(QObject *watched, QEvent *e)
+{
+    if (watched == m_titleBar && e->type() == QEvent::Resize) {
+        m_laidOut = true;
+        refreshHeaderName();
+    }
+    return QObject::eventFilter(watched, e);
 }
 
 int StudioDock::collapsedHeight() const
@@ -433,9 +568,13 @@ void StudioDock::setFloating(bool on)
         // re-parenting it behind the layout's back leaves the dock holding a
         // pointer to a widget that is no longer in it.
         const QSize was = body->size();
+        // What the group is called, read while it still has a strip to be read
+        // from: the float carries the header the section had, not §11.1's
+        // number (JAN-453).
+        const QString shown = headerName();
         m_dock->setWidget(nullptr);
 
-        m_float = new FloatingPanel(m_name, body, m_floatHost);
+        m_float = new FloatingPanel(m_name, shown, body, m_floatHost);
         connect(m_float, &FloatingPanel::dockRequested, this,
                 [this] { setFloating(false); });
         connect(m_float, &FloatingPanel::closeRequested, this, [this] {
@@ -466,6 +605,8 @@ void StudioDock::setFloating(bool on)
         gone->deleteLater();
         m_dock->show();
         m_dock->raise();
+        // The strip is back under the bar, so the header can name it again.
+        refreshHeaderName();
     }
     Q_EMIT floatingChanged(on);
 }
