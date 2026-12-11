@@ -142,6 +142,7 @@ private Q_SLOTS:
     void theStudioDocksDoNotOverlapEachOther();
     void noStudioPanelAsksForMoreWidthThanTheStudioHas();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
+    void theChromeRoundTheWorkHasTheAirAskedFor();
     void aStudioGroupIsNamedAfterThePanelsItHolds();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
@@ -153,10 +154,13 @@ private Q_SLOTS:
 
     // --- the canvas (parity A and C) ---
     void thePageIsCentredAndFitAtStartUp();
+    void aPublicationOpensWithTheWholePageInTheWindow();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
     void theWheelZoomsWithControlAndScrollsWithout();
     void panningMovesTheView();
+    void aRightDragPansAndARightPressAloneDoesNot();
+    void aRightPressUnderTheThresholdNeverPans();
     void theRulerOriginMoves();
     void theRulersAgreeWithTheCanvas();
     void pageToViewportRoundTrips();
@@ -1203,11 +1207,15 @@ void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
 
         // --- the edge (JAN-270): a wrapper inside the dock with room for a
         // border, because Qt reserves none for one on a QDockWidget itself.
+        // `--region-seam` and no longer `--hairline`: JAN-461 is Jan rejecting
+        // the hairline for the fourth time, and the room reserved here has to
+        // be the width `#dockGroup` actually paints or the band is clipped by
+        // the first child — which is the whole reason this wrapper exists.
         QWidget *body = dock->widget();
         QVERIFY2(body, qPrintable(where));
         QCOMPARE(body->objectName(), QStringLiteral("dockGroup"));
         QVERIFY2(body->layout(), qPrintable(where));
-        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         QCOMPARE(body->layout()->contentsMargins(), QMargins(edge, edge, edge, edge));
 
         // --- the chevron (JAN-270): it is on the group's title bar, which is
@@ -1282,6 +1290,92 @@ void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
     // GRAPHICartist checklist should have been making all along.
     for (QWidget *top : QApplication::topLevelWidgets())
         QVERIFY2(!qobject_cast<FloatingPanel *>(top), qPrintable(top->objectName()));
+}
+
+void TestWindow::theChromeRoundTheWorkHasTheAirAskedFor()
+{
+    // JAN-361, and both halves are Jan's own measurements rather than a
+    // designer's: *"the black gaps between the sections on the right tab need
+    // to be much wider... about 0.5cm"*, and *"the ruler top and left need a
+    // cap between them and the icons"*.
+    //
+    // The first is asserted as a *length* and not as a token value, because the
+    // length is the ask. Three things touch to make the band a person sees —
+    // the upper group's own seam, the separator the dock layout drags, and the
+    // lower group's seam — so a check on any one of them would pass while the
+    // band stayed the wrong width.
+    // Under ModernStyle, because the band is laid out from
+    // PM_DockWidgetSeparatorExtent and that is where the token reaches the
+    // layout — `app.qss`'s `QMainWindow::separator` width paints the band but
+    // reserves nothing, which is the finding in ModernStyle::pixelMetric. The
+    // application installs the style in main(); this suite does not, so a case
+    // that measures the band has to.
+    ModernStyle style;
+    MainWindow w;
+    w.setStyle(&style);
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.studioDocks().size() >= 2);
+    QCOMPARE(style.pixelMetric(QStyle::PM_DockWidgetSeparatorExtent, nullptr, &w),
+             Tokens::px(QStringLiteral("region-studio-gap"), 11));
+
+    QList<QDockWidget *> stacked;
+    for (StudioDock *group : w.studioDocks())
+        stacked.append(group->dockWidget());
+    std::sort(stacked.begin(), stacked.end(), [](QDockWidget *a, QDockWidget *b) {
+        return a->geometry().top() < b->geometry().top();
+    });
+
+    const int dragged = stacked.at(1)->geometry().top()
+                      - stacked.at(0)->geometry().bottom() - 1;
+    QCOMPARE(dragged, Tokens::px(QStringLiteral("region-studio-gap"), 15));
+
+    // Measured from the window down, and not as `dragged + 2 x seam`. That sum
+    // is the obvious one and it is wrong by four pixels: a group's band is
+    // drawn round its `#dockGroup` wrapper and the wrapper sits *below* the
+    // group's title bar, so what follows the separator is the lower group's
+    // title bar, not its border. The sum said 19 while the screen said 15, and
+    // only a pixel scan of a real render caught it — so the band is measured
+    // here as what it is on screen: from the first pixel of the upper group's
+    // bottom seam to the first pixel of the lower group's title bar.
+    QWidget *upper = stacked.at(0)->widget();
+    QVERIFY(upper);
+    QCOMPARE(upper->objectName(), QStringLiteral("dockGroup"));
+    const int seam = Tokens::px(QStringLiteral("region-seam"), 4);
+    const int bandTop = upper->mapTo(&w, QPoint(0, upper->height() - seam)).y();
+
+    QWidget *lowerBar = nullptr;
+    for (StudioDock *group : w.studioDocks())
+        if (group->dockWidget() == stacked.at(1))
+            lowerBar = group->titleBar();
+    QVERIFY(lowerBar);
+    const int bandEnd = lowerBar->mapTo(&w, QPoint(0, 0)).y();
+
+    const double band = bandEnd - bandTop;
+    const double halfACentimetre = 0.5 / 2.54 * 96.0; // 18.9px, stated at 96 dpi
+    QVERIFY2(qAbs(band - halfACentimetre) <= 1.0,
+             qPrintable(QStringLiteral("the band between two Studio groups runs from "
+                                       "y=%1 to y=%2, so it is %3px, and half a "
+                                       "centimetre is %4px")
+                            .arg(bandTop)
+                            .arg(bandEnd)
+                            .arg(band)
+                            .arg(halfACentimetre, 0, 'f', 1)));
+
+    // The cap. A margin and not a border: what fills it is the canvas area's
+    // own background, so the chrome ends where the chrome ends with nothing
+    // drawn to say so. Right and bottom stay at nothing — those edges are the
+    // Studio's own band and the status bar's seam, which are already there.
+    QWidget *area = w.findChild<QWidget *>(QStringLiteral("canvasArea"));
+    QVERIFY(area);
+    QVERIFY(area->layout());
+    const int cap = Tokens::px(QStringLiteral("region-cap"), 4);
+    QCOMPARE(area->layout()->contentsMargins(), QMargins(cap, cap, 0, 0));
+    // And it is spent where it was meant to be: the ruler block starts `cap`
+    // in from the top-left of the canvas area, not against it.
+    QVERIFY2(w.canvas()->mapTo(area, QPoint(0, 0)).x() >= cap,
+             "the canvas is not held off the left edge of its area");
 }
 
 void TestWindow::aStudioGroupIsNamedAfterThePanelsItHolds()
@@ -1592,6 +1686,105 @@ void TestWindow::thePageIsCentredAndFitAtStartUp()
     QVERIFY(canvas->sceneRect().contains(canvas->pageRect()));
 }
 
+void TestWindow::aPublicationOpensWithTheWholePageInTheWindow()
+{
+    // The case above is named "at start up" but calls zoomToFitPage() before it
+    // measures anything, so it pins the zoom it then checks and can say nothing
+    // about the view a publication actually opens at. That is how Jan came to
+    // be looking at a page opening as a strip at 36% in a wide canvas:
+    // MainWindow asks for the default from its constructor, before the window
+    // is shown and the layout has given the canvas a size worth measuring.
+    // Nothing here touches the zoom.
+    //
+    // The *fit* itself has since changed under Jan's own verdict (JAN-361). The
+    // first fix made the opening view fit-width, and he rejected it on sight:
+    // *"Too big now — I have to zoom out to see the whole page"*. So the claim
+    // asserted here is the whole page in the window, which is a stronger thing
+    // to assert than a span, and it is asserted in viewport pixels rather than
+    // as a zoom percentage because a percentage is only ever a proxy for it.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    QVERIFY2(vp->width() > 200,
+             qPrintable(QStringLiteral("viewport is only %1 wide").arg(vp->width())));
+
+    // Measured rather than asserted inside a helper, because QVERIFY2 expands
+    // to a bare `return` and inside a lambda that would leave a failed case
+    // running on.
+    auto onDesk = [canvas] { return canvas->toViewport(canvas->pageRect()); };
+    const double pad = 24;
+
+    // Returns what is wrong, or nothing. A lambda full of QVERIFY2 would record
+    // its failures and then return from the *lambda*, leaving a failed case
+    // running on, so the judgement comes back as a string and the call site
+    // asserts it.
+    auto wrongWith = [&]() -> QString {
+        const QRectF page = onDesk();
+        const QString where = QStringLiteral("page is %1x%2 in a %3x%4 viewport")
+                                  .arg(page.width())
+                                  .arg(page.height())
+                                  .arg(vp->width())
+                                  .arg(vp->height());
+        // The whole of it, both ways, and filling one of the two: a fit that
+        // leaves air on every side is a zoom nobody asked for.
+        if (page.height() > vp->height() + 1 || page.width() > vp->width() + 1)
+            return QStringLiteral("the page is not all in the window — ") + where;
+        if (qAbs(page.height() - (vp->height() - pad)) >= 2
+            && qAbs(page.width() - (vp->width() - pad)) >= 2)
+            return QStringLiteral("the page fills neither side of the window — ") + where;
+        // And in the middle of the window rather than in a corner of it.
+        if (qAbs(page.center().x() - vp->width() / 2.0) >= 2
+            || qAbs(page.center().y() - vp->height() / 2.0) >= 2)
+            return QStringLiteral("the page is not centred — ") + where;
+        return QString();
+    };
+
+    QVERIFY2(wrongWith().isEmpty(), qPrintable(QStringLiteral("on opening: %1")
+                                                   .arg(wrongWith())));
+
+    // Neither bar is showing, because there is no more than the page to see —
+    // Jan's own ask on the same card. `AsNeeded` on its own does not give him
+    // this: the scrollable scene is the page plus a pasteboard margin all
+    // round, so its range is never empty and a fitted page kept a bar down each
+    // side. `updateScrollBars()` decides it from the page.
+    QVERIFY2(!canvas->horizontalScrollBar()->isVisible()
+                 && !canvas->verticalScrollBar()->isVisible(),
+             "a page that fits the window still has scroll bars beside it");
+
+    // Still fitted after a second resize, because nobody has chosen a zoom yet.
+    // This is the Wayland case and not a hypothetical one: the compositor hands
+    // the toplevel its real size in a pass of its own, after the layout has
+    // already settled on one.
+    w.resize(1500, 900);
+    QApplication::processEvents();
+    QVERIFY2(wrongWith().isEmpty(), qPrintable(QStringLiteral("after a resize: %1")
+                                                   .arg(wrongWith())));
+
+    // And once a person has picked a zoom, resizing the window leaves it alone
+    // — the opening fit must never be able to take their view back off them.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(canvas->zoom(), 1.0);
+    w.resize(1320, 840);
+    QApplication::processEvents();
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Last, because it chooses a zoom: the bars come back the moment there is
+    // more than the page to see. The desk stays reachable, and a bar that never
+    // appeared again would be the opposite fault to the one Jan reported.
+    canvas->setZoom(4.0);
+    QApplication::processEvents();
+    QVERIFY2(canvas->horizontalScrollBar()->isVisible()
+                 && canvas->verticalScrollBar()->isVisible(),
+             "a page four times the size of the window has no scroll bars");
+    canvas->zoomToFitPage();
+    QApplication::processEvents();
+    QVERIFY(!canvas->verticalScrollBar()->isVisible());
+}
+
 void TestWindow::zoomCommandsChangeTheZoom()
 {
     MainWindow w;
@@ -1693,6 +1886,113 @@ void TestWindow::panningMovesTheView()
              qPrintable(QStringLiteral("%1 -> %2")
                             .arg(before)
                             .arg(canvas->horizontalScrollBar()->value())));
+}
+
+// =============================================================================
+// JAN-417: right-drag moves the page. Jan, on JAN-412: *"ALSO can you make the
+// right-click drag move the page/document in all the apps"*.
+//
+// Nothing in this canvas answers the right button today -- `mousePressEvent`
+// hands anything that is not the middle or left button to QAbstractScrollArea,
+// which does nothing with it -- so there is no menu here to protect. What there
+// is to get right is the threshold, and the fact that the *press* must not act:
+// the kit is a state machine and PAGEdesigner's copy of it has to be the same
+// state machine as the other seven applications'.
+// =============================================================================
+
+void TestWindow::aRightDragPansAndARightPressAloneDoesNot()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    const int before = canvas->horizontalScrollBar()->value();
+
+    // The Pointer, deliberately: the point of the card is that this works in
+    // every tool rather than only in the one that was already a pan.
+    railButton(&w, QStringLiteral("pointer"))->click();
+    const QPoint from(400, 300);
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    QApplication::processEvents();
+    QCOMPARE(canvas->horizontalScrollBar()->value(), before);   // the press decides nothing
+
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(60 * step / 4, 0));
+    QApplication::processEvents();
+    const int during = canvas->horizontalScrollBar()->value();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(60, 0));
+    QApplication::processEvents();
+
+    // Dragging left scrolls right: the page follows the hand, exactly as the
+    // Hand tool and the middle button already did.
+    QVERIFY2(during > before,
+             qPrintable(QStringLiteral("a right-drag did not pan: %1 -> %2")
+                            .arg(before).arg(during)));
+    QCOMPARE(canvas->horizontalScrollBar()->value(), during);   // and the release held it
+    // It panned by the distance dragged, from where the button went down —
+    // clamped at the end of the bar, which is the bar's business and not this
+    // card's. Written as a clamp rather than as `before + 60` so the case does
+    // not depend on the window the compositor happened to give it.
+    QCOMPARE(during, qMin(before + 60, canvas->horizontalScrollBar()->maximum()));
+
+    // And the right button did not leave the canvas in a drag of its own: a
+    // marquee would have selected whatever the 60px band crossed.
+    QVERIFY2(canvas->selection().isEmpty(), "a right-drag selected something");
+}
+
+void TestWindow::aRightPressUnderTheThresholdNeverPans()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    railButton(&w, QStringLiteral("pointer"))->click();
+
+    // Written off Qt's own threshold rather than a hard-coded 10, because that
+    // is the number the kit asks, and a platform theme is allowed to change it.
+    const int thr = QApplication::startDragDistance();
+    QVERIFY2(thr >= 4, "the platform's drag threshold is too small to test either side of");
+    const int under = (thr - 2) / 2;            // manhattan travel of thr-2
+    const QPoint from(400, 300);
+
+    const int before = canvas->horizontalScrollBar()->value();
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(under, under) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(under, under));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() == before,
+             qPrintable(QStringLiteral("a right-press that wobbled %1px (threshold %2) "
+                                       "panned: %3 -> %4")
+                            .arg(under * 2).arg(thr).arg(before)
+                            .arg(canvas->horizontalScrollBar()->value())));
+
+    // One pixel the other side of the line and it is a pan.
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(thr, thr) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(thr, thr));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() != before,
+             qPrintable(QStringLiteral("a right-drag of %1px (threshold %2) did not pan")
+                            .arg(thr * 2).arg(thr)));
 }
 
 void TestWindow::theRulerOriginMoves()

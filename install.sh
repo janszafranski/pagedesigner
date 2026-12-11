@@ -444,7 +444,17 @@ log "Installing the application"
 # One file is the whole program: the specification, the 398 icons, the design
 # tokens and the 64 typefaces are all compiled in, so nothing in the source
 # tree is read at run time and an installed build is identical to a built one.
-install -Dm755 "$EXE" "$BIN/$ID"
+#
+# Written beside the target and renamed over it, rather than written onto it.
+# `install` opens the destination for writing, and the kernel refuses that with
+# ETXTBSY while the file is being executed — so a plain `install -Dm755` here
+# fails whenever the application happens to be open, which is the ordinary case
+# and not an unlucky one: Jan reinstalls to look at a change, and he looks at it
+# in the window he already has up. A rename inside one directory is atomic and
+# only unlinks the old inode, which a running process keeps for as long as it
+# needs. Measured on JAN-361, where his own window was open at install time.
+install -Dm755 "$EXE" "$BIN/$ID.new-$$"
+mv -f "$BIN/$ID.new-$$" "$BIN/$ID"
 
 log "Installing the shared files"
 # The `.ppp` reader, which is a helper process rather than a second parser —

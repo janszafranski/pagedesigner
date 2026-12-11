@@ -75,8 +75,13 @@ CanvasView::CanvasView(QWidget *parent)
     connect(m_text, &TextEditor::changed, this, &CanvasView::textEditingChanged);
     setMinimumSize(Tokens::px(QStringLiteral("region-canvas-min-w"), 320),
                    Tokens::px(QStringLiteral("region-canvas-min-h"), 240));
-    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
-    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    // The starting policy only; `updateScrollBars()` decides it from here on,
+    // per axis and from the page rather than the scene — see the note there.
+    // With the opening view fitting the page (zoomToDefault) the common case is
+    // a canvas with neither bar, which is two fewer lines of chrome round the
+    // work than this window has ever opened with.
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
     // §13.3's defaults: the four kinds of layout guide on, the two grids off,
     // snapping on over all five targets.
@@ -507,11 +512,57 @@ void CanvasView::updateScrollBars()
     verticalScrollBar()->setRange(0, qMax(0, h - viewport()->height()));
     verticalScrollBar()->setPageStep(viewport()->height());
     verticalScrollBar()->setSingleStep(qMax(1, viewport()->height() / 20));
+
+    // A bar only when there is more than the page to see. Jan, 11 December:
+    // *"when the page width is smaller than the canvas... do not show the
+    // scroll bar. Same for the vertical scroll bar."*
+    //
+    // `ScrollBarAsNeeded` alone does not do it, and the reason is the desk: the
+    // range above is the *scene*, which is the page plus `--pasteboard-margin`
+    // of desk all round it, so it is never empty and a fitted page still had a
+    // bar down each side. The question Jan is asking is about the page, so the
+    // page is what decides — and the desk is still reachable, by the pan drags
+    // and by a bar as soon as a zoom makes the page bigger than the window.
+    //
+    // The policy is read before it is written because setting it relayouts the
+    // scroll area, which resizes the viewport, which comes back through here: a
+    // write on every pass would be an endless one.
+    const QRectF page = pageRect();
+    const auto bar = [](bool fits) {
+        return fits ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded;
+    };
+    const Qt::ScrollBarPolicy wantH = bar(!page.isEmpty()
+                                          && page.width() * s <= viewport()->width());
+    const Qt::ScrollBarPolicy wantV = bar(!page.isEmpty()
+                                          && page.height() * s <= viewport()->height());
+    if (horizontalScrollBarPolicy() != wantH)
+        setHorizontalScrollBarPolicy(wantH);
+    if (verticalScrollBarPolicy() != wantV)
+        setVerticalScrollBarPolicy(wantV);
 }
 
 void CanvasView::resizeEvent(QResizeEvent *event)
 {
     QAbstractScrollArea::resizeEvent(event);
+    // The default view is a function of the viewport, and the view is asked for
+    // it before it has one: MainWindow sets the publication and calls
+    // zoomToDefault() from its constructor, long before the window is shown and
+    // the layout has given the canvas its size. So the opening zoom was
+    // computed against a viewport a few hundred pixels wide and never
+    // recomputed, which is the whole of "the page opens a strip in a wide
+    // canvas" — the fit was working exactly as written on a number that was
+    // wrong by a factor of five.
+    //
+    // Re-fitting on every resize while the default is still owed also covers
+    // the Wayland case, where the compositor hands the toplevel its real size
+    // in a second pass after the layout has already settled on one. It covers
+    // one more pass now that the bars come and go (ScrollBarAsNeeded, in the
+    // constructor): dropping a bar gives the viewport ten pixels back, and the
+    // fit that is then one bar's width short is re-taken rather than left. The
+    // flag is cleared the moment a person chooses a zoom, so this can never
+    // take a view back off them.
+    if (m_defaultZoomPending)
+        fitPageToViewport();
     updateScrollBars();
     Q_EMIT viewChanged();
 }
@@ -526,6 +577,11 @@ void CanvasView::scrollContentsBy(int dx, int dy)
 
 void CanvasView::setZoom(double zoom, const QPoint &anchor)
 {
+    // Cleared before the early return, because asking for the zoom the view is
+    // already at is still a person naming a zoom, and a later resize must not
+    // pull them back to fit-width for having picked it.
+    m_defaultZoomPending = false;
+
     const double next = qBound(kZoomMin, zoom, kZoomMax);
     if (qFuzzyCompare(next, m_zoom))
         return;
@@ -551,6 +607,18 @@ void CanvasView::setZoom(double zoom, const QPoint &anchor)
 
 void CanvasView::zoomToFitPage()
 {
+    // View ▸ Fit Page and the Fit button are a person naming this view, which
+    // zoomToDefault()'s comment already records as deliberately not coming
+    // through it. So it settles the default too — and it has to, even though
+    // the default is now this same fit: a person who asks for Fit Page has
+    // chosen a zoom, and a later resize must leave it where they put it rather
+    // than re-fit it behind them.
+    m_defaultZoomPending = false;
+    fitPageToViewport();
+}
+
+void CanvasView::fitPageToViewport()
+{
     const QRectF page = pageRect();
     if (page.isEmpty())
         return;
@@ -571,6 +639,8 @@ void CanvasView::zoomToFitPage()
 
 void CanvasView::zoomToFitSpread()
 {
+    m_defaultZoomPending = false;
+
     const QRectF layout = layoutRect();
     if (layout.isEmpty())
         return;
@@ -612,6 +682,15 @@ void CanvasView::zoomToFitWidth()
     Q_EMIT viewChanged();
 }
 
+void CanvasView::zoomToDefault()
+{
+    // Set before fitting, not after: the view owes its default from here until
+    // somebody chooses a zoom, and resizeEvent() is what finally pays it once
+    // the viewport is real. See the note there.
+    m_defaultZoomPending = true;
+    fitPageToViewport();
+}
+
 void CanvasView::zoomActualSize()
 {
     setZoom(1.0);
@@ -619,6 +698,8 @@ void CanvasView::zoomActualSize()
 
 void CanvasView::zoomToRect(const QRectF &pageRectIn)
 {
+    m_defaultZoomPending = false;
+
     const QRectF r = pageRectIn.normalized();
     if (r.width() < 0.5 || r.height() < 0.5)
         return;
@@ -1160,6 +1241,25 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // JAN-417: and so does the right button — but a right-press has not decided
+    // yet, so it does nothing at all. It arms a candidate pan; `mouseMoveEvent`
+    // turns that into a pan once the pointer passes the drag threshold, and
+    // `mouseReleaseEvent` replays the whole press as a right-click if it never
+    // did. `m_rightReplay` is that replay, which must fall through below.
+    //
+    // `m_drag == Drag::None` because a right-press *during* somebody else's
+    // drag is not a candidate pan: there is already a gesture in flight, and
+    // hijacking it would be a change to what a chorded press does today.
+    if (event->button() == Qt::RightButton && !m_rightReplay
+        && m_drag == Drag::None) {
+        m_rightPan = RightPan::Armed;
+        m_rightPressViewport = vp;
+        m_rightPanBars = QPoint(horizontalScrollBar()->value(),
+                                verticalScrollBar()->value());
+        m_rightPressMods = event->modifiers();
+        return;
+    }
+
     if (event->button() != Qt::LeftButton) {
         QAbstractScrollArea::mousePressEvent(event);
         return;
@@ -1382,6 +1482,24 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
+
+    // JAN-417: an undecided right-press, deciding. Ahead of every drag handler
+    // because a candidate right-pan is not a drag yet — no tool has been told
+    // anything and none will be if the pointer keeps going.
+    if (m_rightPan != RightPan::None) {
+        const QPoint moved = vp - m_rightPressViewport;
+        if (m_rightPan == RightPan::Armed) {
+            if (moved.manhattanLength() < QApplication::startDragDistance())
+                return;
+            m_rightPan = RightPan::Panning;
+            viewport()->setCursor(Qt::ClosedHandCursor);
+        }
+        // From where the button went down, so a right-drag covers exactly the
+        // ground a middle-drag covers.
+        horizontalScrollBar()->setValue(m_rightPanBars.x() - moved.x());
+        verticalScrollBar()->setValue(m_rightPanBars.y() - moved.y());
+        return;
+    }
 
     if (contentMove(event, page))
         return;
@@ -1726,6 +1844,29 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
+    // JAN-417: the right button comes up and the candidate is settled. A pan
+    // that happened eats the right-click. One that never started is replayed as
+    // the press-and-release pair the canvas would have had.
+    if (m_rightPan != RightPan::None) {
+        const bool panned = m_rightPan == RightPan::Panning;
+        m_rightPan = RightPan::None;
+        if (panned) {
+            applyCursor();
+            return;
+        }
+        const QPointF at(m_rightPressViewport);
+        const QPointF global = event->globalPosition();
+        m_rightReplay = true;
+        QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::RightButton,
+                          Qt::RightButton, m_rightPressMods);
+        mousePressEvent(&press);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::RightButton,
+                            Qt::NoButton, m_rightPressMods);
+        mouseReleaseEvent(&release);
+        m_rightReplay = false;
+        return;
+    }
+
     if (contentRelease(event, toPage(event->position()))) {
         applyCursor();
         return;

@@ -21,6 +21,69 @@ double linearise(int channel)
     return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
 }
 
+/** Which way is away from @a paperColour, as a sign for `step`'s @a n.
+ *
+ *  A step toward the text goes the wrong way exactly when the text and the page
+ *  are the same side of the window — which is a dark scheme, where both are
+ *  above it. Shared by the desk and the seam because they travel together: the
+ *  seam is the far end of the road the desk is walking down. */
+int awayFromPaper(const QColor &window, const QColor &text, const QColor &paperColour)
+{
+    const bool sameSide =
+        (lstar(text) - lstar(window)) * (lstar(paperColour) - lstar(window)) > 0;
+    return sameSide ? -1 : 1;
+}
+
+/** The desk before the seam has had its say — the three rules in `deskColour`'s
+ *  documentation, without the lift. Separated out because `seamColour` is
+ *  derived against the chrome and `deskColour` against the seam, and a lift
+ *  that fed back into the band it was measured from would have no fixed point. */
+QColor deskUnlifted(const QPalette &pal, const QColor &paperColour)
+{
+    const QColor window = pal.color(QPalette::Window);
+    const QColor text = pal.color(QPalette::WindowText);
+    const int away = awayFromPaper(window, text, paperColour);
+
+    for (const int sign : {away, -away}) {
+        for (int n = 1; n <= DeskMaxSteps; ++n) {
+            const QColor desk = step(window, sign * n, text);
+            if (dl(desk, window) >= ToneMinDL && dl(desk, paperColour) >= DeskMinDL)
+                return desk;
+        }
+    }
+
+    // Neither way clears both floors, so there is no desk to be had off this
+    // palette. Hand back the one step away from the paper — the best of a bad
+    // scheme — and let the flat guard's ladder name the palette.
+    return step(window, away, text);
+}
+
+/** @a desk, walked toward @a paperColour until the @a seam drawn on it is
+ *  visible. JAN-461; `Flat::SeamMinDL` carries the argument.
+ *
+ *  Toward the paper rather than toward the text, which is the same direction on
+ *  a dark scheme and the *opposite* one on a light scheme — and the paper is
+ *  the right of the two, because what the desk is being moved away from is the
+ *  deepest colour the scheme has. A step toward white always raises L*, so this
+ *  terminates for every palette; the bound is the mix reaching white, not a
+ *  step budget.
+ *
+ *  The page edge is what stops it rather than a budget, too. A desk walked
+ *  toward the paper is a desk walked toward *being* the paper, and JAN-217 is
+ *  what that costs; the last step that still clears DeskMinDL is kept, which on
+ *  a light scheme is usually no step at all. */
+QColor liftOffSeam(const QColor &desk, const QColor &paperColour, const QColor &seam)
+{
+    QColor lifted = desk;
+    for (int n = 1; dl(lifted, seam) < SeamMinDL && n <= 64; ++n) {
+        const QColor next = step(desk, n, paperColour);
+        if (dl(next, paperColour) < DeskMinDL)
+            break;
+        lifted = next;
+    }
+    return lifted;
+}
+
 } // namespace
 
 int pill(int px)
@@ -54,29 +117,31 @@ double dl(const QColor &a, const QColor &b)
     return std::fabs(lstar(a) - lstar(b));
 }
 
-QColor deskColour(const QPalette &pal, const QColor &paperColour)
+QColor seamColour(const QPalette &pal, const QColor &paperColour)
 {
     const QColor window = pal.color(QPalette::Window);
     const QColor text = pal.color(QPalette::WindowText);
+    const int away = awayFromPaper(window, text, paperColour);
 
-    // Which way is away from the page? A step toward the text goes the wrong
-    // way exactly when the text and the page are the same side of the window.
-    const bool sameSide =
-        (lstar(text) - lstar(window)) * (lstar(paperColour) - lstar(window)) > 0;
-    const int away = sameSide ? -1 : 1;
-
-    for (const int sign : {away, -away}) {
-        for (int n = 1; n <= DeskMaxSteps; ++n) {
-            const QColor desk = step(window, sign * n, text);
-            if (dl(desk, window) >= ToneMinDL && dl(desk, paperColour) >= DeskMinDL)
-                return desk;
-        }
+    // Off the chrome rather than off the desk, because the chrome is what the
+    // band is cut into: every seam in `app.qss` is drawn on the edge of a bar,
+    // a Studio group or a float, and only the ones round the canvas touch the
+    // desk at all. Not in rungs and not capped at DeskMaxSteps — the ladder is
+    // for telling two surfaces apart, and this is the one thing in the look
+    // that is deliberately off the end of it.
+    QColor band = step(window, away, text);
+    for (int n = 1; n <= 64; ++n) {
+        band = step(window, away * n, text);
+        if (dl(band, window) >= SeamMinDL)
+            break;
     }
+    return band;
+}
 
-    // Neither way clears both floors, so there is no desk to be had off this
-    // palette. Hand back the one step away from the paper — the best of a bad
-    // scheme — and let the flat guard's ladder name the palette.
-    return step(window, away, text);
+QColor deskColour(const QPalette &pal, const QColor &paperColour)
+{
+    return liftOffSeam(deskUnlifted(pal, paperColour), paperColour,
+                       seamColour(pal, paperColour));
 }
 
 } // namespace Flat

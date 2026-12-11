@@ -1,6 +1,8 @@
 #include "DesktopTheme.h"
 
 #include "Flat.h"
+#include "Options.h"
+#include "SuiteTheme.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 
@@ -16,10 +18,13 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QStyleHints>
 #include <QTimer>
+#include <QToolButton>
 #include <QWidget>
+
+#include <algorithm>
+#include <cmath>
 
 namespace DesktopTheme {
 
@@ -154,16 +159,6 @@ QString stateHome()
     return envOr("XDG_STATE_HOME", QDir::homePath() + QStringLiteral("/.local/state"));
 }
 
-/** The override, once for the whole suite rather than seven times — the same
- *  argument as one shared recents list. PAGEdesigner joins that file rather
- *  than keeping a preference of its own, so Jan choosing Dark in DRAWartist is
- *  Dark here too. */
-QString settingsPath()
-{
-    return envOr("XDG_DATA_HOME", QDir::homePath() + QStringLiteral("/.local/share"))
-         + QStringLiteral("/justapps/theme.json");
-}
-
 QColor pick(const QHash<QString, QColor> &roles, const QStringList &names)
 {
     for (const QString &n : names) {
@@ -268,6 +263,33 @@ bool desktopPolarity(bool *known)
 
 Mode g_mode = Mode::Auto;
 bool g_modeLoaded = false;
+SuiteTheme::Follower *g_shared = nullptr;
+Notifier *g_notifier = nullptr;
+
+void stateBar(QMenuBar *bar);
+
+/** Marks a menu bar `applyToMenuBar` has taken charge of, so `restyle` can find
+ *  the bars whose tones it has to re-state. A property rather than a type test:
+ *  `BarPalette` lives in this file's anonymous namespace and has no Q_OBJECT to
+ *  be found by. */
+const char *const kGuardedBar = "pagedesigner_barPalette";
+
+/** Keep the `theme` preference in step with @a mode.
+ *
+ *  The shared file is the home of the setting and this is its shadow, so it
+ *  follows every change that passes through the window rather than being the
+ *  thing that was set: `theme` is what a machine with no suite installed reads
+ *  on its next launch, and §14.26's Appearance page shows it. Written only when
+ *  it moved — `savePreferences` rewrites the whole file. */
+void shadow(Mode mode)
+{
+    const QString key = preferenceKey(mode);
+    if (App::preferences().theme == key)
+        return;
+    App::Preferences p = App::preferences();
+    p.theme = key;
+    App::setPreferences(p);
+}
 
 // --------------------------------------------------------------- the follower
 
@@ -322,8 +344,8 @@ public:
             return;
         }
 
-        // Setting the same palette again would still raise
-        // ApplicationPaletteChange and rebuild every computed tone for nothing.
+        // Setting the same palette again would repaint every widget and re-state
+        // every computed tone for nothing.
         QVector<QRgb> mark;
         mark.reserve(roleMap().size());
         for (const RoleMap &entry : roleMap())
@@ -375,6 +397,22 @@ private:
      *  repainted. Setting the same string again is enough to make Qt
      *  re-resolve it.
      *
+     *  The third is the menu bar, and it is the same fault one step further on.
+     *  Its sheet carries *computed* tones — `Flat::tone`, which a stylesheet
+     *  cannot express, because Qt does no arithmetic on `palette()` — so there
+     *  is no `palette()` reference for the pass above to find and re-resolve.
+     *  Re-stating it had been left to `QEvent::ApplicationPaletteChange`
+     *  reaching `BarPalette`, and **that event never arrives at a widget**: on
+     *  Qt 6.12, `QApplication::setPalette` sends it to the application object
+     *  alone, and all a widget sees is `PaletteChange` (39) and `StyleChange`
+     *  (100). Measured on the bar's own filter, which logged 39 and 100 on
+     *  every scheme change and 38 never. So the bar was stated once when the
+     *  window built its menus and then never again: picking Light left the
+     *  whole window light with the menu bar still dark, which is JAN-309's
+     *  `theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections` on its
+     *  pixel check. Done here instead, where the scheme moving is actually
+     *  known rather than inferred from an event.
+     *
      *  **The three are in that order, and the order is worth a factor of two
      *  to three.** `QApplication::setPalette` marks every widget's resolved
      *  palette dirty, and a `setStyleSheet` behind it then has to repolish and
@@ -408,6 +446,9 @@ private:
             const QString sheet = w->styleSheet();
             if (!sheet.isEmpty() && sheet.contains(QStringLiteral("palette(")))
                 w->setStyleSheet(sheet);
+            auto *bar = qobject_cast<QMenuBar *>(w);
+            if (bar && bar->property(kGuardedBar).toBool())
+                stateBar(bar);
         }
     }
 
@@ -428,25 +469,67 @@ void stateBar(QMenuBar *bar)
     const QColor hover = Flat::tone(pal, 1);
     const QString ink = pal.color(QPalette::WindowText).name();
 
+    // This sheet is on the widget, so it beats `app/app.qss` for every property
+    // it names — which means it has to name all of them. JAN-461: `border:none`
+    // here was quietly cancelling the seam under the menu bar that app.qss
+    // draws, and `padding:2px 8px` was leaving the items at the top of a bar
+    // twice their height with 22px of nothing under them. Both are stated here
+    // now, from the same tokens app.qss substitutes.
+    //
+    // The vertical padding is computed rather than written down because the one
+    // thing it has to do is centre the items in `--region-menubar`, and what
+    // that costs depends on the platform face the chrome font resolves to. Half
+    // the slack, less the seam, which is drawn inside the bar's own rect.
+    const int seam = Tokens::px(QStringLiteral("seam"), 2);
+    const int slack = Tokens::px(QStringLiteral("region-menubar"), 48)
+                    - bar->fontMetrics().height() - seam;
+    const int padV = qMax(0, slack / 2);
+    const int padH = Tokens::px(QStringLiteral("space-4"), 8);
+
     // The sheet first, because `darkly` does not read the palette for this
     // bar's background and would go on painting `#1d2027` with the palette
     // corrected under it. Qt writes a sheet's own `background` and `color` back
     // into the widget's palette, which is the other half of why those two roles
     // then read correctly.
     bar->setStyleSheet(
-        QStringLiteral("QMenuBar{background:%1;color:%2;border:none;border-radius:%3px;}"
+        QStringLiteral("QMenuBar{background:%1;color:%2;border:none;"
+                       "border-bottom:%3px solid %4;border-radius:%5px;}"
                        "QMenuBar::item{background:transparent;color:%2;border:none;"
-                       "border-radius:%4px;padding:2px 8px;}"
-                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%5;}")
+                       "border-radius:%6px;padding:%7px %8px;}"
+                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%9;}"
+                       // The appearance toggle is a corner widget, and a corner
+                       // widget is a child of the bar rather than one of its
+                       // items — `QMenuBar::item` does not reach it, so without
+                       // this it is the one thing on the bar still wearing the
+                       // platform style's button. Same ink, same hover, same
+                       // radius as an item, so it reads as part of the bar.
+                       "QMenuBar QToolButton{background:transparent;color:%2;"
+                       "border:none;border-radius:%6px;padding:%7px %8px;}"
+                       "QMenuBar QToolButton:hover,"
+                       "QMenuBar QToolButton:pressed{background:%9;}")
             .arg(body.name(), ink)
+            .arg(seam)
+            .arg(Flat::seamColour(pal).name())
             .arg(Flat::RadiusFlush)
             .arg(Flat::RadiusCard)
+            .arg(padV)
+            .arg(padH)
             .arg(hover.name()));
     bar->setPalette(pal);
 }
 
-/** Keeps a menu bar's palette the application's, however often it is taken, and
- *  re-states its computed tones when the scheme moves. See `applyToMenuBar`. */
+/** Keeps a menu bar's palette the application's, however often the style takes
+ *  it. See `applyToMenuBar`.
+ *
+ *  Only the palette. Re-stating the bar's *computed tones* when the scheme moves
+ *  used to be here too, on `QEvent::ApplicationPaletteChange` — and that event
+ *  never arrives at a widget: on Qt 6.12 `QApplication::setPalette` sends it to
+ *  the application object alone, so a filter on the bar sees `PaletteChange`
+ *  (39) and `StyleChange` (100) and nothing else. Measured, not read: this
+ *  filter logged 39 and 100 on every scheme change in
+ *  `theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections` and 38 not
+ *  once. So that job now belongs to `Follower::restyle`, which knows the scheme
+ *  moved rather than waiting to be told. */
 class BarPalette : public QObject
 {
 public:
@@ -457,8 +540,7 @@ public:
 
     bool eventFilter(QObject *obj, QEvent *ev) override
     {
-        const bool appPalette = ev->type() == QEvent::ApplicationPaletteChange;
-        if (m_busy || (!appPalette && ev->type() != QEvent::PaletteChange))
+        if (m_busy || ev->type() != QEvent::PaletteChange)
             return false;
         auto *bar = qobject_cast<QMenuBar *>(obj);
         if (!bar)
@@ -468,15 +550,8 @@ public:
         // PaletteChange our own setPalette provokes is ignored, so even a style
         // that never agrees costs one setPalette per event and not a recursion.
         m_busy = true;
-        if (appPalette) {
-            // The scheme itself moved, so the bar's two computed tones are
-            // stale. The sheet states them as literals — Qt cannot do
-            // arithmetic on `palette()` inside a stylesheet — which is exactly
-            // why a sheet with a computed tone in it has to be set again.
-            stateBar(bar);
-        } else if (drifted(bar)) {
+        if (drifted(bar))
             bar->setPalette(qApp->palette());
-        }
         m_busy = false;
         return false;
     }
@@ -538,6 +613,22 @@ QString modeLabel(Mode m)
         break;
     }
     return QStringLiteral("Follow desktop");
+}
+
+QString preferenceKey(Mode m)
+{
+    // "system" where the suite says `auto`, and the same two words otherwise.
+    // `Options.cpp` reads anything that is not light or dark as "system", so
+    // this is the spelling that survives a save and a load.
+    return m == Mode::Auto ? QStringLiteral("system") : modeKey(m);
+}
+
+Mode modeFromPreference(const QString &key)
+{
+    // Auto for "system" and for anything else, which is the same answer
+    // `Options.cpp` gives a key it does not recognise: following the desktop is
+    // the default, including the default for nonsense.
+    return modeFromKey(key, Mode::Auto);
 }
 
 // ----------------------------------------------------------------- the scheme
@@ -613,22 +704,79 @@ QPalette paletteFromScheme(const Scheme &scheme, bool *ok)
 
 QColor mirror(const QColor &col)
 {
-    int h = 0;
-    int s = 0;
-    int l = 0;
-    int a = 0;
-    col.getHsl(&h, &s, &l, &a);
-    QColor out;
-    out.setHsl(qMax(0, h), s, 255 - l, a);
+    // L*a*b* and not HSL — the header carries the argument, and `#00003e` is
+    // the evidence. Done here rather than in `Flat` because this is the only
+    // caller: `Flat::lstar` is the forward half of the same transform and is
+    // all the rest of the look needs, so the inverse lives with the one thing
+    // that has to travel backwards through it.
+    const auto toLinear = [](int channel) {
+        const double v = channel / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const auto toChannel = [](double linear) {
+        const double v = std::clamp(linear, 0.0, 1.0);
+        const double encoded =
+            v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
+        return int(std::lround(encoded * 255.0));
+    };
+    // CIE's own epsilon and kappa, as the two directions of one curve.
+    const auto curve = [](double t) {
+        return t > 216.0 / 24389.0 ? std::cbrt(t) : (24389.0 / 27.0 * t + 16.0) / 116.0;
+    };
+    const auto uncurve = [](double t) {
+        const double cubed = t * t * t;
+        return cubed > 216.0 / 24389.0 ? cubed : (116.0 * t - 16.0) / (24389.0 / 27.0);
+    };
 
-    // Back to RGB, and not merely tidiness. QColor's `operator==` compares the
-    // *spec* as well as the channels, so an HSL-spec colour and an RGB-spec one
-    // holding the same #rrggbb are not equal. Every mirrored palette would then
-    // compare unequal to the identical palette read off a widget, which is a
-    // false negative in exactly the comparison the menu-bar guard is built on —
-    // found by that guard's own negative control, where two mirrored rows failed
-    // while printing two colours that read the same.
-    return out.toRgb();
+    // D65, the white point sRGB is defined against.
+    constexpr double Xn = 0.95047;
+    constexpr double Yn = 1.0;
+    constexpr double Zn = 1.08883;
+
+    const QColor rgb = col.toRgb();
+    const double r = toLinear(rgb.red());
+    const double g = toLinear(rgb.green());
+    const double b = toLinear(rgb.blue());
+
+    const double X = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+    const double Y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+    const double Z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+
+    const double fx = curve(X / Xn);
+    const double fy = curve(Y / Yn);
+    const double fz = curve(Z / Zn);
+
+    // The turn itself. a* and b* are carried across untouched, which is what
+    // "the same colour, seen from the other side" means.
+    const double lightness = 100.0 - (116.0 * fy - 16.0);
+    const double aStar = 500.0 * (fx - fy);
+    const double bStar = 200.0 * (fy - fz);
+
+    const double gy = (lightness + 16.0) / 116.0;
+    const double gx = gy + aStar / 500.0;
+    const double gz = gy - bStar / 200.0;
+
+    const double X2 = uncurve(gx) * Xn;
+    const double Y2 = uncurve(gy) * Yn;
+    const double Z2 = uncurve(gz) * Zn;
+
+    // Out of gamut is possible and is handled by the clamp in `toChannel`: a
+    // chroma that fits at one lightness need not fit at its mirror, and the
+    // nearest colour that does fit is the honest answer. It is a clamp per
+    // channel rather than a chroma search because the alternative is a colour
+    // science library for a case that arises on saturated extremes only.
+    const int red = toChannel(3.2404542 * X2 - 1.5371385 * Y2 - 0.4985314 * Z2);
+    const int green = toChannel(-0.9692660 * X2 + 1.8760108 * Y2 + 0.0415560 * Z2);
+    const int blue = toChannel(0.0556434 * X2 - 0.2040259 * Y2 + 1.0572252 * Z2);
+
+    // RGB spec, and not merely tidiness. QColor's `operator==` compares the
+    // *spec* as well as the channels, so a colour built in another space and an
+    // RGB one holding the same #rrggbb are not equal. Every mirrored palette
+    // would then compare unequal to the identical palette read off a widget,
+    // which is a false negative in exactly the comparison the menu-bar guard is
+    // built on — found by that guard's own negative control, where two mirrored
+    // rows failed while printing two colours that read the same.
+    return QColor::fromRgb(red, green, blue, rgb.alpha());
 }
 
 QPalette mirrorPalette(const QPalette &pal)
@@ -710,13 +858,52 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     //  L3  what sits on top of something — cards, menus, popups.
     out.insert(QStringLiteral("surface-chrome"), L(0));
     out.insert(QStringLiteral("surface-panel"), L(1));
+    // The icon bars, and the band round a Studio group, which Jan asked to be
+    // the same grey as each other and not the menu bar's black (JAN-361). L3 is
+    // where `--surface-raised` already sits: a rung away from the window is
+    // what every row of this table means by a surface, and on a dark scheme —
+    // his, and the only polarity his wallpaper produces — away from the window
+    // is lighter, which is the ask. Sharing a rung with `--surface-raised` is
+    // not a collision: a menu over a toolbar is a menu over something that is
+    // the same colour as the bar, and it has `--border-hard` round it.
+    out.insert(QStringLiteral("surface-toolbar"), L(3));
     // The trough a scroll bar runs in is the window's rung, not the panel's, so
     // it reads as recessed under the panel it sits in; the handle is `--border-
     // strong`, three rungs up, which is the separation the screenshot has.
     out.insert(QStringLiteral("surface-sunken"), L(0));
     out.insert(QStringLiteral("surface-hover"), L(2));
     out.insert(QStringLiteral("surface-raised"), L(3));
-    out.insert(QStringLiteral("surface-field"), pal.color(QPalette::Base));
+    // A field's fill is now the *whole* of what tells a text box from the panel
+    // it sits in, because no control is outlined at rest any more (JAN-461).
+    // That makes `QPalette::Base` on its own unsafe to take: a scheme is free
+    // to hand back a Base equal to its Window, and Jan's does — every combo,
+    // spin box and line edit in his window was painting the exact colour of the
+    // surface behind it, and until the outlines came off, the outline was what
+    // hid it.
+    //
+    // So Base is used when it separates and a rung is computed when it does
+    // not. One step **away from the ink**, which is the direction both static
+    // themes already take — `--surface-field` is `--grey-000` on the light one
+    // and `--grey-900` on the dark, lighter and darker than their panels
+    // respectively — and the other way when the palette has no room that way,
+    // which is the same two-pass shape `Flat::deskColour` uses.
+    const auto fieldFill = [&]() {
+        const auto separates = [&](const QColor &c) {
+            return Flat::dl(c, L(0)) >= Flat::ToneMinDL
+                && Flat::dl(c, L(1)) >= Flat::ToneMinDL;
+        };
+        const QColor base = pal.color(QPalette::Base);
+        if (separates(base))
+            return base;
+        for (const int sign : {-1, 1})
+            for (int n = 1; n <= Flat::DeskMaxSteps; ++n)
+                if (const QColor rung = L(sign * n); separates(rung))
+                    return rung;
+        // A scheme with no room in either direction is a scheme whose ink is
+        // the colour of its window; the ladder guard names it.
+        return base;
+    };
+    out.insert(QStringLiteral("surface-field"), fieldFill());
     out.insert(QStringLiteral("surface-active"), pal.color(QPalette::Highlight));
 
     // Borders are a *tone* in this look, not a drawn line: spec R1 says
@@ -732,6 +919,13 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("border"), L(2));
     out.insert(QStringLiteral("border-strong"), L(3));
     out.insert(QStringLiteral("border-focus"), pal.color(QPalette::Highlight));
+
+    // The one edge that is not a rung: the seam between two regions, off the
+    // end of the ladder rather than on it (Flat.h). It was the one chrome
+    // colour missing from this table, which is how a light window ended up
+    // wearing the token file's `#000000` while every surface round it had
+    // followed the scheme — JAN-461's "black bits carried over from dark mode".
+    out.insert(QStringLiteral("border-hard"), Flat::seamColour(pal));
 
     out.insert(QStringLiteral("text"), ink);
     out.insert(QStringLiteral("text-muted"), pal.color(QPalette::PlaceholderText));
@@ -779,54 +973,99 @@ Mode mode()
     g_modeLoaded = true;
 
     // PAGEdesigner's own name first, then the suite's — a session that exports
-    // JUSTA_THEME for the collection should carry this app with it.
+    // JUSTA_THEME for the collection should carry this app with it. Either of
+    // them pins the mode for the run: an override that the next write from
+    // another application could overturn is not an override.
     for (const char *name : {"PAGEDESIGNER_THEME", "JUSTA_THEME"}) {
         const QString env = qEnvironmentVariable(name);
         if (!env.isEmpty()) {
             const Mode m = modeFromKey(env, Mode::Auto);
             if (modeKey(m) == env.trimmed().toLower()) {
                 g_mode = m;
+                SuiteTheme::pinForThisRun();
                 return g_mode;
             }
         }
     }
 
-    QFile f(settingsPath());
-    if (f.open(QIODevice::ReadOnly)) {
-        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-        g_mode = modeFromKey(doc.object().value(QStringLiteral("mode")).toString(),
-                             Mode::Auto);
+    // The collection's one copy of the mode is where it lives (JAN-256,
+    // SuiteTheme.h), so it wins; our own `theme` preference is its shadow, and
+    // is all a machine with no suite installed has.
+    if (const std::optional<Mode> shared = SuiteTheme::read()) {
+        g_mode = *shared;
+        return g_mode;
     }
+    g_mode = modeFromPreference(App::preferences().theme);
     return g_mode;
 }
 
 void setMode(Mode m)
 {
-    if (mode() == m)
-        return;
+    // Before the write, because the write is what the comparison would
+    // otherwise be reading back.
+    const bool moved = mode() != m;
     g_mode = m;
 
-    // Remember the override across launches, for the whole suite. A read-only
-    // home is not worth a dialog: the choice still holds for this launch.
-    const QString path = settingsPath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QSaveFile f(path);
-    if (f.open(QIODevice::WriteOnly)) {
-        QJsonObject o;
-        o.insert(QStringLiteral("mode"), modeKey(m));
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
-        f.commit();
-    }
+    // Through the follower where there is one, so the change coming back
+    // through the watcher is recognised as ours and not reported as somebody
+    // else's. A read-only home is not worth a dialog: the choice still holds
+    // for this launch.
+    if (SuiteTheme::Follower *watcher = shared())
+        watcher->setMode(m);
+    else
+        SuiteTheme::write(m);
+    shadow(m);
 
-    if (g_follower)
+    if (moved && g_follower)
         g_follower->apply();
+
+    // Last, and only when it moved: everything showing the mode now has to be
+    // told, because the watcher will not tell them — it recognised that write
+    // as ours and stayed quiet on purpose.
+    if (moved) {
+        if (Notifier *n = notifier())
+            Q_EMIT n->modeChanged(m);
+    }
+}
+
+Notifier *notifier()
+{
+    if (g_notifier || !qApp)
+        return g_notifier;
+    g_notifier = new Notifier;
+    g_notifier->setParent(qApp);
+    return g_notifier;
 }
 
 void install()
 {
-    if (g_follower || !qApp)
+    if (!qApp)
         return;
-    g_follower = new Follower(qApp);
+    shared();
+    if (!g_follower)
+        g_follower = new Follower(qApp);
+}
+
+SuiteTheme::Follower *shared()
+{
+    if (g_shared || !qApp)
+        return g_shared;
+    g_shared = new SuiteTheme::Follower(qApp);
+    // The other direction, and the one nothing in this build could see before:
+    // a Light or Dark picked in GRAPHICartist or in one of the seven Python
+    // windows while this one is open. Neither `colorSchemeChanged` nor the
+    // scheme file's own watcher says anything about it — both of those are the
+    // *desktop* changing, and a fixed scheme chosen elsewhere is not that.
+    QObject::connect(g_shared, &SuiteTheme::Follower::modeChanged, g_shared, [](Mode m) {
+        if (g_modeLoaded && g_mode == m)
+            return;
+        g_mode = m;
+        g_modeLoaded = true;
+        shadow(m);
+        if (g_follower)
+            g_follower->apply();
+    });
+    return g_shared;
 }
 
 QString describe()
@@ -865,8 +1104,84 @@ QMenu *appearanceMenu(QWidget *parent)
     };
     refresh();
     QObject::connect(menu, &QMenu::aboutToShow, menu, refresh);
+    // And when the mode is set in another "just a..." window, rather than only
+    // the next time this menu is opened: a tick that is only correct once
+    // somebody looks at it cannot be asserted, and a window that followed a
+    // scheme set elsewhere while its menu disagreed would look like a window
+    // that changed itself.
+    if (SuiteTheme::Follower *watcher = shared())
+        QObject::connect(watcher, &SuiteTheme::Follower::modeChanged, menu, refresh);
+    // And when it is set from the menu-bar toggle, which is this window and so
+    // is the half the watcher stays quiet about.
+    if (Notifier *n = notifier())
+        QObject::connect(n, &Notifier::modeChanged, menu, refresh);
     menu->setToolTipsVisible(true);
     return menu;
+}
+
+QWidget *appearanceToggle(QWidget *parent)
+{
+    auto *button = new QToolButton(parent);
+    button->setObjectName(QStringLiteral("appearanceToggle"));
+    button->setAutoRaise(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+
+    // A glyph and the word, not a glyph alone. The three states are a sun, a
+    // moon and a half-disc, and nobody reads a half-disc as "following the
+    // desktop" — the icon is the thing you find again, the word is the thing
+    // you can act on the first time.
+    const auto glyph = [](Mode m) {
+        switch (m) {
+        case Mode::Light:
+            return QStringLiteral("☀");
+        case Mode::Dark:
+            return QStringLiteral("☾");
+        case Mode::Auto:
+            break;
+        }
+        return QStringLiteral("◐");
+    };
+    // Auto → Light → Dark → Auto. Auto is in the cycle rather than being a
+    // thing you can only get back to from the menu: a toggle you can fall out
+    // of and not climb back into is a trap.
+    const auto next = [](Mode m) {
+        switch (m) {
+        case Mode::Auto:
+            return Mode::Light;
+        case Mode::Light:
+            return Mode::Dark;
+        case Mode::Dark:
+            break;
+        }
+        return Mode::Auto;
+    };
+
+    const auto refresh = [button, glyph, next] {
+        const Mode m = mode();
+        button->setText(QStringLiteral("%1  %2").arg(glyph(m), modeLabel(m)));
+        button->setToolTip(QStringLiteral("%1\nClick for %2.")
+                               .arg(describe(), modeLabel(next(m))));
+        // The name is what the picture cannot say, and a bare glyph says
+        // nothing at all to a screen reader.
+        button->setAccessibleName(
+            QStringLiteral("Appearance: %1").arg(modeLabel(m)));
+    };
+    refresh();
+
+    QObject::connect(button, &QToolButton::clicked, button,
+                     [next] { setMode(next(mode())); });
+    // The button does not relabel itself on click: `setMode` says the mode
+    // moved and *that* is what relabels it, by the same path as a change made
+    // from View ▸ Appearance or from another "just a..." window. One way in, so
+    // the two routes cannot drift apart.
+    if (Notifier *n = notifier())
+        QObject::connect(n, &Notifier::modeChanged, button, refresh);
+    if (SuiteTheme::Follower *watcher = shared())
+        QObject::connect(watcher, &SuiteTheme::Follower::modeChanged, button, refresh);
+
+    return button;
 }
 
 void applyToMenuBar(QMenuBar *bar)
@@ -876,13 +1191,11 @@ void applyToMenuBar(QMenuBar *bar)
     stateBar(bar);
 
     // Idempotent: the window re-states its bar whenever it rebuilds its menus,
-    // and a second filter would do the same work twice. Marked with a property
-    // rather than found by type — `BarPalette` lives in this file's anonymous
-    // namespace and has no Q_OBJECT to be found by.
-    static const char *const guarded = "pagedesigner_barPalette";
-    if (!bar->property(guarded).toBool()) {
+    // and a second filter would do the same work twice. The property is also
+    // what `Follower::restyle` finds the bar by when the scheme moves.
+    if (!bar->property(kGuardedBar).toBool()) {
         bar->installEventFilter(new BarPalette(bar));
-        bar->setProperty(guarded, true);
+        bar->setProperty(kGuardedBar, true);
     }
 }
 

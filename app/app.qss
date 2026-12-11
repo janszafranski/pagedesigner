@@ -32,14 +32,25 @@ QDialog {
 
 /* ------------------------------------------------------------------ chrome */
 
+/* JAN-461. The menu bar is the one region whose height is not what it holds:
+ * `--region-menubar` is double what it was, and the items are centred in it.
+ * The edge under it is a seam — a flat band of `--border-hard` — and not the
+ * hairline that was there, which on Jan's near-black scheme was a line he could
+ * not see. */
 QMenuBar {
     background: @surface-chrome;
     color: @text;
-    border-bottom: @@hairline solid @border-subtle;
+    border-bottom: @@seam solid @border-hard;
 }
 
+/* Centred in the doubled bar. `DesktopTheme::stateBar` states the same two
+ * paddings on the bar's own sheet, computed off the chrome font's actual line
+ * height — a widget sheet beats this one, and on a machine with a desktop
+ * scheme to follow that is the sheet the bar wears. This is the arithmetic for
+ * the spec's own 14px chrome text, which is what a machine with nothing to
+ * follow gets. */
 QMenuBar::item {
-    padding: @@space-1 @@space-4;
+    padding: @@space-5 @@space-4;
     background: transparent;
 }
 
@@ -50,7 +61,7 @@ QMenuBar::item:selected {
 QMenu {
     background: @surface-raised;
     color: @text;
-    border: @@hairline solid @border;
+    border: @@seam solid @border-hard;
     padding: @@space-1 0;
 }
 
@@ -74,22 +85,46 @@ QMenu::separator {
     margin: @@space-1 @@space-3;
 }
 
+/* JAN-361. The icon bars are `--surface-toolbar` and the menu bar above them is
+ * not: Jan asked for the bars grey and the menu left black, having looked at
+ * the installed window where all of it was one near-black field with three rows
+ * of icons floating in it. Tokens §3.4 has the rung and the reasoning. */
 QToolBar {
-    background: @surface-chrome;
+    background: @surface-toolbar;
     border: 0;
-    border-bottom: @@hairline solid @border-subtle;
+    border-bottom: @@seam solid @border-hard;
     spacing: @@space-2;
     padding: 0 @@space-4;
 }
 
+/* The Tools rail, down the left edge: its seam is the canvas's own left edge,
+ * which is why it is the wider one.
+ *
+ * The air above the first tool is NOT set here, and this padding does nothing
+ * for the layout — a QToolBar takes its margins from PM_ToolBarItemMargin and
+ * PM_ToolBarFrameWidth and never reads the sheet for them. Measured: the rail
+ * was given `padding: 40px 0 8px 0` and its first tool did not move by one
+ * pixel. `MainWindow::buildToolsRail` is where that air is spent, and its note
+ * is the one to read. This line is left because the two horizontal ends are
+ * conventional and harmless, not because it is doing work. */
 QToolBar[orientation="2"] {
     border-bottom: 0;
-    border-right: @@hairline solid @border-subtle;
+    border-right: @@region-seam solid @border-hard;
     padding: @@space-4 0;
 }
 
+/* A toolbar group is separated by *air*, not by a rule. The width and the
+ * margins are kept and only the fill is dropped: the gap is what separates the
+ * groups, and it is already three times the line's own width.
+ *
+ * This was the most old-fashioned thing left in the window and the easiest to
+ * miss on Jan's scheme, where a `--border-subtle` tick on a near-black bar is
+ * invisible. On the light one the same ticks are a dozen hard vertical rules
+ * across the top of the window — JAN-461's "lines everywhere, rather than the
+ * flat look". A rule between two groups of buttons is chrome drawing its own
+ * layout, which spec R1 is exactly the rejection of. */
 QToolBar::separator {
-    background: @border-subtle;
+    background: transparent;
     width: @@hairline;
     margin: @@space-2 @@space-3;
 }
@@ -101,9 +136,10 @@ QToolButton {
     color: @text;
 }
 
+/* A hover is a fill and nothing else. The outline this used to add was a second
+ * statement of the same thing, and on a light scheme a visible one. */
 QToolButton:hover {
     background: @surface-hover;
-    border-color: @border-subtle;
 }
 
 QToolButton:pressed,
@@ -119,9 +155,11 @@ QToolButton:disabled {
 /* ------------------------------------------------------------------ fields */
 
 /* §2.5. A field at rest is a *tone* on the surface it sits in and nothing
- * else. The hairline is reserved in transparent rather than left out, so that
- * focusing a field cannot reflow the row it is in by a pixel, and it only takes
- * a colour once the caret is actually there.
+ * else — `--surface-field` against `--surface-panel`, which is the same rule
+ * the item views below follow and spec R1's whole claim. The hairline is
+ * reserved in transparent rather than left out, so that focusing a field
+ * cannot reflow the row it is in by a pixel, and it only takes a colour once
+ * the caret is actually there.
  *
  * The resting `@border` these carried is what made the Character panel's font,
  * size and underline controls read as three boxes on a flat field, and the
@@ -129,7 +167,13 @@ QToolButton:disabled {
  * replaced, surviving in the widgets this sheet had not named. `QSpinBox` is
  * named beside `QDoubleSpinBox` for the same reason: a page count is a
  * QSpinBox, and it was keeping Qt's frame while the point size next to it had
- * lost it. */
+ * lost it.
+ *
+ * JAN-461's first pass kept the resting outline on the argument that a field
+ * with no edge is hard to aim at. The light screenshot settles it: a dozen
+ * boxed fields down a property panel is the old-fashioned look Jan is pointing
+ * at, and the same fields on his dark scheme had no visible edge anyway — so
+ * the edge was never what made them aimable, the fill was. */
 QComboBox,
 QLineEdit,
 QSpinBox,
@@ -171,12 +215,13 @@ QDoubleSpinBox:disabled,
 QPlainTextEdit:disabled {
     color: @text-faint;
     background: @surface-sunken;
+    border-color: @surface-sunken;
 }
 
 QComboBox QAbstractItemView {
     background: @surface-raised;
     color: @text;
-    border: @@hairline solid @border;
+    border: @@seam solid @border-hard;
     selection-background-color: @accent;
     selection-color: @text-on-accent;
 }
@@ -318,7 +363,7 @@ QDockWidget {
 QDockWidget::title {
     background: @surface-panel;
     padding: @@space-2 @@space-4;
-    border-bottom: @@hairline solid @border-subtle;
+    border-bottom: @@seam solid @border-hard;
 }
 
 /* A Studio group's own title bar, which replaces the one above: ui/StudioDock.h
@@ -331,7 +376,7 @@ QDockWidget::title {
  * form of `[objectName=...]` to write that with. */
 QWidget[studioTitle="true"], #floatTitle {
     background: @surface-chrome;
-    border-bottom: @@hairline solid @border-subtle;
+    border-bottom: @@seam solid @border-hard;
 }
 
 #panelTitle {
@@ -352,49 +397,75 @@ QToolButton#panelHeaderButton:pressed {
     background: @surface-active;
 }
 
-/* JAN-270: a visible outline round each panel, and a sunken trough in the seam
- * between two of them, so one section can be told from the next.
+/* JAN-270, finished in JAN-461: a visible edge round each Studio group.
  *
- * This is a **deliberate exception** to the flat look's "no border anywhere in
- * the ladder" (UI-SPEC §12.6, app/src/app/Flat.h). Jan asked for a border he
- * could see three times. It stays inside the ladder the flat guard measures —
- * `--border-subtle` is a tone step and not a drawn line — so it reads as a
- * seam rather than as the boxed-in look this replaced.
+ * JAN-270 drew it as a `--border-subtle` hairline, which kept it inside the
+ * tone ladder — and that is exactly what failed. On Jan's own scheme a rung is
+ * a couple of L* and a 1px line of it, seen across a 272px panel against a
+ * near-black desk, is not an edge anybody can see. He asked a fourth time, with
+ * the screenshot marked up: *wider borders on right tab, flat black borders and
+ * not outlines*.
+ *
+ * So it is now `--region-seam` of `--border-hard` — a 4px flat band. It is off
+ * the end of the tone ladder rather than on it: a band of joinery round a
+ * region is a different thing from a line drawn round a widget, which is what
+ * the ladder rule is about. It is still a *tone* of the live scheme, though,
+ * and not a literal black — black on near-white chrome is an outlined window,
+ * which is JAN-461's second pass. UI-SPEC §12.6 and `app/src/app/Flat.h` carry
+ * the amendment; the desk is held clear of the band (tokens §3.8) so it reads.
  *
  * Drawn on the wrapper and not on the QDockWidget because Qt reserves no
  * layout space for a stylesheet border on one; MainWindow::buildStudio puts
- * the 1px margin there for it. */
+ * the matching margin there for it.
+ *
+ * JAN-361 takes it off black and onto `--surface-toolbar`: *"make the borders
+ * inside the right tab the same grey"* as the icon bars. It is the same width
+ * and the same joinery; it is the colour that changed, and it changed to the
+ * colour Jan named. */
 #dockGroup {
     background: @surface-panel;
-    border: @@hairline solid @border-subtle;
+    border: @@region-seam solid @surface-toolbar;
 }
 
-/* The seam the dock layout drags: a trough rather than a gap, which is what
- * makes it look grabbable. */
+/* The seam the dock layout drags, and the band between two groups in one
+ * gesture, so the Studio reads as three stacked panels rather than one
+ * scrolling field. It still lights up under the pointer, which is what says it
+ * is grabbable.
+ *
+ * `--region-studio-gap` and not `--region-seam`: with each group's own band
+ * either side of it this is the 19px — 0.5 cm at 96 dpi — that Jan asked for,
+ * and the tokens §5.3 note has that arithmetic and why widening the seam
+ * itself would have been the wrong edit. */
 QMainWindow::separator {
-    background: @surface-sunken;
-    width: @@space-2;
-    height: @@space-2;
+    background: @surface-toolbar;
+    width: @@region-studio-gap;
+    height: @@region-studio-gap;
 }
 
 QMainWindow::separator:hover {
-    background: @accent-wash;
+    background: @accent;
 }
 
 /* §12.1's float: a frameless child of the canvas area, not a window — a
  * Wayland client cannot place its own toplevels, and ui/StudioDock.h has the
- * measurement (JAN-269). It needs the hairline as its whole edge, so this is
- * `--border` rather than the group's `--border-subtle`: it sits over the page
- * and not against another chrome surface. */
+ * measurement (JAN-269). A float needs its edge more than a docked group does,
+ * because what is behind it is the page rather than another chrome surface, so
+ * it wears the same `--region-seam` band and not a thinner one.
+ *
+ * It keeps `--border-hard` where the docked group has gone grey (JAN-361): a
+ * group in the dock is bordered against the chrome either side of it, and a
+ * float is bordered against the *desk*, which on Jan's scheme is lifted to
+ * within a rung of `--surface-toolbar` — a grey edge there would be no edge at
+ * all. Same band, different field to be seen against. */
 #floatingPanel {
     background: @surface-panel;
-    border: @@hairline solid @border;
+    border: @@region-seam solid @border-hard;
 }
 
 QTabWidget::pane {
     background: @surface-panel;
     border: 0;
-    border-top: @@hairline solid @border-subtle;
+    border-top: @@seam solid @border-hard;
 }
 
 QTabBar {
@@ -445,7 +516,11 @@ QScrollArea {
  * `alternate-background-color` is deliberately absent, and tst_theme's
  * `listsAreOneColourTheirWholeLength` measures that it stays absent: it would
  * stripe a list back from the sheet even with AlternateBase equal to Base in
- * the palette. */
+ * the palette.
+ *
+ * The hairline this used to draw was the second edge Jan was pointing at in
+ * JAN-461. The black `--region-seam` seams are for *regions*, and a list is
+ * not one — that is the line this sheet draws between the two rules. */
 QAbstractItemView {
     background: @surface-field;
     color: @text;
@@ -569,7 +644,7 @@ QSplitter::handle:hover {
 QStatusBar {
     background: @surface-chrome;
     color: @text-muted;
-    border-top: @@hairline solid @border-subtle;
+    border-top: @@seam solid @border-hard;
 }
 
 QStatusBar::item {
@@ -586,16 +661,40 @@ QStatusBar QLabel {
 QLabel#hintBar {
     background: @surface-sunken;
     color: @text-muted;
-    border-top: @@hairline solid @border-subtle;
+    border-top: @@seam solid @border-hard;
 }
 
 /* ------------------------------------------------------------------ canvas */
 
 /* The canvas paints itself from tokens directly — see CanvasView::paintEvent —
- * so this only has to stop Qt drawing a frame round it. */
+ * so this only has to stop Qt drawing a frame round it.
+ *
+ * JAN-461: and it draws **no edge of its own**. Every side of the canvas is
+ * already a seam belonging to the region next to it — the context
+ * toolbar's bottom, the Tools rail's right, the Studio dock's own band, the
+ * status bar's top — and the only line inside the canvas's own rect is the
+ * ruler's, which keeps it (`ui/Ruler.cpp`). An outline here on top of those was
+ * the doubled edge Jan marked up. */
 CanvasView {
     border: 0;
-    border-right: @@hairline solid @border-subtle;
+}
+
+/* The cap, JAN-361: *"the ruler top and left need a cap between them and the
+ * icons"*. The rulers used to start in the pixel below the context toolbar and
+ * the pixel beside the Tools rail, so a strip of numerals read as one more row
+ * of chrome. `MainWindow::buildCanvasArea` holds `--region-cap` back off the
+ * top and left of the ruler block as a layout margin; this is what shows
+ * through it.
+ *
+ * `--border-hard` and not the bars' own grey, which is what it was for one
+ * build and measured wrong: a grey cap under a grey toolbar is not a cap, it is
+ * a toolbar 4px taller. This is a seam between the chrome and the work, which
+ * is the one thing `--border-hard` is for, and it widens the band the menu
+ * bar's own underside already draws rather than introducing a fourth idea.
+ * Against the grey bars it now reads; it would not have against the near-black
+ * ones it was asked for on. */
+#canvasArea {
+    background: @border-hard;
 }
 
 /* A line until it is pointed at (tokens §5.2). The bar's extent is
@@ -650,9 +749,16 @@ QScrollBar::sub-page {
     width: 0;
 }
 
+/* A tooltip floats over the page rather than sitting against another chrome
+ * surface, so it keeps an edge for the same reason `#floatingPanel` and the
+ * combo popup do. `--border-hard` and not `--border`, because
+ * `noControlIsOutlinedAtRest` is right to refuse the second: a line at rest is
+ * a region seam, a focus ring or an active state, and this one is a seam
+ * between the tip and whatever it is covering. A hairline of it rather than
+ * the full `--seam` band — the tip needs a definite edge, not a thick one. */
 QToolTip {
     background: @surface-raised;
     color: @text;
-    border: @@hairline solid @border;
+    border: @@hairline solid @border-hard;
     padding: @@space-2 @@space-3;
 }

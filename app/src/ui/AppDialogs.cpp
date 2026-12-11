@@ -4,6 +4,7 @@
 #include "../app/Build.h"
 #include "../app/Collection.h"
 #include "../app/Fonts.h"
+#include "../app/SuiteTheme.h"
 #include "../app/Update.h"
 #include "../asset/Assets.h"
 #include "../asset/Templates.h"
@@ -315,6 +316,12 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
         {"My designs", Asset::myDesignsPath()},
         {"Bundled fonts", App::Fonts::sessionFontDirectory()},
         {"Dictionaries", Text::Hyphenator::searchPaths().join(QStringLiteral("\n"))},
+        // The one row that is not under an XDG root and not ours alone: the
+        // colour-scheme mode, shared with the rest of the collection (JAN-256,
+        // app/src/app/SuiteTheme.h). "Which file is my theme actually in" is
+        // exactly the kind of question this page exists to answer, and the
+        // answer being somewhere else is the whole point of it.
+        {"Colour scheme (shared with the collection)", SuiteTheme::path()},
     };
     for (const auto &row : rows) {
         auto *box = new QGroupBox(QString::fromLatin1(row.what), places);
@@ -328,7 +335,10 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     placesLayout->addWidget(new QLabel(
         QStringLiteral("These follow your session's XDG directories rather than $HOME, "
                        "which is why they are listed: an application that guessed would "
-                       "come up empty on a session like yours."),
+                       "come up empty on a session like yours. The colour scheme is the "
+                       "one exception, and deliberately: it is under $HOME because that "
+                       "is where the rest of the \"just a…\" collection keeps it, and "
+                       "sharing one file with them is the point of it."),
         places));
     placesLayout->addStretch(1);
     tabs->addTab(places, QStringLiteral("Where"));

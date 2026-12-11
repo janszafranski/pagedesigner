@@ -2,12 +2,17 @@
 
 #include <QColor>
 #include <QHash>
+#include <QObject>
 #include <QPalette>
 #include <QString>
 
 class QMenu;
 class QMenuBar;
 class QWidget;
+
+namespace SuiteTheme {
+class Follower;
+}
 
 // Jan's desktop scheme, read from the file the desktop actually writes.
 //
@@ -40,6 +45,13 @@ class QWidget;
 // guides, handles, nodes, marks, the page itself — are deliberately *not* in the
 // override, because they are the work rather than the window. Flatten the
 // window, never the work (spec R10).
+//
+// **Where the choice is kept.** Not here, and not ours alone: the Follow
+// desktop / Light / Dark *mode* is one setting for the whole collection, in
+// `~/.local/share/justapps/theme.json` — see `SuiteTheme.h` for the file, and
+// JAN-256 for the decision. This file is what a mode means and what a window
+// does about it; that one is where it is written down and how a scheme picked
+// in another "just a..." window reaches this one.
 namespace DesktopTheme {
 
 /** Follow the desktop, or override it. Auto is the default and the point:
@@ -51,10 +63,23 @@ enum class Mode {
 };
 
 /** 'auto' / 'light' / 'dark', and back. The strings are the suite's, because
- *  the saved file is shared with it. */
+ *  the saved file is shared with it — `SuiteTheme.h`, and this is the only
+ *  place a mode is ever spelled for that file. */
 QString modeKey(Mode mode);
 Mode modeFromKey(const QString &key, Mode fallback = Mode::Auto);
 QString modeLabel(Mode mode);
+
+/** The `theme` preference's spelling of a mode, and back: "system", "light" or
+ *  "dark" (§14.26's Appearance page).
+ *
+ *  A second vocabulary for the same three values, which is not something to be
+ *  pleased about — but the preference is the key Jan's `PAGEdesigner.conf`
+ *  already has and renaming it would lose his setting (docs/CARRY-OVER.md §4,
+ *  JAN-279). "system" ⇄ `auto` is the whole of the mapping and it is the half
+ *  that can go wrong silently: "system" written into the shared file would read
+ *  as nonsense to the other seven applications, which fall back to `auto`. */
+QString preferenceKey(Mode mode);
+Mode modeFromPreference(const QString &key);
 
 /** The file the desktop writes its live scheme into.
  *
@@ -87,13 +112,28 @@ bool isDark(const QColor &window);
  *  scheme carries no window colour — the one role the rest is hung off. */
 QPalette paletteFromScheme(const Scheme &scheme, bool *ok = nullptr);
 
-/** @a col with its lightness mirrored, hue and saturation untouched.
+/** @a col turned over about mid-grey: its CIE L* becomes `100 - L*`, and its
+ *  hue and colourfulness (a*, b*) are left exactly where they were.
  *
  *  Only for an explicit Light/Dark override the scheme on disk cannot answer —
  *  Jan asking for a dark app on a light desktop. Doing it uniformly to every
  *  role is the point: mirroring lightness mirrors luminance, so a contrast pair
  *  the scheme designed (primary against onPrimary) stays a contrast pair
- *  instead of being replaced by a colour this file invented. */
+ *  instead of being replaced by a colour this file invented.
+ *
+ *  **In L\*a\*b\* and not in HSL** (JAN-461). HSL's `S` is not a colourfulness:
+ *  it is a fraction of the room left at that lightness, so the same `S` means
+ *  something different at each end of the range. Jan's accent is a pale
+ *  periwinkle, `#c2c1ff`, and a pale tint is `S` at or near the maximum — which
+ *  on the dark side of the turn is a *fully saturated* deep colour. Mirroring
+ *  it in HSL gave `#00003e`: the right hue, the right chroma in bytes, and to
+ *  the eye a black. That was his light window's selection colour, its focus
+ *  ring, its checked tool and half its icons — "black bits I assume are carried
+ *  over from the dark mode", and he was right about where they came from. The
+ *  same turn in L\*a\*b\* lands on `#252c5d`, which is a navy and reads as one.
+ *
+ *  A neutral is unaffected either way, so the chrome this mostly feeds — the
+ *  grey ladder — moves by two or three values at most. */
 QColor mirror(const QColor &col);
 QPalette mirrorPalette(const QPalette &pal);
 
@@ -116,14 +156,58 @@ Resolved resolve(Mode mode);
 QHash<QString, QColor> overridesFor(const QPalette &pal);
 
 /** The mode in force before any menu choice. `PAGEDESIGNER_THEME` or
- *  `JUSTA_THEME` wins for one launch; otherwise whatever was last chosen from
- *  the menu; otherwise Auto, because following the desktop is the default. */
+ *  `JUSTA_THEME` wins for one launch; otherwise the collection's shared
+ *  `theme.json`, which is where the mode lives (`SuiteTheme.h`); otherwise our
+ *  own `theme` preference, which is that file's shadow and all a machine with
+ *  no suite installed has; otherwise Auto, because following the desktop is the
+ *  default. */
 Mode mode();
+
+/** Set it, and remember it in both the places it belongs: the collection's
+ *  shared `theme.json`, which moves the other seven applications, and the
+ *  `theme` preference, which is read on a machine where that file does not
+ *  exist. Repaints an open window rather than waiting for the next launch. */
 void setMode(Mode mode);
 
-/** Follow the desktop from now on, and keep following it. Call once, before any
- *  window. Idempotent; the follower is parented to the application. */
+/** Says so whenever the mode in force changes, *including* a change made in
+ *  this process.
+ *
+ *  `SuiteTheme::Follower::modeChanged` deliberately stays quiet for a write
+ *  this process made — it has to, or picking Dark here would come back through
+ *  the watcher as somebody else picking Dark and the two would chase each
+ *  other. That is right for anything which *reacts* to the mode and wrong for
+ *  anything which *displays* it: a control showing the mode needs both halves
+ *  or it sits in the corner of the window naming a mode the window has already
+ *  left. `appearanceMenu` papers over the gap by re-reading on `aboutToShow`,
+ *  which a menu can do because it is only ever seen while opening; a button on
+ *  the menu bar is on screen the whole time and cannot.
+ *
+ *  Connect to this *and* to the Follower's signal to catch both directions. */
+class Notifier : public QObject
+{
+    Q_OBJECT
+
+Q_SIGNALS:
+    void modeChanged(Mode mode);
+};
+
+/** The notifier, created on first use. Null only before there is a
+ *  QApplication, like everything else parented to it here. */
+Notifier *notifier();
+
+/** Follow the desktop from now on, and keep following it — and follow the
+ *  collection's shared mode file too, so a scheme picked in another "just a..."
+ *  window reaches this one. Call once, before any window. Idempotent; both
+ *  followers are parented to the application. */
 void install();
+
+/** The shared file's follower, created on first use. Null only before there is
+ *  a QApplication.
+ *
+ *  Public so a test can drive it with `check()` rather than waiting on a
+ *  QFileSystemWatcher, which is not synchronous — a test that waited on one
+ *  would be a test that sometimes waits forever. */
+SuiteTheme::Follower *shared();
 
 /** One line: which mode is in force, what it resolved to, and from where — so
  *  "it is still grey" can be read off the menu instead of out of a debugger. */
@@ -132,6 +216,19 @@ QString describe();
 /** A Follow desktop / Light / Dark submenu, already wired. Returned rather than
  *  inserted, so the caller puts it where its own menus make sense. */
 QMenu *appearanceMenu(QWidget *parent);
+
+/** The same three modes as one button, for the far end of the menu bar: it
+ *  shows the mode in force and a click advances to the next (JAN-461).
+ *
+ *  View ▸ Appearance already sets the mode and keeps doing so — this is not a
+ *  second way to decide, it is the same `setMode()` with a shorter path to it.
+ *  It exists because trying a scheme on is an *iterative* act: Jan's reason for
+ *  asking was to see the window in light, which means light, dark, light again,
+ *  and three menu levels each time is three levels too many.
+ *
+ *  Like the menu, it re-reads the mode when another "just a..." window sets it,
+ *  so the button cannot sit there naming a mode the window is no longer in. */
+QWidget *appearanceToggle(QWidget *parent);
 
 /** The window's menu bar, on the ladder and following the scheme (JAN-218).
  *

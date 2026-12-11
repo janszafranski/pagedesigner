@@ -85,8 +85,8 @@ struct DockGroup
 };
 
 /** A panel that does not live in a dock at all — §16.7's three browsers.
- *  Assets, the Gallery and How To each want 320-420px, and three of those in a
- *  272px dock would make the dock too wide for the canvas, so they open over
+ *  Assets, the Gallery and How To each want 400px and up, and three of those
+ *  in the Studio dock would make it too wide for the canvas, so they open over
  *  the canvas and can be pinned. */
 struct RailPanel
 {
