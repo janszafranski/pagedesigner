@@ -671,6 +671,9 @@ private:
     int m_multiRows = 1;
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
+    /** The view has been asked for its default but has not had a viewport worth
+     *  measuring yet, so resizeEvent() re-fits until a person picks a zoom. */
+    bool m_defaultZoomPending = false;
     QPointF m_rulerOrigin;
     ViewMode m_viewMode = ViewMode::Page;
     mutable bool m_layoutDirty = true;

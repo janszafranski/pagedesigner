@@ -150,6 +150,7 @@ private Q_SLOTS:
 
     // --- the canvas (parity A and C) ---
     void thePageIsCentredAndFitAtStartUp();
+    void aPublicationOpensTheWidthOfTheDesk();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
     void theWheelZoomsWithControlAndScrollsWithout();
@@ -1551,6 +1552,60 @@ void TestWindow::thePageIsCentredAndFitAtStartUp()
     // The pasteboard surrounds the page rather than the page sitting in a
     // corner (parity A, "pasteboard around the page").
     QVERIFY(canvas->sceneRect().contains(canvas->pageRect()));
+}
+
+void TestWindow::aPublicationOpensTheWidthOfTheDesk()
+{
+    // The case above is named "at start up" but calls zoomToFitPage() before it
+    // measures anything, so it pins the zoom it then checks and can say nothing
+    // about the view a publication actually opens at. That is how Jan came to
+    // be looking at a page opening as a strip at 36% in a wide canvas: the
+    // opening zoom is fit-width of the viewport, and MainWindow asks for it
+    // from its constructor, before the window is shown and the layout has given
+    // the canvas a size worth measuring. Nothing here touches the zoom.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    QVERIFY2(vp->width() > 200,
+             qPrintable(QStringLiteral("viewport is only %1 wide").arg(vp->width())));
+
+    // Fit-width leaves 24px of desk, so the page spans the rest of it. Asserted
+    // against the viewport the window actually ended up with rather than
+    // against a zoom figure, because "the width of the desk" is the claim and a
+    // zoom percentage is only ever a proxy for it.
+    // The span is measured rather than asserted inside a helper, because
+    // QVERIFY2 expands to a bare `return` and inside a lambda that would leave
+    // a failed case running on.
+    auto deskSpan = [canvas] { return canvas->toViewport(canvas->pageRect()).width(); };
+    const double pad = 24;
+
+    QVERIFY2(qAbs(deskSpan() - (vp->width() - pad)) < 2,
+             qPrintable(QStringLiteral("on opening: page is %1 wide in a %2 viewport")
+                            .arg(deskSpan())
+                            .arg(vp->width())));
+
+    // Still fitted after a second resize, because nobody has chosen a zoom yet.
+    // This is the Wayland case and not a hypothetical one: the compositor hands
+    // the toplevel its real size in a pass of its own, after the layout has
+    // already settled on one.
+    w.resize(1500, 900);
+    QApplication::processEvents();
+    QVERIFY2(qAbs(deskSpan() - (vp->width() - pad)) < 2,
+             qPrintable(QStringLiteral("after a resize: page is %1 wide in a %2 viewport")
+                            .arg(deskSpan())
+                            .arg(vp->width())));
+
+    // And once a person has picked a zoom, resizing the window leaves it alone
+    // — the opening fit must never be able to take their view back off them.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(canvas->zoom(), 1.0);
+    w.resize(1320, 840);
+    QApplication::processEvents();
+    QCOMPARE(canvas->zoom(), 1.0);
 }
 
 void TestWindow::zoomCommandsChangeTheZoom()

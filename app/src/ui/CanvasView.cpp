@@ -512,6 +512,22 @@ void CanvasView::updateScrollBars()
 void CanvasView::resizeEvent(QResizeEvent *event)
 {
     QAbstractScrollArea::resizeEvent(event);
+    // The default view is a function of the viewport's width, and the view is
+    // asked for it before it has one: MainWindow sets the publication and calls
+    // zoomToDefault() from its constructor, long before the window is shown and
+    // the layout has given the canvas its size. So the opening zoom was
+    // computed against a viewport a few hundred pixels wide and never
+    // recomputed, which is the whole of "the page opens a strip in a wide
+    // canvas" — fit-width was working exactly as written on a number that was
+    // wrong by a factor of five.
+    //
+    // Re-fitting on every resize while the default is still owed also covers
+    // the Wayland case, where the compositor hands the toplevel its real size
+    // in a second pass after the layout has already settled on one. The flag is
+    // cleared the moment a person chooses a zoom, so this can never take a view
+    // back off them.
+    if (m_defaultZoomPending)
+        zoomToFitWidth();
     updateScrollBars();
     Q_EMIT viewChanged();
 }
@@ -526,6 +542,11 @@ void CanvasView::scrollContentsBy(int dx, int dy)
 
 void CanvasView::setZoom(double zoom, const QPoint &anchor)
 {
+    // Cleared before the early return, because asking for the zoom the view is
+    // already at is still a person naming a zoom, and a later resize must not
+    // pull them back to fit-width for having picked it.
+    m_defaultZoomPending = false;
+
     const double next = qBound(kZoomMin, zoom, kZoomMax);
     if (qFuzzyCompare(next, m_zoom))
         return;
@@ -551,6 +572,11 @@ void CanvasView::setZoom(double zoom, const QPoint &anchor)
 
 void CanvasView::zoomToFitPage()
 {
+    // View ▸ Fit Page and the Fit button are a person naming this view, which
+    // zoomToDefault()'s comment already records as deliberately not coming
+    // through it. So it settles the default too.
+    m_defaultZoomPending = false;
+
     const QRectF page = pageRect();
     if (page.isEmpty())
         return;
@@ -571,6 +597,8 @@ void CanvasView::zoomToFitPage()
 
 void CanvasView::zoomToFitSpread()
 {
+    m_defaultZoomPending = false;
+
     const QRectF layout = layoutRect();
     if (layout.isEmpty())
         return;
@@ -614,6 +642,10 @@ void CanvasView::zoomToFitWidth()
 
 void CanvasView::zoomToDefault()
 {
+    // Set before fitting, not after: the view owes its default from here until
+    // somebody chooses a zoom, and resizeEvent() is what finally pays it once
+    // the viewport is real. See the note there.
+    m_defaultZoomPending = true;
     zoomToFitWidth();
 }
 
@@ -624,6 +656,8 @@ void CanvasView::zoomActualSize()
 
 void CanvasView::zoomToRect(const QRectF &pageRectIn)
 {
+    m_defaultZoomPending = false;
+
     const QRectF r = pageRectIn.normalized();
     if (r.width() < 0.5 || r.height() < 0.5)
         return;
