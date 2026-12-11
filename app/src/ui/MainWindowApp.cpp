@@ -49,6 +49,7 @@
 #include <QPointer>
 #include <QScreen>
 #include <QToolBar>
+#include <QToolButton> // FloatingPanel::dockButton() returns one, and hides it
 #include <QTimer>
 #include <QUrl>
 
@@ -455,12 +456,18 @@ bool MainWindow::showStartupAssistant()
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     });
 
+    // The size it wants, read **before** the panel takes it into a layout: once
+    // it is a body widget its geometry is the layout's to set, so asking it
+    // afterwards asks the wrong question and can answer with a child widget's
+    // default rather than the 960×620 its constructor chose.
+    const QSize want = assistant.size();
+
     auto *panel = new FloatingPanel(assistant.windowTitle(), &assistant, m_canvasArea);
     // There is no dock for the welcome screen to go back into; Close is the
     // only thing its title bar has to offer, and it means "Not now".
     panel->dockButton()->hide();
     connect(panel, &FloatingPanel::closeRequested, &assistant, &QDialog::reject);
-    const QRect placed = welcomePlaceIn(m_canvasArea, m_canvas, assistant.size(),
+    const QRect placed = welcomePlaceIn(m_canvasArea, m_canvas, want,
                                         panel->minimumSizeHint());
     panel->setFloatGeometry(placed);
     panel->show();
