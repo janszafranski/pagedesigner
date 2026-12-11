@@ -1165,6 +1165,25 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // JAN-417: and so does the right button — but a right-press has not decided
+    // yet, so it does nothing at all. It arms a candidate pan; `mouseMoveEvent`
+    // turns that into a pan once the pointer passes the drag threshold, and
+    // `mouseReleaseEvent` replays the whole press as a right-click if it never
+    // did. `m_rightReplay` is that replay, which must fall through below.
+    //
+    // `m_drag == Drag::None` because a right-press *during* somebody else's
+    // drag is not a candidate pan: there is already a gesture in flight, and
+    // hijacking it would be a change to what a chorded press does today.
+    if (event->button() == Qt::RightButton && !m_rightReplay
+        && m_drag == Drag::None) {
+        m_rightPan = RightPan::Armed;
+        m_rightPressViewport = vp;
+        m_rightPanBars = QPoint(horizontalScrollBar()->value(),
+                                verticalScrollBar()->value());
+        m_rightPressMods = event->modifiers();
+        return;
+    }
+
     if (event->button() != Qt::LeftButton) {
         QAbstractScrollArea::mousePressEvent(event);
         return;
@@ -1387,6 +1406,24 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
     Q_EMIT pointerMoved(page);
+
+    // JAN-417: an undecided right-press, deciding. Ahead of every drag handler
+    // because a candidate right-pan is not a drag yet — no tool has been told
+    // anything and none will be if the pointer keeps going.
+    if (m_rightPan != RightPan::None) {
+        const QPoint moved = vp - m_rightPressViewport;
+        if (m_rightPan == RightPan::Armed) {
+            if (moved.manhattanLength() < QApplication::startDragDistance())
+                return;
+            m_rightPan = RightPan::Panning;
+            viewport()->setCursor(Qt::ClosedHandCursor);
+        }
+        // From where the button went down, so a right-drag covers exactly the
+        // ground a middle-drag covers.
+        horizontalScrollBar()->setValue(m_rightPanBars.x() - moved.x());
+        verticalScrollBar()->setValue(m_rightPanBars.y() - moved.y());
+        return;
+    }
 
     if (contentMove(event, page))
         return;
@@ -1731,6 +1768,29 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
+    // JAN-417: the right button comes up and the candidate is settled. A pan
+    // that happened eats the right-click. One that never started is replayed as
+    // the press-and-release pair the canvas would have had.
+    if (m_rightPan != RightPan::None) {
+        const bool panned = m_rightPan == RightPan::Panning;
+        m_rightPan = RightPan::None;
+        if (panned) {
+            applyCursor();
+            return;
+        }
+        const QPointF at(m_rightPressViewport);
+        const QPointF global = event->globalPosition();
+        m_rightReplay = true;
+        QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::RightButton,
+                          Qt::RightButton, m_rightPressMods);
+        mousePressEvent(&press);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::RightButton,
+                            Qt::NoButton, m_rightPressMods);
+        mouseReleaseEvent(&release);
+        m_rightReplay = false;
+        return;
+    }
+
     if (contentRelease(event, toPage(event->position()))) {
         applyCursor();
         return;
