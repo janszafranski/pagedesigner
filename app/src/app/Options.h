@@ -62,6 +62,17 @@ struct Preferences
     int recentCount = 10;
     /** Offer the How To panel on the first run of a new version. */
     bool showHowTo = true;
+    /** The folder the Startup Assistant's **My Templates** route shows: a
+     *  folder of the user's own, holding bought PagePlus `.ppp` libraries or
+     *  publications saved out of this application. Empty means never chosen,
+     *  which the route says rather than showing an empty list.
+     *
+     *  Its settings key is `templatesFolder` — the name the Python
+     *  PAGEdesigner wrote (`pagecreator.py:9923`), deliberately, because both
+     *  applications share one `PAGEdesigner.conf` and a key read under the
+     *  name it was written under needs no migration at the swap. It is the one
+     *  line of the JAN-279 table that answers itself. */
+    QString myTemplatesFolder;
 
     // --- Saving ----------------------------------------------------------
     bool autosave = true;

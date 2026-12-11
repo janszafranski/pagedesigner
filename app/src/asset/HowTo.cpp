@@ -44,7 +44,9 @@ const Recipe kTopics[] = {
      "file.save-as-template", "template save reuse mine",
      {"Get the publication looking the way you want every one to start.",
       "File ▸ Save as Template, and give it a name.",
-      "It appears under My Templates in the Startup Assistant.", nullptr}},
+      "It appears on the Startup Assistant's Templates route, under Saved from a "
+      "Publication.",
+      nullptr}},
 
     // --- Text ---
     {"flow-text", "Text", "Flow text through several frames", "text.link-frames",
