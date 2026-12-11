@@ -2127,7 +2127,7 @@ void MainWindow::buildStudio()
             // clipping. That is the ghost rows the panel above paints over the
             // panel below (JAN-200). It is also what keeps a long form — every
             // line property, every channel of a colour model — from making the
-            // Studio wider than §11.1's 272px.
+            // Studio wider than §11.1's `--region-studio`.
             auto *scroll = new QScrollArea(tabs);
             scroll->setWidget(built);
             scroll->setWidgetResizable(true);
@@ -2145,19 +2145,21 @@ void MainWindow::buildStudio()
         }
 
         // The tab strip in a wrapper rather than straight into the dock, so
-        // JAN-270's hairline has something to be drawn on: Qt reserves no
-        // layout space for a stylesheet border on a QDockWidget, and a border
-        // with no space reserved for it is painted over by the first child.
-        // `app.qss`'s `#dockGroup` is the paint; the 1px margin here is the
-        // room. A visible outline round a panel is a deliberate exception to
-        // the flat look's "no border anywhere in the ladder" — Jan has now
-        // asked for one three times, and the amendment is recorded in UI-SPEC
-        // §12.6 and in the flat notes in `app/src/app/Flat.h`.
+        // JAN-270's edge has something to be drawn on: Qt reserves no layout
+        // space for a stylesheet border on a QDockWidget, and a border with no
+        // space reserved for it is painted over by the first child.
+        // `app.qss`'s `#dockGroup` is the paint; the margin here is the room.
+        // A visible edge round a panel is a deliberate exception to the flat
+        // look's "no border anywhere in the ladder" — Jan has now asked for one
+        // four times, and JAN-461 is the ask that said what was wrong with the
+        // first three: a hairline of a tone step is not an edge. It is
+        // `--region-seam` of flat black now, and the amendment is recorded in
+        // UI-SPEC §12.6 and in the flat notes in `app/src/app/Flat.h`.
         auto *groupBody = new QWidget(dock);
         groupBody->setObjectName(QStringLiteral("dockGroup"));
         groupBody->setAttribute(Qt::WA_StyledBackground, true);
         auto *groupLayout = new QVBoxLayout(groupBody);
-        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         groupLayout->setContentsMargins(edge, edge, edge, edge);
         groupLayout->setSpacing(0);
         groupLayout->addWidget(tabs);
@@ -2179,7 +2181,7 @@ void MainWindow::buildStudio()
     // laid out by QMainWindowLayout, so a resize() on one is either ignored or
     // leaves the layout holding a geometry it did not choose.
     if (!docks.isEmpty()) {
-        const int width = Tokens::px(QStringLiteral("region-studio"), 272);
+        const int width = Tokens::px(QStringLiteral("region-studio"), 320);
         resizeDocks(docks, QList<int>(docks.size(), width), Qt::Horizontal);
         resizeDocks(docks, heights, Qt::Vertical);
     }

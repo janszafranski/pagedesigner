@@ -23,21 +23,31 @@
 // without building a window, and `DesktopTheme` is the half that does.
 // ------------------------------------------------- the one recorded exception
 //
-// "no border" above has exactly one: **a Studio group is drawn inside a 1px
-// `--border-subtle` outline**, with a `--surface-sunken` trough in the seam
-// between two of them. UI-SPEC §12.6 is where it is argued and `app/app.qss`'s
-// `#dockGroup` is where it is drawn. The short version: Jan asked three times
-// for an edge he could see round a panel, and tone alone was not telling two
-// stacked panels apart on his scheme. GRAPHICartist took the same exception
-// first (JAN-270); this is the carried version, so the two applications do not
-// disagree about what a panel looks like.
+// "no border" above has exactly one: **a region is separated from the next by a
+// flat black seam** — `--border-hard`, drawn at `--seam` between two chrome
+// bars and at `--region-seam` round the Studio groups and the canvas. UI-SPEC
+// §12.6 is where it is argued and `app/app.qss` is where it is drawn.
 //
-// It is an exception to the *rule* and not an escape from the *ladder*. The
-// edge tokens stay within one tone step of their surface, which is what
-// `tst_theme.cpp`'s `chromeHasNoGradient` measures — a hairline two rungs off
-// reads as a box drawn round the thing, and that is the look this replaced.
-// Nothing else in the chrome has gained a border, and nothing has gained a
-// gradient, a shadow or a bevel.
+// It used to be a 1px `--border-subtle` hairline, which kept the exception
+// inside the ladder — the edge tokens stayed within a tone step of their
+// surface, and that was the point. JAN-461 is Jan rejecting it for the fourth
+// time, with the screenshot marked up: *flat black borders and not outlines*. A
+// tone step is two or three L*, and 1px of it across a whole dock panel
+// against a near-black desk is not an edge. So the seam is now black in
+// both themes and a step off nothing at all.
+//
+// What bounds it is that a seam is **structural**. It separates two regions of
+// the window and nothing smaller: the bars, the Studio groups, the canvas
+// surround, and the things that float over them. No control has gained a
+// border — `--border`, `--border-subtle` and `--border-strong` are untouched
+// and still inside the ladder `tst_theme.cpp`'s `chromeHasNoGradient`
+// measures — and nothing has gained a gradient, a shadow or a bevel.
+//
+// It only works because of the other half of JAN-461: `SeamMinDL` below keeps
+// the desk a dark grey, so the black reads as joinery rather than as more of
+// the same hole. GRAPHICartist took the hairline version of this exception
+// first (JAN-270) and will want the seam too, so the two applications do not
+// disagree about what a panel looks like.
 
 namespace Flat {
 
@@ -69,6 +79,24 @@ constexpr double DeskMinDL = 8.0;
  *  is a scheme whose text is nearly the colour of its paper. */
 constexpr int DeskMaxSteps = 4;
 
+/** Minimum CIE L* between the desk and the black seam drawn across it.
+ *
+ *  Three times DeskMinDL, and for the reason DeskMinDL is four times ToneMinDL
+ *  rather than being picked: a *line* needs far more separation than an edge
+ *  between two large fields. Two fields meeting give the eye a whole shared
+ *  boundary to compare across; a 4px band gives it 4px, with the same colour on
+ *  both sides of it.
+ *
+ *  This is the half of JAN-461 the token table cannot state. `deskColour`'s own
+ *  rule is relative to the live scheme, and on Jan's — a #0d0d0d window — it
+ *  landed on #000000 and was right to by JAN-217's reasoning: the desk is as
+ *  far from the paper as the palette allows. But a black seam on a black desk
+ *  is nothing at all, and the chrome round the desk was black too, so the
+ *  window had no visible joinery anywhere. The desk is the largest flat field
+ *  in the window and the one everything else is read against, so it is the one
+ *  that gives way: it is lifted off the seam until the seam reads. */
+constexpr double SeamMinDL = 24.0;
+
 /** The document surface the desk is derived against. A page is white because
  *  paper is — the one colour here that is deliberately not a palette role.
  *
@@ -77,6 +105,17 @@ constexpr int DeskMaxSteps = 4;
 inline QColor paper()
 {
     return QColor(0xff, 0xff, 0xff);
+}
+
+/** The flat black seam between two regions — `--border-hard` in the token
+ *  table, named here because `deskColour` has to measure against it.
+ *
+ *  Black in both themes and not a tone step off anything, which is the one
+ *  colour in the look that is deliberately absolute: a seam is joinery, and
+ *  joinery that followed the palette would disappear into it. */
+inline QColor seam()
+{
+    return QColor(0x00, 0x00, 0x00);
 }
 
 /** `RadiusPill` as Qt will actually draw it on a box @a px across.
@@ -138,6 +177,12 @@ double dl(const QColor &a, const QColor &b);
  *     taken instead. A desk slightly lighter than a pure-black panel is not the
  *     relationship the screenshot has, but it is an edge, and the alternative
  *     is the one unbroken field JAN-208 was about.
+ *   * **And then lifted off the seam** (JAN-461). Whatever the three rules
+ *     above settle on, a desk within SeamMinDL of `seam()` is walked toward the
+ *     paper until it clears — not in rungs and not capped at DeskMaxSteps,
+ *     because this is a floor the desk has to reach rather than a distance it
+ *     is allowed to travel. On a light scheme nothing is ever lifted: a desk
+ *     the far side of dL* 24 from black is every desk a light palette makes.
  *
  *  @a paperColour overrides `paper()` for a document that is not a white page. */
 QColor deskColour(const QPalette &pal, const QColor &paperColour = paper());

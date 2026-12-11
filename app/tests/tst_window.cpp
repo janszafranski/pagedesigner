@@ -1027,11 +1027,15 @@ void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
 
         // --- the edge (JAN-270): a wrapper inside the dock with room for a
         // border, because Qt reserves none for one on a QDockWidget itself.
+        // `--region-seam` and no longer `--hairline`: JAN-461 is Jan rejecting
+        // the hairline for the fourth time, and the room reserved here has to
+        // be the width `#dockGroup` actually paints or the band is clipped by
+        // the first child — which is the whole reason this wrapper exists.
         QWidget *body = dock->widget();
         QVERIFY2(body, qPrintable(where));
         QCOMPARE(body->objectName(), QStringLiteral("dockGroup"));
         QVERIFY2(body->layout(), qPrintable(where));
-        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         QCOMPARE(body->layout()->contentsMargins(), QMargins(edge, edge, edge, edge));
 
         // --- the chevron (JAN-270): it is on the group's title bar, which is

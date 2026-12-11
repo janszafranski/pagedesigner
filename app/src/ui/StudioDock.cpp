@@ -30,13 +30,15 @@ int titleBarHeight()
     return tk("btn-sm", 20) + 2 * tk("space-1", 2);
 }
 
-/** The hairline JAN-270 draws round each group, so one section can be told from
- *  the next. Qt reserves no layout space for a stylesheet border on a plain
- *  QWidget — the floating panel is spelled the same way, a 1px layout margin
- *  with the paint in `app.qss` — so the chrome heights here have to carry it. */
+/** The band JAN-270 draws round each group, so one section can be told from the
+ *  next — a `--region-seam` of flat black since JAN-461, where a hairline of a
+ *  tone step turned out not to be an edge anybody could see. Qt reserves no
+ *  layout space for a stylesheet border on a plain QWidget — the floating panel
+ *  is spelled the same way, a layout margin with the paint in `app.qss` — so
+ *  the chrome heights here have to carry it. */
 int groupEdge()
 {
-    return tk("hairline", 1);
+    return tk("region-seam", 4);
 }
 
 /** The margin inside a floating panel's edge that resizes rather than does
@@ -99,7 +101,7 @@ FloatingPanel::FloatingPanel(const QString &name, QWidget *body, QWidget *parent
 
     auto *v = new QVBoxLayout(this);
     const int edge = groupEdge();
-    v->setContentsMargins(edge, edge, edge, edge); // the hairline is drawn by app.qss
+    v->setContentsMargins(edge, edge, edge, edge); // the seam itself is drawn by app.qss
     v->setSpacing(0);
 
     m_titleBar = new QWidget(this);

@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
+#include <QFont>
 #include <QIcon>
 #include <QMessageBox>
 #include <QPixmap>
@@ -179,6 +180,23 @@ int main(int argc, char *argv[])
     // stylesheet owns the surfaces; this owns the glyphs it cannot reach — the
     // tick in a check box, a combo box's chevron, a tree's branch marker.
     ModernStyle::install();
+
+    // The chrome text size, JAN-461. Set here on the application font rather
+    // than as a `font-size` in `app.qss`, and the difference is not stylistic:
+    // a stylesheet font-size outranks every `setFont` a widget makes, so the
+    // one rule would also resize the Character panel's font previews and the
+    // font picker's own list — the places that are showing you a typeface and
+    // have to be left alone.
+    //
+    // In pixels because docs/DESIGN-TOKENS.md §2 says chrome text is sized in
+    // pixels and document text in points, and never the two in one widget. A
+    // widget that wants its own size still sets one; this is only the floor
+    // everything inherits.
+    {
+        QFont chrome = app.font();
+        chrome.setPixelSize(Tokens::px(QStringLiteral("type-base"), 14));
+        app.setFont(chrome);
+    }
 
     QString qssError;
     const QString qss = Tokens::stylesheet(&qssError);

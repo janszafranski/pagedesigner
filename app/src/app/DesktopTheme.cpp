@@ -447,19 +447,41 @@ void stateBar(QMenuBar *bar)
     const QColor hover = Flat::tone(pal, 1);
     const QString ink = pal.color(QPalette::WindowText).name();
 
+    // This sheet is on the widget, so it beats `app/app.qss` for every property
+    // it names — which means it has to name all of them. JAN-461: `border:none`
+    // here was quietly cancelling the seam under the menu bar that app.qss
+    // draws, and `padding:2px 8px` was leaving the items at the top of a bar
+    // twice their height with 22px of nothing under them. Both are stated here
+    // now, from the same tokens app.qss substitutes.
+    //
+    // The vertical padding is computed rather than written down because the one
+    // thing it has to do is centre the items in `--region-menubar`, and what
+    // that costs depends on the platform face the chrome font resolves to. Half
+    // the slack, less the seam, which is drawn inside the bar's own rect.
+    const int seam = Tokens::px(QStringLiteral("seam"), 2);
+    const int slack = Tokens::px(QStringLiteral("region-menubar"), 48)
+                    - bar->fontMetrics().height() - seam;
+    const int padV = qMax(0, slack / 2);
+    const int padH = Tokens::px(QStringLiteral("space-4"), 8);
+
     // The sheet first, because `darkly` does not read the palette for this
     // bar's background and would go on painting `#1d2027` with the palette
     // corrected under it. Qt writes a sheet's own `background` and `color` back
     // into the widget's palette, which is the other half of why those two roles
     // then read correctly.
     bar->setStyleSheet(
-        QStringLiteral("QMenuBar{background:%1;color:%2;border:none;border-radius:%3px;}"
+        QStringLiteral("QMenuBar{background:%1;color:%2;border:none;"
+                       "border-bottom:%3px solid %4;border-radius:%5px;}"
                        "QMenuBar::item{background:transparent;color:%2;border:none;"
-                       "border-radius:%4px;padding:2px 8px;}"
-                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%5;}")
+                       "border-radius:%6px;padding:%7px %8px;}"
+                       "QMenuBar::item:selected,QMenuBar::item:pressed{background:%9;}")
             .arg(body.name(), ink)
+            .arg(seam)
+            .arg(Flat::seam().name())
             .arg(Flat::RadiusFlush)
             .arg(Flat::RadiusCard)
+            .arg(padV)
+            .arg(padH)
             .arg(hover.name()));
     bar->setPalette(pal);
 }

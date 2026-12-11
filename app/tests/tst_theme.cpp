@@ -659,6 +659,7 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     const QColor desk = Flat::deskColour(pal);
     const double vsPage = Flat::dl(desk, Flat::paper());
     const double vsWindow = Flat::dl(desk, pal.color(QPalette::Window));
+    const double vsSeam = Flat::dl(desk, Flat::seam());
 
     QVERIFY2(vsPage >= Flat::DeskMinDL,
              qPrintable(QStringLiteral("the desk is dL* %1 off the page — the page "
@@ -668,13 +669,22 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     QVERIFY2(vsWindow >= Flat::ToneMinDL,
              qPrintable(QStringLiteral("the desk is dL* %1 off the window it sits in")
                             .arg(vsWindow, 0, 'f', 2)));
+    // JAN-461's half of it: the black seam is drawn *on* the desk, so a desk
+    // the seam cannot be seen against is a window with no visible joinery.
+    QVERIFY2(vsSeam >= Flat::SeamMinDL,
+             qPrintable(QStringLiteral("the desk is dL* %1 off the black seam — a "
+                                       "seam needs %2 to read as a band")
+                            .arg(vsSeam, 0, 'f', 2)
+                            .arg(Flat::SeamMinDL)));
 
-    // On Jan's own scheme the answer is a specific colour, and it is the one the
-    // screenshot he pointed at has: the desk rung on black under a #0d0d0d
-    // window. Asserted exactly, because "it separates" was also true of the
-    // version that was wrong.
+    // On Jan's own scheme the answer is a specific colour. Asserted exactly,
+    // because "it separates" was also true of both versions that were wrong:
+    // JAN-217's desk landed on the paper, and JAN-208's landed on #000000 —
+    // correct by the page-edge rule, and the reason Jan could not tell the
+    // canvas from the chrome round it in JAN-461's screenshot. #3d3d3d is four
+    // steps off black toward the paper, which is where SeamMinDL puts it.
     if (fixtureName.contains(QStringLiteral("dark"))) {
-        QCOMPARE(desk, QColor(0x00, 0x00, 0x00));
+        QCOMPARE(desk, QColor(0x3d, 0x3d, 0x3d));
         QCOMPARE(pal.color(QPalette::Window), QColor(0x0d, 0x0d, 0x0d));
     } else {
         // The light arm steps the other way — toward the text, away from the

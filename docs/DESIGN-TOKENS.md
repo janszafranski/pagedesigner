@@ -22,12 +22,14 @@ truth; the JSON is a build output and is never hand-edited.
 
 1. **Dense first.** Chrome steals pixels from the page, and a DTP page is
    usually taller than the screen. Every row is as short as it can be while
-   staying clickable: 24px menu rows, 26px toolbar buttons, 22px input
-   controls. We are explicitly not following touch-target guidance here; `P9`
-   adds a Comfortable density mode that scales every metric token by 1.15.
-2. **Two tones, no gradients.** Chrome is flat. Depth comes from 1px borders
-   and one elevation shadow for floating things (flyouts, floating panels,
-   popups). No bevels, no inner glows, no fake glass.
+   staying clickable *and legible*: 28px menu rows, 28px toolbar buttons, 26px
+   input controls, each holding one line of 14px text. We are explicitly not
+   following touch-target guidance here; `P9` adds a Comfortable density mode
+   that scales every metric token by 1.15.
+2. **Two tones, no gradients.** Chrome is flat. Surfaces are told apart by tone;
+   *regions* are told apart by a flat black seam (`--border-hard`, §3.5), which
+   is a band and not an outline. One elevation shadow for floating things
+   (flyouts, floating panels, popups). No bevels, no inner glows, no fake glass.
 3. **The page is the only colourful thing.** Chrome is desaturated so the
    publication is never competing with the UI. The accent blue is reserved for
    selection, focus and active state — never decoration.
@@ -51,20 +53,23 @@ All metric tokens are authored at **100% scale (1 logical px = 1 device px)**.
 
 | Scale | Multiplier | Icon raster | Hairline border | Notes |
 | --- | --- | --- | --- | --- |
-| 100% | 1.00 | 16px | 1px | reference |
-| 125% | 1.25 | 20px | 1px | metrics rounded to nearest even px |
-| 150% | 1.50 | 24px | 2px | |
-| 175% | 1.75 | 28px | 2px | |
-| 200% | 2.00 | 32px | 2px | |
+| 100% | 1.00 | 20px | 1px | reference |
+| 125% | 1.25 | 24px | 1px | metrics rounded to nearest even px |
+| 150% | 1.50 | 30px | 2px | |
+| 175% | 1.75 | 36px | 2px | |
+| 200% | 2.00 | 40px | 2px | |
 
 Rules:
 
 - **Icons are SVG on a 16px grid** (`assets/icons/`), authored so every stroke
   sits on a half-integer coordinate with `stroke-width: 1`. At any integer or
   1.25/1.5 scale factor the strokes still land on pixel boundaries. See
-  `docs/ICONS.md`.
+  `docs/ICONS.md`. They are *drawn* at `--icon` (20px since JAN-461), which is
+  the 16px grid at 1.25 — a scale the grid was authored to survive.
 - **Never scale a border.** Borders are drawn with the `--hairline` token,
-  which resolves to `1px` below 150% and `2px` at and above it.
+  which resolves to `1px` below 150% and `2px` at and above it. A **seam** is
+  not a border and does not follow this: `--seam` and `--region-seam` are the
+  width the black band is meant to read at, and scale with the rest.
 - **Round region metrics, don't scale them continuously.** Multiply the token
   by the scale factor, then round to the nearest even integer. `Tokens::px()`
   exposes this so no widget does it by hand.
@@ -142,10 +147,21 @@ upwards from `grey-050`; the dark theme walks it downwards from `grey-900`.
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
+| `--border-hard` | `#000000` | `#000000` | the flat black seam between two regions |
 | `--border-strong` | `--grey-300` | `--grey-950` | region separators (toolbar/canvas, dock/canvas) |
 | `--border` | `--grey-200` | `#1a1e23` | control outlines, panel edges |
 | `--border-subtle` | `--grey-150` | `--grey-700` | internal dividers, table rules |
 | `--border-focus` | `--accent` | `--accent` | 1px focus outline plus 2px offset halo |
+
+`--border-hard` is the one colour token that is **black in both themes and is not
+a tone step off anything**. JAN-461: a hairline one rung off its surface is a
+line you cannot see on a dark scheme, and what Jan asked for is a *structural*
+edge — the window's regions separated by a flat black band that reads as
+joinery, the way a press sheet is trimmed. It is drawn at `--seam` between two
+chrome regions and at `--region-seam` round the Studio dock, and it is what the
+desk is made dark grey (§3.8) to be read against. Everywhere else the rule is
+unchanged: surfaces are told apart by tone, and `--border`, `--border-subtle`
+and `--border-strong` stay inside the ladder the flat guard measures.
 
 ### 3.6 Text
 
@@ -179,10 +195,18 @@ differ *only* by where the accent sits (`docs/ICONS.md` §2 rule 6).
 | --- | --- | --- | --- |
 | `--page` | `--grey-000` | `--grey-000` | the publication page; always paper |
 | `--page-shadow` | `rgba(0,0,0,.28)` | `rgba(0,0,0,.55)` | 3px offset, 8px blur under the page |
-| `--pasteboard` | `#8d959e` | `#101316` | the area around the page |
-| `--pasteboard-grid` | `#7d858e` | `#191d21` | 64px reference squares, off by default |
+| `--pasteboard` | `#8d959e` | `#3d4146` | the area around the page |
+| `--pasteboard-grid` | `#7d858e` | `#4b5057` | 64px reference squares, off by default |
 | `--spread-gutter` | `#b4bcc5` | `#2a3036` | the 1px seam between facing pages |
 | `--page-inactive` | `#f0f1f3` | `#e8eaec` | the non-current page of a spread |
+
+The dark theme's desk is a **dark grey and not a near-black** (JAN-461). It used
+to be `#101316`, which on Jan's near-black scheme left the desk, the chrome
+round it and the black seam between them as one unbroken field — he could not
+see where the canvas ended. The desk is the largest flat area in the window and
+it is the thing both the page edge *and* the black seam are read against, so it
+has to sit clear of both. `Flat::SeamMinDL` is the run-time half of the same
+rule, for the desk the live desktop scheme produces.
 
 The grid, the baselines and the margin lines are drawn **on the page** and so do
 not darken with the theme — `--page` is white in both, and a dark grid value
@@ -263,16 +287,32 @@ appear in chrome.
 
 | Token | Size | Line | Weight | Use |
 | --- | --- | --- | --- | --- |
-| `--type-xs` | 10px | 12px | 400 | ruler numerals, swatch captions, page-number badges |
-| `--type-sm` | 11px | 14px | 400 | toolbar labels, panel bodies, status bar, hint bar |
-| `--type-md` | 12px | 16px | 400 | menu items, dialog bodies, tree rows |
-| `--type-lg` | 13px | 18px | 600 | panel group titles, dialog section headings |
-| `--type-xl` | 18px | 24px | 600 | Startup Assistant headings only |
-| `--type-num` | 11px | 14px | 400 | numeric fields — tabular figures, `font-variant-numeric` |
+| `--type-xs` | 12px | 14px | 400 | ruler numerals, swatch captions, page-number badges |
+| `--type-sm` | 13px | 16px | 400 | toolbar labels, panel bodies, status bar, hint bar |
+| `--type-md` | 14px | 18px | 400 | menu items, dialog bodies, tree rows |
+| `--type-lg` | 16px | 20px | 600 | panel group titles, dialog section headings |
+| `--type-xl` | 22px | 28px | 600 | Startup Assistant headings only |
+| `--type-num` | 13px | 16px | 400 | numeric fields — tabular figures, `font-variant-numeric` |
 
 `--type-num` exists because a spin box whose digits change width makes a
 toolbar jitter as a value is dragged. Every `spin`, `slide` and ruler readout
 uses it.
+
+The scale moved up two points across the board in JAN-461. "Dense first" (§1
+rule 1) is about *rows*, not about type: a 24px menu row set in 11px is not
+dense, it is small, and on a 1440-wide screenshot of the real window Jan could
+not read the menu bar. The row metrics in §5.2 moved with it, so the density is
+unchanged — every row still holds exactly its one line of text and its icon,
+with the same air round them as before.
+
+`--type-base` and `--type-fine` (§5.2) are this table's `--type-md` and
+`--type-xs` as numbers the application can read. Only the metric tables are
+flattened into `Tokens::px`, and the two sizes the C++ sets by hand have to come
+from somewhere: the chrome font is set on `QApplication` rather than in the
+stylesheet — a `font-size` in QSS outranks every `setFont` a widget makes, which
+would take the font pickers' own previews with it — and the ruler paints its
+numerals itself. Move a size here and move it in §5.2; nothing else in the five
+needs a number at run time.
 
 ---
 
@@ -295,30 +335,31 @@ uses it.
 
 | Token | px | Notes |
 | --- | --- | --- |
-| `--btn` | 26 | square toolbar button, 16px icon centred |
+| `--icon` | 20 | the icon inside a chrome button, and the raster `--btn` is sized round |
+| `--btn` | 28 | square toolbar button, 20px icon centred |
 | `--btn-arrow` | 11 | the dropdown half of a `split` |
-| `--btn-sm` | 20 | panel-header buttons, 16px icon, 2px air |
-| `--field-h` | 22 | every `drop` / `combo` / `spin` / `slide` / `text` |
-| `--field-w-num` | 56 | a length or size field, e.g. `210 mm` |
-| `--field-w-num-sm` | 44 | a percentage or count, e.g. `100%`, `3` |
-| `--field-w-angle` | 52 | `-12.5°` |
-| `--field-w-pt` | 48 | a point value, e.g. `10.5 pt` |
+| `--btn-sm` | 24 | panel-header buttons, 20px icon, 2px air |
+| `--field-h` | 26 | every `drop` / `combo` / `spin` / `slide` / `text` |
+| `--field-w-num` | 64 | a length or size field, e.g. `210 mm` |
+| `--field-w-num-sm` | 50 | a percentage or count, e.g. `100%`, `3` |
+| `--field-w-angle` | 58 | `-12.5°` |
+| `--field-w-pt` | 54 | a point value, e.g. `10.5 pt` |
 | `--field-w-font` | 160 | the `fontbox` |
 | `--field-w-style` | 140 | the `stylebox` |
 | `--field-w-wide` | 120 | fill type, line style, chart type |
-| `--swatch` | 22 | a colour button |
+| `--swatch` | 26 | a colour button |
 | `--swatch-cell` | 20 | a cell in the Swatches panel grid |
 | `--gallery-cell` | 44 | a cell in a toolbar `gallery` popup |
 | `--asset-cell` | 72 | a cell in the Assets / Gallery panel grid |
 | `--page-thumb-w` | 64 | a page thumbnail in the Pages panel |
-| `--row` | 20 | a `tree` or list row inside a panel |
-| `--menu-row` | 24 | a menu item row |
-| `--menu-gutter` | 20 | the check/icon column of a menu |
-| `--tab` | 24 | a Studio tab-strip tab |
+| `--row` | 24 | a `tree` or list row inside a panel |
+| `--menu-row` | 28 | a menu item row |
+| `--menu-gutter` | 24 | the check/icon column of a menu |
+| `--tab` | 28 | a Studio tab-strip tab |
 | `--sep` | 7 | a `sep`: 1px rule with 3px either side |
 | `--indent` | 12 | one `tree` indent level |
 | `--toggle-col` | 16 | a per-row toggle column in a `tree` |
-| `--indicator` | 14 | the tick box of a `check`, a menu check and an item-view check |
+| `--indicator` | 16 | the tick box of a `check`, a menu check and an item-view check |
 | `--scrollbar` | 10 | the room a scroll bar takes, at rest and hovered alike |
 | `--scrollbar-inset` | 3 | the strip either side of the thumb at rest, so the thumb is 4px |
 | `--slider-track` | 4 | |
@@ -326,8 +367,18 @@ uses it.
 | `--handle` | 7 | an on-canvas resize handle |
 | `--handle-hit` | 11 | its hit area |
 | `--hairline` | 1 | 2 at 150% and above |
+| `--seam` | 2 | a flat black `--border-hard` edge between two chrome regions |
 | `--radius` | 3 | buttons, fields, panels |
 | `--radius-lg` | 6 | floating panels, dialogs, popups |
+| `--type-base` | 14 | the chrome text size, set on `QApplication`; §4's `--type-md` in pixels |
+| `--type-fine` | 12 | ruler numerals and swatch captions; §4's `--type-xs` in pixels |
+
+`--seam` is not a hairline and is deliberately not derived from one. A hairline
+is a *rule* — it divides two things that are already the same kind of thing, and
+it scales with the display so it stays one device line. A seam is **joinery**:
+it is as wide as it is because it has to read as a deliberate black band at any
+size, and it never thins to a hairline at 100%. `--region-seam` (§5.3) is the
+wider one, round the Studio dock and the canvas.
 
 A scroll bar is a line until it is pointed at. `--scrollbar` is the room it
 takes and does not change with state — a bar that grew under the pointer would
@@ -357,25 +408,32 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | Token | px | Notes |
 | --- | --- | --- |
 | `--region-title` | 30 | 56 when the Publications tab strip is showing |
-| `--region-menubar` | 24 | |
+| `--region-menubar` | 48 | double, JAN-461 — the one region that is not sized by what it holds |
 | `--region-toolbar` | 32 | each of the three toolbar rows |
 | `--region-context` | 32 | the context toolbar; never hidden |
 | `--region-tools` | 34 | the Tools rail, left edge |
 | `--region-tools-2col` | 60 | the two-column Tools rail preference |
 | `--region-ruler` | 20 | horizontal and vertical |
-| `--region-studio` | 272 | the Studio dock |
-| `--region-studio-min` | 220 | |
+| `--region-studio` | 320 | the Studio dock |
+| `--region-studio-min` | 260 | |
 | `--region-studio-max` | 480 | |
 | `--region-studio-rail` | 26 | collapsed Studio |
 | `--region-bottom` | 148 | the bottom dock (Chart Data, WritePlus preview) |
 | `--region-bottom-grip` | 12 | collapsed bottom dock |
-| `--region-status` | 24 | |
-| `--region-hint` | 22 | |
+| `--region-status` | 28 | |
+| `--region-hint` | 26 | |
+| `--region-seam` | 4 | the black band round the Studio dock and between two dock groups |
 | `--region-canvas-min-w` | 320 | the window stops shrinking past this |
 | `--region-canvas-min-h` | 240 | |
 | `--window-min-w` | 1024 | |
 | `--window-min-h` | 700 | |
 | `--pasteboard-margin` | 92 | 24 mm at 100%; the minimum air around the page |
+
+The Studio went from 272 to 320 in JAN-461, and that is arithmetic rather than
+taste: a group's tab strip holds three or four tabs of icon-plus-label, the
+labels are now 14px, and at 272 the third tab was clipped to `Prefl ‹ ›` on
+every group. A tab strip that overflows is a panel you have to go looking for.
+The `--region-seam` band round each group costs 8px of the width as well.
 
 `--pasteboard-margin` is the one token stated in a document unit. It is
 `24 mm`, rounded to 92px at 96 dpi and 100% zoom, and the renderer computes it
