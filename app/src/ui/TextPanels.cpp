@@ -162,8 +162,26 @@ QWidget *TextPanel::row(const QString &label, const QList<QWidget *> &controls)
         text->setMaximumWidth(76);
         layout->addWidget(text);
     }
-    for (QWidget *control : controls)
+    for (QWidget *control : controls) {
+        // A Studio panel has §11.1's 272px and no more, and a row that insists
+        // on every control's *preferred* width cannot hold a label and two spin
+        // boxes inside it. QAbstractSpinBox ships `QSizePolicy::Minimum`, which
+        // means "my size hint is my minimum" — so the Scale row demanded 242 of
+        // the 240px a row actually has, the page answered with a horizontal
+        // scroll bar, and every field in the Character panel was drawn 2px past
+        // the viewport and lost the right half of its chevron. That is the
+        // clipping Jan sees, and it is a layout fault rather than a paint one.
+        //
+        // Preferred keeps the same width wherever there is room and lets the
+        // row fall back to the controls' real minimums where there is not
+        // (JAN-450).
+        QSizePolicy policy = control->sizePolicy();
+        if (policy.horizontalPolicy() == QSizePolicy::Minimum) {
+            policy.setHorizontalPolicy(QSizePolicy::Preferred);
+            control->setSizePolicy(policy);
+        }
         layout->addWidget(control, controls.size() == 1 ? 1 : 0);
+    }
     if (controls.size() != 1)
         layout->addStretch(1);
     return holder;

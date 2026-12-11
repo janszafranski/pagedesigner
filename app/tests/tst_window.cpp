@@ -136,6 +136,7 @@ private Q_SLOTS:
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
+    void noStudioPanelAsksForMoreWidthThanTheStudioHas();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
@@ -990,6 +991,148 @@ void TestWindow::theStudioDocksDoNotOverlapEachOther()
     check(QSize(1200, 800), "at 1200x800");
     // and at the smallest window there is, where the column is tightest.
     check(w.minimumSizeHint(), "at the minimum size");
+}
+
+void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
+{
+    // JAN-450, the half the stylesheet cannot reach. The chromeless sweep
+    // landed and Jan's own window came back with the chevron on every combo
+    // and the arrows on every spinner sliced down the middle at the panel's
+    // right edge — the Character panel's Font, Size, Tracking and Kerning all
+    // ending in half a glyph.
+    //
+    // That is not a paint fault. A Studio panel is a QScrollArea with
+    // `setWidgetResizable(true)`, so its page is laid out at *no less than*
+    // the page's own minimum width. A page that asks for more than §11.1's
+    // 272px Studio is therefore drawn past the viewport and clipped, with a
+    // horizontal scroll bar underneath that nobody reads as "there is more of
+    // this field to the right".
+    //
+    // There are two ways a page comes to ask for too much, and both are a
+    // *floor* set by one control rather than anything visible in the sheet:
+    // a QComboBox's minimum size hint carries the width of its longest item,
+    // so a box filled at run time with every font family on the machine sets
+    // the floor for every row beside it (fixed by name on the fontbox); and a
+    // QAbstractSpinBox ships `QSizePolicy::Minimum`, which means "my size hint
+    // is my minimum", so a row of two spinners cannot give a pixel back. The
+    // second one is what clipped the Character panel.
+    //
+    // So this measures the page rather than either culprit, on every tab of
+    // every group, and names the widest thing it finds — which is the only
+    // part a fix needs to know.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QList<QDockWidget *> studio;
+    for (QDockWidget *d : w.findChildren<QDockWidget *>()) {
+        if (d->objectName().startsWith(QLatin1String("studio:")))
+            studio.append(d);
+    }
+    QVERIFY(!studio.isEmpty());
+
+    const int studioWidth = Tokens::px(QStringLiteral("region-studio"), 272);
+    QList<int> widths;
+    for (int i = 0; i < studio.size(); ++i)
+        widths.append(studioWidth);
+    w.resizeDocks(studio, widths, Qt::Horizontal);
+    QApplication::processEvents();
+
+    // The widest thing in a page, named, so a failure says what to fix rather
+    // than only that something is too wide.
+    const auto name = [](QWidget *widget) {
+        return QStringLiteral("%1 %2")
+            .arg(QString::fromLatin1(widget->metaObject()->className()),
+                 widget->objectName().isEmpty() ? QStringLiteral("(unnamed)")
+                                                : widget->objectName());
+    };
+    const auto widest = [&name](QWidget *page) {
+        QWidget *worst = nullptr;
+        int worstWidth = 0;
+        for (QWidget *child : page->findChildren<QWidget *>()) {
+            const int asks = child->minimumSizeHint().width();
+            if (asks > worstWidth) {
+                worstWidth = asks;
+                worst = child;
+            }
+        }
+        if (!worst)
+            return QStringLiteral("nothing in particular");
+        QStringList inside;
+        for (QWidget *child : worst->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            inside.append(QStringLiteral("%1 %2px").arg(name(child)).arg(
+                child->minimumSizeHint().width()));
+        return QStringLiteral("%1 asks %2px [%3]")
+            .arg(name(worst))
+            .arg(worstWidth)
+            .arg(inside.join(QStringLiteral(" + ")));
+    };
+
+    // Two pages are over the budget by a long way and have been since before
+    // the chromeless sweep: both are a single control whose *text* is wider
+    // than the Studio — Preflight's "Go to object" button and the Paragraph
+    // panel's "Space at frame start" check box — and neither can be made to
+    // fit by a size policy, only by shortening what it says, which is the
+    // specification's call and not this sweep's. The arithmetic says they
+    // predate JAN-450: the panel inset went from 6px to 8px a side, so they
+    // asked 316px and 310px of the same 256px viewport before it.
+    //
+    // They are named here rather than silently skipped, with the number they
+    // ask today, so that this test still fails the moment one of them grows or
+    // a third page joins them.
+    const QMap<QString, int> known{
+        { QStringLiteral("Preflight"), 320 },
+        { QStringLiteral("Paragraph"), 314 },
+    };
+
+    QStringList tooWide;
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        QVERIFY(tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(i));
+            QVERIFY2(scroll, qPrintable(QStringLiteral("%1 tab %2 is not scrolled")
+                                            .arg(d->objectName(), tabs->tabText(i))));
+            QWidget *page = scroll->widget();
+            QVERIFY(page);
+
+            // A tab that has never been current has never been given the
+            // group's geometry, so its viewport is still the default 86px and
+            // measuring against that says nothing. Show it first.
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+
+            // The budget is the viewport's own width: the vertical scroll bar
+            // is reserved space a long panel genuinely needs, and the frame is
+            // already gone (NoFrame). What is left is what a row may use.
+            const int budget = scroll->viewport()->width();
+            const int asks = page->minimumSizeHint().width();
+            const auto allowed = known.constFind(tabs->tabText(i));
+            if (allowed != known.cend()) {
+                QVERIFY2(asks <= *allowed,
+                         qPrintable(QStringLiteral("%1 ▸ %2 was %3px wide and is now %4px — %5")
+                                        .arg(d->objectName(), tabs->tabText(i))
+                                        .arg(*allowed)
+                                        .arg(asks)
+                                        .arg(widest(page))));
+                continue;
+            }
+            if (asks > budget) {
+                tooWide.append(QStringLiteral("%1 ▸ %2 asks %3px of a %4px viewport — %5")
+                                   .arg(d->objectName(), tabs->tabText(i))
+                                   .arg(asks)
+                                   .arg(budget)
+                                   .arg(widest(page)));
+            }
+        }
+    }
+
+    QVERIFY2(tooWide.isEmpty(),
+             qPrintable(QStringLiteral("the Studio is %1px wide and these panels want more, "
+                                       "so their right-hand controls are clipped:\n  %2")
+                            .arg(studioWidth)
+                            .arg(tooWide.join(QStringLiteral("\n  ")))));
 }
 
 void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
