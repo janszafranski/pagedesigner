@@ -405,6 +405,16 @@ private:
      *  brings it, which is the rule the menus follow too. */
     bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
     void refreshStatusBar();
+    /** What this window is showing, with no application name on it: the file
+     *  name, or the publication's name when it has never been saved, plus `*`
+     *  while it is modified.
+     *
+     *  Shared by the title bar, which adds the application name after it, and
+     *  by the Publications toolbar's chooser, which must not — a switcher
+     *  between two open publications that repeats "just a... PAGEdesigner
+     *  (rebuild)" on every row says nothing on the rows and buries the part
+     *  that differs (JAN-474). */
+    QString documentLabel() const;
     void refreshTitle();
     void refreshEditActions();
     /** Put the View menu's toggles back in step with the canvas. */

@@ -54,6 +54,8 @@ set(APP_SOURCES
     src/asset/PagePlusPack.h
     src/asset/Templates.cpp
     src/asset/Templates.h
+    src/app/Build.cpp
+    src/app/Build.h
     src/app/Collection.cpp
     src/app/Collection.h
     src/app/DesktopTheme.cpp

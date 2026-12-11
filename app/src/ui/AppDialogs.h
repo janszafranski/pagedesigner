@@ -106,4 +106,26 @@ QString crossReference(QWidget *parent, const Doc::Publication *publication, QSt
  *  this is only the "it is not installed" explanation. */
 void siblingNotInstalled(QWidget *parent, const QString &name);
 
+/** Something went wrong and the user has to be told — from a run that may have
+ *  nobody to tell. Shows a modal warning when there is someone who can dismiss
+ *  it, and writes the same words to stderr when there is not. Returns true when
+ *  a person was shown it.
+ *
+ *  The second half is the whole point. `QMessageBox::warning` is a *blocking*
+ *  call: it runs its own event loop and returns when the button is pressed. On
+ *  a machine with no display there is no button and no press, so it never
+ *  returns — and the caller is not a dialog, it is `openFile`, which was
+ *  reached from the command line.
+ *
+ *  Measured 11 December 2026: `pagedesigner --screenshot window:… poster.ppp`,
+ *  on a `.ppp` whose import failed, sat in `ppoll` for sixteen minutes on 1.3
+ *  seconds of CPU. It wrote no PNG, printed not one character, and held the
+ *  machine-wide build lock for the whole time, so every build on the box
+ *  queued behind a one-line error message nobody could read. It was killed,
+ *  not finished. Reproduced here in 40 seconds flat (JAN-474).
+ *
+ *  So the words go somewhere a caller without a display can actually read
+ *  them, and the process gets to exit. */
+bool problem(QWidget *parent, const QString &text);
+
 } // namespace AppDialogs
