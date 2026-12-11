@@ -377,6 +377,14 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | `--window-min-h` | 700 | |
 | `--pasteboard-margin` | 92 | 24 mm at 100%; the minimum air around the page |
 
+`--field-w-font` is a **minimum and not a fixed width**, and the Character
+panel is where that matters. An editable `QComboBox` sizes its own minimum to
+the longest item it holds; the fontbox holds every family on the machine, so
+on a laptop with the Noto set installed its minimum was wider than the dock and
+the panel grew a horizontal scroll bar under it with the chevron clipped off
+the right edge. The row stretches the fontbox past 160 whenever there is room —
+it may just not *demand* more than the token (JAN-450).
+
 `--pasteboard-margin` is the one token stated in a document unit. It is
 `24 mm`, rounded to 92px at 96 dpi and 100% zoom, and the renderer computes it
 from the millimetre value so it stays 24 mm of paper at every zoom level. The
