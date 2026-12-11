@@ -2,6 +2,7 @@
 
 #include "../IconLoader.h"
 #include "../Tokens.h"
+#include "../app/Build.h"
 #include "../app/DesktopTheme.h"
 #include "../app/Options.h"
 #include "../app/Session.h"
@@ -13,6 +14,7 @@
 #include "CanvasView.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
+#include "AppDialogs.h"
 #include "AssetPanels.h"
 #include "Dialogs.h"
 #include <QColorDialog>
@@ -605,8 +607,11 @@ void MainWindow::refreshPublicationsToolbar()
     if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
         const QSignalBlocker block(chooser);
         chooser->clear();
+        // The document, not the window title: the title ends in the
+        // application name, and a chooser whose every row ends in the same
+        // fourteen words hides the one part that differs (JAN-474).
         for (MainWindow *window : windows)
-            chooser->addItem(window->windowTitle());
+            chooser->addItem(window->documentLabel());
         chooser->setCurrentIndex(windows.indexOf(this));
     }
     // Disabled with one publication open, which is the honest state of a
@@ -4887,7 +4892,7 @@ void MainWindow::newPublication()
     showHint(QStringLiteral("A new publication. Draw a text frame and start typing."));
 }
 
-void MainWindow::refreshTitle()
+QString MainWindow::documentLabel() const
 {
     const QString file = m_publication && !m_publication->filePath().isEmpty()
         ? QFileInfo(m_publication->filePath()).fileName()
@@ -4895,7 +4900,18 @@ void MainWindow::refreshTitle()
     const QString dirty = m_publication && m_publication->isModified()
         ? QStringLiteral("*")
         : QString();
-    setWindowTitle(QStringLiteral("%1%2 — just a... PAGEdesigner").arg(file, dirty));
+    return file + dirty;
+}
+
+void MainWindow::refreshTitle()
+{
+    // The name carries the variant marker, because the Python app's title bar
+    // reads the bare name and the two were otherwise identical — its only
+    // difference was putting the modified marker in front rather than behind,
+    // which is not something anyone can report from (JAN-474,
+    // app/src/app/Build.h).
+    setWindowTitle(QStringLiteral("%1 — %2").arg(documentLabel(),
+                                                 App::Build::displayName()));
 }
 
 void MainWindow::openDialog()
@@ -4930,7 +4946,11 @@ bool MainWindow::openFile(const QString &path)
         const Doc::PppImport::Result r = Doc::PppImport::read(path, fresh);
         if (!r.ok) {
             fresh->deleteLater();
-            QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), r.error);
+            // Reported rather than shown, because openFile is reachable from
+            // the command line and a blocking dialog there never returns:
+            // AppDialogs::problem() in app/src/ui/AppDialogs.h has the
+            // measurement.
+            AppDialogs::problem(this, r.error);
             return false;
         }
         adopt(fresh);
@@ -4954,7 +4974,7 @@ bool MainWindow::openFile(const QString &path)
     const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(path, fresh);
     if (!r.ok) {
         fresh->deleteLater();
-        QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), r.error);
+        AppDialogs::problem(this, r.error);
         return false;
     }
 
