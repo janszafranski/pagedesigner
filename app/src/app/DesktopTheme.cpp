@@ -23,6 +23,9 @@
 #include <QToolButton>
 #include <QWidget>
 
+#include <algorithm>
+#include <cmath>
+
 namespace DesktopTheme {
 
 namespace {
@@ -489,7 +492,7 @@ void stateBar(QMenuBar *bar)
                        "QMenuBar QToolButton:pressed{background:%9;}")
             .arg(body.name(), ink)
             .arg(seam)
-            .arg(Flat::seam().name())
+            .arg(Flat::seamColour(pal).name())
             .arg(Flat::RadiusFlush)
             .arg(Flat::RadiusCard)
             .arg(padV)
@@ -684,22 +687,79 @@ QPalette paletteFromScheme(const Scheme &scheme, bool *ok)
 
 QColor mirror(const QColor &col)
 {
-    int h = 0;
-    int s = 0;
-    int l = 0;
-    int a = 0;
-    col.getHsl(&h, &s, &l, &a);
-    QColor out;
-    out.setHsl(qMax(0, h), s, 255 - l, a);
+    // L*a*b* and not HSL — the header carries the argument, and `#00003e` is
+    // the evidence. Done here rather than in `Flat` because this is the only
+    // caller: `Flat::lstar` is the forward half of the same transform and is
+    // all the rest of the look needs, so the inverse lives with the one thing
+    // that has to travel backwards through it.
+    const auto toLinear = [](int channel) {
+        const double v = channel / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const auto toChannel = [](double linear) {
+        const double v = std::clamp(linear, 0.0, 1.0);
+        const double encoded =
+            v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
+        return int(std::lround(encoded * 255.0));
+    };
+    // CIE's own epsilon and kappa, as the two directions of one curve.
+    const auto curve = [](double t) {
+        return t > 216.0 / 24389.0 ? std::cbrt(t) : (24389.0 / 27.0 * t + 16.0) / 116.0;
+    };
+    const auto uncurve = [](double t) {
+        const double cubed = t * t * t;
+        return cubed > 216.0 / 24389.0 ? cubed : (116.0 * t - 16.0) / (24389.0 / 27.0);
+    };
 
-    // Back to RGB, and not merely tidiness. QColor's `operator==` compares the
-    // *spec* as well as the channels, so an HSL-spec colour and an RGB-spec one
-    // holding the same #rrggbb are not equal. Every mirrored palette would then
-    // compare unequal to the identical palette read off a widget, which is a
-    // false negative in exactly the comparison the menu-bar guard is built on —
-    // found by that guard's own negative control, where two mirrored rows failed
-    // while printing two colours that read the same.
-    return out.toRgb();
+    // D65, the white point sRGB is defined against.
+    constexpr double Xn = 0.95047;
+    constexpr double Yn = 1.0;
+    constexpr double Zn = 1.08883;
+
+    const QColor rgb = col.toRgb();
+    const double r = toLinear(rgb.red());
+    const double g = toLinear(rgb.green());
+    const double b = toLinear(rgb.blue());
+
+    const double X = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b;
+    const double Y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+    const double Z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
+
+    const double fx = curve(X / Xn);
+    const double fy = curve(Y / Yn);
+    const double fz = curve(Z / Zn);
+
+    // The turn itself. a* and b* are carried across untouched, which is what
+    // "the same colour, seen from the other side" means.
+    const double lightness = 100.0 - (116.0 * fy - 16.0);
+    const double aStar = 500.0 * (fx - fy);
+    const double bStar = 200.0 * (fy - fz);
+
+    const double gy = (lightness + 16.0) / 116.0;
+    const double gx = gy + aStar / 500.0;
+    const double gz = gy - bStar / 200.0;
+
+    const double X2 = uncurve(gx) * Xn;
+    const double Y2 = uncurve(gy) * Yn;
+    const double Z2 = uncurve(gz) * Zn;
+
+    // Out of gamut is possible and is handled by the clamp in `toChannel`: a
+    // chroma that fits at one lightness need not fit at its mirror, and the
+    // nearest colour that does fit is the honest answer. It is a clamp per
+    // channel rather than a chroma search because the alternative is a colour
+    // science library for a case that arises on saturated extremes only.
+    const int red = toChannel(3.2404542 * X2 - 1.5371385 * Y2 - 0.4985314 * Z2);
+    const int green = toChannel(-0.9692660 * X2 + 1.8760108 * Y2 + 0.0415560 * Z2);
+    const int blue = toChannel(0.0556434 * X2 - 0.2040259 * Y2 + 1.0572252 * Z2);
+
+    // RGB spec, and not merely tidiness. QColor's `operator==` compares the
+    // *spec* as well as the channels, so a colour built in another space and an
+    // RGB one holding the same #rrggbb are not equal. Every mirrored palette
+    // would then compare unequal to the identical palette read off a widget,
+    // which is a false negative in exactly the comparison the menu-bar guard is
+    // built on — found by that guard's own negative control, where two mirrored
+    // rows failed while printing two colours that read the same.
+    return QColor::fromRgb(red, green, blue, rgb.alpha());
 }
 
 QPalette mirrorPalette(const QPalette &pal)
@@ -787,7 +847,37 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("surface-sunken"), L(0));
     out.insert(QStringLiteral("surface-hover"), L(2));
     out.insert(QStringLiteral("surface-raised"), L(3));
-    out.insert(QStringLiteral("surface-field"), pal.color(QPalette::Base));
+    // A field's fill is now the *whole* of what tells a text box from the panel
+    // it sits in, because no control is outlined at rest any more (JAN-461).
+    // That makes `QPalette::Base` on its own unsafe to take: a scheme is free
+    // to hand back a Base equal to its Window, and Jan's does — every combo,
+    // spin box and line edit in his window was painting the exact colour of the
+    // surface behind it, and until the outlines came off, the outline was what
+    // hid it.
+    //
+    // So Base is used when it separates and a rung is computed when it does
+    // not. One step **away from the ink**, which is the direction both static
+    // themes already take — `--surface-field` is `--grey-000` on the light one
+    // and `--grey-900` on the dark, lighter and darker than their panels
+    // respectively — and the other way when the palette has no room that way,
+    // which is the same two-pass shape `Flat::deskColour` uses.
+    const auto fieldFill = [&]() {
+        const auto separates = [&](const QColor &c) {
+            return Flat::dl(c, L(0)) >= Flat::ToneMinDL
+                && Flat::dl(c, L(1)) >= Flat::ToneMinDL;
+        };
+        const QColor base = pal.color(QPalette::Base);
+        if (separates(base))
+            return base;
+        for (const int sign : {-1, 1})
+            for (int n = 1; n <= Flat::DeskMaxSteps; ++n)
+                if (const QColor rung = L(sign * n); separates(rung))
+                    return rung;
+        // A scheme with no room in either direction is a scheme whose ink is
+        // the colour of its window; the ladder guard names it.
+        return base;
+    };
+    out.insert(QStringLiteral("surface-field"), fieldFill());
     out.insert(QStringLiteral("surface-active"), pal.color(QPalette::Highlight));
 
     // Borders are a *tone* in this look, not a drawn line: spec R1 says
@@ -803,6 +893,13 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("border"), L(2));
     out.insert(QStringLiteral("border-strong"), L(3));
     out.insert(QStringLiteral("border-focus"), pal.color(QPalette::Highlight));
+
+    // The one edge that is not a rung: the seam between two regions, off the
+    // end of the ladder rather than on it (Flat.h). It was the one chrome
+    // colour missing from this table, which is how a light window ended up
+    // wearing the token file's `#000000` while every surface round it had
+    // followed the scheme — JAN-461's "black bits carried over from dark mode".
+    out.insert(QStringLiteral("border-hard"), Flat::seamColour(pal));
 
     out.insert(QStringLiteral("text"), ink);
     out.insert(QStringLiteral("text-muted"), pal.color(QPalette::PlaceholderText));

@@ -112,13 +112,28 @@ bool isDark(const QColor &window);
  *  scheme carries no window colour — the one role the rest is hung off. */
 QPalette paletteFromScheme(const Scheme &scheme, bool *ok = nullptr);
 
-/** @a col with its lightness mirrored, hue and saturation untouched.
+/** @a col turned over about mid-grey: its CIE L* becomes `100 - L*`, and its
+ *  hue and colourfulness (a*, b*) are left exactly where they were.
  *
  *  Only for an explicit Light/Dark override the scheme on disk cannot answer —
  *  Jan asking for a dark app on a light desktop. Doing it uniformly to every
  *  role is the point: mirroring lightness mirrors luminance, so a contrast pair
  *  the scheme designed (primary against onPrimary) stays a contrast pair
- *  instead of being replaced by a colour this file invented. */
+ *  instead of being replaced by a colour this file invented.
+ *
+ *  **In L\*a\*b\* and not in HSL** (JAN-461). HSL's `S` is not a colourfulness:
+ *  it is a fraction of the room left at that lightness, so the same `S` means
+ *  something different at each end of the range. Jan's accent is a pale
+ *  periwinkle, `#c2c1ff`, and a pale tint is `S` at or near the maximum — which
+ *  on the dark side of the turn is a *fully saturated* deep colour. Mirroring
+ *  it in HSL gave `#00003e`: the right hue, the right chroma in bytes, and to
+ *  the eye a black. That was his light window's selection colour, its focus
+ *  ring, its checked tool and half its icons — "black bits I assume are carried
+ *  over from the dark mode", and he was right about where they came from. The
+ *  same turn in L\*a\*b\* lands on `#252c5d`, which is a navy and reads as one.
+ *
+ *  A neutral is unaffected either way, so the chrome this mostly feeds — the
+ *  grey ladder — moves by two or three values at most. */
 QColor mirror(const QColor &col);
 QPalette mirrorPalette(const QPalette &pal);
 

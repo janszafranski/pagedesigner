@@ -1872,8 +1872,9 @@ Workspace ▸ Save Layout adds the user's own.
 ### 12.6 A group has a visible edge
 
 Each Studio group is drawn inside a `--region-seam` band of `--border-hard` —
-4px of flat black — and the seam the dock layout drags between two of them is
-the same band, going `--accent` under the pointer to say it is grabbable.
+4px of flat joinery, black on a dark scheme and a mid tone of the scheme's own
+on a light one — and the seam the dock layout drags between two of them is the
+same band, going `--accent` under the pointer to say it is grabbable.
 
 **This is a deliberate exception to the flat look's "no border anywhere in the
 ladder"** (`app/src/app/Flat.h`, JAN-204's flat spec). It is recorded here
@@ -1885,18 +1886,33 @@ The first three answers tried to honour the ladder, drawing the edge as a 1px
 `--border-subtle` hairline (JAN-270). **That is what JAN-461 rejected**, with
 the screenshot marked up: a tone step is two or three L*, and a 1px line of it
 across a 272px panel, against a near-black desk, is not an edge. The exception
-is now an exception to the ladder as well as to the rule — `--border-hard` is
-black in both themes and is a step off nothing — and it is bounded by being
+is now an exception to the ladder as well as to the rule — `--border-hard` sits
+off the end of it rather than on a rung — and it is bounded by being
 *structural*: a seam separates two **regions** of the window, and only the
 Studio groups, the chrome bars, the canvas surround and the things that float
-over them have one. No control has gained a border; `--border`,
-`--border-subtle` and `--border-strong` are unchanged and still inside the
-ladder the flat guard measures (`app/tests/tst_theme.cpp`,
-`chromeHasNoGradient`).
+over them have one. No control has a border; `--border`, `--border-subtle` and
+`--border-strong` are unchanged and still inside the ladder the flat guard
+measures (`app/tests/tst_theme.cpp`, `chromeHasNoGradient`), and since JAN-461's
+second pass nothing in `app.qss` draws them as a line at rest —
+`noControlIsOutlinedAtRest` is what holds that.
 
-What makes a black band legible rather than a black hole is the desk: the
-pasteboard is a dark grey and no longer the scheme's near-black, enforced at run
-time by `Flat::SeamMinDL`. The two halves of JAN-461 only work together.
+**Off the ladder is not the same as black**, and the second pass is where that
+was settled. The band was a literal `#000000` in both themes for one release,
+which is right on Jan's near-black scheme and is the old-fashioned look on a
+light one: black joinery on near-white chrome is an *outlined* window, which is
+the thing this whole specification is a rejection of. So the band is `SeamMinDL`
+below the chrome, away from the paper — on a dark scheme there is no headroom
+that way and it stays `#000000`, unchanged; on a light one it lands on a mid
+tone carrying the scheme's own hue. `Flat::seamColour` is the run-time half and
+`--border-hard`'s two values in the borders table of `docs/DESIGN-TOKENS.md`
+are the static one.
+
+What makes the band legible rather than a hole is the desk: on a dark scheme the
+pasteboard is lifted to a dark grey and is no longer the scheme's near-black,
+enforced at run time by `Flat::SeamMinDL`. On a light one the desk is already
+pinned near the paper by the page edge, so it is the band that moves instead.
+Only one of the two can be paid on any one scheme; `Flat::SeamReadDL` is what
+has to hold on both, and `theDeskIsMeasuredAgainstThePage` measures it.
 
 Qt reserves no layout space for a stylesheet border on a `QDockWidget`, so the
 band is drawn on a wrapper inside it (`#dockGroup`) which carries the matching

@@ -46,6 +46,8 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QRegularExpression>
+#include <QSet>
 #include <QToolButton>
 #include <QSettings>
 #include <QSignalSpy>
@@ -53,6 +55,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -112,6 +115,10 @@ private slots:
     void theDeskIsMeasuredAgainstThePage();
     void chromeHasNoGradient_data();
     void chromeHasNoGradient();
+    void noControlIsOutlinedAtRest();
+    void aFieldIsToldFromItsPanelByItsFill_data();
+    void aFieldIsToldFromItsPanelByItsFill();
+    void theSeamReadsOnTheSpecsOwnThemes();
     void aPillIsAsRoundAsItsBoxGoes();
     void listsAreOneColourTheirWholeLength();
 
@@ -354,10 +361,18 @@ void TestTheme::anOverrideMirrorsRatherThanInvents()
     const QColor m1 = DesktopTheme::mirror(primary);
     const QColor m2 = DesktopTheme::mirror(onPrimary);
 
-    // Hue and saturation untouched; only the lightness turns over.
-    QCOMPARE(m1.hslHue(), primary.hslHue());
-    QCOMPARE(m1.hslSaturation(), primary.hslSaturation());
-    QCOMPARE(m1.lightness(), 255 - primary.lightness());
+    // The turn is in L*: what was dL* 80 up the range is dL* 80 down it.
+    QVERIFY2(std::fabs(Flat::lstar(m1) - (100.0 - Flat::lstar(primary))) < 0.6,
+             qPrintable(QStringLiteral("L* %1 mirrored to %2")
+                            .arg(Flat::lstar(primary), 0, 'f', 2)
+                            .arg(Flat::lstar(m1), 0, 'f', 2)));
+    // And the hue survives it. Read in HSL because that is what QColor offers,
+    // and the turn is in L*a*b*, so the two disagree by a few degrees on a
+    // colour this saturated — the claim is "the same blue", not an identity.
+    QVERIFY2(std::abs(m1.hslHue() - primary.hslHue()) <= 15,
+             qPrintable(QStringLiteral("hue %1 mirrored to %2")
+                            .arg(primary.hslHue())
+                            .arg(m1.hslHue())));
 
     // And the pair is still a pair: it was light-on-dark, it is now
     // dark-on-light, and the separation survived.
@@ -365,8 +380,29 @@ void TestTheme::anOverrideMirrorsRatherThanInvents()
     QVERIFY(Flat::lstar(m1) < Flat::lstar(m2));
     QVERIFY(Flat::dl(m1, m2) > 20.0);
 
-    // Mirroring twice is the identity, give or take the rounding in HSL.
+    // Mirroring twice is the identity, give or take the rounding to bytes.
     QVERIFY(Flat::dl(DesktopTheme::mirror(m1), primary) < 1.0);
+
+    // JAN-461, and the reason this is in L*a*b* rather than in HSL. Jan's
+    // accent is a pale periwinkle; HSL mirrored it to `#00003e`, which is the
+    // right hue and the right chroma in bytes and is a black to look at. It
+    // was his light window's selection, focus ring, checked tool and half its
+    // icons — the "black bits carried over from the dark mode". A mirrored
+    // accent has to still be a colour.
+    QVERIFY2(Flat::lstar(m1) > 12.0,
+             qPrintable(QStringLiteral("the mirrored accent %1 is L* %2 — a black, "
+                                       "not a navy")
+                            .arg(m1.name())
+                            .arg(Flat::lstar(m1), 0, 'f', 2)));
+    QVERIFY2(m1.saturation() < 255,
+             "a pale tint mirrored to a fully saturated shade is the HSL fault");
+
+    // A neutral is a neutral on both sides of the turn, which is what keeps
+    // the grey ladder — nearly all of the chrome — where it was.
+    const QColor grey = DesktopTheme::mirror(QColor(0x0d, 0x0d, 0x0d));
+    QVERIFY(std::abs(grey.red() - grey.green()) <= 1);
+    QVERIFY(std::abs(grey.green() - grey.blue()) <= 1);
+    QVERIFY(Flat::lstar(grey) > 90.0);
 }
 
 void TestTheme::aMirroredColourStillCompares()
@@ -432,8 +468,8 @@ void TestTheme::theWorkKeepsTheSpecsColours()
           QStringLiteral("surface-active"), QStringLiteral("text"),
           QStringLiteral("text-muted"), QStringLiteral("text-faint"),
           QStringLiteral("border"), QStringLiteral("border-subtle"),
-          QStringLiteral("border-strong"), QStringLiteral("accent"),
-          QStringLiteral("pasteboard")})
+          QStringLiteral("border-strong"), QStringLiteral("border-hard"),
+          QStringLiteral("accent"), QStringLiteral("pasteboard")})
         QVERIFY2(over.contains(chrome),
                  qPrintable(QStringLiteral("--%1 is chrome and must follow the scheme")
                                 .arg(chrome)));
@@ -660,9 +696,10 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     QVERIFY(ok);
 
     const QColor desk = Flat::deskColour(pal);
+    const QColor seam = Flat::seamColour(pal);
     const double vsPage = Flat::dl(desk, Flat::paper());
     const double vsWindow = Flat::dl(desk, pal.color(QPalette::Window));
-    const double vsSeam = Flat::dl(desk, Flat::seam());
+    const double vsSeam = Flat::dl(desk, seam);
 
     QVERIFY2(vsPage >= Flat::DeskMinDL,
              qPrintable(QStringLiteral("the desk is dL* %1 off the page — the page "
@@ -672,13 +709,42 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     QVERIFY2(vsWindow >= Flat::ToneMinDL,
              qPrintable(QStringLiteral("the desk is dL* %1 off the window it sits in")
                             .arg(vsWindow, 0, 'f', 2)));
-    // JAN-461's half of it: the black seam is drawn *on* the desk, so a desk
-    // the seam cannot be seen against is a window with no visible joinery.
-    QVERIFY2(vsSeam >= Flat::SeamMinDL,
-             qPrintable(QStringLiteral("the desk is dL* %1 off the black seam — a "
-                                       "seam needs %2 to read as a band")
-                            .arg(vsSeam, 0, 'f', 2)
-                            .arg(Flat::SeamMinDL)));
+    // JAN-461's half of it: the seam is drawn *on* the desk, so a desk the seam
+    // cannot be seen against is a window with no visible joinery. The floor is
+    // SeamReadDL and not SeamMinDL because the full step is spent on one side
+    // or the other depending on where the scheme's headroom is — the dark arm
+    // moves the desk, the light arm moves the band — and what has to hold on
+    // both is that the band still reads as a band. Jan's scheme clears it by
+    // miles; the light one is the arm that would have failed, and did, when the
+    // band was the token file's literal black.
+    QVERIFY2(vsSeam >= Flat::SeamReadDL,
+             qPrintable(QStringLiteral("the desk %1 is dL* %2 off the seam %3 — a "
+                                       "seam needs %4 to read as a band")
+                            .arg(desk.name(), QString::number(vsSeam, 'f', 2),
+                                 seam.name())
+                            .arg(Flat::SeamReadDL)));
+    // And off the chrome it is cut into, which is the side `seamColour` derives
+    // against: every seam but the canvas's own four edges is drawn on a bar, a
+    // Studio group or a float.
+    //
+    // Stated as "SeamMinDL, or the end of the range" rather than as a flat
+    // floor, because a near-black scheme has no headroom below its chrome and
+    // no rule can invent any: Jan's band clamps to #000000 and sits dL* 3.6 off
+    // his #0d0d0d bars. That is the window he accepted in `7d6ad97`, and it
+    // works because the seams he can actually see are the ones round the canvas
+    // and the Studio groups, read against the lifted desk above. What this
+    // guards is that the band went **as far as the palette allows** — which on
+    // the light arm is a real step and is the fix.
+    const QColor chrome = pal.color(QPalette::Window);
+    const double seamVsChrome = Flat::dl(seam, chrome);
+    const bool atTheEndOfTheRange =
+        (seam.red() == 0 && seam.green() == 0 && seam.blue() == 0)
+        || (seam.red() == 255 && seam.green() == 255 && seam.blue() == 255);
+    QVERIFY2(seamVsChrome >= Flat::SeamMinDL || atTheEndOfTheRange,
+             qPrintable(QStringLiteral("the seam %1 is dL* %2 off the chrome %3 and "
+                                       "had room to go further")
+                            .arg(seam.name(), QString::number(seamVsChrome, 'f', 2),
+                                 chrome.name())));
 
     // On Jan's own scheme the answer is a specific colour. Asserted exactly,
     // because "it separates" was also true of both versions that were wrong:
@@ -689,11 +755,25 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     if (fixtureName.contains(QStringLiteral("dark"))) {
         QCOMPARE(desk, QColor(0x3d, 0x3d, 0x3d));
         QCOMPARE(pal.color(QPalette::Window), QColor(0x0d, 0x0d, 0x0d));
+        // And the band is byte-for-byte the one Jan accepted. A near-black
+        // window has no headroom below it, so every step away from the paper
+        // clamps — which is why making the seam a tone did not move his
+        // window at all.
+        QCOMPARE(seam, QColor(0x00, 0x00, 0x00));
     } else {
         // The light arm steps the other way — toward the text, away from the
         // paper — which is the half of JAN-217 that is a direction and not a
         // distance.
         QVERIFY(Flat::lstar(desk) < Flat::lstar(pal.color(QPalette::Window)));
+        // JAN-461's second pass, and the assertion the first pass could not
+        // have: on a light scheme the band is **not black**. Black joinery on
+        // near-white chrome is an outlined window — "basically the old
+        // fashioned look" — and it was the "black bits carried over from the
+        // dark mode". It is a tone of the scheme's own, and the floors above
+        // are what say it is still visible as one.
+        QVERIFY2(seam != QColor(Qt::black),
+                 "a light scheme's seam is a tone, not carried-over black");
+        QVERIFY(Flat::lstar(seam) < Flat::lstar(pal.color(QPalette::Window)));
     }
 }
 
@@ -753,6 +833,177 @@ void TestTheme::chromeHasNoGradient()
                                 .arg(vsWindow, 0, 'f', 2)));
     }
 
+    Tokens::clearOverrides();
+}
+
+void TestTheme::noControlIsOutlinedAtRest()
+{
+    // JAN-461, second pass. Jan's light screenshot had "lines everywhere,
+    // rather than the flat look", and nothing in the sheet had changed since
+    // the dark one he approved — because on a near-black scheme a
+    // `--border-subtle` hairline is a line nobody can see. The same sheet on
+    // near-white chrome is a boxed field per property row and a vertical rule
+    // between every pair of toolbar buttons: the old-fashioned look, drawn by
+    // the tokens working exactly as written.
+    //
+    // So the rule is now stated rather than eyeballed on whichever scheme the
+    // reviewer happens to run: **a border in this sheet is one of four things**
+    // — the region seam, a focus ring, an active state, or the fill of the very
+    // thing it is drawn on (which is a border that cannot be seen, kept only
+    // because `border: 0` would move the text inside every field).
+    //
+    // Linted on the source and not on the resolved sheet, because what has to
+    // be constrained is the *token* that was reached for. Two tokens resolve to
+    // the same bytes on one scheme and to a visible line on the other, which is
+    // the whole bug.
+    QFile f(QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/app.qss"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QString sheet = QString::fromUtf8(f.readAll());
+    // The commentary quotes the tokens it is arguing about, including the ones
+    // this forbids.
+    sheet.remove(QRegularExpression(QStringLiteral("/\\*.*?\\*/"),
+                                    QRegularExpression::DotMatchesEverythingOption));
+
+    static const QSet<QString> allowed = {
+        // The one recorded exception: a region is cut from the next by a band
+        // (Flat.h, UI-SPEC §12.6).
+        QStringLiteral("border-hard"),
+        // A line where a line is the whole point.
+        QStringLiteral("border-focus"),
+        QStringLiteral("accent"),
+        // Drawn in the fill it sits on, i.e. not drawn.
+        QStringLiteral("surface-field"),
+        QStringLiteral("surface-sunken"),
+    };
+
+    QRegularExpression decl(QStringLiteral("(border[a-z-]*)\\s*:([^;}]*);"));
+    auto it = decl.globalMatch(sheet);
+    QVERIFY(it.hasNext()); // a sheet with no borders at all means the lint moved
+    int checked = 0;
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString property = m.captured(1);
+        if (property == QStringLiteral("border-radius"))
+            continue;
+        // `@name` is a colour and `@@name` a measurement, so the lookbehind is
+        // what keeps `@@seam` out of this: the band's *width* is a metric token
+        // and has nothing to say about whether a line is drawn.
+        QRegularExpression ref(QStringLiteral("(?<!@)@([a-z0-9-]+)"));
+        auto refs = ref.globalMatch(m.captured(2));
+        while (refs.hasNext()) {
+            const QString token = refs.next().captured(1);
+            ++checked;
+            QVERIFY2(allowed.contains(token),
+                     qPrintable(QStringLiteral("app.qss draws `%1: @%2`. A control "
+                                               "is told from its surface by tone, "
+                                               "not by an outline — JAN-461. Only "
+                                               "a region seam, a focus ring or an "
+                                               "active state is a line.")
+                                    .arg(property, token)));
+        }
+    }
+    QVERIFY(checked > 0);
+}
+
+void TestTheme::aFieldIsToldFromItsPanelByItsFill_data()
+{
+    theLadderSeparates_data();
+}
+
+void TestTheme::aFieldIsToldFromItsPanelByItsFill()
+{
+    // The other half of `noControlIsOutlinedAtRest`, and the price of it. Once
+    // a combo box has no edge at rest, its *fill* is the only thing that says
+    // there is a control there at all — so the fill has to be a real tone step
+    // off both surfaces a field is ever laid on: the panel (L1) and the chrome
+    // bar (L0).
+    //
+    // Taking `QPalette::Base` and trusting it is what failed. A scheme may hand
+    // back a Base equal to its Window, and Jan's does: every field in his
+    // window painted the exact colour behind it, and dropping the outline left
+    // "Noto Serif" and "11.00 pt" as muted text floating on the panel with no
+    // box anywhere. The outline had been covering for a fill that was never
+    // doing its job — on either theme.
+    QFETCH(QString, fixtureName);
+    bool ok = false;
+    const QPalette pal =
+        DesktopTheme::paletteFromScheme(DesktopTheme::readScheme(fixture(fixtureName)),
+                                        &ok);
+    QVERIFY(ok);
+
+    const QHash<QString, QColor> over = DesktopTheme::overridesFor(pal);
+    const QColor field = over.value(QStringLiteral("surface-field"));
+    QVERIFY(field.isValid());
+
+    for (const QString &under :
+         {QStringLiteral("surface-chrome"), QStringLiteral("surface-panel")}) {
+        const QColor surface = over.value(under);
+        QVERIFY(surface.isValid());
+        const double gap = Flat::dl(field, surface);
+        QVERIFY2(gap >= Flat::ToneMinDL,
+                 qPrintable(QStringLiteral("a field %1 is dL* %2 off --%3 %4 — with "
+                                           "no outline at rest there is nothing "
+                                           "else to see")
+                                .arg(field.name(), QString::number(gap, 'f', 2),
+                                     under, surface.name())));
+    }
+}
+
+void TestTheme::theSeamReadsOnTheSpecsOwnThemes()
+{
+    // The static half of the same rule, for a machine with no desktop scheme to
+    // follow. `Flat::seamColour` cannot reach this: the two themes in
+    // `docs/DESIGN-TOKENS.md` are hand-decided and `--border-hard` is a value
+    // in a table, so the one thing that stops it being `#000000` again is a
+    // measurement of the table.
+    //
+    // Which is how it got through the first time. `#000000` in *both* themes
+    // was written down, reviewed and shipped, and it is right on exactly one of
+    // them — the dark chrome is `--grey-850`, so black reads as a cut; the
+    // light chrome is `--grey-050`, so black reads as an outline drawn round
+    // every region, which is what Jan saw and called "basically the old
+    // fashioned look".
+    for (const Tokens::Theme theme : {Tokens::Theme::Light, Tokens::Theme::Dark}) {
+        Tokens::clearOverrides();
+        Tokens::setTheme(theme);
+        const QString which = theme == Tokens::Theme::Light ? QStringLiteral("light")
+                                                            : QStringLiteral("dark");
+        const QColor seam = Tokens::colour(QStringLiteral("border-hard"));
+        QVERIFY(seam.isValid());
+
+        // A seam is cut into the chrome, laid round a Studio group and drawn
+        // across the desk, so it has to be visible against all three. These are
+        // the three surfaces the `@border-hard` rules in `app.qss` actually sit
+        // on.
+        for (const QString &against :
+             {QStringLiteral("surface-chrome"), QStringLiteral("surface-panel"),
+              QStringLiteral("pasteboard")}) {
+            const QColor field = Tokens::colour(against);
+            QVERIFY(field.isValid());
+            const double gap = Flat::dl(seam, field);
+            QVERIFY2(gap >= Flat::SeamReadDL,
+                     qPrintable(QStringLiteral("the %1 theme's seam %2 is dL* %3 off "
+                                               "--%4 %5 — a seam needs %6 to read as "
+                                               "a band")
+                                    .arg(which, seam.name(),
+                                         QString::number(gap, 'f', 2), against,
+                                         field.name())
+                                    .arg(Flat::SeamReadDL)));
+        }
+
+        // And it is deeper than what it is cut into, on both themes — joinery
+        // and not a highlight.
+        QVERIFY(Flat::lstar(seam) < Flat::lstar(Tokens::colour(QStringLiteral(
+                    "surface-chrome"))));
+    }
+
+    // Spelt out, because the numbers are the argument: the light band is a
+    // scheme grey and only the dark one is black.
+    Tokens::clearOverrides();
+    Tokens::setTheme(Tokens::Theme::Light);
+    QCOMPARE(Tokens::colour(QStringLiteral("border-hard")), QColor(0xb4, 0xbc, 0xc5));
+    Tokens::setTheme(Tokens::Theme::Dark);
+    QCOMPARE(Tokens::colour(QStringLiteral("border-hard")), QColor(Qt::black));
     Tokens::clearOverrides();
 }
 

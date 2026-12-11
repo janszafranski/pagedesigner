@@ -18,8 +18,9 @@ QDialog {
 
 /* JAN-461. The menu bar is the one region whose height is not what it holds:
  * `--region-menubar` is double what it was, and the items are centred in it.
- * The edge under it is a seam — a flat black band — and not the hairline that
- * was there, which on Jan's near-black scheme was a line he could not see. */
+ * The edge under it is a seam — a flat band of `--border-hard` — and not the
+ * hairline that was there, which on Jan's near-black scheme was a line he could
+ * not see. */
 QMenuBar {
     background: @surface-chrome;
     color: @text;
@@ -84,8 +85,18 @@ QToolBar[orientation="2"] {
     padding: @@space-3 0;
 }
 
+/* A toolbar group is separated by *air*, not by a rule. The width and the
+ * margins are kept and only the fill is dropped: the gap is what separates the
+ * groups, and it is already three times the line's own width.
+ *
+ * This was the most old-fashioned thing left in the window and the easiest to
+ * miss on Jan's scheme, where a `--border-subtle` tick on a near-black bar is
+ * invisible. On the light one the same ticks are a dozen hard vertical rules
+ * across the top of the window — JAN-461's "lines everywhere, rather than the
+ * flat look". A rule between two groups of buttons is chrome drawing its own
+ * layout, which spec R1 is exactly the rejection of. */
 QToolBar::separator {
-    background: @border-subtle;
+    background: transparent;
     width: @@hairline;
     margin: @@space-2 @@space-3;
 }
@@ -97,9 +108,10 @@ QToolButton {
     color: @text;
 }
 
+/* A hover is a fill and nothing else. The outline this used to add was a second
+ * statement of the same thing, and on a light scheme a visible one. */
 QToolButton:hover {
     background: @surface-hover;
-    border-color: @border-subtle;
 }
 
 QToolButton:pressed,
@@ -114,13 +126,28 @@ QToolButton:disabled {
 
 /* ------------------------------------------------------------------ fields */
 
+/* A field is told from the panel by its *fill* — `--surface-field` against
+ * `--surface-panel` — which is the same rule the lists below follow, and spec
+ * R1's whole claim: surfaces are told apart by tone.
+ *
+ * The outline it used to wear at rest was the last control border in the
+ * window, kept back in JAN-461's first pass on the argument that a field with
+ * no edge is hard to aim at. The light screenshot settles it: a dozen boxed
+ * fields down a property panel is the old-fashioned look Jan is pointing at,
+ * and the same fields on his dark scheme had no visible edge anyway — so the
+ * edge was never what made them aimable, the fill was.
+ *
+ * The border is stated rather than dropped, in the fill's own colour, because
+ * `border: 0` would change the content rect and move the text inside every
+ * field in the window: a layout change dressed up as a colour one. What is
+ * left draws it in focus, where a line is the whole point. */
 QComboBox,
 QLineEdit,
 QSpinBox,
 QDoubleSpinBox {
     background: @surface-field;
     color: @text;
-    border: @@hairline solid @border;
+    border: @@hairline solid @surface-field;
     border-radius: @@radius;
     padding: 0 @@space-2;
     selection-background-color: @accent;
@@ -140,6 +167,7 @@ QSpinBox:disabled,
 QDoubleSpinBox:disabled {
     color: @text-faint;
     background: @surface-sunken;
+    border-color: @surface-sunken;
 }
 
 QComboBox QAbstractItemView {
@@ -213,11 +241,13 @@ QToolButton#panelHeaderButton:pressed {
  * the screenshot marked up: *wider borders on right tab, flat black borders and
  * not outlines*.
  *
- * So it is now `--region-seam` of `--border-hard` — a 4px flat black band. It
- * is **not** a tone and makes no claim to be one: a band of joinery round a
+ * So it is now `--region-seam` of `--border-hard` — a 4px flat band. It is off
+ * the end of the tone ladder rather than on it: a band of joinery round a
  * region is a different thing from a line drawn round a widget, which is what
- * the ladder rule is about. UI-SPEC §12.6 and `app/src/app/Flat.h` carry the
- * amendment; the desk is dark grey (tokens §3.8) so the band reads against it.
+ * the ladder rule is about. It is still a *tone* of the live scheme, though,
+ * and not a literal black — black on near-white chrome is an outlined window,
+ * which is JAN-461's second pass. UI-SPEC §12.6 and `app/src/app/Flat.h` carry
+ * the amendment; the desk is held clear of the band (tokens §3.8) so it reads.
  *
  * Drawn on the wrapper and not on the QDockWidget because Qt reserves no
  * layout space for a stylesheet border on one; MainWindow::buildStudio puts
@@ -228,9 +258,9 @@ QToolButton#panelHeaderButton:pressed {
 }
 
 /* The seam the dock layout drags, and the band between two groups in one
- * gesture: black like every other region edge, so the Studio reads as three
- * stacked panels rather than one scrolling field. It still lights up under the
- * pointer, which is what says it is grabbable. */
+ * gesture: `--border-hard` like every other region edge, so the Studio reads as
+ * three stacked panels rather than one scrolling field. It still lights up
+ * under the pointer, which is what says it is grabbable. */
 QMainWindow::separator {
     background: @border-hard;
     width: @@region-seam;
@@ -243,9 +273,9 @@ QMainWindow::separator:hover {
 
 /* §12.1's float: a frameless child of the canvas area, not a window — a
  * Wayland client cannot place its own toplevels, and ui/StudioDock.h has the
- * measurement (JAN-269). It needs the hairline as its whole edge, so this is
- * `--border` rather than the group's `--border-subtle`: it sits over the page
- * and not against another chrome surface. */
+ * measurement (JAN-269). A float needs its edge more than a docked group does,
+ * because what is behind it is the page rather than another chrome surface, so
+ * it wears the same `--region-seam` band and not a thinner one. */
 #floatingPanel {
     background: @surface-panel;
     border: @@region-seam solid @border-hard;
@@ -338,7 +368,7 @@ QLabel#hintBar {
  * so this only has to stop Qt drawing a frame round it.
  *
  * JAN-461: and it draws **no edge of its own**. Every side of the canvas is
- * already a black seam belonging to the region next to it — the context
+ * already a seam belonging to the region next to it — the context
  * toolbar's bottom, the Tools rail's right, the Studio dock's own band, the
  * status bar's top — and the only line inside the canvas's own rect is the
  * ruler's, which keeps it (`ui/Ruler.cpp`). An outline here on top of those was
