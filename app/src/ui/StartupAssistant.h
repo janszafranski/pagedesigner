@@ -3,6 +3,8 @@
 #include "../asset/Templates.h"
 
 #include <QDialog>
+#include <QPixmap>
+#include <QRect>
 #include <QString>
 #include <QStringList>
 
@@ -44,6 +46,17 @@ class Publication;
  *  It is a dialog rather than a mode because that is what it is in X9 and
  *  because the window behind it is a real window with a real publication in
  *  it: cancelling leaves you there rather than nowhere.
+ *
+ *  **It is shown inside the window, not as a desktop window** —
+ *  `MainWindow::showStartupAssistant()` hands it to the same `FloatingPanel`
+ *  host the Studio's tear-off uses. §14.1 called it full-window and that line
+ *  is amended for the same reason `StudioDock.h` amends §12.1's: on Wayland a
+ *  client cannot position its own toplevels, so a dialog left to the
+ *  compositor is parked centred over the parent on every cold start and
+ *  `move()` is accepted and dropped. Jan's complaint and JAN-361's tear-off
+ *  are one cause (JAN-452). Where it goes instead is
+ *  `placeClearOfPage()`, and where he puts it is remembered in
+ *  `App::Session::assistantPlace()`.
  */
 class StartupAssistant : public QDialog
 {
@@ -99,6 +112,25 @@ public:
     /** How many rows the search found. */
     int searchResultCount() const;
 
+    /** Where a welcome surface goes when nobody has put it anywhere yet.
+     *
+     *  @a host is the size of the widget it sits in — the canvas area. @a page
+     *  is the page's rectangle in that widget's coordinates, which is the one
+     *  thing it must keep off; a null @a page means there is nothing to keep
+     *  off and the surface goes to the top left. @a want is the size it would
+     *  like, @a least the size below which it stops being usable.
+     *
+     *  The page is centred in the canvas area, so "not over the page" means
+     *  the strip beside it: the four regions around the page are measured and
+     *  the roomiest one that can hold @a least wins, right and left before
+     *  below and above because a tall surface fits a tall gap. When no region
+     *  can — a window too small for the Assistant to stand beside its own page
+     *  — it is anchored to the top left rather than centred, which leaves as
+     *  much of the page showing as the arithmetic allows and is never the
+     *  dead-centre placement Jan asked us to stop doing (JAN-452). */
+    static QRect placeClearOfPage(const QSize &host, const QRect &page, const QSize &want,
+                                  const QSize &least);
+
     /** The template tree's row count on the Templates route, after whatever
      *  filtering is in force. For the test. */
     int templateCount() const;
@@ -113,7 +145,18 @@ Q_SIGNALS:
      *  does not close the dialog. */
     void guideRequested(const QString &path);
 
+protected:
+    /** The wordmark is re-scaled here rather than fixed at the width the
+     *  constructor happened to resize to. A surface in the window is resized
+     *  by its own title-bar edges, and a banner that keeps its launch width
+     *  holds the whole Assistant open at that width — which would defeat
+     *  placeClearOfPage() finding it a narrower gap beside the page. */
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
+    /** Scale the wordmark to the content width available now. */
+    void layOutBanner();
+
     QWidget *buildOpen(const QStringList &recentFiles);
     QWidget *buildNew();
     QWidget *buildTemplates();
@@ -126,6 +169,10 @@ private:
     void accept(const Choice &choice);
 
     Choice m_choice;
+
+    QLabel *m_banner = nullptr;
+    QPixmap m_bannerArt;
+    int m_bannerMargin = 0;
 
     QLineEdit *m_search = nullptr;
     QListWidget *m_routes = nullptr;

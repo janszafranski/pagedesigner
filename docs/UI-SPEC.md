@@ -2141,6 +2141,44 @@ An imposition that cannot be done replaces the sheet count with the reason, so
 that "3 × 3 of this page does not fit the sheet" is not shown as an empty
 preview.
 
+**§14.1's "full-window" is a surface in the window, not a window — amended, and
+this is the amendment (JAN-452).** §14.1's Shape column says
+"full-window", and Qt's answer to that — a modal `QDialog` parented on the
+publication window — is the one placement a Wayland client cannot argue with.
+It is the same wall §12.1's float hit above, so read that note first: a client
+is not allowed to position its own toplevels, `move()` is accepted and silently
+dropped, and the compositor centres a transient on its parent. The consequence
+Jan reported is that **every cold start opened the welcome screen dead centre
+over the page**, and no amount of geometry code shifted it — the two complaints
+are one cause, which is why the tear-off on JAN-361 and the welcome screen here
+are fixed in the same place rather than twice.
+
+So the Assistant is handed to the same `FloatingPanel` host §12.1's float uses:
+a frameless child of the canvas area, moved and resized by its own title bar,
+where the position is Qt's own arithmetic. Three things follow from it.
+
+- **Where it opens.** `StartupAssistant::placeClearOfPage()` measures the four
+  strips around the page's on-screen rectangle and puts the Assistant in the
+  roomiest one that can hold it — beside the page before above or below it,
+  because the surface is taller than it is wide. In a window with no strip wide
+  enough it goes to the **top left** of the canvas area. Keeping off the page
+  is then arithmetically impossible, but being centred over it is the part
+  being complained about and that never happens again.
+- **Where it stays.** The place he puts it is remembered in
+  `App::Session::assistantPlace()` and restored on the next launch, clamped to
+  the canvas area as it is then. Only a place he chose is written: saving the
+  computed default back would freeze it against a window of a different size.
+- **Modality is ours.** `setWindowModality()` does nothing for a widget that is
+  not a window, so the input the Assistant should be swallowing is swallowed by
+  an application event filter scoped to the publication window
+  (`SurfaceModality` in `ui/MainWindowApp.cpp`). Scoped on purpose: a file
+  dialog it opens, a combo box popup and a message box are each a window of
+  their own and have to keep answering.
+
+The wordmark is re-scaled on every resize rather than fixed at the width the
+constructor used, because a banner that keeps its launch width holds the whole
+surface open at that width and leaves it nowhere narrow to be put.
+
 ---
 
 ## 15. High-DPI and scaling

@@ -10,7 +10,7 @@
 #                  build tree holds.
 #   --config DIR   XDG_CONFIG_HOME for the launched application, so a fixture
 #                  layout can be restored without touching his real settings.
-#   --cases        run the Studio placement case here first, under the real
+#   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
 #
 # Why this exists
@@ -144,8 +144,16 @@ if [ "$mon" != "$HL" ]; then
 fi
 
 if [ -n "$SUITE" ]; then
-    echo "=== the Studio placement case under QT_QPA_PLATFORM=wayland, on $HL"
-    QT_QPA_PLATFORM=wayland "$SUITE" aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat
+    # Every in-window placement case, not just the Studio's. The welcome screen
+    # joined the list on JAN-452: it hit the same wall as §12.1's float and is
+    # fixed the same way, so it has to be checked in the same venue — under
+    # `offscreen` a surface that wrongly became a toplevel would still report
+    # the geometry it asked for and the case would pass.
+    for case_name in aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
+                     theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut; do
+        echo "=== $case_name under QT_QPA_PLATFORM=wayland, on $HL"
+        QT_QPA_PLATFORM=wayland "$SUITE" "$case_name"
+    done
 fi
 
 echo "=== $BIN${CFG:+, XDG_CONFIG_HOME=$CFG}"

@@ -330,5 +330,24 @@ void setCurrentLayout(const QString &name)
     settings.sync();
 }
 
+// ------------------------------------------- where the welcome surface sits
+
+QRect assistantPlace()
+{
+    return openSettings().value(QStringLiteral("startupAssistantPlace")).toRect();
+}
+
+void setAssistantPlace(const QRect &place)
+{
+    QSettings settings = openSettings();
+    // An empty rectangle is "nowhere", not a place: writing one would hand the
+    // next run a zero-sized surface and no way back to the default.
+    if (place.isEmpty())
+        settings.remove(QStringLiteral("startupAssistantPlace"));
+    else
+        settings.setValue(QStringLiteral("startupAssistantPlace"), place);
+    settings.sync();
+}
+
 } // namespace Session
 } // namespace App

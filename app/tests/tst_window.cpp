@@ -278,6 +278,8 @@ private Q_SLOTS:
     void theStartupAssistantWearsTheWordmark();
     void theFlatStyleDrawsTheGlyphsAStylesheetCannotReach();
     void aScrollBarIsALineUntilItIsPointedAt();
+    void theWelcomeSurfaceIsPlacedClearOfThePage();
+    void theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
     void aTemplateFromTheAssistantBecomesThePublication();
@@ -9379,6 +9381,17 @@ void TestWindow::theStartupAssistantWearsTheWordmark()
     // a build with no brand resource, not a second title.
     for (const QLabel *l : assistant.findChildren<QLabel *>())
         QVERIFY(l->text() != QStringLiteral("just a… PAGEdesigner"));
+
+    // It follows a resize, which it did not when it was a fixed pixmap at the
+    // width the constructor happened to use. JAN-452 needs this: the Assistant
+    // is now a surface in the window with its own resize edges, and a banner
+    // that keeps its launch width holds the whole surface open at that width
+    // and leaves it nowhere narrow to be placed.
+    assistant.resize(720, 520);
+    QApplication::processEvents();
+    QCOMPARE(art->pixmap().width(), assistant.width() - 24);
+    QCOMPARE(art->height(),
+             int(qreal(source.height()) * art->pixmap().width() / source.width()));
 }
 
 void TestWindow::theFlatStyleDrawsTheGlyphsAStylesheetCannotReach()
@@ -9559,6 +9572,157 @@ void TestWindow::aScrollBarIsALineUntilItIsPointedAt()
     QCOMPARE(bar->width(), extent);         // nothing reflowed
     QCOMPARE(thumb(nullptr), extent);
     bar->setAttribute(Qt::WA_UnderMouse, false);
+}
+
+namespace {
+
+/** A rectangle said the way a failure message needs it: a placement that is in
+ *  the wrong place is only diagnosable if the message says where it went. */
+QString rectText(const QRect &r)
+{
+    return QStringLiteral("%1,%2 %3×%4")
+        .arg(r.x())
+        .arg(r.y())
+        .arg(r.width())
+        .arg(r.height());
+}
+
+} // namespace
+
+void TestWindow::theWelcomeSurfaceIsPlacedClearOfThePage()
+{
+    // JAN-452: "the welcome dialog opens centred over the page on every cold
+    // start". The arithmetic that stops it is tested on its own, because it is
+    // the whole of the fix and it has three cases a window test would only
+    // reach one of.
+    const QSize want(960, 620);
+    const QSize least(640, 420);
+
+    // Room beside the page: that is where it goes, clear of the page
+    // altogether and inside the canvas area.
+    {
+        const QSize host(2000, 1000);
+        const QRect page(700, 60, 600, 860);
+        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
+        const QString where = QStringLiteral("host %1×%2, page %3, surface %4")
+                                  .arg(host.width())
+                                  .arg(host.height())
+                                  .arg(rectText(page), rectText(at));
+        QVERIFY2(!at.intersects(page), qPrintable(where));
+        QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
+        QVERIFY2(at.width() >= least.width() && at.height() >= least.height(),
+                 qPrintable(where));
+    }
+
+    // The page off to one side: the roomier strip wins, which is the one that
+    // can hold the surface at the size it asked for.
+    {
+        const QSize host(2000, 1000);
+        const QRect page(60, 60, 600, 860);
+        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
+        QVERIFY2(!at.intersects(page), qPrintable(rectText(at)));
+        QVERIFY2(at.left() > page.right(), qPrintable(rectText(at)));
+        QCOMPARE(at.size(), want);
+    }
+
+    // A window with no strip wide enough either side. Keeping off the page is
+    // no longer arithmetically possible — but being centred over it is the
+    // part Jan is complaining about, and that must not happen anyway: it goes
+    // to the top left corner.
+    {
+        const QSize host(1000, 760);
+        const QRect page(200, 40, 600, 680);
+        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
+        const QString where = QStringLiteral("host %1×%2, page %3, surface %4")
+                                  .arg(host.width())
+                                  .arg(host.height())
+                                  .arg(rectText(page), rectText(at));
+        QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
+        QVERIFY2(at.left() <= 16 && at.top() <= 16, qPrintable(where));
+        QVERIFY2(at.center() != page.center(), qPrintable(where));
+    }
+
+    // No page to keep off — no publication open — is the top left too, not a
+    // centring by another route.
+    {
+        const QSize host(1200, 800);
+        const QRect at = StartupAssistant::placeClearOfPage(host, QRect(), want, least);
+        QVERIFY2(at.left() <= 16 && at.top() <= 16, qPrintable(rectText(at)));
+    }
+}
+
+void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
+{
+    // The other half of JAN-452, and the reason the placement above can be
+    // honoured at all: the welcome screen is a surface inside the window, not
+    // a toplevel. A Wayland client cannot position its own toplevels — the
+    // same wall the Studio's tear-off hit on JAN-361 — so a dialog left to the
+    // compositor is centred over the parent whatever move() is told.
+    MainWindow w;
+    // Wide on purpose: the placement can only keep off the page when there is
+    // a strip beside it the Assistant fits in, and the window-too-small case
+    // is the previous test's third block rather than this one's.
+    w.resize(2600, 1200);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QApplication::processEvents();
+
+    App::Session::setAssistantPlace(QRect()); // a cold start, nothing remembered
+    const QRect moveTo(40, 40, 760, 520);
+
+    bool opened = false;
+    QString why;
+    QTimer::singleShot(0, &w, [&] {
+        auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
+        QVERIFY(panel);
+        auto *assistant = panel->findChild<StartupAssistant *>();
+        QVERIFY(assistant);
+
+        // Not a window, and neither is the dialog inside it: one toplevel out
+        // of this is one placement the compositor owns.
+        QVERIFY(!panel->isWindow());
+        QVERIFY(!assistant->isWindow());
+        QCOMPARE(panel->parentWidget(), w.canvasArea());
+        for (QWidget *top : QApplication::topLevelWidgets())
+            QVERIFY2(top == &w || !top->isVisible() || !qobject_cast<QDialog *>(top),
+                     qPrintable(top->objectName()));
+
+        // And it is not over the page. The window is deliberately wide enough
+        // for there to be somewhere else to be.
+        const QRectF onScreen = w.canvas()->toViewport(w.canvas()->pageRect());
+        const QRect page(w.canvasArea()->mapFromGlobal(
+                             w.canvas()->viewport()->mapToGlobal(onScreen.topLeft().toPoint())),
+                         onScreen.size().toSize());
+        why = QStringLiteral("page %1, surface %2")
+                  .arg(rectText(page), rectText(panel->geometry()));
+        QVERIFY2(!panel->geometry().intersects(page), qPrintable(why));
+
+        // Put it somewhere of his own and close it: that is the choice that
+        // has to survive the restart.
+        panel->setFloatGeometry(moveTo);
+        opened = true;
+        panel->closeButton()->click();
+    });
+
+    QVERIFY(!w.showStartupAssistant()); // Close means "Not now", as it always did
+    QVERIFY2(opened, "the welcome surface never opened");
+    QCOMPARE(App::Session::assistantPlace(), moveTo);
+
+    // Nothing of it is left over the page afterwards.
+    QVERIFY(!w.canvasArea()->findChild<FloatingPanel *>());
+
+    // Opened again, it is where he left it rather than back at the default.
+    bool reopened = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
+        QVERIFY(panel);
+        QCOMPARE(panel->floatGeometry(), moveTo);
+        reopened = true;
+        panel->closeButton()->click();
+    });
+    w.showStartupAssistant();
+    QVERIFY2(reopened, "the welcome surface never came back");
+    QCOMPARE(App::Session::assistantPlace(), moveTo);
 }
 
 void TestWindow::theStartupAssistantOffersEveryRoute()

@@ -19,12 +19,14 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPixmap>
+#include <QResizeEvent>
 #include <QScopedPointer>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QVector>
 
 namespace {
 
@@ -34,30 +36,38 @@ const QLatin1String kTemplates("Templates");
 const QLatin1String kLearn("Learn");
 const QLatin1String kNews("News");
 
-/** The wordmark at the top of the Assistant, scaled to @a width.
+/** The wordmark's artwork, or a null pixmap when the brand resource is
+ *  missing — which is the caller's signal to fall back to the plain text
+ *  heading: the Assistant should still say what application it belongs to in
+ *  a build with no picture in it. */
+QPixmap bannerArt()
+{
+    return QPixmap(QStringLiteral(":/assets/brand/banner.png"));
+}
+
+/** The wordmark at the top of the Assistant.
  *
  *  The artwork is 1200 × 320, wider than the dialog, so it is scaled rather
  *  than shown at size — and the height follows from the artwork's own aspect
  *  ratio rather than from a token, so re-cropping the PNG cannot leave a
- *  letterboxed or clipped header behind.
- *
- *  Returns null when the brand resource is missing, which is the caller's
- *  signal to fall back to the plain text heading: the Assistant should still
- *  say what application it belongs to in a build with no picture in it. */
-QLabel *banner(int width, QWidget *parent)
+ *  letterboxed or clipped header behind. The scaling itself is
+ *  `layOutBanner()`, every time the width changes. */
+QLabel *banner(QWidget *parent)
 {
-    const QPixmap art(QStringLiteral(":/assets/brand/banner.png"));
-    if (art.isNull())
-        return nullptr;
     auto *label = new QLabel(parent);
     label->setObjectName(QStringLiteral("startupBanner"));
-    label->setPixmap(art.scaledToWidth(width, Qt::SmoothTransformation));
-    label->setFixedHeight(int(qreal(art.height()) * width / art.width()));
+    // Its own text is never shown, so its minimum must not be a text's: a
+    // banner that will not narrow is a dialog that will not narrow.
+    label->setMinimumWidth(0);
     // The picture carries the name, so the name has to reach a screen reader
     // some other way.
     label->setAccessibleName(QStringLiteral("just a… PAGEdesigner"));
     return label;
 }
+
+/** The air left round a welcome surface placed beside the page, so it reads as
+ *  laid over the canvas rather than wedged against its edge. */
+constexpr int kPlaceMargin = 12;
 
 /** A page size said the way a person reads it: "210 × 297 mm". */
 QString sizeLabel(const QSizeF &points)
@@ -122,9 +132,14 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     // The wordmark, the width of the dialog's content. Jan's own banner from
     // the app this one replaces: the Assistant is the first thing a person
     // meets, and a bold string of text is not a title page.
-    QLabel *art = banner(width() - 2 * layout->contentsMargins().left(), this);
-    if (art)
+    m_bannerArt = bannerArt();
+    m_bannerMargin = 2 * layout->contentsMargins().left();
+    QLabel *art = m_bannerArt.isNull() ? nullptr : banner(this);
+    if (art) {
+        m_banner = art;
         layout->addWidget(art);
+        layOutBanner();
+    }
 
     auto *header = new QHBoxLayout;
     if (!art) {
@@ -225,6 +240,72 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     });
 
     m_routes->setCurrentRow(0);
+}
+
+void StartupAssistant::layOutBanner()
+{
+    if (!m_banner || m_bannerArt.isNull())
+        return;
+    const int content = qMax(1, width() - m_bannerMargin);
+    if (m_banner->pixmap().width() == content)
+        return;
+    m_banner->setPixmap(m_bannerArt.scaledToWidth(content, Qt::SmoothTransformation));
+    m_banner->setFixedHeight(
+        int(qreal(m_bannerArt.height()) * content / m_bannerArt.width()));
+}
+
+void StartupAssistant::resizeEvent(QResizeEvent *event)
+{
+    QDialog::resizeEvent(event);
+    layOutBanner();
+}
+
+QRect StartupAssistant::placeClearOfPage(const QSize &host, const QRect &page,
+                                         const QSize &want, const QSize &least)
+{
+    const QRect inside(kPlaceMargin, kPlaceMargin,
+                       qMax(0, host.width() - 2 * kPlaceMargin),
+                       qMax(0, host.height() - 2 * kPlaceMargin));
+    // The size it may have at most: what it asked for, or the room there is.
+    const QSize fits(qMin(want.width(), inside.width()),
+                     qMin(want.height(), inside.height()));
+    const QRect topLeft(inside.topLeft(), fits);
+
+    const QRect clear = page.intersected(QRect(QPoint(0, 0), host));
+    if (clear.isEmpty())
+        return topLeft;
+
+    // The four strips around the page, in the order a tall surface prefers
+    // them: beside it before above or below it.
+    const QVector<QRect> regions = {
+        QRect(clear.right() + 1 + kPlaceMargin, inside.top(),
+              inside.right() - clear.right() - kPlaceMargin, inside.height()),
+        QRect(inside.left(), inside.top(),
+              clear.left() - kPlaceMargin - inside.left(), inside.height()),
+        QRect(inside.left(), clear.bottom() + 1 + kPlaceMargin, inside.width(),
+              inside.bottom() - clear.bottom() - kPlaceMargin),
+        QRect(inside.left(), inside.top(), inside.width(),
+              clear.top() - kPlaceMargin - inside.top()),
+    };
+
+    QRect best;
+    for (const QRect &region : regions) {
+        if (region.width() < least.width() || region.height() < least.height())
+            continue;
+        const QSize size(qMin(fits.width(), region.width()),
+                         qMin(fits.height(), region.height()));
+        // Centred in the strip it was given: the surface is laid over the
+        // canvas, and a float jammed against the window edge reads as chrome.
+        const QRect at(region.left() + (region.width() - size.width()) / 2,
+                       region.top() + (region.height() - size.height()) / 2,
+                       size.width(), size.height());
+        if (int(size.width()) * size.height() > int(best.width()) * best.height())
+            best = at;
+    }
+    // Nothing beside the page is big enough to stand in, so the top left it
+    // is: not clear of the page, but not centred over it either, which is the
+    // half of this that can always be kept.
+    return best.isEmpty() ? topLeft : best;
 }
 
 bool StartupAssistant::showOnLaunch() const
