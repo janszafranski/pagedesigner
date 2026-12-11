@@ -871,6 +871,13 @@ void TestTheme::noControlIsOutlinedAtRest()
         // A line where a line is the whole point.
         QStringLiteral("border-focus"),
         QStringLiteral("accent"),
+        // The same line in the two states that *are* the exception this rule
+        // names: an active control. `--accent` was already allowed and these
+        // are the hover and pressed steps of it, on the default button's own
+        // edge. The list predates the chromeless sweep's `QPushButton` rules,
+        // so it listed the resting colour and not the two active ones.
+        QStringLiteral("accent-hover"),
+        QStringLiteral("accent-press"),
         // Drawn in the fill it sits on, i.e. not drawn.
         QStringLiteral("surface-field"),
         QStringLiteral("surface-sunken"),

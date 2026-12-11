@@ -703,9 +703,16 @@ QScrollBar::sub-page {
     width: 0;
 }
 
+/* A tooltip floats over the page rather than sitting against another chrome
+ * surface, so it keeps an edge for the same reason `#floatingPanel` and the
+ * combo popup do. `--border-hard` and not `--border`, because
+ * `noControlIsOutlinedAtRest` is right to refuse the second: a line at rest is
+ * a region seam, a focus ring or an active state, and this one is a seam
+ * between the tip and whatever it is covering. A hairline of it rather than
+ * the full `--seam` band — the tip needs a definite edge, not a thick one. */
 QToolTip {
     background: @surface-raised;
     color: @text;
-    border: @@hairline solid @border;
+    border: @@hairline solid @border-hard;
     padding: @@space-2 @@space-3;
 }

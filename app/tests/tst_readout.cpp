@@ -571,6 +571,21 @@ void TestReadout::aMoveSaysWhereItIsAndStopsOnRelease()
     QWidget *vp = canvas->viewport();
     const QString id = placeMovable(&w);
 
+    // The zoom is pinned, because this case photographs two bands *beside* and
+    // *below* the object and both have to be inside the viewport for the
+    // comparison to mean anything. `differing()` returns -1 when its band
+    // falls outside the image, and that is a failure about the camera rather
+    // than about the readout.
+    //
+    // It was the opening zoom that moved under it: JAN-309 changed the default
+    // from `zoomToFitPage()` to `zoomToDefault()`, i.e. `zoomToFitWidth()`, so
+    // a portrait page is now taller than the viewport and `movableBox()` — at
+    // page y=50 — is scrolled off the top. Fit-page puts the whole page in
+    // view, so the object and both of its bands are visible whatever the
+    // application's default becomes next.
+    canvas->zoomToFitPage();
+    QApplication::processEvents();
+
     vp->grab();
     QCOMPARE(canvas->sizingReadout().painted, 0);
 
