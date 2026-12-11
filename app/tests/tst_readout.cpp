@@ -66,6 +66,7 @@
 #include <QImage>
 #include <QLineF>
 #include <QMouseEvent>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -210,18 +211,28 @@ void TestReadout::init()
 
 void TestReadout::openWindow(MainWindow *w) const
 {
-    // 1280 was this fixture's width while the Studio was 272 wide and the Tools
-    // rail's edge was a hairline. JAN-461 took the Studio to 320 and JAN-309
-    // took that edge to the 4px region seam, which is 51px off the canvas — and
-    // the move test photographs a 110px band to the *right* of the object it
-    // drags, so the band fell off the viewport entirely and `differing()`
-    // returned -1. The window is given those 51px back rather than the bands
-    // being moved: what the test is about is the readout, not the width.
-    w->resize(1331, 900);
+    w->resize(1280, 900);
     w->show();
     QVERIFY(QTest::qWaitForWindowExposed(w));
     w->action(QStringLiteral("view.actual-size"))->trigger();
     w->canvas()->setSnapTolerance(0);
+    // And at the top-left corner of the pasteboard, which every test below
+    // assumes without having had to say so: they drag `movableBox()`, which is
+    // 70,50 on the page, and they photograph bands beside and below it.
+    //
+    // It used to be true by accident. A publication opened at `zoomToFitPage`,
+    // so the whole page was in the viewport and there was nowhere to scroll to;
+    // JAN-309 opens one at `zoomToDefault` instead — the page the width of the
+    // desk, which is what Jan asked for — and a page taller than the viewport
+    // then leaves `view.actual-size` anchored 238px down. The object sat at
+    // y=-79, i.e. above the top edge, and `differing()` returned -1 for a band
+    // that was off the photograph rather than empty.
+    //
+    // Stated here rather than worked around in the one test that noticed,
+    // because "the object being dragged is on screen" is a precondition of
+    // dragging it and not a property any of these tests is measuring.
+    w->canvas()->horizontalScrollBar()->setValue(w->canvas()->horizontalScrollBar()->minimum());
+    w->canvas()->verticalScrollBar()->setValue(w->canvas()->verticalScrollBar()->minimum());
     QApplication::processEvents();
 }
 
@@ -646,8 +657,20 @@ void TestReadout::aMoveSaysWhereItIsAndStopsOnRelease()
     const char *where[2] = {"past the right edge", "below the bottom edge"};
     for (int i = 0; i < 2; ++i) {
         const int went = differing(held, after, bands[i], dpr);
-        QVERIFY2(went >= 0, qPrintable(QStringLiteral("%1 fell outside the photograph")
-                                           .arg(QLatin1String(where[i]))));
+        QVERIFY2(went >= 0,
+                 qPrintable(QStringLiteral("%1 fell outside the photograph: band %2,%3 %4x%5 "
+                                           "against a %6x%7 viewport, object box %8,%9 %10x%11")
+                                .arg(QLatin1String(where[i]))
+                                .arg(bands[i].left())
+                                .arg(bands[i].top())
+                                .arg(bands[i].width())
+                                .arg(bands[i].height())
+                                .arg(vp->width())
+                                .arg(vp->height())
+                                .arg(mid.box.left())
+                                .arg(mid.box.top())
+                                .arg(mid.box.width())
+                                .arg(mid.box.height())));
         QVERIFY2(went >= 20,
                  qPrintable(QStringLiteral("nothing was drawn %1 while the object was being "
                                            "moved (%2 pixels differ from the released canvas)")
