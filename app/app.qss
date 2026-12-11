@@ -100,15 +100,17 @@ QToolBar {
 /* The Tools rail, down the left edge: its seam is the canvas's own left edge,
  * which is why it is the wider one.
  *
- * The top padding is `--space-6` and not `--space-4` because the rail's first
- * icon is directly under the context toolbar's last one — *"drop the left side
- * icons a bit so they dont run into the horizontal icons"*. Sixteen pixels is
- * the air a dialog margin gets, and the smallest step up the scale that reads
- * as a gap rather than as a rounding error. */
+ * The air above the first tool is NOT set here, and this padding does nothing
+ * for the layout — a QToolBar takes its margins from PM_ToolBarItemMargin and
+ * PM_ToolBarFrameWidth and never reads the sheet for them. Measured: the rail
+ * was given `padding: 40px 0 8px 0` and its first tool did not move by one
+ * pixel. `MainWindow::buildToolsRail` is where that air is spent, and its note
+ * is the one to read. This line is left because the two horizontal ends are
+ * conventional and harmless, not because it is doing work. */
 QToolBar[orientation="2"] {
     border-bottom: 0;
     border-right: @@region-seam solid @border-hard;
-    padding: @@space-6 0 @@space-4 0;
+    padding: @@space-4 0;
 }
 
 /* A toolbar group is separated by *air*, not by a rule. The width and the

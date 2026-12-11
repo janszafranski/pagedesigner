@@ -115,6 +115,25 @@ tops() {
         'import json,sys;print(sum(1 for c in json.load(sys.stdin) if c["class"]=="pagedesigner"))'
 }
 
+# The same count, and the monitor, for OUR window alone.
+#
+# Matching on the class was wrong and it failed closed, which is the only
+# reason it was survivable: Jan opens the application himself, and when his own
+# window is up `tops()` is already 1 before this script has launched anything —
+# so the wait below returns immediately and the monitor check then reads HIS
+# window, decides it is on HDMI-A-2, and refuses to shoot a window of ours that
+# is sitting correctly on the headless output. Measured on JAN-361 at 23:25,
+# with his 22:25 window open.
+#
+# `$APP_PID` is the launched process, so this is the window we are responsible
+# for and the only one we may photograph or send input to.
+ours() {
+    j clients | python3 -c \
+        "import json,sys
+print(next((str(c['monitor']) for c in json.load(sys.stdin)
+            if c['class']=='pagedesigner' and c.get('pid')==$1), ''))"
+}
+
 # The whole of "did I leave his desktop as I found it", in one line.
 snapshot() {
     printf 'monitors=%s workspaces=%s clients=%s focus=%s/%s' \
@@ -213,12 +232,14 @@ env HOME="$XDGS_HOME" \
     JUSTA_THEME_FILE="$SHOT_TMP/theme.json" \
     QT_QPA_PLATFORM=wayland "$BIN" >/dev/null 2>&1 &
 APP_PID=$!
+# Waiting on OUR window and not on the count, so that a window Jan already has
+# open does not satisfy the wait before ours exists — see `ours`.
 for _ in $(seq 1 60); do
     sleep 0.5
-    [ "$(tops)" -ge 1 ] && break
+    [ -n "$(ours "$APP_PID")" ] && break
 done
 sleep 4
-echo "toplevels of class pagedesigner: $(tops)"
+echo "toplevels of class pagedesigner: $(tops) (ours is pid $APP_PID)"
 
 # The focus check above is not enough on its own, and this is the one that is
 # actually load-bearing. `MainWindow` calls `restoreGeometry()` with the
@@ -233,8 +254,8 @@ echo "toplevels of class pagedesigner: $(tops)"
 # abandoned rather than taken. `--config` with a sanitised copy is how a caller
 # avoids the geometry restore in the first place; this is the check that catches
 # it when they have not.
-win_mon=$(j clients | python3 -c \
-    'import json,sys;print(next((c["monitor"] for c in json.load(sys.stdin) if c["class"]=="pagedesigner"),-1))')
+win_mon=$(ours "$APP_PID")
+[ -n "$win_mon" ] || win_mon=-1
 hl_id=$(j monitors | python3 -c \
     "import json,sys;print(next((m['id'] for m in json.load(sys.stdin) if m['name']=='$HL'),-2))")
 if [ "$win_mon" != "$hl_id" ]; then

@@ -1810,6 +1810,29 @@ void MainWindow::buildToolsRail()
     m_toolsRail->setFixedWidth(Tokens::px(QStringLiteral("region-tools"), 34));
     m_toolsRail->setIconSize(QSize(Tokens::px(QStringLiteral("icon"), 16),
                                    Tokens::px(QStringLiteral("icon"), 16)));
+    // *"drop the left side icons a bit so they dont run into the horizontal
+    // icons"* — the rail's first tool sat eight pixels under the context
+    // toolbar's last one, which on a column of icons under a row of icons is
+    // not a gap, it is a corner.
+    //
+    // Here and not in `app.qss`, because a QToolBar does not honour a
+    // stylesheet `padding` for its layout at all: QToolBarLayout takes its
+    // margins from PM_ToolBarItemMargin and PM_ToolBarFrameWidth and never asks
+    // the sheet. Measured rather than assumed — the sheet was set to a
+    // deliberate `padding: 40px 0 8px 0` and the first tool did not move by one
+    // pixel.
+    //
+    // A spacer and not `layout()->setContentsMargins`, which was the second
+    // thing tried and the second thing measured: QToolBarLayout derives all
+    // four margins from those same style metrics, so setting the top also
+    // replaces the two the style had computed either side, and the rail's
+    // icons went flush to its left edge. A blank first item moves the column
+    // down and says nothing about the other three.
+    auto *railGap = new QWidget(m_toolsRail);
+    railGap->setObjectName(QStringLiteral("toolsRailGap"));
+    railGap->setFixedHeight(Tokens::px(QStringLiteral("space-4"), 8));
+    railGap->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_toolsRail->addWidget(railGap);
 
     // The tools this phase implements. The rest are on the rail — the rail is
     // the specified rail — but disabled with the phase that brings them.
