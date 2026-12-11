@@ -9387,6 +9387,13 @@ void TestWindow::theStartupAssistantWearsTheWordmark()
     // is now a surface in the window with its own resize edges, and a banner
     // that keeps its launch width holds the whole surface open at that width
     // and leaves it nowhere narrow to be placed.
+    // Shown first, and that is not a formality: `resize()` on a widget that
+    // has never been shown updates its geometry but defers the QResizeEvent to
+    // the show (Qt::WA_PendingResizeEvent), so a hidden widget would report the
+    // new width while still wearing the old pixmap and this would be asserting
+    // against a relayout that had not happened.
+    assistant.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&assistant));
     assistant.resize(720, 520);
     QApplication::processEvents();
     QCOMPARE(art->pixmap().width(), assistant.width() - 24);
