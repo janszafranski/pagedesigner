@@ -201,6 +201,37 @@ Notifier *notifier();
  *  followers are parented to the application. */
 void install();
 
+/** The chrome text size, `--type-base`, onto the running QApplication.
+ *
+ *  Here rather than one `QApplication::setFont` in `main`, because JAN-218's
+ *  fault has a twin in the font table and this is where that fight is fought.
+ *  Qt keeps a **second, per-class font table** which a platform theme fills
+ *  from the desktop's own settings, and which beats the application's default
+ *  font for every widget of that class. Jan's session runs
+ *  `QT_QPA_PLATFORMTHEME=kde`, so `QApplication::font("QMenuBar")` came back
+ *  as his desktop's 10pt menu font while `QApplication::font()` held the 14px
+ *  the spec asks for. Measured: the menu bar's lettering did not move when
+ *  `--type-base` did, nor when the interface scale did — and under Fusion, the
+ *  style every offscreen render used to shoot, it moved correctly. The same
+ *  shape of bug as the menu bar's palette, one table over.
+ *
+ *  **And the table is rebuilt every time a stylesheet is set**, which is why
+ *  this cannot be called once and forgotten: `QApplication::setStyleSheet`
+ *  re-initialises it from the platform theme, so a call before the sheet is
+ *  undone by the sheet. `restyle()` calls this immediately after every
+ *  `setStyleSheet` it does, which is also every wallpaper change.
+ *
+ *  Only the *size* of each class font is restated. A desktop that sets a
+ *  different face for its menus than for its labels is making a typeface
+ *  decision; this is the spec saying how big chrome text is.
+ *
+ *  A class font still sits below an explicit `setFont` on a widget or an item,
+ *  which is the whole reason it is done this way round rather than as a
+ *  `font-size` in `app.qss`: a stylesheet rule would outrank the font pickers'
+ *  own previews and the Character panel's, and those are showing you a
+ *  typeface at a size they chose (docs/DESIGN-TOKENS.md §4). */
+void applyChromeFont();
+
 /** The shared file's follower, created on first use. Null only before there is
  *  a QApplication.
  *

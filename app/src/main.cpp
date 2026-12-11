@@ -169,6 +169,20 @@ int main(int argc, char *argv[])
     if (!moved.isEmpty())
         QTextStream(stderr) << moved << '\n';
 
+    // §14.26's two Appearance/Accessibility metrics, into the one place every
+    // metric in the window comes from. JAN-456: before this, `uiScale` and
+    // `iconSize` were read from the config file, validated, shown in the
+    // dialog, taken back out of it and written again — and never read by
+    // anything that draws. Jan set the scale, saw nothing move, and was right.
+    //
+    // Here, and it has to be here: after Migrate, which is what makes the
+    // preferences readable at all, and before `ModernStyle::install`, the
+    // chrome font and `Tokens::stylesheet` below — all three are built *out of*
+    // these numbers, once per process. That is also why the dialog now says
+    // the next launch rather than the next window.
+    Tokens::setScale(App::preferences().uiScale);
+    Tokens::setMetric(QStringLiteral("icon"), App::preferences().iconSize);
+
     // The bundled typefaces, before any window exists: every family drop-down
     // and the Fonts panel are filled from QFontDatabase as they are built, and
     // a face registered after that is simply not in the list
@@ -181,28 +195,33 @@ int main(int argc, char *argv[])
     // tick in a check box, a combo box's chevron, a tree's branch marker.
     ModernStyle::install();
 
-    // The chrome text size, JAN-461. Set here on the application font rather
-    // than as a `font-size` in `app.qss`, and the difference is not stylistic:
-    // a stylesheet font-size outranks every `setFont` a widget makes, so the
-    // one rule would also resize the Character panel's font previews and the
-    // font picker's own list — the places that are showing you a typeface and
-    // have to be left alone.
-    //
-    // In pixels because docs/DESIGN-TOKENS.md §2 says chrome text is sized in
-    // pixels and document text in points, and never the two in one widget. A
-    // widget that wants its own size still sets one; this is only the floor
-    // everything inherits.
-    {
-        QFont chrome = app.font();
-        chrome.setPixelSize(Tokens::px(QStringLiteral("type-base"), 14));
-        app.setFont(chrome);
-    }
-
     QString qssError;
     const QString qss = Tokens::stylesheet(&qssError);
     if (!qssError.isEmpty())
         qWarning("%s", qPrintable(qssError));
     app.setStyleSheet(qss);
+
+    // The chrome text size, JAN-461. On the application font rather than as a
+    // `font-size` in `app.qss`, and the difference is not stylistic: a
+    // stylesheet font-size outranks every `setFont` a widget makes, so the one
+    // rule would also resize the Character panel's font previews and the font
+    // picker's own list — the places that are showing you a typeface and have
+    // to be left alone.
+    //
+    // In pixels because docs/DESIGN-TOKENS.md §2 says chrome text is sized in
+    // pixels and document text in points, and never the two in one widget. A
+    // widget that wants its own size still sets one; this is only the floor
+    // everything inherits.
+    //
+    // JAN-456 moved it here, *after* the sheet, and made it a function. One
+    // `app.setFont` before the sheet reached nothing on Jan's machine: Qt keeps
+    // a second, per-class font table that a platform theme fills from the
+    // desktop's settings, it beats the application's default font, and
+    // `setStyleSheet` rebuilds it. `DesktopTheme::applyChromeFont` has the
+    // whole argument, and `restyle()` calls it after every sheet it sets —
+    // which is every wallpaper change, so this is the first of many rather
+    // than the only one.
+    DesktopTheme::applyChromeFont();
 
     // And now Jan's own scheme over the top of it, following his wallpaper from
     // here on — `app/src/app/DesktopTheme.h` for the whole argument.

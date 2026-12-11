@@ -8,6 +8,7 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QFont>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -423,6 +424,15 @@ private:
         if (!error.isEmpty())
             qWarning("%s", qPrintable(error));
         m_app->setStyleSheet(qss);
+
+        // Immediately after the sheet and before anything measures a font:
+        // `setStyleSheet` rebuilds Qt's per-class font table from the platform
+        // theme, which throws away the chrome size every time (JAN-456, and
+        // `applyChromeFont`'s own comment for why that table exists at all).
+        // Before the loop below, because `stateBar` centres the menu-bar items
+        // off `fontMetrics()` and would otherwise do its arithmetic on a face
+        // the bar is about to stop wearing.
+        applyChromeFont();
 
         const QList<QWidget *> widgets = m_app->allWidgets();
         for (QWidget *w : widgets) {
@@ -1009,6 +1019,41 @@ Notifier *notifier()
     g_notifier = new Notifier;
     g_notifier->setParent(qApp);
     return g_notifier;
+}
+
+void applyChromeFont()
+{
+    if (!qApp)
+        return;
+    const int size = Tokens::px(QStringLiteral("type-base"), 14);
+
+    QFont chrome = QApplication::font();
+    if (chrome.pixelSize() != size) {
+        chrome.setPixelSize(size);
+        QApplication::setFont(chrome);
+    }
+
+    // Every class Qt lets a platform theme put a font against. Written out
+    // rather than discovered, because Qt offers no way to ask which entries a
+    // theme filled in: the table is private, and `QApplication::font(cls)`
+    // answers with the default font for a class that has no entry, which is
+    // indistinguishable from a theme having set one that matches. An entry for
+    // a class no theme claimed costs nothing — it is the same font those
+    // widgets were inheriting anyway.
+    static const char *const claimed[] = {
+        "QMenu",       "QMenuBar",   "QMessageBox",         "QLabel",
+        "QTipLabel",   "QStatusBar", "QTitleBar",           "QPushButton",
+        "QToolButton", "QHeaderView", "QGroupBox",          "QListView",
+        "QAbstractItemView",          "QComboBox",          "QLineEdit",
+        "QDockWidget", "QMdiSubWindowTitleBar",
+    };
+    for (const char *cls : claimed) {
+        QFont f = QApplication::font(cls);
+        if (f.pixelSize() == size)
+            continue;
+        f.setPixelSize(size);
+        QApplication::setFont(f, cls);
+    }
 }
 
 void install()

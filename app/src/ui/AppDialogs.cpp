@@ -180,7 +180,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     appearanceForm->addRow(QStringLiteral("Theme"), theme);
     auto *iconSize = new QComboBox(appearance);
     iconSize->setObjectName(QStringLiteral("optionsIconSize"));
-    for (int size : {16, 20, 24})
+    for (int size : App::kIconSizes)
         iconSize->addItem(QStringLiteral("%1 px").arg(size), size);
     iconSize->setCurrentIndex(iconSize->findData(p.iconSize));
     appearanceForm->addRow(QStringLiteral("Icon size"), iconSize);
@@ -212,9 +212,20 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     contrast->setObjectName(QStringLiteral("optionsHighContrast"));
     contrast->setChecked(p.highContrastSelection);
     accessForm->addRow(contrast);
-    accessForm->addRow(new QLabel(
-        QStringLiteral("A change to the scale or the icon size applies to new windows."),
-        access));
+    // JAN-456. This said "applies to new windows", which was wrong twice over:
+    // neither control reached anything at all, and a *window* is the wrong unit
+    // even now that they do. Both are metrics, and a metric is read once, when
+    // a widget is built — the application stylesheet and the chrome font are
+    // built from them too, and those are one per process. So the honest answer
+    // is the next launch, and saying so is the difference between a control
+    // that looks broken and one that works.
+    auto *takesEffect = new QLabel(
+        QStringLiteral("The scale and the icon size are applied when "
+                       "PAGEdesigner next starts."),
+        access);
+    takesEffect->setObjectName(QStringLiteral("optionsScaleNote"));
+    takesEffect->setWordWrap(true);
+    accessForm->addRow(takesEffect);
     tabs->addTab(access, QStringLiteral("Accessibility"));
 
     // --- Colour ---
