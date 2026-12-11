@@ -5,11 +5,14 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QHash>
+#include <QIconEngine>
 #include <QImage>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSvgRenderer>
+
+#include <utility>
 
 namespace {
 
@@ -70,6 +73,90 @@ qreal dprHint()
     const qreal dpr = qGuiApp ? qGuiApp->devicePixelRatio() : 1.0;
     return dpr > 0 ? dpr : 1.0;
 }
+
+/** Which tone Qt's mode and state mean. The same four answers the baked icon
+ *  used to carry as four pixmaps. */
+Icons::Tone toneFor(QIcon::Mode mode, QIcon::State state)
+{
+    if (mode == QIcon::Disabled)
+        return Icons::Tone::Disabled;
+    if (state == QIcon::On || mode == QIcon::Active || mode == QIcon::Selected)
+        return Icons::Tone::Active;
+    return Icons::Tone::Normal;
+}
+
+/** An icon that renders from the tokens **in force when it is painted**.
+ *
+ *  `Icons::icon` used to hand back a QIcon with four recoloured pixmaps baked
+ *  into it, and that is the whole of JAN-450's toggle fault (Jan, 11
+ *  December: *"I tried the toggle… and it messed up the right tab bar… the
+ *  blocks went white in dark mode, and dark in light mode"*). Thirty-one call
+ *  sites install those icons on actions, tool buttons and tab bars at build
+ *  time, and `Icons::themeChanged()` can only empty this file's own cache — it
+ *  has no way to reach a QIcon somebody else is already holding. So after a
+ *  scheme change every installed icon went on drawing the pixmaps baked for
+ *  the scheme before it: light ink on a dark window, dark ink on a light one,
+ *  exactly the inversion Jan saw and exactly the tab strips he saw it on.
+ *
+ *  Deferring the render fixes it everywhere at once and without a registry of
+ *  widgets to re-visit: dropping the cache is now sufficient, because the next
+ *  paint asks again. The cache still does the work — it is keyed on the tone
+ *  and the theme, so a repaint that changed nothing costs a hash lookup.
+ *
+ *  The size is capped at `--icon` deliberately. Qt asks an engine for the
+ *  widget's own icon size and used to be handed a `--icon` pixmap to scale
+ *  down into it; rendering at the asked-for size instead would quietly make
+ *  every icon on a widget with a larger icon size bigger than it is today.
+ *  This is a theming fix, not a resize. */
+class Engine : public QIconEngine
+{
+public:
+    explicit Engine(QString id) : m_id(std::move(id)) {}
+
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return Icons::pixmap(m_id, edge(size), toneFor(mode, state));
+    }
+
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
+               QIcon::State state) override
+    {
+        const QPixmap pm = pixmap(rect.size(), mode, state);
+        if (pm.isNull())
+            return;
+        const QSize drawn = pm.deviceIndependentSize().toSize();
+        painter->drawPixmap(QRect(rect.topLeft() + QPoint((rect.width() - drawn.width()) / 2,
+                                                          (rect.height() - drawn.height()) / 2),
+                                  drawn),
+                            pm);
+    }
+
+    QSize actualSize(const QSize &size, QIcon::Mode, QIcon::State) override
+    {
+        const int px = edge(size);
+        return QSize(px, px);
+    }
+
+    QList<QSize> availableSizes(QIcon::Mode, QIcon::State) override
+    {
+        const int px = Tokens::px(QStringLiteral("icon"), 16);
+        return {QSize(px, px)};
+    }
+
+    QString key() const override { return QStringLiteral("just-a-icons"); }
+
+    QIconEngine *clone() const override { return new Engine(m_id); }
+
+private:
+    static int edge(const QSize &size)
+    {
+        const int want = qMin(size.width(), size.height());
+        const int token = Tokens::px(QStringLiteral("icon"), 16);
+        return want > 0 ? qMin(want, token) : token;
+    }
+
+    QString m_id;
+};
 
 } // namespace
 
@@ -134,19 +221,14 @@ QPixmap pixmap(const QString &id, int size, Tone tone)
 
 QIcon icon(const QString &id)
 {
-    const int size = Tokens::px(QStringLiteral("icon"), 16);
-    QIcon out;
-    const QPixmap normal = pixmap(id, size, Tone::Normal);
-    if (normal.isNull())
-        return out;
-
-    const QPixmap active = pixmap(id, size, Tone::Active);
-    out.addPixmap(normal, QIcon::Normal, QIcon::Off);
-    out.addPixmap(active, QIcon::Normal, QIcon::On);
-    out.addPixmap(active, QIcon::Active, QIcon::Off);
-    out.addPixmap(active, QIcon::Selected, QIcon::Off);
-    out.addPixmap(pixmap(id, size, Tone::Disabled), QIcon::Disabled, QIcon::Off);
-    return out;
+    // A missing icon is still a null QIcon, which is the contract in the
+    // header and what a dozen call sites fall back to a text label on. Asked
+    // once, here, rather than from inside the engine: `QIcon::isNull` is false
+    // for *any* engine, so an engine that renders nothing would silently
+    // become a blank icon everywhere instead of a label.
+    if (pixmap(id, Tokens::px(QStringLiteral("icon"), 16), Tone::Normal).isNull())
+        return {};
+    return QIcon(new Engine(id));
 }
 
 void themeChanged()

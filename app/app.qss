@@ -43,12 +43,18 @@ QMenuBar {
     border-bottom: @@seam solid @border-hard;
 }
 
-/* Centred in the doubled bar. `DesktopTheme::stateBar` states the same two
- * paddings on the bar's own sheet, computed off the chrome font's actual line
- * height — a widget sheet beats this one, and on a machine with a desktop
- * scheme to follow that is the sheet the bar wears. This is the arithmetic for
- * the spec's own 14px chrome text, which is what a machine with nothing to
- * follow gets. */
+/* Centred in the doubled bar — but only approximately, and deliberately so.
+ *
+ * `DesktopTheme::stateBar` states this padding on the bar's own sheet, worked
+ * out from the chrome font's cap height so the *capitals* land on the bar's
+ * centre line rather than the font's line box (JAN-450, 11 December). A widget
+ * sheet beats this one and `applyToMenuBar` is called on every machine, so
+ * that is the padding the bar actually wears. This is the arithmetic for the
+ * spec's own 14px chrome text, kept so the sheet is complete on its own.
+ *
+ * `min-height` is not the way to do it, which cost a build to find out: Qt
+ * honours it for the bar's height and then draws the label at the *top* of
+ * the item, which is further from centred than the padding ever was. */
 QMenuBar::item {
     padding: @@space-5 @@space-4;
     background: transparent;
@@ -94,11 +100,19 @@ QToolBar {
 }
 
 /* The Tools rail, down the left edge: its seam is the canvas's own left edge,
- * which is why it is the wider one. */
+ * which is why it is the wider one.
+ *
+ * The horizontal padding is stated rather than left at 0 (JAN-450, 11
+ * December). `--region-tools` was 34 while `--btn` had gone to 28 and
+ * `--region-seam` to 4, so the button ran *under* the seam and every icon on
+ * the rail was clipped on its right — measured on the installed build, where
+ * the icon ink reached column 29 with the seam at 30–33. The token is now
+ * btn + space-3 either side + the seam, and this is the air that says so. */
 QToolBar[orientation="2"] {
     border-bottom: 0;
     border-right: @@region-seam solid @border-hard;
-    padding: @@space-4 0;
+    padding: @@space-4 @@space-3;
+    spacing: @@space-3;
 }
 
 /* A toolbar group is separated by *air*, not by a rule. The width and the

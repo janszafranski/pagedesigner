@@ -29,13 +29,20 @@ QString firstExisting(const QStringList &candidates);
 QPixmap pixmap(const QString &id, int size, Tone tone = Tone::Normal);
 
 /** @a id as a QIcon at the token icon size, with its on, active and disabled
- *  tones already in it. A missing icon returns a null QIcon rather than a
- *  question mark: a control with no icon shows its label, which is a better
- *  failure than a wall of placeholders. */
+ *  tones. A missing icon returns a null QIcon rather than a question mark: a
+ *  control with no icon shows its label, which is a better failure than a wall
+ *  of placeholders.
+ *
+ *  The tones are resolved **when the icon is painted**, not when it is asked
+ *  for, so an icon installed on a tool button or a tab strip at build time
+ *  follows a later scheme change on its own. See the engine in the .cpp for
+ *  what baking them in used to cost (JAN-450). */
 QIcon icon(const QString &id);
 
-/** Forget the rendered pixmaps — the tones are baked into them, so a theme
- *  change has to re-render. */
+/** Forget the rendered pixmaps: the tones are baked into each one, so a theme
+ *  change has to re-render. Sufficient on its own — icons handed out by
+ *  `icon()` resolve their tones at paint time, so emptying this cache is what
+ *  moves every icon already on a widget. */
 void themeChanged();
 
 /** Every icon id asked for that did not exist. The spec test reads this to

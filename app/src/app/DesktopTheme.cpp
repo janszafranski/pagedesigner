@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QFontMetrics>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
@@ -465,8 +466,15 @@ Follower *g_follower = nullptr;
 void stateBar(QMenuBar *bar)
 {
     const QPalette pal = qApp->palette();
-    const QColor body = Flat::tone(pal, 0);
-    const QColor hover = Flat::tone(pal, 1);
+    // The menu row is the one chrome surface that is *not* on the window's own
+    // rung: Jan asked for "the menu row background being the lighter shade"
+    // (JAN-450, 11 December), and `Flat::menuBarSurface` is that instruction
+    // read the same way on both polarities.
+    const QColor body = Flat::menuBarSurface(pal);
+    // A hover is a step off the bar's own fill and not off the window's, or on
+    // a light scheme — where the bar has been lifted to white — the two would
+    // be the same colour and a hover would be nothing at all.
+    const QColor hover = Flat::step(body, 1, pal.color(QPalette::WindowText));
     const QString ink = pal.color(QPalette::WindowText).name();
 
     // This sheet is on the widget, so it beats `app/app.qss` for every property
@@ -476,14 +484,42 @@ void stateBar(QMenuBar *bar)
     // twice their height with 22px of nothing under them. Both are stated here
     // now, from the same tokens app.qss substitutes.
     //
-    // The vertical padding is computed rather than written down because the one
-    // thing it has to do is centre the items in `--region-menubar`, and what
-    // that costs depends on the platform face the chrome font resolves to. Half
-    // the slack, less the seam, which is drawn inside the bar's own rect.
+    // "the menu text should be vertically centred" — Jan, JAN-450, 11
+    // December. It is centred on the **cap band**, which is the thing an eye
+    // calls the text, and not on the font's line box, which is what was being
+    // centred before.
+    //
+    // The old arithmetic was `padding = (bar - QFontMetrics::height()) / 2`,
+    // symmetric. `height()` is `ascent + descent`, and Qt then centres that
+    // box in the content rect — so the *baseline* lands at the middle plus
+    // (ascent - descent) / 2, and the capitals, which sit `capHeight` above
+    // the baseline, come out above the middle by `(ascent - descent -
+    // capHeight) / 2`. A face's ascent carries its accents and its internal
+    // leading and its descent does not, so that difference is never zero: it
+    // is a systematic lift, small on a small face and worse on a big one, and
+    // it is what Jan was looking at.
+    //
+    // So the padding is asymmetric by exactly that much. Qt centres the line
+    // box in the *content* rect, and the content rect is what padding moves,
+    // so shifting the padding shifts the text. Writing H for the item height,
+    // A, D and C for ascent, descent and cap height:
+    //
+    //     pT + pB = H - A - D     (the item is still exactly H tall)
+    //     pT - pB = C - A + D     (the cap band's centre lands on H / 2)
+    //
+    // which solves to the two lines below. Both clamp at zero, for a face so
+    // large there is no slack to share out.
+    //
+    // (`min-height` on the item was tried first and is not an option: Qt
+    // honours it for the bar's height and goes on drawing the label at the
+    // top of the item, which puts the titles higher than the arithmetic ever
+    // had them. Measured, 22:10, before this.)
     const int seam = Tokens::px(QStringLiteral("seam"), 2);
-    const int slack = Tokens::px(QStringLiteral("region-menubar"), 48)
-                    - bar->fontMetrics().height() - seam;
-    const int padV = qMax(0, slack / 2);
+    const int itemH = Tokens::px(QStringLiteral("region-menubar-item"),
+                                 Tokens::px(QStringLiteral("region-menubar"), 48) - seam);
+    const QFontMetrics fm = bar->fontMetrics();
+    const int padTop = qMax(0, (itemH - 2 * fm.ascent() + fm.capHeight()) / 2);
+    const int padBottom = qMax(0, (itemH - 2 * fm.descent() - fm.capHeight()) / 2);
     const int padH = Tokens::px(QStringLiteral("space-4"), 8);
 
     // The sheet first, because `darkly` does not read the palette for this
@@ -495,7 +531,7 @@ void stateBar(QMenuBar *bar)
         QStringLiteral("QMenuBar{background:%1;color:%2;border:none;"
                        "border-bottom:%3px solid %4;border-radius:%5px;}"
                        "QMenuBar::item{background:transparent;color:%2;border:none;"
-                       "border-radius:%6px;padding:%7px %8px;}"
+                       "border-radius:%6px;padding:%7px %8px %10px %8px;}"
                        "QMenuBar::item:selected,QMenuBar::item:pressed{background:%9;}"
                        // The appearance toggle is a corner widget, and a corner
                        // widget is a child of the bar rather than one of its
@@ -504,7 +540,7 @@ void stateBar(QMenuBar *bar)
                        // platform style's button. Same ink, same hover, same
                        // radius as an item, so it reads as part of the bar.
                        "QMenuBar QToolButton{background:transparent;color:%2;"
-                       "border:none;border-radius:%6px;padding:%7px %8px;}"
+                       "border:none;border-radius:%6px;padding:%7px %8px %10px %8px;}"
                        "QMenuBar QToolButton:hover,"
                        "QMenuBar QToolButton:pressed{background:%9;}")
             .arg(body.name(), ink)
@@ -512,9 +548,10 @@ void stateBar(QMenuBar *bar)
             .arg(Flat::seamColour(pal).name())
             .arg(Flat::RadiusFlush)
             .arg(Flat::RadiusCard)
-            .arg(padV)
+            .arg(padTop)
             .arg(padH)
-            .arg(hover.name()));
+            .arg(hover.name())
+            .arg(padBottom));
     bar->setPalette(pal);
 }
 

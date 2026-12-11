@@ -150,6 +150,7 @@ private Q_SLOTS:
 
     // --- the canvas (parity A and C) ---
     void thePageIsCentredAndFitAtStartUp();
+    void aPublicationOpensFillingTheCanvasHoweverLateTheWindowIsSized();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
     void theWheelZoomsWithControlAndScrollsWithout();
@@ -876,6 +877,25 @@ void TestWindow::theToolsRailIsTheSpecifiedRail()
     QCOMPARE(rail->width(), Tokens::px(QStringLiteral("region-tools")));
     QCOMPARE(rail->orientation(), Qt::Vertical);
 
+    // And it is wide enough to hold a tool button *and* the seam down its
+    // right-hand edge, which is drawn inside the rail's own width. JAN-309
+    // took `--btn` to 28 and `--region-seam` to 4 without moving
+    // `--region-tools` off 34, so the button ran under the seam: on the build
+    // Jan judged on 11 December the icon ink reached column 29 with the band
+    // at 30–33, and "the left icons need a bit more space/width" is what that
+    // looks like from his side. An air-free rail is the failure, so the air is
+    // what is asserted.
+    const int air = Tokens::px(QStringLiteral("space-3"), 6);
+    QVERIFY2(rail->width() - Tokens::px(QStringLiteral("region-seam"), 4)
+                     - Tokens::px(QStringLiteral("btn"), 28)
+                 >= 2 * air,
+             qPrintable(QStringLiteral("a %1px rail has no room for a %2px button, a %3px seam "
+                                       "and %4px of air either side")
+                            .arg(rail->width())
+                            .arg(Tokens::px(QStringLiteral("btn"), 28))
+                            .arg(Tokens::px(QStringLiteral("region-seam"), 4))
+                            .arg(air)));
+
     int railSlots = 0;
     for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
         if (slot.separator)
@@ -1551,6 +1571,70 @@ void TestWindow::thePageIsCentredAndFitAtStartUp()
     // The pasteboard surrounds the page rather than the page sitting in a
     // corner (parity A, "pasteboard around the page").
     QVERIFY(canvas->sceneRect().contains(canvas->pageRect()));
+}
+
+void TestWindow::aPublicationOpensFillingTheCanvasHoweverLateTheWindowIsSized()
+{
+    // Jan, JAN-450, 11 December: "the blank image centred on the canvas is
+    // STILL WAY TOO SMALL. Make it fill the canvas."
+    //
+    // The complaint had two halves and this is the one that was a defect
+    // rather than a preference. Every call site asks for the default view
+    // while the publication is being adopted, and on the launch path that is
+    // before the window has been shown — so the fit was taken against a stub
+    // viewport and nothing ever took it again. A page fitted to a 100px
+    // viewport and then left in a 1200px one is a small page in the middle of
+    // a lot of nothing, which is what he photographed.
+    //
+    // So: build the window (which adopts a publication), and only *then* give
+    // it a size. The page has to come back filling the canvas, not filling the
+    // canvas it was built against.
+    MainWindow w;
+    const double stub = w.canvas()->zoom();
+
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QApplication::processEvents();
+
+    CanvasView *canvas = w.canvas();
+    const QRectF page = canvas->toViewport(canvas->pageRect());
+
+    // Filling the canvas: the whole page is on screen, and one of its two
+    // axes is within a page margin of the viewport's. Fit Page's own
+    // allowance is 24px, so anything inside that is "as large as it goes".
+    QVERIFY2(page.height() <= canvas->viewport()->height() + 1,
+             qPrintable(QStringLiteral("page is %1 tall in a %2 viewport")
+                            .arg(page.height())
+                            .arg(canvas->viewport()->height())));
+    QVERIFY(page.width() <= canvas->viewport()->width() + 1);
+    const double slackY = canvas->viewport()->height() - page.height();
+    const double slackX = canvas->viewport()->width() - page.width();
+    QVERIFY2(qMin(slackX, slackY) <= 25,
+             qPrintable(QStringLiteral("the page leaves %1px across and %2px down unused")
+                            .arg(slackX)
+                            .arg(slackY)));
+
+    // And centred on the desk, which is what "centred on the canvas" should
+    // look like when it is the right size rather than the wrong one.
+    QVERIFY(qAbs(page.center().x() - canvas->viewport()->width() / 2.0) < 2);
+    QVERIFY(qAbs(page.center().y() - canvas->viewport()->height() / 2.0) < 2);
+
+    // The negative control: the stub-viewport fit is genuinely different, so
+    // this test would fail on the code it was written against rather than
+    // passing for a reason unrelated to the fix.
+    QVERIFY2(qAbs(canvas->zoom() - stub) > 0.01,
+             qPrintable(QStringLiteral("zoom never moved off the %1 taken before the window "
+                                       "had a size")
+                            .arg(stub)));
+
+    // A zoom asked for by name is a decision, and a later resize must not
+    // take it back.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(canvas->zoom(), 1.0);
+    w.resize(1000, 700);
+    QApplication::processEvents();
+    QCOMPARE(canvas->zoom(), 1.0);
 }
 
 void TestWindow::zoomCommandsChangeTheZoom()

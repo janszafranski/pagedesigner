@@ -383,20 +383,34 @@ public:
     void zoomToFitPage();
     void zoomToFitWidth();
     /** The view a publication opens at, and the view it returns to when the
-     *  paper it is on changes under it.
-     *
-     *  Fit *width*, not fit page (JAN-461). The difference is the whole of the
-     *  annotation "screen width (default)" on Jan's marked-up screen: fitting
-     *  the page means fitting its *longer* side, so on a portrait page in a
-     *  landscape window the height decides the zoom and the width is left with
-     *  two columns of empty desk either side — a page small in the middle of a
-     *  lot of nothing, which is what the picture shows.
+     *  paper it is on changes under it: **the whole page, as large as the
+     *  canvas can show it, centred on the desk** (JAN-450, 11 December).
      *
      *  Named rather than spelled out at each of its four call sites, because
      *  "the default view" is one decision and four copies of it is three
      *  chances to change it in three places. View ▸ Fit Page and the Fit button
      *  deliberately do not come through here: those are a person asking for
-     *  that view by name, and they should keep giving it. */
+     *  that view by name, and they should keep giving it.
+     *
+     *  **This reverses JAN-461's fit-width**, which read Jan's "screen width
+     *  (default)" annotation as the default view, and it reverses it on his
+     *  own say-so: *"the blank image centred on the canvas is STILL WAY TOO
+     *  SMALL. Make it fill the canvas (at full size… not page width as I asked
+     *  before."* Fitting the page fits its longer side, so a portrait page in
+     *  a landscape window fills the canvas top to bottom with desk either
+     *  side, which is the largest the whole of it goes.
+     *
+     *  **And the complaint was not really about which fit.** A page "centred
+     *  on the canvas" is not what fit-width draws at all — fit-width pins the
+     *  page to the full width and leaves it top-aligned. What he was looking
+     *  at was a zoom computed before the canvas had its real size: every call
+     *  site asks for the default view while the publication is being adopted,
+     *  which on the launch path is before the window is shown, so the fit was
+     *  taken against a stub viewport and never taken again. That is the "18%"
+     *  of his 11 December screenshot and it is why the page then sat small and
+     *  centred — small enough to fit the grown viewport whole. So the request
+     *  is honoured twice over: the fit is the one he asked for, *and* it is
+     *  re-taken on the first resize that happens with the view on screen. */
     void zoomToDefault();
     /** Fit the whole layout — the spread, or the sheet in booklet view. */
     void zoomToFitSpread();
@@ -671,6 +685,10 @@ private:
     int m_multiRows = 1;
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
+    /** `zoomToDefault` was asked for before this view knew how big it was, so
+     *  the next resize has to ask again. See `zoomToDefault`. */
+    bool m_defaultZoomPending = false;
+    bool m_inDefaultZoom = false;
     QPointF m_rulerOrigin;
     ViewMode m_viewMode = ViewMode::Page;
     mutable bool m_layoutDirty = true;

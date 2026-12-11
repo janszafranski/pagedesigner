@@ -105,6 +105,21 @@ QColor tone(const QPalette &pal, int n)
     return step(pal.color(QPalette::Window), n, pal.color(QPalette::WindowText));
 }
 
+QColor menuBarSurface(const QPalette &pal)
+{
+    const QColor window = pal.color(QPalette::Window);
+    const QColor ink = pal.color(QPalette::WindowText);
+    // Toward the ink is "lighter" exactly when the ink is the lighter of the
+    // two, which is a dark scheme; on a light one lighter is away from it.
+    const int up = lstar(ink) > lstar(window) ? 1 : -1;
+    for (int n = 1; n <= DeskMaxSteps; ++n) {
+        const QColor lift = step(window, up * n, ink);
+        if (lstar(lift) > lstar(window) && dl(lift, window) >= ToneMinDL)
+            return lift;
+    }
+    return window;
+}
+
 double lstar(const QColor &col)
 {
     const double y = 0.2126 * linearise(col.red()) + 0.7152 * linearise(col.green())

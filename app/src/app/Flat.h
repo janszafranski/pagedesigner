@@ -183,6 +183,24 @@ QColor step(const QColor &base, int n, const QColor &toward);
  *  which are 0, 1 and 2. */
 QColor tone(const QPalette &pal, int n);
 
+/** The menu row's own fill: one tone-step **lighter** than the window, in the
+ *  plain sense of lighter, on both polarities (JAN-450, 11 December).
+ *
+ *  Jan asked for "the menu row background being the lighter shade" while
+ *  looking at a light window, and "lighter" there is away from the ink — the
+ *  opposite direction to the one the ladder's rungs take on a light scheme. So
+ *  this is not a rung: it picks its direction off the measured lightness
+ *  rather than off the ink, which makes it the same instruction in both
+ *  schemes instead of two opposite ones.
+ *
+ *  It walks until the step clears ToneMinDL, because away-from-the-ink is the
+ *  direction with no headroom (`step`'s own warning) and on a near-white
+ *  window the first step clamps. If no step inside DeskMaxSteps can be seen —
+ *  a window that is already #ffffff — the window itself comes back, because a
+ *  menu row that cannot be lighter should be the same shade rather than a
+ *  darker one Jan did not ask for. */
+QColor menuBarSurface(const QPalette &pal);
+
 /** CIE L* of a colour: 0 for black, 100 for white.
  *
  *  Every separation in this look is stated in L* rather than in sRGB, because

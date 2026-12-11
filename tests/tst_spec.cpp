@@ -346,7 +346,15 @@ void TestSpec::tokenMetricsAreIntegers()
     }
     // The region metrics UI-SPEC §2.2 is drawn against.
     QCOMPARE(metrics["--region-context"].toObject()["px"].toInt(), 32);
-    QCOMPARE(metrics["--region-tools"].toObject()["px"].toInt(), 34);
+    // Wide enough to hold what it holds: a `--btn` button with `--space-3`
+    // either side of it, plus the `--region-seam` that is drawn inside the
+    // rail's own width. At 34 the 28px button ran under the 4px seam and every
+    // icon on the rail was clipped on its right (JAN-450, 11 December).
+    QCOMPARE(metrics["--region-tools"].toObject()["px"].toInt(), 44);
+    QCOMPARE(metrics["--region-tools"].toObject()["px"].toInt(),
+             metrics["--btn"].toObject()["px"].toInt()
+                 + 2 * metrics["--space-3"].toObject()["px"].toInt()
+                 + metrics["--region-seam"].toObject()["px"].toInt());
     QCOMPARE(metrics["--region-studio"].toObject()["px"].toInt(), 320);
 }
 

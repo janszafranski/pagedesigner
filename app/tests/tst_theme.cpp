@@ -52,6 +52,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -129,6 +130,7 @@ private slots:
     void appearanceOffersThreeModes();
     void theBarsToggleIsAtTheEndOfTheMenuBar();
     void theBarsToggleCyclesTheModeAndFollowsTheMenu();
+    void anIconAlreadyOnAWidgetFollowsTheToggle();
     void aWallpaperChangeRepaintsAnOpenWindow();
     void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
     void anOlderPreferenceDoesNotDragTheCollection();
@@ -1141,7 +1143,11 @@ void TestTheme::theMenuBarFollowsTheScheme()
     DesktopTheme::applyToMenuBar(bar);
     qApp->processEvents();
 
-    const QColor want = Flat::tone(r.palette, 0);
+    // The menu row is one tone-step *lighter* than the window, on both
+    // polarities — Jan, JAN-450, 11 December: "maybe try the menu row
+    // background being the lighter shade." It used to be `Flat::tone(pal, 0)`,
+    // the window's own rung, which is what the toolbars under it still wear.
+    const QColor want = Flat::menuBarSurface(r.palette);
     const QColor got = barPixel(&window, bar);
     QVERIFY(got.isValid());
 
@@ -1149,8 +1155,21 @@ void TestTheme::theMenuBarFollowsTheScheme()
     // fixes the first and not the second: `darkly` does not read the palette
     // for this bar's background, so the fill has to be stated in a sheet.
     QVERIFY2(Flat::dl(got, want) < 1.0,
-             qPrintable(QStringLiteral("the menu bar paints %1, the scheme's rung is %2")
+             qPrintable(QStringLiteral("the menu bar paints %1, its own rung is %2")
                             .arg(got.name(), want.name())));
+    // And "lighter" means lighter, which is the half of the instruction a
+    // ladder rung cannot carry: on a light scheme the rungs go *down* from the
+    // window, so taking one would have made the row darker on the very scheme
+    // Jan was looking at when he asked.
+    const QColor window0 = Flat::tone(r.palette, 0);
+    QVERIFY2(Flat::lstar(got) > Flat::lstar(window0),
+             qPrintable(QStringLiteral("the menu bar paints %1, which is not lighter than the "
+                                       "window's own %2")
+                            .arg(got.name(), window0.name())));
+    QVERIFY2(Flat::dl(got, window0) >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("the menu bar's %1 is not a visible step off the "
+                                       "window's %2")
+                            .arg(got.name(), window0.name())));
     QVERIFY2(Flat::dl(got, darklyBar) > Flat::ToneMinDL,
              qPrintable(QStringLiteral("the menu bar is still wearing darkly's %1")
                             .arg(darklyBar.name())));
@@ -1291,6 +1310,89 @@ void TestTheme::theBarsToggleCyclesTheModeAndFollowsTheMenu()
     QVERIFY2(names(DesktopTheme::Mode::Light),
              qPrintable(QStringLiteral("menu set Light, toggle still says \"%1\"")
                             .arg(toggle->text())));
+}
+
+// JAN-450, 11 December. Jan: *"I tried the toggle… and it messed up the right
+// tab bar… the blocks went white in dark mode, and dark in light mode."*
+//
+// `Icons::icon` used to hand out a QIcon with four recoloured pixmaps baked
+// into it, and thirty-one call sites install those on actions, tool buttons
+// and tab strips while the window is being built. `Icons::themeChanged()` can
+// empty the loader's cache but cannot reach a QIcon somebody is already
+// holding, so after a toggle every icon in the window went on drawing the
+// scheme before it — which is an *inversion*, not a stale shade, and exactly
+// the one he described.
+//
+// Measured on the Studio tab strip he named, through the public icon the
+// widget is actually holding rather than through a fresh `Icons::icon` call:
+// asking the loader again would pass on the broken code too, because the
+// loader was never the part that was wrong.
+void TestTheme::anIconAlreadyOnAWidgetFollowsTheToggle()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+    DesktopTheme::setMode(DesktopTheme::Mode::Dark);
+    DesktopTheme::install();
+
+    MainWindow window;
+    window.resize(1280, 820);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QTabBar *strip = nullptr;
+    for (QTabBar *candidate : window.findChildren<QTabBar *>()) {
+        if (candidate->count() > 0 && !candidate->tabIcon(0).isNull()) {
+            strip = candidate;
+            break;
+        }
+    }
+    QVERIFY2(strip, "no tab strip in the Studio carries an icon");
+
+    const int px = Tokens::px(QStringLiteral("icon"), 16);
+    // The mean lightness of the ink, weighted by coverage: an icon is mostly
+    // transparent, and averaging the transparent part would measure the
+    // background this pixmap does not have.
+    const auto ink = [px](const QIcon &icon) {
+        const QImage img =
+            icon.pixmap(px, px).toImage().convertToFormat(QImage::Format_ARGB32);
+        double sum = 0.0;
+        double covered = 0.0;
+        for (int y = 0; y < img.height(); ++y) {
+            for (int x = 0; x < img.width(); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                const double a = c.alphaF();
+                if (a <= 0.0)
+                    continue;
+                sum += a * QColor(c.red(), c.green(), c.blue()).lightnessF();
+                covered += a;
+            }
+        }
+        return covered > 0.0 ? sum / covered : -1.0;
+    };
+
+    const double onDark = ink(strip->tabIcon(0));
+    QVERIFY2(onDark >= 0.0, "the tab icon drew nothing at all");
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Light);
+    qApp->processEvents();
+    QVERIFY(!DesktopTheme::resolve(DesktopTheme::Mode::Light).dark);
+
+    const double onLight = ink(strip->tabIcon(0));
+    QVERIFY2(onLight >= 0.0, "the tab icon drew nothing at all after the toggle");
+
+    // Light ink on the dark window, dark ink on the light one. The gap is
+    // generous on purpose: this is asserting that the ink *moved with* the
+    // window and not that it landed on a particular grey.
+    QVERIFY2(onDark - onLight > 0.2,
+             qPrintable(QStringLiteral("the tab icon's ink was %1 on the dark window and %2 on "
+                                       "the light one — it did not follow the toggle")
+                            .arg(onDark)
+                            .arg(onLight)));
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Dark);
+    qApp->processEvents();
+    QVERIFY2(qAbs(ink(strip->tabIcon(0)) - onDark) < 0.05,
+             "toggling back did not put the icon back");
 }
 
 void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
@@ -1445,11 +1547,11 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     // re-polished, and that difference is the whole of "it repainted". Reading
     // the baseline one `processEvents()` after the trigger is what let this case
     // compare dark against dark below and call it a pass.
-    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::menuBarSurface(qApp->palette())) < 1.0,
                  qPrintable(QStringLiteral("the menu bar is %1, not the light scheme's %2: "
                                            "this case cannot prove anything from here")
                                 .arg(barPixel(&window, bar).name(),
-                                     Flat::tone(qApp->palette(), 0).name())));
+                                     Flat::menuBarSurface(qApp->palette()).name())));
     const QColor wasPaintedIn = barPixel(&window, bar);
     QVERIFY(wasPaintedIn.isValid());
 
@@ -1484,11 +1586,11 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     // it did catch: the menu bar was re-stated once when the window built its
     // menus and never again, so it sat in the scheme it was born in while every
     // other surface followed. See `DesktopTheme.cpp`'s `restyle`.
-    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::menuBarSurface(qApp->palette())) < 1.0,
                  qPrintable(QStringLiteral("the menu bar is %1, not %2: it did not repaint "
                                            "for a scheme set in another application")
                                 .arg(barPixel(&window, bar).name(),
-                                     Flat::tone(qApp->palette(), 0).name())));
+                                     Flat::menuBarSurface(qApp->palette()).name())));
     const QColor now = barPixel(&window, bar);
     QVERIFY2(Flat::dl(now, wasPaintedIn) > Flat::ToneMinDL,
              "the window was already in this scheme, so the check above proved nothing");

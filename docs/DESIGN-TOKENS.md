@@ -450,10 +450,11 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | --- | --- | --- |
 | `--region-title` | 30 | 56 when the Publications tab strip is showing |
 | `--region-menubar` | 48 | double, JAN-461 — the one region that is not sized by what it holds |
+| `--region-menubar-item` | 46 | `--region-menubar` less the `--seam` drawn inside it: a menu title is given the bar's full height so Qt centres it, rather than being padded to that height off a font metric |
 | `--region-toolbar` | 32 | each of the three toolbar rows |
 | `--region-context` | 32 | the context toolbar; never hidden |
-| `--region-tools` | 34 | the Tools rail, left edge |
-| `--region-tools-2col` | 60 | the two-column Tools rail preference |
+| `--region-tools` | 44 | the Tools rail, left edge: `--btn` + `--space-3` either side + `--region-seam` |
+| `--region-tools-2col` | 78 | the two-column Tools rail preference |
 | `--region-ruler` | 20 | horizontal and vertical |
 | `--region-studio` | 320 | the Studio dock |
 | `--region-studio-min` | 260 | |

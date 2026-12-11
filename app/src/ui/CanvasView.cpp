@@ -513,6 +513,18 @@ void CanvasView::resizeEvent(QResizeEvent *event)
 {
     QAbstractScrollArea::resizeEvent(event);
     updateScrollBars();
+    // The default view was asked for before this canvas had a real size, so
+    // take it again now that it has one. `zoomToDefault` clears the flag as
+    // soon as it has been answered against a viewport that is on screen, so
+    // this fires once per publication and never fights a zoom Jan has chosen.
+    if (m_defaultZoomPending && !m_inDefaultZoom) {
+        // Fitting moves the scroll bars, and a scroll bar coming or going
+        // resizes the viewport, which lands back here. One level is enough to
+        // settle it; the flag survives, so the next real resize tries again.
+        m_inDefaultZoom = true;
+        zoomToDefault();
+        m_inDefaultZoom = false;
+    }
     Q_EMIT viewChanged();
 }
 
@@ -526,6 +538,10 @@ void CanvasView::scrollContentsBy(int dx, int dy)
 
 void CanvasView::setZoom(double zoom, const QPoint &anchor)
 {
+    // A zoom stated by name is a decision, and it outranks a default view this
+    // canvas has not managed to take yet.
+    m_defaultZoomPending = false;
+
     const double next = qBound(kZoomMin, zoom, kZoomMax);
     if (qFuzzyCompare(next, m_zoom))
         return;
@@ -614,7 +630,14 @@ void CanvasView::zoomToFitWidth()
 
 void CanvasView::zoomToDefault()
 {
-    zoomToFitWidth();
+    // Pending until it has been taken against a viewport that is actually on
+    // screen. A view that has never been shown reports the size its layout
+    // guessed, and a fit taken off that one is wrong by whatever the window
+    // manager does next — which on the launch path is the whole window.
+    m_defaultZoomPending = true;
+    zoomToFitPage();
+    if (isVisible() && viewport()->width() > 0 && viewport()->height() > 0)
+        m_defaultZoomPending = false;
 }
 
 void CanvasView::zoomActualSize()
