@@ -8,6 +8,8 @@
 #include "doc/Publication.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QStandardPaths>
 #include <QTest>
 
@@ -69,6 +71,14 @@ private Q_SLOTS:
 
     // --- the user's own templates ---
     void savingATemplateMakesOneThatOpens();
+
+    // --- a folder of the user's own (the My Templates route, JAN-285) ---
+    void anUnsetMissingEmptyAndFilledFolderAreFourDifferentThings();
+    void aFolderIsWalkedAndGroupedTheWayTheLibrariesNameTheirFiles();
+    void aPackNameIsNotRepeatedInEveryTemplateUnderIt();
+    void theChainIsEveryFolderHeFiledItUnderAndNotJustTheLast();
+    void aPreviewIsFoundInTheParallelGalleryTreeSerifShipped();
+    void aFolderTemplatePreviewIsOnlyEverACheapOne();
 
     // --- the 698 ---
     void thePagePlusPackIsReadFromTheArchiveAndNeverShipped();
@@ -804,6 +814,293 @@ void TestAssets::savingATemplateMakesOneThatOpens()
     // And it is searchable beside the built-in ones.
     QVERIFY(!searchTemplates(QStringLiteral("letterhead")).isEmpty());
     QVERIFY(!templateDesign(mine.first().id).isEmpty());
+}
+
+// --------------------------------------------- a folder of the user's own
+
+void TestAssets::anUnsetMissingEmptyAndFilledFolderAreFourDifferentThings()
+{
+    // The four the route has to tell apart. "Missing" is the one that matters:
+    // Jan keeps his libraries on an external drive, and a folder on a drive
+    // that is not plugged in must read as *absent*, not as empty — otherwise
+    // the route says "no templates here" about a folder holding hundreds.
+    QCOMPARE(folderState(QString()), FolderState::Unset);
+    QCOMPARE(folderState(QStringLiteral("   ")), FolderState::Unset);
+    QCOMPARE(folderState(QStringLiteral("/mnt/no-such-drive/Templates")),
+             FolderState::Missing);
+
+    const QString empty = m_home + QStringLiteral("/empty-templates");
+    QVERIFY(QDir().mkpath(empty));
+    QCOMPARE(folderState(empty), FolderState::Empty);
+    QVERIFY(folderTemplates(empty).isEmpty());
+
+    // A folder with files in it that are not templates is still empty: the
+    // route is about templates, not about files.
+    QFile notATemplate(empty + QStringLiteral("/notes.txt"));
+    QVERIFY(notATemplate.open(QIODevice::WriteOnly));
+    notATemplate.write("not a template");
+    notATemplate.close();
+    QCOMPARE(folderState(empty), FolderState::Empty);
+
+    const QString filled = m_home + QStringLiteral("/my-templates");
+    QVERIFY(QDir().mkpath(filled));
+    Doc::Publication one;
+    QVERIFY(Doc::PagcFile::write(filled + QStringLiteral("/Harbour Menu.pagc"), &one, nullptr));
+    QCOMPARE(folderState(filled), FolderState::Ready);
+    QCOMPARE(folderTemplates(filled).size(), 1);
+
+    // Nothing is ever returned for a state that is not Ready, so the dialog
+    // cannot show a list and a sentence at the same time.
+    QVERIFY(folderTemplates(QString()).isEmpty());
+    QVERIFY(folderTemplates(QStringLiteral("/mnt/no-such-drive/Templates")).isEmpty());
+}
+
+void TestAssets::aFolderIsWalkedAndGroupedTheWayTheLibrariesNameTheirFiles()
+{
+    const QString root = m_home + QStringLiteral("/library");
+    QDir(root).removeRecursively();
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/Menus")));
+
+    // `Pack__Name.ppp` is how a bought library names its files, and the pack
+    // is the heading. Mixed case on the suffix, because a library is as likely
+    // to ship `.PPP` as `.ppp` and nobody renames 698 files to find out.
+    const QStringList files = {QStringLiteral("/Brochures__Harbour_Festival.ppp"),
+                               QStringLiteral("/Brochures__Spring_Fair.PPP"),
+                               QStringLiteral("/Menus/Winter Set.ppp")};
+    for (const QString &name : files) {
+        QFile file(root + name);
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.fileName()));
+        file.write("not a real publication, but it is a .ppp as far as the folder knows");
+        file.close();
+    }
+    // A `.pagc` of this application's own, in the same folder: a person's own
+    // folder holds both and the route offers both.
+    Doc::Publication mine;
+    QVERIFY(Doc::PagcFile::write(root + QStringLiteral("/Menus/Harbour.pagc"), &mine, nullptr));
+
+    const QVector<FolderTemplate> found = folderTemplates(root);
+    QCOMPARE(found.size(), 4);
+
+    // Grouped and sorted: chain then name, so the list reads the same every
+    // time rather than in whatever order the file system hands them over.
+    QCOMPARE(found.at(0).groups, QStringList({QStringLiteral("Brochures")}));
+    QCOMPARE(found.at(0).name, QStringLiteral("Harbour Festival"));
+    QVERIFY(found.at(0).isPagePlus());
+    QCOMPARE(found.at(1).groups, QStringList({QStringLiteral("Brochures")}));
+    QCOMPARE(found.at(1).name, QStringLiteral("Spring Fair"));
+    QVERIFY(found.at(1).isPagePlus());
+
+    // No `__`, so the folder it was found in is the heading — which is what a
+    // person who sorted his own library into folders expects.
+    QCOMPARE(found.at(2).groups, QStringList({QStringLiteral("Menus")}));
+    QCOMPARE(found.at(2).name, QStringLiteral("Harbour"));
+    QVERIFY(!found.at(2).isPagePlus());
+    QCOMPARE(found.at(3).groups, QStringList({QStringLiteral("Menus")}));
+    QCOMPARE(found.at(3).name, QStringLiteral("Winter Set"));
+
+    for (const FolderTemplate &one : found)
+        QVERIFY2(QFileInfo(one.path).isFile(), qPrintable(one.path));
+
+    // The walk is bounded both ways, because the folder may be on a 5.5 TB
+    // drive and a dialog cannot wait for one of those.
+    QVERIFY(maxFolderTemplates() > 0);
+    bool capped = true;
+    folderTemplates(root, &capped);
+    QVERIFY(!capped);
+}
+
+void TestAssets::aPackNameIsNotRepeatedInEveryTemplateUnderIt()
+{
+    // Measured against Jan's own 698, which are
+    // `Templates/<family>/<pack>/<pack>_<kind>.ppp` — the pack name is in the
+    // file name because a file name has no folder to lean on. A tree does, so
+    // "Alpine ▸ Alpine Brochure" is the pack said twice; Serif's own catalogue
+    // calls that file "Alpine — Brochure".
+    const QString root = m_home + QStringLiteral("/packs");
+    QDir(root).removeRecursively();
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/Alpine")));
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/Hill Walk")));
+    const QStringList files = {QStringLiteral("/Alpine/Alpine_Brochure.ppp"),
+                               QStringLiteral("/Alpine/Alpine Letterhead.ppp"),
+                               QStringLiteral("/Alpine/Alpine-Poster.ppp"),
+                               // Not a prefix of the pack, so untouched.
+                               QStringLiteral("/Alpine/Summer Flyer.ppp"),
+                               // The pack name *is* the whole file name: there
+                               // would be nothing left, so nothing is taken.
+                               QStringLiteral("/Hill Walk/Hill Walk.ppp")};
+    for (const QString &name : files) {
+        QFile file(root + name);
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.fileName()));
+        file.write("a .ppp as far as the folder knows");
+        file.close();
+    }
+
+    QStringList read;
+    for (const FolderTemplate &one : folderTemplates(root))
+        read.append(one.groupLabel() + QStringLiteral(" / ") + one.name);
+    QCOMPARE(read,
+             QStringList({QStringLiteral("Alpine / Brochure"),
+                          QStringLiteral("Alpine / Letterhead"),
+                          QStringLiteral("Alpine / Poster"),
+                          QStringLiteral("Alpine / Summer Flyer"),
+                          QStringLiteral("Hill Walk / Hill Walk")}));
+}
+
+void TestAssets::theChainIsEveryFolderHeFiledItUnderAndNotJustTheLast()
+{
+    // Measured on Jan's real library rather than on a fixture, and the reason
+    // this is a chain: his 713 sit in 98 folders across four depths, and three
+    // of those folders are called `0-10`, `18-21` and `30-80`
+    // (`Greeting Cards/Happy Birthday/<band>/`). Grouped by the last folder
+    // alone, 21 of his templates would be headed by a bare number range, and
+    // the other 692 would lose the level that says *Business Packs* rather
+    // than *Greeting Cards*.
+    const QString root = m_home + QStringLiteral("/deep");
+    QDir(root).removeRecursively();
+    const QString band = QStringLiteral("/Greeting Cards/Happy Birthday/0-10");
+    QVERIFY(QDir().mkpath(root + band));
+    QFile deep(root + band + QStringLiteral("/01_Today.ppp"));
+    QVERIFY(deep.open(QIODevice::WriteOnly));
+    deep.write("a .ppp as far as the folder knows");
+    deep.close();
+
+    // Flat at the top of the chosen folder: there is no folder under it to
+    // name, so the chain is the one word that says what the route is.
+    QFile flat(root + QStringLiteral("/Loose Flyer.ppp"));
+    QVERIFY(flat.open(QIODevice::WriteOnly));
+    flat.write("a .ppp as far as the folder knows");
+    flat.close();
+
+    // And the `__` form of the very same library — `pageplus-templates/
+    // samples/` on this machine encodes those same folders into the file name.
+    // Both forms must come out the same shape, which is why every segment
+    // before the last joins the chain and not only the first: splitting at the
+    // first `__` left this file reading "Alpine  Alpine Brochure" — two spaces
+    // and the pack said twice.
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/Flat")));
+    QFile packed(root
+                 + QStringLiteral("/Flat/Business Packs__Alpine__Alpine_Brochure.ppp"));
+    QVERIFY(packed.open(QIODevice::WriteOnly));
+    packed.write("a .ppp as far as the folder knows");
+    packed.close();
+
+    QStringList read;
+    for (const FolderTemplate &one : folderTemplates(root))
+        read.append(one.groupLabel() + QStringLiteral(" / ") + one.name);
+    QCOMPARE(read,
+             QStringList({
+                 QStringLiteral("Flat ▸ Business Packs ▸ Alpine / Brochure"),
+                 QStringLiteral("Greeting Cards ▸ Happy Birthday ▸ 0-10 / 01 Today"),
+                 QStringLiteral("Templates / Loose Flyer"),
+             }));
+
+    // A parent sorts above its children, which is what lets the dialog build
+    // the tree in one pass over this list with no lookup table.
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/Greeting Cards/Wedding")));
+    QFile wedding(root + QStringLiteral("/Greeting Cards/Wedding/Classic.ppp"));
+    QVERIFY(wedding.open(QIODevice::WriteOnly));
+    wedding.write("a .ppp as far as the folder knows");
+    wedding.close();
+    const QVector<FolderTemplate> sorted = folderTemplates(root);
+    for (int i = 1; i < sorted.size(); ++i) {
+        const QStringList &before = sorted.at(i - 1).groups;
+        const QStringList &after = sorted.at(i).groups;
+        int same = 0;
+        while (same < before.size() && same < after.size()
+               && before.at(same) == after.at(same))
+            ++same;
+        QVERIFY2(same == before.size() || same == after.size()
+                     || before.at(same) < after.at(same),
+                 qPrintable(sorted.at(i - 1).groupLabel() + QStringLiteral(" then ")
+                            + sorted.at(i).groupLabel()));
+    }
+}
+
+void TestAssets::aPreviewIsFoundInTheParallelGalleryTreeSerifShipped()
+{
+    // Jan's 698 keep no preview beside the `.ppp`: they are
+    // `pageplus-templates/Templates/<family>/<pack>/x.ppp` with every preview
+    // in a parallel `pageplus-templates/gallery/` tree of the same shape. A
+    // lookup that only knew about "beside the file" would show him a route
+    // with 698 templates and not one picture, next to a Templates route
+    // showing all 698 pictures.
+    const QString root = m_home + QStringLiteral("/archive");
+    QDir(root).removeRecursively();
+    const QString branch = QStringLiteral("/Business Packs/Alpine");
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/Templates") + branch));
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/gallery") + branch));
+
+    QFile ppp(root + QStringLiteral("/Templates") + branch
+              + QStringLiteral("/Alpine_Brochure.ppp"));
+    QVERIFY(ppp.open(QIODevice::WriteOnly));
+    ppp.write("never imported to draw a thumbnail");
+    ppp.close();
+
+    const QVector<FolderTemplate> found =
+        folderTemplates(root + QStringLiteral("/Templates"));
+    QCOMPARE(found.size(), 1);
+    QCOMPARE(found.first().groups,
+             QStringList({QStringLiteral("Business Packs"), QStringLiteral("Alpine")}));
+    QCOMPARE(found.first().name, QStringLiteral("Brochure"));
+
+    // No preview anywhere yet, so none — and that is said rather than faked.
+    QVERIFY(folderTemplatePreview(found.first(), QSize(120, 160)).isNull());
+
+    QImage art(64, 80, QImage::Format_RGB32);
+    art.fill(Qt::darkMagenta);
+    QVERIFY(art.save(root + QStringLiteral("/gallery") + branch
+                     + QStringLiteral("/Alpine_Brochure.jpg")));
+    const QImage shown = folderTemplatePreview(found.first(), QSize(120, 160));
+    QVERIFY(!shown.isNull());
+    QVERIFY(shown.width() <= 120 && shown.height() <= 160);
+
+    // And it is found whichever of the two folders he pointed at, because
+    // either is a reasonable thing to point at.
+    const QVector<FolderTemplate> fromAbove = folderTemplates(root);
+    QCOMPARE(fromAbove.size(), 1);
+    QVERIFY(!folderTemplatePreview(fromAbove.first(), QSize(120, 160)).isNull());
+}
+
+void TestAssets::aFolderTemplatePreviewIsOnlyEverACheapOne()
+{
+    const QString root = m_home + QStringLiteral("/preview-library");
+    QDir(root).removeRecursively();
+    QVERIFY(QDir().mkpath(root));
+
+    // A `.pagc` is this application's own format, so page one is drawn.
+    QScopedPointer<Doc::Publication> source(
+        createFromTemplate(QStringLiteral("stationery-letterhead")));
+    QVERIFY(!source.isNull());
+    const QString pagc = root + QStringLiteral("/Letterhead.pagc");
+    QVERIFY(Doc::PagcFile::write(pagc, source.data(), nullptr));
+
+    // A `.ppp` is not: importing one to draw a thumbnail costs seconds, so one
+    // gets a preview only where the library ships one beside it.
+    QFile ppp(root + QStringLiteral("/Pack__Flyer.ppp"));
+    QVERIFY(ppp.open(QIODevice::WriteOnly));
+    ppp.write("a .ppp this test will never import");
+    ppp.close();
+
+    const QSize box(120, 160);
+    for (const FolderTemplate &one : folderTemplates(root)) {
+        const QImage image = folderTemplatePreview(one, box);
+        if (one.isPagePlus()) {
+            QVERIFY2(image.isNull(), "a .ppp with no preview beside it must not be "
+                                     "imported just to draw a thumbnail");
+        } else {
+            QVERIFY(!image.isNull());
+            QVERIFY(image.width() <= box.width() && image.height() <= box.height());
+        }
+    }
+
+    // Put Serif's own preview beside it and it is used.
+    QImage art(64, 80, QImage::Format_RGB32);
+    art.fill(Qt::darkCyan);
+    QVERIFY(art.save(root + QStringLiteral("/Pack__Flyer.png")));
+    for (const FolderTemplate &one : folderTemplates(root)) {
+        if (one.isPagePlus())
+            QVERIFY(!folderTemplatePreview(one, box).isNull());
+    }
 }
 
 // ------------------------------------------------------------------- the 698

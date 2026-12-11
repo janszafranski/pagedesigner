@@ -25,7 +25,7 @@ class Publication;
  *  *Show this when PAGEdesigner opens*", which Jan built himself and which is
  *  the first thing he sees.
  *
- *  Five routes, in X9's order:
+ *  Six routes, X9's five in X9's order and the Python application's sixth:
  *
  *  - **Open** — the recent history, and a Browse for anything else.
  *  - **New Publication** — a page setup before the publication rather than
@@ -33,7 +33,13 @@ class Publication;
  *  - **Templates** — the design templates by family and kind, the theme
  *    layouts, the user's own saved templates, and **Jan's 698 PagePlus X8
  *    Premium templates** with Serif's own preview JPEG for each, when the
- *    archive is on the machine.
+ *    archive is on the machine. Everything on this route the application
+ *    found for itself.
+ *  - **My Templates** — a folder the user points somewhere himself, which is
+ *    the one thing the route above cannot be. The Python PAGEdesigner has it
+ *    (`pagecreator.py:9830`) and Jan asked for it back on JAN-285: a bought
+ *    PagePlus library, or publications saved out of this application, kept
+ *    wherever he keeps them.
  *  - **Learn** — the How To topics and the two guides.
  *  - **News** — what this version brought.
  *
@@ -68,6 +74,12 @@ public:
              *  through the read-only import path and lands on a new unsaved
              *  publication. */
             PagePlusTemplate,
+            /** Start from the template file at `path`, out of the user's own
+             *  My Templates folder. A `.ppp` is imported and a `.pagc` is read
+             *  as a publication, and either way what the window ends up with
+             *  is new and unsaved: a template is a starting point, and the
+             *  first Ctrl+S must ask where rather than write over it. */
+            TemplateFile,
         };
         Kind kind = Kind::Nothing;
         QString path;
@@ -107,6 +119,19 @@ public:
      *  require. */
     int pagePlusCount() const;
 
+    /** How many templates the My Templates route is offering out of the
+     *  user's own folder. For the test. */
+    int myTemplateCount() const;
+    /** What the My Templates route is saying: `Unset`, `Missing`, `Empty` or
+     *  `Ready`. Each of the first three is a sentence on screen rather than an
+     *  empty list or a hidden route, which is the whole point of the route.
+     *  For the test. */
+    Asset::FolderState myTemplatesState() const;
+    /** Point the route at @a folder, remember it, and rebuild the list — the
+     *  "Choose folder…" button's own path, without the file dialog, for the
+     *  test. An empty @a folder is how "never chosen" is reached. */
+    void setMyTemplatesFolder(const QString &folder);
+
 Q_SIGNALS:
     /** The Learn route's two guide buttons. A guide is something to read
      *  beside the application rather than a publication to open in it, so it
@@ -117,11 +142,15 @@ private:
     QWidget *buildOpen(const QStringList &recentFiles);
     QWidget *buildNew();
     QWidget *buildTemplates();
+    QWidget *buildMyTemplates();
     QWidget *buildLearn();
     QWidget *buildNews();
 
     void fillTemplateTree();
     void showTemplatePreview();
+    void fillMyTemplates();
+    void showMyTemplatePreview();
+    void chooseMyTemplatesFolder();
     void runSearch();
     void accept(const Choice &choice);
 
@@ -149,6 +178,18 @@ private:
     QLabel *m_templateCaption = nullptr;
     QPushButton *m_useTemplate = nullptr;
     int m_pagePlusCount = 0;
+
+    // My Templates
+    QString m_myFolder;
+    QLabel *m_myFolderPath = nullptr;
+    QPushButton *m_myRefresh = nullptr;
+    QStackedWidget *m_myStack = nullptr;
+    QLabel *m_myMessage = nullptr;
+    QTreeWidget *m_myTemplates = nullptr;
+    QLabel *m_myPreview = nullptr;
+    QLabel *m_myCaption = nullptr;
+    QPushButton *m_useMyTemplate = nullptr;
+    QVector<Asset::FolderTemplate> m_mine;
 
     // Learn
     QTreeWidget *m_topics = nullptr;

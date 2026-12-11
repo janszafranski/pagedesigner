@@ -103,6 +103,7 @@
 #include <QStandardPaths>
 #include <QStyleOption>
 #include <QSet>
+#include <QStackedWidget>
 #include <QTest>
 #include <QTextEdit>
 #include <QTreeWidget>
@@ -287,6 +288,9 @@ private Q_SLOTS:
     void aScrollBarIsALineUntilItIsPointedAt();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
+    void myTemplatesSaysSomethingUsefulInAllFourStates();
+    void hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading();
+    void aTemplateFromTheUsersOwnFolderBecomesANewPublication();
     void aTemplateFromTheAssistantBecomesThePublication();
     void aThemeFromTheAssistantBecomesSeveralPages();
     void theAssetBrowserIsARailOverlayThatInsertsAndPins();
@@ -10142,9 +10146,12 @@ void TestWindow::aScrollBarIsALineUntilItIsPointedAt()
 void TestWindow::theStartupAssistantOffersEveryRoute()
 {
     StartupAssistant assistant(nullptr, {});
-    // X9's five: Open, New Publication, Templates, Learn, News.
-    QCOMPARE(StartupAssistant::routes().size(), 5);
+    // X9's five — Open, New Publication, Templates, Learn, News — and the
+    // Python application's sixth, My Templates, which Jan asked for on
+    // JAN-285. Beside the others in the same list, not bolted on elsewhere.
+    QCOMPARE(StartupAssistant::routes().size(), 6);
     QCOMPARE(StartupAssistant::routes().first(), QStringLiteral("Open"));
+    QCOMPARE(StartupAssistant::routes().at(3), QStringLiteral("My Templates"));
     for (const QString &route : StartupAssistant::routes()) {
         assistant.showRoute(route);
         QCOMPARE(assistant.route(), route);
@@ -10200,6 +10207,319 @@ void TestWindow::theStartupAssistantSearchesNamesSizesAndTemplates()
     QCOMPARE(assistant.route(), QStringLiteral("Search"));
     assistant.search(QString());
     QCOMPARE(assistant.route(), QStringLiteral("Templates"));
+}
+
+void TestWindow::myTemplatesSaysSomethingUsefulInAllFourStates()
+{
+    // JAN-285's "unset, empty and missing-folder states each say something
+    // useful". The assertion is on the sentence, because the whole complaint
+    // was a route that showed an empty list or nothing at all.
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.showRoute(QStringLiteral("My Templates"));
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Unset);
+        QCOMPARE(assistant.myTemplateCount(), 0);
+
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        // It says what to do, and the thing it tells you to do is on screen.
+        QVERIFY(message->text().contains(QStringLiteral("not chosen a folder")));
+        QVERIFY(assistant.findChild<QPushButton *>(
+            QStringLiteral("startupMyFolderChoose")));
+        // And Look again is not offered: there is nothing yet to look at
+        // again, and a button that does nothing is worse than no button.
+        QVERIFY(assistant.findChild<QPushButton *>(
+                             QStringLiteral("startupMyFolderRefresh"))
+                    ->isHidden());
+        // The list is not what is showing: an empty tree is not an explanation.
+        auto *stack = assistant.findChild<QStackedWidget *>(QStringLiteral("startupMyStack"));
+        QVERIFY(stack);
+        QCOMPARE(stack->currentWidget(), message);
+    }
+
+    // Missing — the 5.5 TB Seagate that is not plugged in. The path is said,
+    // and it is still remembered afterwards.
+    const QString gone = QStringLiteral("/mnt/no-such-drive/PagePlus Templates");
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(gone);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Missing);
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        QVERIFY2(message->text().contains(gone), qPrintable(message->text()));
+        QVERIFY(message->text().contains(QStringLiteral("not there")));
+        // It says how to get it back rather than only that it is gone.
+        QVERIFY(message->text().contains(QStringLiteral("Look again")));
+        QVERIFY(assistant.findChild<QPushButton *>(
+            QStringLiteral("startupMyFolderRefresh")));
+        // Said once. The path line above the list is the list's, and printing
+        // the folder there as well as in the sentence about it reads as two
+        // folders at a glance.
+        QVERIFY(assistant.findChild<QLabel *>(QStringLiteral("startupMyFolderPath"))
+                    ->isHidden());
+        // Look again is offered here, though: plugging the drive in is the
+        // whole way out of this state.
+        QVERIFY(!assistant.findChild<QPushButton *>(
+                             QStringLiteral("startupMyFolderRefresh"))
+                     ->isHidden());
+    }
+    QCOMPARE(App::preferences().myTemplatesFolder, gone);
+
+    // Empty — there, and holding nothing this application can read.
+    const QString empty = m_dir.path() + QStringLiteral("/my-templates-empty");
+    QVERIFY(QDir().mkpath(empty));
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(empty);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Empty);
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        QVERIFY2(message->text().contains(empty), qPrintable(message->text()));
+        QVERIFY(message->text().contains(QStringLiteral("No templates")));
+    }
+
+    // Ready — and now it is the list that is showing, not the sentence.
+    const QString filled = m_dir.path() + QStringLiteral("/my-templates");
+    QVERIFY(QDir().mkpath(filled));
+    {
+        Doc::Publication source;
+        QVERIFY(Doc::PagcFile::write(filled + QStringLiteral("/Pack__Harbour Menu.pagc"),
+                                     &source, nullptr));
+    }
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(filled);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Ready);
+        QCOMPARE(assistant.myTemplateCount(), 1);
+
+        auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+        QVERIFY(tree);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Pack"));
+        QCOMPARE(tree->topLevelItem(0)->child(0)->text(0), QStringLiteral("Harbour Menu"));
+
+        auto *stack = assistant.findChild<QStackedWidget *>(QStringLiteral("startupMyStack"));
+        QVERIFY(stack);
+        QVERIFY(stack->currentWidget()
+                != assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage")));
+        // Something is selected, so the Start button is live and the caption
+        // says which file it would start from.
+        auto *use =
+            assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+        QVERIFY(use);
+        QVERIFY(use->isEnabled());
+        auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
+        QVERIFY(caption);
+        QVERIFY(caption->text().contains(QStringLiteral("Harbour Menu")));
+        // And here the path line is the list's own, so it is showing and says
+        // how many the folder turned out to hold.
+        auto *where = assistant.findChild<QLabel *>(QStringLiteral("startupMyFolderPath"));
+        QVERIFY(!where->isHidden());
+        QVERIFY2(where->text().contains(filled)
+                     && where->text().contains(QStringLiteral("1 template")),
+                 qPrintable(where->text()));
+
+        // And it is searchable beside everything else the dialog knows.
+        assistant.search(QStringLiteral("Harbour Menu"));
+        QVERIFY(assistant.searchResultCount() > 0);
+    }
+
+    // The preference survived every one of those, which is the "survives a
+    // restart" half: a fresh dialog reads it back off disk.
+    QCOMPARE(App::loadPreferences().myTemplatesFolder, filled);
+    {
+        StartupAssistant fresh(nullptr, {});
+        QCOMPARE(fresh.myTemplatesState(), Asset::FolderState::Ready);
+        QCOMPARE(fresh.myTemplateCount(), 1);
+    }
+
+    p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+void TestWindow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
+{
+    // The shape of a real library, which is the shape of Jan's: his 713 sit in
+    // 98 folders across four depths, three of them called `0-10`, `18-21` and
+    // `30-80`. A route that headed those groups by the last folder alone would
+    // offer him a list with **0-10** in it, so the route shows the chain he
+    // filed them under, as a tree.
+    const QString root = m_dir.path() + QStringLiteral("/deep-library");
+    const QStringList files = {
+        QStringLiteral("/Greeting Cards/Happy Birthday/0-10/01_Today.ppp"),
+        QStringLiteral("/Greeting Cards/Happy Birthday/18-21/21_Key.ppp"),
+        QStringLiteral("/Greeting Cards/Wedding/Classic.ppp"),
+    };
+    for (const QString &name : files) {
+        QVERIFY(QDir().mkpath(QFileInfo(root + name).absolutePath()));
+        QFile file(root + name);
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.fileName()));
+        file.write("a .ppp as far as the folder knows");
+        file.close();
+    }
+
+    StartupAssistant assistant(nullptr, {});
+    assistant.setMyTemplatesFolder(root);
+    assistant.showRoute(QStringLiteral("My Templates"));
+    QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Ready);
+    QCOMPARE(assistant.myTemplateCount(), 3);
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+    QVERIFY(tree);
+    // One root, his own: Greeting Cards. Not three headings, and not "0-10".
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QTreeWidgetItem *cards = tree->topLevelItem(0);
+    QCOMPARE(cards->text(0), QStringLiteral("Greeting Cards"));
+    QCOMPARE(cards->childCount(), 2);
+    QCOMPARE(cards->child(0)->text(0), QStringLiteral("Happy Birthday"));
+    QCOMPARE(cards->child(1)->text(0), QStringLiteral("Wedding"));
+    // Four levels deep, and the band is a folder under the occasion rather
+    // than a heading on its own.
+    QCOMPARE(cards->child(0)->childCount(), 2);
+    QCOMPARE(cards->child(0)->child(0)->text(0), QStringLiteral("0-10"));
+    QCOMPARE(cards->child(0)->child(0)->child(0)->text(0), QStringLiteral("01 Today"));
+
+    // Only templates carry a path, so a folder node cannot be started from.
+    QVERIFY(cards->data(0, Qt::UserRole).toString().isEmpty());
+    QVERIFY(!cards->child(0)->child(0)->child(0)->data(0, Qt::UserRole).toString().isEmpty());
+
+    // The first template is selected even though it is four levels down, so
+    // the preview and the Start button are live the moment the route opens.
+    QVERIFY(tree->currentItem());
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("01 Today"));
+    QVERIFY(assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"))
+                ->isEnabled());
+
+    // The caption carries the template's whole path, which is three wrapped
+    // lines where a name is one. Asked for more height than the column had,
+    // the preview's hard minimum did not shrink the preview — it *overlapped*
+    // the caption, and the path was drawn straight through the picture.
+    // Asserted on the laid-out geometry, because that is where it happened.
+    assistant.showRoute(QStringLiteral("My Templates"));
+    assistant.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&assistant));
+    // Sized after showing, because a dialog settles its own size on the way
+    // up and a resize before that is discarded. 1000×680 is what the window
+    // the overlap was found in was.
+    assistant.resize(1000, 680);
+    // Rendered, not merely shown: under the offscreen platform a dialog is
+    // exposed before its nested layouts have run, and reading geometry off an
+    // unlaid-out widget measures nothing. A grab is what the screenshot does,
+    // and it is the drawing that overlapped.
+    assistant.grab();
+    auto *preview = assistant.findChild<QLabel *>(QStringLiteral("startupMyPreview"));
+    auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
+    auto *start = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+    QVERIFY(preview && caption && start);
+    const auto rectOf = [&assistant](QWidget *w) {
+        return QRect(w->mapTo(&assistant, QPoint()), w->size());
+    };
+    // Read when the layout has settled, not the moment the resize is asked
+    // for. 680 is shorter than this dialog's own minimum, so the resize is
+    // clamped and the window is laid out twice; read in between, the three
+    // rects come from two different passes — a preview from one beside a
+    // caption from the other — and report an overlap that was never drawn.
+    // The wait itself asserts nothing, deliberately: an overlap that is real
+    // rather than mid-flight outlives it, and is then reported with its own
+    // numbers by the check below rather than as a lambda that returned false.
+    // Its answer is discarded rather than asserted on for that reason: running
+    // out is not the failure, overlapping after it is.
+    (void)QTest::qWaitFor(
+        [&] {
+            return !rectOf(preview).intersects(rectOf(caption))
+                && !rectOf(caption).intersects(rectOf(start));
+        },
+        5000);
+    const QRect previewRect = rectOf(preview);
+    const QRect captionRect = rectOf(caption);
+    const QRect startRect = rectOf(start);
+    QVERIFY2(!previewRect.intersects(captionRect),
+             qPrintable(QStringLiteral("in a %9x%10 dialog, preview %1,%2 %3x%4 overlaps "
+                                       "caption %5,%6 %7x%8")
+                            .arg(previewRect.x())
+                            .arg(previewRect.y())
+                            .arg(previewRect.width())
+                            .arg(previewRect.height())
+                            .arg(captionRect.x())
+                            .arg(captionRect.y())
+                            .arg(captionRect.width())
+                            .arg(captionRect.height())
+                            .arg(assistant.width())
+                            .arg(assistant.height())));
+    QVERIFY(!captionRect.intersects(startRect));
+    // And the caption got the height its own wrapped text needs, rather than
+    // a fixed guess the longest path overruns.
+    QVERIFY2(captionRect.height() >= caption->heightForWidth(captionRect.width()),
+             qPrintable(QStringLiteral("caption %1 high, needs %2")
+                            .arg(captionRect.height())
+                            .arg(caption->heightForWidth(captionRect.width()))));
+    assistant.close();
+
+    // And a search for the band finds it, because there is no tree in a
+    // search result to show the shape with.
+    assistant.search(QStringLiteral("18-21"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+void TestWindow::aTemplateFromTheUsersOwnFolderBecomesANewPublication()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A template of his own with something on the page, so there is something
+    // to recognise in the publication that comes out of it.
+    const QString folder = m_dir.path() + QStringLiteral("/own-templates");
+    QVERIFY(QDir().mkpath(folder));
+    const QString templatePath = folder + QStringLiteral("/Letterheads__House.pagc");
+    {
+        QScopedPointer<Doc::Publication> source(
+            Asset::createFromTemplate(QStringLiteral("stationery-letterhead")));
+        QVERIFY(!source.isNull());
+        QVERIFY(Doc::PagcFile::write(templatePath, source.data(), nullptr));
+    }
+
+    StartupAssistant assistant(&w, {});
+    assistant.setMyTemplatesFolder(folder);
+    assistant.showRoute(QStringLiteral("My Templates"));
+    QCOMPARE(assistant.myTemplateCount(), 1);
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+    QVERIFY(tree);
+    tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+    auto *use = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+    QVERIFY(use);
+    use->click();
+
+    QCOMPARE(assistant.result(), int(QDialog::Accepted));
+    const StartupAssistant::Choice chosen = assistant.choice();
+    QCOMPARE(chosen.kind, StartupAssistant::Choice::Kind::TemplateFile);
+    QCOMPARE(chosen.path, templatePath);
+
+    // The window makes a *new* publication of it. The template's own path must
+    // not become the publication's, or the first Ctrl+S would write over the
+    // template and the folder would stop being a folder of templates.
+    const qint64 before = QFileInfo(templatePath).size();
+    QVERIFY(w.startFrom(chosen));
+    QVERIFY(w.publication());
+    QVERIFY(w.publication()->filePath().isEmpty());
+    QVERIFY(w.publication()->isModified());
+    QVERIFY(!w.publication()->currentPage().objects.isEmpty());
+    QCOMPARE(QFileInfo(templatePath).size(), before);
+
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
 }
 
 void TestWindow::aTemplateFromTheAssistantBecomesThePublication()

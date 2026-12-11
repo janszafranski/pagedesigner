@@ -304,7 +304,12 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     } rows[] = {
         {"Preferences", App::preferencesPath()},
         {"Recovery copies", App::Session::recoveryDirectory()},
-        {"My templates", Asset::userTemplateDirectory()},
+        // Two folders, two names: one the application keeps File ▸ Save as
+        // Template's output in, one the user points the My Templates route at
+        // himself (JAN-285). Calling both "My templates" is how a person ends
+        // up looking in the wrong one.
+        {"Templates saved from a publication", Asset::userTemplateDirectory()},
+        {"My Templates folder", App::preferences().myTemplatesFolder},
         {"My designs", Asset::myDesignsPath()},
         {"Bundled fonts", App::Fonts::sessionFontDirectory()},
         {"Dictionaries", Text::Hyphenator::searchPaths().join(QStringLiteral("\n"))},
@@ -904,8 +909,8 @@ QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication)
     }
     QMessageBox::information(
         parent, QStringLiteral("Save as Template"),
-        QStringLiteral("Saved as “%1”. It is under My Templates in the Startup "
-                       "Assistant.\n\n%2")
+        QStringLiteral("Saved as “%1”. It is on the Startup Assistant's Templates "
+                       "route, under Saved from a Publication.\n\n%2")
             .arg(name.trimmed(), path));
     return path;
 }
