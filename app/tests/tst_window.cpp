@@ -1,6 +1,7 @@
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "app/Build.h"
 #include "doc/Hyperlink.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
@@ -130,6 +131,7 @@ private Q_SLOTS:
     void init();
 
     // --- the shell, built from the specification (parity A) ---
+    void theTitleSaysWhichOfTheTwoPagedesignersThisIs();
     void theMenuBarIsTheSpecifiedMenuBar();
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
@@ -453,6 +455,31 @@ void TestWindow::dragOnCanvas(CanvasView *canvas, const QPointF &fromPage,
 
 // ------------------------------------------------------------------- shell
 
+void TestWindow::theTitleSaysWhichOfTheTwoPagedesignersThisIs()
+{
+    // Jan has two installed applications whose menu entries, icons, mime
+    // family and settings file all say "just a... PAGEdesigner". Measured
+    // 11 December 2026: their window titles did too, character for character
+    // apart from where each put the modified marker. So "it looks like the old
+    // one" could not be answered, and his own documents still open the Python
+    // one (JAN-474).
+    //
+    // The assertion is therefore about being *distinguishable*, not about a
+    // particular word: the title has to carry something the bare name does
+    // not.
+    MainWindow w;
+    const QString title = w.windowTitle();
+
+    QVERIFY2(title.contains(App::Build::plainName()),
+             qPrintable(QStringLiteral("the title stopped naming the application: %1")
+                            .arg(title)));
+    QVERIFY2(App::Build::displayName() != App::Build::plainName(),
+             "the display name no longer distinguishes this build from the Python one");
+    QVERIFY2(title.contains(App::Build::displayName()),
+             qPrintable(QStringLiteral("the title does not say which build this is: %1")
+                            .arg(title)));
+}
+
 void TestWindow::theMenuBarIsTheSpecifiedMenuBar()
 {
     MainWindow w;
@@ -595,8 +622,22 @@ void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
 
     // One publication open: the chooser names it, and the two stepping
     // buttons are disabled rather than doing nothing.
+    //
+    // It names the *publication* and not the window title. This compared the
+    // two for equality until JAN-474, which is the same assertion only for as
+    // long as the title is nothing but the document — and it never was: it
+    // ends in the application name. A switcher that repeats that on every row
+    // buries the part that differs, so the title is asserted to *begin* with
+    // what the chooser shows, and the chooser not to carry the application
+    // name at all.
     QCOMPARE(chooser->count(), 1);
-    QCOMPARE(chooser->currentText(), w.windowTitle());
+    QVERIFY(!chooser->currentText().isEmpty());
+    QVERIFY2(w.windowTitle().startsWith(chooser->currentText()),
+             qPrintable(QStringLiteral("title \"%1\" does not begin with the chooser's \"%2\"")
+                            .arg(w.windowTitle(), chooser->currentText())));
+    QVERIFY2(!chooser->currentText().contains(App::Build::plainName()),
+             qPrintable(QStringLiteral("the chooser repeats the application name: %1")
+                            .arg(chooser->currentText())));
     QVERIFY(!previous->isEnabled());
     QVERIFY(!next->isEnabled());
 
@@ -9954,8 +9995,11 @@ void TestWindow::theStartupAssistantWearsTheWordmark()
     QCOMPARE(art->pixmap().width(), assistant.width() - 24);
 
     // The picture carries the application's name, so something has to say it
-    // to a screen reader.
-    QCOMPARE(art->accessibleName(), QStringLiteral("just a… PAGEdesigner"));
+    // to a screen reader — and it is Jan's own banner from the Python app,
+    // the same image in both, so what it says has to include the marker that
+    // tells them apart. A screen-reader user cannot fall back on reading the
+    // title bar (JAN-474).
+    QCOMPARE(art->accessibleName(), App::Build::displayName());
 
     // And it is not said twice: the text heading it replaces is a fallback for
     // a build with no brand resource, not a second title.

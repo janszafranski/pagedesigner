@@ -1,6 +1,7 @@
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "app/Build.h"
 #include "app/Fonts.h"
 #include "app/Migrate.h"
 #include "app/Options.h"
@@ -14,11 +15,11 @@
 #include "ui/ModernStyle.h"
 
 #include <QApplication>
+#include <QByteArray>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QFont>
 #include <QIcon>
-#include <QMessageBox>
 #include <QPixmap>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -35,14 +36,65 @@ namespace {
  *
  *  Renaming either would bring the application up factory-fresh with his
  *  preferences and recent files still on disk and no longer found, so they do
- *  not change. See docs/CARRY-OVER.md §4. */
+ *  not change. See docs/CARRY-OVER.md §4.
+ *
+ *  The *display* name is a different question from those two, and the answer
+ *  moved: it carries the variant marker, because the Python app answers to the
+ *  bare name too and a window that cannot be told apart from it cannot be
+ *  reported on (JAN-474, app/src/app/Build.h). The organisation and the
+ *  application are unchanged — they address a file, not a reader. */
 void identify()
 {
     QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator"));
     QCoreApplication::setApplicationName(QStringLiteral("PAGEdesigner"));
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("just a... PAGEdesigner"));
-    QCoreApplication::setApplicationVersion(QStringLiteral(PAGEDESIGNER_VERSION));
+    QGuiApplication::setApplicationDisplayName(App::Build::displayName());
+    QCoreApplication::setApplicationVersion(App::Build::versionWithVariant());
     QGuiApplication::setDesktopFileName(QStringLiteral("pagedesigner"));
+}
+
+/** The options that answer a question rather than open a window, and the one
+ *  thing they all needed and did not have: somewhere to draw.
+ *
+ *  `QApplication` is constructed before the parser runs — it has to be, the
+ *  parser is handed it — and a QApplication with no display aborts inside its
+ *  own constructor. So every one of these died on SIGABRT, before printing a
+ *  character, on a machine with no session: measured 11 December 2026,
+ *  `pagedesigner --version` exited 134 with empty output and left a coredump
+ *  reading "could not connect to display" (JAN-474).
+ *
+ *  `install.sh` already knew, and sets `QT_QPA_PLATFORM=offscreen` around its
+ *  own two calls. That is the right workaround in the wrong place: it makes
+ *  every caller responsible for knowing, and the caller who most needs
+ *  `--version` — a person over ssh asking which of the two builds this is —
+ *  is exactly the one who will not know. `--screenshot` says in its own help
+ *  that a screenshot should not need a display; this is what makes that true.
+ *
+ *  Only ever a fallback, never an override. An explicit `QT_QPA_PLATFORM` is
+ *  left exactly as it was found, and a session that has a display is not
+ *  touched, so nothing about a normal launch changes. */
+void platformForWindowlessOptions(int argc, char *argv[])
+{
+    if (!qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        return;
+    if (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+        || !qEnvironmentVariableIsEmpty("DISPLAY"))
+        return;
+
+    static const char *const kWindowless[] = {
+        "--version", "-v", "--help", "-h", "--help-all",
+        "--paths",   "--write-icon", "--screenshot",
+    };
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray arg(argv[i]);
+        for (const char *option : kWindowless) {
+            // `--write-icon 48:x` and `--write-icon=48:x` are the same
+            // request, and QCommandLineParser accepts both.
+            if (arg == option || arg.startsWith(QByteArray(option) + '=')) {
+                qputenv("QT_QPA_PLATFORM", "offscreen");
+                return;
+            }
+        }
+    }
 }
 
 /** A missing or malformed specification is a build fault, not a run-time
@@ -61,12 +113,19 @@ bool loadSpec(QString *error)
 
 int main(int argc, char *argv[])
 {
+    // Before QApplication, because QApplication is what aborts.
+    platformForWindowlessOptions(argc, argv);
+
     QApplication app(argc, argv);
     identify();
 
     QCommandLineParser parser;
+    // Named here too, and with the marker: `--help` is the other way a person
+    // asks which build they have, and on this machine it is the quicker one
+    // because the Python app ignores both options and simply opens a window.
     parser.setApplicationDescription(
-        QStringLiteral("just a... PAGEdesigner — desktop publishing."));
+        App::Build::displayName() + QStringLiteral(" — desktop publishing. ")
+        + App::Build::variant() + QStringLiteral("."));
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addPositionalArgument(QStringLiteral("file"),
@@ -145,8 +204,12 @@ int main(int argc, char *argv[])
 
     QString error;
     if (!loadSpec(&error)) {
-        QMessageBox::critical(nullptr, QStringLiteral("just a... PAGEdesigner"),
-                              QStringLiteral("This build is incomplete.\n\n%1").arg(error));
+        // Through AppDialogs::problem rather than QMessageBox::critical for
+        // the same reason as the open paths: the static box blocks, and a run
+        // with no display would sit on this one for ever instead of saying
+        // that the build is incomplete and exiting 2. The icon is the only
+        // thing that changes where there *is* a display.
+        AppDialogs::problem(nullptr, QStringLiteral("This build is incomplete.\n\n%1").arg(error));
         return 2;
     }
 
@@ -227,8 +290,8 @@ int main(int argc, char *argv[])
     window->show();
 
     const QStringList files = parser.positionalArguments();
-    if (!files.isEmpty())
-        window->openFile(QFileInfo(files.first()).absoluteFilePath());
+    const bool opened =
+        files.isEmpty() || window->openFile(QFileInfo(files.first()).absoluteFilePath());
 
     if (parser.isSet(shotOption)) {
         const QString value = parser.value(shotOption);
@@ -238,6 +301,16 @@ int main(int argc, char *argv[])
         if (surface.isEmpty() || path.isEmpty()) {
             QTextStream(stderr) << "--screenshot takes <surface>:<path>\n";
             return 2;
+        }
+        // The open said no — openFile has already said why, on stderr when
+        // there was no display to say it on. Stopping here is the difference
+        // between a failed screenshot and a convincing one: carrying on would
+        // photograph the empty window the failure left behind and report
+        // success, which is a worse answer than no answer.
+        if (!opened) {
+            QTextStream(stderr) << "could not open " << files.first()
+                                << " — nothing to photograph\n";
+            return 1;
         }
         window->resize(1440, 900);
         // A template, so the page has something on it: a screenshot of an empty

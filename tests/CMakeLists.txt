@@ -29,6 +29,23 @@ else()
     message(STATUS "Qt6 Test not found: skipping tst_spec (the lint tests still run)")
 endif()
 
+# The options that answer a question, asked with no display at all. Its own
+# shell test rather than a case in app/tests, because the Qt suite runs with
+# QT_QPA_PLATFORM=offscreen in the environment and that variable's *absence* is
+# the whole subject (JAN-474).
+if(PAGEDESIGNER_BUILD_APP)
+    add_test(NAME windowless-options
+             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/windowless-options-test.sh
+                     ${CMAKE_BINARY_DIR})
+    # Five options that each answer in under a second, so the budget is not
+    # about how long the work takes. It is the second bound under the script's
+    # own `timeout 120`: one of these cases fails by *not returning*, and an
+    # unbounded hang in a test is how one stuck child stops a whole suite —
+    # and, when the suite is run under the machine-wide build lock, every
+    # build on the box with it (JAN-474).
+    set_tests_properties(windowless-options PROPERTIES TIMEOUT 300)
+endif()
+
 # The installer, driven end to end into a throwaway tree: --where, install,
 # --check (passing and failing), and uninstall. The thing under test is
 # *where* it puts things — an installer that trusts $HOME installs an

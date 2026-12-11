@@ -1,6 +1,7 @@
 #include "StartupAssistant.h"
 
 #include "../IconLoader.h"
+#include "../app/Build.h"
 #include "../app/Collection.h"
 #include "../app/Options.h"
 #include "../asset/HowTo.h"
@@ -58,8 +59,10 @@ QLabel *banner(int width, QWidget *parent)
     label->setPixmap(art.scaledToWidth(width, Qt::SmoothTransformation));
     label->setFixedHeight(int(qreal(art.height()) * width / art.width()));
     // The picture carries the name, so the name has to reach a screen reader
-    // some other way.
-    label->setAccessibleName(QStringLiteral("just a… PAGEdesigner"));
+    // some other way — and it is Jan's own banner from the app this one
+    // replaces, the same image in both, so the marker is the only thing that
+    // tells a screen-reader user which of the two opened (JAN-474).
+    label->setAccessibleName(App::Build::displayName());
     return label;
 }
 
@@ -114,7 +117,11 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     : QDialog(parent)
 {
     setObjectName(QStringLiteral("startupAssistant"));
-    setWindowTitle(QStringLiteral("just a... PAGEdesigner"));
+    // The Assistant is the first thing a person meets on launch, and both
+    // apps open one, so this window says which (JAN-474). The wordmark below
+    // is left alone: it is a picture, and what it should say is a design
+    // question rather than this one.
+    setWindowTitle(App::Build::displayName());
     // §14.1 calls it full-window. A dialog that opens at the size of the
     // window behind it is the same thing without taking the window away.
     resize(960, 620);

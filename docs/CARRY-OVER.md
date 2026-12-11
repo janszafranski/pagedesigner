@@ -236,6 +236,72 @@ are what the Python app writes; this build reads `showStartupAssistant`,
 `app/src/app/Migrate.h` is the argument for every part of how
 (JAN-279, measured in `docs/PYTHON-GAP-AUDIT.md` §3.1 and §3.2).
 
+### 4.1 The name a person reads is a third thing, and it did move
+
+Sharing the settings file is the point of §4. Sharing the *name on screen* was
+an accident, and JAN-474 measured what it cost: both applications put
+`<file> — just a... PAGEdesigner` in the title bar, differing only in which
+side of the file name the modified marker went, and `pagedesigner --version`
+aborted on SIGABRT before printing anything. There was no way, from a window
+or from a shell, to answer "which one is open?" — and it is Jan's own
+double-click that decides, so the answer was not guessable either.
+
+So the display name carries a variant marker and the organisation and
+application do not change. They are different questions: `justapagecreator`
+and `PAGEdesigner` address a file, and §4 is why they must not move;
+`QGuiApplication::setApplicationDisplayName` addresses a reader.
+`app/src/app/Build.h` owns all four strings — window title, About box,
+`--version`, `--help` banner — so they cannot drift apart, and
+`install.sh`'s `LABEL_REBUILD` is where the `(rebuild)` wording comes from:
+the window is saying what the menu entry already said.
+
+Two things that deliberately did **not** take the marker:
+
+- **Producer strings in output.** `doc/PagcFile.cpp`'s `kAppName`, the EPS
+  `%%Creator`, the PDF profile descriptions, the iCalendar `PRODID`, the
+  BookPlus `app` field. A document's record of what wrote it is a format
+  promise, and `tst_pagc` pins it — the `.pagc` MIME magic matches on that
+  exact string.
+- **The Startup Assistant's wordmark**, which is a picture rather than text.
+  Its window title and accessible name say which build it is; what the
+  artwork should say is a design question.
+
+Also measured there, and the reason §4 should not be read as a licence to
+separate the two applications later: the clobbering hazard a shared settings
+file suggests is not actually occurring. Of the Python app's 27 keys and this
+build's 24, **the only names both write are `updateRepo` and `updateBranch`**,
+which mean the same thing in both. Python's window `geometry` and `state` are
+top-level; this build keeps its own under `layout/<name>/`. Nothing is
+overwriting anything, so there is no hazard here worth paying §4's price to
+fix.
+
+### 4.2 A path reachable from the command line may not put up a blocking dialog
+
+`QMessageBox::warning`, `::critical` and friends are *blocking* calls: each
+runs its own event loop and returns when a button is pressed. That is correct
+inside a window, and a trap anywhere a run with no display can reach, because
+offscreen there is no button and no press, so the call never returns.
+
+`MainWindow::openFile` is such a path — `pagedesigner <file>` goes straight
+to it — and it was reporting both of its failures that way. Measured 11
+December 2026: `pagedesigner --screenshot window:… valposter.ppp`, on a `.ppp`
+whose import failed, sat in `ppoll` for **sixteen minutes** on 1.3 seconds of
+CPU. No PNG, not one character of output, killed rather than finished. It held
+the machine-wide build lock throughout, so every build on the box queued
+behind a one-line error message nobody could read (JAN-474).
+
+So those paths go through `AppDialogs::problem()`, which shows the modal when
+there is someone who can dismiss it and writes the same words to stderr when
+there is not. The rule it exists to keep: **if a command-line invocation can
+reach the code, the error has to be sayable without a window.** `--screenshot`
+of a file that would not open now exits 1 with the reason on stderr, in about
+four seconds.
+
+This matters more since JAN-474 than it did before it, because the same change
+set made `--screenshot` select the offscreen platform for itself. Before that
+a run with no display aborted in QApplication's constructor and never got far
+enough to hang. Reaching the dialog is the fix working.
+
 ## 5. The current app is not deleted and not frozen
 
 It works, Jan uses it, and it stays installable and updatable until the
