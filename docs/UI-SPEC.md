@@ -1332,6 +1332,15 @@ A group's height is user-draggable; group 3 takes the remainder.
 | **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align |
 | **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes |
 
+**Group 1, 2 and 3 are how this document refers to them, not what they are
+called on screen.** A group's header names the panels it is holding — "Pages ·
+Layers · Preflight" — taken from its own tab strip and recomputed when that
+changes, so closing Preflight from View ▸ Studio drops it from the header and a
+group with nothing left in it reads "No panels". As many whole names as fit, in
+strip order, with `+n` for the rest; never a name cut mid-word. The numbers
+survive as the groups' identity, which is what the saved layouts of §12.5 and
+the object names are keyed on (JAN-453).
+
 The **bottom dock** is 148px tall across the canvas width, collapsed to its
 12px grip by default:
 

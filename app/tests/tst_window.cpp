@@ -67,6 +67,7 @@
 #include <QMargins>
 #include <QFileDialog>
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -136,7 +137,9 @@ private Q_SLOTS:
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
+    void noStudioPanelAsksForMoreWidthThanTheStudioHas();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
+    void aStudioGroupIsNamedAfterThePanelsItHolds();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
@@ -992,6 +995,134 @@ void TestWindow::theStudioDocksDoNotOverlapEachOther()
     check(w.minimumSizeHint(), "at the minimum size");
 }
 
+void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
+{
+    // JAN-450, the half the stylesheet cannot reach. The chromeless sweep
+    // landed and Jan's own window came back with the chevron on every combo
+    // and the arrows on every spinner sliced down the middle at the panel's
+    // right edge — the Character panel's Font, Size, Tracking and Kerning all
+    // ending in half a glyph.
+    //
+    // That is not a paint fault. A Studio panel is a QScrollArea with
+    // `setWidgetResizable(true)`, so its page is laid out at *no less than*
+    // the page's own minimum width. A page that asks for more than §11.1's
+    // 272px Studio is therefore drawn past the viewport and clipped, with a
+    // horizontal scroll bar underneath that nobody reads as "there is more of
+    // this field to the right".
+    //
+    // There are two ways a page comes to ask for too much, and both are a
+    // *floor* set by one control rather than anything visible in the sheet:
+    // a QComboBox's minimum size hint carries the width of its longest item,
+    // so a box filled at run time with every font family on the machine sets
+    // the floor for every row beside it (fixed by name on the fontbox); and a
+    // QAbstractSpinBox ships `QSizePolicy::Minimum`, which means "my size hint
+    // is my minimum", so a row of two spinners cannot give a pixel back. The
+    // second one is what clipped the Character panel.
+    //
+    // So this measures the page rather than either culprit, on every tab of
+    // every group, and names the widest thing it finds — which is the only
+    // part a fix needs to know.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QList<QDockWidget *> studio;
+    for (QDockWidget *d : w.findChildren<QDockWidget *>()) {
+        if (d->objectName().startsWith(QLatin1String("studio:")))
+            studio.append(d);
+    }
+    QVERIFY(!studio.isEmpty());
+
+    const int studioWidth = Tokens::px(QStringLiteral("region-studio"), 272);
+    QList<int> widths;
+    for (int i = 0; i < studio.size(); ++i)
+        widths.append(studioWidth);
+    w.resizeDocks(studio, widths, Qt::Horizontal);
+    QApplication::processEvents();
+
+    // The widest thing in a page, named, so a failure says what to fix rather
+    // than only that something is too wide.
+    const auto name = [](QWidget *widget) {
+        return QStringLiteral("%1 %2")
+            .arg(QString::fromLatin1(widget->metaObject()->className()),
+                 widget->objectName().isEmpty() ? QStringLiteral("(unnamed)")
+                                                : widget->objectName());
+    };
+    const auto widest = [&name](QWidget *page) {
+        QWidget *worst = nullptr;
+        int worstWidth = 0;
+        for (QWidget *child : page->findChildren<QWidget *>()) {
+            const int asks = child->minimumSizeHint().width();
+            if (asks > worstWidth) {
+                worstWidth = asks;
+                worst = child;
+            }
+        }
+        if (!worst)
+            return QStringLiteral("nothing in particular");
+        QStringList inside;
+        for (QWidget *child : worst->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            inside.append(QStringLiteral("%1 %2px").arg(name(child)).arg(
+                child->minimumSizeHint().width()));
+        return QStringLiteral("%1 asks %2px [%3]")
+            .arg(name(worst))
+            .arg(worstWidth)
+            .arg(inside.join(QStringLiteral(" + ")));
+    };
+
+    // Two pages used to be named here with an allowance, because neither was
+    // a size policy away from fitting: both were over on the width of their
+    // own *words*. Preflight put all four of its action buttons across one
+    // row, which is 304px of label in a 256px panel; the Paragraph panel's
+    // "Keep the space above at a frame or column start" is 298px of words on
+    // its own, and a QCheckBox clips its label rather than shortening it.
+    // Both predate the chromeless sweep — the panel inset went from 6px to
+    // 8px a side, so they asked 316px and 310px of the same 256px viewport
+    // before it. They were fixed in their own panels rather than here, by
+    // pairing the buttons two by two and by giving the sentence-long check
+    // boxes a label that wraps, so the allowance is gone and every page is
+    // held to its own viewport (JAN-463).
+
+    QStringList tooWide;
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        QVERIFY(tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(i));
+            QVERIFY2(scroll, qPrintable(QStringLiteral("%1 tab %2 is not scrolled")
+                                            .arg(d->objectName(), tabs->tabText(i))));
+            QWidget *page = scroll->widget();
+            QVERIFY(page);
+
+            // A tab that has never been current has never been given the
+            // group's geometry, so its viewport is still the default 86px and
+            // measuring against that says nothing. Show it first.
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+
+            // The budget is the viewport's own width: the vertical scroll bar
+            // is reserved space a long panel genuinely needs, and the frame is
+            // already gone (NoFrame). What is left is what a row may use.
+            const int budget = scroll->viewport()->width();
+            const int asks = page->minimumSizeHint().width();
+            if (asks > budget) {
+                tooWide.append(QStringLiteral("%1 ▸ %2 asks %3px of a %4px viewport — %5")
+                                   .arg(d->objectName(), tabs->tabText(i))
+                                   .arg(asks)
+                                   .arg(budget)
+                                   .arg(widest(page)));
+            }
+        }
+    }
+
+    QVERIFY2(tooWide.isEmpty(),
+             qPrintable(QStringLiteral("the Studio is %1px wide and these panels want more, "
+                                       "so their right-hand controls are clipped:\n  %2")
+                            .arg(studioWidth)
+                            .arg(tooWide.join(QStringLiteral("\n  ")))));
+}
+
 void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
 {
     // JAN-333, carrying JAN-269 and JAN-270 across from GRAPHICartist. Three
@@ -1110,6 +1241,153 @@ void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
     // GRAPHICartist checklist should have been making all along.
     for (QWidget *top : QApplication::topLevelWidgets())
         QVERIFY2(!qobject_cast<FloatingPanel *>(top), qPrintable(top->objectName()));
+}
+
+void TestWindow::aStudioGroupIsNamedAfterThePanelsItHolds()
+{
+    // JAN-453. The three group headers read "Group 1", "Group 2" and "Group 3"
+    // over tab rows that were correctly named, so the tabs knew what they were
+    // and the groups did not. §11.1's numbers are the groups' *identity* — what
+    // the object names and §12.5's saved layouts are keyed on — and the header
+    // is the panels it holds, read off its own strip so a panel coming or going
+    // renames the section instead of leaving it stale.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // --- the arithmetic, pinned at a width of the test's own choosing. The
+    // numbers below are font-independent: a width of 0 can fit nothing and
+    // QWIDGETSIZE_MAX fits everything.
+    const QStringList three{QStringLiteral("Pages"), QStringLiteral("Layers"),
+                            QStringLiteral("Preflight")};
+    const QFontMetrics fm(w.font());
+    QCOMPARE(StudioDock::fitted(three, QWIDGETSIZE_MAX, fm),
+             QStringLiteral("Pages · Layers · Preflight"));
+    // No room at all still names one panel: a nameless group is worse than a
+    // tight one, and it is never cut mid-word to get there.
+    QCOMPARE(StudioDock::fitted(three, 0, fm), QStringLiteral("Pages +2"));
+    QCOMPARE(StudioDock::fitted(QStringList{QStringLiteral("Colour")}, 0, fm),
+             QStringLiteral("Colour"));
+    // An emptied group says so rather than falling back on the number.
+    QCOMPARE(StudioDock::fitted(QStringList(), QWIDGETSIZE_MAX, fm),
+             QStringLiteral("No panels"));
+    // Whole names only, and the count accounts for every one left out. The room
+    // asked for is exactly what the two-name form needs, `+1` included — the
+    // suffix is part of what has to fit, not an extra allowed to overrun.
+    const QString tight = StudioDock::fitted(
+        three, fm.horizontalAdvance(QStringLiteral("Pages · Layers +1")), fm);
+    QCOMPARE(tight, QStringLiteral("Pages · Layers +1"));
+
+    // --- the real groups. Each header is the strip beneath it, whole names,
+    // inside the label it is written on, and not a counter anywhere.
+    for (StudioDock *group : w.studioDocks()) {
+        const QString where = group->groupName();
+        const QStringList panels = group->panelNames();
+        QVERIFY2(!panels.isEmpty(), qPrintable(where));
+        // The strip is the specified strip, so the header below is drawn from
+        // the specification by way of the tabs rather than from a second list.
+        QStringList specified;
+        for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
+            if (g.group == where)
+                specified = g.tabs;
+        }
+        QCOMPARE(panels, specified);
+
+        QLabel *title = group->titleLabel();
+        QVERIFY2(title, qPrintable(where));
+        const QString shown = title->text();
+        const QString said = QStringLiteral("%1 reads \"%2\"").arg(where, shown);
+
+        // The placeholder is gone from the screen and from the window title Qt
+        // puts in its own dock-area menu.
+        QVERIFY2(!shown.contains(QStringLiteral("Group ")), qPrintable(said));
+        QCOMPARE(group->dockWidget()->windowTitle(), shown);
+        // It starts with the first panel, in strip order.
+        QVERIFY2(shown.startsWith(panels.first()), qPrintable(said));
+        // Either every panel is named, or the ones that are not are counted.
+        int named = 0;
+        for (const QString &name : panels) {
+            if (shown.contains(name))
+                ++named;
+        }
+        QVERIFY2(named >= 1, qPrintable(said));
+        if (named < panels.size())
+            QVERIFY2(shown.endsWith(QStringLiteral(" +%1").arg(panels.size() - named)),
+                     qPrintable(said));
+        else
+            QVERIFY2(!shown.contains(QLatin1Char('+')), qPrintable(said));
+        // And it fits: JAN-463's rule one level up — a header is not allowed to
+        // lose a word to the 272px it is written in. The whole bar is the thing
+        // to measure, not the label: with a stretch between the label and the
+        // buttons the label is handed its own size hint whatever that is, and
+        // what overflows is the bar.
+        QWidget *bar = group->titleBar();
+        QVERIFY2(bar->sizeHint().width() <= bar->width(),
+                 qPrintable(QStringLiteral("%1, bar wants %2px of %3px")
+                                .arg(said)
+                                .arg(bar->sizeHint().width())
+                                .arg(bar->width())));
+        QVERIFY2(title->width() >= title->sizeHint().width(), qPrintable(said));
+        // The full list is always a hover away, so a `+4` is not a dead end.
+        QCOMPARE(title->toolTip(), panels.join(QStringLiteral(" · ")));
+    }
+
+    // --- it does not go stale. Taking Preflight out of group 1 from
+    // View ▸ Studio has to take it out of the header too, and putting it back
+    // has to put it back.
+    StudioDock *first = w.studioDocks().first();
+    QVERIFY(first->panelNames().contains(QStringLiteral("Preflight")));
+    QVERIFY(first->titleLabel()->text().contains(QStringLiteral("Preflight")));
+
+    QAction *item = nullptr;
+    QAction *studio = w.action(QStringLiteral("view.studio"));
+    QVERIFY(studio && studio->menu());
+    for (QAction *a : studio->menu()->actions()) {
+        if (a->objectName() == QStringLiteral("studio-panel:preflight"))
+            item = a;
+    }
+    QVERIFY(item);
+
+    item->setChecked(false);
+    Q_EMIT item->triggered(false);
+    QApplication::processEvents();
+    QVERIFY(!first->panelNames().contains(QStringLiteral("Preflight")));
+    QVERIFY2(!first->titleLabel()->text().contains(QStringLiteral("Preflight")),
+             qPrintable(first->titleLabel()->text()));
+
+    item->setChecked(true);
+    Q_EMIT item->triggered(true);
+    QApplication::processEvents();
+    QVERIFY(first->panelNames().contains(QStringLiteral("Preflight")));
+    QVERIFY2(first->titleLabel()->text().contains(QStringLiteral("Preflight")),
+             qPrintable(first->titleLabel()->text()));
+
+    // --- torn off, it carries the header it had and not the number. The two
+    // are separate strings for a reason: what is written on the bar changes
+    // when a panel is closed, and the float's object names — which is how
+    // anything addresses it — must not.
+    const QString carried = first->titleLabel()->text();
+    first->floatButton()->click();
+    QApplication::processEvents();
+    FloatingPanel *floater = first->floatingPanel();
+    QVERIFY(floater);
+    QCOMPARE(floater->titleLabel()->text(), carried);
+    QVERIFY2(!carried.contains(QStringLiteral("Group ")), qPrintable(carried));
+    // Identity, however, is still §11.1's number, on the float and on both of
+    // its buttons.
+    QCOMPARE(floater->panelName(), first->groupName());
+    QCOMPARE(floater->dockButton()->objectName(),
+             QStringLiteral("floatDock:%1").arg(first->groupName()));
+    QCOMPARE(floater->closeButton()->objectName(),
+             QStringLiteral("floatClose:%1").arg(first->groupName()));
+
+    floater->dockButton()->click();
+    QApplication::processEvents();
+    QVERIFY(!first->isFloating());
+    // Docked again, the header is read off the returned strip rather than left
+    // on whatever it said while the group was away.
+    QCOMPARE(first->titleLabel()->text(), carried);
 }
 
 void TestWindow::theStatusBarIsTheSpecifiedStatusBar()

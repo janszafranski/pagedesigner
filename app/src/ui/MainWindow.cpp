@@ -2910,6 +2910,15 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
     } else if (!on && at >= 0) {
         site.tabs->removeTab(at);
     }
+    // The group's header names the panels it holds, so taking one away or
+    // putting it back renames the section (JAN-453). This is the only thing
+    // that adds or removes a tab, and QTabBar has no signal for it.
+    if (QDockWidget *dock = dockHolding(site.tabs)) {
+        for (StudioDock *group : m_studioDocks) {
+            if (group->dockWidget() == dock)
+                group->refreshHeaderName();
+        }
+    }
     refreshStudioMenu();
 }
 

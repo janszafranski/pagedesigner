@@ -3,6 +3,16 @@
 add_test(NAME icons-lint COMMAND icongen ${CMAKE_SOURCE_DIR}/assets/icons --check)
 add_test(NAME spec-lint COMMAND specgen ${CMAKE_SOURCE_DIR} --check)
 
+# The vendored XDG resolver against the collection's, when the collection is on
+# this machine. Its own test and not an assertion inside install-destinations:
+# the collection is another repository's working tree, so this compares against
+# something that moves for reasons this repository does not control, and a
+# failure here has to read as "the collection moved" rather than as "the
+# installer is broken" (JAN-423).
+add_test(NAME resolver-not-forked
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/resolver-drift-test.sh
+                 ${CMAKE_SOURCE_DIR})
+
 # P0's own behavioural test: the generated JSON has to be loadable and complete
 # as the application will load it, with Qt's own parser rather than ours. The
 # running window arrives in P1; until then this is what "it works" means.

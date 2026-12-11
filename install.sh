@@ -32,7 +32,12 @@
 #
 # Build first — this installs `build/app/pagedesigner`, it does not compile it:
 #
-#   cmake -S . -B build && cmake --build build && ctest --test-dir build
+#   cmake -S . -B build
+#   flock /var/tmp/paperclip-build.lock cmake --build build -j2
+#   ctest --test-dir build
+#
+# The flock and the -j2 are the machine limit, not a style: see README.md,
+# "Building and installing".
 #
 # The destinations are resolved from the desktop **SESSION's** environment,
 # never from this shell's, by the collection's own
@@ -271,7 +276,7 @@ if [ "$CHECK" = 1 ]; then
     [ "$REPLACE" = 1 ] && MODE=(--replace)
 
     if [ ! -x "$EXE" ]; then
-        STALE+=("$EXE is not built — run: cmake --build $BUILD")
+        STALE+=("$EXE is not built — run: flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2")
     else
         if ! PAGEDESIGNER_REFERENCE_BUILD=1 \
              PAGEDESIGNER_BUILD_DIR="$BUILD" \
@@ -424,7 +429,8 @@ if [ -z "$REFERENCE" ]; then
 fi
 
 [ -x "$EXE" ] || die "$EXE is not built. Run:
-     cmake -S $SRC -B $BUILD && cmake --build $BUILD
+     cmake -S $SRC -B $BUILD
+     flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2
    or point this at the build tree you have:  --build-dir <dir>"
 
 if [ -z "$REFERENCE" ]; then
@@ -566,7 +572,8 @@ if [ -z "$REFERENCE" ] && command -v ldd >/dev/null; then
             warn "  Install jxrlib and rebuild to get them:"
             warn "    Arch/CachyOS:  sudo pacman -S --needed jxrlib"
             warn "    Debian/Ubuntu: sudo apt install libjxr-dev"
-            warn "    then:          cmake -S . -B build && cmake --build build" ;;
+            warn "    then:          cmake -S . -B build"
+            warn "                   flock /var/tmp/paperclip-build.lock cmake --build build -j2" ;;
     esac
 fi
 

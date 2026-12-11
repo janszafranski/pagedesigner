@@ -33,7 +33,7 @@ Not by reading 18,139 lines of Python against 106,443 of C++. By building both
 windows and walking them:
 
 ```sh
-cmake --build build --target surfacedump
+flock /var/tmp/paperclip-build.lock cmake --build build -j2 --target surfacedump
 QT_QPA_PLATFORM=offscreen ./build/app/surfacedump > /tmp/qt.json
 
 # PC_SRC absolute, and a throwaway XDG_CONFIG_HOME: see the two notes below.

@@ -21,6 +21,7 @@ set(APP_TESTS
     tst_assets     # assets, the gallery, templates, theme layouts, How To
     tst_app        # preferences, fonts, autosave, layouts, updates, siblings
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
+    tst_readout    # the sizing readout, driven as press-move-move-release
     tst_ppp        # Serif .ppp, read-only
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
@@ -39,9 +40,24 @@ foreach(test ${APP_TESTS})
     # XDG root: without the override, every test that builds a window would
     # read — and a test that picked a scheme would set — the Appearance choice
     # of every "just a..." window on the machine the suite is running on.
+    #
+    # The budget is the shared one, for every test nobody has had to time. It
+    # is deliberately far larger than any of them needs: 180 was set in 870b1f0,
+    # the first commit of this repository, and it is the number tst_window and
+    # tst_theme both outgrew without anyone noticing until the suite started
+    # failing on a busy machine (JAN-308, JAN-388, JAN-396). The rest of this
+    # group is nowhere near it -- measured on an idle box, `ctest -j1` over the
+    # thirteen of them runs in 23.92s in total, the slowest being tst_publish at
+    # 11.10s and ten of them under 3s -- but that is exactly the position
+    # tst_window was in when 180 was chosen for it.
+    #
+    # So the same reasoning as tst_window below: a hung Qt test hangs for good,
+    # so the only thing this number has to beat is "forever". 600s leaves any
+    # test here room to grow by a factor of fifty before the number is a lie
+    # again, and still reports a wedged one inside ten minutes.
     set_tests_properties(${test} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;JUSTA_THEME_FILE=${CMAKE_CURRENT_BINARY_DIR}/suite-theme/${test}.json"
-        TIMEOUT 180)
+        TIMEOUT 600)
 endforeach()
 
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
@@ -62,6 +78,13 @@ endforeach()
 # twice the slowest loaded measurement above and still a quarter of an hour, so
 # it is clear of a loaded machine without letting a wedged test sit all day.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
+
+# The readout test builds the same window, and it says in its own output which
+# platform plugin it drove. Offscreen here like everything else, and *not* only
+# offscreen: `tools/shoot-readout.py` runs the same gesture on Jan's live
+# Hyprland and photographs it, because this suite has already shipped a fault
+# that passed offscreen for weeks (JAN-218's menu bar).
+set_tests_properties(tst_readout PROPERTIES DEPENDS spec-lint)
 
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
