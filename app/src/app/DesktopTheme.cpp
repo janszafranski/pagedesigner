@@ -858,6 +858,15 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     //  L3  what sits on top of something — cards, menus, popups.
     out.insert(QStringLiteral("surface-chrome"), L(0));
     out.insert(QStringLiteral("surface-panel"), L(1));
+    // The icon bars, and the band round a Studio group, which Jan asked to be
+    // the same grey as each other and not the menu bar's black (JAN-361). L3 is
+    // where `--surface-raised` already sits: a rung away from the window is
+    // what every row of this table means by a surface, and on a dark scheme —
+    // his, and the only polarity his wallpaper produces — away from the window
+    // is lighter, which is the ask. Sharing a rung with `--surface-raised` is
+    // not a collision: a menu over a toolbar is a menu over something that is
+    // the same colour as the bar, and it has `--border-hard` round it.
+    out.insert(QStringLiteral("surface-toolbar"), L(3));
     // The trough a scroll bar runs in is the window's rung, not the panel's, so
     // it reads as recessed under the panel it sits in; the handle is `--border-
     // strong`, three rungs up, which is the separation the screenshot has.

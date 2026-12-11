@@ -578,11 +578,13 @@ void TestReadout::aMoveSaysWhereItIsAndStopsOnRelease()
     // than about the readout.
     //
     // It was the opening zoom that moved under it: JAN-309 changed the default
-    // from `zoomToFitPage()` to `zoomToDefault()`, i.e. `zoomToFitWidth()`, so
-    // a portrait page is now taller than the viewport and `movableBox()` — at
-    // page y=50 — is scrolled off the top. Fit-page puts the whole page in
-    // view, so the object and both of its bands are visible whatever the
-    // application's default becomes next.
+    // from `zoomToFitPage()` to `zoomToDefault()`, which was fit-width for a
+    // day, so a portrait page became taller than the viewport and
+    // `movableBox()` — at page y=50 — was scrolled off the top. The default is
+    // fit-page again since Jan rejected the fit-width view (JAN-361), which
+    // makes this line a no-op today; it stays because pinning the view is the
+    // point of it, and the object and both of its bands then stay visible
+    // whatever the application's default becomes next.
     canvas->zoomToFitPage();
     QApplication::processEvents();
 

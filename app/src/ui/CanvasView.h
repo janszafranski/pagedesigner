@@ -385,12 +385,16 @@ public:
     /** The view a publication opens at, and the view it returns to when the
      *  paper it is on changes under it.
      *
-     *  Fit *width*, not fit page (JAN-461). The difference is the whole of the
-     *  annotation "screen width (default)" on Jan's marked-up screen: fitting
-     *  the page means fitting its *longer* side, so on a portrait page in a
-     *  landscape window the height decides the zoom and the width is left with
-     *  two columns of empty desk either side — a page small in the middle of a
-     *  lot of nothing, which is what the picture shows.
+     *  Fit **page**, not fit width. It was fit width for one day, on JAN-461's
+     *  reading of the annotation "screen width (default)" on Jan's marked-up
+     *  screen, and he rejected the result the first time he saw it working:
+     *  *"Too big now — I have to zoom out to see the whole page"* (JAN-361,
+     *  11 December). Fit width on a portrait page in a landscape window spends
+     *  the whole viewport on the page's short side, so its foot hangs off the
+     *  bottom and the first thing a publication asks of you is a scroll. The
+     *  earlier fault the annotation was about was never fit-page — it was this
+     *  function being answered before the window had a size at all, which is
+     *  resizeEvent()'s note and is fixed either way.
      *
      *  Named rather than spelled out at each of its four call sites, because
      *  "the default view" is one decision and four copies of it is three
@@ -546,6 +550,13 @@ protected:
     void scrollContentsBy(int dx, int dy) override;
 
 private:
+    /** Fit the whole page in the viewport and centre it, without saying
+     *  anything about whose view it is. `zoomToFitPage()` is a person asking
+     *  for it and `zoomToDefault()` is the window opening, and the only
+     *  difference between them is what they leave `m_defaultZoomPending` on —
+     *  so the arithmetic lives here and neither of them owns it. */
+    void fitPageToViewport();
+
     enum class Drag {
         None,
         Marquee,

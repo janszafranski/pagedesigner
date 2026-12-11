@@ -2166,8 +2166,9 @@ void MainWindow::buildStudio()
         // look's "no border anywhere in the ladder" — Jan has now asked for one
         // four times, and JAN-461 is the ask that said what was wrong with the
         // first three: a hairline of a tone step is not an edge. It is
-        // `--region-seam` of flat black now, and the amendment is recorded in
-        // UI-SPEC §12.6 and in the flat notes in `app/src/app/Flat.h`.
+        // `--region-seam` of the icon bars' own grey now — JAN-361, where he
+        // asked for the dock's borders and the bars to match — and the
+        // amendment is recorded in UI-SPEC §12.6 and in `app/src/app/Flat.h`.
         auto *groupBody = new QWidget(dock);
         groupBody->setObjectName(QStringLiteral("dockGroup"));
         groupBody->setAttribute(Qt::WA_StyledBackground, true);
@@ -2307,8 +2308,20 @@ void MainWindow::buildCanvasArea()
             [this](const QPointF &at) { m_canvas->setRulerOrigin(at); });
 
     m_canvasArea = new QWidget(this);
+    m_canvasArea->setObjectName(QStringLiteral("canvasArea"));
+    m_canvasArea->setAttribute(Qt::WA_StyledBackground, true);
     auto *grid = new QGridLayout(m_canvasArea);
-    grid->setContentsMargins(0, 0, 0, 0);
+    // The cap: `--region-cap` held back off the top and the left of the ruler
+    // block, so the rulers do not begin in the pixel below the context toolbar
+    // and the pixel beside the Tools rail. Jan asked for it in those terms —
+    // "the ruler top and left need a cap between them and the icons" — and it
+    // is a margin rather than a border because what fills it is the canvas
+    // area's own background (`#canvasArea` in app.qss), which means the cap
+    // ends where the chrome ends with nothing drawn to say so. Right and bottom
+    // stay at nothing: those edges are the Studio's own band and the status
+    // bar's seam, which are already there.
+    const int cap = Tokens::px(QStringLiteral("region-cap"), 4);
+    grid->setContentsMargins(cap, cap, 0, 0);
     grid->setSpacing(0);
     grid->addWidget(corner, 0, 0);
     grid->addWidget(m_hRuler, 0, 1);

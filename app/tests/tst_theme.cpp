@@ -119,6 +119,8 @@ private slots:
     void aFieldIsToldFromItsPanelByItsFill_data();
     void aFieldIsToldFromItsPanelByItsFill();
     void theSeamReadsOnTheSpecsOwnThemes();
+    void theIconBarsAreTheirOwnSurface_data();
+    void theIconBarsAreTheirOwnSurface();
     void aPillIsAsRoundAsItsBoxGoes();
     void listsAreOneColourTheirWholeLength();
 
@@ -463,6 +465,7 @@ void TestTheme::theWorkKeepsTheSpecsColours()
     // moves, which is the single-token version of the fault JAN-206 fixed.
     for (const QString &chrome :
          {QStringLiteral("surface-chrome"), QStringLiteral("surface-panel"),
+          QStringLiteral("surface-toolbar"),
           QStringLiteral("surface-field"), QStringLiteral("surface-raised"),
           QStringLiteral("surface-sunken"), QStringLiteral("surface-hover"),
           QStringLiteral("surface-active"), QStringLiteral("text"),
@@ -868,6 +871,12 @@ void TestTheme::noControlIsOutlinedAtRest()
         // The one recorded exception: a region is cut from the next by a band
         // (Flat.h, UI-SPEC §12.6).
         QStringLiteral("border-hard"),
+        // The same exception in the colour Jan asked for it (JAN-361): the band
+        // round a docked Studio group is `--surface-toolbar`, so that the dock's
+        // borders and the icon bars are one grey. It is a region band and not a
+        // control's outline — this rule is about a *control* being told from
+        // its surface, and `#dockGroup` is a region.
+        QStringLiteral("surface-toolbar"),
         // A line where a line is the whole point.
         QStringLiteral("border-focus"),
         QStringLiteral("accent"),
@@ -978,13 +987,16 @@ void TestTheme::theSeamReadsOnTheSpecsOwnThemes()
         const QColor seam = Tokens::colour(QStringLiteral("border-hard"));
         QVERIFY(seam.isValid());
 
-        // A seam is cut into the chrome, laid round a Studio group and drawn
-        // across the desk, so it has to be visible against all three. These are
-        // the three surfaces the `@border-hard` rules in `app.qss` actually sit
-        // on.
+        // A seam is cut under the menu bar, under an icon bar, across the top
+        // of a tab pane and drawn across the desk, so it has to be visible
+        // against all four. These are the surfaces the `@border-hard` rules in
+        // `app.qss` actually sit on — `--surface-toolbar` joined them in
+        // JAN-361, when the icon bars stopped sharing the menu bar's rung, and
+        // a seam that reads on one of two surfaces is a seam that disappears
+        // halfway along the top of the window.
         for (const QString &against :
-             {QStringLiteral("surface-chrome"), QStringLiteral("surface-panel"),
-              QStringLiteral("pasteboard")}) {
+             {QStringLiteral("surface-chrome"), QStringLiteral("surface-toolbar"),
+              QStringLiteral("surface-panel"), QStringLiteral("pasteboard")}) {
             const QColor field = Tokens::colour(against);
             QVERIFY(field.isValid());
             const double gap = Flat::dl(seam, field);
@@ -1012,6 +1024,96 @@ void TestTheme::theSeamReadsOnTheSpecsOwnThemes()
     Tokens::setTheme(Tokens::Theme::Dark);
     QCOMPARE(Tokens::colour(QStringLiteral("border-hard")), QColor(Qt::black));
     Tokens::clearOverrides();
+}
+
+void TestTheme::theIconBarsAreTheirOwnSurface_data()
+{
+    QTest::addColumn<QString>("fixtureName");
+    QTest::newRow("mocha, Jan's own") << QStringLiteral("scheme-dark.json");
+    QTest::newRow("a light desktop") << QStringLiteral("scheme-light.json");
+    // The spec's own two tables, which `Flat` cannot reach: `--surface-toolbar`
+    // is a hand-decided value there, so the only thing that stops it being
+    // copied back onto the menu bar's rung is a measurement of the table. That
+    // is how `--border-hard` came to be `#000000` on both themes (see
+    // `theSeamReadsOnTheSpecsOwnThemes`), and it is the same shape of mistake.
+    QTest::newRow("the spec's light table") << QString();
+    QTest::newRow("the spec's dark table") << QStringLiteral("dark");
+}
+
+void TestTheme::theIconBarsAreTheirOwnSurface()
+{
+    // JAN-361. Jan, on the installed window: *"make the icon toolbars grey
+    // instead of black (leave the menu colour black) and also make the borders
+    // inside the right tab the same grey"*. Two claims, and both of them are
+    // measurable:
+    //
+    //  * the bars are told apart from the menu bar — otherwise the top of the
+    //    window is one field again and the ask has quietly gone unanswered;
+    //  * the bars and the Studio band are the *same* grey, which is what makes
+    //    this one token rather than two values free to drift.
+    //
+    // The second is a property of `app.qss` rather than of a colour, so it is
+    // checked by reading the sheet: both rules have to name the same token.
+    {
+        QFile sheet(QStringLiteral(":/app.qss"));
+        QVERIFY(sheet.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString qss = QString::fromUtf8(sheet.readAll());
+        for (const QString &rule : {QStringLiteral("QToolBar {"),
+                                    QStringLiteral("#dockGroup {"),
+                                    QStringLiteral("QMainWindow::separator {")}) {
+            const int at = qss.indexOf(rule);
+            QVERIFY2(at >= 0, qPrintable(QStringLiteral("app.qss has no `%1` rule")
+                                             .arg(rule)));
+            const QString body = qss.mid(at, qss.indexOf(QLatin1Char('}'), at) - at);
+            QVERIFY2(body.contains(QStringLiteral("@surface-toolbar")),
+                     qPrintable(QStringLiteral("`%1` does not name @surface-toolbar, so "
+                                               "the bars and the Studio band are free to "
+                                               "drift apart:%2")
+                                    .arg(rule, body)));
+        }
+    }
+
+    QFETCH(QString, fixtureName);
+    QHash<QString, QColor> over;
+    if (fixtureName.isEmpty()) {
+        Tokens::clearOverrides();
+        Tokens::setTheme(Tokens::Theme::Light);
+    } else if (fixtureName == QLatin1String("dark")) {
+        Tokens::clearOverrides();
+        Tokens::setTheme(Tokens::Theme::Dark);
+    } else {
+        bool ok = false;
+        const QPalette pal = DesktopTheme::paletteFromScheme(
+            DesktopTheme::readScheme(fixture(fixtureName)), &ok);
+        QVERIFY(ok);
+        over = DesktopTheme::overridesFor(pal);
+        Tokens::setOverrides(over);
+    }
+
+    const QColor bar = Tokens::colour(QStringLiteral("surface-toolbar"));
+    const QColor menu = Tokens::colour(QStringLiteral("surface-chrome"));
+    QVERIFY(bar.isValid());
+    QVERIFY(menu.isValid());
+
+    const double gap = Flat::dl(bar, menu);
+    QVERIFY2(gap >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("an icon bar %1 is dL* %2 off the menu bar %3 — "
+                                       "under the %4 floor, so the top of the window is "
+                                       "one field and not two")
+                            .arg(bar.name(), QString::number(gap, 'f', 2), menu.name())
+                            .arg(Flat::ToneMinDL)));
+
+    // A panel body still has to be told from the band laid round it, or the
+    // three Studio groups read as one scrolling field — which is the fault
+    // JAN-270, JAN-461 and this card have each been a pass at.
+    const QColor panel = Tokens::colour(QStringLiteral("surface-panel"));
+    const double band = Flat::dl(bar, panel);
+    QVERIFY2(band >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("the Studio band %1 is dL* %2 off a panel body %3")
+                            .arg(bar.name(), QString::number(band, 'f', 2), panel.name())));
+
+    Tokens::clearOverrides();
+    Tokens::setTheme(Tokens::Theme::Light);
 }
 
 void TestTheme::aPillIsAsRoundAsItsBoxGoes()

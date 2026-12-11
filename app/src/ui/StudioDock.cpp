@@ -34,8 +34,9 @@ int titleBarHeight()
 }
 
 /** The band JAN-270 draws round each group, so one section can be told from the
- *  next — a `--region-seam` of flat black since JAN-461, where a hairline of a
- *  tone step turned out not to be an edge anybody could see. Qt reserves no
+ *  next — a `--region-seam` since JAN-461, where a hairline of a tone step
+ *  turned out not to be an edge anybody could see, and in the icon bars' own
+ *  grey since JAN-361, where Jan asked for the two to match. Qt reserves no
  *  layout space for a stylesheet border on a plain QWidget — the floating panel
  *  is spelled the same way, a layout margin with the paint in `app.qss` — so
  *  the chrome heights here have to carry it. */

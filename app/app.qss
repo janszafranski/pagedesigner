@@ -85,8 +85,12 @@ QMenu::separator {
     margin: @@space-1 @@space-3;
 }
 
+/* JAN-361. The icon bars are `--surface-toolbar` and the menu bar above them is
+ * not: Jan asked for the bars grey and the menu left black, having looked at
+ * the installed window where all of it was one near-black field with three rows
+ * of icons floating in it. Tokens §3.4 has the rung and the reasoning. */
 QToolBar {
-    background: @surface-chrome;
+    background: @surface-toolbar;
     border: 0;
     border-bottom: @@seam solid @border-hard;
     spacing: @@space-2;
@@ -94,11 +98,17 @@ QToolBar {
 }
 
 /* The Tools rail, down the left edge: its seam is the canvas's own left edge,
- * which is why it is the wider one. */
+ * which is why it is the wider one.
+ *
+ * The top padding is `--space-6` and not `--space-4` because the rail's first
+ * icon is directly under the context toolbar's last one — *"drop the left side
+ * icons a bit so they dont run into the horizontal icons"*. Sixteen pixels is
+ * the air a dialog margin gets, and the smallest step up the scale that reads
+ * as a gap rather than as a rounding error. */
 QToolBar[orientation="2"] {
     border-bottom: 0;
     border-right: @@region-seam solid @border-hard;
-    padding: @@space-4 0;
+    padding: @@space-6 0 @@space-4 0;
 }
 
 /* A toolbar group is separated by *air*, not by a rule. The width and the
@@ -404,20 +414,30 @@ QToolButton#panelHeaderButton:pressed {
  *
  * Drawn on the wrapper and not on the QDockWidget because Qt reserves no
  * layout space for a stylesheet border on one; MainWindow::buildStudio puts
- * the matching margin there for it. */
+ * the matching margin there for it.
+ *
+ * JAN-361 takes it off black and onto `--surface-toolbar`: *"make the borders
+ * inside the right tab the same grey"* as the icon bars. It is the same width
+ * and the same joinery; it is the colour that changed, and it changed to the
+ * colour Jan named. */
 #dockGroup {
     background: @surface-panel;
-    border: @@region-seam solid @border-hard;
+    border: @@region-seam solid @surface-toolbar;
 }
 
 /* The seam the dock layout drags, and the band between two groups in one
- * gesture: `--border-hard` like every other region edge, so the Studio reads as
- * three stacked panels rather than one scrolling field. It still lights up
- * under the pointer, which is what says it is grabbable. */
+ * gesture, so the Studio reads as three stacked panels rather than one
+ * scrolling field. It still lights up under the pointer, which is what says it
+ * is grabbable.
+ *
+ * `--region-studio-gap` and not `--region-seam`: with each group's own band
+ * either side of it this is the 19px — 0.5 cm at 96 dpi — that Jan asked for,
+ * and the tokens §5.3 note has that arithmetic and why widening the seam
+ * itself would have been the wrong edit. */
 QMainWindow::separator {
-    background: @border-hard;
-    width: @@region-seam;
-    height: @@region-seam;
+    background: @surface-toolbar;
+    width: @@region-studio-gap;
+    height: @@region-studio-gap;
 }
 
 QMainWindow::separator:hover {
@@ -428,7 +448,13 @@ QMainWindow::separator:hover {
  * Wayland client cannot place its own toplevels, and ui/StudioDock.h has the
  * measurement (JAN-269). A float needs its edge more than a docked group does,
  * because what is behind it is the page rather than another chrome surface, so
- * it wears the same `--region-seam` band and not a thinner one. */
+ * it wears the same `--region-seam` band and not a thinner one.
+ *
+ * It keeps `--border-hard` where the docked group has gone grey (JAN-361): a
+ * group in the dock is bordered against the chrome either side of it, and a
+ * float is bordered against the *desk*, which on Jan's scheme is lifted to
+ * within a rung of `--surface-toolbar` — a grey edge there would be no edge at
+ * all. Same band, different field to be seen against. */
 #floatingPanel {
     background: @surface-panel;
     border: @@region-seam solid @border-hard;
@@ -649,6 +675,24 @@ QLabel#hintBar {
  * the doubled edge Jan marked up. */
 CanvasView {
     border: 0;
+}
+
+/* The cap, JAN-361: *"the ruler top and left need a cap between them and the
+ * icons"*. The rulers used to start in the pixel below the context toolbar and
+ * the pixel beside the Tools rail, so a strip of numerals read as one more row
+ * of chrome. `MainWindow::buildCanvasArea` holds `--region-cap` back off the
+ * top and left of the ruler block as a layout margin; this is what shows
+ * through it.
+ *
+ * `--border-hard` and not the bars' own grey, which is what it was for one
+ * build and measured wrong: a grey cap under a grey toolbar is not a cap, it is
+ * a toolbar 4px taller. This is a seam between the chrome and the work, which
+ * is the one thing `--border-hard` is for, and it widens the band the menu
+ * bar's own underside already draws rather than introducing a fourth idea.
+ * Against the grey bars it now reads; it would not have against the near-black
+ * ones it was asked for on. */
+#canvasArea {
+    background: @border-hard;
 }
 
 /* A line until it is pointed at (tokens §5.2). The bar's extent is
