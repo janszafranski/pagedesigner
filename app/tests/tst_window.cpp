@@ -1069,22 +1069,18 @@ void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
             .arg(inside.join(QStringLiteral(" + ")));
     };
 
-    // Two pages are over the budget by a long way and have been since before
-    // the chromeless sweep: both are a single control whose *text* is wider
-    // than the Studio — Preflight's "Go to object" button and the Paragraph
-    // panel's "Space at frame start" check box — and neither can be made to
-    // fit by a size policy, only by shortening what it says, which is the
-    // specification's call and not this sweep's. The arithmetic says they
-    // predate JAN-450: the panel inset went from 6px to 8px a side, so they
-    // asked 316px and 310px of the same 256px viewport before it.
-    //
-    // They are named here rather than silently skipped, with the number they
-    // ask today, so that this test still fails the moment one of them grows or
-    // a third page joins them.
-    const QMap<QString, int> known{
-        { QStringLiteral("Preflight"), 320 },
-        { QStringLiteral("Paragraph"), 314 },
-    };
+    // Two pages used to be named here with an allowance, because neither was
+    // a size policy away from fitting: both were over on the width of their
+    // own *words*. Preflight put all four of its action buttons across one
+    // row, which is 304px of label in a 256px panel; the Paragraph panel's
+    // "Keep the space above at a frame or column start" is 298px of words on
+    // its own, and a QCheckBox clips its label rather than shortening it.
+    // Both predate the chromeless sweep — the panel inset went from 6px to
+    // 8px a side, so they asked 316px and 310px of the same 256px viewport
+    // before it. They were fixed in their own panels rather than here, by
+    // pairing the buttons two by two and by giving the sentence-long check
+    // boxes a label that wraps, so the allowance is gone and every page is
+    // held to its own viewport (JAN-463).
 
     QStringList tooWide;
     for (QDockWidget *d : studio) {
@@ -1108,16 +1104,6 @@ void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
             // already gone (NoFrame). What is left is what a row may use.
             const int budget = scroll->viewport()->width();
             const int asks = page->minimumSizeHint().width();
-            const auto allowed = known.constFind(tabs->tabText(i));
-            if (allowed != known.cend()) {
-                QVERIFY2(asks <= *allowed,
-                         qPrintable(QStringLiteral("%1 ▸ %2 was %3px wide and is now %4px — %5")
-                                        .arg(d->objectName(), tabs->tabText(i))
-                                        .arg(*allowed)
-                                        .arg(asks)
-                                        .arg(widest(page))));
-                continue;
-            }
             if (asks > budget) {
                 tooWide.append(QStringLiteral("%1 ▸ %2 asks %3px of a %4px viewport — %5")
                                    .arg(d->objectName(), tabs->tabText(i))

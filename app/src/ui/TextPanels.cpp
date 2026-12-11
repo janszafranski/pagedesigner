@@ -23,6 +23,8 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QSpinBox>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -100,6 +102,106 @@ QSize fontRowHint(const QFontMetrics &base, const QFont &face, const QString &te
     return QSize(base.horizontalAdvance(text) + pad() * 2,
                  QFontMetrics(face).height() + 2);
 }
+
+/** A check box whose label wraps onto a second line instead of insisting on
+ *  the whole sentence across one.
+ *
+ *  A Studio group is 272px wide (§11.1), which is 256px of viewport and 240px
+ *  of row once the panel's inset is off. A `QCheckBox` will not fit inside
+ *  that on request: `QCheckBox::minimumSizeHint()` *is* its `sizeHint()`, and
+ *  that is its text measured on a single line, so the box's minimum is its
+ *  whole sentence however little room the panel has. The options below are
+ *  sentences — "Keep the space above at a frame or column start" is 298px of
+ *  words — so the Paragraph page asked 314px of its 256px viewport, was laid
+ *  out past it, and was clipped with a horizontal scroll bar underneath.
+ *  That is the fault Jan reported as half-drawn chevrons in the Character
+ *  panel next door (JAN-450, JAN-463).
+ *
+ *  Shortening the labels was the other way out and it is a wording decision,
+ *  which this is not; this keeps every word. Qt has no wrapping check box
+ *  because `CE_CheckBoxLabel` is drawn without `Qt::TextWordWrap`, so the
+ *  label is painted here and everything else — background, indicator, focus
+ *  ring, and the rect the label goes in — is still the style's, which is what
+ *  keeps `app.qss`'s `QCheckBox` rule and `ModernStyle`'s indicator. Where the
+ *  text does fit on one line this is a `QCheckBox` in every respect. */
+class WrappingCheckBox : public QCheckBox
+{
+public:
+    explicit WrappingCheckBox(const QString &text, QWidget *parent = nullptr)
+        : QCheckBox(text, parent)
+    {
+        QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        // The narrowest this can honestly be is its longest single word: below
+        // that there is nowhere left for a wrap to go and the word is clipped
+        // again, which is the thing being fixed.
+        const int narrowest = inset() + longestWord();
+        return QSize(narrowest, heightForWidth(narrowest));
+    }
+
+    int heightForWidth(int width) const override
+    {
+        const int oneLine = QCheckBox::sizeHint().height();
+        const QRect wrapped = fontMetrics().boundingRect(
+            QRect(0, 0, qMax(1, width - inset()), 0), Qt::TextWordWrap, text());
+        // Whatever the one-line hint holds above and below the text — the
+        // indicator is often the taller of the two — is held for every line.
+        return qMax(oneLine, wrapped.height() + oneLine - fontMetrics().height());
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStylePainter painter(this);
+        QStyleOptionButton option;
+        initStyleOption(&option);
+
+        // Everything but the words. `CE_CheckBoxLabel` draws nothing for an
+        // empty string, so this is the whole control minus its label, placed
+        // by the style rather than by arithmetic here.
+        QStyleOptionButton chrome = option;
+        chrome.text.clear();
+        painter.drawControl(QStyle::CE_CheckBox, chrome);
+
+        // And the words, in the rect the style set aside for them. These are
+        // `QCommonStyle`'s own flags for a check box label with the wrap added.
+        int alignment = QStyle::visualAlignment(option.direction,
+                                                Qt::AlignLeft | Qt::AlignVCenter);
+        if (!style()->styleHint(QStyle::SH_UnderlineShortcut, &option, this))
+            alignment |= Qt::TextHideMnemonic;
+        painter.drawItemText(style()->subElementRect(QStyle::SE_CheckBoxContents, &option, this),
+                             alignment | Qt::TextShowMnemonic | Qt::TextWordWrap, option.palette,
+                             isEnabled(), option.text, QPalette::WindowText);
+    }
+
+private:
+    /** The part of the one-line hint that is not the words: the indicator, the
+     *  label spacing, and whatever the style adds around them. Taken out of
+     *  the hint rather than read off `PM_IndicatorWidth` and
+     *  `PM_CheckBoxLabelSpacing`, so a style or a sheet that pads differently
+     *  is accounted for without being asked about. */
+    int inset() const { return QCheckBox::sizeHint().width() - labelWidth(text()); }
+
+    int labelWidth(const QString &words) const
+    {
+        return style()->itemTextRect(fontMetrics(), QRect(), Qt::TextShowMnemonic, false, words)
+            .width();
+    }
+
+    int longestWord() const
+    {
+        int widest = 0;
+        const QStringList words = text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        for (const QString &word : words)
+            widest = qMax(widest, labelWidth(word));
+        return widest;
+    }
+};
 
 } // namespace
 
@@ -501,13 +603,23 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     m_spacingMode->addItem(QStringLiteral("Exactly"), int(Text::LineSpacing::Exact));
     m_spacingMode->addItem(QStringLiteral("At least"), int(Text::LineSpacing::AtLeast));
     m_spacingMode->addItem(QStringLiteral("Proportional"), int(Text::LineSpacing::Proportional));
+    // A QComboBox's *minimum* width is its longest item, and "Proportional" is
+    // 100px of it — so this row, which is the only one in the panel with a
+    // label and a drop-down and a spin box in §11.1's 240px, insisted on 249px
+    // and was the next thing to clip the page once the check boxes above
+    // stopped doing it (JAN-463). The same device as the fontbox in the
+    // Character panel: the box still prefers its longest item and gets it
+    // wherever there is room, it just may not insist on it. The floor is four
+    // characters' worth rather than the fontbox's one, because this box has
+    // four short modes to tell apart and no second place to read them.
+    m_spacingMode->setMinimumContentsLength(4);
     m_spacing = spin(this, 0.1, 999, QString(), 2);
     m_spacingMode->setObjectName(QStringLiteral("paragraph:spacingMode"));
     m_spacing->setObjectName(QStringLiteral("paragraph:spacing"));
     layout->addWidget(row(QStringLiteral("Line spacing"), {m_spacingMode, m_spacing}));
 
-    m_keepWithNext = new QCheckBox(QStringLiteral("Keep with the next paragraph"), this);
-    m_keepTogether = new QCheckBox(QStringLiteral("Keep the lines together"), this);
+    m_keepWithNext = new WrappingCheckBox(QStringLiteral("Keep with the next paragraph"), this);
+    m_keepTogether = new WrappingCheckBox(QStringLiteral("Keep the lines together"), this);
     layout->addWidget(m_keepWithNext);
     layout->addWidget(m_keepTogether);
 
@@ -518,11 +630,11 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     m_widows->setObjectName(QStringLiteral("paragraph:widows"));
     layout->addWidget(row(QStringLiteral("Widow/orphan"), {m_widows, m_orphans}));
 
-    m_hyphenate = new QCheckBox(QStringLiteral("Hyphenate this paragraph"), this);
+    m_hyphenate = new WrappingCheckBox(QStringLiteral("Hyphenate this paragraph"), this);
     m_hyphenate->setObjectName(QStringLiteral("paragraph:hyphenate"));
     layout->addWidget(m_hyphenate);
 
-    m_lockToBaseline = new QCheckBox(QStringLiteral("Lock to the baseline grid"), this);
+    m_lockToBaseline = new WrappingCheckBox(QStringLiteral("Lock to the baseline grid"), this);
     m_lockToBaseline->setObjectName(QStringLiteral("paragraph:lockToBaseline"));
     layout->addWidget(m_lockToBaseline);
 
@@ -530,11 +642,11 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     // and therefore belong in a text style — which is why they are here
     // rather than being a preference.
     m_suppressSameStyle =
-        new QCheckBox(QStringLiteral("No space between paragraphs of this style"), this);
-    m_spaceAtFrameStart =
-        new QCheckBox(QStringLiteral("Keep the space above at a frame or column start"), this);
+        new WrappingCheckBox(QStringLiteral("No space between paragraphs of this style"), this);
+    m_spaceAtFrameStart = new WrappingCheckBox(
+        QStringLiteral("Keep the space above at a frame or column start"), this);
     m_combineSpacing =
-        new QCheckBox(QStringLiteral("Add the space above to the space below"), this);
+        new WrappingCheckBox(QStringLiteral("Add the space above to the space below"), this);
     m_suppressSameStyle->setObjectName(QStringLiteral("paragraph:suppressSameStyle"));
     m_spaceAtFrameStart->setObjectName(QStringLiteral("paragraph:spaceAtFrameStart"));
     m_combineSpacing->setObjectName(QStringLiteral("paragraph:combineSpacing"));
