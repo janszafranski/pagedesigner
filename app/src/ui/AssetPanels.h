@@ -23,8 +23,8 @@ class UndoStack;
 /** The chrome §16.7 specifies: a browser that opens **over** the canvas rather
  *  than in the Studio dock, and can be pinned.
  *
- *  Three browsers each wanting 320–420px cannot live in a 272px dock without
- *  making the dock too wide for the canvas, which is the decision §16.7
+ *  Three browsers each wanting 400px and up cannot live in the Studio dock
+ *  without making it too wide for the canvas, which is the decision §16.7
  *  records and the one GRAPHICartist made for its Images panel. So this is a
  *  frameless panel laid over the canvas area, anchored to its right edge, with
  *  a title, a pin toggle and a close button.

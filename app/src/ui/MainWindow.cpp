@@ -443,6 +443,19 @@ void MainWindow::buildMenus()
         }
     }
 
+    // The appearance toggle, at the far end of the bar (JAN-461). A corner
+    // widget rather than an item after a stretch, because a menu bar has no
+    // stretch to put one after: `setCornerWidget` is the only way Qt gives you
+    // the right-hand end of this bar, and it is the end Jan asked for.
+    //
+    // Set once. `buildMenus` runs again whenever the menus are rebuilt, and a
+    // second toggle would be a second button each time — so the existing one is
+    // kept rather than replaced. It is the same control either way.
+    if (!menuBar()->cornerWidget(Qt::TopRightCorner)) {
+        menuBar()->setCornerWidget(DesktopTheme::appearanceToggle(menuBar()),
+                                   Qt::TopRightCorner);
+    }
+
     // Last, and after every menu exists: the bar has to be re-stated once the
     // style has finished polishing it. See `DesktopTheme::applyToMenuBar` —
     // Jan's `darkly` pins its own palette onto the bar `QMainWindow` builds,
@@ -1350,7 +1363,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Paper Size"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
             return true;
         }
@@ -1365,7 +1378,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Page Orientation"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
         }
         if (label == QLatin1String("Measurement Unit")) {
@@ -2127,7 +2140,7 @@ void MainWindow::buildStudio()
             // clipping. That is the ghost rows the panel above paints over the
             // panel below (JAN-200). It is also what keeps a long form — every
             // line property, every channel of a colour model — from making the
-            // Studio wider than §11.1's 272px.
+            // Studio wider than §11.1's `--region-studio`.
             auto *scroll = new QScrollArea(tabs);
             scroll->setWidget(built);
             scroll->setWidgetResizable(true);
@@ -2145,19 +2158,21 @@ void MainWindow::buildStudio()
         }
 
         // The tab strip in a wrapper rather than straight into the dock, so
-        // JAN-270's hairline has something to be drawn on: Qt reserves no
-        // layout space for a stylesheet border on a QDockWidget, and a border
-        // with no space reserved for it is painted over by the first child.
-        // `app.qss`'s `#dockGroup` is the paint; the 1px margin here is the
-        // room. A visible outline round a panel is a deliberate exception to
-        // the flat look's "no border anywhere in the ladder" — Jan has now
-        // asked for one three times, and the amendment is recorded in UI-SPEC
-        // §12.6 and in the flat notes in `app/src/app/Flat.h`.
+        // JAN-270's edge has something to be drawn on: Qt reserves no layout
+        // space for a stylesheet border on a QDockWidget, and a border with no
+        // space reserved for it is painted over by the first child.
+        // `app.qss`'s `#dockGroup` is the paint; the margin here is the room.
+        // A visible edge round a panel is a deliberate exception to the flat
+        // look's "no border anywhere in the ladder" — Jan has now asked for one
+        // four times, and JAN-461 is the ask that said what was wrong with the
+        // first three: a hairline of a tone step is not an edge. It is
+        // `--region-seam` of flat black now, and the amendment is recorded in
+        // UI-SPEC §12.6 and in the flat notes in `app/src/app/Flat.h`.
         auto *groupBody = new QWidget(dock);
         groupBody->setObjectName(QStringLiteral("dockGroup"));
         groupBody->setAttribute(Qt::WA_StyledBackground, true);
         auto *groupLayout = new QVBoxLayout(groupBody);
-        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         groupLayout->setContentsMargins(edge, edge, edge, edge);
         groupLayout->setSpacing(0);
         groupLayout->addWidget(tabs);
@@ -2179,7 +2194,7 @@ void MainWindow::buildStudio()
     // laid out by QMainWindowLayout, so a resize() on one is either ignored or
     // leaves the layout holding a geometry it did not choose.
     if (!docks.isEmpty()) {
-        const int width = Tokens::px(QStringLiteral("region-studio"), 272);
+        const int width = Tokens::px(QStringLiteral("region-studio"), 320);
         resizeDocks(docks, QList<int>(docks.size(), width), Qt::Horizontal);
         resizeDocks(docks, heights, Qt::Vertical);
     }
@@ -4801,7 +4816,7 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_undo, &Doc::UndoStack::stateChanged, this, &MainWindow::refreshEditActions);
 
     m_canvas->setPublication(m_publication, m_undo);
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     if (m_pagesPanel)
         m_pagesPanel->setPublication(m_publication, m_undo);
     if (m_layersPanel) {
@@ -5244,7 +5259,7 @@ void MainWindow::publicationSetupDialog()
 {
     if (!Dialogs::publicationSetup(this, m_publication, m_undo))
         return;
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     refreshTitle();
     refreshStatusBar();
     if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {
