@@ -11287,10 +11287,10 @@
             "icons": []
           },
           {
-            "label": "Ignore Space Before at Frame Start",
+            "label": "Keep Space Before at Frame Start",
             "type": "check",
             "count": 1,
-            "values": null,
+            "values": "set keeps it; clear drops it, which is PagePlus's own behaviour",
             "icons": []
           },
           {

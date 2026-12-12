@@ -1496,13 +1496,17 @@ is a report; a preflight check is a way of fixing things
 | Hyphenation Zone | `spin` | |
 | Max Consecutive Hyphens | `spin` | 0 … 9, 0 means unlimited |
 | Suppress Space Between Same Style | `check` | X9's spacing options (x9. 10) |
-| Ignore Space Before at Frame Start | `check` |  |
+| Keep Space Before at Frame Start | `check` | set keeps it; clear drops it, which is PagePlus's own behaviour |
 | Combine Space After and Before | `check` |  |
 | Tabs | `btn` | opens the tab-stop editor |
 
 The last three are one of X9's smaller headline changes and they are easy to
 miss. They are listed separately rather than as one "spacing options" button
-because each is independently settable and each belongs in a text style.
+because each is independently settable and each belongs in a text style. The
+middle one reads the way it does because X9's own wording for it is "remove
+suppression of 'Space before' at start of text frame/column" (x9. 10): the
+suppression is PagePlus's default, so the box is the one that keeps the space,
+not the one that drops it.
 
 #### Text Styles — group 2, 232px
 
