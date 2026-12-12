@@ -23,6 +23,7 @@ set(APP_TESTS
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_readout    # the sizing readout, driven as press-move-move-release
     tst_ppp        # Serif .ppp, read-only
+    tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
 foreach(test ${APP_TESTS})

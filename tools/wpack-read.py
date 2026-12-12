@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Read a Serif `.wpack` asset pack and say what is inside it.
+"""Read a Serif `.wpack` or `.ppack` asset pack and say what is inside it.
 
     wpack-read.py Footers.wpack             # one pack, as JSON
     wpack-read.py --survey DIR              # every pack under DIR, as JSON
     wpack-read.py Footers.wpack --probe     # just say whether it is a pack
+
+`.wpack` is WebPlus's extension and `.ppack` is PagePlus's; the container is
+the same, so `--survey` walks both (JAN-505 — the only packs PagePlus X8 ships
+are 79 `.ppack` under `Asset Packs/`).
 
 JAN-245 §3 asks for "the `.wpack` reader work (JAN-116, JAN-187)" to come
 across from GRAPHIC, and the Asset Browser is where it would land. Before any
@@ -20,11 +24,13 @@ A `.wpack` is a Zip. Inside it are
     a pack is web artwork or vector artwork, without parsing an object tree.
   * `_bin_images/` or `images/` — the bitmaps, overwhelmingly JPEG XR.
 
-What this tool does **not** do is translate an asset into a `Design`. That is
-the port, and whether it should happen is a scope call and not an engineering
-one (docs/CARRY-OVER.md §3.2): 107 of the 120 packs on Jan's disk carry
-WebPlus's own `Web*` classes, and section 3 of that document excludes the web
-document model.
+What this tool does **not** do is translate an asset into a `Design`.
+`tools/ppack-read.py` does that (JAN-532) — this one answers the question that
+came first and still comes first, which is what a pack *is* before anything is
+read out of it. Keeping the survey separate is what makes it able to report a
+pack the reader excludes: 111 of the 120 `.wpack` and 48 of the 79 `.ppack` on
+Jan's disk carry `Web*` classes, and section 3 of docs/CARRY-OVER.md excludes
+the web document model.
 
 The clean-room rules hold here as they do for `.ppp` (docs/CLEAN-ROOM.md):
 the pack is opened read-only, nothing is written beside it, and no Serif
@@ -56,6 +62,9 @@ WEB_CLASSES = ("Web", "Css", "Button", "Navbar", "Hyperlink")
 
 # The members a print publication could use, by extension.
 PICTURE_SUFFIXES = (".wdp", ".jxr", ".png", ".jpg", ".jpeg", ".ico", ".smf")
+
+# WebPlus writes `.wpack`, PagePlus writes `.ppack`; same Zip container.
+PACK_SUFFIXES = (".wpack", ".ppack")
 
 
 def class_list(archive: zipfile.ZipFile) -> list[str]:
@@ -133,10 +142,11 @@ def describe(path: Path) -> dict:
 
 
 def survey(root: Path) -> dict:
-    """Every `.wpack` under @a root, with the corpus totals §3.2 quotes."""
+    """Every pack under @a root, with the corpus totals §3.2 quotes."""
     packs = []
     unreadable = []
-    for path in sorted(root.rglob("*.wpack")):
+    found = [path for suffix in PACK_SUFFIXES for path in root.rglob(f"*{suffix}")]
+    for path in sorted(found):
         try:
             packs.append(describe(path))
         except (zipfile.BadZipFile, OSError) as error:
@@ -168,9 +178,9 @@ def survey(root: Path) -> dict:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Say what is inside a Serif .wpack asset pack."
+        description="Say what is inside a Serif .wpack/.ppack asset pack."
     )
-    parser.add_argument("path", type=Path, help="a .wpack, or a directory with --survey")
+    parser.add_argument("path", type=Path, help="a .wpack or .ppack, or a directory with --survey")
     parser.add_argument(
         "--survey",
         action="store_true",

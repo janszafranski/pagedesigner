@@ -211,7 +211,7 @@ both and is solved differently in the rebuild, by `tools/ppp-read.py`'s
 So **theme assets and `.smf` metafiles are not excluded** — they belong to the
 `.ppp` import, which is in scope. See the note under section 2.
 
-### 3.2 Serif `.wpack` asset packs — a gap, not an exclusion
+### 3.2 Serif `.wpack` / `.ppack` asset packs — measured, not excluded
 
 JAN-245 §3 asks for "the `.wpack` reader work (JAN-116, JAN-187)" to come
 across from GRAPHIC, and the Asset Browser (`asset/Assets.h`) is where it
@@ -244,19 +244,89 @@ for them would be WEBcreator's under JAN-249.
 category. They are vector artwork that happens to have been shipped with a
 web application.
 
-**But the packs that would actually be in scope are not on this machine.**
-There is no PagePlus asset pack here of any kind — the WebPlus X8 disc is the
-only install media extracted into the archive. `installers/README.md` records
-that **PagePlus X8 (`ESDPK-PPX8-PagePlusX8-en-GB.exe`, 1.20 GiB) and two
-PagePlus content packs** (`ESD_PagePlusContent_Poster-Pack1_Setup.exe`,
-`…_BusinessStationery-Electrical_Setup.exe`) are on Jan's Seagate Backup Plus
-drive, which is attached but not mounted.
+**The packs that would actually be in scope were not on this machine** when
+the table above was measured — the WebPlus X8 disc was the only install media
+extracted into the archive. JAN-505 has since fetched PagePlus X8's own packs
+off Jan's Seagate drive, and they are a different corpus; the numbers are
+below.
 
-So this line is **a gap with a dependency, not an exclusion**: JAN-505 fetches
-the PagePlus X8 content off the drive, and only then is there a corpus whose
-reader belongs in a print app without a scope argument. Whether the nine
-non-web WebPlus packs may feed it in the meantime is a scope call, raised on
-**JAN-506** rather than taken here.
+#### The PagePlus corpus, measured on JAN-505
+
+`ESDPK-PPX8-PagePlusX8-en-GB.exe` (1.20 GiB, read-only mount, `7z` only, drive
+unmounted again) ships **79 asset packs under `Asset Packs/`, and they are
+`.ppack`** — `.wpack` is WebPlus's extension, `.ppack` is PagePlus's. The
+container is the same Zip and `tools/wpack-read.py` reads it unchanged;
+`--survey` now walks both. All 79 verify against the sha256s this archive
+recorded for them on 7 November 2026, and they live at
+`~/serif-archive/installers/pageplus-x8-disc/`, nothing committed here.
+
+| | |
+| --- | --- |
+| packs | **79**, 0 unreadable, 735 MiB |
+| written by | **nothing** — not one pack carries a `SaveHistory`, so the media is the only evidence of the writer |
+| assets inside them | 7,780 SerifXML object trees |
+| pictures | 7,988, of which **7,322 are JPEG XR** (6,944 `.wdp` + 378 `.jxr`) |
+| carrying a `Web*` class | **48 of 79** |
+
+That last row is the surprise, and it is the one that matters here: all 48 are
+the `Theme Layouts` packs, and they name `WebBackgroundInfo` and
+`WebPageProperties` (one also `WebExportInfo`). PagePlus X8 published web sites
+as well as print, so its theme layouts carry the web page model this section
+declines — and not incidentally: 102 of the 137 asset trees in
+`Theme Layouts/Editorial/Clean.ppack` reference it.
+
+The **31 artwork packs are clean** — `Backgrounds` (6), `Clipart` (12),
+`Picture Frames` (8) and `Sillhouettes` (5), with **759 assets and 746 JPEG XR
+pictures** of nothing but this app's own object model (`S2DCurve`,
+`PolyCurveObject`, `QuickShape`, `PictureObject`, `DecorationObject`,
+`SMetaFile*`). The two categories they land on, Picture Frames and Clipart,
+are already the Asset Browser's own.
+
+So this is no longer a scope call and no longer a gap. **JAN-506 decided it on
+12 December 2026**: build the reader against the PagePlus X8 packs, now that
+JAN-505 has read the drive, and let the nine non-web WebPlus packs fall out as
+a free extra or not at all, on the evidence. The 111 web `.wpack` and the 48
+web `.ppack` stay out — WEBcreator's under JAN-249. That leaves the reader a
+**40-pack corpus — 1,102 assets, 938 JPEG XR pictures** (31 PagePlus packs
+with 759 and 746, nine WebPlus packs with 343 and 192) — to be built against,
+and it is sequenced, not pending a decision.
+
+One piece is not obtainable: the two `ESD_PagePlusContent_*` content packs are
+0-byte placeholders in every copy on the drive, so they are not part of this
+corpus. `installers/README.md` records it.
+
+#### Built, on JAN-532 — and what the corpus turned out to hold
+
+The reader exists: `tools/ppack-read.py` translates a pack asset into an
+`Asset::Design`, `app/src/asset/Packs.h` offers them to the Asset Browser, and
+`docs/FORMATS.md` §4.3 is the format note. Three of the seven categories
+receive them — Graphics, Backgrounds and Picture Frames — and a machine
+without Jan's archive has no pack items rather than a grid of cells it cannot
+draw.
+
+Converting all 40 packs corrected one number in the table above. **1,102 was
+every `.xml` member**, which is what `tools/wpack-read.py` counts, and that
+includes each pack's `Root.xml`, `summary.xml` and `resources.xml`, the nine
+WebPlus packs' per-asset `resources/*.xml`, and the 20 `pp-settings` parts
+that hold document settings rather than artwork. The **placeable** assets —
+the ones with an object tree that becomes something on a page — are **828**:
+
+| | packs | placeable assets | objects they become |
+| --- | --- | --- | --- |
+| PagePlus X8 `.ppack` | 31 | 663 | 15,839 |
+| WebPlus X8 `.wpack` | 9 | 165 | 2,793 |
+| **in scope** | **40** | **828** | **18,632** |
+
+By category: 646 Graphics, 93 Backgrounds, 89 Picture Frames. Two of the nine
+WebPlus packs are worth naming. `Separators/Separators.wpack` holds nothing
+but `pp-settings` and so contributes none at all; and `Picture Frames.wpack`
+files its nine picture frames under `pp-layouts`, the directory the theme
+packs use for drop-on-page layout blocks, so the category is taken from what
+the asset holds rather than from the directory Serif filed it in.
+
+Every one of the 828 converts, with no errors and no empty designs. Fifteen
+records in the whole corpus have no model here and are named rather than
+dropped — `docs/FORMATS.md` §4.3 lists them.
 
 #### A citation corrected while measuring
 

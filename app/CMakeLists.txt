@@ -52,6 +52,8 @@ set(APP_SOURCES
     src/asset/HowTo.h
     src/asset/PagePlusPack.cpp
     src/asset/PagePlusPack.h
+    src/asset/Packs.cpp
+    src/asset/Packs.h
     src/asset/Templates.cpp
     src/asset/Templates.h
     src/app/Build.cpp
@@ -571,6 +573,12 @@ install(TARGETS pagedesigner RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The `.ppp` reader helper goes beside the binary's data, which is the first
 # place PppImport::helperPath() looks after the binary's own directory.
 install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/ppp-read.py
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
+
+# The asset-pack reader helper, beside it, for the same reason: it is the
+# first place Asset::Packs::helperPath() looks after the binary's own
+# directory (JAN-532).
+install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/ppack-read.py
         DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
 
 # The guides, where App::Collection::guidePath() looks for them.
