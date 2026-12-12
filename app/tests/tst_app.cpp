@@ -207,7 +207,9 @@ void TestApp::abadPreferenceIsClampedRatherThanTrusted()
     QCOMPARE(p.recentCount, 1);
     QCOMPARE(p.snapTolerance, 72.0);
     QCOMPARE(p.uiScale, 2.0);
-    QCOMPARE(p.iconSize, 16);
+    QCOMPARE(p.iconSize, Preferences().iconSize);
+    QVERIFY2(!kIconSizes.contains(13), "13px is one of the sizes offered, so it is not a bad one");
+    QVERIFY2(!kIconSizes.isEmpty(), "no icon size is offered at all");
     QCOMPARE(p.theme, QStringLiteral("system"));
 }
 

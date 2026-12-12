@@ -149,7 +149,7 @@ Preferences loadPreferences()
     if (p.theme != QLatin1String("light") && p.theme != QLatin1String("dark"))
         p.theme = QStringLiteral("system");
     p.iconSize = settings.value(QStringLiteral("iconSize"), d.iconSize).toInt();
-    if (p.iconSize != 16 && p.iconSize != 20 && p.iconSize != 24)
+    if (!kIconSizes.contains(p.iconSize))
         p.iconSize = d.iconSize;
     p.showTooltips = settings.value(QStringLiteral("showTooltips"), d.showTooltips).toBool();
     p.showHintBar = settings.value(QStringLiteral("showHintBar"), d.showHintBar).toBool();

@@ -73,13 +73,41 @@ Rules:
   not a border and does not follow this: `--seam` and `--region-seam` are the
   width the band is meant to read at, and scale with the rest.
 - **Round region metrics, don't scale them continuously.** Multiply the token
-  by the scale factor, then round to the nearest even integer. `Tokens::px()`
-  exposes this so no widget does it by hand.
+  by the scale factor, then round to the nearest even integer, breaking a tie
+  towards even — that last clause is what makes `--icon` 24px at 125% rather
+  than 26px, and 36px at 175%. `Tokens::px()` exposes this so no widget does it
+  by hand.
 - Chrome text is scaled by the platform font DPI; we set sizes in points for
   document text and pixels for chrome text and never mix the two in one widget.
 - **Page rendering is independent of chrome scaling.** The canvas renders at
   `devicePixelRatio × zoom` from the publication's own geometry in points.
   Chrome scaling must never change where a 10pt baseline lands.
+
+Where the scale comes from, and when it arrives (JAN-456). It is §14.26's
+**Accessibility ▸ Interface scale**, 100%–200%, and `main.cpp` hands it to
+`Tokens::setScale` before the application stylesheet, the chrome font or the
+first window is built. Until JAN-456 it was handed to nothing: the preference
+was read from the config file, bounds-checked, shown in the dialog, taken back
+out of it and written again — and no widget ever asked for it. The same was
+true of **Appearance ▸ Icon size**, which *is* `--icon` and now reaches it
+through `Tokens::setMetric`; its default is that token's own 20px, so a launch
+cannot quietly undo the size JAN-461 settled on.
+
+A metric is read once, when the widget holding it is constructed, and the
+stylesheet and the chrome font are built once per process. So both controls
+take effect **at the next launch** — not at the next window, which is what the
+dialog used to promise and could not deliver. The table above is asserted
+against `Tokens::px` itself by `tst_theme`'s
+`theScaleTableIsWhatPxActuallyDoes`, so a row moved here without the code
+moving with it fails the suite.
+
+Five metrics do **not** follow the scale, and they are the last two rules above
+rather than exceptions to them. `--pasteboard-margin` is 24 mm of paper, the
+one token stated in a document unit. `--window-min-w`, `--window-min-h`,
+`--region-canvas-min-w` and `--region-canvas-min-h` are measured against *the
+screen*: at 150% a scaled `--window-min-w` is 1536px, wider than the 1440
+Jan works on, so asking for bigger text would have given him a window with a
+minimum size larger than the display and no way to put it down.
 
 ---
 
@@ -388,6 +416,21 @@ would take the font pickers' own previews with it — and the ruler paints its
 numerals itself. Move a size here and move it in §5.2; nothing else in the five
 needs a number at run time.
 
+One `QApplication::setFont` is not enough to do it, which JAN-456 found the
+hard way. Qt keeps a **second, per-class font table**; a platform theme fills
+it from the desktop's own settings, and it beats the application's default
+font. On Jan's session — `QT_QPA_PLATFORMTHEME=kde` —
+`QApplication::font("QMenuBar")` was his desktop's 10pt menu font while
+`QApplication::font()` held this table's 14px, so neither `--type-base` nor the
+interface scale moved a single letter in the menu bar. Under Fusion, which is
+what every offscreen render the suite had ever shot used, it worked correctly:
+the same shape as JAN-218, one table over. `DesktopTheme::applyChromeFont`
+restates the *size* against every class a theme is allowed to claim, leaving
+each class's family alone, and it is called after **every** `setStyleSheet` —
+setting a sheet is what rebuilds the table, and Jan's wallpaper re-applies the
+sheet on its own. `tst_theme`'s
+`theChromeTextIsTheSpecsSizeAndNotTheDesktops` holds both halves.
+
 ---
 
 ## 5. Metrics
@@ -409,7 +452,7 @@ needs a number at run time.
 
 | Token | px | Notes |
 | --- | --- | --- |
-| `--icon` | 20 | the icon inside a chrome button, and the raster `--btn` is sized round |
+| `--icon` | 20 | the icon inside a chrome button, and the raster `--btn` is sized round; §14.26's Appearance ▸ Icon size replaces it |
 | `--btn` | 28 | square toolbar button, 20px icon centred |
 | `--btn-arrow` | 11 | the dropdown half of a `split` |
 | `--btn-sm` | 24 | panel-header buttons, 20px icon, 2px air |

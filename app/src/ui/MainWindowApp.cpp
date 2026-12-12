@@ -503,6 +503,8 @@ void MainWindow::showOptions(const QString &page)
     // step here rather than written back on launch — a window opening is not
     // somebody changing a setting.
     p.theme = DesktopTheme::preferenceKey(DesktopTheme::mode());
+    const double scaleWas = p.uiScale;
+    const int iconWas = p.iconSize;
     if (!AppDialogs::options(this, &p, page))
         return;
     App::setPreferences(p);
@@ -521,6 +523,21 @@ void MainWindow::showOptions(const QString &page)
     DesktopTheme::setMode(DesktopTheme::modeFromPreference(p.theme));
     applyPreferences();
     showHint(QStringLiteral("Preferences saved to %1").arg(App::preferencesPath()));
+
+    // JAN-456. The two metrics are the only preferences this window cannot
+    // show you the result of, so they are the only ones that get a dialog.
+    // Said here rather than only on the Accessibility page's note, because the
+    // icon size is set on *Appearance* and somebody who never opened the other
+    // tab would otherwise close this and conclude, again, that it did nothing.
+    if (!qFuzzyCompare(p.uiScale, scaleWas) || p.iconSize != iconWas) {
+        QMessageBox::information(
+            this, QStringLiteral("Preferences"),
+            QStringLiteral("The interface scale is %1 and icons are %2 px.\n\n"
+                           "Both are applied when PAGEdesigner next starts — the "
+                           "window you are looking at was built at the old size.")
+                .arg(QStringLiteral("%1%").arg(qRound(p.uiScale * 100)),
+                     QString::number(p.iconSize)));
+    }
 }
 
 void MainWindow::applyPreferences()

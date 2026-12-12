@@ -52,8 +52,30 @@ QHash<QString, QColor> overrides();
 /** The colour named @a name in the current theme, or an invalid QColor. */
 QColor colour(const QString &name);
 
-/** The metric named @a name, in logical pixels, or @a fallback. */
+/** The metric named @a name, in logical pixels, or @a fallback.
+ *
+ *  Scaled by `scale()`. The spec states its metrics at 100% and §2 of
+ *  docs/DESIGN-TOKENS.md is the table of what they become above it, so this is
+ *  the one place the Accessibility page's interface scale is applied: every
+ *  metric already in the window follows it with no per-widget arithmetic. */
 int px(const QString &name, int fallback = 0);
+
+/** The Accessibility page's interface scale — 1.0 is the spec's own numbers.
+ *
+ *  §14.26's `uiScale` preference, and the only route it has into a window.
+ *  Clamped to the preference's own 1.0–2.0. Set it before the stylesheet is
+ *  built and before the first window: a widget reads `px()` once, when it is
+ *  constructed, so this is a launch-time decision and not a live one. */
+void setScale(double scale);
+double scale();
+
+/** Replace the spec's own value for the metric @a name, before scaling.
+ *
+ *  For a preference that *is* a metric — §14.26's icon size is `--icon`, and a
+ *  value in a config file that no widget reads is a dead control. Refuses a
+ *  name the spec does not have, for the same reason `setOverrides` does: a
+ *  preference re-states the vocabulary, it does not extend it. */
+void setMetric(const QString &name, int px);
 
 /** Every colour name in the spec, sorted — used by the stylesheet builder and
  *  by the test that proves no token is unused. */

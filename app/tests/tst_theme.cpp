@@ -36,16 +36,19 @@
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QStatusBar>
 #include <QRegularExpression>
 #include <QSet>
 #include <QToolButton>
@@ -84,6 +87,76 @@ QColor barPixel(QWidget *window, QMenuBar *bar)
 /** `darkly`'s own menu-bar fill, as measured on Jan's installed build. The one
  *  colour this guard knows by heart, because it is the one it is watching for. */
 const QColor darklyBar(0x1d, 0x20, 0x27);
+
+/** The rows of @a band in @a shot that have ink on them, as `[first, last]`.
+ *
+ *  "Ink" is any pixel far enough from @a background to be a glyph rather than
+ *  antialiasing against the fill — the text of a menu-bar label, read off the
+ *  grabbed window. A row count rather than a rect because the question being
+ *  asked of it is vertical: how much air is above the lettering and how much
+ *  below.
+ *
+ *  Returns `{-1, -1}` for a band with nothing on it. */
+QPair<int, int> inkRows(const QImage &shot, const QRect &band, const QColor &background)
+{
+    int first = -1, last = -1;
+    for (int y = band.top(); y <= band.bottom(); ++y) {
+        for (int x = band.left(); x <= band.right(); ++x) {
+            const QColor c = shot.pixelColor(x, y);
+            // 24 per channel: a glyph against chrome is a whole tone step
+            // away, and the edge pixels of an antialiased stem are not.
+            if (qAbs(c.red() - background.red()) > 24
+                || qAbs(c.green() - background.green()) > 24
+                || qAbs(c.blue() - background.blue()) > 24) {
+                if (first < 0)
+                    first = y;
+                last = y;
+                break;
+            }
+        }
+    }
+    return {first, last};
+}
+
+/** Puts the token table back as the spec states it.
+ *
+ *  `setScale` and `setMetric` are process-wide, so a case that leaves either
+ *  moved would be sizing every window the rest of this executable builds. A
+ *  reload rather than a remembered value, because that is what the fresh
+ *  process the application starts in actually has. */
+struct ScaleGuard
+{
+    ~ScaleGuard()
+    {
+        Tokens::setScale(1.0);
+        QString error;
+        Tokens::load(&error);
+    }
+};
+
+/** §2 of docs/DESIGN-TOKENS.md, as generated into the compiled spec. */
+QJsonArray scaleTable()
+{
+    QFile f(QStringLiteral(":/spec/tokens.json"));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonArray tables = QJsonDocument::fromJson(f.readAll())
+                                  .object()
+                                  .value(QStringLiteral("sections"))
+                                  .toObject()
+                                  .value(QStringLiteral("2"))
+                                  .toArray();
+    return tables.isEmpty() ? QJsonArray() : tables.first().toArray();
+}
+
+/** `"24px"` as 24. The spec writes its cells the way a person reads them. */
+int pxCell(const QString &cell)
+{
+    QString digits = cell.trimmed();
+    if (digits.endsWith(QLatin1String("px")))
+        digits.chop(2);
+    return digits.toInt();
+}
 
 } // namespace
 
@@ -124,12 +197,21 @@ private slots:
     void aPillIsAsRoundAsItsBoxGoes();
     void listsAreOneColourTheirWholeLength();
 
+    // --- the scale: §14.26's two metrics, and whether they reach a pixel
+    void theScaleTableIsWhatPxActuallyDoes();
+    void aScaleOfOneMovesNothing();
+    void theIconSizePreferenceReplacesTheToken();
+    void aPreferenceCannotInventAMetric();
+
     // --- the real window, under Jan's own style
     void theStyleIsDarklyInThisTest();
     void theMenuBarFollowsTheScheme_data();
     void theMenuBarFollowsTheScheme();
     void appearanceOffersThreeModes();
     void theBarsToggleIsAtTheEndOfTheMenuBar();
+    void theChromeTextIsTheSpecsSizeAndNotTheDesktops();
+    void theMenuBarsItemsAreCentredInIt();
+    void theScaleReachesTheWindowsOwnRegions();
     void theBarsToggleCyclesTheModeAndFollowsTheMenu();
     void aWallpaperChangeRepaintsAnOpenWindow();
     void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
@@ -928,18 +1010,24 @@ void TestTheme::aFieldIsToldFromItsPanelByItsFill_data()
 
 void TestTheme::aFieldIsToldFromItsPanelByItsFill()
 {
-    // The other half of `noControlIsOutlinedAtRest`, and the price of it. Once
-    // a combo box has no edge at rest, its *fill* is the only thing that says
-    // there is a control there at all — so the fill has to be a real tone step
-    // off both surfaces a field is ever laid on: the panel (L1) and the chrome
-    // bar (L0).
+    // `--surface-field` is the fill a field takes **when it is touched** —
+    // `QComboBox:focus` and the rules beside it in `app.qss`. It has to be a
+    // real tone step off both surfaces a field is ever laid on, the panel (L1)
+    // and the chrome bar (L0), or focusing one shows nothing.
     //
-    // Taking `QPalette::Base` and trusting it is what failed. A scheme may hand
-    // back a Base equal to its Window, and Jan's does: every field in his
-    // window painted the exact colour behind it, and dropping the outline left
-    // "Noto Serif" and "11.00 pt" as muted text floating on the panel with no
-    // box anywhere. The outline had been covering for a fill that was never
-    // doing its job — on either theme.
+    // It is no longer the *resting* fill, and that is JAN-461's second pass.
+    // A field at rest is `transparent`, so it is the colour of whatever it
+    // sits on and there is no box. This test's earlier reading — that the fill
+    // is the only thing saying a control is there, so a field must carry it
+    // always — is what put a white rectangle under every combo and spinner on
+    // a light scheme. Measured off the installed binary: dark put a #000000
+    // field on a #000000 toolbar and Jan accepted it; light put #ffffff on
+    // #dde1e6 and he rejected it twice. Separation is required of the touched
+    // state, which is what is asserted below.
+    //
+    // Taking `QPalette::Base` and trusting it is still wrong for that state: a
+    // scheme may hand back a Base equal to its Window, and Jan's does, so a
+    // focused field would be painting the colour behind it.
     QFETCH(QString, fixtureName);
     bool ok = false;
     const QPalette pal =
@@ -1172,6 +1260,132 @@ void TestTheme::listsAreOneColourTheirWholeLength()
     Tokens::clearOverrides();
 }
 
+// ------------------------------------------------- §14.26's two metrics (JAN-456)
+
+void TestTheme::theScaleTableIsWhatPxActuallyDoes()
+{
+    // docs/DESIGN-TOKENS.md §2 is a table of what each interface scale does to
+    // a metric, and until JAN-456 it was a table of what nothing did: the
+    // preference holding the scale was read, validated, shown in the dialog and
+    // written back, and no widget ever asked for it. So the table is asserted
+    // against `Tokens::px` itself, row by row, in both the columns §2 states —
+    // the icon raster and the hairline, which is the only metric with a rule of
+    // its own.
+    const QJsonArray rows = scaleTable();
+    QVERIFY2(!rows.isEmpty(), "spec/tokens.json has no §2 scale table in it");
+
+    const ScaleGuard restore;
+    for (const QJsonValue &row : rows) {
+        const QJsonObject r = row.toObject();
+        bool ok = false;
+        const double multiplier = r.value(QStringLiteral("multiplier")).toString().toDouble(&ok);
+        QVERIFY2(ok, qPrintable(QStringLiteral("§2 multiplier \"%1\" is not a number")
+                                    .arg(r.value(QStringLiteral("multiplier")).toString())));
+        const int icon = pxCell(r.value(QStringLiteral("icon-raster")).toString());
+        const int hairline = pxCell(r.value(QStringLiteral("hairline-border")).toString());
+
+        Tokens::setScale(multiplier);
+        QCOMPARE(Tokens::scale(), multiplier);
+        QCOMPARE(Tokens::px(QStringLiteral("icon")), icon);
+        QCOMPARE(Tokens::px(QStringLiteral("hairline")), hairline);
+    }
+}
+
+void TestTheme::aScaleOfOneMovesNothing()
+{
+    // The spec authors its metrics at 100%, so at 100% this must be the
+    // identity — every one of them, not a sample. `--handle` is the case that
+    // makes it worth asserting: it is 7px because an on-canvas handle wants a
+    // centre pixel, and a scaler that rounded metrics to even unconditionally
+    // would make it 8 at the scale nobody has touched.
+    const ScaleGuard restore;
+    QHash<QString, int> at100;
+    const QStringList names = Tokens::metricNames();
+    QVERIFY(!names.isEmpty());
+    for (const QString &name : names)
+        at100.insert(name, Tokens::px(name));
+
+    Tokens::setScale(1.0);
+    for (const QString &name : names)
+        QCOMPARE(Tokens::px(name), at100.value(name));
+
+    // And above it, something has to move, or the control is dead again.
+    Tokens::setScale(1.5);
+    QVERIFY2(Tokens::px(QStringLiteral("btn")) > at100.value(QStringLiteral("btn")),
+             "a toolbar button is the same size at 150% as at 100%");
+    QVERIFY2(Tokens::px(QStringLiteral("region-menubar"))
+                 > at100.value(QStringLiteral("region-menubar")),
+             "the menu bar is the same height at 150% as at 100%");
+    QVERIFY2(Tokens::px(QStringLiteral("type-base")) > at100.value(QStringLiteral("type-base")),
+             "the chrome text is the same size at 150% as at 100%");
+
+    // And the five that are not chrome must not have moved with it. The window
+    // minimums are measured against the screen: at 150% a scaled
+    // `--window-min-w` is 1536px, wider than the 1440 Jan works on, and asking
+    // for bigger text would have left him unable to put the window down. The
+    // pasteboard margin is 24 mm of paper, which is not a chrome length at all.
+    for (const char *name : {"pasteboard-margin", "window-min-w", "window-min-h",
+                             "region-canvas-min-w", "region-canvas-min-h"}) {
+        const QString token = QString::fromLatin1(name);
+        QVERIFY2(Tokens::px(token) == at100.value(token),
+                 qPrintable(QStringLiteral("--%1 followed the chrome scale: %2 -> %3")
+                                .arg(token)
+                                .arg(at100.value(token))
+                                .arg(Tokens::px(token))));
+    }
+}
+
+void TestTheme::theIconSizePreferenceReplacesTheToken()
+{
+    // §14.26's Appearance ▸ Icon size *is* `--icon`, and this is the whole path
+    // it takes: `main.cpp` puts the preference into the token before the first
+    // window. Every size the dialog offers has to arrive intact.
+    const ScaleGuard restore;
+    const int btn = Tokens::px(QStringLiteral("btn"));
+    const int btnSmall = Tokens::px(QStringLiteral("btn-sm"));
+    for (const int size : App::kIconSizes) {
+        Tokens::setMetric(QStringLiteral("icon"), size);
+        QCOMPARE(Tokens::px(QStringLiteral("icon")), size);
+        // And it still fits in the button it is drawn in. `--btn` is sized
+        // round the token's own 20px, so a size offered here that the button
+        // cannot hold would be a preference whose only effect is clipping.
+        QVERIFY2(size <= btn && size <= btnSmall,
+                 qPrintable(QStringLiteral("a %1px icon does not fit a %2px button")
+                                .arg(size)
+                                .arg(qMin(btn, btnSmall))));
+    }
+
+    // The default has to be the spec's own value, or launching PAGEdesigner
+    // with nothing in the config file would shrink every icon in the window
+    // back off the size JAN-461 settled on.
+    QString error;
+    QVERIFY2(Tokens::load(&error), qPrintable(error));
+    QCOMPARE(App::Preferences().iconSize, Tokens::px(QStringLiteral("icon")));
+    QVERIFY2(App::kIconSizes.contains(App::Preferences().iconSize),
+             "the default icon size is not one of the sizes the dialog offers");
+
+    // And the preference is scaled along with everything else: a person who
+    // asks for 24px icons at 150% is asking for a 150% window, not for 24px.
+    Tokens::setMetric(QStringLiteral("icon"), 24);
+    Tokens::setScale(1.5);
+    QCOMPARE(Tokens::px(QStringLiteral("icon")), 36);
+}
+
+void TestTheme::aPreferenceCannotInventAMetric()
+{
+    // The same rule as `anOverrideCannotInventAToken`, for the same reason: a
+    // preference re-states the spec's vocabulary, it does not extend it. A
+    // typo here would otherwise sit in the table unread for ever.
+    const ScaleGuard restore;
+    const QStringList before = Tokens::metricNames();
+    QTest::ignoreMessage(QtWarningMsg,
+                         "Tokens: --not-a-metric is not a metric in the spec, so it cannot be "
+                         "set.");
+    Tokens::setMetric(QStringLiteral("not-a-metric"), 40);
+    QCOMPARE(Tokens::metricNames(), before);
+    QCOMPARE(Tokens::px(QStringLiteral("not-a-metric"), 7), 7);
+}
+
 // ----------------------------------------------- the real window, under darkly
 
 void TestTheme::theStyleIsDarklyInThisTest()
@@ -1348,6 +1562,186 @@ void TestTheme::theBarsToggleIsAtTheEndOfTheMenuBar()
     // Rebuilding the menus must not leave a second button behind.
     QCOMPARE(window.menuBar()->findChildren<QToolButton *>(
                  QStringLiteral("appearanceToggle")).size(), 1);
+}
+
+void TestTheme::theChromeTextIsTheSpecsSizeAndNotTheDesktops()
+{
+    // JAN-456. Qt keeps a per-class font table beside the application's
+    // default font, a platform theme fills it from the desktop's own settings,
+    // and it **wins**. On Jan's machine `QApplication::font("QMenuBar")` was
+    // his desktop's 10pt menu font while `QApplication::font()` held the 14px
+    // the spec asked for, so `--type-base` and the interface scale both
+    // reached a number nothing painted with. Exactly JAN-218's shape, one
+    // table over — `DesktopTheme::applyChromeFont` is the argument.
+    //
+    // The table is *made* here rather than waited for, and that is the honest
+    // way round. Whether a given run's platform theme fills it depends on the
+    // machine, the session and whether `kdeglobals` is where this process can
+    // see it — measured: this executable's own process has no entry for
+    // QMenuBar, while the application under the same two environment variables
+    // does. A test that only asked would therefore have passed with the fix
+    // removed, which is no test at all; it was written that way first and the
+    // negative control caught it. So the condition is set up explicitly: a
+    // class entry that is not the spec's size, which is precisely what a
+    // platform theme leaves behind.
+    const int base = Tokens::px(QStringLiteral("type-base"), 14);
+    QVERIFY(base > 0);
+
+    const char *const watched[] = {"QMenuBar", "QMenu", "QStatusBar", "QLabel", "QToolButton"};
+    const int desktopSize = base > 10 ? base - 4 : base + 4;
+    const auto playTheDesktopsPart = [&] {
+        for (const char *cls : watched) {
+            QFont f = QApplication::font(cls);
+            f.setPixelSize(desktopSize);
+            QApplication::setFont(f, cls);
+        }
+    };
+
+    playTheDesktopsPart();
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), desktopSize);
+
+    DesktopTheme::applyChromeFont();
+    QCOMPARE(QApplication::font().pixelSize(), base);
+    for (const char *cls : watched) {
+        QVERIFY2(QApplication::font(cls).pixelSize() == base,
+                 qPrintable(QStringLiteral("%1 is set in %2px and the spec says %3px — the "
+                                           "platform theme still owns it")
+                                .arg(QString::fromLatin1(cls))
+                                .arg(QApplication::font(cls).pixelSize())
+                                .arg(base)));
+    }
+
+    // And it survives the next stylesheet, because setting one is what rebuilt
+    // the table in the first place. This is the half that cannot be called
+    // once and forgotten: Jan's wallpaper regenerates on its own, every
+    // regeneration re-applies the sheet, and without the call inside
+    // `restyle()` the window would start correct and quietly shrink its own
+    // text some minutes later.
+    QString error;
+    const QString qss = Tokens::stylesheet(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    playTheDesktopsPart();
+    qApp->setStyleSheet(qss);
+    DesktopTheme::applyChromeFont();
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), base);
+
+    // Put the table back where this case found it, so the window the next case
+    // builds is not wearing a font this one invented.
+    for (const char *cls : watched)
+        QApplication::setFont(QApplication::font(), cls);
+}
+
+void TestTheme::theMenuBarsItemsAreCentredInIt()
+{
+    // JAN-456, and it is a measurement rather than a reading of the stylesheet
+    // on purpose. The bar wears *two* sheets — `app/app.qss` and the one
+    // `DesktopTheme::stateBar` puts on the widget, which beats it for every
+    // property it names — and on a machine with a scheme to follow the widget
+    // sheet is the one in force. Whether the items ended up centred is a
+    // question about the rects Qt laid out, not about either sheet.
+    stage(QStringLiteral("scheme-dark.json"));
+    MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QMenuBar *bar = window.menuBar();
+    QCOMPARE(bar->height(), Tokens::px(QStringLiteral("region-menubar")));
+
+    const QList<QAction *> items = bar->actions();
+    QVERIFY2(!items.isEmpty(), "the menu bar has no menus on it");
+
+    // `actionGeometry` is not the measurement. Qt gives a menu-bar item the
+    // full height of the bar and the stylesheet's vertical padding centres the
+    // *label* inside that rect, so the rects are flush top and bottom whether
+    // the labels are centred or pinned to the top — which is exactly the state
+    // JAN-461 found and fixed. So this reads the lettering itself, off the
+    // grabbed window.
+    const QImage shot = window.grab().toImage();
+    const QColor fill = barPixel(&window, bar);
+    QVERIFY(fill.isValid());
+
+    // The seam is drawn inside the bar's own rect along its bottom edge, so the
+    // room the labels are centred in is the bar less the seam.
+    const int seam = Tokens::px(QStringLiteral("seam"), 2);
+    const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
+    int measured = 0;
+    for (QAction *item : items) {
+        const QRect r = bar->actionGeometry(item);
+        if (r.isEmpty() || item->text().isEmpty())
+            continue; // a hidden menu has no rect, and a separator no label
+
+        const QRect band(origin.x() + r.left(), origin.y(), r.width(),
+                         bar->height() - seam);
+        if (!shot.rect().contains(band))
+            continue;
+        const QPair<int, int> ink = inkRows(shot, band, fill);
+        if (ink.first < 0)
+            continue; // nothing drawn here to measure
+
+        const int above = ink.first - band.top();
+        const int below = band.bottom() - ink.second;
+        // The tolerance is the face's own descent, and that is the principled
+        // number rather than a round one: what a line of text *centres* is its
+        // line box, and the ink inside that box reaches the bottom of it only
+        // when the label has a descender in it. "Arrange" has a `g` and "File"
+        // has nothing below the baseline, so the two cannot have the same air
+        // under them however well they are centred. The fault this is watching
+        // for is nothing like that size — a label pinned to the top of a 48px
+        // bar leaves about 4px above it and 30px below.
+        const int slack = qMax(2, bar->fontMetrics().descent());
+        QVERIFY2(qAbs(above - below) <= slack,
+                 qPrintable(QStringLiteral("\"%1\" has %2px of air above its lettering and "
+                                           "%3px below, in a %4px bar (descent %5)")
+                                .arg(item->text())
+                                .arg(above)
+                                .arg(below)
+                                .arg(bar->height())
+                                .arg(slack)));
+        // And the bar really is taller than the lettering needs — a tall bar
+        // with tall labels filling it is not what was asked for and would pass
+        // the check above.
+        QVERIFY2(above >= 4 && below >= 4,
+                 qPrintable(QStringLiteral("\"%1\" nearly fills the %2px bar: %3px above, "
+                                           "%4px below")
+                                .arg(item->text())
+                                .arg(bar->height())
+                                .arg(above)
+                                .arg(below)));
+        ++measured;
+    }
+    QVERIFY2(measured > 0, "no menu-bar label had any ink on it to measure");
+}
+
+void TestTheme::theScaleReachesTheWindowsOwnRegions()
+{
+    // The end of the path §14.26's Interface scale takes: not that `px()`
+    // multiplies — `theScaleTableIsWhatPxActuallyDoes` has that — but that a
+    // window built afterwards is actually bigger. This is the assertion that
+    // would have failed for the whole life of the preference.
+    const ScaleGuard restore;
+    stage(QStringLiteral("scheme-dark.json"));
+
+    const int barAt100 = Tokens::px(QStringLiteral("region-menubar"));
+    const int statusAt100 = Tokens::px(QStringLiteral("region-status"));
+
+    Tokens::setScale(1.5);
+    const int barAt150 = Tokens::px(QStringLiteral("region-menubar"));
+    QVERIFY(barAt150 > barAt100);
+
+    MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QCOMPARE(window.menuBar()->height(), barAt150);
+    QCOMPARE(window.statusBar()->height(), Tokens::px(QStringLiteral("region-status")));
+    QVERIFY2(window.statusBar()->height() > statusAt100,
+             qPrintable(QStringLiteral("the status bar is %1px at 150%, and was %2px at 100%")
+                            .arg(window.statusBar()->height())
+                            .arg(statusAt100)));
 }
 
 void TestTheme::theBarsToggleCyclesTheModeAndFollowsTheMenu()
