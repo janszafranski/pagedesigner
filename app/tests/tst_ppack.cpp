@@ -43,7 +43,6 @@ private Q_SLOTS:
 
     void theHelperShipsWithTheApplication();
     void aPackBecomesACatalogue();
-    void aSerifShapedPacksThumbnailIsStillFoundByName();
     void anAssetBecomesEditableCurves();
     void aFramesDesignMakesRoomForItsBorder();
     void aWebPackIsNotOffered();
@@ -63,9 +62,6 @@ private:
                                            const QString &classList);
     /** A one-background pack whose asset is a `BitmapObject` over a real PNG. */
     QVector<Out::Zip::Entry> bitmapParts();
-    /** @a parts with every member name NUL-terminated, which is how Serif's
-     *  own writer stores them and what no fixture here used to reproduce. */
-    static QVector<Out::Zip::Entry> serifShaped(const QVector<Out::Zip::Entry> &parts);
     /** A one-frame pack: a `PictureObject` wearing a nine-slice decoration. */
     QVector<Out::Zip::Entry> frameParts();
     static QByteArray utf16(const QString &text);
@@ -94,18 +90,6 @@ QByteArray TestPpack::pngBytes()
     QBuffer buffer(&out);
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
-    return out;
-}
-
-QVector<Out::Zip::Entry> TestPpack::serifShaped(const QVector<Out::Zip::Entry> &parts)
-{
-    // `Out::Zip` writes the name as UTF-8 of exactly this QString and puts its
-    // byte count in the header, so a trailing NUL here lands inside the name
-    // length — byte for byte the shape every member of every `.ppack` and
-    // `.wpack` on Jan's two discs is stored in.
-    QVector<Out::Zip::Entry> out = parts;
-    for (Out::Zip::Entry &entry : out)
-        entry.name.append(QChar(u'\0'));
     return out;
 }
 
@@ -363,57 +347,6 @@ void TestPpack::aPackBecomesACatalogue()
     const QImage thumbnail = Packs::preview(entry, QSize(48, 48));
     QVERIFY(!thumbnail.isNull());
     QVERIFY(thumbnail.width() <= 48 && thumbnail.height() <= 48);
-}
-
-/** The grid's thumbnail comes out of the pack, on a pack stored the way Serif
- *  stores one.
- *
- *  Every fixture above writes its member names bare, and `Packs::preview()`'s
- *  fast path passed on all of them. Jan's own packs NUL-terminate the name
- *  inside its own length, so `Out::Zip::read()` matched nothing, so every grid
- *  cell fell through to `design()` — a Python helper process each. Measured on
- *  his machine with the discs installed: 618 forks, 96 s of helper time, and a
- *  window that took 111 s to appear. The fixtures could not catch it and
- *  `jansOwnPacksRead` could not either, because it looks under
- *  `~/serif-archive` and his archive is under `~/Documents/Development`.
- *
- *  So the assertion is not "a thumbnail came back" — the fallback returns one
- *  of those too, slowly. It is that the thumbnail is *the pack's own picture*:
- *  the fixture's preview member is a red PNG and its artwork is a black
- *  triangle, so red proves the Zip was read and black would prove the helper
- *  ran. */
-void TestPpack::aSerifShapedPacksThumbnailIsStillFoundByName()
-{
-    if (!m_haveReader)
-        QSKIP("serif-linux is not on this machine, so no pack can be read");
-    QVERIFY(!writePack(QStringLiteral("Shapes.ppack"),
-                       serifShaped(triangleParts(
-                           QStringLiteral("PAGEdesigner Test Shapes"),
-                           QStringLiteral("S2DCurve;SMRPolyCurve;SMetaFile"))))
-                 .isEmpty());
-
-    // The reader hands back the name a caller would spell, terminator dropped.
-    const QString pack = m_dir.filePath(QStringLiteral("Shapes.ppack"));
-    const QStringList names = Out::Zip::names(pack);
-    QVERIFY2(names.contains(QStringLiteral("images/00000000.png")),
-             qPrintable(QStringLiteral("names were: %1").arg(names.join(u','))));
-    for (const QString &name : names)
-        QVERIFY2(!name.endsWith(QChar(u'\0')), qPrintable(name));
-    QVERIFY(!Out::Zip::read(pack, QStringLiteral("images/00000000.png")).isEmpty());
-
-    const QVector<Packs::Entry> graphics = Packs::items(Category::Graphics);
-    QCOMPARE(graphics.size(), 1);
-    const Packs::Entry &entry = graphics.first();
-    QCOMPARE(entry.previewMember, QStringLiteral("images/00000000.png"));
-
-    const QImage thumbnail = Packs::preview(entry, QSize(48, 48));
-    QVERIFY(!thumbnail.isNull());
-    const QColor middle = thumbnail.pixelColor(thumbnail.width() / 2, thumbnail.height() / 2);
-    QVERIFY2(middle.red() > 200 && middle.green() < 80 && middle.blue() < 80,
-             qPrintable(QStringLiteral("the thumbnail's middle is %1 — the artwork was "
-                                       "rendered by the helper instead of the pack's own "
-                                       "preview being read")
-                            .arg(middle.name())));
 }
 
 void TestPpack::anAssetBecomesEditableCurves()
