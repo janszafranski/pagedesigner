@@ -15,7 +15,7 @@
 #                  sanitised `PAGEdesigner.conf`. This is what you want: it
 #                  keeps his theme and drops the saved geometry, which is the
 #                  only reason the window can land on his monitor. See below.
-#   --cases        run the Studio placement case here first, under the real
+#   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
 #
 # The application is launched with the SESSION's `$HOME` and XDG roots, which
@@ -177,8 +177,25 @@ if [ "$mon" != "$HL" ]; then
 fi
 
 if [ -n "$SUITE" ]; then
-    echo "=== the Studio placement case under QT_QPA_PLATFORM=wayland, on $HL"
-    QT_QPA_PLATFORM=wayland "$SUITE" aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat
+    # Every in-window placement case, not just the Studio's. The welcome screen
+    # joined the list on JAN-452: it hit the same wall as §12.1's float and is
+    # fixed the same way, so it has to be checked in the same venue — under
+    # `offscreen` a surface that wrongly became a toplevel would still report
+    # the geometry it asked for and the case would pass.
+    # Each case is bounded, and a case that fails does NOT abort the run. Two
+    # reasons, both learned here. A GUI case on a real compositor can wait for
+    # something no one is going to do — the first JAN-452 run on this script
+    # sat for 300 s and was killed holding the machine-wide build lock. And
+    # under `set -e` a single red case exits before `grim` ever runs, so the
+    # one artefact Jan can actually look at is lost to a test result he could
+    # have read underneath it.
+    for case_name in aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
+                     theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut; do
+        echo "=== $case_name under QT_QPA_PLATFORM=wayland, on $HL"
+        rc=0
+        QT_QPA_PLATFORM=wayland timeout "${CASE_TIMEOUT:-90}" "$SUITE" "$case_name" || rc=$?
+        [ "$rc" -eq 0 ] || echo "=== $case_name exit=$rc (124 = timed out)"
+    done
 fi
 
 #  * HOME and the XDG roots are the session's, not this run's. This was the
@@ -223,6 +240,10 @@ if [ -n "$SAFE_CFG" ] && [ -z "$CFG" ]; then
     echo "safe config: $CFG (geometry and state dropped; his own file untouched)"
 fi
 
+# The application's own output goes beside the shot rather than to /dev/null.
+# A screenshot shows where a thing ended up but never why, and on JAN-452 the
+# why was a qWarning this script was throwing away.
+echo "=== app log: $OUT.log"
 echo "=== $BIN, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
 cp -f "$XDGS_DATA_HOME/justapps/theme.json" "$SHOT_TMP/theme.json" 2>/dev/null || true
 env HOME="$XDGS_HOME" \
@@ -230,7 +251,7 @@ env HOME="$XDGS_HOME" \
     XDG_DATA_HOME="$XDGS_DATA_HOME" \
     XDG_STATE_HOME="$XDGS_STATE_HOME" \
     JUSTA_THEME_FILE="$SHOT_TMP/theme.json" \
-    QT_QPA_PLATFORM=wayland "$BIN" >/dev/null 2>&1 &
+    QT_QPA_PLATFORM=wayland "$BIN" >"$OUT.log" 2>&1 &
 APP_PID=$!
 # Waiting on OUR window and not on the count, so that a window Jan already has
 # open does not satisfy the wait before ours exists — see `ours`.

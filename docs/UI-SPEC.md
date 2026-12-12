@@ -2176,6 +2176,66 @@ An imposition that cannot be done replaces the sheet count with the reason, so
 that "3 × 3 of this page does not fit the sheet" is not shown as an empty
 preview.
 
+**§14.1's "full-window" is a surface in the window, not a window — amended, and
+this is the amendment (JAN-452).** §14.1's Shape column says
+"full-window", and Qt's answer to that — a modal `QDialog` parented on the
+publication window — is the one placement a Wayland client cannot argue with.
+It is the same wall §12.1's float hit above, so read that note first: a client
+is not allowed to position its own toplevels, `move()` is accepted and silently
+dropped, and the compositor centres a transient on its parent. The consequence
+Jan reported is that **every cold start opened the welcome screen dead centre
+over the page**, and no amount of geometry code shifted it — the two complaints
+are one cause, which is why the tear-off on JAN-361 and the welcome screen here
+are fixed in the same place rather than twice.
+
+So the Assistant is handed to the same `FloatingPanel` host §12.1's float uses:
+a frameless child of the canvas area, moved and resized by its own title bar,
+where the position is Qt's own arithmetic. Three things follow from it.
+
+- **Where it opens.** `StartupAssistant::placeClearOfPage()` measures the four
+  strips around the page's on-screen rectangle and puts the Assistant in the
+  roomiest one that can hold it — beside the page before above or below it,
+  because the surface is taller than it is wide. In a window with no strip wide
+  enough it goes to the **top left** of the canvas area. Keeping off the page
+  is then arithmetically impossible, but being centred over it is the part
+  being complained about and that never happens again.
+- **Where it stays.** The place he puts it is remembered in
+  `App::Session::assistantPlace()` and restored on the next launch, clamped to
+  the canvas area as it is then. Only a place he chose is written: saving the
+  computed default back would freeze it against a window of a different size.
+- **Modality is ours.** `setWindowModality()` does nothing for a widget that is
+  not a window, so the input the Assistant should be swallowing is swallowed by
+  an application event filter scoped to the publication window
+  (`SurfaceModality` in `ui/MainWindowApp.cpp`). Scoped on purpose: a file
+  dialog it opens, a combo box popup and a message box are each a window of
+  their own and have to keep answering.
+
+The wordmark is re-scaled on every resize rather than fixed at the width the
+constructor used, because a banner that keeps its launch width holds the whole
+surface open at that width and leaves it nowhere narrow to be put. It is also
+`QSizePolicy::Ignored` horizontally, and that is not belt-and-braces: a QLabel
+carrying a pixmap answers `minimumSizeHint()` with the *pixmap's* size and a
+layout takes the larger of that and `minimumSize`, so clearing the minimum
+width alone left the Assistant with a layout minimum of 958 × 763 — its whole
+width, held open by its own banner.
+
+**And the window is not its final size when the Assistant opens, which is the
+part that actually bit.** `main()` calls `showStartupAssistant()` straight
+after `show()`, and a Wayland toplevel has no real geometry until the
+compositor has configured it a few frames later. Measured on Jan's Hyprland:
+the canvas area was **963 × 791** when the placement ran and **1555 × 885** by
+the time he saw it. Against the smaller one nothing is tall enough for the
+Assistant's minimum, so the placement fell back to the top-left corner exactly
+as specified — and then the window grew and left it sitting over the page, the
+original complaint wearing a different hat. The arithmetic was right and the
+question was asked too early. So the default is recomputed on every host
+resize, and stops being recomputed the moment the surface is where *he* put it
+rather than where we put it (`WelcomePlacement` in `ui/MainWindowApp.cpp`).
+
+The general form of that, worth keeping: **a geometry read during startup on
+Wayland is a guess.** Anything that measures the window to decide a placement
+has to be prepared to be asked again.
+
 ---
 
 ## 15. High-DPI and scaling

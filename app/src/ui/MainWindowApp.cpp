@@ -28,11 +28,14 @@
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
+#include "StudioDock.h"
 #include "TextPanels.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QDesktopServices>
+#include <QEvent>
+#include <QEventLoop>
 #include <QClipboard>
 #include <QDir>
 #include <QFileDialog>
@@ -44,8 +47,10 @@
 #include <QMenu>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPointer>
 #include <QScreen>
 #include <QToolBar>
+#include <QToolButton> // FloatingPanel::dockButton() returns one, and hides it
 #include <QTimer>
 #include <QUrl>
 
@@ -62,6 +67,152 @@ QString recoveryKeyFor(const QString &path, const QString &windowKey)
 {
     return path.isEmpty() ? windowKey : path;
 }
+
+/** Modality for a surface that is not a window.
+ *
+ *  `QWidget::setWindowModality()` is for windows, and the welcome screen is
+ *  deliberately not one (`showStartupAssistant()` says why). So the input it
+ *  should be swallowing is swallowed here: anything pointed or typed at the
+ *  window it sits in, unless it is aimed at the surface itself.
+ *
+ *  Scoped to that one window on purpose. A file dialog the Assistant opens, a
+ *  combo box popup inside it and a message box are each a window of their own
+ *  and must keep working — a modality that stops Browse from answering is not
+ *  modality, it is a hang. */
+class SurfaceModality : public QObject
+{
+public:
+    explicit SurfaceModality(QWidget *surface)
+        : m_surface(surface)
+    {
+        qApp->installEventFilter(this);
+    }
+    ~SurfaceModality() override { qApp->removeEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::Wheel:
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::ContextMenu:
+        // Qt blocks a window-manager close on a window a modal dialog is over,
+        // and the welcome screen has to keep that: a publication window shut
+        // from under a nested event loop leaves the loop running over nothing.
+        case QEvent::Close:
+            break;
+        default:
+            return QObject::eventFilter(watched, event);
+        }
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (!widget || !m_surface)
+            return QObject::eventFilter(watched, event);
+        if (widget->window() != m_surface->window())
+            return QObject::eventFilter(watched, event);
+        if (widget == m_surface || m_surface->isAncestorOf(widget))
+            return QObject::eventFilter(watched, event);
+        return true;
+    }
+
+private:
+    QPointer<QWidget> m_surface;
+};
+
+/** Where the welcome surface goes, in @a host's coordinates: the place it was
+ *  last left when there is one — §14.1's half of JAN-452, the choice has to
+ *  survive a restart — and otherwise worked out from where the page is.
+ *
+ *  A remembered place is handed over as it was saved rather than re-checked
+ *  here: `FloatingPanel::setFloatGeometry()` already clamps it to the host as
+ *  the host is *now*, which is the case that matters when the window has been
+ *  resized since. */
+QRect welcomePlaceIn(QWidget *host, CanvasView *canvas, const QSize &want,
+                     const QSize &least)
+{
+    const QRect remembered = App::Session::assistantPlace();
+    if (!remembered.isEmpty())
+        return remembered;
+
+    QRect page;
+    if (host && canvas) {
+        const QRectF onScreen = canvas->toViewport(canvas->pageRect());
+        const QPoint at = host->mapFromGlobal(
+            canvas->viewport()->mapToGlobal(onScreen.topLeft().toPoint()));
+        page = QRect(at, onScreen.size().toSize());
+    }
+    const QSize room = host ? host->size() : QSize();
+    // The floor is the surface's own minimum, not a number of its own: a strip
+    // it would not fit in is not a strip it can be put in.
+    return StartupAssistant::placeClearOfPage(room, page, want, least);
+}
+
+/** Holds the welcome surface at its computed default until he moves it.
+ *
+ *  **The window is not its final size when the Assistant opens.** `main()`
+ *  calls `showStartupAssistant()` straight after `show()`, and a Wayland
+ *  toplevel does not have its real geometry until the compositor has
+ *  configured it a few frames later. Measured on JAN-452 on Jan's Hyprland:
+ *  the canvas area was **963 × 791** at the moment the placement ran and
+ *  **1555 × 885** by the time he saw it. Against the smaller one no strip is
+ *  tall enough for the Assistant's 781-pixel minimum, so the placement
+ *  correctly fell back to the top-left corner — and then the window grew and
+ *  left it sitting there over the page, which is the very complaint this card
+ *  is about. The arithmetic was right and the question was asked too early.
+ *
+ *  So the default is worked out again on every host resize, and stops being
+ *  worked out the moment it is his placement rather than ours. A remembered
+ *  place is his by definition, so nothing is tracked at all in that case. */
+class WelcomePlacement : public QObject
+{
+public:
+    WelcomePlacement(QWidget *host, CanvasView *canvas, FloatingPanel *panel, const QSize &want)
+        : m_host(host)
+        , m_canvas(canvas)
+        , m_panel(panel)
+        , m_want(want)
+        , m_ours(App::Session::assistantPlace().isEmpty())
+    {
+        apply();
+        if (m_host && m_ours)
+            m_host->installEventFilter(this);
+    }
+
+    /** The last place *we* put it, as the panel reports it rather than as we
+     *  asked — `setFloatGeometry()` clamps, and a value that never compares
+     *  equal would read as "he moved it" and save our own default back. */
+    QRect placed() const { return m_placed; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        // Only while it is still ours: once he has dragged or resized it, the
+        // geometry stops matching and we never touch it again.
+        if (event->type() == QEvent::Resize && m_panel && m_panel->floatGeometry() == m_placed)
+            apply();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void apply()
+    {
+        if (!m_panel)
+            return;
+        m_panel->setFloatGeometry(
+            welcomePlaceIn(m_host, m_canvas, m_want, m_panel->minimumSizeHint()));
+        m_placed = m_panel->floatGeometry();
+    }
+
+    QPointer<QWidget> m_host;
+    QPointer<CanvasView> m_canvas;
+    QPointer<FloatingPanel> m_panel;
+    QSize m_want;
+    bool m_ours;
+    QRect m_placed;
+};
 
 } // namespace
 
@@ -353,11 +504,75 @@ bool MainWindow::showStartupAssistant()
         }
     }
 
-    StartupAssistant assistant(this, recent);
+    // **A surface in the window, not a desktop window.** §14.1 called the
+    // Assistant full-window and Qt's own answer to that is a modal QDialog
+    // centred on its parent — which on Jan's Hyprland is the one placement a
+    // client cannot argue with: a Wayland client may not position its own
+    // toplevels, `move()` is accepted and silently dropped, and so every cold
+    // start parked the welcome screen dead centre over the page. That is
+    // JAN-452, and the Studio's tear-off landing centre-screen is the same
+    // cause with a different widget (JAN-361, `StudioDock.h` tells it in
+    // full). So it is hosted in the same FloatingPanel the tear-off uses,
+    // where the position is Qt's arithmetic inside the canvas area and owes
+    // the compositor nothing.
+    StartupAssistant assistant(m_canvasArea, recent);
+    assistant.setWindowFlags(Qt::Widget);
     connect(&assistant, &StartupAssistant::guideRequested, this, [](const QString &path) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     });
-    const int result = assistant.exec();
+
+    // The size it wants, read **before** the panel takes it into a layout: once
+    // it is a body widget its geometry is the layout's to set, so asking it
+    // afterwards asks the wrong question and can answer with a child widget's
+    // default rather than the 960×620 its constructor chose.
+    const QSize want = assistant.size();
+
+    // JAN-453 split FloatingPanel's identity from the text its title bar shows.
+    // The welcome screen is not a dock group, so the two are the same string —
+    // which is exactly what the single argument used to mean here.
+    auto *panel = new FloatingPanel(assistant.windowTitle(), assistant.windowTitle(), &assistant,
+                                    m_canvasArea);
+    // There is no dock for the welcome screen to go back into; Close is the
+    // only thing its title bar has to offer, and it means "Not now".
+    panel->dockButton()->hide();
+    connect(panel, &FloatingPanel::closeRequested, &assistant, &QDialog::reject);
+    // Places it now and keeps the default honest while the window settles into
+    // the size the compositor actually gives it.
+    WelcomePlacement placement(m_canvasArea, m_canvas, panel, want);
+    panel->show();
+    panel->raise();
+    // A window manager used to hand the dialog the keyboard; a surface in the
+    // window has to take it. The search box, because that is where the focus
+    // went when it was a dialog — and because Esc only reaches `QDialog` to be
+    // read as Close if something inside the dialog has the key events.
+    if (QWidget *search = assistant.findChild<QWidget *>(QStringLiteral("startupSearch")))
+        search->setFocus(Qt::ActiveWindowFocusReason);
+
+    // Modality has to be ours too: `setWindowModality()` does nothing for a
+    // widget that is not a window, and a welcome screen you can click straight
+    // past into the page behind is a nested event loop waiting to be
+    // re-entered.
+    SurfaceModality modal(panel);
+
+    QEventLoop loop;
+    connect(&assistant, &QDialog::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+
+    // Where he put it, before the host is taken down — §14.1's own half of
+    // JAN-452: the place has to survive the restart. Only when he moved it:
+    // writing the computed default back would freeze it, and the next run in a
+    // window of a different size would be given yesterday's arithmetic instead
+    // of today's.
+    if (panel->floatGeometry() != placement.placed())
+        App::Session::setAssistantPlace(panel->floatGeometry());
+
+    // Out of the host before the host is destroyed, or the panel's destructor
+    // takes this stack-allocated dialog with it.
+    assistant.hide();
+    assistant.setParent(nullptr);
+    delete panel;
+
+    const int result = assistant.result();
 
     // The checkbox is read whichever way the dialog closed: unticking it and
     // then pressing Escape still means "do not show me this again".
