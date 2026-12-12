@@ -286,6 +286,113 @@ Bits fromJxr(const JxrDecode::Decoded &decoded, const QSize &hint)
     return bits;
 }
 
+/** True when @a bytes are a bare Windows DIB: a `BITMAPINFOHEADER` and its
+ *  pixels with no `BITMAPFILEHEADER` in front of them.
+ *
+ *  This is how Serif stores an uncompressed bitmap inside a `.ppp` — the
+ *  member is called `images/00000000.bmp`, so `tools/ppp-read.py` labels it
+ *  `image/bmp` honestly enough, but it is not a BMP *file*. Qt's BMP handler
+ *  wants the two bytes `BM` and returns a null image without them, which is
+ *  how `valposter.ppp` imported with a photograph in one frame and nothing in
+ *  the other (JAN-483).
+ *
+ *  Recognised by the header the DIB does have. Its first field is its own
+ *  length, and there are only six lengths it can be — 12 for the OS/2
+ *  `BITMAPCOREHEADER`, 40 for `BITMAPINFOHEADER`, 52 and 56 for the two
+ *  undocumented-but-real `BITMAPV2`/`V3` extensions, 108 for `BITMAPV4HEADER`
+ *  and 124 for `BITMAPV5HEADER`. A plane count of 1 is required on top of
+ *  that: it is the one field in every version of the header that Windows has
+ *  only ever allowed one value for, and it keeps this test from claiming a
+ *  file that merely opens with a small integer. */
+bool looksLikeBareDib(const QByteArray &bytes)
+{
+    if (bytes.size() < 16)
+        return false;
+    const auto word = [&bytes](int at) {
+        return quint16(quint8(bytes[at])) | quint16(quint8(bytes[at + 1])) << 8;
+    };
+    const auto dword = [&bytes](int at) {
+        return quint32(quint8(bytes[at])) | quint32(quint8(bytes[at + 1])) << 8
+            | quint32(quint8(bytes[at + 2])) << 16 | quint32(quint8(bytes[at + 3])) << 24;
+    };
+    const quint32 headerSize = dword(0);
+    switch (headerSize) {
+    case 12:
+        // The OS/2 header is the one that has no compression and no palette
+        // count, so its plane field sits two bytes earlier than the rest.
+        return bytes.size() > 12 && word(8) == 1;
+    case 40:
+    case 52:
+    case 56:
+    case 108:
+    case 124:
+        return quint32(bytes.size()) > headerSize && word(12) == 1;
+    default:
+        return false;
+    }
+}
+
+/** @a dib with the 14-byte `BITMAPFILEHEADER` it is missing in front of it, so
+ *  that Qt's own BMP decoder can read it. Nothing else is touched: the header
+ *  and the pixels are handed on exactly as Serif wrote them.
+ *
+ *  The only field that takes any working out is the offset to the pixels,
+ *  which is the file header, the DIB header and whatever sits between that
+ *  header and the first row:
+ *
+ *    * a palette, for 8 bits per pixel and fewer — `biClrUsed` entries where
+ *      it says, and the full 2^depth where it says zero, which is what it
+ *      means rather than an empty palette;
+ *    * three channel masks, for a `BITMAPINFOHEADER` marked `BI_BITFIELDS`.
+ *      The later headers carry their masks inside themselves and are already
+ *      counted by `biSize`, so this applies to the 40-byte one alone.
+ *
+ *  Getting that offset wrong does not fail: it decodes the palette as pixels
+ *  and produces a picture that is recognisably the right one and wrong all
+ *  over, so it is worth being exact about. */
+QByteArray withBmpFileHeader(const QByteArray &dib)
+{
+    const auto dword = [&dib](int at) {
+        return quint32(quint8(dib[at])) | quint32(quint8(dib[at + 1])) << 8
+            | quint32(quint8(dib[at + 2])) << 16 | quint32(quint8(dib[at + 3])) << 24;
+    };
+    const auto word = [&dib](int at) {
+        return quint16(quint8(dib[at])) | quint16(quint8(dib[at + 1])) << 8;
+    };
+
+    const quint32 headerSize = dword(0);
+    quint32 beforePixels = headerSize;
+    if (headerSize == 12) {
+        const quint16 depth = word(10);
+        if (depth <= 8)
+            beforePixels += (1u << depth) * 3; // OS/2 palettes are three bytes an entry
+    } else {
+        const quint16 depth = word(14);
+        const quint32 compression = dword(16);
+        const quint32 declared = dword(32); // biClrUsed
+        if (depth <= 8)
+            beforePixels += (declared ? declared : (1u << depth)) * 4;
+        if (compression == 3 && headerSize == 40)
+            beforePixels += 12;
+    }
+
+    const quint32 size = quint32(14 + dib.size());
+    const quint32 offset = 14 + beforePixels;
+    QByteArray header;
+    header.reserve(14);
+    const auto appendDword = [&header](quint32 v) {
+        header.append(char(v & 0xff));
+        header.append(char((v >> 8) & 0xff));
+        header.append(char((v >> 16) & 0xff));
+        header.append(char((v >> 24) & 0xff));
+    };
+    header.append("BM", 2);
+    appendDword(size);
+    appendDword(0); // the two reserved words, which are always zero
+    appendDword(offset);
+    return header + dib;
+}
+
 Bits readPdf(const QString &path, int page, const QSize &hint)
 {
     Bits bits;
@@ -483,8 +590,18 @@ Bits readDataUri(const QString &uri, const QSize &hint)
         return fromJxr(JxrDecode::readData(payload, QStringLiteral("That embedded picture")),
                        hint);
 
+    // The same reasoning, one format further on. Serif's other way of keeping
+    // an uncompressed bitmap in a `.ppp` is a *bare DIB*: the Windows bitmap
+    // header and its pixels, with none of the `BM` file header Qt's decoder
+    // looks for. The media type says `image/bmp` and is telling the truth
+    // about the format — it is the container that is missing, so the bytes are
+    // again the only evidence. Measured across Jan's 1,471 `.ppp` files: seven
+    // pictures in six publications, `valposter.ppp` among them (JAN-483).
+    const QByteArray bmp =
+        looksLikeBareDib(payload) ? withBmpFileHeader(payload) : payload;
+
     QBuffer buffer;
-    buffer.setData(payload);
+    buffer.setData(bmp);
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
     reader.setAutoTransform(true);
