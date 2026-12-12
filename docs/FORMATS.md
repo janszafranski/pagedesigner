@@ -735,6 +735,30 @@ Does not, and is reported in the import's `skipped` list:
 the frame" settled on rather than the shrunk point sizes, so a reader that
 ignores it draws every auto-fitted frame at up to twice the right size.
 
+**The bytes of a picture are not always a picture file,** and the media type on
+the asset will not tell you. `tools/ppp-read.py` names each one with Python's
+`mimetypes`, which has only the container member's suffix to go on, so two of
+the formats inside a `.ppp` arrive mislabelled or under-labelled. Both are
+sniffed from their bytes in `pic/ImageStore.cpp` instead:
+
+- **JPEG XR** — `images/*.wdp`. `mimetypes` has never heard of `.wdp`, so it
+  arrives as `application/octet-stream`. Decoded by `pic/JxrDecode.h`.
+- **A bare DIB** — `images/*.bmp`. The member is a `BITMAPINFOHEADER` and its
+  pixels with **no `BM` file header**: a Windows DIB rather than a BMP *file*.
+  The label `image/bmp` is right about the format and silent about the missing
+  container, and Qt's BMP decoder returns a null image without those two bytes.
+  The 14-byte header is put back before decoding and the pixels are untouched.
+  Seven pictures in six of Jan's 1,471 publications, `valposter.ppp` among
+  them — JAN-483, where one was an empty frame on an otherwise right page.
+
+Neither is reported in `skipped`, because both decode. What *is* reported there
+is any embedded picture that will not decode at all — checked after the import,
+in `Doc::PppImport::read()`, because nothing earlier can know it: the helper's
+job ends when the bytes are out of the container, so a picture it carried over
+faithfully is not in *its* skipped list, and a picture whose asset is present
+reports as a healthy embedded picture. Without that check, a format this build
+has no decoder for places an empty frame and says nothing anywhere.
+
 ## 5. PDF
 
 A placed PDF is an object of type `pdf` whose `source` is the path to the file

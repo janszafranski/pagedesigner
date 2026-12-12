@@ -2,9 +2,12 @@
 
 #include "Publication.h"
 
+#include "../pic/ImageStore.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -42,6 +45,43 @@ QString python()
 {
     const QString found = QStandardPaths::findExecutable(QStringLiteral("python3"));
     return found.isEmpty() ? QStringLiteral("python3") : found;
+}
+
+/** The pictures that arrived as bytes and will not decode, named by where they
+ *  are — for `Result::skipped`, so that the import says so.
+ *
+ *  Nothing upstream of here can know this. The helper's job finishes when it
+ *  has the bytes out of the container, so a picture it carried over faithfully
+ *  is not in *its* skipped list; and a `PictureUse` whose asset is present
+ *  reports as a healthy embedded picture, because `missing` means a *linked*
+ *  file that has gone. Between the two sits the one case this looks for: an
+ *  embedded picture in a format this build cannot read, which placed an empty
+ *  frame and said nothing anywhere. That is how `valposter.ppp` came in with
+ *  one photograph of its two and no mention of the other (JAN-483).
+ *
+ *  Decoded to a thumbnail, once per distinct asset, for the reason
+ *  `out/Preflight.cpp` gives at the same call: whether bytes decode at all is
+ *  not a question that needs them at full size, and importing a publication of
+ *  forty photographs must not decode forty of them to be told they are fine. */
+QStringList undecodablePictures(const Publication *publication)
+{
+    QStringList out;
+    QHash<QString, bool> decodes;
+    for (const Publication::PictureUse &use : publication->pictureReport()) {
+        if (!use.source.startsWith(QLatin1String("asset:")))
+            continue;
+        const QString key = use.source.mid(6);
+        auto known = decodes.constFind(key);
+        if (known == decodes.constEnd())
+            known = decodes.insert(
+                key, !Pic::readDataUri(publication->asset(key), QSize(64, 64)).isNull());
+        if (known.value())
+            continue;
+        out.append(use.masterId.isEmpty()
+                       ? QStringLiteral("a picture on page %1").arg(use.page + 1)
+                       : QStringLiteral("a picture on a master page"));
+    }
+    return out;
 }
 
 } // namespace
@@ -154,6 +194,10 @@ Result read(const QString &path, Publication *publication)
         r.warnings.append(v.toString());
     for (const QJsonValue &v : root.value(QStringLiteral("skipped")).toArray())
         r.skipped.append(v.toString());
+    // The reader's own list says what it could not carry over. This adds what
+    // it carried over and this application cannot draw, which is the same
+    // thing to the person looking at the page.
+    r.skipped.append(undecodablePictures(publication));
 
     r.ok = true;
     return r;

@@ -9,6 +9,7 @@
 #include "pic/PictureLibrary.h"
 #include "pic/QrCode.h"
 
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
@@ -73,6 +74,8 @@ private Q_SLOTS:
     void aJpegXrIsMeasuredWithoutBeingDecoded();
     void aJpegXrInsideAPublicationDecodesToo();
     void aBrokenJpegXrSaysSoRatherThanPlacingNothing();
+    void aBareDibDecodesAsTheBmpItIsTheInsideOf();
+    void aBareDibWithAPaletteFindsItsFirstRow();
     void aMissingFileSaysWhichFileIsMissing();
     void anEmbeddedPictureRoundTripsThroughADataUri();
     void aThumbnailDecodesSmallRatherThanScalingDown();
@@ -661,6 +664,98 @@ void TestPictures::aBrokenJpegXrSaysSoRatherThanPlacingNothing()
     QVERIFY2(cut.isNull(), "a quarter of a .wdp decoded as a whole picture");
     QVERIFY2(cut.error.contains(QStringLiteral("cut-short.wdp")),
              qPrintable(QStringLiteral("the message has to name the file: %1").arg(cut.error)));
+}
+
+/** @a image written as a BMP file, and the same bytes with the 14-byte
+ *  `BITMAPFILEHEADER` taken off the front — which is exactly what Serif keeps
+ *  inside a `.ppp`, and what Qt's own decoder will not touch.
+ *
+ *  Made by subtraction rather than by hand on purpose. The DIB under the file
+ *  header is Qt's own output, so a test built this way cannot drift from what
+ *  the decoder expects the way a hand-packed header would; and the whole BMP
+ *  is kept alongside it as the answer the bare one has to reach. */
+static QPair<QByteArray, QByteArray> bmpAndBareDib(const QImage &image)
+{
+    QByteArray bmp;
+    QBuffer buffer(&bmp);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "BMP"))
+        return {};
+    return {bmp, bmp.mid(14)};
+}
+
+void TestPictures::aBareDibDecodesAsTheBmpItIsTheInsideOf()
+{
+    // JAN-483: `valposter.ppp` imported with one of its two photographs, and
+    // nothing anywhere said the other had not arrived. The missing one was a
+    // bare DIB — a Windows bitmap header and its pixels, with no `BM` file
+    // header, which is how Serif stores an uncompressed bitmap in a `.ppp`.
+    // Seven such pictures across Jan's 1,471 publications.
+    const QImage image = quadrants(40, 20);
+    const auto [bmp, dib] = bmpAndBareDib(image);
+    QVERIFY2(!bmp.isEmpty(), "this build cannot write a BMP, so there is nothing to test with");
+    QVERIFY(bmp.startsWith("BM"));
+    QVERIFY2(QImage::fromData(dib).isNull(),
+             "Qt decoded a headerless DIB on its own, so this test no longer tests anything");
+
+    // The media type the importer really produces for one of these: the member
+    // inside the `.ppp` is called `.bmp`, so `mimetypes` calls it `image/bmp`
+    // — honest about the format and silent about the missing container, which
+    // is why the bytes have to be sniffed rather than the label believed.
+    const Bits bare = readDataUri(QStringLiteral("data:image/bmp;base64,")
+                                  + QString::fromLatin1(dib.toBase64()));
+    QVERIFY2(bare.error.isEmpty(), qPrintable(bare.error));
+    QVERIFY2(!bare.isNull(), "a bare DIB still comes back as an empty frame");
+
+    // And it is the same picture, pixel for pixel, as the whole BMP — which is
+    // the claim that matters. Putting the file header back on is only right if
+    // the offset it names is the real first row: get that wrong and the
+    // picture still decodes, looking recognisable and shifted.
+    const Bits whole = readDataUri(QStringLiteral("data:image/bmp;base64,")
+                                   + QString::fromLatin1(bmp.toBase64()));
+    QVERIFY2(whole.error.isEmpty(), qPrintable(whole.error));
+    QCOMPARE(bare.pixels, whole.pixels);
+    QCOMPARE(bare.image.convertToFormat(QImage::Format_ARGB32),
+             whole.image.convertToFormat(QImage::Format_ARGB32));
+    QCOMPARE(bare.image.convertToFormat(QImage::Format_ARGB32),
+             image.convertToFormat(QImage::Format_ARGB32));
+
+    // A hint scales it like any other embedded picture, and leaves the
+    // picture's own measurements alone.
+    const Bits small = readDataUri(QStringLiteral("data:image/bmp;base64,")
+                                       + QString::fromLatin1(dib.toBase64()),
+                                   QSize(8, 8));
+    QVERIFY2(small.error.isEmpty(), qPrintable(small.error));
+    QVERIFY(!small.isNull());
+    QCOMPARE(small.pixels, whole.pixels);
+}
+
+void TestPictures::aBareDibWithAPaletteFindsItsFirstRow()
+{
+    // The one piece of arithmetic in putting the header back is where the
+    // pixels start, and a palette is what makes it more than a constant. An
+    // 8-bit DIB carries 256 four-byte entries between its header and its first
+    // row; counting them as pixels decodes a picture that is the right size,
+    // recognisably the right picture, and wrong from the first row down. So
+    // this is tested on a picture whose exact pixels are known.
+    const QImage image = quadrants(40, 20).convertToFormat(QImage::Format_Indexed8);
+    const auto [bmp, dib] = bmpAndBareDib(image);
+    QVERIFY2(!bmp.isEmpty(), "this build cannot write an 8-bit BMP");
+
+    const Bits bare = readDataUri(QStringLiteral("data:image/bmp;base64,")
+                                  + QString::fromLatin1(dib.toBase64()));
+    QVERIFY2(bare.error.isEmpty(), qPrintable(bare.error));
+    QVERIFY2(!bare.isNull(), "a palettised bare DIB still comes back as an empty frame");
+    QCOMPARE(bare.image.convertToFormat(QImage::Format_ARGB32),
+             image.convertToFormat(QImage::Format_ARGB32));
+
+    // Bytes that merely open with a plausible header length are not a DIB, and
+    // must still fail rather than be wrapped into something that half decodes.
+    const QByteArray pretender(64, '\x28');
+    const Bits nonsense = readDataUri(QStringLiteral("data:image/bmp;base64,")
+                                      + QString::fromLatin1(pretender.toBase64()));
+    QVERIFY2(nonsense.isNull(), "64 bytes of nothing decoded as a bitmap");
+    QVERIFY(!nonsense.error.isEmpty());
 }
 
 void TestPictures::aMissingFileSaysWhichFileIsMissing()
