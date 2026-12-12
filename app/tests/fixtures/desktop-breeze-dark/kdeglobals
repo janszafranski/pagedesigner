@@ -1,0 +1,10 @@
+[Colors:View]
+BackgroundNormal=#171a21
+
+[Colors:Window]
+BackgroundAlternate=#424753
+BackgroundNormal=#1d2027
+ForegroundNormal=#c2c6d6
+
+[General]
+ColorScheme=BreezeDark
