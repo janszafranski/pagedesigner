@@ -13,6 +13,7 @@
 #include "ui/AppDialogs.h"
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
+#include "ui/WheelGuard.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -257,6 +258,12 @@ int main(int argc, char *argv[])
     // stylesheet owns the surfaces; this owns the glyphs it cannot reach — the
     // tick in a check box, a combo box's chevron, a tree's branch marker.
     ModernStyle::install();
+
+    // Before any widget exists, which is what this one needs: the guard reads
+    // each control's QEvent::Polish and a widget is polished once. The fault it
+    // is for is why Jan's interface scale was 2× with nobody having set it
+    // (JAN-501, `app/src/ui/WheelGuard.h`).
+    WheelGuard::install();
 
     QString qssError;
     const QString qss = Tokens::stylesheet(&qssError);
