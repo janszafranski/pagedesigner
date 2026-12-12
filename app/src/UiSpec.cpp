@@ -13,6 +13,7 @@ namespace {
 QVector<Region> g_regions;
 QVector<Menu> g_menus;
 QVector<Control> g_standard;
+QVector<Control> g_standardDefault;
 QVector<Control> g_attributes;
 QVector<Control> g_arrange;
 QVector<Control> g_publications;
@@ -49,7 +50,28 @@ Control readControl(const QJsonObject &o)
     c.icon = iconOf(o);
     c.shortcut = o.value(QStringLiteral("shortcut")).toString();
     c.notes = o.value(QStringLiteral("notes")).toString();
+    c.inDefaultSet = o.value(QStringLiteral("default")).toBool(true);
     return c;
+}
+
+/** The default set of @a controls, with the separators it strands taken out: a
+ *  run of controls left off between two separators would otherwise leave the
+ *  two touching, which is a rule about dividers rather than about §4.1. */
+QVector<Control> defaultSetOf(const QVector<Control> &controls)
+{
+    QVector<Control> out;
+    for (const Control &c : controls) {
+        if (c.separator) {
+            if (!out.isEmpty() && !out.last().separator)
+                out.append(c);
+            continue;
+        }
+        if (c.inDefaultSet)
+            out.append(c);
+    }
+    while (!out.isEmpty() && out.last().separator)
+        out.removeLast();
+    return out;
 }
 
 QVector<Control> readControls(const QJsonArray &a)
@@ -122,6 +144,7 @@ bool load(QString *error)
     }
 
     g_standard = readControls(root.value(QStringLiteral("standardToolbar")).toArray());
+    g_standardDefault = defaultSetOf(g_standard);
     g_attributes = readControls(root.value(QStringLiteral("attributesToolbar")).toArray());
     g_arrange = readControls(root.value(QStringLiteral("arrangeToolbar")).toArray());
     g_publications =
@@ -272,6 +295,11 @@ const QVector<Menu> &menus()
 const QVector<Control> &standardToolbar()
 {
     return g_standard;
+}
+
+const QVector<Control> &standardToolbarDefault()
+{
+    return g_standardDefault;
 }
 
 const QVector<Control> &attributesToolbar()

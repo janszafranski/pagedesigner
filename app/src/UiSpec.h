@@ -21,6 +21,11 @@ struct Control
     QString icon;
     QString shortcut;
     QString notes;
+    /** §4.1: on the row a window opens with. A control that is specified but
+     *  not in the default set is a command on a menu instead — specgen fails
+     *  the build if it is not. True for every control of a toolbar that has no
+     *  default set of its own, which is all of them but §4. */
+    bool inDefaultSet = true;
 };
 
 struct ToolMember
@@ -132,6 +137,12 @@ const QVector<Region> &regions();
 const Region *region(const QString &name);
 const QVector<Menu> &menus();
 const QVector<Control> &standardToolbar();
+/** §4's row as a window opens it: the controls §4.1 marks, with the
+ *  separators their absence stranded closed up. `standardToolbar()` is still
+ *  the whole specified set — View ▸ Toolbars has nothing to say about which
+ *  controls are on a bar, so the difference between the two is what a
+ *  customise-the-toolbar card will one day work on. */
+const QVector<Control> &standardToolbarDefault();
 const QVector<Control> &attributesToolbar();
 const QVector<Control> &arrangeToolbar();
 /** §6.1's Publications toolbar — the fourth of §3's five, hidden by default
