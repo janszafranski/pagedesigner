@@ -152,7 +152,7 @@ landed with `P9`.
       group a **desktop window**: a Wayland client cannot position one of
       those, so on Jan's Hyprland the panel was tiled beside the publication
       and its title bar could not be dragged a pixel. It is now a frameless
-      **child of the canvas area** — a sibling of the rail overlays above,
+      **child of the canvas area** — for the reason §12.1 records,
       which were already built that way — and the flag is off across the whole
       window. §12.3's collapse had **no control at all**: each group now
       carries a chevron on a title bar of our own, `^` open and `v` shrunk, on
@@ -168,6 +168,16 @@ landed with `P9`.
       `offscreen` can usefully say here — that no float is a top-level widget,
       so there is nothing for a compositor to place — and the drag itself was
       driven by hand on the real session.
+      <br>**"detachable" no longer means dragged.** JAN-504: Jan cancelled the
+      tear-off outright — *"Forget it and stop the 'tear off' feature... just
+      leave it at the 'float' icon and implenent the \< icon to move the block
+      to the left tab"* — so the Studio's docks carry
+      `QDockWidget::NoDockWidgetFeatures` and a press on a group's title bar
+      does nothing at all. Detach is the **Float** button, re-dock is the
+      float's own **Dock** button, and a group changes column through a new
+      `<` / `>` on the same bar. The box stays ticked and all three behaviours
+      are still there; what is gone is the gesture, which had never worked on
+      his desktop. UI-SPEC §12.2 carries the decision.
 - [x] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls, and the layer and master segments click through to the Layers panel and to editing that master.
       <br>Section **M** closed the two that were not: the **cursor position**, which was built and never written to, and now reports the pointer in the publication's unit *and* its scale; and §13's **preflight dot**, which was a disabled label saying "— P8". The dot lights `--ok`, `--warn` or `--danger` from the Preflight panel's last report and goes **dim** when the publication changes, because a check that is out of date is worse than none; clicking it runs one and opens the panel. It deliberately does not run a check of its own — `refreshStatusBar()` is called on every pointer move. The audit also found the panel re-running a whole-publication preflight on every `changed()` signal, which is one per keystroke; it now coalesces them.
@@ -233,10 +243,10 @@ of their own.
 | Text Styles | P3 | paragraph and character styles |
 | Fonts | P3 | installed fonts, recent, favourites, in-situ preview on hover |
 | Character / Paragraph | P3 | full text property control |
-| Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles — a rail overlay (§16.7) |
+| Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles — a tab of §11.1's left-hand group 4 (§16.7) |
 | Images | P5 | every picture in the publication: relink, embed, extract, report |
-| Gallery | P9 | ready-made logos, flashes, picture frames — a rail overlay |
-| How To | P9 | task-oriented help feed, with a Do It that runs the command — a rail overlay |
+| Gallery | P9 | ready-made logos, flashes, picture frames — a tab of group 4 |
+| How To | P9 | task-oriented help feed, with a Do It that runs the command — a tab of group 4 |
 
 ## B. Tools toolbar — complete tool list
 
@@ -763,7 +773,7 @@ the theme layouts over them, `PagePlusPack.{h,cpp}` the 698, and
 services — `Options` the preferences, `Fonts` the bundled typefaces, `Session`
 autosave and workspace layouts, `Update` Check for Updates, `Collection` the
 guides and the siblings. The surfaces are **`ui/StartupAssistant.cpp`**
-(§14.1), **`ui/AssetPanels.cpp`** (§16.7's three rail overlays),
+(§14.1), **`ui/AssetPanels.cpp`** (§16.7's three browsers, §11.1's group 4),
 **`ui/AppDialogs.cpp`** (§14.26, §14.20, §14.25 and the small ones) and
 **`ui/MainWindowApp.cpp`** (the Help menu, the Window menu, the workspace
 layouts and the Insert items sections A, C and E left to this phase).

@@ -209,7 +209,7 @@ list because X9 can stack two). The other two:
 Every one of the Python app's twelve Studio panels is here — Align, Fonts,
 Layers, Line, Pages, Paragraph, Preflight, Schemes, Swatches, Text Styles,
 Transform, Transparency — and this build adds Character, Colour, Styles, Chart
-Data, Charts and Images, plus the Assets, Gallery and How To rail overlays.
+Data, Charts and Images, plus Assets, Gallery and How To in the left-hand group.
 Nothing on this dimension to close.
 
 ---

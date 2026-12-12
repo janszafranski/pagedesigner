@@ -131,6 +131,7 @@ upwards from `grey-100`; the dark theme walks it downwards from `grey-900`.
 | `--grey-500` | `#737e8a` |
 | `--grey-600` | `#5a646f` |
 | `--grey-700` | `#434c55` |
+| `--grey-750` | `#394149` |
 | `--grey-800` | `#2f363d` |
 | `--grey-850` | `#272d33` |
 | `--grey-900` | `#1f242a` |
@@ -190,7 +191,7 @@ scheme does, which is the same fault arriving by the other road.
 | Token | Value |
 | --- | --- |
 | `--surface-chrome` | `--grey-850` |
-| `--surface-toolbar` | `--grey-700` |
+| `--surface-toolbar` | `--grey-750` |
 | `--surface-panel` | `--grey-800` |
 | `--surface-field` | `--grey-900` |
 | `--surface-raised` | `--grey-700` |
@@ -209,9 +210,30 @@ only thing in the window he had ever asked to *keep* black was the menu.
 So the icon bars are **a rung off the window toward the ink**, which is the same
 direction every other surface in this section steps in and needs no second rule:
 on a dark scheme that is lighter — "grey instead of black", which is the ask —
-and on a light one it is darker. `--grey-700` and `--grey-150` are the two
-tables' version of that, and the live scheme's is the ladder's L3 rung, where
-`DesktopTheme::overridesFor` already puts `--surface-raised`.
+and on a light one it is darker.
+
+**How far off the window is JAN-509**, and it is the second time Jan has sized
+this by eye on the installed window. JAN-361 put the live scheme's bars on the
+ladder's **L3** rung and the dark table's on `--grey-700`, which on his
+near-black window is `#363636`; he has now looked at that and asked for the
+other direction — *"make the icon bars darker grey... make the borders in the
+tab darker grey"*. Both halves of that sentence are this one token, which is the
+point of §3.4's next paragraph, so they move together and cannot disagree.
+
+The live scheme drops to **L2**, `#282828` on his window. The dark table drops
+to `--grey-750`, which is a rung added for this: `--grey-800` is
+`--surface-panel`, so the obvious move would have put the band round a Studio
+group at dL\* **0.00** off the panel body inside it and re-opened the fault
+JAN-270, JAN-461 and JAN-503 were each a pass at. At `--grey-750` the bar is
+dL\* 4.88 off the panel, 8.98 off the chrome and 4.74 off `--surface-raised`,
+which stays on `--grey-700`.
+
+That last number is the one thing the JAN-361 note had to argue away and no
+longer does: the bars and the thing that opens *over* the bars used to share a
+rung on both the dark table and the live ladder, and now neither shares. A menu
+over a toolbar is a tone step off it, which is what every other row here means
+by a surface. The light table is unchanged — `--grey-150` is already the darker
+direction on a light scheme, and the rung below it is `--surface-sunken`.
 
 The same colour is what the band round a Studio group is drawn in, and that
 second half is what makes this a token rather than one more value: Jan asked for
@@ -239,7 +261,7 @@ against the bar above it *and* against the panel inside it.
 | --- | --- | --- | --- |
 | `--border-hard` | `--grey-300` | `#000000` | the flat seam between two regions |
 | `--border-strong` | `--grey-300` | `--grey-950` | region separators (toolbar/canvas, dock/canvas) |
-| `--border` | `--grey-200` | `#1a1e23` | the ladder's L2 rung; no longer drawn as a line |
+| `--border` | `--grey-200` | `#1a1e23` | the ladder's L1 rung since JAN-509; no longer drawn as a line |
 | `--border-subtle` | `--grey-150` | `--grey-700` | internal dividers — the menu separator, and nothing else |
 | `--border-focus` | `--accent` | `--accent` | 1px focus outline plus 2px offset halo |
 

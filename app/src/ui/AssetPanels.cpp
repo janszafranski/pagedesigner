@@ -19,26 +19,6 @@
 
 namespace {
 
-/** The specified width of a rail panel, or a sensible one if the
- *  specification has lost it. */
-int railWidth(const QString &name)
-{
-    if (const UiSpec::RailPanel *panel = UiSpec::railPanel(name))
-        if (panel->defaultWidth > 0)
-            return panel->defaultWidth;
-    return 420;
-}
-
-QToolButton *iconButton(QWidget *parent, const QString &icon, const QString &tip)
-{
-    auto *b = new QToolButton(parent);
-    b->setToolTip(tip);
-    b->setIcon(Icons::icon(icon));
-    const int side = Tokens::px(QStringLiteral("btn"), 26);
-    b->setFixedSize(side, side);
-    return b;
-}
-
 /** A button with words on it, for the ones whose label is the point — "Add to
  *  This Publication" is not an icon anybody would recognise. */
 QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &label)
@@ -57,95 +37,6 @@ constexpr int kMediumCell = 72; // §11.3's "72px cells"
 constexpr int kLargeCell = 112;
 
 } // namespace
-
-// ============================================================== RailOverlay
-
-RailOverlay::RailOverlay(QWidget *over, const QString &name, QWidget *content)
-    : QFrame(over)
-    , m_name(name)
-    , m_over(over)
-    , m_content(content)
-{
-    setObjectName(QStringLiteral("railOverlay:%1").arg(name));
-    setFrameShape(QFrame::StyledPanel);
-    setAutoFillBackground(true);
-
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-
-    auto *header = new QWidget(this);
-    auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(6, 4, 4, 4);
-    headerLayout->setSpacing(4);
-    auto *title = new QLabel(name, header);
-    QFont bold = title->font();
-    bold.setBold(true);
-    title->setFont(bold);
-    headerLayout->addWidget(title);
-    headerLayout->addStretch(1);
-
-    m_pin = iconButton(header, QStringLiteral("act-pin"),
-                       QStringLiteral("Pin — keep this open after inserting"));
-    m_pin->setCheckable(true);
-    m_pin->setObjectName(QStringLiteral("railPin:%1").arg(name));
-    headerLayout->addWidget(m_pin);
-
-    auto *close = iconButton(header, QStringLiteral("act-close"), QStringLiteral("Close"));
-    close->setObjectName(QStringLiteral("railClose:%1").arg(name));
-    connect(close, &QToolButton::clicked, this, &QWidget::hide);
-    headerLayout->addWidget(close);
-
-    layout->addWidget(header);
-    content->setParent(this);
-    layout->addWidget(content, 1);
-
-    // The overlay follows whatever it covers: a resize of the window must not
-    // leave a browser hanging off the edge of the canvas.
-    m_over->installEventFilter(this);
-    hide();
-}
-
-bool RailOverlay::isPinned() const
-{
-    return m_pin->isChecked();
-}
-
-void RailOverlay::setPinned(bool pinned)
-{
-    m_pin->setChecked(pinned);
-}
-
-void RailOverlay::reveal()
-{
-    layOut();
-    show();
-    raise();
-}
-
-void RailOverlay::usedOnce()
-{
-    // Unpinned, a browser closes once it has been used: you asked for one logo
-    // and now want the page back. Pinned, it stays, which is what you want
-    // when you are placing twenty.
-    if (!isPinned())
-        hide();
-}
-
-bool RailOverlay::eventFilter(QObject *watched, QEvent *event)
-{
-    if (watched == m_over && event->type() == QEvent::Resize && isVisible())
-        layOut();
-    return QFrame::eventFilter(watched, event);
-}
-
-void RailOverlay::layOut()
-{
-    if (!m_over)
-        return;
-    const int width = qMin(railWidth(m_name), qMax(220, m_over->width() - 120));
-    setGeometry(m_over->width() - width, 0, width, m_over->height());
-}
 
 // ============================================================== AssetsPanel
 

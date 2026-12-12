@@ -365,6 +365,8 @@
   <file>act-dock.svg</file>
   <file>act-collapse.svg</file>
   <file>act-expand.svg</file>
+  <file>act-send-left.svg</file>
+  <file>act-send-right.svg</file>
   <file>act-open-user-guide.svg</file>
   <file>act-resource-manager.svg</file>
   <file>act-anchor-properties.svg</file>

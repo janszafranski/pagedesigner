@@ -364,6 +364,8 @@
   {"name": "act-dock", "category": "act", "label": "Dock", "hint": "Put this panel back in the Studio."},
   {"name": "act-collapse", "category": "act", "label": "Collapse", "hint": "Shrink this section to its tab strip."},
   {"name": "act-expand", "category": "act", "label": "Expand", "hint": "Open this section again."},
+  {"name": "act-send-left", "category": "act", "label": "Move to the Left", "hint": "Move this section to the left of the window."},
+  {"name": "act-send-right", "category": "act", "label": "Move to the Right", "hint": "Move this section to the right of the window."},
   {"name": "act-open-user-guide", "category": "act", "label": "Open User Guide", "hint": "Open the full user guide."},
   {"name": "act-resource-manager", "category": "act", "label": "Resource Manager", "hint": "The pictures and fonts this publication uses."},
   {"name": "act-anchor-properties", "category": "act", "label": "Anchor Properties", "hint": "How the anchored object sits relative to its anchor."},

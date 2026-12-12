@@ -624,10 +624,31 @@ void CanvasView::fitPageToViewport()
         return;
     const double dpi = logicalDpiX() > 0 ? logicalDpiX() : 96.0;
     const double pad = 24.0;
-    const double zx = (viewport()->width() - pad) / (page.width() * dpi / 72.0);
-    const double zy = (viewport()->height() - pad) / (page.height() * dpi / 72.0);
-    m_zoom = qBound(kZoomMin, qMin(zx, zy), kZoomMax);
-    updateScrollBars();
+
+    // To a fixed point, because the fit changes its own input. `updateScrollBars()`
+    // decides each bar from the page at the new zoom, and taking a bar away gives
+    // the viewport that bar's extent back — so the one-pass fit was left short by
+    // exactly the bar it had just made unnecessary, with no way to notice.
+    //
+    // resizeEvent()'s `m_defaultZoomPending` re-fit does not cover it: that fires
+    // when the *view* is resized, and this is the **viewport** changing inside a
+    // view that stayed the same size. Measured on JAN-509 — a 350x495 page in a
+    // 388x571 viewport where the fit wanted 364 wide, 14px short, which is one
+    // bar's extent plus the pad's own rounding. It only showed up now because
+    // §11.1's fourth group narrows the canvas enough to change which bars the
+    // opening view needs; the fault is older than the group.
+    //
+    // Three passes, not `while`: each pass can only remove a bar it needed or add
+    // one it did not, so it settles in two in practice, and a bound is the
+    // difference between converging and oscillating in a paint path.
+    QSize was;
+    for (int pass = 0; pass < 3 && viewport()->size() != was; ++pass) {
+        was = viewport()->size();
+        const double zx = (viewport()->width() - pad) / (page.width() * dpi / 72.0);
+        const double zy = (viewport()->height() - pad) / (page.height() * dpi / 72.0);
+        m_zoom = qBound(kZoomMin, qMin(zx, zy), kZoomMax);
+        updateScrollBars();
+    }
     // Centre the *page*, not the scene. The scene is the page plus the
     // pasteboard all round it and is always bigger, so scrolling to the top of
     // the scene would leave the page hanging off the bottom of a window it

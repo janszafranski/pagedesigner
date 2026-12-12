@@ -719,7 +719,8 @@ QLabel#hintBar {
  * to the left (below, `#canvasArea`, and since JAN-503 that is the whole of
  * what is drawn there: the context bar's own seam and the Tools rail's are
  * gone), the Studio dock's own band to the right, the status bar's top below —
- * and the only line inside the canvas's own rect is the ruler's, which keeps it
+ * and since JAN-509 there is no line inside the canvas's own rect either: the
+ * ruler's was the last one and it went when the ruler took the bars' own grey
  * (`ui/Ruler.cpp`). An outline here on top of those was the doubled edge Jan
  * marked up. */
 CanvasView {
@@ -733,15 +734,31 @@ CanvasView {
  * top and left of the ruler block as a layout margin; this is what shows
  * through it.
  *
- * `--border-hard` and not the bars' own grey, which is what it was for one
- * build and measured wrong: a grey cap under a grey toolbar is not a cap, it is
- * a toolbar 4px taller. This is a seam between the chrome and the work, which
- * is the one thing `--border-hard` is for, and it widens the band the menu
- * bar's own underside already draws rather than introducing a fourth idea.
- * Against the grey bars it now reads; it would not have against the near-black
- * ones it was asked for on. */
+ * JAN-509 takes it to `--surface-toolbar`, and this is a reversal of the
+ * paragraph that used to sit here, so the old reasoning is kept rather than
+ * deleted: `--border-hard` was chosen because "a grey cap under a grey toolbar
+ * is not a cap, it is a toolbar 4px taller", as a seam between the chrome and
+ * the work.
+ *
+ * That is no longer available. It was measured on Jan's own session at
+ * uiScale 1.0 / iconSize 20 and it is the black band in his screencap: the
+ * bars came back #131213, the ruler #131213, and this cap #000000 in a 4px row
+ * between them — plus a 24px block of it where `RulerCorner` shows it through,
+ * because the corner paints no background of its own. Both are literally what
+ * he named: *"remove the lines on the icon bars"* and *"change the black bits
+ * on the ruler to the same colour grey"*. The card's acceptance test says item
+ * 3 is done only when there is **no darker row between the bar and what is
+ * under it**, and this was the darker row.
+ *
+ * So JAN-361's ask and JAN-509's cannot both be had. A cap that separates has
+ * to be darker than what it separates, and item 4 deliberately makes the ruler
+ * the bars' own grey — so any cap that reads is a line Jan has now asked three
+ * times to remove. JAN-509 is the later and explicit instruction and it wins;
+ * the cap stays 4px, so it is still air between the numerals and the icons,
+ * just not a drawn edge. Named to Staff Manager on the card rather than
+ * dropped silently, because it un-asks a thing JAN-361 was raised to get. */
 #canvasArea {
-    background: @border-hard;
+    background: @surface-toolbar;
 }
 
 /* A line until it is pointed at (tokens §5.2). The bar's extent is

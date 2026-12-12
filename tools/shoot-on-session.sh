@@ -3,7 +3,7 @@
 # it, without putting anything on a screen he is looking at.
 #
 #   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config]
-#                             [--cases]
+#                             [--click X,Y] [--cases]
 #
 #   --bin PATH     which binary to photograph. Default: the INSTALLED one in
 #                  the session's bin directory — the point of this script is
@@ -15,6 +15,12 @@
 #                  sanitised `PAGEdesigner.conf`. This is what you want: it
 #                  keeps his theme and drops the saved geometry, which is the
 #                  only reason the window can land on his monitor. See below.
+#   --click X,Y    click the left button at X,Y in the WINDOW's own coordinates
+#                  before shooting; repeatable, applied in order. Added on
+#                  JAN-504, which asks for a shot of a Studio block moved to
+#                  the left column — a state no launch arrives in, because the
+#                  only thing that produces it is a press on a button. Without
+#                  this the acceptance shot cannot be taken at all.
 #   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
 #
@@ -87,19 +93,28 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$here/tools/session-paths.sh"
 pd_resolve_session_paths "$here"
 BIN="$XDGS_BIN_DIR/pagedesigner"
+CLICKS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) CFG="$2"; shift 2 ;;
         --safe-config) SAFE_CFG=1; shift ;;
         --bin)    BIN="$2"; shift 2 ;;
+        --click)  CLICKS+=("$2"); shift 2 ;;
         --cases)  SUITE="$here/build/app/tests/tst_window"; shift ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) OUT="$1"; shift ;;
     esac
 done
-[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--cases]" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--click X,Y] [--cases]" >&2; exit 2; }
 [ -x "$BIN" ] || { echo "no such binary: $BIN" >&2; exit 2; }
 command -v grim >/dev/null || { echo "grim is not installed; no way to capture the output" >&2; exit 2; }
+if [ ${#CLICKS[@]} -gt 0 ]; then
+    # uinput, so the pointer really moves and the click really lands — there is
+    # no per-window input injection on Wayland, which is the whole reason this
+    # needs a daemon. `ydotoold` runs in Jan's session; it is not something
+    # this script may start.
+    command -v ydotool >/dev/null || { echo "--click needs ydotool, which is not installed" >&2; exit 2; }
+fi
 
 SHOT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/shoot-on-session.XXXXXX")
 
@@ -302,6 +317,51 @@ if [ "$win_mon" != "$hl_id" ]; then
     exit 5
 fi
 echo "window is on $HL (monitor id $win_mon)"
+
+# --- the clicks, if any (JAN-504) -------------------------------------------
+#
+# `ydotool` writes to uinput, so a click is global: it lands wherever the
+# pointer is, in the compositor's own coordinate space, with no way to address a
+# window. That is the same class of hazard the two refusals above exist for, and
+# it is answered the same way — every point is translated out of the window's
+# coordinates and then checked to be inside the headless output's rectangle
+# before anything is pressed. A `--click` whose arithmetic came out over one of
+# Jan's monitors would click one of HIS windows, so it is refused rather than
+# clamped: an off-by-a-dock-width is a bug in the caller, and silently moving
+# the press somewhere that happens to be safe would hide it and photograph the
+# wrong thing.
+if [ ${#CLICKS[@]} -gt 0 ]; then
+    [ -S "${YDOTOOL_SOCKET:-$XDG_RUNTIME_DIR/.ydotool_socket}" ] || {
+        echo "--click needs ydotoold; no socket at ${YDOTOOL_SOCKET:-$XDG_RUNTIME_DIR/.ydotool_socket}" >&2
+        exit 6
+    }
+    read -r win_x win_y < <(j clients | python3 -c \
+        "import json,sys
+c=next(c for c in json.load(sys.stdin)
+       if c['class']=='pagedesigner' and c.get('pid')==$APP_PID)
+print(c['at'][0], c['at'][1])")
+    read -r hl_x hl_y hl_w hl_h < <(j monitors | python3 -c \
+        "import json,sys
+m=next(m for m in json.load(sys.stdin) if m['name']=='$HL')
+print(m['x'], m['y'], m['width'], m['height'])")
+    echo "window at $win_x,$win_y; $HL is ${hl_w}x${hl_h} at $hl_x,$hl_y"
+    for spot in "${CLICKS[@]}"; do
+        gx=$(( win_x + ${spot%,*} ))
+        gy=$(( win_y + ${spot#*,} ))
+        if [ "$gx" -lt "$hl_x" ] || [ "$gy" -lt "$hl_y" ] \
+           || [ "$gx" -ge $(( hl_x + hl_w )) ] || [ "$gy" -ge $(( hl_y + hl_h )) ]; then
+            echo "REFUSING TO CLICK: window point $spot is $gx,$gy, which is outside" >&2
+            echo "$HL (${hl_w}x${hl_h} at $hl_x,$hl_y) — that press would land on Jan's desktop." >&2
+            exit 6
+        fi
+        echo "click $spot -> $gx,$gy"
+        ydotool mousemove --absolute -x "$gx" -y "$gy"
+        sleep 0.4
+        # 0xC0 is ydotool's "left button down then up".
+        ydotool click 0xC0
+        sleep 1
+    done
+fi
 
 grim -o "$HL" "$OUT"
 echo "wrote $OUT"

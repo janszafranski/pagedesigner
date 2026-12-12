@@ -340,30 +340,32 @@ void theWindow(Guide &g)
 
     g.section(QStringLiteral("The Studio"));
     g.prose(QStringLiteral(
-        "The right-hand dock holds its panels in three groups, each a tab strip. The "
-        "docks are collapsible, detachable and re-dockable, and the arrangement is "
-        "remembered — <b>View ▸ Workspace</b> has three built-in arrangements and as "
+        "The property panels are in three groups down the <b>right</b> edge, each a tab "
+        "strip, and the three asset browsers are a fourth group down the <b>left</b>. "
+        "Groups are collapsible and re-dockable — the <b>&lt;</b> and <b>&gt;</b> on a "
+        "group's own header move it between the two columns — and the arrangement is "
+        "remembered: <b>View ▸ Workspace</b> has three built-in arrangements and as "
         "many of your own as you save."));
     QVector<QStringList> panels;
-    for (const UiSpec::DockGroup &group : UiSpec::dockGroups())
-        panels.append({escape(group.group), escape(group.tabs.join(QStringLiteral(" · ")))});
+    for (const UiSpec::DockGroup &group : UiSpec::dockGroups()) {
+        panels.append({QStringLiteral("%1 (%2)")
+                           .arg(escape(group.group),
+                                group.side == Qt::LeftDockWidgetArea
+                                    ? QStringLiteral("left")
+                                    : QStringLiteral("right")),
+                       escape(group.tabs.join(QStringLiteral(" · ")))});
+    }
     for (const UiSpec::DockGroup &group : UiSpec::bottomDockGroups()) {
         panels.append({QStringLiteral("Bottom dock (%1)").arg(escape(group.group)),
                        escape(group.tabs.join(QStringLiteral(" · ")))});
     }
-    for (const UiSpec::RailPanel &rail : UiSpec::railPanels()) {
-        panels.append({escape(rail.panel),
-                       QStringLiteral("%1, %2px")
-                           .arg(escape(rail.opensAs))
-                           .arg(rail.defaultWidth)});
-    }
     g.table({QStringLiteral("Where"), QStringLiteral("Panels")}, panels);
     g.note(QStringLiteral(
-        "<b>Assets, Gallery and How To open over the canvas</b> rather than in the "
-        "dock, and each can be pinned. Three browsers each wanting 420px would make "
-        "the dock too wide for the page. Unpinned, a browser closes once you have "
-        "inserted something; pinned, it stays — which is what you want when you are "
-        "placing twenty."));
+        "<b>Assets, Gallery and How To are the left-hand group</b>, and it is there "
+        "when you first open the application rather than something to drag into place. "
+        "They are browsers rather than property sheets and each wants 420px, which is "
+        "more than the right-hand column has — so they have a column of their own, and "
+        "no property panel is any narrower for it. They stay open until you close them."));
 }
 
 void theMenus(Guide &g)

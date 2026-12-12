@@ -188,6 +188,11 @@ bool load(QString *error)
         g.defaultHeight = m.hasMatch() ? m.captured(1).toInt() : 0;
         for (const QJsonValue &t : o.value(QStringLiteral("tabs")).toArray())
             g.tabs.append(t.toString());
+        // Anything but "left" is the right-hand column, which is what the three
+        // groups predating JAN-509's left one had always silently been.
+        g.side = o.value(QStringLiteral("side")).toString() == QLatin1String("left")
+                     ? Qt::LeftDockWidgetArea
+                     : Qt::RightDockWidgetArea;
         g_dockGroups.append(g);
     }
 
