@@ -13,6 +13,9 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QResizeEvent>
+#include <QScrollBar>
+#include <QShowEvent>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -35,6 +38,19 @@ QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &lab
 constexpr int kSmallCell = 48;
 constexpr int kMediumCell = 72; // §11.3's "72px cells"
 constexpr int kLargeCell = 112;
+
+/** How long the Assets search box waits before rebuilding the grid.
+ *
+ *  Long enough that a word typed at speed is one rebuild rather than one per
+ *  character, short enough that a pause reads as an answer and not as a wait.
+ *  JAN-541: with Jan's packs attached a match of a few hundred assets is
+ *  hundreds of thumbnails redrawn on the GUI thread, and it stuttered under
+ *  his fingers. */
+constexpr int kSearchDelayMs = 150;
+
+/** Set on a grid cell once its thumbnail has been asked for, so that coming
+ *  back past it costs a rect test and nothing else. */
+constexpr int kDrawnRole = Qt::UserRole + 1;
 
 } // namespace
 
@@ -90,6 +106,13 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     // Dragging onto the page is what parity K asks for; the canvas reads the
     // key off the MIME data the list provides.
     m_grid->setDragEnabled(true);
+    // Cells draw as they come into view, so the two things that change what is
+    // in view say so. `rangeChanged` is the one that covers the grid being
+    // given its width — a dock's panel is laid out after it is built.
+    connect(m_grid->verticalScrollBar(), &QScrollBar::valueChanged, this,
+            [this] { drawCells(); });
+    connect(m_grid->verticalScrollBar(), &QScrollBar::rangeChanged, this,
+            [this] { drawCells(); });
     layout->addWidget(m_grid, 1);
 
     m_caption = new QLabel(this);
@@ -145,7 +168,15 @@ AssetsPanel::AssetsPanel(QWidget *parent)
             fillGrid();
         }
     });
-    connect(m_search, &QLineEdit::textChanged, this, [this] { fillGrid(); });
+
+    // Typing is a stream of edits and not one question: `textChanged` fires
+    // per character and `fillGrid()` rebuilds every thumbnail in the matched
+    // set, so the grid follows the pause rather than the keystroke (JAN-541).
+    m_searchDelay = new QTimer(this);
+    m_searchDelay->setSingleShot(true);
+    m_searchDelay->setInterval(kSearchDelayMs);
+    connect(m_searchDelay, &QTimer::timeout, this, [this] { fillGrid(); });
+    connect(m_search, &QLineEdit::textChanged, this, [this] { m_searchDelay->start(); });
     connect(m_pack, &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
     connect(m_cellSize, &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
     connect(m_grid, &QListWidget::currentItemChanged, this, [this] {
@@ -205,20 +236,28 @@ int AssetsPanel::shownCount() const
     return m_grid->count();
 }
 
+int AssetsPanel::searchDelayMs()
+{
+    return kSearchDelayMs;
+}
+
+Asset::Item AssetsPanel::itemFor(const QString &key) const
+{
+    if (!Asset::isPublicationDesign(key))
+        return Asset::item(key);
+    // This publication's own designs are not in the library: they are made
+    // from what is on its pages and are only this publication's.
+    for (const Asset::Item &one : Asset::publicationDesigns(m_publication)) {
+        if (one.key == key)
+            return one;
+    }
+    return {};
+}
+
 Asset::Item AssetsPanel::currentItem() const
 {
     const QListWidgetItem *item = m_grid->currentItem();
-    if (!item)
-        return {};
-    const QString key = item->data(Qt::UserRole).toString();
-    if (Asset::isPublicationDesign(key)) {
-        for (const Asset::Item &one : Asset::publicationDesigns(m_publication)) {
-            if (one.key == key)
-                return one;
-        }
-        return {};
-    }
-    return Asset::item(key);
+    return item ? itemFor(item->data(Qt::UserRole).toString()) : Asset::Item();
 }
 
 QStringList AssetsPanel::insertCurrent()
@@ -274,6 +313,10 @@ void AssetsPanel::fillPacks()
 
 void AssetsPanel::fillGrid()
 {
+    // Whatever asked for this fill has just answered the pending keystroke
+    // too, so the delayed one is dropped rather than refilling behind it.
+    m_searchDelay->stop();
+
     const int cell = m_cellSize->currentIndex() == 0
         ? kSmallCell
         : (m_cellSize->currentIndex() == 2 ? kLargeCell : kMediumCell);
@@ -291,6 +334,10 @@ void AssetsPanel::fillGrid()
     const QString was = m_grid->currentItem()
         ? m_grid->currentItem()->data(Qt::UserRole).toString()
         : QString();
+    // Adding a cell moves the scroll range, which is one of the things that
+    // asks for the visible cells to be drawn — so the fill does its own asking
+    // once, at the end, instead of being interrupted 646 times.
+    m_filling = true;
     m_grid->clear();
     for (const Asset::Item &item : items) {
         if (!pack.isEmpty() && item.pack != pack)
@@ -300,22 +347,70 @@ void AssetsPanel::fillGrid()
         cellItem->setToolTip(QStringLiteral("%1 · %2 · %3")
                                  .arg(item.name, item.pack,
                                       Asset::categoryName(item.category)));
-        const QImage thumbnail = Asset::isPublicationDesign(item.key)
-            ? Asset::preview(Asset::design(item, m_publication), QSize(cell, cell), false)
-            : Asset::thumbnail(item, QSize(cell, cell));
-        if (!thumbnail.isNull())
-            cellItem->setIcon(QIcon(QPixmap::fromImage(thumbnail)));
         if (item.key == was)
             m_grid->setCurrentItem(cellItem);
     }
     if (!m_grid->currentItem() && m_grid->count() > 0)
         m_grid->setCurrentRow(0);
+    m_filling = false;
+    drawCells();
     if (m_grid->count() == 0) {
         m_caption->setText(search.isEmpty()
                                ? QStringLiteral("Nothing in %1 yet.")
                                      .arg(Asset::categoryName(m_category))
                                : QStringLiteral("Nothing matches “%1”.").arg(search));
         m_insert->setEnabled(false);
+    }
+}
+
+void AssetsPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    drawCells();
+}
+
+void AssetsPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    drawCells();
+}
+
+void AssetsPanel::drawCells()
+{
+    if (m_filling)
+        return;
+
+    // Graphics is 646 cells with Jan's packs attached and the grid shows about
+    // twenty of them. Drawing all 646 was 0.85 s of JPEG XR decoding before
+    // the window could map — for 626 pictures nobody was looking at — so a
+    // cell's thumbnail is drawn when the cell comes into view and not when it
+    // is listed (JAN-541). A pack cell scrolled away and back does not pay
+    // twice either: `Packs::preview()` keeps what it decodes.
+    //
+    // A page of cells either side as well: scrolling by a row should not be
+    // the first time the row below is thought about.
+    const QSize cell = m_grid->gridSize();
+    const QRect view =
+        m_grid->viewport()->rect().adjusted(0, -cell.height(), 0, cell.height());
+    for (int row = 0; row < m_grid->count(); ++row) {
+        QListWidgetItem *cellItem = m_grid->item(row);
+        if (cellItem->data(kDrawnRole).toBool())
+            continue;
+        if (!m_grid->visualItemRect(cellItem).intersects(view))
+            continue;
+
+        // Asked for once, whatever comes back: a cell with no thumbnail to be
+        // had is not a cell to try again on every scroll.
+        cellItem->setData(kDrawnRole, true);
+        const Asset::Item item = itemFor(cellItem->data(Qt::UserRole).toString());
+        if (item.isNull())
+            continue;
+        const QSize box = m_grid->iconSize();
+        const QImage thumbnail = Asset::isPublicationDesign(item.key)
+            ? Asset::preview(Asset::design(item, m_publication), box, false)
+            : Asset::thumbnail(item, box);
+        if (!thumbnail.isNull())
+            cellItem->setIcon(QIcon(QPixmap::fromImage(thumbnail)));
     }
 }
 

@@ -96,7 +96,15 @@ QString helperPath();
  *  One helper process per root, not one per pack: the browser needs the whole
  *  library before it can draw its first cell, and 40 Python start-ups to get
  *  it would be most of a second. Cached against the roots, so a drive being
- *  mounted is noticed on the next call that finds a new one. */
+ *  mounted is noticed on the next call that finds a new one.
+ *
+ *  **And kept between runs**, in the user's cache directory, against the size
+ *  and modification time of every pack under the roots. Reading it is 828 XML
+ *  parts parsed in Python — 1.2–2.6 s over Jan's two discs — and it was the
+ *  largest single cost of opening a window, which cannot show its Assets
+ *  panel without it (JAN-541). A pack added, replaced or removed makes the
+ *  kept catalogue stale and it is read again; a cache file that is missing or
+ *  unreadable costs only the walk it was saving. */
 const QVector<Entry> &entries();
 
 /** The entries in @a category, in pack then catalogue order. */
@@ -123,11 +131,18 @@ Design design(const Entry &entry);
  *  the honest one: it is what the artwork looks like, drawn by the
  *  application that made it. Falls back to rendering the design when the
  *  thumbnail cannot be decoded, which on a machine with no jxrlib is every
- *  one of them (`Pic::JxrDecode::isSupported()`). */
+ *  one of them (`Pic::JxrDecode::isSupported()`).
+ *
+ *  **Kept, within a bound.** The panel asks for the same thumbnails over and
+ *  over — every keystroke in the search box refills the grid, and so does
+ *  every return to a category — so what comes back is held against
+ *  `(key, size)` up to a fixed number of bytes, oldest out first. The second
+ *  fill of a category costs nothing, and nothing is held that the bound does
+ *  not allow (JAN-541). */
 QImage preview(const Entry &entry, const QSize &size);
 
-/** Forget the catalogue and the kept designs. For the tests, and for an
- *  archive that has just been plugged in. */
+/** Forget the catalogue, the kept designs and the kept previews. For the
+ *  tests, and for an archive that has just been plugged in. */
 void forget();
 
 } // namespace Packs

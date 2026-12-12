@@ -260,34 +260,76 @@ struct Listing
     quint32 offset = 0;
 };
 
-QVector<Listing> listing(const QByteArray &zip)
+/** @a length bytes of @a file at @a offset, or nothing where the file does not
+ *  reach that far — which is how a truncated archive, or a header that lies
+ *  about a size, is refused rather than read past.
+ *
+ *  Reading where a member lies rather than holding the whole archive is the
+ *  point of this reader (JAN-541). Everything a lookup needs is at the end of
+ *  the file — the end record, then the central directory — so a member costs
+ *  three seeks and a few kilobytes. `read()` used to take the whole file in
+ *  for *every* member it was asked for, and the Asset Browser asks once per
+ *  grid cell: the 20 cells of Jan's 11 MB `Backgrounds/Contemporary.ppack`
+ *  read 220 MB to extract 20 thumbnails of about 5 KB each. */
+QByteArray at(QFile &file, qint64 offset, int length)
+{
+    if (offset < 0 || length <= 0 || offset + length > file.size())
+        return {};
+    if (!file.seek(offset))
+        return {};
+    return file.read(length);
+}
+
+/** What the end-of-central-directory record says about the directory. */
+struct Where
+{
+    qint64 offset = -1;
+    int size = 0;
+    int count = 0;
+};
+
+/** The end record, found by searching backwards from the end of @a file.
+ *
+ *  It is the last thing in a ZIP, but it may have a comment after it and so
+ *  there is no offset to seek to. The comment's length is sixteen bits, which
+ *  bounds the search — and so the read — at 64 KB. */
+Where directoryOf(QFile &file)
+{
+    const int span = int(qMin<qint64>(file.size(), 22 + 0xffff));
+    const QByteArray tail = at(file, file.size() - span, span);
+    for (int i = tail.size() - 22; i >= 0; --i) {
+        if (get32(tail, i) != 0x06054b50)
+            continue;
+        Where where;
+        where.count = get16(tail, i + 10);
+        where.size = int(get32(tail, i + 12));
+        where.offset = qint64(get32(tail, i + 16));
+        return where;
+    }
+    return {};
+}
+
+/** @a file's central directory, as the entries it lists. */
+QVector<Listing> listing(QFile &file)
 {
     QVector<Listing> out;
-    // The end-of-central-directory record is the last thing in the file, and
-    // it may have a comment after it, so it is searched for backwards.
-    int end = -1;
-    for (int at = zip.size() - 22; at >= 0 && at > zip.size() - 65558; --at) {
-        if (get32(zip, at) == 0x06054b50) {
-            end = at;
-            break;
-        }
-    }
-    if (end < 0)
+    const Where where = directoryOf(file);
+    if (where.offset < 0)
         return out;
+    const QByteArray directory = at(file, where.offset, where.size);
 
-    const int count = get16(zip, end + 10);
-    int at = int(get32(zip, end + 16));
-    for (int i = 0; i < count && at > 0 && at + 46 <= zip.size(); ++i) {
-        if (get32(zip, at) != 0x02014b50)
+    int cursor = 0;
+    for (int i = 0; i < where.count && cursor + 46 <= directory.size(); ++i) {
+        if (get32(directory, cursor) != 0x02014b50)
             break;
         Listing entry;
-        entry.method = get16(zip, at + 10);
-        entry.packed = get32(zip, at + 20);
-        entry.raw = get32(zip, at + 24);
-        const int nameLength = get16(zip, at + 28);
-        const int extraLength = get16(zip, at + 30);
-        const int commentLength = get16(zip, at + 32);
-        entry.offset = get32(zip, at + 42);
+        entry.method = get16(directory, cursor + 10);
+        entry.packed = get32(directory, cursor + 20);
+        entry.raw = get32(directory, cursor + 24);
+        const int nameLength = get16(directory, cursor + 28);
+        const int extraLength = get16(directory, cursor + 30);
+        const int commentLength = get16(directory, cursor + 32);
+        entry.offset = get32(directory, cursor + 42);
         // The name ends at the first NUL, if there is one before the length
         // the header gives. A ZIP name is a counted string and has no business
         // carrying a terminator — but Serif's asset packs write one anyway:
@@ -299,26 +341,26 @@ QVector<Listing> listing(const QByteArray &zip)
         // empty member and is exactly how JAN-532's pack thumbnails came to
         // cost a helper process each. Python's `zipfile` truncates here too,
         // which is why `tools/ppack-read.py` and this reader disagreed.
-        QByteArray name = zip.mid(at + 46, nameLength);
+        QByteArray name = directory.mid(cursor + 46, nameLength);
         const int terminator = name.indexOf('\0');
         if (terminator >= 0)
             name.truncate(terminator);
         entry.name = QString::fromUtf8(name);
         out.append(entry);
-        at += 46 + nameLength + extraLength + commentLength;
+        cursor += 46 + nameLength + extraLength + commentLength;
     }
     return out;
 }
 
-QByteArray payload(const QByteArray &zip, const Listing &entry)
+QByteArray payload(QFile &file, const Listing &entry)
 {
-    const int local = int(entry.offset);
-    if (local < 0 || local + 30 > zip.size() || get32(zip, local) != 0x04034b50)
+    const QByteArray header = at(file, entry.offset, 30);
+    if (get32(header, 0) != 0x04034b50)
         return {};
-    const int nameLength = get16(zip, local + 26);
-    const int extraLength = get16(zip, local + 28);
-    const int start = local + 30 + nameLength + extraLength;
-    const QByteArray packed = zip.mid(start, int(entry.packed));
+    const int nameLength = get16(header, 26);
+    const int extraLength = get16(header, 28);
+    const QByteArray packed = at(file, qint64(entry.offset) + 30 + nameLength + extraLength,
+                                 int(entry.packed));
     if (entry.method == 0)
         return packed;
     if (entry.method != 8)
@@ -326,15 +368,15 @@ QByteArray payload(const QByteArray &zip, const Listing &entry)
     return rawInflate(packed, int(entry.raw));
 }
 
-QByteArray slurp(const QString &path, QString *error)
+bool openToRead(QFile &file, QString *error)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = QStringLiteral("%1 could not be read: %2").arg(path, file.errorString());
-        return {};
+    if (file.open(QIODevice::ReadOnly))
+        return true;
+    if (error) {
+        *error = QStringLiteral("%1 could not be read: %2")
+                     .arg(file.fileName(), file.errorString());
     }
-    return file.readAll();
+    return false;
 }
 
 } // namespace
@@ -342,28 +384,36 @@ QByteArray slurp(const QString &path, QString *error)
 QStringList names(const QString &path, QString *error)
 {
     QStringList out;
-    for (const Listing &entry : listing(slurp(path, error)))
+    QFile file(path);
+    if (!openToRead(file, error))
+        return out;
+    for (const Listing &entry : listing(file))
         out << entry.name;
     return out;
 }
 
 QByteArray read(const QString &path, const QString &name)
 {
-    const QByteArray zip = slurp(path, nullptr);
-    for (const Listing &entry : listing(zip))
+    QFile file(path);
+    if (!openToRead(file, nullptr))
+        return {};
+    for (const Listing &entry : listing(file)) {
         if (entry.name == name)
-            return payload(zip, entry);
+            return payload(file, entry);
+    }
     return {};
 }
 
 QHash<QString, QByteArray> readAll(const QString &path, QString *error)
 {
     QHash<QString, QByteArray> out;
-    const QByteArray zip = slurp(path, error);
-    for (const Listing &entry : listing(zip)) {
+    QFile file(path);
+    if (!openToRead(file, error))
+        return out;
+    for (const Listing &entry : listing(file)) {
         if (entry.name.endsWith(QLatin1Char('/')))
             continue;
-        out.insert(entry.name, payload(zip, entry));
+        out.insert(entry.name, payload(file, entry));
     }
     return out;
 }

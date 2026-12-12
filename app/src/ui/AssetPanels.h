@@ -11,6 +11,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QTimer;
 class QToolButton;
 class QTreeWidget;
 class QVBoxLayout;
@@ -46,6 +47,9 @@ public:
     Asset::Category category() const { return m_category; }
     /** How many cells the grid is showing — the test reads it. */
     int shownCount() const;
+    /** How long typing waits before the grid is rebuilt (JAN-541). The test
+     *  reads it so it does not have to hard-code the same number. */
+    static int searchDelayMs();
     /** The item under the cursor, or a null one. */
     Asset::Item currentItem() const;
     /** Put the current item on the page. Returns the ids it made, or the ids
@@ -55,6 +59,14 @@ public:
 
 public Q_SLOTS:
     void refresh();
+
+protected:
+    /** Both are the grid being given a different number of cells to show, and
+     *  the ones now in view are the ones to draw. A panel in a dock tab is
+     *  laid out after it is built and shown after that again, so neither of
+     *  these has happened yet when the constructor fills the grid. */
+    void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 Q_SIGNALS:
     /** Something was inserted: the window selects it, and an unpinned overlay
@@ -72,6 +84,13 @@ Q_SIGNALS:
 private:
     void fillPacks();
     void fillGrid();
+    /** Draw the thumbnails of the cells that are in view and have not been
+     *  drawn yet. Called when the grid is filled, scrolled or resized —
+     *  listing a cell is cheap and decoding its picture is not (JAN-541). */
+    void drawCells();
+    /** The library item @a key names, or this publication's own design where
+     *  it names one of those. */
+    Asset::Item itemFor(const QString &key) const;
 
     QTreeWidget *m_tree = nullptr;
     QListWidget *m_grid = nullptr;
@@ -80,6 +99,12 @@ private:
     QComboBox *m_cellSize = nullptr;
     QToolButton *m_insert = nullptr;
     QLabel *m_caption = nullptr;
+    /** Restarted by every keystroke, so a word typed at speed rebuilds the
+     *  grid once instead of once per character. */
+    QTimer *m_searchDelay = nullptr;
+    /** True while `fillGrid()` is listing cells, when the scroll range is
+     *  moving under it and `drawCells()` would run per cell added. */
+    bool m_filling = false;
 
     Asset::Category m_category = Asset::Category::Graphics;
     QPointer<Doc::Publication> m_publication;

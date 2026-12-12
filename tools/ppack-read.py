@@ -89,6 +89,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -1142,6 +1143,23 @@ def is_web(path: Path) -> bool:
     return False
 
 
+def _one_pack(path: Path) -> tuple[str, str, object]:
+    """One pack, decided and catalogued: what it is, its path, and the rest.
+
+    Split out of `library()` so that a worker process can be handed one, which
+    means it must not take or return anything that cannot be pickled — plain
+    dicts and strings, which is all `catalogue()` produces.
+    """
+    from serif.serifxml import SerifXMLError
+
+    if is_web(path):
+        return ("web", str(path), None)
+    try:
+        return ("pack", str(path), catalogue(path))
+    except (SerifXMLError, zipfile.BadZipFile, OSError) as error:
+        return ("unreadable", str(path), str(error))
+
+
 def library(root: Path) -> dict:
     """Every in-scope pack under @a root, each with its catalogue.
 
@@ -1150,21 +1168,34 @@ def library(root: Path) -> dict:
     start-ups. The web packs are reported by name rather than silently
     dropped — "not for this application" is a different answer from "not
     there".
-    """
-    from serif.serifxml import SerifXMLError
 
-    found = [p for suffix in PACK_SUFFIXES for p in root.rglob(f"*{suffix}")]
+    **The packs are read in parallel**, because this is the slowest thing the
+    browser waits for and the one that cannot be skipped: over Jan's two discs
+    it is 828 XML parts parsed, measured at 1.2–2.6 s, and `AssetsPanel`
+    cannot fill its grid until the whole library is in (JAN-541). One pack is
+    independent of every other, which is what makes it safe to divide. The
+    answer is assembled in sorted path order whatever order the workers finish
+    in, so two walks of one disc give the same catalogue and the same keys.
+    """
+    found = sorted(p for suffix in PACK_SUFFIXES for p in root.rglob(f"*{suffix}"))
+    try:
+        with concurrent.futures.ProcessPoolExecutor() as pool:
+            read = list(pool.map(_one_pack, found))
+    except (OSError, NotImplementedError):
+        # No pool to be had — a sandbox with no shared memory, or one CPU.
+        # Slower, and the same answer.
+        read = [_one_pack(path) for path in found]
+
     packs = []
     web = []
     unreadable = []
-    for path in sorted(found):
-        if is_web(path):
-            web.append(str(path))
-            continue
-        try:
-            packs.append(catalogue(path))
-        except (SerifXMLError, zipfile.BadZipFile, OSError) as error:
-            unreadable.append({"path": str(path), "error": str(error)})
+    for kind, path, rest in read:
+        if kind == "web":
+            web.append(path)
+        elif kind == "pack":
+            packs.append(rest)
+        else:
+            unreadable.append({"path": path, "error": rest})
     return {
         "root": str(root),
         "packs": packs,
