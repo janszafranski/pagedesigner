@@ -1407,6 +1407,15 @@ void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
     QVERIFY(sheet.open(QIODevice::ReadOnly | QIODevice::Text));
     const QString qss = QString::fromUtf8(sheet.readAll());
 
+    // What the sheet *does*, with what it *says about itself* taken out. The
+    // check below is "this selector is not in the sheet", and the rule it
+    // guards carries a comment naming the selector it must not be — so read
+    // against the raw file that check fails on its own explanation. Strip the
+    // comments once, here, rather than wording the prose around the grep.
+    QString rules = qss;
+    rules.remove(QRegularExpression(QStringLiteral("/\\*.*?\\*/"),
+                                    QRegularExpression::DotMatchesEverythingOption));
+
     const auto bodyOf = [&qss](const QString &rule) {
         const int at = qss.indexOf(rule);
         if (at < 0)
@@ -1443,12 +1452,12 @@ void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
     // the sheet. That would take the A4, Millimetres and Master A drop-downs in
     // the very bar this rule is about off `--surface-field` and off the edge
     // they have because they sit over the page rather than against chrome.
-    QVERIFY2(!qss.contains(QStringLiteral("QToolBar QAbstractItemView")),
+    QVERIFY2(!rules.contains(QStringLiteral("QToolBar QAbstractItemView")),
              "app.qss styles QToolBar QAbstractItemView as a descendant, which also "
              "catches a combo popup opened from a toolbar — it has to be `QToolBar > "
              "QAbstractItemView`");
-    QVERIFY2(qss.indexOf(QStringLiteral("QComboBox QAbstractItemView {"))
-                 < qss.indexOf(QStringLiteral("QToolBar > QAbstractItemView {")),
+    QVERIFY2(rules.indexOf(QStringLiteral("QComboBox QAbstractItemView {"))
+                 < rules.indexOf(QStringLiteral("QToolBar > QAbstractItemView {")),
              "the combo popup rule moved after the toolbar view rule; if the toolbar rule "
              "is ever widened back to a descendant selector, order is what decides which "
              "one a toolbar combo's popup gets");
