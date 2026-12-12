@@ -741,10 +741,23 @@ QSplitter::handle:hover {
 
 /* --------------------------------------------------------------- status bar */
 
+/* JAN-535, Jan: *"remove the black row across the base of the window, directly
+ * above text there"*. That row was this seam — 2px of `--border-hard`, measured
+ * `#000000` at y 1046-1047 across the full 1862px of his window, sitting
+ * directly above `Pointer / Layer 1 / Master A`.
+ *
+ * The comment at `#hintBar` below said this seam could stay "because the bar
+ * under it is still `--surface-chrome` and the seam is what tells the two
+ * apart". That was wrong about which of the two does the telling. Once the hint
+ * bar went grey the tone step already separates the rows — `--surface-toolbar`
+ * `#272627` against `--surface-chrome` `#0d0d0d` on his scheme — and the seam
+ * was a third colour darker than either of the surfaces it ran between, which
+ * is the same fault removed from the icon bars, the ruler and `#canvasArea`'s
+ * cap. No line: the two tones are the edge. */
 QStatusBar {
     background: @surface-chrome;
     color: @text-muted;
-    border-top: @@seam solid @border-hard;
+    border-top: 0;
 }
 
 QStatusBar::item {
@@ -775,8 +788,8 @@ QStatusBar QLabel {
  * darker row this card has had removed three times now — from the icon bars
  * (item 3), from the ruler (item 4) and from `#canvasArea`'s cap — and it is
  * the same fault each time: an edge drawn in the one colour the surface beside
- * it is not. The status bar below keeps its own seam, because the bar under it
- * is still `--surface-chrome` and the seam is what tells the two apart. */
+ * it is not. The status bar below has since lost its seam too, for the same
+ * reason — see the note above `QStatusBar`. */
 QLabel#hintBar {
     background: @surface-toolbar;
     color: @text-muted;
