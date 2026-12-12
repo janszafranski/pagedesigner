@@ -26,3 +26,10 @@ build-*/
 # Testing/Temporary/CTestCostData.txt (JAN-446). Anchored like `/out/`: a bare
 # `Testing/` would also swallow a future app/src/Testing/.
 /Testing/
+
+# Python bytecode. The helpers in tools/ are run as programs and leave none,
+# but anything that imports one as a module does — and the install source
+# guard counts an untracked file as a modification, so a stray `__pycache__`
+# makes `install.sh --check` report every install off the tree as dirty.
+__pycache__/
+*.pyc

@@ -24,11 +24,13 @@ A `.wpack` is a Zip. Inside it are
     a pack is web artwork or vector artwork, without parsing an object tree.
   * `_bin_images/` or `images/` — the bitmaps, overwhelmingly JPEG XR.
 
-What this tool does **not** do is translate an asset into a `Design`. That is
-the port, and whether it should happen is a scope call and not an engineering
-one (docs/CARRY-OVER.md §3.2): 107 of the 120 packs on Jan's disk carry
-WebPlus's own `Web*` classes, and section 3 of that document excludes the web
-document model.
+What this tool does **not** do is translate an asset into a `Design`.
+`tools/ppack-read.py` does that (JAN-532) — this one answers the question that
+came first and still comes first, which is what a pack *is* before anything is
+read out of it. Keeping the survey separate is what makes it able to report a
+pack the reader excludes: 111 of the 120 `.wpack` and 48 of the 79 `.ppack` on
+Jan's disk carry `Web*` classes, and section 3 of docs/CARRY-OVER.md excludes
+the web document model.
 
 The clean-room rules hold here as they do for `.ppp` (docs/CLEAN-ROOM.md):
 the pack is opened read-only, nothing is written beside it, and no Serif

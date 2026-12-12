@@ -295,6 +295,39 @@ One piece is not obtainable: the two `ESD_PagePlusContent_*` content packs are
 0-byte placeholders in every copy on the drive, so they are not part of this
 corpus. `installers/README.md` records it.
 
+#### Built, on JAN-532 — and what the corpus turned out to hold
+
+The reader exists: `tools/ppack-read.py` translates a pack asset into an
+`Asset::Design`, `app/src/asset/Packs.h` offers them to the Asset Browser, and
+`docs/FORMATS.md` §4.3 is the format note. Three of the seven categories
+receive them — Graphics, Backgrounds and Picture Frames — and a machine
+without Jan's archive has no pack items rather than a grid of cells it cannot
+draw.
+
+Converting all 40 packs corrected one number in the table above. **1,102 was
+every `.xml` member**, which is what `tools/wpack-read.py` counts, and that
+includes each pack's `Root.xml`, `summary.xml` and `resources.xml`, the nine
+WebPlus packs' per-asset `resources/*.xml`, and the 20 `pp-settings` parts
+that hold document settings rather than artwork. The **placeable** assets —
+the ones with an object tree that becomes something on a page — are **828**:
+
+| | packs | placeable assets | objects they become |
+| --- | --- | --- | --- |
+| PagePlus X8 `.ppack` | 31 | 663 | 15,839 |
+| WebPlus X8 `.wpack` | 9 | 165 | 2,793 |
+| **in scope** | **40** | **828** | **18,632** |
+
+By category: 646 Graphics, 93 Backgrounds, 89 Picture Frames. Two of the nine
+WebPlus packs are worth naming. `Separators/Separators.wpack` holds nothing
+but `pp-settings` and so contributes none at all; and `Picture Frames.wpack`
+files its nine picture frames under `pp-layouts`, the directory the theme
+packs use for drop-on-page layout blocks, so the category is taken from what
+the asset holds rather than from the directory Serif filed it in.
+
+Every one of the 828 converts, with no errors and no empty designs. Fifteen
+records in the whole corpus have no model here and are named rather than
+dropped — `docs/FORMATS.md` §4.3 lists them.
+
 #### A citation corrected while measuring
 
 JAN-245 §3 reads "the JPEG XR decode path so template pictures are real and
