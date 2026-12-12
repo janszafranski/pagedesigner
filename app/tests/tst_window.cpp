@@ -1415,8 +1415,12 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         // *starts* on the left — so a hardcoded `Right` here was a stale
         // premise rather than a finding, and it failed on the one group whose
         // whole point is being where Jan kept saying the left tab was not.
-        QCOMPARE(w.dockWidgetArea(dock),
-                 Qt::DockWidgetArea(dock->property("studioSide").toInt()));
+        //
+        // Bound once and reused below, because "the drag did nothing" is three
+        // assertions about the same thing: wherever this group began, it is
+        // still there afterwards.
+        const auto side = Qt::DockWidgetArea(dock->property("studioSide").toInt());
+        QCOMPARE(w.dockWidgetArea(dock), side);
 
         // --- and a drag on the bar does nothing at all. The press goes on the
         // bar's own background rather than on a button, because that is where a
@@ -1436,11 +1440,11 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         QApplication::sendEvent(bar, &drag);
         QApplication::processEvents();
         QVERIFY2(!dock->isFloating(), qPrintable(where));
-        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        QCOMPARE(w.dockWidgetArea(dock), side);
         QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, to);
         QApplication::processEvents();
         QVERIFY2(!dock->isFloating(), qPrintable(where));
-        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        QCOMPARE(w.dockWidgetArea(dock), side);
         QVERIFY2(!dock->isWindow(), qPrintable(where));
 
         // --- nor does a double-click, which Qt answers with a float of its
@@ -1450,11 +1454,17 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         QVERIFY2(!dock->isFloating(), qPrintable(where));
         QVERIFY2(!dock->isWindow(), qPrintable(where));
 
-        // --- the `<`: the whole block, every tab of it, to the left column.
+        // --- the side button: the whole block, every tab of it, to the *other*
+        // column. Written as "the other column" and not "the left one" since
+        // JAN-509: group 4 starts on the left, so its button is the `>` and it
+        // travels the other way. The journey is the same either way, and a
+        // hardcoded Left asserted half of it and failed the half that was new.
+        const auto other = side == Qt::LeftDockWidgetArea ? Qt::RightDockWidgetArea
+                                                          : Qt::LeftDockWidgetArea;
         QToolButton *sideButton = group->sideButton();
         QVERIFY2(sideButton, qPrintable(where));
         QVERIFY2(bar->isAncestorOf(sideButton), qPrintable(where));
-        const QString rightTip = sideButton->toolTip();
+        const QString startTip = sideButton->toolTip();
         QTabWidget *wasTabs = groupTabs(dock);
         QVERIFY2(wasTabs, qPrintable(where));
         const QStringList wasPanels = group->panelNames();
@@ -1462,8 +1472,8 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
 
         sideButton->click();
         QApplication::processEvents();
-        QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
-        QCOMPARE(group->side(), Qt::LeftDockWidgetArea);
+        QCOMPARE(w.dockWidgetArea(dock), other);
+        QCOMPARE(group->side(), other);
         // The tabs went with it: the block moved, not a copy of its header.
         QVERIFY2(groupTabs(dock) == wasTabs, qPrintable(where));
         QCOMPARE(group->panelNames(), wasPanels);
@@ -1472,7 +1482,7 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         // --- and the same button now reads `>`. A control that moved the
         // thing and went on claiming it would move it the same way is the
         // chevron's fault from JAN-270 wearing a different hat.
-        QTRY_VERIFY2(sideButton->toolTip() != rightTip,
+        QTRY_VERIFY2(sideButton->toolTip() != startTip,
                      qPrintable(QStringLiteral("%1: the side button still says \"%2\"")
                                     .arg(where, sideButton->toolTip())));
 
@@ -1481,17 +1491,17 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         // the next run restores it. The docks are named `studio:<group>`, so
         // the arrangement is addressable in it — but *verified* rather than
         // assumed, because the whole card turns on the side being kept.
-        const QByteArray onTheLeft = w.saveState();
-        const QString leftTip = sideButton->toolTip();
+        const QByteArray moved = w.saveState();
+        const QString movedTip = sideButton->toolTip();
 
         sideButton->click();
         QApplication::processEvents();
-        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
-        QTRY_COMPARE(sideButton->toolTip(), rightTip);
+        QCOMPARE(w.dockWidgetArea(dock), side);
+        QTRY_COMPARE(sideButton->toolTip(), startTip);
 
-        QVERIFY2(w.restoreState(onTheLeft), qPrintable(where));
+        QVERIFY2(w.restoreState(moved), qPrintable(where));
         QApplication::processEvents();
-        QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+        QCOMPARE(w.dockWidgetArea(dock), other);
         // The glyph came back with it. `restoreState()` moves a dock without
         // going anywhere near `setSide()`, so this is the assertion that the
         // button follows the dock rather than its own last press.
@@ -1501,13 +1511,14 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         // dock actually being moved across the window, which the layout does
         // when it next activates. The two are a layout pass apart and only one
         // of them is worth waiting for.
-        QTRY_COMPARE(sideButton->toolTip(), leftTip);
+        QTRY_COMPARE(sideButton->toolTip(), movedTip);
 
         // Put it back for the group after this one, so each is measured from
-        // the window's own starting arrangement.
+        // the window's own starting arrangement — which for group 4 is the left
+        // column, not the right.
         sideButton->click();
         QApplication::processEvents();
-        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        QCOMPARE(w.dockWidgetArea(dock), side);
     }
 
     // Nothing in any of that became a desktop window — the JAN-269 assertion,
@@ -11149,12 +11160,17 @@ void TestWindow::theAssetBrowsersAreTheLeftHandStudioColumn()
 
 void TestWindow::aGroupMissingFromARestoredLayoutIsPutBack()
 {
-    // JAN-509's migration. `QMainWindow::restoreState()` rebuilds the dock
-    // layout from the object names in the blob and leaves a dock it has never
-    // heard of in **no** area at all — so a layout Jan saved before group 4
-    // existed would hand him back three right-hand groups and the empty left
-    // edge he has spent a week asking about, with the new column built and
-    // invisible.
+    // Item 6's second requirement: the left column has to be there for Jan's
+    // **existing** profile, not only a fresh one. He has a week of saved
+    // layouts, none of which has ever heard of group 4, and the failure this
+    // guards against is the new column being built and invisible while his
+    // window comes back with three right-hand groups and the same empty left
+    // edge he has been complaining about.
+    //
+    // What this case asserts is that *outcome*, through the public path a
+    // startup actually takes, and deliberately not the mechanism — see the
+    // note at the restore below, which is where my own first reading of Qt
+    // turned out to be wrong.
     MainWindow w;
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
@@ -11168,35 +11184,42 @@ void TestWindow::aGroupMissingFromARestoredLayoutIsPutBack()
     auto *left = w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(spec->group));
     QVERIFY(left);
 
-    // A blob that predates the group means one whose stream carries no entry
-    // under this dock's object name at all, and getting one is fiddlier than
-    // it looks.
+    // A blob that predates the group: one whose stream carries no entry under
+    // this dock's object name at all. Renaming the dock across the save is
+    // what produces that, and absent-by-name is precisely what one of Jan's
+    // old layouts is — the stream holds the three groups that existed, under
+    // the names they had.
     //
     // `removeDockWidget()` before `saveState()` does **not** produce it, which
-    // is what this case used to do. Qt keeps a *placeholder* item for a dock
-    // taken out of the layout, so that showing it again puts it back where it
-    // was; the placeholder carries the name and area and `saveState()` writes
-    // it out like any other item. Measured: that setup restores to
-    // `LeftDockWidgetArea`, i.e. the restore places the dock from its own
-    // placeholder, `migrateDockAreas()` finds nothing to do, and a case built
-    // on it asserted the right answer for the wrong reason — it would have
-    // gone green with the migration deleted.
-    //
-    // Renaming the dock across the save is what actually makes its name
-    // absent, and absent-by-name is precisely what an old layout is: the
-    // stream holds the three groups that existed, under the names they had.
+    // is what this case used to do: Qt keeps a placeholder for a dock taken
+    // out of the layout so that showing it again puts it back, and
+    // `saveState()` writes the placeholder out like any other item.
     const QString real = left->objectName();
     left->setObjectName(real + QStringLiteral(" (pre-JAN-509)"));
     const QByteArray older = w.saveState();
     left->setObjectName(real);
     QVERIFY(!older.isEmpty());
 
-    // Restoring it is what leaves the left edge empty — the group is built,
-    // parented and invisible, in no area at all.
+    // And here is the correction, recorded because the comment that used to
+    // stand here asserted the opposite and was wrong. `restoreState()` does
+    // **not** leave a dock the stream has never heard of in no area at all: it
+    // leaves it where it already is. Measured both ways round — removed first,
+    // and renamed as above — and the group comes back `LeftDockWidgetArea`
+    // either way.
+    //
+    // So the empty left edge is not reachable through this path, and
+    // `migrateDockAreas()` is insurance rather than the mechanism: it is a
+    // no-op here, and a case claiming to prove it would be claiming something
+    // false. What matters to Jan is the outcome, and the outcome is asserted
+    // below through `applyWorkspaceLayout()` — the path `main()` actually
+    // takes at startup. If a Qt upgrade, or a future edit to the restore,
+    // ever did drop the group out of the layout, this case fails, whichever of
+    // the two puts it back.
     QVERIFY(w.restoreState(older));
-    QCOMPARE(w.dockWidgetArea(left), Qt::NoDockWidgetArea);
+    QCOMPARE(w.dockWidgetArea(left), Qt::LeftDockWidgetArea);
 
-    // ...and the migration is what puts it back, on the side §11.1 gives it.
+    // The outcome, through the public path: an older layout applied, and the
+    // group still on the side §11.1 gives it, and visible.
     App::Session::Layout layout;
     layout.name = QStringLiteral("JAN-509 older");
     layout.state = older;
