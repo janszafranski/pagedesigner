@@ -626,14 +626,27 @@ QAbstractItemView::item:selected {
  * `--surface-field` is the right colour for a field **on a panel**, where a
  * sunken well says "type here". In a toolbar there is nothing to sink into:
  * the surface it is cut out of is the bar, so the bar is what it wears. A
- * descendant selector outranks the bare `QAbstractItemView` above, the same way
+ * two-part selector outranks the bare `QAbstractItemView` above, the same way
  * the combo popup does.
+ *
+ * **`>` and not a descendant selector, and that is not a style preference.**
+ * `QToolBar QAbstractItemView` would also match *a combo box popup opened from
+ * a toolbar*: Qt parents the popup container on the combo box, so the ancestor
+ * walk reaches the bar. It ties with `QComboBox QAbstractItemView` above on
+ * specificity and wins by being the later rule — which would take the A4,
+ * Millimetres and Master A drop-downs in this very bar off `--surface-field`
+ * and off their edge. The popup keeps that edge for the reason given up there:
+ * it sits over the page, not against another chrome surface.
+ *
+ * The child selector reaches what it is meant to and nothing else, because
+ * `widgetForControl()` parents a toolbar control on the bar itself and
+ * `sized()` does not wrap it — the gallery really is a direct child.
  *
  * This is a colour, not a layout change: the gallery is still there, still that
  * size, and still fills with schemes when there are any. That it is 855px of
  * nothing when there are none is a separate fault and has its own card — zone D
  * wants a drop-down of schemes, not an inline gallery in a 24px slot. */
-QToolBar QAbstractItemView {
+QToolBar > QAbstractItemView {
     background: @surface-toolbar;
     border: 0;
 }

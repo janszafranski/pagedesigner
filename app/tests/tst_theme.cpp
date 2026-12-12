@@ -1416,7 +1416,7 @@ void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
 
     for (const QString &rule : {QStringLiteral("QLabel#hintBar {"),
                                 QStringLiteral("QWidget[studioTitle=\"true\"], #floatTitle {"),
-                                QStringLiteral("QToolBar QAbstractItemView {")}) {
+                                QStringLiteral("QToolBar > QAbstractItemView {")}) {
         const QString body = bodyOf(rule);
         QVERIFY2(!body.isEmpty(),
                  qPrintable(QStringLiteral("app.qss has no `%1` rule").arg(rule)));
@@ -1434,6 +1434,24 @@ void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
                                            "times to be rid of:%2")
                                 .arg(rule, body)));
     }
+
+    // And that last rule is a **child** selector, which is load-bearing rather
+    // than tidy. `QToolBar QAbstractItemView` also matches a combo box popup
+    // opened from a toolbar — Qt parents the popup container on the combo, so
+    // the ancestor walk reaches the bar — and it ties with
+    // `QComboBox QAbstractItemView` on specificity and wins by being later in
+    // the sheet. That would take the A4, Millimetres and Master A drop-downs in
+    // the very bar this rule is about off `--surface-field` and off the edge
+    // they have because they sit over the page rather than against chrome.
+    QVERIFY2(!qss.contains(QStringLiteral("QToolBar QAbstractItemView")),
+             "app.qss styles QToolBar QAbstractItemView as a descendant, which also "
+             "catches a combo popup opened from a toolbar — it has to be `QToolBar > "
+             "QAbstractItemView`");
+    QVERIFY2(qss.indexOf(QStringLiteral("QComboBox QAbstractItemView {"))
+                 < qss.indexOf(QStringLiteral("QToolBar > QAbstractItemView {")),
+             "the combo popup rule moved after the toolbar view rule; if the toolbar rule "
+             "is ever widened back to a descendant selector, order is what decides which "
+             "one a toolbar combo's popup gets");
 
     // The status bar is the *second* of his two rows and it deliberately does
     // not move: he named the first line only, and a pair of rows both wearing
