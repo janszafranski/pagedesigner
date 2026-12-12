@@ -46,6 +46,23 @@ if(PAGEDESIGNER_BUILD_APP)
     set_tests_properties(windowless-options PROPERTIES TIMEOUT 300)
 endif()
 
+# What the install stamp's `state:` is asked about: the files this installer
+# copies, and not the whole repository. Its own test and not a case inside
+# install-destinations, because it needs neither a build nor an install — it
+# asks the guard about throwaway repositories of its own, which is seconds
+# against that test's forty minutes, and the failure it catches is one that was
+# live for every install off a repository with any work in flight in it
+# (JAN-488).
+#
+# Gated on PAGEDESIGNER_BUILD_APP for its last assertion only: the scope the
+# `cmake --install` path will run with is baked into app/cmake_install.cmake at
+# configure time, and that file is what it compares install.sh against.
+if(PAGEDESIGNER_BUILD_APP)
+    add_test(NAME install-scope
+             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/install-scope-test.sh
+                     ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+endif()
+
 # The installer, driven end to end into a throwaway tree: --where, install,
 # --check (passing and failing), and uninstall. The thing under test is
 # *where* it puts things — an installer that trusts $HOME installs an
