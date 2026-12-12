@@ -134,11 +134,11 @@ void setCurrentLayout(const QString &name);
 // ------------------------------------------- where the welcome surface sits
 
 /** Where the Startup Assistant was left, in the canvas area's own
- *  coordinates — §14.1, amended by JAN-452.
+ *  coordinates — §14.1, amended by JAN-452 and again by JAN-509.
  *
- *  Null until somebody has moved or resized it, which is the signal to work
- *  the default out from where the page is instead
- *  (`StartupAssistant::placeClearOfPage()`). It is remembered here rather
+ *  Null until somebody has moved or resized it, which is the signal to put it
+ *  in the middle of the canvas area instead
+ *  (`StartupAssistant::placeCentred()`). It is remembered here rather
  *  than in `Preferences` because it is the state of the window, like a
  *  workspace layout, and not a thing the Options dialog offers to change. */
 QRect assistantPlace();
