@@ -527,7 +527,11 @@ bool MainWindow::showStartupAssistant()
     // default rather than the 960×620 its constructor chose.
     const QSize want = assistant.size();
 
-    auto *panel = new FloatingPanel(assistant.windowTitle(), &assistant, m_canvasArea);
+    // JAN-453 split FloatingPanel's identity from the text its title bar shows.
+    // The welcome screen is not a dock group, so the two are the same string —
+    // which is exactly what the single argument used to mean here.
+    auto *panel = new FloatingPanel(assistant.windowTitle(), assistant.windowTitle(), &assistant,
+                                    m_canvasArea);
     // There is no dock for the welcome screen to go back into; Close is the
     // only thing its title bar has to offer, and it means "Not now".
     panel->dockButton()->hide();
