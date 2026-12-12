@@ -54,6 +54,8 @@ set(APP_SOURCES
     src/asset/PagePlusPack.h
     src/asset/Templates.cpp
     src/asset/Templates.h
+    src/app/Build.cpp
+    src/app/Build.h
     src/app/Collection.cpp
     src/app/Collection.h
     src/app/DesktopTheme.cpp
@@ -68,6 +70,8 @@ set(APP_SOURCES
     src/app/Options.h
     src/app/Session.cpp
     src/app/Session.h
+    src/app/SuiteTheme.cpp
+    src/app/SuiteTheme.h
     src/app/Update.cpp
     src/app/Update.h
     src/colour/Cms.cpp
@@ -269,7 +273,9 @@ set(APP_SOURCES
     src/ui/StudioDock.cpp
     src/ui/StudioDock.h
     src/ui/Ruler.cpp
-    src/ui/Ruler.h)
+    src/ui/Ruler.h
+    src/ui/SizingReadout.cpp
+    src/ui/SizingReadout.h)
 
 add_library(pagedesigner-core STATIC ${APP_SOURCES})
 target_include_directories(pagedesigner-core PUBLIC src)
@@ -492,6 +498,13 @@ target_link_libraries(guidegen PRIVATE pagedesigner-core)
 qt_add_executable(surfacedump ${CMAKE_SOURCE_DIR}/tools/surfacedump/main.cpp)
 target_link_libraries(surfacedump PRIVATE pagedesigner-core)
 
+# shootreadout — the sizing readout (JAN-369), held open so the session can
+# photograph it. Here for surfacedump's reason, and not in ALL for the same one:
+# it links `pagedesigner-core` so the drag happens on this build's canvas, and
+# it is an instrument run by `tools/shoot-readout.py` rather than a build step.
+qt_add_executable(shootreadout ${CMAKE_SOURCE_DIR}/tools/shootreadout/main.cpp)
+target_link_libraries(shootreadout PRIVATE pagedesigner-core)
+
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
 # fails when they are stale, which is the same bargain the spec and the icons
@@ -580,7 +593,34 @@ install(FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg
 #
 # A DESTDIR build is stamped too, deliberately: the package then carries the
 # commit it was built from, which is the same question one step removed.
+#
+# INSTALL_SOURCE_SCOPE is the paths that reach an installed build, and it is
+# what the stamp's `state:` is asked about: the whole repository is the wrong
+# question, where the answer is no almost always and so says nothing — an edit
+# to `README.md` or to a test had `--check` report that the installed files
+# "are not necessarily that commit's" about files that provably were (JAN-488).
+# The list is packaging/installed-paths, shared with `install.sh` so the two
+# install paths cannot drift apart. Read at configure time because
+# `cmake --install` runs the install script with no CMake context of its own,
+# and absent from a stripped source tree — in which case it stays empty and the
+# guard asks the whole tree, which is what it did before this was here.
+set(ISG_SCOPE "")
+if(EXISTS ${CMAKE_SOURCE_DIR}/packaging/installed-paths)
+    # ENCODING UTF-8 is not decoration. Without it `file(STRINGS)` reads the
+    # file the way `strings(1)` does — runs of printable ASCII — and every
+    # comment line in it broke at its em-dash, so the half after the dash
+    # arrived here as a line of its own with no `#` on it and went into the
+    # scope as a path.
+    file(STRINGS ${CMAKE_SOURCE_DIR}/packaging/installed-paths ISG_SCOPE_LINES
+         ENCODING UTF-8)
+    foreach(isg_line IN LISTS ISG_SCOPE_LINES)
+        if(NOT isg_line MATCHES "^[ \t]*(#|$)")
+            string(APPEND ISG_SCOPE "${isg_line}\n")
+        endif()
+    endforeach()
+endif()
 install(CODE "
+set(ENV{INSTALL_SOURCE_SCOPE} \"${ISG_SCOPE}\")
 execute_process(
     COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
             --record \"${CMAKE_SOURCE_DIR}\"

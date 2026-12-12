@@ -63,7 +63,7 @@ rendering its own content — a font list showing each face in that face, a styl
 list showing each style formatted — and a `combo` that renders its rows in the
 chrome font is a different control, not a styling detail.
 
-**Panel controls.** Panels get six more, because a 272px-wide body can hold
+**Panel controls.** Panels get six more, because a 320px-wide body can hold
 two-dimensional controls a 32px row cannot. They are panel-only: none of them
 may appear on a toolbar.
 
@@ -80,7 +80,7 @@ may appear on a toolbar.
 | `compound` | a named cluster of the above whose internal layout is specified where it is used | per use |
 
 `check` and `seg` exist so that a boolean or a short word-choice inside a
-272px panel is not forced to invent a glyph. A `tgl` and a `radio` on a toolbar
+320px panel is not forced to invent a glyph. A `tgl` and a `radio` on a toolbar
 must be iconic because there is no room for a label; in a panel there is, and
 "Keep With Next" as a checkbox is clearer than any 16px drawing of the idea.
 Neither may appear on a toolbar.
@@ -122,7 +122,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ▣ just a… PAGEdesigner — untitled-1.pagc                      ─  □  ✕       │ 30  title bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 24  menu bar
+│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 48  menu bar
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ [new][open][save]│[pdf][print][preview]│[cut][copy][paste]│[undo][redo]│[⌕] │ 32  Standard
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -131,7 +131,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 │ CONTEXT TOOLBAR — swaps completely per selection type, then per active tool  │ 32  context toolbar
 ├────┬────────────────────────────────────────────────────────┬────────────────┤
 │    │ ░░░░░░░░░░░░░░░ horizontal ruler ░░░░░░░░░░░░░░░░░░░░░ │ ╔════════════╗ │ 20  ruler
-│ ▣  ├──┬─────────────────────────────────────────────────────┤ ║ Pages │Lay…║ │ 24  tab strip
+│ ▣  ├──┬─────────────────────────────────────────────────────┤ ║ Pages │Lay…║ │ 28  tab strip
 │ ▣▸ │▓▓│                                                     │ ╟────────────╢ │
 │ ▣  │▓▓│   ┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐  bleed      │ ║  group 1   ║ │
 │ ▣  │▓▓│   │ ┌───────────────────────────────┐ │             │ ╚════════════╝ │
@@ -148,11 +148,11 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ├────┴──┴─────────────────────────────────────────────────────┴────────────────┤
 │ ═════════════════ bottom dock grip (collapsed) ══════════════════════════════│ 12
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 24  status bar
+│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 28  status bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 22  hint bar
+│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 26  hint bar
 └──────────────────────────────────────────────────────────────────────────────┘
-  34      20                                                        272
+  34      20                                                        320
 tool rail v.ruler                                                 Studio dock
 ```
 
@@ -161,7 +161,7 @@ tool rail v.ruler                                                 Studio dock
 | Region | Size | Resizable | Collapsible | Notes |
 | --- | --- | --- | --- | --- |
 | Title bar | 30 h | — | — | frameless; grows to 56 to host the Publications tab strip when more than one publication is open |
-| Menu bar | 24 h | — | — | |
+| Menu bar | 48 h | — | — | double height (JAN-461); items centred in it |
 | Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | |
 | Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned |
 | Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned |
@@ -170,10 +170,10 @@ tool rail v.ruler                                                 Studio dock
 | Horizontal ruler | 20 h | — | yes (Ctrl+R) | |
 | Vertical ruler | 20 w | — | yes (Ctrl+R) | |
 | Canvas | flex | — | — | min 320×240 before the dock is forced to collapse |
-| Studio dock | 272 w | 220–480 | yes → 26 rail | right edge |
+| Studio dock | 320 w | 260–480 | yes → 26 rail | right edge; 272 until JAN-461, where four 14px tab labels stopped fitting |
 | Bottom dock | 148 h | 96 – 50% of canvas | yes → 12 grip | hosts Chart Data and the WritePlus preview |
-| Status bar | 24 h | — | no | |
-| Hint bar | 22 h | — | yes (Tools ▸ Options) | |
+| Status bar | 28 h | — | no | |
+| Hint bar | 26 h | — | yes (Tools ▸ Options) | |
 
 Minimum window **1024 × 700**. At 1280 × 800 the canvas viewport is
 **974 × 582** with the bottom dock collapsed, which shows an A4 portrait page
@@ -198,8 +198,8 @@ some of them do not.
 
 ## 3. Menu bar
 
-24px tall, 11px text, 8px horizontal padding per item. Alt-accelerators on the
-underlined letter. Menus are 24px rows with a 20px left gutter for the
+48px tall, 14px text, 8px horizontal padding per item. Alt-accelerators on the
+underlined letter. Menus are 28px rows with a 24px left gutter for the
 check/icon column and right-aligned shortcut text in `--text-muted`.
 
 Read the Contents column as a `·`-separated sequence. `—` is a separator.
@@ -1322,8 +1322,8 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 
 ### 11.1 Structure
 
-272px wide at the right edge, between the context toolbar and the status bar.
-Three stacked **groups**, each with its own 24px tab strip and its own body.
+320px wide at the right edge, between the context toolbar and the status bar.
+Three stacked **groups**, each with its own 28px tab strip and its own body.
 A group's height is user-draggable; group 3 takes the remainder.
 
 | Group | Default height | Tabs |
@@ -1331,6 +1331,15 @@ A group's height is user-draggable; group 3 takes the remainder.
 | **Group 1** | 212px | Pages · Layers · Preflight |
 | **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align |
 | **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes |
+
+**Group 1, 2 and 3 are how this document refers to them, not what they are
+called on screen.** A group's header names the panels it is holding — "Pages ·
+Layers · Preflight" — taken from its own tab strip and recomputed when that
+changes, so closing Preflight from View ▸ Studio drops it from the header and a
+group with nothing left in it reads "No panels". As many whole names as fit, in
+strip order, with `+n` for the rest; never a name cut mid-word. The numbers
+survive as the groups' identity, which is what the saved layouts of §12.5 and
+the object names are keyed on (JAN-453).
 
 The **bottom dock** is 148px tall across the canvas width, collapsed to its
 12px grip by default:
@@ -1340,7 +1349,7 @@ The **bottom dock** is 148px tall across the canvas width, collapsed to its
 | **Publication** | Chart Data · Charts · Images | collapsed |
 
 Three panels live on the Studio's own 26px rail instead of in a group, because
-each is a browser that wants more than 272px and is used in bursts rather than
+each is a browser that wants more than 320px and is used in bursts rather than
 continuously:
 
 | Panel | Opens as | Default width |
@@ -1353,7 +1362,7 @@ continuously:
 
 ### 11.2 Tab strip
 
-- 24px tall, `--surface-sunken`. Tabs are icon-plus-label at 272px and
+- 28px tall, `--surface-sunken`. Tabs are icon-plus-label at 320px and
   icon-only below 240px.
 - The current tab is `--surface-panel` with no bottom border, so it reads as
   continuous with the body beneath it.
@@ -1871,26 +1880,52 @@ Workspace ▸ Save Layout adds the user's own.
 
 ### 12.6 A group has a visible edge
 
-Each Studio group is drawn inside a 1px `--border-subtle` outline, and the seam
-the dock layout drags between two of them is a `--surface-sunken` trough.
+Each Studio group is drawn inside a `--region-seam` band of `--border-hard` —
+4px of flat joinery, black on a dark scheme and a mid tone of the scheme's own
+on a light one — and the seam the dock layout drags between two of them is the
+same band, going `--accent` under the pointer to say it is grabbable.
 
 **This is a deliberate exception to the flat look's "no border anywhere in the
 ladder"** (`app/src/app/Flat.h`, JAN-204's flat spec). It is recorded here
-rather than argued again each time it comes up: Jan asked three times for an
+rather than argued again each time it comes up: Jan has asked four times for an
 edge he could see round a panel, and tone alone was not telling two stacked
-panels apart on his scheme. GRAPHICartist took the same exception first
-(JAN-270) and this is the carried version of it, so the two applications in the
-suite do not disagree about what a panel looks like.
+panels apart on his scheme.
 
-It stays *inside* the ladder rather than escaping it. `--border-subtle` is a
-tone step off the surface, not a drawn line, which is the condition the flat
-guard measures (`app/tests/tst_theme.cpp`, `chromeHasNoGradient`): a hairline
-two rungs off its surface would read as a box drawn round the thing, and that
-is the look the flat spec replaced. Checked in both schemes.
+The first three answers tried to honour the ladder, drawing the edge as a 1px
+`--border-subtle` hairline (JAN-270). **That is what JAN-461 rejected**, with
+the screenshot marked up: a tone step is two or three L*, and a 1px line of it
+across a 272px panel, against a near-black desk, is not an edge. The exception
+is now an exception to the ladder as well as to the rule — `--border-hard` sits
+off the end of it rather than on a rung — and it is bounded by being
+*structural*: a seam separates two **regions** of the window, and only the
+Studio groups, the chrome bars, the canvas surround and the things that float
+over them have one. No control has a border; `--border`, `--border-subtle` and
+`--border-strong` are unchanged and still inside the ladder the flat guard
+measures (`app/tests/tst_theme.cpp`, `chromeHasNoGradient`), and since JAN-461's
+second pass nothing in `app.qss` draws them as a line at rest —
+`noControlIsOutlinedAtRest` is what holds that.
+
+**Off the ladder is not the same as black**, and the second pass is where that
+was settled. The band was a literal `#000000` in both themes for one release,
+which is right on Jan's near-black scheme and is the old-fashioned look on a
+light one: black joinery on near-white chrome is an *outlined* window, which is
+the thing this whole specification is a rejection of. So the band is `SeamMinDL`
+below the chrome, away from the paper — on a dark scheme there is no headroom
+that way and it stays `#000000`, unchanged; on a light one it lands on a mid
+tone carrying the scheme's own hue. `Flat::seamColour` is the run-time half and
+`--border-hard`'s two values in the borders table of `docs/DESIGN-TOKENS.md`
+are the static one.
+
+What makes the band legible rather than a hole is the desk: on a dark scheme the
+pasteboard is lifted to a dark grey and is no longer the scheme's near-black,
+enforced at run time by `Flat::SeamMinDL`. On a light one the desk is already
+pinned near the paper by the page edge, so it is the band that moves instead.
+Only one of the two can be paid on any one scheme; `Flat::SeamReadDL` is what
+has to hold on both, and `theDeskIsMeasuredAgainstThePage` measures it.
 
 Qt reserves no layout space for a stylesheet border on a `QDockWidget`, so the
-outline is drawn on a wrapper inside it (`#dockGroup`) which carries the 1px
-margin the paint needs. The same spelling is used for a float.
+band is drawn on a wrapper inside it (`#dockGroup`) which carries the matching
+margin. The same spelling is used for a float.
 
 ---
 
@@ -2053,7 +2088,7 @@ phase.
 
 | # | Window | Opened from | Phase | Shape |
 | --- | --- | --- | --- | --- |
-| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14) |
+| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / My Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14). *My Templates* is the Python app's sixth route rather than X9's: a folder the user points somewhere himself, shown as his own folder tree, with unset, missing and empty each saying so (JAN-285) |
 | 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, **publication scale**, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
@@ -2262,7 +2297,7 @@ a faithful page-layout application should too.
 
 JAN-166 lists both among the Studio panels. In the guides they are a dialog
 reached from the Tools menu (x5. 19, 162) and they behave like dialogs — a
-long modal task, run occasionally, needing more than 272px. They are specified
+long modal task, run occasionally, needing more than 320px. They are specified
 as §14.4 and §14.20. If either should be a panel, it is a small change to
 §11.1 and a note on the umbrella task; it is called out here so the
 difference from the issue text is deliberate and visible rather than an
@@ -2277,8 +2312,8 @@ added to the table without touching this spec.
 
 ### 16.7 Rail overlay for Assets, Gallery and How To
 
-Three browsers that each want 320–420px cannot live in a 272px dock without
-making the dock too wide for the canvas. They open as pinnable overlays
+Three browsers that each want 400px and up cannot live in the Studio dock
+without making it too wide for the canvas. They open as pinnable overlays
 instead — the same decision GRAPHICartist made for its Images panel, for the
 same reason.
 

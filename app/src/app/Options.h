@@ -4,6 +4,7 @@
 #include "../doc/Publication.h"
 #include "../doc/Units.h"
 
+#include <QList>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -23,6 +24,19 @@
 // file Jan already has. Renaming either would bring the application up
 // factory-fresh with his preferences still on disk and no longer found.
 namespace App {
+
+/** The icon sizes §14.26's Appearance page offers, and the only ones the
+ *  loader will accept. One list, because when the dialog's choices and the
+ *  loader's validation were two separate literals a size added to one and not
+ *  the other was silently rewritten back to the default on the next launch.
+ *
+ *  It stops at 24 and that is a constraint rather than a preference: `--btn` is
+ *  28px, sized round a 20px icon with 8px of air, and an icon larger than the
+ *  button it sits in is clipped. The control for a bigger *window* is the
+ *  Accessibility page's interface scale, which moves the button and the text
+ *  with the icon. `tst_theme`'s `theIconSizePreferenceReplacesTheToken` holds
+ *  this list against `--btn`. */
+inline const QList<int> kIconSizes = {16, 20, 24};
 
 /** The twelve details §14.12 collects, in its three groups. A global detail
  *  is the machine's — "my own address" — and is substituted into a
@@ -62,6 +76,17 @@ struct Preferences
     int recentCount = 10;
     /** Offer the How To panel on the first run of a new version. */
     bool showHowTo = true;
+    /** The folder the Startup Assistant's **My Templates** route shows: a
+     *  folder of the user's own, holding bought PagePlus `.ppp` libraries or
+     *  publications saved out of this application. Empty means never chosen,
+     *  which the route says rather than showing an empty list.
+     *
+     *  Its settings key is `templatesFolder` — the name the Python
+     *  PAGEdesigner wrote (`pagecreator.py:9923`), deliberately, because both
+     *  applications share one `PAGEdesigner.conf` and a key read under the
+     *  name it was written under needs no migration at the swap. It is the one
+     *  line of the JAN-279 table that answers itself. */
+    QString myTemplatesFolder;
 
     // --- Saving ----------------------------------------------------------
     bool autosave = true;
@@ -79,13 +104,23 @@ struct Preferences
     // --- Appearance ------------------------------------------------------
     /** "system", "light" or "dark". Anything else is read as "system". */
     QString theme = QStringLiteral("system");
-    /** 16, 20 or 24 — the Tools rail's and the toolbars' icon size. */
-    int iconSize = 16;
+    /** 16, 20, 24 or 32 — the Tools rail's and the toolbars' icon size.
+     *
+     *  This *is* the `--icon` metric: `main.cpp` puts it into `Tokens` before
+     *  the first window, so the default has to be the spec's own value or
+     *  launching would quietly shrink the window that JAN-461 sized up.
+     *  `tst_app`'s `theIconSizeDefaultIsTheSpecsOwnIcon` holds the two
+     *  together. */
+    int iconSize = 20;
     bool showTooltips = true;
     bool showHintBar = true;
 
     // --- Accessibility ---------------------------------------------------
-    /** Multiplies the specified metrics — a 26px button at 1.25 is 33px. */
+    /** Multiplies every metric in the spec — §2 of docs/DESIGN-TOKENS.md is
+     *  the table of what each scale does. Reaches the window through
+     *  `Tokens::setScale`, which `main.cpp` calls before the stylesheet is
+     *  built; a widget reads its metric when it is constructed, so a change
+     *  here is a launch-time decision. */
     double uiScale = 1.0;
     /** Fatter on-canvas handles, for a shaky hand or a touchscreen. */
     bool largeHandles = false;

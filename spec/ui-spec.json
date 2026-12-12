@@ -135,10 +135,10 @@
     },
     {
       "region": "Menu bar",
-      "size": "24 h",
+      "size": "48 h",
       "resizable": "",
       "collapsible": "",
-      "notes": null
+      "notes": "double height (JAN-461); items centred in it"
     },
     {
       "region": "Standard toolbar",
@@ -198,10 +198,10 @@
     },
     {
       "region": "Studio dock",
-      "size": "272 w",
-      "resizable": "220–480",
+      "size": "320 w",
+      "resizable": "260–480",
       "collapsible": "yes → 26 rail",
-      "notes": "right edge"
+      "notes": "right edge; 272 until JAN-461, where four 14px tab labels stopped fitting"
     },
     {
       "region": "Bottom dock",
@@ -212,14 +212,14 @@
     },
     {
       "region": "Status bar",
-      "size": "24 h",
+      "size": "28 h",
       "resizable": "",
       "collapsible": "no",
       "notes": null
     },
     {
       "region": "Hint bar",
-      "size": "22 h",
+      "size": "26 h",
       "resizable": "",
       "collapsible": "yes (Tools ▸ Options)",
       "notes": null
@@ -12794,7 +12794,7 @@
       "window": "Startup Assistant",
       "openedFrom": "launch, File ▸ Startup Assistant, Help ▸ Welcome Screen",
       "phase": "P9",
-      "shape": "full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14)"
+      "shape": "full-window; Open / New Publication / Templates / My Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14). *My Templates* is the Python app's sixth route rather than X9's: a folder the user points somewhere himself, shown as his own folder tree, with unset, missing and empty each saying so (JAN-285)"
     },
     {
       "section": "14.2",

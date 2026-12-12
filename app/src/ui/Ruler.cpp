@@ -161,8 +161,12 @@ void Ruler::paintEvent(QPaintEvent *)
 
     const QColor ink = token("text-muted", QColor("#5a646f"));
     const QColor faint = token("text-faint", QColor("#8d97a1"));
+    // `--type-xs`, which is what the token table has always said ruler numerals
+    // are set in; this was a bare 8px, a third smaller than the smallest size
+    // in the scale, and it is the text JAN-461 is hardest to read (the ruler is
+    // the one thing in the window you are reading a number off).
     QFont f = p.font();
-    f.setPixelSize(8);
+    f.setPixelSize(Tokens::px(QStringLiteral("type-fine"), 12));
     p.setFont(f);
 
     for (double at = first; at <= to; at += minor) {

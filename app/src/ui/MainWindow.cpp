@@ -2,6 +2,7 @@
 
 #include "../IconLoader.h"
 #include "../Tokens.h"
+#include "../app/Build.h"
 #include "../app/DesktopTheme.h"
 #include "../app/Options.h"
 #include "../app/Session.h"
@@ -13,6 +14,7 @@
 #include "CanvasView.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
+#include "AppDialogs.h"
 #include "AssetPanels.h"
 #include "Dialogs.h"
 #include <QColorDialog>
@@ -443,6 +445,19 @@ void MainWindow::buildMenus()
         }
     }
 
+    // The appearance toggle, at the far end of the bar (JAN-461). A corner
+    // widget rather than an item after a stretch, because a menu bar has no
+    // stretch to put one after: `setCornerWidget` is the only way Qt gives you
+    // the right-hand end of this bar, and it is the end Jan asked for.
+    //
+    // Set once. `buildMenus` runs again whenever the menus are rebuilt, and a
+    // second toggle would be a second button each time — so the existing one is
+    // kept rather than replaced. It is the same control either way.
+    if (!menuBar()->cornerWidget(Qt::TopRightCorner)) {
+        menuBar()->setCornerWidget(DesktopTheme::appearanceToggle(menuBar()),
+                                   Qt::TopRightCorner);
+    }
+
     // Last, and after every menu exists: the bar has to be re-stated once the
     // style has finished polishing it. See `DesktopTheme::applyToMenuBar` —
     // Jan's `darkly` pins its own palette onto the bar `QMainWindow` builds,
@@ -605,8 +620,11 @@ void MainWindow::refreshPublicationsToolbar()
     if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
         const QSignalBlocker block(chooser);
         chooser->clear();
+        // The document, not the window title: the title ends in the
+        // application name, and a chooser whose every row ends in the same
+        // fourteen words hides the one part that differs (JAN-474).
         for (MainWindow *window : windows)
-            chooser->addItem(window->windowTitle());
+            chooser->addItem(window->documentLabel());
         chooser->setCurrentIndex(windows.indexOf(this));
     }
     // Disabled with one publication open, which is the honest state of a
@@ -1350,7 +1368,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Paper Size"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
             return true;
         }
@@ -1365,7 +1383,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Page Orientation"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
         }
         if (label == QLatin1String("Measurement Unit")) {
@@ -1797,6 +1815,29 @@ void MainWindow::buildToolsRail()
     m_toolsRail->setFixedWidth(Tokens::px(QStringLiteral("region-tools"), 34));
     m_toolsRail->setIconSize(QSize(Tokens::px(QStringLiteral("icon"), 16),
                                    Tokens::px(QStringLiteral("icon"), 16)));
+    // *"drop the left side icons a bit so they dont run into the horizontal
+    // icons"* — the rail's first tool sat eight pixels under the context
+    // toolbar's last one, which on a column of icons under a row of icons is
+    // not a gap, it is a corner.
+    //
+    // Here and not in `app.qss`, because a QToolBar does not honour a
+    // stylesheet `padding` for its layout at all: QToolBarLayout takes its
+    // margins from PM_ToolBarItemMargin and PM_ToolBarFrameWidth and never asks
+    // the sheet. Measured rather than assumed — the sheet was set to a
+    // deliberate `padding: 40px 0 8px 0` and the first tool did not move by one
+    // pixel.
+    //
+    // A spacer and not `layout()->setContentsMargins`, which was the second
+    // thing tried and the second thing measured: QToolBarLayout derives all
+    // four margins from those same style metrics, so setting the top also
+    // replaces the two the style had computed either side, and the rail's
+    // icons went flush to its left edge. A blank first item moves the column
+    // down and says nothing about the other three.
+    auto *railGap = new QWidget(m_toolsRail);
+    railGap->setObjectName(QStringLiteral("toolsRailGap"));
+    railGap->setFixedHeight(Tokens::px(QStringLiteral("space-4"), 8));
+    railGap->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_toolsRail->addWidget(railGap);
 
     // The tools this phase implements. The rest are on the rail — the rail is
     // the specified rail — but disabled with the phase that brings them.
@@ -2127,7 +2168,7 @@ void MainWindow::buildStudio()
             // clipping. That is the ghost rows the panel above paints over the
             // panel below (JAN-200). It is also what keeps a long form — every
             // line property, every channel of a colour model — from making the
-            // Studio wider than §11.1's 272px.
+            // Studio wider than §11.1's `--region-studio`.
             auto *scroll = new QScrollArea(tabs);
             scroll->setWidget(built);
             scroll->setWidgetResizable(true);
@@ -2145,19 +2186,22 @@ void MainWindow::buildStudio()
         }
 
         // The tab strip in a wrapper rather than straight into the dock, so
-        // JAN-270's hairline has something to be drawn on: Qt reserves no
-        // layout space for a stylesheet border on a QDockWidget, and a border
-        // with no space reserved for it is painted over by the first child.
-        // `app.qss`'s `#dockGroup` is the paint; the 1px margin here is the
-        // room. A visible outline round a panel is a deliberate exception to
-        // the flat look's "no border anywhere in the ladder" — Jan has now
-        // asked for one three times, and the amendment is recorded in UI-SPEC
-        // §12.6 and in the flat notes in `app/src/app/Flat.h`.
+        // JAN-270's edge has something to be drawn on: Qt reserves no layout
+        // space for a stylesheet border on a QDockWidget, and a border with no
+        // space reserved for it is painted over by the first child.
+        // `app.qss`'s `#dockGroup` is the paint; the margin here is the room.
+        // A visible edge round a panel is a deliberate exception to the flat
+        // look's "no border anywhere in the ladder" — Jan has now asked for one
+        // four times, and JAN-461 is the ask that said what was wrong with the
+        // first three: a hairline of a tone step is not an edge. It is
+        // `--region-seam` of the icon bars' own grey now — JAN-361, where he
+        // asked for the dock's borders and the bars to match — and the
+        // amendment is recorded in UI-SPEC §12.6 and in `app/src/app/Flat.h`.
         auto *groupBody = new QWidget(dock);
         groupBody->setObjectName(QStringLiteral("dockGroup"));
         groupBody->setAttribute(Qt::WA_StyledBackground, true);
         auto *groupLayout = new QVBoxLayout(groupBody);
-        const int edge = Tokens::px(QStringLiteral("hairline"), 1);
+        const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         groupLayout->setContentsMargins(edge, edge, edge, edge);
         groupLayout->setSpacing(0);
         groupLayout->addWidget(tabs);
@@ -2179,7 +2223,7 @@ void MainWindow::buildStudio()
     // laid out by QMainWindowLayout, so a resize() on one is either ignored or
     // leaves the layout holding a geometry it did not choose.
     if (!docks.isEmpty()) {
-        const int width = Tokens::px(QStringLiteral("region-studio"), 272);
+        const int width = Tokens::px(QStringLiteral("region-studio"), 320);
         resizeDocks(docks, QList<int>(docks.size(), width), Qt::Horizontal);
         resizeDocks(docks, heights, Qt::Vertical);
     }
@@ -2292,8 +2336,20 @@ void MainWindow::buildCanvasArea()
             [this](const QPointF &at) { m_canvas->setRulerOrigin(at); });
 
     m_canvasArea = new QWidget(this);
+    m_canvasArea->setObjectName(QStringLiteral("canvasArea"));
+    m_canvasArea->setAttribute(Qt::WA_StyledBackground, true);
     auto *grid = new QGridLayout(m_canvasArea);
-    grid->setContentsMargins(0, 0, 0, 0);
+    // The cap: `--region-cap` held back off the top and the left of the ruler
+    // block, so the rulers do not begin in the pixel below the context toolbar
+    // and the pixel beside the Tools rail. Jan asked for it in those terms —
+    // "the ruler top and left need a cap between them and the icons" — and it
+    // is a margin rather than a border because what fills it is the canvas
+    // area's own background (`#canvasArea` in app.qss), which means the cap
+    // ends where the chrome ends with nothing drawn to say so. Right and bottom
+    // stay at nothing: those edges are the Studio's own band and the status
+    // bar's seam, which are already there.
+    const int cap = Tokens::px(QStringLiteral("region-cap"), 4);
+    grid->setContentsMargins(cap, cap, 0, 0);
     grid->setSpacing(0);
     grid->addWidget(corner, 0, 0);
     grid->addWidget(m_hRuler, 0, 1);
@@ -2894,6 +2950,15 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
         }
     } else if (!on && at >= 0) {
         site.tabs->removeTab(at);
+    }
+    // The group's header names the panels it holds, so taking one away or
+    // putting it back renames the section (JAN-453). This is the only thing
+    // that adds or removes a tab, and QTabBar has no signal for it.
+    if (QDockWidget *dock = dockHolding(site.tabs)) {
+        for (StudioDock *group : m_studioDocks) {
+            if (group->dockWidget() == dock)
+                group->refreshHeaderName();
+        }
     }
     refreshStudioMenu();
 }
@@ -4792,7 +4857,7 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_undo, &Doc::UndoStack::stateChanged, this, &MainWindow::refreshEditActions);
 
     m_canvas->setPublication(m_publication, m_undo);
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     if (m_pagesPanel)
         m_pagesPanel->setPublication(m_publication, m_undo);
     if (m_layersPanel) {
@@ -4887,7 +4952,7 @@ void MainWindow::newPublication()
     showHint(QStringLiteral("A new publication. Draw a text frame and start typing."));
 }
 
-void MainWindow::refreshTitle()
+QString MainWindow::documentLabel() const
 {
     const QString file = m_publication && !m_publication->filePath().isEmpty()
         ? QFileInfo(m_publication->filePath()).fileName()
@@ -4895,7 +4960,18 @@ void MainWindow::refreshTitle()
     const QString dirty = m_publication && m_publication->isModified()
         ? QStringLiteral("*")
         : QString();
-    setWindowTitle(QStringLiteral("%1%2 — just a... PAGEdesigner").arg(file, dirty));
+    return file + dirty;
+}
+
+void MainWindow::refreshTitle()
+{
+    // The name carries the variant marker, because the Python app's title bar
+    // reads the bare name and the two were otherwise identical — its only
+    // difference was putting the modified marker in front rather than behind,
+    // which is not something anyone can report from (JAN-474,
+    // app/src/app/Build.h).
+    setWindowTitle(QStringLiteral("%1 — %2").arg(documentLabel(),
+                                                 App::Build::displayName()));
 }
 
 void MainWindow::openDialog()
@@ -4930,7 +5006,11 @@ bool MainWindow::openFile(const QString &path)
         const Doc::PppImport::Result r = Doc::PppImport::read(path, fresh);
         if (!r.ok) {
             fresh->deleteLater();
-            QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), r.error);
+            // Reported rather than shown, because openFile is reachable from
+            // the command line and a blocking dialog there never returns:
+            // AppDialogs::problem() in app/src/ui/AppDialogs.h has the
+            // measurement.
+            AppDialogs::problem(this, r.error);
             return false;
         }
         adopt(fresh);
@@ -4954,7 +5034,7 @@ bool MainWindow::openFile(const QString &path)
     const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(path, fresh);
     if (!r.ok) {
         fresh->deleteLater();
-        QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), r.error);
+        AppDialogs::problem(this, r.error);
         return false;
     }
 
@@ -5235,7 +5315,7 @@ void MainWindow::publicationSetupDialog()
 {
     if (!Dialogs::publicationSetup(this, m_publication, m_undo))
         return;
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     refreshTitle();
     refreshStatusBar();
     if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {

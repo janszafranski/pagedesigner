@@ -2,7 +2,8 @@
 # shoot-on-session.sh — run the window on Jan's live Hyprland and photograph
 # it, without putting anything on a screen he is looking at.
 #
-#   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR] [--cases]
+#   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config]
+#                             [--cases]
 #
 #   --bin PATH     which binary to photograph. Default: the INSTALLED one in
 #                  the session's bin directory — the point of this script is
@@ -10,8 +11,16 @@
 #                  build tree holds.
 #   --config DIR   XDG_CONFIG_HOME for the launched application, so a fixture
 #                  layout can be restored without touching his real settings.
+#   --safe-config  build that directory from his own, as a symlink farm with a
+#                  sanitised `PAGEdesigner.conf`. This is what you want: it
+#                  keeps his theme and drops the saved geometry, which is the
+#                  only reason the window can land on his monitor. See below.
 #   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
+#
+# The application is launched with the SESSION's `$HOME` and XDG roots, which
+# the resolver below supplies. Anything less is a photograph of a desktop that
+# does not exist — see the launch for the whole of that fault.
 #
 # Why this exists
 # ---------------
@@ -54,6 +63,7 @@ set -euo pipefail
 
 OUT=""
 CFG=""
+SAFE_CFG=""
 SUITE=""
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # $HOME in an agent run is a sandbox, not /home/jan. JAN-78 is the five
@@ -66,15 +76,18 @@ BIN="$XDGS_BIN_DIR/pagedesigner"
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) CFG="$2"; shift 2 ;;
+        --safe-config) SAFE_CFG=1; shift ;;
         --bin)    BIN="$2"; shift 2 ;;
         --cases)  SUITE="$here/build/app/tests/tst_window"; shift ;;
         -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) OUT="$1"; shift ;;
     esac
 done
-[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR] [--cases]" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--cases]" >&2; exit 2; }
 [ -x "$BIN" ] || { echo "no such binary: $BIN" >&2; exit 2; }
 command -v grim >/dev/null || { echo "grim is not installed; no way to capture the output" >&2; exit 2; }
+
+SHOT_TMP=$(mktemp -d "${TMPDIR:-/tmp}/shoot-on-session.XXXXXX")
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
@@ -100,6 +113,25 @@ lua() { hyprctl dispatch "$1"; }
 tops() {
     j clients | python3 -c \
         'import json,sys;print(sum(1 for c in json.load(sys.stdin) if c["class"]=="pagedesigner"))'
+}
+
+# The same count, and the monitor, for OUR window alone.
+#
+# Matching on the class was wrong and it failed closed, which is the only
+# reason it was survivable: Jan opens the application himself, and when his own
+# window is up `tops()` is already 1 before this script has launched anything —
+# so the wait below returns immediately and the monitor check then reads HIS
+# window, decides it is on HDMI-A-2, and refuses to shoot a window of ours that
+# is sitting correctly on the headless output. Measured on JAN-361 at 23:25,
+# with his 22:25 window open.
+#
+# `$APP_PID` is the launched process, so this is the window we are responsible
+# for and the only one we may photograph or send input to.
+ours() {
+    j clients | python3 -c \
+        "import json,sys
+print(next((str(c['monitor']) for c in json.load(sys.stdin)
+            if c['class']=='pagedesigner' and c.get('pid')==$1), ''))"
 }
 
 # The whole of "did I leave his desktop as I found it", in one line.
@@ -129,6 +161,7 @@ cleanup() {
     sleep 1
     lua "hl.dsp.focus{monitor='$home_mon'}" >/dev/null 2>&1 || true
     lua "hl.dsp.focus{workspace=$home_ws}"  >/dev/null 2>&1 || true
+    rm -rf "$SHOT_TMP"
     echo "after:  $(snapshot)"
 }
 trap cleanup EXIT
@@ -165,18 +198,94 @@ if [ -n "$SUITE" ]; then
     done
 fi
 
-echo "=== $BIN${CFG:+, XDG_CONFIG_HOME=$CFG}"
+#  * HOME and the XDG roots are the session's, not this run's. This was the
+#    fault that made every shot from this script evidence about a desktop that
+#    does not exist: the launch named `XDG_CONFIG_HOME` and nothing else, so the
+#    application inherited the agent sandbox's `$HOME` — where there is no
+#    `gtk.css`, no `kdeglobals` and no `justapps/theme.json` — and `DesktopTheme`
+#    fell all the way through to Fusion grey. A shot of that is not a shot of
+#    Jan's scheme, and one was read as "greyed because the window has no focus".
+#    The resolver above already knows the right answers and was only being asked
+#    for the binary's directory.
+#  * JUSTA_THEME_FILE is a *copy* of his. The mode is read from his real one, so
+#    Auto resolves the way his own launch resolves it, but a run that touched the
+#    Appearance control cannot leave its choice as the collection's.
+# `--safe-config` builds the config root the window-monitor check below wants,
+# so a caller does not have to find out about the geometry restore by putting a
+# window on Jan's screen. His own config directory is 547 MB, so this is a
+# symlink farm over it with ONE real file: a copy of `PAGEdesigner.conf` with
+# `geometry` and `state` dropped. That way
+#
+#   * the theme is still his — `kdeglobals`, `gtk-4.0/gtk.css`, `darklyrc` and
+#     fontconfig are all read through the links, so the window is painted and
+#     typeset exactly as his own launch paints it;
+#   * the window opens where the compositor puts it, which is the output we
+#     asked for, because there is no saved geometry to restore;
+#   * Qt's write on exit lands on the copy, so a run that collapsed or floated
+#     a panel cannot leave its layout as the one Jan opens tomorrow.
+if [ -n "$SAFE_CFG" ] && [ -z "$CFG" ]; then
+    CFG="$SHOT_TMP/config"
+    mkdir -p "$CFG"
+    for entry in "$XDGS_CONFIG_HOME"/*; do
+        [ -e "$entry" ] || continue
+        ln -s "$entry" "$CFG/$(basename "$entry")"
+    done
+    rm -f "$CFG/justapagecreator"
+    mkdir -p "$CFG/justapagecreator"
+    if [ -r "$XDGS_CONFIG_HOME/justapagecreator/PAGEdesigner.conf" ]; then
+        grep -v '^\(geometry\|state\)=' \
+            "$XDGS_CONFIG_HOME/justapagecreator/PAGEdesigner.conf" \
+            > "$CFG/justapagecreator/PAGEdesigner.conf"
+    fi
+    echo "safe config: $CFG (geometry and state dropped; his own file untouched)"
+fi
+
 # The application's own output goes beside the shot rather than to /dev/null.
 # A screenshot shows where a thing ended up but never why, and on JAN-452 the
 # why was a qWarning this script was throwing away.
 echo "=== app log: $OUT.log"
-env ${CFG:+XDG_CONFIG_HOME="$CFG"} QT_QPA_PLATFORM=wayland "$BIN" >"$OUT.log" 2>&1 &
+echo "=== $BIN, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
+cp -f "$XDGS_DATA_HOME/justapps/theme.json" "$SHOT_TMP/theme.json" 2>/dev/null || true
+env HOME="$XDGS_HOME" \
+    XDG_CONFIG_HOME="${CFG:-$XDGS_CONFIG_HOME}" \
+    XDG_DATA_HOME="$XDGS_DATA_HOME" \
+    XDG_STATE_HOME="$XDGS_STATE_HOME" \
+    JUSTA_THEME_FILE="$SHOT_TMP/theme.json" \
+    QT_QPA_PLATFORM=wayland "$BIN" >"$OUT.log" 2>&1 &
 APP_PID=$!
+# Waiting on OUR window and not on the count, so that a window Jan already has
+# open does not satisfy the wait before ours exists — see `ours`.
 for _ in $(seq 1 60); do
     sleep 0.5
-    [ "$(tops)" -ge 1 ] && break
+    [ -n "$(ours "$APP_PID")" ] && break
 done
 sleep 4
-echo "toplevels of class pagedesigner: $(tops)"
+echo "toplevels of class pagedesigner: $(tops) (ours is pid $APP_PID)"
+
+# The focus check above is not enough on its own, and this is the one that is
+# actually load-bearing. `MainWindow` calls `restoreGeometry()` with the
+# `geometry` ByteArray out of `PAGEdesigner.conf`, which holds an ABSOLUTE
+# position on `HDMI-A-2` — so Qt's saved geometry outranks the compositor's
+# "open on the focused output" and the window appears in the middle of Jan's
+# desktop with the focus still correctly on the headless one. Measured: 1686x1428
+# at 1748,6 while `activeworkspace` reported the virtual output. It was on his
+# screen for about five seconds.
+#
+# So the *window's own* monitor is read back, not the focus, and the shot is
+# abandoned rather than taken. `--config` with a sanitised copy is how a caller
+# avoids the geometry restore in the first place; this is the check that catches
+# it when they have not.
+win_mon=$(ours "$APP_PID")
+[ -n "$win_mon" ] || win_mon=-1
+hl_id=$(j monitors | python3 -c \
+    "import json,sys;print(next((m['id'] for m in json.load(sys.stdin) if m['name']=='$HL'),-2))")
+if [ "$win_mon" != "$hl_id" ]; then
+    echo "REFUSING TO SHOOT: the window is on monitor $win_mon, not $HL (id $hl_id)." >&2
+    echo "Its saved geometry put it on Jan's screen. Re-run with --config pointing" >&2
+    echo "at a copy of PAGEdesigner.conf that has no 'geometry=' line." >&2
+    exit 5
+fi
+echo "window is on $HL (monitor id $win_mon)"
+
 grim -o "$HL" "$OUT"
 echo "wrote $OUT"

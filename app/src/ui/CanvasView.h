@@ -267,6 +267,40 @@ public:
      *  the grid has become the moment it becomes it. */
     void showFeedback(const QString &text) { setFeedback(text); }
 
+    /** What the last repaint handed the sizing readout (JAN-369, JAN-415).
+     *
+     *  The readout is two labels drawn on a live box's own right and bottom
+     *  edges, and the one thing a static check cannot see is a canvas that
+     *  carries the drawing and never calls it — so this is what the gesture
+     *  test reads back. `painted` is the number of readouts drawn in the last
+     *  frame: zero on an idle canvas, zero again once the button comes up, and
+     *  one while a box is being sized or moved. Nothing in the window reads
+     *  it. */
+    struct Readout {
+        /** Which of the widget's two readouts was drawn. A gesture is one or
+         *  the other and never both. */
+        enum class Kind {
+            None,
+            Size,
+            Position,
+        };
+        int painted = 0;
+        Kind kind = Kind::None;
+        /** The box, in the viewport's own pixels, as it was handed over. */
+        QRectF box;
+        /** The two numbers reported, in `unit`: the box's width and height for
+         *  a `Size` readout, the X and Y of its top-left corner — off the ruler
+         *  origin — for a `Position` one. `along` is the label drawn along the
+         *  bottom edge and `beside` the one down the right, so each of them
+         *  keeps its axis across both kinds. */
+        double across = 0;
+        double down = 0;
+        Units::Unit unit = Units::Unit::Millimetres;
+        QString along;
+        QString beside;
+    };
+    Readout sizingReadout() const { return m_readout; }
+
     /** What a marquee or a lasso does to the selection it finds (§9.4). */
     enum class SelectionMode {
         Replace,
@@ -348,6 +382,26 @@ public:
     void setZoom(double zoom, const QPoint &anchor = QPoint(-1, -1));
     void zoomToFitPage();
     void zoomToFitWidth();
+    /** The view a publication opens at, and the view it returns to when the
+     *  paper it is on changes under it.
+     *
+     *  Fit **page**, not fit width. It was fit width for one day, on JAN-461's
+     *  reading of the annotation "screen width (default)" on Jan's marked-up
+     *  screen, and he rejected the result the first time he saw it working:
+     *  *"Too big now — I have to zoom out to see the whole page"* (JAN-361,
+     *  11 December). Fit width on a portrait page in a landscape window spends
+     *  the whole viewport on the page's short side, so its foot hangs off the
+     *  bottom and the first thing a publication asks of you is a scroll. The
+     *  earlier fault the annotation was about was never fit-page — it was this
+     *  function being answered before the window had a size at all, which is
+     *  resizeEvent()'s note and is fixed either way.
+     *
+     *  Named rather than spelled out at each of its four call sites, because
+     *  "the default view" is one decision and four copies of it is three
+     *  chances to change it in three places. View ▸ Fit Page and the Fit button
+     *  deliberately do not come through here: those are a person asking for
+     *  that view by name, and they should keep giving it. */
+    void zoomToDefault();
     /** Fit the whole layout — the spread, or the sheet in booklet view. */
     void zoomToFitSpread();
     void zoomActualSize();
@@ -496,6 +550,13 @@ protected:
     void scrollContentsBy(int dx, int dy) override;
 
 private:
+    /** Fit the whole page in the viewport and centre it, without saying
+     *  anything about whose view it is. `zoomToFitPage()` is a person asking
+     *  for it and `zoomToDefault()` is the window opening, and the only
+     *  difference between them is what they leave `m_defaultZoomPending` on —
+     *  so the arithmetic lives here and neither of them owns it. */
+    void fitPageToViewport();
+
     enum class Drag {
         None,
         Marquee,
@@ -573,6 +634,16 @@ private:
     void paintGuides(QPainter &p, const Placement &placement);
     void paintSelection(QPainter &p);
     void paintSnapFeedback(QPainter &p);
+    /** The box a live gesture is sizing, in page points, or a null rectangle
+     *  when nothing is being dragged. */
+    QRectF readoutBox() const;
+    /** The box a live gesture is only *moving*, in page points, or a null
+     *  rectangle (JAN-415). */
+    QRectF readoutMoveBox() const;
+    /** JAN-369: the box's own two lengths on its right and bottom edges while
+     *  it is being sized, in the publication's own measurement unit. JAN-415:
+     *  its position on those same two edges while it is being moved. */
+    void paintSizingReadout(QPainter &p);
     /** The offset of the current page in the scene — zero in page view. */
     QPointF currentPageOrigin() const;
 
@@ -611,6 +682,9 @@ private:
     int m_multiRows = 1;
     Doc::ObjectType m_shapeKind = Doc::ObjectType::Rectangle;
     double m_zoom = 1.0;
+    /** The view has been asked for its default but has not had a viewport worth
+     *  measuring yet, so resizeEvent() re-fits until a person picks a zoom. */
+    bool m_defaultZoomPending = false;
     QPointF m_rulerOrigin;
     ViewMode m_viewMode = ViewMode::Page;
     mutable bool m_layoutDirty = true;
@@ -644,6 +718,11 @@ private:
      *  can keep or discard it. */
     QString m_rulerGuide;
 
+    /** What the last frame handed the sizing readout. Rebuilt by every
+     *  paintEvent, which is what makes "nothing is drawn now" a thing a test
+     *  can ask. */
+    Readout m_readout;
+
     /** What the last snap landed on, for the lines drawn while dragging. */
     bool m_snappedX = false;
     bool m_snappedY = false;
@@ -660,6 +739,23 @@ private:
     bool m_spellAsYouType = false;
 
     bool m_spacePanning = false;
+
+    /** JAN-417: right-drag pans, without the right button losing what it
+     *  already means. A right-press cannot act and cannot pan either, so it
+     *  arms a candidate and the pointer decides: past
+     *  `QApplication::startDragDistance()` it is a pan and the right-click for
+     *  that press is cancelled for good; released under it, the press and the
+     *  release are replayed into this canvas as the click they turned out to
+     *  be. Nothing in this view answers the right button today — the press
+     *  handler hands it to `QAbstractScrollArea` and the base class does
+     *  nothing with it — and replaying rather than doing nothing is what keeps
+     *  that true on the day it does. */
+    enum class RightPan { None, Armed, Panning };
+    RightPan m_rightPan = RightPan::None;
+    QPoint m_rightPressViewport;   // where it went down, in viewport pixels
+    QPoint m_rightPanBars;         // the scroll bars when it went down
+    Qt::KeyboardModifiers m_rightPressMods = Qt::NoModifier;
+    bool m_rightReplay = false;    // inside the replay, so it cannot re-arm
 
     /** The object whose wrap outline is being edited, and which of its nodes
      *  is under the pointer. */

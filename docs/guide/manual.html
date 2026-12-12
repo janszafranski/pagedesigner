@@ -50,7 +50,8 @@
 <ul>
 <li><b>Open</b> — what you were working on, and Browse for anything else. A file that has moved is shown and greyed rather than quietly dropped.</li>
 <li><b>New Publication</b> — the page before the publication: a type, a size from the stock table, and an orientation.</li>
-<li><b>Templates</b> — the design templates by family and kind, the theme layouts, your own saved templates, and the PagePlus pack when its archive is on the machine.</li>
+<li><b>Templates</b> — the design templates by family and kind, the theme layouts, the templates you have saved from a publication, and the PagePlus pack when its archive is on the machine. Everything on this route PAGEdesigner found for itself.</li>
+<li><b>My Templates</b> — a folder of your own, wherever you keep it. <i>Choose folder…</i> points at it, and every <code>.ppp</code> and <code>.pagc</code> in that folder and below it is listed, under the folders you filed them in. Starting from one makes a new publication; the file you started from is never written to. If the folder is on a drive that is not plugged in the route says so and keeps the folder — plug the drive in and press <i>Look again</i>.</li>
 <li><b>Learn</b> — the How To topics, and this guide.</li>
 <li><b>News</b> — what this version brought.</li>
 </ul>
@@ -61,7 +62,7 @@
 <table>
 <tr><th>Region</th><th>Size</th><th>Notes</th></tr>
 <tr><td>Title bar</td><td>30 h</td><td>frameless; grows to 56 to host the Publications tab strip when more than one publication is open</td></tr>
-<tr><td>Menu bar</td><td>24 h</td><td></td></tr>
+<tr><td>Menu bar</td><td>48 h</td><td>double height (JAN-461); items centred in it</td></tr>
 <tr><td>Standard toolbar</td><td>32 h</td><td></td></tr>
 <tr><td>Attributes toolbar</td><td>32 h</td><td>shares row 2 with Arrange, left-aligned</td></tr>
 <tr><td>Arrange toolbar</td><td>32 h</td><td>shares row 2 with Attributes, right-aligned</td></tr>
@@ -70,10 +71,10 @@
 <tr><td>Horizontal ruler</td><td>20 h</td><td></td></tr>
 <tr><td>Vertical ruler</td><td>20 w</td><td></td></tr>
 <tr><td>Canvas</td><td>flex</td><td>min 320×240 before the dock is forced to collapse</td></tr>
-<tr><td>Studio dock</td><td>272 w</td><td>right edge</td></tr>
+<tr><td>Studio dock</td><td>320 w</td><td>right edge; 272 until JAN-461, where four 14px tab labels stopped fitting</td></tr>
 <tr><td>Bottom dock</td><td>148 h</td><td>hosts Chart Data and the WritePlus preview</td></tr>
-<tr><td>Status bar</td><td>24 h</td><td></td></tr>
-<tr><td>Hint bar</td><td>22 h</td><td></td></tr>
+<tr><td>Status bar</td><td>28 h</td><td></td></tr>
+<tr><td>Hint bar</td><td>26 h</td><td></td></tr>
 </table>
 <h3>The Tools rail</h3>
 <p>Each slot has a single-key shortcut, and eight of them are flyouts holding a family — the Smart Shapes slot alone holds 24. The hint bar's line for each is the third column, which is what it says when you hover.</p>
@@ -144,7 +145,7 @@
 <ol>
 <li>Get the publication looking the way you want every one to start.</li>
 <li>File ▸ Save as Template, and give it a name.</li>
-<li>It appears under My Templates in the Startup Assistant.</li>
+<li>It appears on the Startup Assistant's Templates route, under Saved from a Publication.</li>
 </ol>
 <h3>Text</h3>
 <p><b>Flow text through several frames</b></p>
@@ -756,7 +757,7 @@
 <tr><th>What</th><th>Where</th></tr>
 <tr><td>Settings</td><td><code>$XDG_CONFIG_HOME/justapagecreator/PAGEdesigner.conf</code></td></tr>
 <tr><td>Recovery copies</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/recovery</code></td></tr>
-<tr><td>Your templates</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/templates</code></td></tr>
+<tr><td>Templates saved from a publication</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/templates</code></td></tr>
 <tr><td>My Designs</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/assets/my-designs.json</code></td></tr>
 <tr><td>Bundled typefaces</td><td><code>$XDG_DATA_HOME/fonts/just-a-pagedesigner</code></td></tr>
 </table>

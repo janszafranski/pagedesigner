@@ -7,7 +7,10 @@
 #include <QJsonObject>
 #include <QPalette>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
+
+#include <cmath>
 
 namespace Tokens {
 
@@ -19,6 +22,7 @@ QHash<QString, QColor> g_dark;
 QHash<QString, QColor> g_override;
 QHash<QString, int> g_metrics;
 Theme g_theme = Theme::Light;
+double g_scale = 1.0;
 bool g_loaded = false;
 
 /** Token names are `--accent` in the document. Callers say `accent`. */
@@ -46,6 +50,72 @@ QColor parseRgba(const QString &text)
     if (r > 255 || g > 255 || b > 255 || a < 0 || a > 1)
         return {};
     return QColor(r, g, b, int(qRound(a * 255.0)));
+}
+
+/** The metrics the interface scale must leave alone.
+ *
+ *  Not an exception to §2 but the rest of it. §2's last rule is that page
+ *  rendering is independent of chrome scaling, and `--pasteboard-margin` is
+ *  the one token stated in a document unit — 24 mm of paper, cached as 92px —
+ *  so scaling it would move the desk air with the chrome and make 24 mm mean
+ *  something different at 150%.
+ *
+ *  The four minimums are a different argument and a more practical one: they
+ *  are measured against **the screen**, not against the chrome. Jan works on
+ *  1440 logical pixels, and a `--window-min-w` that followed the scale would
+ *  be 1536px at 150% — a window with a minimum size wider than the display it
+ *  has to open on. Asking for larger text would have left him unable to put
+ *  the window down. */
+bool isChrome(const QString &name)
+{
+    static const QSet<QString> notChrome = {
+        QStringLiteral("pasteboard-margin"), QStringLiteral("window-min-w"),
+        QStringLiteral("window-min-h"),      QStringLiteral("region-canvas-min-w"),
+        QStringLiteral("region-canvas-min-h"),
+    };
+    return !notChrome.contains(name);
+}
+
+/** @a base px at the interface scale, following §2 of docs/DESIGN-TOKENS.md.
+ *
+ *  Two rules, because §2's table has two rows and they do not agree:
+ *
+ *  - **A hairline is a rule**, and a rule is one device line until there is
+ *    room for two. It rounds normally and never disappears: 1px up to 125%,
+ *    2px from 150%, which is the `hairline-border` row verbatim.
+ *  - **Everything else rounds to the nearest even pixel**, which is the
+ *    `metrics rounded to nearest even px` note on that same table. Even
+ *    matters because almost every one of these is a box with something
+ *    centred in it, and an odd box centres a glyph on a half pixel — the exact
+ *    fault that left the menu-bar labels looking a line high.
+ *
+ *  The even rounding breaks a tie **towards even**, and that is not a detail:
+ *  it is what reproduces §2's own `icon-raster` column at 125% (20 → 24, not
+ *  26) and at 175% (20 → 36). Written out rather than left to `std::nearbyint`,
+ *  which gives the same answer only while the floating-point rounding mode is
+ *  the default one — not something a spec table should depend on.
+ *
+ *  At exactly 1.0 the base is returned untouched, so a scale nobody has
+ *  changed cannot move a single pixel — `--handle` is 7px because an on-canvas
+ *  handle wants a centre pixel, and rounding it to 8 at 100% would be this
+ *  function inventing a change nobody asked for. */
+int scaled(int base, const QString &name)
+{
+    if (g_scale == 1.0 || base <= 0 || !isChrome(name))
+        return base;
+    const double at = base * g_scale;
+    if (name == QLatin1String("hairline"))
+        return qMax(1, int(qRound(at)));
+
+    const double halves = at / 2.0;
+    const double lower = std::floor(halves);
+    const double over = halves - lower;
+    qint64 k = qint64(lower);
+    if (over > 0.5)
+        k += 1;
+    else if (over == 0.5 && k % 2 != 0)
+        k += 1;
+    return qMax(2, int(2 * k));
 }
 
 void readColours(const QJsonObject &o, QHash<QString, QColor> *into)
@@ -171,8 +241,33 @@ QColor colour(const QString &name)
 
 int px(const QString &name, int fallback)
 {
-    const auto found = g_metrics.constFind(strip(name));
-    return found != g_metrics.cend() ? *found : fallback;
+    const QString key = strip(name);
+    const auto found = g_metrics.constFind(key);
+    return scaled(found != g_metrics.cend() ? *found : fallback, key);
+}
+
+void setScale(double scale)
+{
+    // The same bounds the preference is clamped to when it is read, restated
+    // here because this is callable without going through Options at all.
+    g_scale = qBound(1.0, scale, 2.0);
+}
+
+double scale()
+{
+    return g_scale;
+}
+
+void setMetric(const QString &name, int px)
+{
+    const QString key = strip(name);
+    if (!g_metrics.contains(key)) {
+        qWarning("Tokens: --%s is not a metric in the spec, so it cannot be set.",
+                 qPrintable(key));
+        return;
+    }
+    if (px > 0)
+        g_metrics.insert(key, px);
 }
 
 QStringList colourNames()

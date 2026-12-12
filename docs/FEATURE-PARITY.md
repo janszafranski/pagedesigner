@@ -331,7 +331,28 @@ context toolbar, which is where `P3` put it.
 - [x] **Save a publication as a template**
       <br>`P9`: a template is a `.pagc` in the session data directory and
       nothing else, so it opens, edits and re-saves with no second format —
-      and the Startup Assistant offers it under My Templates.
+      and the Startup Assistant's Templates route offers it under Saved from a
+      Publication. *My Templates* is the route next door, and a folder of the
+      user's own (JAN-285): two things under one name is how a person comes to
+      look in the wrong one.
+- [x] **A folder of your own on the Startup Assistant** — the Python
+      PAGEdesigner's **My Templates** route (`pagecreator.py:9830`), which Jan
+      asked for back on JAN-285
+      <br>`P9`: one preference, `templatesFolder` — the name the Python
+      application wrote, so the swap carries it with no migration — and one
+      route beside Templates, Learn and News. Unset, missing and empty each
+      get a sentence rather than an empty list: he keeps his libraries on an
+      external drive, and a folder on an unplugged drive must read as *absent*
+      and not as *empty*. What it offers out of the folder is **his own folder
+      tree**, not one flat heading per folder: measured on his real library,
+      the 713 sit in 98 folders across four depths and three of those folders
+      are called `0-10`, `18-21` and `30-80`, so the last folder alone is not
+      a heading a person can use. Driven by
+      `tst_window::myTemplatesSaysSomethingUsefulInAllFourStates`,
+      `hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading` and
+      `aTemplateFromTheUsersOwnFolderBecomesANewPublication`, with the walk
+      itself under `tst_assets::theChainIsEveryFolderHeFiledItUnderAndNotJustTheLast`.
+      Ticked.
 - [x] Updating and saving defaults — object defaults set from a selected object (`X9` p. 20)
       <br>`P9`: Tools ▸ Update Object Default takes the selected object's
       *appearance* — a default that carried the box and the words would make

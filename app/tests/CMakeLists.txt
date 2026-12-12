@@ -21,6 +21,7 @@ set(APP_TESTS
     tst_assets     # assets, the gallery, templates, theme layouts, How To
     tst_app        # preferences, fonts, autosave, layouts, updates, siblings
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
+    tst_readout    # the sizing readout, driven as press-move-move-release
     tst_ppp        # Serif .ppp, read-only
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
@@ -32,6 +33,13 @@ foreach(test ${APP_TESTS})
     add_test(NAME ${test} COMMAND ${test})
     # Offscreen, so the suite runs over ssh and in CI with no display, and so a
     # test cannot be affected by whatever window manager is running.
+    #
+    # And JUSTA_THEME_FILE, because the colour-scheme mode is kept in a file
+    # this application *shares* with the rest of the collection (JAN-309,
+    # app/src/app/SuiteTheme.h) and resolves from `$HOME` rather than from any
+    # XDG root: without the override, every test that builds a window would
+    # read — and a test that picked a scheme would set — the Appearance choice
+    # of every "just a..." window on the machine the suite is running on.
     #
     # The budget is the shared one, for every test nobody has had to time. It
     # is deliberately far larger than any of them needs: 180 was set in 870b1f0,
@@ -48,7 +56,7 @@ foreach(test ${APP_TESTS})
     # test here room to grow by a factor of fifty before the number is a lie
     # again, and still reports a wedged one inside ten minutes.
     set_tests_properties(${test} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;JUSTA_THEME_FILE=${CMAKE_CURRENT_BINARY_DIR}/suite-theme/${test}.json"
         TIMEOUT 600)
 endforeach()
 
@@ -70,6 +78,13 @@ endforeach()
 # twice the slowest loaded measurement above and still a quarter of an hour, so
 # it is clear of a loaded machine without letting a wedged test sit all day.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
+
+# The readout test builds the same window, and it says in its own output which
+# platform plugin it drove. Offscreen here like everything else, and *not* only
+# offscreen: `tools/shoot-readout.py` runs the same gesture on Jan's live
+# Hyprland and photographs it, because this suite has already shipped a fault
+# that passed offscreen for weeks (JAN-218's menu bar).
+set_tests_properties(tst_readout PROPERTIES DEPENDS spec-lint)
 
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
@@ -95,10 +110,15 @@ set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
 #  * Offscreen still, so it runs with no display like everything else: the
 #    window is real and its pixels are read back with QWidget::grab, which is
 #    what "build a real window" needs and all it needs.
-#  * No HOME override. The scheme is read from a committed fixture through
-#    JUSTA_SCHEME_FILE and the Appearance choice is written under a temporary
-#    XDG_DATA_HOME that the test sets itself — so the run neither depends on
-#    Jan's current wallpaper nor rewrites his suite-wide Appearance preference.
+#  * No HOME override, and deliberately no XDG_CONFIG_HOME override either:
+#    that is where the platform theme reads `kdeglobals` and fontconfig reads
+#    its user configuration, so moving it would change what this window is
+#    painted and typeset with — which is the one thing this test must not do.
+#    The scheme is read from a committed fixture through JUSTA_SCHEME_FILE, the
+#    Appearance choice is written to a temporary JUSTA_THEME_FILE, and the
+#    preference that shadows it is redirected with QSettings::setPath — all
+#    three by the test itself, so the run neither depends on Jan's current
+#    wallpaper nor rewrites his collection-wide Appearance choice.
 qt_add_executable(tst_theme tst_theme.cpp)
 target_link_libraries(tst_theme PRIVATE pagedesigner-core Qt6::Test)
 target_compile_definitions(tst_theme PRIVATE

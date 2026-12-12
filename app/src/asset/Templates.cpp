@@ -4,8 +4,11 @@
 #include "../pic/ImageStore.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QStandardPaths>
+
+#include <algorithm>
 
 namespace Asset {
 
@@ -833,6 +836,194 @@ QString saveAsTemplate(const Doc::Publication *publication, const QString &name,
     if (!Doc::PagcFile::write(path, publication, error))
         return {};
     return path;
+}
+
+// -------------------------------------------- a folder of the user's own
+
+bool FolderTemplate::isPagePlus() const
+{
+    return QFileInfo(path).suffix().compare(QLatin1String("ppp"), Qt::CaseInsensitive) == 0;
+}
+
+QString FolderTemplate::groupLabel() const
+{
+    return groups.join(QStringLiteral(" ▸ "));
+}
+
+int maxFolderTemplates()
+{
+    return 2000;
+}
+
+FolderState folderState(const QString &folder)
+{
+    if (folder.trimmed().isEmpty())
+        return FolderState::Unset;
+    if (!QFileInfo(folder).isDir())
+        return FolderState::Missing;
+    return folderTemplates(folder).isEmpty() ? FolderState::Empty : FolderState::Ready;
+}
+
+QVector<FolderTemplate> folderTemplates(const QString &folder, bool *capped)
+{
+    if (capped)
+        *capped = false;
+    QVector<FolderTemplate> out;
+    if (folder.trimmed().isEmpty() || !QFileInfo(folder).isDir())
+        return out;
+
+    // The suffix is matched here rather than by a name filter, because a name
+    // filter is as case-sensitive as the file system under it and a bought
+    // library is as likely to hold `.PPP` as `.ppp`. Symbolic links to folders
+    // are not followed, which is what `os.walk` does in the application this
+    // carries over from.
+    const QString pagc = Doc::PagcFile::extension().mid(1); // ".pagc" -> "pagc"
+    const QDir root(folder);
+    int seen = 0;
+    QDirIterator walk(folder, QDir::Files, QDirIterator::Subdirectories);
+    while (walk.hasNext()) {
+        const QFileInfo file(walk.next());
+        // Two limits, not one: the files worth offering, and the files looked
+        // at to find them. A folder on a 5.5 TB drive can hold a million of
+        // the second sort and none of the first.
+        if (out.size() >= maxFolderTemplates() || ++seen > 200 * maxFolderTemplates()) {
+            if (capped)
+                *capped = true;
+            break;
+        }
+        const QString suffix = file.suffix();
+        if (suffix.compare(QLatin1String("ppp"), Qt::CaseInsensitive) != 0
+            && suffix.compare(pagc, Qt::CaseInsensitive) != 0)
+            continue;
+        FolderTemplate one;
+        one.path = file.absoluteFilePath();
+
+        // The chain is the folders he filed it under, from the one he chose
+        // down. `relativeFilePath` of the holding folder gives exactly that,
+        // and "." for a file sitting at the top of the chosen folder.
+        const QString under = root.relativeFilePath(file.absolutePath());
+        QStringList chain = under == QLatin1String(".")
+            ? QStringList()
+            : under.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+
+        // `Business Packs__Alpine__Alpine_Brochure.ppp` is the other
+        // convention, and the same library uses both: Serif's packs ship in
+        // folders, and the flat copy of them on this machine
+        // (`pageplus-templates/samples/`) encodes those same folders into the
+        // file name with `__`. So the segments before the last `__` join the
+        // chain, and the last one is the template. All of it, not just the
+        // first: splitting at the *first* `__` left that file reading
+        // "Alpine  Alpine Brochure" — two spaces and the pack said twice.
+        QStringList parts = file.completeBaseName().split(QLatin1String("__"),
+                                                          Qt::SkipEmptyParts);
+        if (parts.isEmpty()) // a file called `__.ppp`, and nothing else
+            parts = QStringList{file.completeBaseName()};
+        one.name = parts.takeLast();
+        chain += parts;
+
+        if (chain.isEmpty())
+            chain = QStringList{QStringLiteral("Templates")};
+        one.groups = chain;
+
+        // `Alpine/Alpine_Brochure` is "Brochure" under "Alpine", not "Alpine
+        // Brochure" under "Alpine". The packs repeat the pack name in every
+        // file name because a file name has no folder to lean on; a tree does,
+        // so the repetition is noise here. Serif's own catalogue calls that
+        // file "Alpine — Brochure" for the same reason
+        // (`pageplus-templates.json`).
+        const QString &holding = one.groups.last();
+        if (one.name.size() > holding.size()
+            && one.name.startsWith(holding, Qt::CaseInsensitive)) {
+            const QChar join = one.name.at(holding.size());
+            if (join == QLatin1Char('_') || join == QLatin1Char('-')
+                || join == QLatin1Char(' '))
+                one.name = one.name.mid(holding.size() + 1);
+        }
+        one.name.replace(QLatin1Char('_'), QLatin1Char(' '));
+        if (one.name.trimmed().isEmpty())
+            one.name = file.completeBaseName();
+        out.append(one);
+    }
+
+    // Chain first, segment by segment, so a parent sorts above its children
+    // and the tree the route builds out of this comes out in one pass.
+    std::sort(out.begin(), out.end(), [](const FolderTemplate &a, const FolderTemplate &b) {
+        for (int i = 0; i < a.groups.size() && i < b.groups.size(); ++i) {
+            const int segment = a.groups.at(i).compare(b.groups.at(i), Qt::CaseInsensitive);
+            if (segment != 0)
+                return segment < 0;
+        }
+        if (a.groups.size() != b.groups.size())
+            return a.groups.size() < b.groups.size();
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    return out;
+}
+
+namespace {
+
+/** Where a `.ppp`'s own preview image might be, most likely first and without
+ *  its suffix.
+ *
+ *  Beside the file is the obvious place, and it is not where Jan's library
+ *  keeps them: his 698 are `pageplus-templates/Templates/<family>/<pack>/<n>.ppp`
+ *  with every preview in a *parallel* `pageplus-templates/gallery/` tree of the
+ *  same shape — which is how Serif shipped them, and how
+ *  `tools/pageplus-catalogue.py` records them (`preview` beside `ppp` in
+ *  `pageplus-templates.json`). Looking only beside the file would mean no
+ *  preview for any of the 698 if he pointed this route at them, while the
+ *  Templates route next door shows all of them. So each ancestor folder is
+ *  asked whether it has a sibling called `gallery`, and if it does the file's
+ *  path under that ancestor is tried inside it. Six levels is more than any
+ *  real library is deep and keeps this to a handful of stats. */
+QStringList pagePlusPreviewStems(const QString &path)
+{
+    const QFileInfo file(path);
+    QStringList stems{file.dir().filePath(file.completeBaseName())};
+
+    QDir walk = file.dir();
+    QString under = file.completeBaseName();
+    for (int up = 0; up < 6; ++up) {
+        const QString branch = walk.dirName();
+        if (!walk.cdUp() || branch.isEmpty())
+            break;
+        // Matched by listing rather than by name, because `gallery` and
+        // `Gallery` are the same folder on one file system and two on another.
+        for (const QString &sibling :
+             walk.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+            if (sibling.compare(QLatin1String("gallery"), Qt::CaseInsensitive) == 0)
+                stems.append(walk.filePath(sibling) + QLatin1Char('/') + under);
+        }
+        under = branch + QLatin1Char('/') + under;
+    }
+    return stems;
+}
+
+} // namespace
+
+QImage folderTemplatePreview(const FolderTemplate &one, const QSize &box)
+{
+    if (box.isEmpty())
+        return {};
+
+    if (one.isPagePlus()) {
+        // Only a preview the library already carries. See the header: an
+        // import costs seconds per file and the dialog has none to spend.
+        for (const QString &stem : pagePlusPreviewStems(one.path)) {
+            for (const QLatin1String suffix :
+                 {QLatin1String(".jpg"), QLatin1String(".jpeg"), QLatin1String(".png")}) {
+                const QImage image(stem + suffix);
+                if (!image.isNull())
+                    return image.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            }
+        }
+        return {};
+    }
+
+    Doc::Publication publication;
+    if (!Doc::PagcFile::read(one.path, &publication).ok)
+        return {};
+    return preview(fromPage(&publication, 0), box, true);
 }
 
 } // namespace Asset

@@ -1,6 +1,7 @@
 #include "StartupAssistant.h"
 
 #include "../IconLoader.h"
+#include "../app/Build.h"
 #include "../app/Collection.h"
 #include "../app/Options.h"
 #include "../asset/HowTo.h"
@@ -12,6 +13,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -24,7 +26,9 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <QVector>
 
@@ -33,6 +37,7 @@ namespace {
 const QLatin1String kOpen("Open");
 const QLatin1String kNew("New Publication");
 const QLatin1String kTemplates("Templates");
+const QLatin1String kMine("My Templates");
 const QLatin1String kLearn("Learn");
 const QLatin1String kNews("News");
 
@@ -67,8 +72,10 @@ QLabel *banner(QWidget *parent)
     // the hint stop counting.
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     // The picture carries the name, so the name has to reach a screen reader
-    // some other way.
-    label->setAccessibleName(QStringLiteral("just a… PAGEdesigner"));
+    // some other way — and it is Jan's own banner from the app this one
+    // replaces, the same image in both, so the marker is the only thing that
+    // tells a screen-reader user which of the two opened (JAN-474).
+    label->setAccessibleName(App::Build::displayName());
     return label;
 }
 
@@ -120,14 +127,18 @@ const QVector<Doc::Impose::Stock> &stockFor(Doc::Impose::Kind kind)
 
 QStringList StartupAssistant::routes()
 {
-    return {kOpen, kNew, kTemplates, kLearn, kNews};
+    return {kOpen, kNew, kTemplates, kMine, kLearn, kNews};
 }
 
 StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFiles)
     : QDialog(parent)
 {
     setObjectName(QStringLiteral("startupAssistant"));
-    setWindowTitle(QStringLiteral("just a... PAGEdesigner"));
+    // The Assistant is the first thing a person meets on launch, and both
+    // apps open one, so this window says which (JAN-474). The wordmark below
+    // is left alone: it is a picture, and what it should say is a design
+    // question rather than this one.
+    setWindowTitle(App::Build::displayName());
     // §14.1 calls it full-window. A dialog that opens at the size of the
     // window behind it is the same thing without taking the window away.
     resize(960, 620);
@@ -182,6 +193,7 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     m_stack->addWidget(buildOpen(recentFiles));
     m_stack->addWidget(buildNew());
     m_stack->addWidget(buildTemplates());
+    m_stack->addWidget(buildMyTemplates());
     m_stack->addWidget(buildLearn());
     m_stack->addWidget(buildNews());
 
@@ -234,6 +246,9 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
         } else if (kind == QLatin1String("pageplus")) {
             chosen.kind = Choice::Kind::PagePlusTemplate;
             chosen.pagePlusKey = value;
+        } else if (kind == QLatin1String("templatefile")) {
+            chosen.kind = Choice::Kind::TemplateFile;
+            chosen.path = value;
         } else if (kind == QLatin1String("stock")) {
             chosen.kind = Choice::Kind::NewPublication;
             if (const Doc::Impose::Stock *stock = Doc::Impose::stock(value)) {
@@ -643,10 +658,13 @@ void StartupAssistant::fillTemplateTree()
                  .arg(theme.name, theme.headingFamily, theme.bodyFamily));
     }
 
-    // The user's own.
+    // The user's own, from File ▸ Save as Template. Named for where they came
+    // from rather than "My Templates", which since JAN-285 is the route next
+    // door: two things under one name is how a person looks in the wrong one.
     const QVector<Asset::Template> mine = Asset::userTemplates();
     if (!mine.isEmpty()) {
-        auto *node = new QTreeWidgetItem(m_templates, {QStringLiteral("My Templates")});
+        auto *node =
+            new QTreeWidgetItem(m_templates, {QStringLiteral("Saved from a Publication")});
         for (const Asset::Template &one : mine)
             leaf(node, one.name, one.id, sizeLabel(one.page));
         node->setExpanded(true);
@@ -764,6 +782,314 @@ void StartupAssistant::showTemplatePreview()
     m_preview->setPixmap(QPixmap::fromImage(image));
     m_templateCaption->setText(QStringLiteral("%1 · %2 · %3")
                                    .arg(one.name, one.kind, sizeLabel(one.page)));
+}
+
+// ------------------------------------------------------------- My Templates
+
+QWidget *StartupAssistant::buildMyTemplates()
+{
+    m_myFolder = App::preferences().myTemplatesFolder;
+
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    auto *header = new QHBoxLayout;
+    auto *blurb = new QLabel(
+        QStringLiteral("Templates of your own, from a folder you choose."), page);
+    blurb->setWordWrap(true);
+    header->addWidget(blurb, 1);
+    auto *choose = new QPushButton(Icons::icon(QStringLiteral("act-browse")),
+                                   QStringLiteral("Choose folder…"), page);
+    choose->setObjectName(QStringLiteral("startupMyFolderChoose"));
+    header->addWidget(choose);
+    // Look Again rather than a watcher on the folder: the folder may be on a
+    // drive that is not plugged in, and a file-system watcher cannot watch a
+    // path that does not exist. A button a person presses after plugging the
+    // drive in is the honest mechanism.
+    m_myRefresh = new QPushButton(QStringLiteral("Look again"), page);
+    m_myRefresh->setObjectName(QStringLiteral("startupMyFolderRefresh"));
+    header->addWidget(m_myRefresh);
+    layout->addLayout(header);
+
+    m_myFolderPath = new QLabel(page);
+    m_myFolderPath->setObjectName(QStringLiteral("startupMyFolderPath"));
+    m_myFolderPath->setWordWrap(true);
+    m_myFolderPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_myFolderPath);
+
+    // Two faces, one route: the sentence, or the list. Not a list that happens
+    // to be empty — an empty list is not an explanation.
+    m_myStack = new QStackedWidget(page);
+    m_myStack->setObjectName(QStringLiteral("startupMyStack"));
+
+    m_myMessage = new QLabel(m_myStack);
+    m_myMessage->setObjectName(QStringLiteral("startupMyMessage"));
+    m_myMessage->setWordWrap(true);
+    m_myMessage->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_myMessage->setTextFormat(Qt::PlainText);
+    m_myStack->addWidget(m_myMessage);
+
+    // The same splitter, tree, preview, caption and button as the Templates
+    // route: this is a route beside that one and not a panel bolted on
+    // somewhere else in the dialog.
+    auto *split = new QSplitter(Qt::Horizontal, m_myStack);
+    m_myTemplates = new QTreeWidget(split);
+    m_myTemplates->setObjectName(QStringLiteral("startupMyTemplates"));
+    m_myTemplates->setHeaderHidden(true);
+    split->addWidget(m_myTemplates);
+
+    auto *right = new QWidget(split);
+    auto *rightLayout = new QVBoxLayout(right);
+    rightLayout->setContentsMargins(10, 0, 0, 0);
+
+    m_myPreview = new QLabel(right);
+    m_myPreview->setObjectName(QStringLiteral("startupMyPreview"));
+    m_myPreview->setAlignment(Qt::AlignCenter);
+    m_myPreview->setMinimumSize(240, 300);
+    m_myPreview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    rightLayout->addWidget(m_myPreview, 1);
+
+    m_myCaption = new QLabel(right);
+    m_myCaption->setObjectName(QStringLiteral("startupMyCaption"));
+    m_myCaption->setWordWrap(true);
+    m_myCaption->setAlignment(Qt::AlignTop);
+    // `Minimum` rather than the fixed 48 the Templates route next door uses,
+    // and the difference is this caption's second line: it carries the
+    // template's whole path, which wraps to three lines where a template name
+    // is one. Given 48 and needing 85, the label did not grow and the
+    // preview's own 300 did not shrink — the two *overlapped*, and the path
+    // was drawn straight through the picture. A wrapped label knows its own
+    // height for the width it is given, and it has to be believed.
+    m_myCaption->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+    rightLayout->addWidget(m_myCaption);
+
+    m_useMyTemplate = new QPushButton(Icons::icon(QStringLiteral("std-new")),
+                                      QStringLiteral("Start from this template"), right);
+    m_useMyTemplate->setObjectName(QStringLiteral("startupUseMyTemplate"));
+    rightLayout->addWidget(m_useMyTemplate);
+
+    split->addWidget(right);
+    split->setSizes({360, 520});
+    m_myStack->addWidget(split);
+
+    layout->addWidget(m_myStack, 1);
+
+    connect(choose, &QPushButton::clicked, this,
+            [this] { chooseMyTemplatesFolder(); });
+    connect(m_myRefresh, &QPushButton::clicked, this, [this] { fillMyTemplates(); });
+    connect(m_myTemplates, &QTreeWidget::currentItemChanged, this,
+            [this] { showMyTemplatePreview(); });
+    connect(m_myTemplates, &QTreeWidget::itemActivated, this,
+            [this] { m_useMyTemplate->click(); });
+    connect(m_useMyTemplate, &QPushButton::clicked, this, [this] {
+        const QTreeWidgetItem *item = m_myTemplates->currentItem();
+        if (!item)
+            return;
+        const QString path = item->data(0, Qt::UserRole).toString();
+        if (path.isEmpty())
+            return;
+        Choice chosen;
+        chosen.kind = Choice::Kind::TemplateFile;
+        chosen.path = path;
+        accept(chosen);
+    });
+
+    fillMyTemplates();
+    return page;
+}
+
+int StartupAssistant::myTemplateCount() const
+{
+    return m_mine.size();
+}
+
+Asset::FolderState StartupAssistant::myTemplatesState() const
+{
+    // The same four cases `Asset::folderState()` decides, off what the last
+    // walk found rather than by walking again: the folder may be on a 5.5 TB
+    // drive, and this is asked every time the route is redrawn.
+    if (m_myFolder.trimmed().isEmpty())
+        return Asset::FolderState::Unset;
+    if (!QFileInfo(m_myFolder).isDir())
+        return Asset::FolderState::Missing;
+    return m_mine.isEmpty() ? Asset::FolderState::Empty : Asset::FolderState::Ready;
+}
+
+void StartupAssistant::setMyTemplatesFolder(const QString &folder)
+{
+    if (folder == m_myFolder)
+        return;
+    m_myFolder = folder;
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder = folder;
+    App::setPreferences(p);
+    fillMyTemplates();
+}
+
+void StartupAssistant::chooseMyTemplatesFolder()
+{
+    // Opening on the remembered folder when it is reachable, and on the home
+    // directory when it is not: a file dialog that opens on an unmounted path
+    // opens on nothing.
+    const QString start = QFileInfo(m_myFolder).isDir()
+        ? m_myFolder
+        : QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+    const QString chosen = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("Choose your templates folder"), start);
+    if (!chosen.isEmpty())
+        setMyTemplatesFolder(chosen);
+}
+
+void StartupAssistant::fillMyTemplates()
+{
+    bool capped = false;
+    m_mine = Asset::folderTemplates(m_myFolder, &capped);
+    m_myTemplates->clear();
+
+    // The path line belongs to the list. Each of the other three states names
+    // the folder inside its own sentence — a path printed twice, once above
+    // the sentence that is about it, reads as two folders at a glance.
+    m_myFolderPath->setVisible(myTemplatesState() == Asset::FolderState::Ready);
+    // Nothing to look at again until a folder has been chosen, and a button
+    // that does nothing is worse than no button.
+    m_myRefresh->setVisible(myTemplatesState() != Asset::FolderState::Unset);
+
+    switch (myTemplatesState()) {
+    case Asset::FolderState::Unset:
+        m_myMessage->setText(QStringLiteral(
+            "You have not chosen a folder yet.\n\n"
+            "Choose folder… above points PAGEdesigner at a folder of your own. It lists "
+            "every PagePlus publication (.ppp) and every PAGEdesigner template (.pagc) in "
+            "that folder and the folders inside it, and starting from one of them makes a "
+            "new publication — the file you started from is never written to.\n\n"
+            "A bought template library is the usual thing to point it at."));
+        m_myStack->setCurrentIndex(0);
+        return;
+
+    case Asset::FolderState::Missing:
+        // Said, and the path kept. An external drive that is not plugged in is
+        // the commonest reason, and forgetting the folder because the drive is
+        // out would be the wrong answer to it.
+        m_myMessage->setText(
+            QStringLiteral("That folder is not there at the moment:\n\n%1\n\n"
+                           "If it is on a drive that is not plugged in, plug it in and "
+                           "press Look again. The folder is remembered either way, so "
+                           "nothing is lost — or use Choose folder… to point somewhere "
+                           "else.")
+                .arg(m_myFolder));
+        m_myStack->setCurrentIndex(0);
+        return;
+
+    case Asset::FolderState::Empty:
+        m_myMessage->setText(
+            QStringLiteral("No templates in:\n\n%1\n\nPAGEdesigner looked in that folder "
+                           "and the folders inside it for PagePlus publications (.ppp) and "
+                           "PAGEdesigner templates (.pagc), and found %2. Put some there "
+                           "and press Look again, or use Choose folder… to point "
+                           "somewhere else.")
+                .arg(m_myFolder,
+                     // "gave up looking" and "there are none" are different
+                     // things, and a folder with half a drive in it gets the
+                     // first rather than the second.
+                     capped ? QStringLiteral("none before there were too many other files "
+                                             "in the way — point it at the templates "
+                                             "themselves rather than at the whole drive")
+                            : QStringLiteral("none")));
+        m_myStack->setCurrentIndex(0);
+        return;
+
+    case Asset::FolderState::Ready:
+        break;
+    }
+
+    QString found = m_mine.size() == 1
+        ? QStringLiteral("%1 — 1 template").arg(m_myFolder)
+        : QStringLiteral("%1 — %2 templates").arg(m_myFolder).arg(m_mine.size());
+    if (capped) {
+        found += QStringLiteral(" (as many as this screen will list — put the rest in a "
+                                "folder of their own)");
+    }
+    m_myFolderPath->setText(found);
+
+    // His own folders, as folders. `Asset::folderTemplates()` has already
+    // sorted by the chain, so the open nodes are the tail of the last chain
+    // and nothing has to be looked up: one pass, 713 templates, no map.
+    QStringList open;
+    QVector<QTreeWidgetItem *> nodes;
+    for (const Asset::FolderTemplate &one : m_mine) {
+        int same = 0;
+        while (same < open.size() && same < one.groups.size()
+               && open.at(same) == one.groups.at(same))
+            ++same;
+        open.resize(same);
+        nodes.resize(same);
+        for (int level = same; level < one.groups.size(); ++level) {
+            auto *node = level == 0
+                ? new QTreeWidgetItem(m_myTemplates, {one.groups.at(level)})
+                : new QTreeWidgetItem(nodes.at(level - 1), {one.groups.at(level)});
+            // Only the top level starts open. A library four folders deep
+            // opened all the way is a wall of 713 rows, and the point of
+            // showing his folders is that they are the way through it.
+            node->setExpanded(level == 0 && m_mine.size() <= 60);
+            open.append(one.groups.at(level));
+            nodes.append(node);
+        }
+        auto *item = new QTreeWidgetItem(nodes.last(), {one.name});
+        item->setData(0, Qt::UserRole, one.path);
+        item->setToolTip(0, one.path);
+    }
+
+    // Select the first actual template rather than the first node, so the
+    // preview and the Start button have something from the off.
+    for (QTreeWidgetItemIterator it(m_myTemplates); *it; ++it) {
+        if (!(*it)->data(0, Qt::UserRole).toString().isEmpty()) {
+            QTreeWidgetItem *first = *it;
+            for (QTreeWidgetItem *up = first->parent(); up; up = up->parent())
+                up->setExpanded(true);
+            m_myTemplates->setCurrentItem(first);
+            break;
+        }
+    }
+    m_myStack->setCurrentIndex(1);
+    showMyTemplatePreview();
+}
+
+void StartupAssistant::showMyTemplatePreview()
+{
+    const QTreeWidgetItem *item = m_myTemplates->currentItem();
+    const QString path = item ? item->data(0, Qt::UserRole).toString() : QString();
+    m_useMyTemplate->setEnabled(!path.isEmpty());
+    if (path.isEmpty()) {
+        m_myPreview->clear();
+        m_myCaption->clear();
+        return;
+    }
+
+    Asset::FolderTemplate one;
+    for (const Asset::FolderTemplate &candidate : m_mine) {
+        if (candidate.path == path) {
+            one = candidate;
+            break;
+        }
+    }
+
+    const QSize box = m_myPreview->size().isEmpty() ? QSize(240, 300) : m_myPreview->size();
+    const QImage image = Asset::folderTemplatePreview(one, box);
+    m_myPreview->setPixmap(image.isNull() ? QPixmap() : QPixmap::fromImage(image));
+
+    QString caption = QStringLiteral("%1\n%2").arg(one.name, one.path);
+    if (one.isPagePlus()) {
+        caption += QStringLiteral("\nOpening it imports the PagePlus publication onto a "
+                                  "new, unsaved publication — the original is never "
+                                  "written to.");
+        if (image.isNull())
+            caption += QStringLiteral(" (No preview beside it in the folder.)");
+    } else {
+        caption += QStringLiteral("\nOpening it starts a new, unsaved publication from the "
+                                  "template — the template itself is never written to.");
+    }
+    m_myCaption->setText(caption);
 }
 
 // -------------------------------------------------------------------- Learn
@@ -932,6 +1258,17 @@ void StartupAssistant::runSearch()
     for (const Asset::Template &one : Asset::searchTemplates(query)) {
         add(QStringLiteral("Template: %1 — %2").arg(one.name, one.kind),
             QStringLiteral("template"), one.id, sizeLabel(one.page));
+    }
+
+    // The user's own folder, when he has pointed at one — searched by name and
+    // by the folders it sits under, which are the two things he named it by.
+    for (const Asset::FolderTemplate &one : m_mine) {
+        const QString where = one.groupLabel();
+        if (!one.name.contains(query, Qt::CaseInsensitive)
+            && !where.contains(query, Qt::CaseInsensitive))
+            continue;
+        add(QStringLiteral("My Templates: %1 — %2").arg(one.name, where),
+            QStringLiteral("templatefile"), one.path, one.path);
     }
 
     // And the 698, when they are there.

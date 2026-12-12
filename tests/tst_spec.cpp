@@ -347,7 +347,7 @@ void TestSpec::tokenMetricsAreIntegers()
     // The region metrics UI-SPEC §2.2 is drawn against.
     QCOMPARE(metrics["--region-context"].toObject()["px"].toInt(), 32);
     QCOMPARE(metrics["--region-tools"].toObject()["px"].toInt(), 34);
-    QCOMPARE(metrics["--region-studio"].toObject()["px"].toInt(), 272);
+    QCOMPARE(metrics["--region-studio"].toObject()["px"].toInt(), 320);
 }
 
 void TestSpec::bothThemesDefineEverySemanticSurface()

@@ -97,7 +97,8 @@ bool Preferences::operator==(const Preferences &o) const
 {
     return unit == o.unit && showStartupAssistant == o.showStartupAssistant
         && restoreLastSession == o.restoreLastSession && recentCount == o.recentCount
-        && showHowTo == o.showHowTo && autosave == o.autosave
+        && showHowTo == o.showHowTo && myTemplatesFolder == o.myTemplatesFolder
+        && autosave == o.autosave
         && autosaveMinutes == o.autosaveMinutes && keepBackup == o.keepBackup
         && qFuzzyCompare(snapTolerance + 1.0, o.snapTolerance + 1.0)
         && dynamicGuides == o.dynamicGuides && crosshairCursor == o.crosshairCursor
@@ -127,6 +128,11 @@ Preferences loadPreferences()
     p.recentCount =
         qBound(1, settings.value(QStringLiteral("recentCount"), d.recentCount).toInt(), 50);
     p.showHowTo = settings.value(QStringLiteral("showHowTo"), d.showHowTo).toBool();
+    // `templatesFolder`, not `myTemplatesFolder`: the Python application wrote
+    // this key under that name into the file both share, so reading it under
+    // the same name is the migration (Options.h, and the `templatesFolder` row
+    // of docs/PYTHON-GAP-AUDIT.md §3.1).
+    p.myTemplatesFolder = settings.value(QStringLiteral("templatesFolder")).toString();
 
     p.autosave = settings.value(QStringLiteral("autosave"), d.autosave).toBool();
     p.autosaveMinutes = qBound(
@@ -143,7 +149,7 @@ Preferences loadPreferences()
     if (p.theme != QLatin1String("light") && p.theme != QLatin1String("dark"))
         p.theme = QStringLiteral("system");
     p.iconSize = settings.value(QStringLiteral("iconSize"), d.iconSize).toInt();
-    if (p.iconSize != 16 && p.iconSize != 20 && p.iconSize != 24)
+    if (!kIconSizes.contains(p.iconSize))
         p.iconSize = d.iconSize;
     p.showTooltips = settings.value(QStringLiteral("showTooltips"), d.showTooltips).toBool();
     p.showHintBar = settings.value(QStringLiteral("showHintBar"), d.showHintBar).toBool();
@@ -197,6 +203,7 @@ void savePreferences(const Preferences &p)
         d.restoreLastSession);
     put(settings, QStringLiteral("recentCount"), p.recentCount, d.recentCount);
     put(settings, QStringLiteral("showHowTo"), p.showHowTo, d.showHowTo);
+    put(settings, QStringLiteral("templatesFolder"), p.myTemplatesFolder, QString());
 
     put(settings, QStringLiteral("autosave"), p.autosave, d.autosave);
     put(settings, QStringLiteral("autosaveMinutes"), p.autosaveMinutes, d.autosaveMinutes);

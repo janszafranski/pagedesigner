@@ -15,6 +15,7 @@
 
 #include "../IconLoader.h"
 #include "../app/Collection.h"
+#include "../app/DesktopTheme.h"
 #include "../app/Fonts.h"
 #include "../app/Session.h"
 #include "../app/Update.h"
@@ -578,9 +579,12 @@ bool MainWindow::showStartupAssistant()
     }
     if (result != QDialog::Accepted)
         return false;
+    return startFrom(assistant.choice());
+}
 
+bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
+{
     using Choice = StartupAssistant::Choice;
-    const Choice chosen = assistant.choice();
     switch (chosen.kind) {
     case Choice::Kind::Nothing:
         return false;
@@ -657,6 +661,43 @@ bool MainWindow::showStartupAssistant()
         // the original, onto a new unsaved publication (docs/CLEAN-ROOM.md).
         return openFile(path);
     }
+
+    case Choice::Kind::TemplateFile: {
+        // One of the user's own, out of his My Templates folder (JAN-285).
+        const QFileInfo file(chosen.path);
+        if (!file.isFile()) {
+            QMessageBox::warning(this, QStringLiteral("My Templates"),
+                                 QStringLiteral("“%1” is no longer there.")
+                                     .arg(file.fileName()));
+            return false;
+        }
+        // A `.ppp` already lands on a new unsaved publication, so the ordinary
+        // import path is exactly right for it.
+        if (file.suffix().compare(QLatin1String("ppp"), Qt::CaseInsensitive) == 0)
+            return openFile(chosen.path);
+
+        if (!maybeSave())
+            return false;
+        auto *fresh = new Doc::Publication(this);
+        const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(chosen.path, fresh);
+        if (!r.ok) {
+            fresh->deleteLater();
+            QMessageBox::warning(this, QStringLiteral("My Templates"), r.error);
+            return false;
+        }
+        // Started from, not opened: the template's own path must not become the
+        // publication's, or the first Ctrl+S would write over the template.
+        fresh->setFilePath(QString());
+        fresh->setModified(true);
+        fresh->setUnit(App::preferences().unit);
+        adopt(fresh);
+        setTool(QStringLiteral("pointer"));
+        substituteMissingFonts();
+        showHint(QStringLiteral("Started from “%1”. This is a new, unsaved publication — "
+                                "the template itself is untouched.")
+                     .arg(file.completeBaseName()));
+        return true;
+    }
     }
     return false;
 }
@@ -666,11 +707,48 @@ bool MainWindow::showStartupAssistant()
 void MainWindow::showOptions(const QString &page)
 {
     App::Preferences p = App::preferences();
+    // The Appearance page shows the scheme the window is *in*, which is the
+    // collection's shared mode and not necessarily what `theme` says: the
+    // preference is that file's shadow, and on the first run after JAN-309 it
+    // can still hold a value from when this page was wired to nothing. Put in
+    // step here rather than written back on launch — a window opening is not
+    // somebody changing a setting.
+    p.theme = DesktopTheme::preferenceKey(DesktopTheme::mode());
+    const double scaleWas = p.uiScale;
+    const int iconWas = p.iconSize;
     if (!AppDialogs::options(this, &p, page))
         return;
     App::setPreferences(p);
+    // The Appearance page's Theme and View ▸ Appearance are two controls for one
+    // setting, so the dialog's answer goes where the menu's goes: the
+    // collection's shared `theme.json` (JAN-256, app/src/app/SuiteTheme.h), with
+    // the preference kept as its shadow. Through `setMode` rather than applied
+    // here, or picking Dark in Options would repaint this window and leave the
+    // other seven — and the menu's tick — behind.
+    //
+    // Here and not in `applyPreferences`, which also runs when the window is
+    // built and when the update settings are saved: the shadow can be older
+    // than the shared file — the suite moved while this application was closed,
+    // or §14.26's combo was wired to nothing before JAN-309 — and a stale
+    // shadow written back on launch would drag the whole collection with it.
+    DesktopTheme::setMode(DesktopTheme::modeFromPreference(p.theme));
     applyPreferences();
     showHint(QStringLiteral("Preferences saved to %1").arg(App::preferencesPath()));
+
+    // JAN-456. The two metrics are the only preferences this window cannot
+    // show you the result of, so they are the only ones that get a dialog.
+    // Said here rather than only on the Accessibility page's note, because the
+    // icon size is set on *Appearance* and somebody who never opened the other
+    // tab would otherwise close this and conclude, again, that it did nothing.
+    if (!qFuzzyCompare(p.uiScale, scaleWas) || p.iconSize != iconWas) {
+        QMessageBox::information(
+            this, QStringLiteral("Preferences"),
+            QStringLiteral("The interface scale is %1 and icons are %2 px.\n\n"
+                           "Both are applied when PAGEdesigner next starts — the "
+                           "window you are looking at was built at the old size.")
+                .arg(QStringLiteral("%1%").arg(qRound(p.uiScale * 100)),
+                     QString::number(p.iconSize)));
+    }
 }
 
 void MainWindow::applyPreferences()
@@ -696,6 +774,10 @@ void MainWindow::applyPreferences()
     }
     rebuildRecentMenu();
     refreshViewActions();
+    // Deliberately not the colour scheme: that one is kept in a file shared
+    // with the rest of the collection and `theme` is only its shadow, so it is
+    // set where somebody actually chose it — `showOptions` above, and
+    // View ▸ Appearance.
 }
 
 // ------------------------------------------------------- autosave, recovery

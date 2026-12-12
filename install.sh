@@ -106,6 +106,20 @@ pd_resolve_session_paths "$SRC" || exit 1
 # shellcheck source=tools/install-source-guard.sh
 . "$SRC/tools/install-source-guard.sh"
 
+# What this installer copies, which is what "is the tree clean" has to be asked
+# of — the whole repository is the wrong scope, and an edit to `README.md` or to
+# a test stamped `uncommitted changes` and had `--check` report that the
+# installed files "are not necessarily that commit's" about files that provably
+# were (JAN-488). The list is in packaging/installed-paths, shared with the
+# `cmake --install` path; its own header is the reasoning.
+#
+# Absent from a stripped source tree, in which case the guard asks the whole
+# tree, which is what it did before this was here.
+if [ -r "$SRC/packaging/installed-paths" ]; then
+    INSTALL_SOURCE_SCOPE="$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' \
+        "$SRC/packaging/installed-paths")"
+fi
+
 # QGuiApplication::setDesktopFileName() in app/src/main.cpp says
 # "pagedesigner", so that is the stem of the entry: a compositor matches the
 # running window to the file by that name, and a mismatch is a window with the
@@ -444,7 +458,17 @@ log "Installing the application"
 # One file is the whole program: the specification, the 398 icons, the design
 # tokens and the 64 typefaces are all compiled in, so nothing in the source
 # tree is read at run time and an installed build is identical to a built one.
-install -Dm755 "$EXE" "$BIN/$ID"
+#
+# Written beside the target and renamed over it, rather than written onto it.
+# `install` opens the destination for writing, and the kernel refuses that with
+# ETXTBSY while the file is being executed — so a plain `install -Dm755` here
+# fails whenever the application happens to be open, which is the ordinary case
+# and not an unlucky one: Jan reinstalls to look at a change, and he looks at it
+# in the window he already has up. A rename inside one directory is atomic and
+# only unlinks the old inode, which a running process keeps for as long as it
+# needs. Measured on JAN-361, where his own window was open at install time.
+install -Dm755 "$EXE" "$BIN/$ID.new-$$"
+mv -f "$BIN/$ID.new-$$" "$BIN/$ID"
 
 log "Installing the shared files"
 # The `.ppp` reader, which is a helper process rather than a second parser —
