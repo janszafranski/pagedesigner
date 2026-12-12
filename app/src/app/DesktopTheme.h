@@ -108,6 +108,28 @@ Scheme readScheme(const QString &path = QString());
  *  it is dark because its background is `#000000`. */
 bool isDark(const QColor &window);
 
+/** The window background the desktop's own colour files declare, read from
+ *  @a configHome — or from `$XDG_CONFIG_HOME` when that is empty, which is how
+ *  the application calls them. Invalid when the file is absent or says nothing.
+ *
+ *  These are the second and third rungs of `resolve()`'s chain, below the
+ *  portal, and they are exposed for one reason: **on Jan's own desktop both of
+ *  them returned nothing, and nothing in the chain could then contradict the
+ *  dark default** (JAN-469). His `gtk.css` is an `@import` the reader did not
+ *  follow, and his `kdeglobals` states its colours in hex the reader rejected.
+ *  A guard that only drives `resolve()` cannot tell "this desktop is dark" from
+ *  "this desktop was unreadable, and dark is the default" — those were
+ *  byte-identical renders for a week — so the two readers are pinned against
+ *  fixtures directly, including a light one that has to come back light.
+ *
+ *  The @a configHome argument rather than `qputenv` is deliberate: `tst_theme`
+ *  builds a real window under Jan's own style, and `XDG_CONFIG_HOME` is where
+ *  the platform theme reads `kdeglobals` and fontconfig reads its user
+ *  configuration from, so moving it for the run would change what that window
+ *  is painted and typeset with in order to relocate a fixture. */
+QColor gtkWindowBackground(const QString &configHome = QString());
+QColor kdeWindowBackground(const QString &configHome = QString());
+
 /** A QPalette built from @a scheme, or an invalid-Window palette when the
  *  scheme carries no window colour — the one role the rest is hung off. */
 QPalette paletteFromScheme(const Scheme &scheme, bool *ok = nullptr);

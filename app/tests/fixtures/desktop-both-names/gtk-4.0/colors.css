@@ -1,0 +1,4 @@
+/* The import is a set of defaults the importing file overrides, so the white
+   stated in gtk.css itself must win over both of these. */
+@define-color window_bg_color #000000;
+@define-color theme_bg_color_breeze #1d2027;
