@@ -321,7 +321,9 @@ QWidget *appearanceToggle(QWidget *parent);
  *     suite did not.
  *   * The accent is **not** closed by that. Measured on a plain QMainWindow
  *     under `darkly` with exactly that sheet in force: fill `#0d0d0d` ✓, ink
- *     `#e5e1e7` ✓, Highlight `#3daee9` ✗ against the scheme's `#c2c1ff`. A
+ *     `#e5e1e7` ✓, Highlight `#3daee9` ✗ against the scheme's `#c2c1ff`. (That
+ *     fill reads `#1a1a1a` since JAN-511 floored the ladder's base; the ✓ was
+ *     against L0 rather than against the literal.) A
  *     stylesheet cannot state Highlight without spelling out a colour per role.
  *   * What closes it here is `ui/ModernStyle` — the QProxyStyle under the
  *     stylesheet. A proxy does not pass `darkly`'s widget polish down to the

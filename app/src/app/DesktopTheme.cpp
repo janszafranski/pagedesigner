@@ -974,9 +974,16 @@ Resolved resolve(Mode m)
 
 QHash<QString, QColor> overridesFor(const QPalette &pal)
 {
-    const QColor window = pal.color(QPalette::Window);
     const QColor ink = pal.color(QPalette::WindowText);
-    const auto L = [&](int n) { return Flat::step(window, n, ink); };
+    // Off the ladder's floored base rather than off the raw window colour
+    // (JAN-511, porting JAN-471). This is the same ladder `Flat::tone` counts,
+    // stated again here because this table is what `app.qss` substitutes, and a
+    // table counting from somewhere the rest of the look does not start is the
+    // mistake the desk rung made on JAN-217. On every scheme clear of
+    // `Flat::LadderMinLStar` — which is every light one — the base *is* the
+    // window and nothing in this table moves by a byte.
+    const QColor base = Flat::ladderBase(pal);
+    const auto L = [&](int n) { return Flat::step(base, n, ink); };
 
     QHash<QString, QColor> out;
 
@@ -1098,7 +1105,14 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("accent-hover"), Flat::step(accent, 1, ink));
     out.insert(QStringLiteral("accent-press"), Flat::step(accent, 2, ink));
     out.insert(QStringLiteral("accent-strong"), Flat::step(accent, 2, ink));
-    out.insert(QStringLiteral("accent-wash"), Flat::step(window, 1, accent));
+    // The wash is one rung off the ladder's base like any other surface — the
+    // same distance `--surface-panel` travels, taken toward the accent instead
+    // of toward the ink, so what tells a selected row from the row above it is
+    // hue rather than another tone step (§2.3). That is why it counts off `base`
+    // and not off the window: a wash measured from a field nothing paints any
+    // more would come out *darker* than the row it is highlighting on a
+    // near-black scheme, which is JAN-511 introducing the fault it is fixing.
+    out.insert(QStringLiteral("accent-wash"), Flat::step(base, 1, accent));
 
     // Icons ride the same ladder, so a toolbar icon is not the one thing in the
     // window still wearing the spec's blue on Jan's lavender scheme.

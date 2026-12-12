@@ -188,6 +188,10 @@ private slots:
     // --- the flat guard: tone steps, and nothing but tone steps
     void theLadderSeparates_data();
     void theLadderSeparates();
+    void theLaddersBottomRungHasSomewhereToBe_data();
+    void theLaddersBottomRungHasSomewhereToBe();
+    void aSchemeAboveTheFloorIsNotMovedAtAll_data();
+    void aSchemeAboveTheFloorIsNotMovedAtAll();
     void theDeskIsMeasuredAgainstThePage_data();
     void theDeskIsMeasuredAgainstThePage();
     void chromeHasNoGradient_data();
@@ -668,9 +672,29 @@ void TestTheme::theWorkKeepsTheSpecsColours()
     // which is what every call site actually asks.
     Tokens::setOverrides(over);
     QCOMPARE(Tokens::colour(QStringLiteral("page")), QColor(Qt::white));
-    QCOMPARE(Tokens::colour(QStringLiteral("surface-chrome")), QColor(0x0d, 0x0d, 0x0d));
+    // The chrome's own L0. #1a1a1a and not the fixture's #0d0d0d window since
+    // JAN-511: that window is L* 3.64, under `Flat::LadderMinLStar`, so the
+    // ladder's base is lifted one step off it and every rung counts from there.
+    // The pair of lines is the point — the work is pinned to a literal and the
+    // chrome is pinned to the scheme's own arithmetic.
+    QCOMPARE(Tokens::colour(QStringLiteral("surface-chrome")), QColor(0x1a, 0x1a, 0x1a));
     Tokens::clearOverrides();
     QVERIFY(Tokens::overrides().isEmpty());
+
+    // And the other arm of the same claim, pinned to the byte: the light
+    // fixture's window is L* 93.5, nowhere near `Flat::LadderMinLStar`, so its
+    // L0 is `surfaceContainer` itself and JAN-511 moved nothing at all. The
+    // figure above is what the floor is *for*; this one is what it must not
+    // touch, and the two together are the pair JAN-471 was argued on.
+    bool lightOk = false;
+    const QHash<QString, QColor> light = DesktopTheme::overridesFor(
+        DesktopTheme::paletteFromScheme(
+            DesktopTheme::readScheme(fixture(QStringLiteral("scheme-light.json"))),
+            &lightOk));
+    QVERIFY(lightOk);
+    Tokens::setOverrides(light);
+    QCOMPARE(Tokens::colour(QStringLiteral("surface-chrome")), QColor(0xfb, 0xeb, 0xe1));
+    Tokens::clearOverrides();
 }
 
 void TestTheme::anOverrideCannotInventAToken()
@@ -862,6 +886,157 @@ void TestTheme::theLadderSeparates()
     const double toL3 =
         Flat::lstar(Flat::tone(pal, 3)) - Flat::lstar(pal.color(QPalette::Window));
     QVERIFY(toInk * toL3 > 0);
+}
+
+void TestTheme::theLaddersBottomRungHasSomewhereToBe_data()
+{
+    QTest::addColumn<QString>("window");
+    QTest::addColumn<QString>("ink");
+
+    // The suite's own reference palettes — `REFERENCE_PALETTES` in
+    // `just-a-collection-of-apps`' `tools/check-flat.py` — its ten rows copied
+    // one for one, because the flat look has two implementations and this is
+    // the table that makes them answer for the same schemes. The eleventh row
+    // is this repository's own. `window` is what the theme
+    // mapping actually resolves `QPalette::Window` to (`surfaceContainer`), not
+    // the scheme's `background`: since JAN-208 those are different roles, and
+    // measuring the one no application is handed is how the desk rung came to
+    // be reported fixed while it was still collapsed.
+    //
+    // Both arms of the Appearance control are here as well, and that is
+    // JAN-217: `auto` is one of three settings, and light/dark run the resolved
+    // palette through `mirrorPalette`, which is a different palette. The two
+    // override rows are the suite's mirror rather than this repository's — the
+    // two transforms do not agree to the byte (`#1e0e04` there, `#1c1105`
+    // here) — and they are kept anyway, because what is being measured is the
+    // arithmetic's behaviour at the ends of the range and not either mirror.
+    QTest::newRow("catppuccin mocha") << QStringLiteral("#0d0d0d")
+                                      << QStringLiteral("#e5e1e7");
+    QTest::newRow("mocha, Light override") << QStringLiteral("#f2f2f2")
+                                           << QStringLiteral("#1c181e");
+    QTest::newRow("mocha, no surfaceContainer") << QStringLiteral("#0a0a0a")
+                                                << QStringLiteral("#e5e1e7");
+    QTest::newRow("Fusion grey") << QStringLiteral("#efefef")
+                                 << QStringLiteral("#000000");
+    QTest::newRow("MaterialYouLight") << QStringLiteral("#e9eaf4")
+                                      << QStringLiteral("#1b1b1f");
+    QTest::newRow("Zoom dark, the screenshot") << QStringLiteral("#131619")
+                                               << QStringLiteral("#ffffff");
+    QTest::newRow("light fixture") << QStringLiteral("#fbebe1")
+                                   << QStringLiteral("#221a14");
+    QTest::newRow("light fixture, Dark override") << QStringLiteral("#1e0e04")
+                                                  << QStringLiteral("#ebe3dd");
+    QTest::newRow("light fixture, no surfaceContainer") << QStringLiteral("#fff1e8")
+                                                        << QStringLiteral("#221a14");
+    // And the bottom of the range itself, which is the row the floor exists
+    // for. Not a fixture: a scheme that carries `background` and nothing else
+    // resolves Window to pure #000000 — the scheme Jan was looking at when he
+    // called the launcher's header a black band, and the one palette whose
+    // first rung no fixture measures. It is where the 6% step has least to
+    // give: +4.32 dL*, the thinnest first rung in the table.
+    QTest::newRow("pure #000000 (background only)") << QStringLiteral("#000000")
+                                                    << QStringLiteral("#ffffff");
+    // A near-black scheme with grey text rather than white, so the lift has to
+    // take more than one step to get out: the row that says LadderMaxLift is a
+    // budget and not decoration.
+    QTest::newRow("grey text on black") << QStringLiteral("#000000")
+                                        << QStringLiteral("#808080");
+}
+
+void TestTheme::theLaddersBottomRungHasSomewhereToBe()
+{
+    // JAN-471, ported to this repository by JAN-511. The first half of the pair:
+    // the bottom rung has somewhere to be.
+    //
+    // A relative ladder has nothing to be relative *to* at L* 0. Every rung in
+    // this look is 6% of the way from the surface to the text, so what a step
+    // buys is proportional to the distance left, and off a pure #000000 window
+    // the first rung is +4.32 dL* with the whole of the chrome inside the
+    // bottom L* 12 of the range. That clears `Flat::ToneMinDL` — which is why
+    // `theLadderSeparates` passed on it all along, and why this needs an
+    // assertion of its own rather than a tighter floor on the old one.
+    QFETCH(QString, window);
+    QFETCH(QString, ink);
+
+    QPalette pal;
+    pal.setColor(QPalette::Window, QColor(window));
+    pal.setColor(QPalette::WindowText, QColor(ink));
+
+    const QColor base = Flat::ladderBase(pal);
+    QVERIFY2(Flat::lstar(base) >= Flat::LadderMinLStar,
+             qPrintable(QStringLiteral("the ladder's base off a %1 window is %2, L* %3 "
+                                       "— under the L* %4 floor after %5 steps, so the "
+                                       "chrome is a black band")
+                            .arg(window, base.name(),
+                                 QString::number(Flat::lstar(base), 'f', 2))
+                            .arg(Flat::LadderMinLStar)
+                            .arg(Flat::LadderMaxLift)));
+
+    // And the base is still under its own first rung — "under" in the
+    // direction the rungs go, which is toward the text and so down the L* range
+    // on a light scheme and up it on a dark one. Written as the sign of the two
+    // differences rather than as `<`, because this look does not know its own
+    // polarity and a test that assumes one is a test that passes on half the
+    // schemes by luck.
+    const double rungWay = Flat::lstar(Flat::tone(pal, 1)) - Flat::lstar(base);
+    const double inkWay = Flat::lstar(QColor(ink)) - Flat::lstar(QColor(window));
+    QVERIFY2(rungWay * inkWay > 0,
+             qPrintable(QStringLiteral("the base %1 is not behind its own first rung %2 "
+                                       "on the way to the %3 text")
+                            .arg(base.name(), Flat::tone(pal, 1).name(), ink)));
+
+    // The lift itself only ever goes one way: a scheme under the floor comes
+    // back *lighter* than its window, never darker, because the floor is an
+    // absolute L* and the only direction out of L* 0 is up.
+    if (Flat::lstar(QColor(window)) < Flat::LadderMinLStar)
+        QVERIFY2(Flat::lstar(base) > Flat::lstar(QColor(window)),
+                 qPrintable(QStringLiteral("the floor moved the %1 window to %2, which is "
+                                           "no lighter than it was")
+                                .arg(window, base.name())));
+}
+
+void TestTheme::aSchemeAboveTheFloorIsNotMovedAtAll_data()
+{
+    theLaddersBottomRungHasSomewhereToBe_data();
+}
+
+void TestTheme::aSchemeAboveTheFloorIsNotMovedAtAll()
+{
+    // The second half of the pair, and the half that makes the first one a
+    // *ladder* fix rather than a repaint: a scheme already clear of the floor
+    // comes back byte for byte.
+    //
+    // This is the whole of "unmoved" and not a proxy for it. Every ladder
+    // colour in this look — `Flat::tone`, and each rung in
+    // `DesktopTheme::overridesFor` — is `Flat::step` off `Flat::ladderBase`, so
+    // a base identical to the window is arithmetic identical to the arithmetic
+    // before JAN-511, token for token. On the Python side the same claim was
+    // made by shooting three regions before and after and getting identical
+    // PNGs; here it is the one equality those PNGs were evidence of.
+    QFETCH(QString, window);
+    QFETCH(QString, ink);
+
+    const QColor raw(window);
+    if (Flat::lstar(raw) < Flat::LadderMinLStar)
+        QSKIP("this scheme is under the floor — the lift is the other test's claim");
+
+    QPalette pal;
+    pal.setColor(QPalette::Window, raw);
+    pal.setColor(QPalette::WindowText, QColor(ink));
+
+    QCOMPARE(Flat::ladderBase(pal).rgb(), raw.rgb());
+    QCOMPARE(Flat::tone(pal, 0).rgb(), raw.rgb());
+
+    // Which is every light scheme, exactly — the clamp cannot be entered from
+    // above, so none of the five light reference palettes can be touched by it.
+    // Stated as its own assertion because the figure is absolute and the rest
+    // of the look is relative: this is the one place a mistake would be a
+    // *light* window suddenly wearing a lifted ladder.
+    if (Flat::lstar(raw) > 50.0)
+        QVERIFY2(Flat::ladderBase(pal) == raw,
+                 qPrintable(QStringLiteral("the floor reached a light scheme: %1 came "
+                                           "back as %2")
+                                .arg(window, Flat::ladderBase(pal).name())));
 }
 
 void TestTheme::theDeskIsMeasuredAgainstThePage_data()
@@ -1640,10 +1815,17 @@ void TestTheme::theMenuBarFollowsTheScheme()
     // The number *and* the pixel. Handing the bar the application palette back
     // fixes the first and not the second: `darkly` does not read the palette
     // for this bar's background, so the fill has to be stated in a sheet.
-    QVERIFY2(Flat::dl(got, want) < 1.0,
-             qPrintable(QStringLiteral("the menu bar paints %1, the scheme's rung is %2")
-                            .arg(got.name(), want.name())));
-    QVERIFY2(Flat::dl(got, darklyBar) > Flat::ToneMinDL,
+    //
+    // Both halves are compared as a **colour** and not as a lightness, which is
+    // JAN-511. They were `Flat::dl(...) < 1.0` and `> ToneMinDL`, and that only
+    // ever worked because no fixture's rung happened to sit near darkly's own
+    // L* 12.22: flooring the ladder puts the mirrored light fixture's bar on
+    // #281d12, dL* 0.45 off darkly's #1d2027 and a completely different colour
+    // — so the old pair would have passed this row whichever of the two the
+    // style had painted. A solid stylesheet fill grabbed off an offscreen
+    // surface is exact, so there is nothing for a tolerance to absorb.
+    QCOMPARE(got.rgb(), want.rgb());
+    QVERIFY2(got.rgb() != darklyBar.rgb(),
              qPrintable(QStringLiteral("the menu bar is still wearing darkly's %1")
                             .arg(darklyBar.name())));
 

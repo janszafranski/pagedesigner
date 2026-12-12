@@ -220,7 +220,10 @@ other direction — *"make the icon bars darker grey... make the borders in the
 tab darker grey"*. Both halves of that sentence are this one token, which is the
 point of §3.4's next paragraph, so they move together and cannot disagree.
 
-The live scheme drops to **L2**, `#282828` on his window. The dark table drops
+The live scheme drops to **L2**, `#323233` on his window — this figure read
+`#282828` when JAN-509 landed and was wrong twice over: L2 off his raw `#0d0d0d`
+window is `#272627`, and since JAN-511 floored the base the rungs are counted
+from (below) it is `#323233`. The dark table drops
 to `--grey-750`, which is a rung added for this: `--grey-800` is
 `--surface-panel`, so the obvious move would have put the band round a Studio
 group at dL\* **0.00** off the panel body inside it and re-opened the fault
@@ -254,6 +257,55 @@ paper — and `theIconBarsAreTheirOwnSurface` failed it at dL\* 0.00: that is
 drawn in the colour of the panel it is laid on and the light theme would have
 lost the edge this card is about. A surface that is also a band is measured
 against the bar above it *and* against the panel inside it.
+
+**The live ladder has a floor at the dark end** (JAN-511, porting JAN-471 from
+the Python suite). Everything above is a *relative* step off `QPalette::Window`,
+and a relative ladder has nothing to be relative to at L\* 0. The step is 6% of
+the way from a surface to the text, so what it buys is proportional to the
+distance left, and sRGB is at its least linear right at black: off a pure
+`#000000` window — which a scheme carrying only `background` resolves to — the
+first rung is **+4.32 dL\***, the thinnest first rung any reference palette gets,
+and the whole of the chrome then sits inside the bottom L\* 12 of the range. That
+clears `Flat::ToneMinDL`, so the flat guard's rung-against-rung check never saw
+it; what it is is the black band Jan photographed on the launcher.
+
+So `Flat::ladderBase` lifts the window toward the ink until it clears
+`Flat::LadderMinLStar` (**L\* 6.0**), up to `Flat::LadderMaxLift` (**4**) steps,
+and every rung — `Flat::tone`, and each `L(n)` in `DesktopTheme::overridesFor` —
+counts from there. The base moves and the rungs move with it, so the 6% spacing
+they were designed with is kept; lifting one surface instead trebles that one
+gap and makes it the odd one out, which is the shape JAN-471 was rejected as.
+
+L\* 6.0 is under the L\* 7.07 of the Zoom dark screenshot the whole look was
+measured off, so the reference image's own tone does not move and every earlier
+judgement against it stays comparable. What moves is only the schemes darker
+than that screenshot:
+
+| scheme | window | was | floored base | lift |
+| --- | --- | --- | --- | --- |
+| catppuccin mocha, Jan's own | `#0d0d0d` | L\* 3.64 | `#1a1a1a`, L\* 9.26 | 1 step |
+| mocha, no `surfaceContainer` | `#0a0a0a` | L\* 2.74 | `#171717`, L\* 7.74 | 1 step |
+| the light fixture's Dark arm | `#1c1105` | L\* 5.94 | `#281d12`, L\* 11.75 | 1 step |
+| pure `#000000` (`background` only) | `#000000` | L\* 0.00 | `#1f1f1f`, L\* 11.76 | 2 steps |
+| grey text on black | `#000000` | L\* 0.00 | `#171717`, L\* 7.74 | 3 steps |
+
+The Dark-arm row is this repository's `DesktopTheme::mirror`; the suite's own
+mirror of the same fixture lands on `#1e0e04`, L\* 5.41, so its table reports
+`#2a1b11` / L\* 11.39 for that one row. Two transforms, the same conclusion.
+
+Every light scheme comes back **byte for byte**, because the clamp cannot be
+entered from above: the five light reference palettes, the two static tables in
+§3.3 and §3.4, and `--page` and everything else in §3.8 are all untouched.
+`tst_theme`'s `theLaddersBottomRungHasSomewhereToBe` and
+`aSchemeAboveTheFloorIsNotMovedAtAll` are the two halves of that, measured on
+the ten palettes the suite's `tools/check-flat.py` uses and one more of our own
+— grey text on black, which is the scheme that needs three steps to get out.
+
+The **desk** is not counted off the base, and that is not an oversight: it is
+derived from the document it holds (§3.8, JAN-217) and the seam off the chrome
+the band is cut into (§3.5, JAN-461), so both come back unmoved on every scheme
+— Jan's desk is still `#3d3d3d` and his seam still `#000000`. Flooring the
+ladder widens the gap between the desk and the panel beside it and closes none.
 
 ### 3.5 Borders
 
