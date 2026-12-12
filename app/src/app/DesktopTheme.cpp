@@ -19,6 +19,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStyleHints>
 #include <QTimer>
 #include <QToolButton>
@@ -170,39 +171,127 @@ QColor pick(const QHash<QString, QColor> &roles, const QStringList &names)
     return {};
 }
 
+/** The config root the desktop's colour files are read from. */
+QString configHomeOr(const QString &configHome)
+{
+    if (!configHome.isEmpty())
+        return configHome;
+    return envOr("XDG_CONFIG_HOME", QDir::homePath() + QStringLiteral("/.config"));
+}
+
+/** `#1d2027`, or `rgb(29,32,39)`, as a colour. Invalid for anything else.
+ *
+ *  Both spellings because GTK writes either and both appear in the wild in the
+ *  same file; the hex branch is Qt's own parser, which takes `#rgb` through
+ *  `#rrrrggggbbbb`. */
+QColor cssColour(const QString &text)
+{
+    if (text.startsWith(QLatin1Char('#')))
+        return QColor(text);
+    static const QRegularExpression number(QStringLiteral("[0-9.]+"));
+    QVector<int> parts;
+    auto it = number.globalMatch(text);
+    while (it.hasNext() && parts.size() < 3)
+        parts.append(int(it.next().captured(0).toDouble()));
+    return parts.size() == 3 ? QColor(parts[0], parts[1], parts[2]) : QColor();
+}
+
+/** Every `@define-color` in @a path, and in whatever it `@import`s, merged.
+ *
+ *  **Following `@import` is the whole point** (JAN-469). Jan's own
+ *  `gtk-4.0/gtk.css` is twenty-one bytes — `@import 'colors.css';` — and
+ *  nothing else, which is how `dots-hyprland` and matugen write GTK colours on
+ *  this machine. A reader that only regex-matches the file it was handed finds
+ *  no colour at all there and reports "this desktop has no opinion", which is
+ *  not the same thing and resolves to dark by default.
+ *
+ *  An earlier define wins over a later one, because an `@import` at the top of
+ *  a file is a set of defaults the body then overrides — so the importing file
+ *  is parsed into the map first and the import only fills gaps.
+ *
+ *  @a seen holds canonical paths already parsed, so an import cycle terminates;
+ *  @a depth bounds a chain of them. Both are belt and braces on a file nobody
+ *  malicious writes, and cost one `QFileInfo` per import. */
+void collectDefines(const QString &path, QHash<QString, QString> *into,
+                    QSet<QString> *seen, int depth = 0)
+{
+    static constexpr int kMaxImportDepth = 8;
+    if (depth > kMaxImportDepth)
+        return;
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if (canonical.isEmpty() || seen->contains(canonical))
+        return;
+    seen->insert(canonical);
+
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QString text = QString::fromUtf8(f.readAll());
+
+    static const QRegularExpression define(
+        QStringLiteral("@define-color\\s+([A-Za-z0-9_-]+)\\s+"
+                       "(#[0-9a-fA-F]{3,12}|rgba?\\([^)]*\\))\\s*;"));
+    auto defines = define.globalMatch(text);
+    while (defines.hasNext()) {
+        const QRegularExpressionMatch m = defines.next();
+        // First writer wins: see the note above on import order.
+        if (!into->contains(m.captured(1)))
+            into->insert(m.captured(1), m.captured(2));
+    }
+
+    // `@import 'colors.css';` and `@import url("colors.css");`, resolved
+    // relative to the importing file — which is what CSS says and, more to the
+    // point, the only thing that works: `colors.css` sits beside `gtk.css` in
+    // `gtk-4.0/`, and resolving it against the process's working directory
+    // would find nothing.
+    static const QRegularExpression import(
+        QStringLiteral("@import\\s+(?:url\\()?\\s*['\"]([^'\"]+)['\"]\\s*\\)?\\s*;"));
+    const QDir dir = QFileInfo(path).absoluteDir();
+    auto imports = import.globalMatch(text);
+    while (imports.hasNext())
+        collectDefines(dir.filePath(imports.next().captured(1)), into, seen, depth + 1);
+}
+
 /** `@define-color window_bg_color #131317` out of matugen's gtk.css.
  *
  *  Second in the chain because it is a colour rather than a preference: it says
  *  what the rest of the desktop is wearing even when nothing publishes a
- *  light/dark setting. */
-QColor gtkWindowBackground()
+ *  light/dark setting.
+ *
+ *  **Suffixed names are accepted, after the plain ones** (JAN-469). Following
+ *  the `@import` above gets Jan's `colors.css` read, and on its own that is
+ *  still not enough: all eighty-four of its defines are `*_breeze`-suffixed —
+ *  the Breeze GTK theme namespaces them — so `theme_bg_color` is absent and
+ *  `theme_bg_color_breeze` is the one that carries `#1d2027`. The exact
+ *  spellings are tried across every file first, so a desktop that writes both
+ *  is read as it meant to be; a suffixed name is the fallback, not a peer.
+ *
+ *  The suffix match is anchored on the whole identifier rather than being a
+ *  substring test, which matters here: `theme_unfocused_bg_color_breeze` is in
+ *  the same file and is an *inactive* window's colour, so a looser pattern
+ *  would read the polarity off the wrong window about as often as the right
+ *  one. */
+QColor windowBackgroundFrom(const QHash<QString, QString> &defines)
 {
-    const QString config =
-        envOr("XDG_CONFIG_HOME", QDir::homePath() + QStringLiteral("/.config"));
-    static const QRegularExpression pattern(
-        QStringLiteral("@define-color\\s+(?:window_bg_color|theme_bg_color)\\s+"
-                       "(#[0-9a-fA-F]{3,8}|rgba?\\([^)]*\\))\\s*;"));
-    for (const QString &name : {QStringLiteral("gtk-4.0"), QStringLiteral("gtk-3.0")}) {
-        QFile f(config + QLatin1Char('/') + name + QStringLiteral("/gtk.css"));
-        if (!f.open(QIODevice::ReadOnly))
-            continue;
-        const QRegularExpressionMatch m = pattern.match(QString::fromUtf8(f.readAll()));
-        if (!m.hasMatch())
-            continue;
-        const QString text = m.captured(1);
-        if (text.startsWith(QLatin1Char('#'))) {
-            const QColor c(text);
-            if (c.isValid())
-                return c;
-            continue;
-        }
-        static const QRegularExpression number(QStringLiteral("[0-9.]+"));
-        QVector<int> parts;
-        auto it = number.globalMatch(text);
-        while (it.hasNext() && parts.size() < 3)
-            parts.append(int(it.next().captured(0).toDouble()));
-        if (parts.size() == 3) {
-            const QColor c(parts[0], parts[1], parts[2]);
+    static const QStringList bases{QStringLiteral("window_bg_color"),
+                                   QStringLiteral("theme_bg_color")};
+    for (const QString &base : bases) {
+        const QColor c = cssColour(defines.value(base));
+        if (c.isValid())
+            return c;
+    }
+    // Sorted, so a file carrying two suffixed variants of one base resolves the
+    // same way on every run rather than following QHash's iteration order.
+    QStringList names = defines.keys();
+    names.sort();
+    for (const QString &base : bases) {
+        const QRegularExpression suffixed(
+            QStringLiteral("^") + QRegularExpression::escape(base)
+            + QStringLiteral("(?:_[A-Za-z0-9]+)+$"));
+        for (const QString &name : names) {
+            if (!suffixed.match(name).hasMatch())
+                continue;
+            const QColor c = cssColour(defines.value(name));
             if (c.isValid())
                 return c;
         }
@@ -210,12 +299,34 @@ QColor gtkWindowBackground()
     return {};
 }
 
-/** `[Colors:Window] BackgroundNormal=32,35,38` out of kdeglobals. */
-QColor kdeWindowBackground()
+QColor readGtkWindowBackground(const QString &configHome)
 {
-    const QString config =
-        envOr("XDG_CONFIG_HOME", QDir::homePath() + QStringLiteral("/.config"));
-    QFile f(config + QStringLiteral("/kdeglobals"));
+    const QString config = configHomeOr(configHome);
+    // One directory at a time, and `gtk-4.0` answers alone if it can — the
+    // precedence this had before JAN-469, kept. Merging both into one map would
+    // have let a `window_bg_color` in `gtk-3.0` outrank a `theme_bg_color` in
+    // `gtk-4.0`, because name priority would then outrank directory priority.
+    for (const QString &name : {QStringLiteral("gtk-4.0"), QStringLiteral("gtk-3.0")}) {
+        QHash<QString, QString> defines;
+        QSet<QString> seen;
+        collectDefines(config + QLatin1Char('/') + name + QStringLiteral("/gtk.css"),
+                       &defines, &seen);
+        const QColor c = windowBackgroundFrom(defines);
+        if (c.isValid())
+            return c;
+    }
+    return {};
+}
+
+/** `[Colors:Window] BackgroundNormal=32,35,38` out of kdeglobals — or
+ *  `=#1d2027`, which is what Jan's actually holds (JAN-469).
+ *
+ *  KDE writes the decimal triple itself, but a scheme installed from a `.colors`
+ *  file or written by hand may carry hex, and his does. Rejecting it left the
+ *  second half of the chain blind on the same machine as the first. */
+QColor readKdeWindowBackground(const QString &configHome)
+{
+    QFile f(configHomeOr(configHome) + QStringLiteral("/kdeglobals"));
     if (!f.open(QIODevice::ReadOnly))
         return {};
     const QString text = QString::fromUtf8(f.readAll());
@@ -227,12 +338,13 @@ QColor kdeWindowBackground()
     const int next = text.indexOf(QStringLiteral("\n["), start + 1);
     const QString section = next < 0 ? text.mid(start) : text.mid(start, next - start);
     static const QRegularExpression pattern(
-        QStringLiteral("^BackgroundNormal\\s*=\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)"),
+        QStringLiteral("^BackgroundNormal\\s*=\\s*"
+                       "(#[0-9a-fA-F]{3,12}|\\d+\\s*,\\s*\\d+\\s*,\\s*\\d+)"),
         QRegularExpression::MultilineOption);
     const QRegularExpressionMatch m = pattern.match(section);
     if (!m.hasMatch())
         return {};
-    const QColor c(m.captured(1).toInt(), m.captured(2).toInt(), m.captured(3).toInt());
+    const QColor c = cssColour(m.captured(1));
     return c.isValid() ? c : QColor();
 }
 
@@ -254,7 +366,7 @@ bool desktopPolarity(bool *known)
             break;
         }
     }
-    for (const QColor &c : {gtkWindowBackground(), kdeWindowBackground()}) {
+    for (const QColor &c : {readGtkWindowBackground({}), readKdeWindowBackground({})}) {
         if (c.isValid())
             return isDark(c);
     }
@@ -687,6 +799,16 @@ Scheme readScheme(const QString &path)
 bool isDark(const QColor &window)
 {
     return window.lightnessF() < 0.5;
+}
+
+QColor gtkWindowBackground(const QString &configHome)
+{
+    return readGtkWindowBackground(configHome);
+}
+
+QColor kdeWindowBackground(const QString &configHome)
+{
+    return readKdeWindowBackground(configHome);
 }
 
 QPalette paletteFromScheme(const Scheme &scheme, bool *ok)

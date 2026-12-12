@@ -174,6 +174,10 @@ private slots:
     void aBrokenSchemeIsNotAFault();
     void windowComesFromSurfaceContainer();
     void polarityIsMeasuredNotNamed();
+    void theDesktopsOwnColourFilesAreRead_data();
+    void theDesktopsOwnColourFilesAreRead();
+    void anExactColourNameBeatsASuffixedOne();
+    void anUnreadableDesktopIsNotADarkOne();
     void anOverrideMirrorsRatherThanInvents();
     void aMirroredColourStillCompares();
     void theWorkKeepsTheSpecsColours();
@@ -433,6 +437,107 @@ void TestTheme::polarityIsMeasuredNotNamed()
     bool ok = false;
     QVERIFY(DesktopTheme::isDark(
         DesktopTheme::paletteFromScheme(s, &ok).color(QPalette::Window)));
+}
+
+void TestTheme::theDesktopsOwnColourFilesAreRead_data()
+{
+    QTest::addColumn<QString>("tree");
+    QTest::addColumn<QColor>("gtk");
+    QTest::addColumn<QColor>("kde");
+    QTest::addColumn<bool>("dark");
+
+    // Jan's own shape, and the case this guard was written for (JAN-469). His
+    // `gtk-4.0/gtk.css` is twenty-one bytes of `@import 'colors.css';`, and
+    // every one of the 84 defines in the file it imports is `*_breeze`-suffixed
+    // — so before this both halves of the chain returned nothing on his
+    // machine and `resolve()` fell through to its dark default. It agreed with
+    // his dark desktop by luck, which is why nothing caught it.
+    QTest::newRow("breeze dark, as Jan's desktop writes it")
+        << QStringLiteral("desktop-breeze-dark") << QColor(0x1d, 0x20, 0x27)
+        << QColor(0x1d, 0x20, 0x27) << true;
+
+    // The negative control, and the reason this is a test rather than a
+    // screenshot. A desktop declaring a light window has to come back light
+    // from *both* readers; the failure this replaces was invisible precisely
+    // because a dark answer is also what a reader that reads nothing gives.
+    QTest::newRow("breeze light — a light desktop stays light")
+        << QStringLiteral("desktop-breeze-light") << QColor(0xef, 0xf0, 0xf1)
+        << QColor(0xef, 0xf0, 0xf1) << false;
+
+    // The spellings that already worked, kept so the work above cannot quietly
+    // cost us them: a plain `window_bg_color` in gtk.css itself, and the
+    // decimal triple KDE writes.
+    QTest::newRow("matugen's own gtk.css and a decimal kdeglobals")
+        << QStringLiteral("desktop-matugen-dark") << QColor(0x13, 0x13, 0x17)
+        << QColor(32, 35, 38) << true;
+}
+
+/** Both colour sources, against trees shaped like Jan's real `~/.config-ii`.
+ *
+ *  `resolve()` is deliberately not what is driven here. It cannot tell "this
+ *  desktop is dark" from "this desktop was unreadable, and dark is the
+ *  default" — on JAN-469 a fixture declaring a **pure white** window rendered
+ *  byte-identical to the dark one, five runs out of five — so a guard at that
+ *  level passes while the readers below it are blind. These assert the colour
+ *  each file actually yields. */
+void TestTheme::theDesktopsOwnColourFilesAreRead()
+{
+    QFETCH(QString, tree);
+    QFETCH(QColor, gtk);
+    QFETCH(QColor, kde);
+    QFETCH(bool, dark);
+
+    const QString root = fixture(tree);
+    QCOMPARE(DesktopTheme::gtkWindowBackground(root), gtk);
+    QCOMPARE(DesktopTheme::kdeWindowBackground(root), kde);
+
+    // The property the application actually depends on: each source, on its
+    // own, puts the polarity the right way up. Asserted per reader rather than
+    // once off the chain, so a regression in the second one cannot hide behind
+    // the first still answering.
+    QCOMPARE(DesktopTheme::isDark(DesktopTheme::gtkWindowBackground(root)), dark);
+    QCOMPARE(DesktopTheme::isDark(DesktopTheme::kdeWindowBackground(root)), dark);
+}
+
+/** An `@import` is a set of defaults, and a suffix is a fallback.
+ *
+ *  Two orderings in one tree, both of which a desktop can present: `gtk.css`
+ *  states `window_bg_color #ffffff` *and* imports a file stating
+ *  `window_bg_color #000000` beside a suffixed `theme_bg_color_breeze`. The
+ *  white wins on both counts — the importing file overrides what it imports,
+ *  and an exact name is preferred to a namespaced one — so a desktop that
+ *  writes both is read the way it meant to be. Were either rule the other way
+ *  round this tree would come back dark. */
+void TestTheme::anExactColourNameBeatsASuffixedOne()
+{
+    QCOMPARE(DesktopTheme::gtkWindowBackground(fixture(QStringLiteral("desktop-both-names"))),
+             QColor(0xff, 0xff, 0xff));
+}
+
+/** Nothing there is reported as nothing, not as a colour.
+ *
+ *  The distinction is load-bearing: `desktopPolarity` only clears `*known`
+ *  when every source returns an invalid colour, and that is what lets
+ *  `resolve()` say "leave Qt's palette alone" instead of inventing one. A
+ *  reader that returned a default on a missing file would make a machine with
+ *  no GTK and no KDE indistinguishable from Jan's. */
+void TestTheme::anUnreadableDesktopIsNotADarkOne()
+{
+    const QString empty = m_dir.filePath(QStringLiteral("no-desktop-here"));
+    QVERIFY(QDir().mkpath(empty));
+    QVERIFY(!DesktopTheme::gtkWindowBackground(empty).isValid());
+    QVERIFY(!DesktopTheme::kdeWindowBackground(empty).isValid());
+
+    // And a gtk.css whose import does not resolve is the same answer, rather
+    // than a crash or a hang — the case a half-installed theme leaves behind.
+    const QString dangling = m_dir.filePath(QStringLiteral("dangling/gtk-4.0"));
+    QVERIFY(QDir().mkpath(dangling));
+    QFile f(dangling + QStringLiteral("/gtk.css"));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("@import 'nowhere.css';");
+    f.close();
+    QVERIFY(!DesktopTheme::gtkWindowBackground(m_dir.filePath(QStringLiteral("dangling")))
+                 .isValid());
 }
 
 void TestTheme::anOverrideMirrorsRatherThanInvents()
