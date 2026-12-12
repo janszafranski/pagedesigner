@@ -1,5 +1,6 @@
 #include "Assets.h"
 
+#include "Packs.h"
 #include "Templates.h"
 #include "../doc/ObjectStyle.h"
 #include "../pic/ImageStore.h"
@@ -414,6 +415,40 @@ QVector<Item> storedItems(const QJsonObject &root, Category category, const QStr
     return out;
 }
 
+// ------------------------------------------------------------- Serif packs
+/** Jan's own PagePlus and WebPlus asset packs, where they are on the machine
+ *  (`asset/Packs.h`, JAN-532). Three of the seven categories can receive them
+ *  — Graphics, Backgrounds and Picture Frames — and on a machine without the
+ *  packs every one of these returns nothing, which is what keeps the browser
+ *  the same browser with or without Jan's archive. */
+QVector<Item> packItems(Category category)
+{
+    QVector<Item> out;
+    for (const Packs::Entry &entry : Packs::items(category)) {
+        Item item;
+        item.category = category;
+        item.key = entry.key;
+        item.name = entry.name;
+        item.pack = entry.pack;
+        item.keywords = entry.keywords;
+        out.append(item);
+    }
+    return out;
+}
+
+/** True for a key that names an asset in one of Jan's packs rather than one
+ *  of the application's own.
+ *
+ *  The marker has to sit immediately after the category, where `Packs` puts
+ *  it, and not merely somewhere in the key: My Designs keys carry a name the
+ *  user typed, and a design called "pack: ideas" must not be mistaken for a
+ *  Serif asset and sent to a helper that has never heard of it. */
+bool isPackItem(const QString &key)
+{
+    const int slash = key.indexOf(QLatin1Char('/'));
+    return slash >= 0 && QStringView(key).mid(slash + 1).startsWith(QLatin1String("pack:"));
+}
+
 } // namespace
 
 QVector<Category> categories()
@@ -496,7 +531,7 @@ QVector<Item> items(Category category)
             item.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '));
             out.append(item);
         }
-        return out;
+        return out + packItems(category);
 
     case Category::Backgrounds:
         for (const GradientRecipe &recipe : kGradients) {
@@ -520,7 +555,7 @@ QVector<Item> items(Category category)
             item.payload = texture.key;
             out.append(item);
         }
-        return out;
+        return out + packItems(category);
 
     case Category::PictureFrames:
         for (const Pic::FrameShape &shape : Pic::frameShapes()) {
@@ -545,7 +580,7 @@ QVector<Item> items(Category category)
             item.payload = border.key;
             out.append(item);
         }
-        return out;
+        return out + packItems(category);
 
     case Category::Styles:
         for (const Doc::ObjectStyle &style : Doc::presetObjectStyles()) {
@@ -641,6 +676,12 @@ Design design(const Item &item)
 {
     if (item.isNull())
         return {};
+    // A pack asset's geometry is in the pack and is read by the helper, so it
+    // is answered before the generated recipes rather than inside one of
+    // them: it belongs to three of the categories below and none of their
+    // switches would be the right place for it.
+    if (isPackItem(item.key))
+        return Packs::design(Packs::entry(item.key));
     const QString slug = item.key.section(QLatin1Char('/'), 1);
 
     switch (item.category) {
@@ -726,6 +767,11 @@ QImage thumbnail(const Item &item, const QSize &size)
 {
     if (item.isNull() || size.isEmpty())
         return {};
+    // Serif shipped a 100×100 thumbnail beside every pack asset, so the grid
+    // is drawn from those rather than by converting 828 object trees to find
+    // out what they look like.
+    if (isPackItem(item.key))
+        return Packs::preview(Packs::entry(item.key), size);
     if (item.category == Category::Pictures) {
         // Decoded small rather than loaded and scaled — the library's own
         // reader, for the reason its note gives: the stock photographs are

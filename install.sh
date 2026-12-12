@@ -475,6 +475,10 @@ log "Installing the shared files"
 # docs/FORMATS.md §4. PppImport::helperPath() looks beside the binary's data
 # first, which is here.
 install -Dm755 "$SRC/tools/ppp-read.py" "$DATA/ppp-read.py"
+# The `.ppack`/`.wpack` asset-pack reader, beside it and for the same reason
+# (JAN-532). Asset::Packs::helperPath() looks here second, after the binary's
+# own directory.
+install -Dm755 "$SRC/tools/ppack-read.py" "$DATA/ppack-read.py"
 # OFL-1.1 §2 wants the notice to travel with the faces, and the faces travel
 # inside the binary — so the notice has to be readable without opening it.
 install -Dm644 "$SRC/assets/fonts/README.txt" "$DATA/bundled-fonts.txt"

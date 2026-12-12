@@ -735,6 +735,75 @@ Does not, and is reported in the import's `skipped` list:
 the frame" settled on rather than the shrunk point sizes, so a reader that
 ignores it draws every auto-fitted frame at up to twice the right size.
 
+### 4.3 `.ppack` / `.wpack` — Serif asset packs, read-only
+
+A pack is the same SerifXML in the same Zip, so it is the same arrangement:
+`tools/ppack-read.py` reads it through `serif.serifxml` and `serif.packtags`
+out of the same checkout, and `app/src/asset/Packs.cpp` runs the helper and
+turns what it says into `Asset::Design`s for the Asset Browser. The helper
+installs beside `ppp-read.py` and is found the same way. JAN-532, under the
+scope JAN-506 settled on 12 December 2026; `docs/CARRY-OVER.md` §3.2 has the
+measurement.
+
+`.wpack` is WebPlus's extension and `.ppack` is PagePlus's. **A pack whose
+`Class.List` names a `Web*`, `Css*`, `Button*`, `Navbar*` or `Hyperlink*`
+class is not read at all** — that is the web document model §3 of
+`docs/CARRY-OVER.md` declines and JAN-249 gives to WEBcreator. It excludes
+PagePlus's 48 `Theme Layouts` packs and WebPlus's 111 web packs, and leaves
+**40 packs holding 828 placeable assets**, which come across as 18,632
+objects.
+
+Three commands: the pack's catalogue (its name, and each asset's name,
+keywords and thumbnail — no geometry read, which is what makes a grid of
+cells cheap), one asset as a design, and `--library` over a directory, which
+is one process for a whole disc rather than one per pack.
+
+| Serif | becomes | note |
+| --- | --- | --- |
+| `SMetaFileObject` → `SMetaFileResource` | a Curves object per `SMRPolyCurve` | A metafile is a display list, not a picture format. Its curves become real nodes, so a silhouette arrives editable. A median of 12 curves per asset, a mean of 31, and one of 753. |
+| `BitmapObject` → `BitmapResource` | a Picture | The bytes travel as a `data:` URI and `Asset::place()` embeds them in the publication. |
+| `PictureObject` + `DecorationObject` → `PSPBitmapResource` | an **empty** Picture wearing an `Ink::Border` | Which is what a picture frame is here: a frame and the picture in it are the same object at two moments. |
+| `QuickShape` / `S2DQuickRect` | a Rectangle, with its corner radius | |
+| `PolyCurveObject` | a Curves object | |
+| `GroupObject` | its children, dissolved | `Asset::place()` groups them again on the page, which is the only moment the grouping can carry object ids. |
+| `SchemeColour` index 1…5 | `Ink::Colour::schemeSlot()` | So a dropped asset takes the publication's own colours and a theme change reaches it (`X9` p. 97). |
+| `SchemeColour` index 6…11 | the ink it resolves to | PagePlus's scheme has eleven colours and `Ink::Scheme` has five; the other six are its hyperlink and visited-link colours, which belong to its web output. A slot we have no sixth of would draw as nothing, so those are resolved against the pack's own embedded `ColourScheme`. |
+| `SMRClipOutline` | `PageObject::clip` on each later sibling | A clip record applies to the records that follow it in its list rather than containing them. 46 of the 828 need it, 31 in `Clipart/Food & Drink.ppack`, where it is what keeps the drink inside the glass. |
+
+Does not come across, and is named in the asset's `skipped` list. Fifteen
+records in the whole corpus, and one bundle of settings that was never
+artwork:
+
+- **`SMRText` (4) and `SMRBitmap` (4)** — a metafile may hold a text run or an
+  embedded bitmap, and eight records in the whole corpus do.
+- **`CFillDiscreteMesh` (7)** — a mesh fill, drawn as its first key colour.
+- **`SettingsAssetObject` (20)** — the whole of `pp-settings`, which is a
+  bundle of document settings WebPlus applied to a *site* and has no geometry
+  in it at all. `Separators/Separators.wpack` is nothing but these, so it is a
+  pack with no placeable asset in it.
+
+And one thing comes across approximated rather than skipped. **A frame's
+corners**: `Ink::Border` holds one tile, drawn as the top edge and rotated for
+the other three (`Paint::paintBorder`), and a PagePlus frame is a nine-slice —
+a 3 × 3 grid, on all 89 of them — with its own corner artwork. `Asset::Packs`
+cuts the top edge's middle cell out and gives the border that, so the frame
+reads as itself along every edge and its corners are that pattern turned
+rather than Serif's own corner drawing. A nine-slice border is a change to
+`Ink::Border`, which is parity H's model and not the reader's to make.
+
+Nothing from a pack is in this repository and nothing is built into the
+binary. The packs are Jan's licensed copies, they stay on his disk, and a
+machine without them has no pack items in the browser — not a grid of cells it
+cannot draw. `$PAGEDESIGNER_SERIF_PACKS`, when set, is the **whole** search
+path and may name more than one directory.
+
+**Measured against Serif's own thumbnails.** Each pack ships a 100 × 100
+bitmap per asset — the picture the application that wrote it drew — so the
+conversion was checked against them rather than by eye alone: over a sample of
+51 clip-art and silhouette assets, rendered and compared shape for shape, a
+median intersection-over-union of **0.96**, with the residual dominated by how
+Serif framed its own thumbnails and by sub-pixel registration of fine detail.
+
 ## 5. PDF
 
 A placed PDF is an object of type `pdf` whose `source` is the path to the file
