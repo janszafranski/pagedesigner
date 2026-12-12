@@ -436,6 +436,26 @@ Both are pinned, so regenerating the guides without changing them now leaves
 `git status` empty and a stale PDF fails `guides-lint` exactly as a stale HTML
 file does.
 
+A **count** out of the user's own folders is the same mistake as a path out of
+them, and it hid for longer: the Asset Browser's Pictures row and the
+Gallery's My Designs row list the user's own library, so the committed guide
+recorded the generating machine's file count and `guides-lint` then failed for
+everybody whose library was not empty. Those rows now read "yours" by which
+category they are rather than by how many it happens to hold, and `ctest -R
+guides-populated` runs the lint a third time under a `$HOME` with a picture in
+it — the case neither run above can catch, because where the user's folders
+are empty a count and "yours" agree.
+
+The Asset Browser's other three counts went the same way for a second reason
+as soon as it learned to read Serif's asset packs: Graphics, Backgrounds and
+Picture Frames hold the packs' artwork too where Jan's archive is attached, so
+the guide recorded 679 graphics on his machine and 33 everywhere else. A
+committed guide says what this repository *draws*, so `guidegen` reads no
+packs at all — one `qputenv` in `main()` beside the ones that pin the time
+zone and the hash seed, rather than a discount in every table that might ever
+count one — and `tst_ppack` runs `guidegen --check` with a pack of its own
+making in reach and then with none, which has to come out the same both times.
+
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,
 so a reader of the repository can see what the spec resolves to without
