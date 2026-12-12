@@ -155,7 +155,8 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:assets"));
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
+    layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(4);
 
     m_search = new QLineEdit(this);
@@ -435,7 +436,8 @@ GalleryPanel::GalleryPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:gallery"));
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
+    layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(4);
 
     m_search = new QLineEdit(this);
@@ -602,7 +604,8 @@ HowToPanel::HowToPanel(QWidget *parent)
     setObjectName(QStringLiteral("panel:how-to"));
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
+    layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(4);
 
     m_search = new QLineEdit(this);

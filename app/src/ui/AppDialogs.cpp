@@ -1,6 +1,7 @@
 #include "AppDialogs.h"
 
 #include "../IconLoader.h"
+#include "../app/Build.h"
 #include "../app/Collection.h"
 #include "../app/Fonts.h"
 #include "../app/SuiteTheme.h"
@@ -30,6 +31,7 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -41,6 +43,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTabWidget>
+#include <QTextStream>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -315,7 +318,12 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     } rows[] = {
         {"Preferences", App::preferencesPath()},
         {"Recovery copies", App::Session::recoveryDirectory()},
-        {"My templates", Asset::userTemplateDirectory()},
+        // Two folders, two names: one the application keeps File ▸ Save as
+        // Template's output in, one the user points the My Templates route at
+        // himself (JAN-285). Calling both "My templates" is how a person ends
+        // up looking in the wrong one.
+        {"Templates saved from a publication", Asset::userTemplateDirectory()},
+        {"My Templates folder", App::preferences().myTemplatesFolder},
         {"My designs", Asset::myDesignsPath()},
         {"Bundled fonts", App::Fonts::sessionFontDirectory()},
         {"Dictionaries", Text::Hyphenator::searchPaths().join(QStringLiteral("\n"))},
@@ -713,28 +721,34 @@ QString bookPlus(QWidget *parent, Doc::Publication *publication)
 
 void about(QWidget *parent)
 {
+    // This box is the one place that answers "which of the two PAGEdesigners
+    // is this?" in full, so it names the binary as well as the version: the
+    // Python app is a `pagecreator` wrapper around a .py, this is a 21 MB
+    // executable, and the path separates them beyond argument (JAN-474).
     const QString text =
         QStringLiteral(
-            "<h3>just a… PAGEdesigner</h3>"
-            "<p>Version %1</p>"
+            "<h3>%1</h3>"
+            "<p>Version %2</p>"
             "<p>Desktop publishing: a clean-room rebuild of the feature set and working "
             "style of Serif PagePlus X9, carrying over everything the Python "
             "PAGEdesigner added on top of it.</p>"
-            "<p>C++17 and Qt 6 Widgets. %2 bundled typefaces, all OFL-1.1 or "
-            "Apache-2.0. Spell check %3; ICC colour management %4.</p>"
-            "<p>Preferences: <code>%5</code></p>"
-            "<p><a href=\"%6\">The collection's page for this application</a></p>")
-            .arg(App::Update::installedVersion())
+            "<p>%3 Widgets. %4 bundled typefaces, all OFL-1.1 or "
+            "Apache-2.0. Spell check %5; ICC colour management %6.</p>"
+            "<p>Program: <code>%7</code><br>Preferences: <code>%8</code></p>"
+            "<p><a href=\"%9\">The collection's page for this application</a></p>")
+            .arg(App::Build::displayName(), App::Update::installedVersion(),
+                 App::Build::variant())
             .arg(App::Fonts::bundledFamilies().size())
             .arg(Text::SpellChecker::isSupported() ? QStringLiteral("available")
                                                    : QStringLiteral("not in this build"))
             .arg(Ink::Cms::isSupported() ? QStringLiteral("available")
                                          : QStringLiteral("not in this build"))
-            .arg(App::preferencesPath(), App::Collection::onlineGuideUrl());
+            .arg(QCoreApplication::applicationFilePath(), App::preferencesPath(),
+                 App::Collection::onlineGuideUrl());
 
     QMessageBox box(parent);
     box.setObjectName(QStringLiteral("aboutDialog"));
-    box.setWindowTitle(QStringLiteral("About just a… PAGEdesigner"));
+    box.setWindowTitle(QStringLiteral("About %1").arg(App::Build::displayName()));
     box.setTextFormat(Qt::RichText);
     box.setText(text);
     box.setIconPixmap(QIcon(QStringLiteral(":/assets/brand/icon.svg")).pixmap(64, 64));
@@ -915,8 +929,8 @@ QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication)
     }
     QMessageBox::information(
         parent, QStringLiteral("Save as Template"),
-        QStringLiteral("Saved as “%1”. It is under My Templates in the Startup "
-                       "Assistant.\n\n%2")
+        QStringLiteral("Saved as “%1”. It is on the Startup Assistant's Templates "
+                       "route, under Saved from a Publication.\n\n%2")
             .arg(name.trimmed(), path));
     return path;
 }
@@ -1262,6 +1276,25 @@ void siblingNotInstalled(QWidget *parent, const QString &name)
                                             "or run its own install.sh from the "
                                             "collection.")
                                  .arg(name));
+}
+
+bool problem(QWidget *parent, const QString &text)
+{
+    // Asked of the platform rather than of the environment, because by this
+    // point main() may have selected offscreen itself for a windowless option
+    // (app/src/main.cpp). "offscreen" and "minimal" are the two Qt platforms
+    // that draw without any input: a dialog on either can be painted but can
+    // never be answered.
+    const QString platform = QGuiApplication::platformName();
+    if (platform == QLatin1String("offscreen") || platform == QLatin1String("minimal")) {
+        QTextStream(stderr) << text << '\n';
+        return false;
+    }
+    // Named with the display name, not the bare one: an error dialog titled
+    // "just a... PAGEdesigner" on this machine could have come from either of
+    // the two applications of that name, which is the whole of JAN-474.
+    QMessageBox::warning(parent, App::Build::displayName(), text);
+    return true;
 }
 
 } // namespace AppDialogs

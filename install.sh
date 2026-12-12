@@ -32,7 +32,12 @@
 #
 # Build first — this installs `build/app/pagedesigner`, it does not compile it:
 #
-#   cmake -S . -B build && cmake --build build && ctest --test-dir build
+#   cmake -S . -B build
+#   flock /var/tmp/paperclip-build.lock cmake --build build -j2
+#   ctest --test-dir build
+#
+# The flock and the -j2 are the machine limit, not a style: see README.md,
+# "Building and installing".
 #
 # The destinations are resolved from the desktop **SESSION's** environment,
 # never from this shell's, by the collection's own
@@ -271,7 +276,7 @@ if [ "$CHECK" = 1 ]; then
     [ "$REPLACE" = 1 ] && MODE=(--replace)
 
     if [ ! -x "$EXE" ]; then
-        STALE+=("$EXE is not built — run: cmake --build $BUILD")
+        STALE+=("$EXE is not built — run: flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2")
     else
         if ! PAGEDESIGNER_REFERENCE_BUILD=1 \
              PAGEDESIGNER_BUILD_DIR="$BUILD" \
@@ -424,7 +429,8 @@ if [ -z "$REFERENCE" ]; then
 fi
 
 [ -x "$EXE" ] || die "$EXE is not built. Run:
-     cmake -S $SRC -B $BUILD && cmake --build $BUILD
+     cmake -S $SRC -B $BUILD
+     flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2
    or point this at the build tree you have:  --build-dir <dir>"
 
 if [ -z "$REFERENCE" ]; then
@@ -438,7 +444,17 @@ log "Installing the application"
 # One file is the whole program: the specification, the 398 icons, the design
 # tokens and the 64 typefaces are all compiled in, so nothing in the source
 # tree is read at run time and an installed build is identical to a built one.
-install -Dm755 "$EXE" "$BIN/$ID"
+#
+# Written beside the target and renamed over it, rather than written onto it.
+# `install` opens the destination for writing, and the kernel refuses that with
+# ETXTBSY while the file is being executed — so a plain `install -Dm755` here
+# fails whenever the application happens to be open, which is the ordinary case
+# and not an unlucky one: Jan reinstalls to look at a change, and he looks at it
+# in the window he already has up. A rename inside one directory is atomic and
+# only unlinks the old inode, which a running process keeps for as long as it
+# needs. Measured on JAN-361, where his own window was open at install time.
+install -Dm755 "$EXE" "$BIN/$ID.new-$$"
+mv -f "$BIN/$ID.new-$$" "$BIN/$ID"
 
 log "Installing the shared files"
 # The `.ppp` reader, which is a helper process rather than a second parser —
@@ -566,7 +582,8 @@ if [ -z "$REFERENCE" ] && command -v ldd >/dev/null; then
             warn "  Install jxrlib and rebuild to get them:"
             warn "    Arch/CachyOS:  sudo pacman -S --needed jxrlib"
             warn "    Debian/Ubuntu: sudo apt install libjxr-dev"
-            warn "    then:          cmake -S . -B build && cmake --build build" ;;
+            warn "    then:          cmake -S . -B build"
+            warn "                   flock /var/tmp/paperclip-build.lock cmake --build build -j2" ;;
     esac
 fi
 

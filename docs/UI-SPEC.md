@@ -1332,6 +1332,15 @@ A group's height is user-draggable; group 3 takes the remainder.
 | **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align |
 | **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes |
 
+**Group 1, 2 and 3 are how this document refers to them, not what they are
+called on screen.** A group's header names the panels it is holding — "Pages ·
+Layers · Preflight" — taken from its own tab strip and recomputed when that
+changes, so closing Preflight from View ▸ Studio drops it from the header and a
+group with nothing left in it reads "No panels". As many whole names as fit, in
+strip order, with `+n` for the rest; never a name cut mid-word. The numbers
+survive as the groups' identity, which is what the saved layouts of §12.5 and
+the object names are keyed on (JAN-453).
+
 The **bottom dock** is 148px tall across the canvas width, collapsed to its
 12px grip by default:
 
@@ -2079,7 +2088,7 @@ phase.
 
 | # | Window | Opened from | Phase | Shape |
 | --- | --- | --- | --- | --- |
-| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14) |
+| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / My Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14). *My Templates* is the Python app's sixth route rather than X9's: a folder the user points somewhere himself, shown as his own folder tree, with unset, missing and empty each saying so (JAN-285) |
 | 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, **publication scale**, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |

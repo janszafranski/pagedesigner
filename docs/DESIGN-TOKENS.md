@@ -153,7 +153,8 @@ upwards from `grey-100`; the dark theme walks it downwards from `grey-900`.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--surface-chrome` | `--grey-100` | menu bar, toolbars, dock background, status/hint bar |
+| `--surface-chrome` | `--grey-100` | menu bar, dock background, status/hint bar |
+| `--surface-toolbar` | `--grey-150` | the icon bars, and the band round a Studio group |
 | `--surface-panel` | `--grey-050` | Studio panel bodies |
 | `--surface-field` | `--grey-000` | text inputs, spin boxes, galleries |
 | `--surface-raised` | `--grey-000` | flyouts, popups, floating panels, menus |
@@ -189,12 +190,44 @@ scheme does, which is the same fault arriving by the other road.
 | Token | Value |
 | --- | --- |
 | `--surface-chrome` | `--grey-850` |
+| `--surface-toolbar` | `--grey-700` |
 | `--surface-panel` | `--grey-800` |
 | `--surface-field` | `--grey-900` |
 | `--surface-raised` | `--grey-700` |
 | `--surface-sunken` | `--grey-900` |
 | `--surface-hover` | `#363e46` |
 | `--surface-active` | `#24374f` |
+
+**`--surface-toolbar` is new in JAN-361** and it is Jan's own ask, on the
+window as installed: *"make the icon toolbars grey instead of black (leave the
+menu colour black) and also make the borders inside the right tab the same
+grey"*. The bars that hold icons used to share `--surface-chrome` with the menu
+bar, so on his near-black scheme the whole top of the window was one black
+field with three rows of icons floating in it and no edge anywhere — and the
+only thing in the window he had ever asked to *keep* black was the menu.
+
+So the icon bars are **a rung off the window toward the ink**, which is the same
+direction every other surface in this section steps in and needs no second rule:
+on a dark scheme that is lighter — "grey instead of black", which is the ask —
+and on a light one it is darker. `--grey-700` and `--grey-150` are the two
+tables' version of that, and the live scheme's is the ladder's L3 rung, where
+`DesktopTheme::overridesFor` already puts `--surface-raised`.
+
+The same colour is what the band round a Studio group is drawn in, and that
+second half is what makes this a token rather than one more value: Jan asked for
+the bars and the dock's borders to be the *same* grey, so they are one token and
+cannot drift apart. `--border-hard` keeps the seams it already had — the menu
+bar's own underside, the Tools rail's right edge against the desk, a tab pane's
+top and the tooltip — because those are joinery between a region and something
+that is not chrome, which is the distinction §3.5 draws.
+
+**It has to clear two surfaces, not one**, and the first draft of it did not.
+`--grey-050` was the obvious light value — a rung the *other* way, toward the
+paper — and `theIconBarsAreTheirOwnSurface` failed it at dL\* 0.00: that is
+`--surface-panel` exactly, so the band round a Studio group would have been
+drawn in the colour of the panel it is laid on and the light theme would have
+lost the edge this card is about. A surface that is also a band is measured
+against the bar above it *and* against the panel inside it.
 
 ### 3.5 Borders
 
@@ -506,7 +539,9 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | `--region-bottom-grip` | 12 | collapsed bottom dock |
 | `--region-status` | 28 | |
 | `--region-hint` | 26 | |
-| `--region-seam` | 4 | the black band round the Studio dock and between two dock groups |
+| `--region-seam` | 4 | the band round the Studio dock and the canvas |
+| `--region-studio-gap` | 15 | the band the dock layout drags between two Studio groups |
+| `--region-cap` | 4 | the seam between the rulers and the chrome above and left of them |
 | `--region-canvas-min-w` | 320 | the window stops shrinking past this |
 | `--region-canvas-min-h` | 240 | |
 | `--window-min-w` | 1024 | |
@@ -518,6 +553,47 @@ taste: a group's tab strip holds three or four tabs of icon-plus-label, the
 labels are now 14px, and at 272 the third tab was clipped to `Prefl ‹ ›` on
 every group. A tab strip that overflows is a panel you have to go looking for.
 The `--region-seam` band round each group costs 8px of the width as well.
+
+`--region-studio-gap` is **15 because of what it adds up to**, and that is the
+only reason. Jan, 11 December: *"the black gaps between the sections on the
+right tab need to be much wider... about 0.5cm"*. What a person sees between two
+stacked Studio groups is the upper group's own `--region-seam` and the separator
+the dock layout drags, touching and in the same colour, so the band is
+`4 + 15 = 19px` — and 19px is 0.5 cm at 96 dpi (0.5 cm is 0.1969 in, 18.9 px).
+
+**The lower group's seam is not part of it**, and assuming it was is how this
+first came out at 15px against an ask for 19. A group's band is drawn round the
+`#dockGroup` wrapper and the wrapper sits *below* the group's title bar, so what
+follows the separator is the title bar of the group beneath, not its border. The
+arithmetic looked right on paper and the band on screen was four pixels short of
+it; it took a pixel scan of a real render to see, and
+`theChromeRoundTheWorkHasTheAirAskedFor` measures the rendered band now rather
+than summing tokens.
+
+Widening `--region-seam` instead would have
+been the obvious edit and the wrong one: it is drawn on all four sides of every
+group, so it would have taken 0.5 cm off the dock's usable width twice over and
+put the tab strips back to the clipping the paragraph above is about.
+
+`--region-cap` is the seam between the rulers and the chrome above and to the
+left of them, and it is the other half of the same ask: *"the ruler top and
+left need a cap between them and the icons"*, and *"drop the left side icons a
+bit so they dont run into the horizontal icons"*. The horizontal ruler used to
+begin in the pixel below the context toolbar and the vertical one in the pixel
+beside the Tools rail, so a 20px strip of numerals read as one more row of
+chrome rather than as the edge of the work. It is a layout margin on the canvas
+area rather than a border on anything — `MainWindow::buildCanvasArea` is where
+it is spent — and `--border-hard` is what shows through it. It was the bars'
+own grey for one build, which measured as no cap at all: grey air under a grey
+toolbar is a toolbar 4px taller.
+
+`--field-w-font` is a **minimum and not a fixed width**, and the Character
+panel is where that matters. An editable `QComboBox` sizes its own minimum to
+the longest item it holds; the fontbox holds every family on the machine, so
+on a laptop with the Noto set installed its minimum was wider than the dock and
+the panel grew a horizontal scroll bar under it with the chevron clipped off
+the right edge. The row stretches the fontbox past 160 whenever there is room —
+it may just not *demand* more than the token (JAN-450).
 
 `--pasteboard-margin` is the one token stated in a document unit. It is
 `24 mm`, rounded to 92px at 96 dpi and 100% zoom, and the renderer computes it

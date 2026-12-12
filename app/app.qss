@@ -6,6 +6,22 @@
  * this file: docs/DESIGN-TOKENS.md is where they are decided, and a name that
  * does not exist there is reported rather than silently ignored — which is how
  * a Qt stylesheet usually rots.
+ *
+ * What the look *is* lives in app/src/app/Flat.h and in JAN-204's measured
+ * spec. Two of its clauses are the ones a reader of this file has to keep in
+ * mind, because Qt will undo both of them for any widget this sheet forgets to
+ * name:
+ *
+ *   §2.2  An item view is one unbroken fill. No frame round it, no divider
+ *         between two rows, no zebra stripe, no box per row.
+ *   §2.5  A control is chromeless until it is touched. No border at rest; the
+ *         fill arrives on hover and the edge on focus.
+ *
+ * So the type selectors here are deliberately the *base* classes — QPushButton,
+ * QAbstractItemView, QHeaderView — rather than the concrete widgets this
+ * application happens to build today. A widget Qt styles itself is a framed box
+ * on a flat surface, which is the single combination the spec rules out, and
+ * naming the base class is what stops the next one arriving that way (JAN-450).
  */
 
 QMainWindow,
@@ -50,7 +66,7 @@ QMenu {
 }
 
 QMenu::item {
-    padding: 3px @@menu-gutter;
+    padding: @@space-1 @@menu-gutter;
     min-height: @@menu-row;
 }
 
@@ -69,20 +85,32 @@ QMenu::separator {
     margin: @@space-1 @@space-3;
 }
 
+/* JAN-361. The icon bars are `--surface-toolbar` and the menu bar above them is
+ * not: Jan asked for the bars grey and the menu left black, having looked at
+ * the installed window where all of it was one near-black field with three rows
+ * of icons floating in it. Tokens §3.4 has the rung and the reasoning. */
 QToolBar {
-    background: @surface-chrome;
+    background: @surface-toolbar;
     border: 0;
     border-bottom: @@seam solid @border-hard;
     spacing: @@space-2;
-    padding: 0 @@space-3;
+    padding: 0 @@space-4;
 }
 
 /* The Tools rail, down the left edge: its seam is the canvas's own left edge,
- * which is why it is the wider one. */
+ * which is why it is the wider one.
+ *
+ * The air above the first tool is NOT set here, and this padding does nothing
+ * for the layout — a QToolBar takes its margins from PM_ToolBarItemMargin and
+ * PM_ToolBarFrameWidth and never reads the sheet for them. Measured: the rail
+ * was given `padding: 40px 0 8px 0` and its first tool did not move by one
+ * pixel. `MainWindow::buildToolsRail` is where that air is spent, and its note
+ * is the one to read. This line is left because the two horizontal ends are
+ * conventional and harmless, not because it is doing work. */
 QToolBar[orientation="2"] {
     border-bottom: 0;
     border-right: @@region-seam solid @border-hard;
-    padding: @@space-3 0;
+    padding: @@space-4 0;
 }
 
 /* A toolbar group is separated by *air*, not by a rule. The width and the
@@ -126,45 +154,65 @@ QToolButton:disabled {
 
 /* ------------------------------------------------------------------ fields */
 
-/* A field is told from the panel by its *fill* — `--surface-field` against
- * `--surface-panel` — which is the same rule the lists below follow, and spec
- * R1's whole claim: surfaces are told apart by tone.
+/* §2.5. A field at rest is a *tone* on the surface it sits in and nothing
+ * else — `--surface-field` against `--surface-panel`, which is the same rule
+ * the item views below follow and spec R1's whole claim. The hairline is
+ * reserved in transparent rather than left out, so that focusing a field
+ * cannot reflow the row it is in by a pixel, and it only takes a colour once
+ * the caret is actually there.
  *
- * The outline it used to wear at rest was the last control border in the
- * window, kept back in JAN-461's first pass on the argument that a field with
- * no edge is hard to aim at. The light screenshot settles it: a dozen boxed
- * fields down a property panel is the old-fashioned look Jan is pointing at,
- * and the same fields on his dark scheme had no visible edge anyway — so the
- * edge was never what made them aimable, the fill was.
+ * The resting `@border` these carried is what made the Character panel's font,
+ * size and underline controls read as three boxes on a flat field, and the
+ * Colour panel's model row and value spinners another four — the look JAN-204
+ * replaced, surviving in the widgets this sheet had not named. `QSpinBox` is
+ * named beside `QDoubleSpinBox` for the same reason: a page count is a
+ * QSpinBox, and it was keeping Qt's frame while the point size next to it had
+ * lost it.
  *
- * The border is stated rather than dropped, in the fill's own colour, because
- * `border: 0` would change the content rect and move the text inside every
- * field in the window: a layout change dressed up as a colour one. What is
- * left draws it in focus, where a line is the whole point. */
+ * JAN-461's first pass kept the resting outline on the argument that a field
+ * with no edge is hard to aim at. The light screenshot settles it: a dozen
+ * boxed fields down a property panel is the old-fashioned look Jan is pointing
+ * at, and the same fields on his dark scheme had no visible edge anyway — so
+ * the edge was never what made them aimable, the fill was. */
 QComboBox,
 QLineEdit,
 QSpinBox,
-QDoubleSpinBox {
+QDoubleSpinBox,
+QPlainTextEdit {
     background: @surface-field;
     color: @text;
-    border: @@hairline solid @surface-field;
+    border: @@hairline solid transparent;
     border-radius: @@radius;
     padding: 0 @@space-2;
     selection-background-color: @accent;
     selection-color: @text-on-accent;
 }
 
+QComboBox:hover,
+QLineEdit:hover,
+QSpinBox:hover,
+QDoubleSpinBox:hover,
+QPlainTextEdit:hover {
+    background: @surface-hover;
+}
+
+/* After the hover rule on purpose. The two have the same specificity, so Qt
+ * takes the later one, and a focused field with the pointer over it has to read
+ * as focused rather than as hovered. */
 QComboBox:focus,
 QLineEdit:focus,
 QSpinBox:focus,
-QDoubleSpinBox:focus {
+QDoubleSpinBox:focus,
+QPlainTextEdit:focus {
+    background: @surface-field;
     border-color: @border-focus;
 }
 
 QComboBox:disabled,
 QLineEdit:disabled,
 QSpinBox:disabled,
-QDoubleSpinBox:disabled {
+QDoubleSpinBox:disabled,
+QPlainTextEdit:disabled {
     color: @text-faint;
     background: @surface-sunken;
     border-color: @surface-sunken;
@@ -178,13 +226,130 @@ QComboBox QAbstractItemView {
     selection-color: @text-on-accent;
 }
 
-QCheckBox {
+/* No `::drop-down`, `::up-button`, `::down-button` or `::down-arrow` rule, and
+ * that is load-bearing rather than an omission: the moment a rule gives one of
+ * those sub-controls a box of its own, Qt renders the whole complex control out
+ * of the rules and stops asking the style for a glyph. The chevron on every
+ * combo and the arrows on every spinner are ModernStyle's — drawn from the same
+ * tokens, antialiased, in whichever theme is current — and a sheet can only
+ * replace them with a bitmap at one fixed size. GRAPHICartist took this rule on
+ * and had to ship a chevron SVG per theme and tone to get its drop-downs back.
+ * The field's own border going transparent above is what makes these read
+ * chromeless; the glyphs inside them were never the problem. */
+
+QCheckBox,
+QRadioButton {
     color: @text;
     spacing: @@space-2;
+    background: transparent;
 }
 
-QCheckBox:disabled {
+QCheckBox:disabled,
+QRadioButton:disabled {
     color: @text-faint;
+}
+
+/* ----------------------------------------------------------------- buttons */
+
+/* §2.5, and this is the half Jan picked out by name: **no button chrome at
+ * rest, the fill arrives on hover.** A QToolButton has read this way since the
+ * sweep; a QPushButton was never named, so all 69 of them in this application
+ * kept Qt's framed box — the Startup Assistant's, every dialog's, the Colour
+ * panel's "Custom colour…".
+ *
+ * The hairline is reserved transparent for the same reason it is on a field: a
+ * button that gained an edge on hover would move its own label by a pixel. */
+QPushButton {
+    background: transparent;
+    color: @text;
+    border: @@hairline solid transparent;
+    border-radius: @@radius;
+    min-height: @@field-h;
+    padding: 0 @@space-4;
+}
+
+QPushButton:hover {
+    background: @surface-hover;
+}
+
+QPushButton:pressed {
+    background: @surface-active;
+}
+
+/* A checked push button is the mode the application is in rather than a thing
+ * being pointed at, so it keeps the accent — the same split QToolButton makes,
+ * for the same reason. */
+QPushButton:checked {
+    background: @surface-active;
+    border-color: @accent;
+}
+
+QPushButton:focus {
+    border-color: @border-focus;
+}
+
+/* The one filled button in the window. A dialog's accepting button is a *fill*
+ * and not an outline, so it is still inside the look, and it is the only thing
+ * on a dialog that is not one of the window's own tones — which is how a glance
+ * finds it. QDialogButtonBox is what marks it default. */
+QPushButton:default {
+    background: @accent;
+    color: @text-on-accent;
+    border-color: @accent;
+}
+
+QPushButton:default:hover {
+    background: @accent-hover;
+    border-color: @accent-hover;
+}
+
+QPushButton:default:pressed {
+    background: @accent-press;
+    border-color: @accent-press;
+}
+
+QPushButton:disabled {
+    color: @text-faint;
+    background: transparent;
+}
+
+QPushButton:default:disabled {
+    background: @surface-sunken;
+    border-color: @surface-sunken;
+}
+
+/* `setFlat(true)` asks for exactly what every button here already is, so it
+ * only has to not undo it. */
+QPushButton:flat {
+    background: transparent;
+    border-color: transparent;
+}
+
+QPushButton:flat:hover {
+    background: @surface-hover;
+}
+
+/* ---------------------------------------------------------------- group box */
+
+/* A heading and some air, not a box. The border a QGroupBox draws for itself is
+ * the most boxed-in thing Qt hands you, and in this look two sections of a
+ * dialog are told apart by whitespace and a quieter title. The top margin is
+ * the room the title sits in; the padding is the air Jan asked for on
+ * 10 December — *"I want the border above/below/to the side wider… like the
+ * normal 'flat design' look"* — which is spacing rather than stroke. */
+QGroupBox {
+    background: transparent;
+    border: 0;
+    margin-top: @@space-5;
+    padding: @@space-4 @@space-3 @@space-3 @@space-3;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: @@space-1;
+    padding: 0 @@space-2;
+    color: @text-muted;
 }
 
 /* ------------------------------------------------------------- studio dock */
@@ -197,7 +362,7 @@ QDockWidget {
 
 QDockWidget::title {
     background: @surface-panel;
-    padding: @@space-1 @@space-3;
+    padding: @@space-2 @@space-4;
     border-bottom: @@seam solid @border-hard;
 }
 
@@ -251,20 +416,30 @@ QToolButton#panelHeaderButton:pressed {
  *
  * Drawn on the wrapper and not on the QDockWidget because Qt reserves no
  * layout space for a stylesheet border on one; MainWindow::buildStudio puts
- * the matching margin there for it. */
+ * the matching margin there for it.
+ *
+ * JAN-361 takes it off black and onto `--surface-toolbar`: *"make the borders
+ * inside the right tab the same grey"* as the icon bars. It is the same width
+ * and the same joinery; it is the colour that changed, and it changed to the
+ * colour Jan named. */
 #dockGroup {
     background: @surface-panel;
-    border: @@region-seam solid @border-hard;
+    border: @@region-seam solid @surface-toolbar;
 }
 
 /* The seam the dock layout drags, and the band between two groups in one
- * gesture: `--border-hard` like every other region edge, so the Studio reads as
- * three stacked panels rather than one scrolling field. It still lights up
- * under the pointer, which is what says it is grabbable. */
+ * gesture, so the Studio reads as three stacked panels rather than one
+ * scrolling field. It still lights up under the pointer, which is what says it
+ * is grabbable.
+ *
+ * `--region-studio-gap` and not `--region-seam`: with each group's own band
+ * either side of it this is the 19px — 0.5 cm at 96 dpi — that Jan asked for,
+ * and the tokens §5.3 note has that arithmetic and why widening the seam
+ * itself would have been the wrong edit. */
 QMainWindow::separator {
-    background: @border-hard;
-    width: @@region-seam;
-    height: @@region-seam;
+    background: @surface-toolbar;
+    width: @@region-studio-gap;
+    height: @@region-studio-gap;
 }
 
 QMainWindow::separator:hover {
@@ -275,7 +450,13 @@ QMainWindow::separator:hover {
  * Wayland client cannot place its own toplevels, and ui/StudioDock.h has the
  * measurement (JAN-269). A float needs its edge more than a docked group does,
  * because what is behind it is the page rather than another chrome surface, so
- * it wears the same `--region-seam` band and not a thinner one. */
+ * it wears the same `--region-seam` band and not a thinner one.
+ *
+ * It keeps `--border-hard` where the docked group has gone grey (JAN-361): a
+ * group in the dock is bordered against the chrome either side of it, and a
+ * float is bordered against the *desk*, which on Jan's scheme is lifted to
+ * within a rung of `--surface-toolbar` — a grey edge there would be no edge at
+ * all. Same band, different field to be seen against. */
 #floatingPanel {
     background: @surface-panel;
     border: @@region-seam solid @border-hard;
@@ -291,6 +472,10 @@ QTabBar {
     background: @surface-panel;
 }
 
+/* The horizontal padding stays on @@space-3 while the rest of the window went
+ * to @@space-4: a Studio tab strip is four or five words across a 272px dock,
+ * and a rung more air either side of each tab costs the last one its label —
+ * "Line" came back as "Lin". Air that eats a word is not air. */
 QTabBar::tab {
     background: transparent;
     color: @text-muted;
@@ -314,27 +499,144 @@ QScrollArea {
     border: 0;
 }
 
-/* No outline. A list inside a panel is told from the panel by its fill —
- * `--surface-field` against `--surface-panel` — which is the tone rule doing
- * its job; the hairline round it was the second edge Jan was pointing at
- * (JAN-461). The black seams are for regions, and a list is not one. */
-QTreeWidget,
-QListWidget {
+/* -------------------------------------------------------------- item views */
+
+/* §2.2, the headline of the look: an item view is **one unbroken fill**. A
+ * vertical scan down the list in Jan's screenshot returned exactly one colour
+ * for its whole length — no frame round it, no divider between two rows, no
+ * zebra stripe, no box per row — and the frame this used to draw is what the
+ * Pages, Masters and Layers views were still boxed in by.
+ *
+ * `QAbstractItemView` rather than the two concrete widgets, so a view this
+ * application has not grown yet cannot arrive with Qt's frame on it. The combo
+ * popup is a descendant selector further up and outranks this, and is right to:
+ * it sits over the page rather than against another chrome surface, so it keeps
+ * its edge for the same reason #floatingPanel does.
+ *
+ * `alternate-background-color` is deliberately absent, and tst_theme's
+ * `listsAreOneColourTheirWholeLength` measures that it stays absent: it would
+ * stripe a list back from the sheet even with AlternateBase equal to Base in
+ * the palette.
+ *
+ * The hairline this used to draw was the second edge Jan was pointing at in
+ * JAN-461. The black `--region-seam` seams are for *regions*, and a list is
+ * not one — that is the line this sheet draws between the two rules. */
+QAbstractItemView {
     background: @surface-field;
     color: @text;
+    border: 0;
+    outline: 0;
+    border-radius: @@radius;
+    padding: @@space-1;
+    selection-background-color: @accent-wash;
+    selection-color: @text;
+}
+
+QAbstractItemView::item {
+    min-height: @@row;
     border: 0;
     border-radius: @@radius;
 }
 
-QTreeWidget::item,
-QListWidget::item {
-    min-height: @@row;
+QAbstractItemView::item:hover {
+    background: @surface-hover;
 }
 
-QTreeWidget::item:selected,
-QListWidget::item:selected {
+/* §2.3: selection is a tone lift with the label left alone, not a hard band of
+ * accent with the text knocked out white. Which row you are looking at is a
+ * thing tone says well; the accent is kept for the mode the whole application
+ * is in — a checked tool, an open menu. */
+QAbstractItemView::item:selected {
+    background: @accent-wash;
+    color: @text;
+}
+
+/* A grid is a divider between rows under another name, so it is painted the
+ * colour of the fill it is drawn on: there for the API that wants it, and not
+ * there for the eye (§2.2). */
+QTableView {
+    gridline-color: @surface-field;
+}
+
+/* A column header is a tone step on the view and nothing else. No rule under
+ * it, for the same reason the rows have none between them. */
+QHeaderView {
+    background: transparent;
+    border: 0;
+}
+
+QHeaderView::section {
+    background: @surface-chrome;
+    color: @text-muted;
+    border: 0;
+    padding: 0 @@space-2;
+}
+
+QHeaderView::section:hover {
+    color: @text;
+}
+
+/* ------------------------------------------------------------------ sliders */
+
+/* Flat is the whole point of a slider: a line, a run of accent behind the thumb
+ * and a thumb. @@radius on a @@slider-thumb box is a rounded square rather than
+ * a disc, and that is §2.4 — one small radius, everywhere, including here. */
+/* `@border-subtle` and not `@surface-sunken`: a groove is a line on a panel
+ * rather than a well in it, and on Jan's scheme sunken and the panel body are
+ * within a tone step of each other — the first cut of this rule drew a groove
+ * nobody could see, which is a slider that is just a floating thumb. This is
+ * the rung the scroll-bar thumb is on, for the same reason. */
+QSlider::groove:horizontal {
+    height: @@slider-track;
+    background: @border-subtle;
+    border: 0;
+    border-radius: @@radius;
+}
+
+/* The run behind the thumb carries the value, so the number is readable without
+ * looking at the field beside it. */
+QSlider::sub-page:horizontal {
     background: @accent;
-    color: @text-on-accent;
+    border-radius: @@radius;
+}
+
+QSlider::add-page:horizontal {
+    background: transparent;
+}
+
+/* The negative margin is what centres a @@slider-thumb box on a @@slider-track
+ * groove: (12 - 4) / 2 either side. */
+QSlider::handle:horizontal {
+    width: @@slider-thumb;
+    height: @@slider-thumb;
+    margin: -@@space-2 0;
+    background: @accent;
+    border: 0;
+    border-radius: @@radius;
+}
+
+QSlider::handle:horizontal:hover {
+    background: @accent-hover;
+}
+
+QSlider::handle:horizontal:disabled {
+    background: @text-faint;
+}
+
+QSlider::sub-page:horizontal:disabled {
+    background: @text-faint;
+}
+
+/* ----------------------------------------------------------------- splitters */
+
+/* The same trough QMainWindow::separator gets, and for the same reason: an
+ * invisible gap between two panels reads as part of one of them. */
+QSplitter::handle {
+    background: @surface-sunken;
+}
+
+QSplitter::handle:hover {
+    background: @accent-wash;
 }
 
 /* --------------------------------------------------------------- status bar */
@@ -351,7 +653,7 @@ QStatusBar::item {
 
 QStatusBar QLabel {
     color: @text-muted;
-    padding: 0 @@space-3;
+    padding: 0 @@space-4;
 }
 
 /* The hint bar: one line of contextual help, quieter than the status bar
@@ -375,6 +677,24 @@ QLabel#hintBar {
  * the doubled edge Jan marked up. */
 CanvasView {
     border: 0;
+}
+
+/* The cap, JAN-361: *"the ruler top and left need a cap between them and the
+ * icons"*. The rulers used to start in the pixel below the context toolbar and
+ * the pixel beside the Tools rail, so a strip of numerals read as one more row
+ * of chrome. `MainWindow::buildCanvasArea` holds `--region-cap` back off the
+ * top and left of the ruler block as a layout margin; this is what shows
+ * through it.
+ *
+ * `--border-hard` and not the bars' own grey, which is what it was for one
+ * build and measured wrong: a grey cap under a grey toolbar is not a cap, it is
+ * a toolbar 4px taller. This is a seam between the chrome and the work, which
+ * is the one thing `--border-hard` is for, and it widens the band the menu
+ * bar's own underside already draws rather than introducing a fourth idea.
+ * Against the grey bars it now reads; it would not have against the near-black
+ * ones it was asked for on. */
+#canvasArea {
+    background: @border-hard;
 }
 
 /* A line until it is pointed at (tokens §5.2). The bar's extent is
@@ -429,9 +749,16 @@ QScrollBar::sub-page {
     width: 0;
 }
 
+/* A tooltip floats over the page rather than sitting against another chrome
+ * surface, so it keeps an edge for the same reason `#floatingPanel` and the
+ * combo popup do. `--border-hard` and not `--border`, because
+ * `noControlIsOutlinedAtRest` is right to refuse the second: a line at rest is
+ * a region seam, a focus ring or an active state, and this one is a seam
+ * between the tip and whatever it is covering. A hairline of it rather than
+ * the full `--seam` band — the tip needs a definite edge, not a thick one. */
 QToolTip {
     background: @surface-raised;
     color: @text;
-    border: @@seam solid @border-hard;
-    padding: @@space-1 @@space-2;
+    border: @@hairline solid @border-hard;
+    padding: @@space-2 @@space-3;
 }

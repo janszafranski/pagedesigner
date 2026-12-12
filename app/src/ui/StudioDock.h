@@ -4,10 +4,13 @@
 #include <QPoint>
 #include <QRect>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 class QDockWidget;
+class QFontMetrics;
 class QLabel;
+class QTabBar;
 class QToolButton;
 
 /** A panel torn off its group — §12.1's **Floating** state.
@@ -39,8 +42,14 @@ class FloatingPanel : public QWidget
 {
     Q_OBJECT
 public:
-    FloatingPanel(const QString &name, QWidget *body, QWidget *parent);
+    /** @a name is the group's identity — §11.1's "Group 1", which the object
+     *  names below are keyed on. @a shown is what the title bar reads, which
+     *  for a torn-off group is the panels it is holding rather than the number
+     *  (JAN-453). They are separate arguments because one of them changes when
+     *  a panel is closed and the other must not. */
+    FloatingPanel(const QString &name, const QString &shown, QWidget *body, QWidget *parent);
 
+    /** The group this float came off, for addressing it — not its title. */
     QString panelName() const { return m_name; }
     QWidget *body() const { return m_body; }
     /** The title bar, which is also the drag handle. */
@@ -61,6 +70,8 @@ public:
 
     QToolButton *dockButton() const { return m_dock; }
     QToolButton *closeButton() const { return m_close; }
+    /** The label carrying the header the group had when it was torn off. */
+    QLabel *titleLabel() const { return m_title; }
 
 Q_SIGNALS:
     /** The Dock button, or the title bar dropped back over the Studio. */
@@ -127,7 +138,39 @@ public:
     StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent = nullptr);
 
     QDockWidget *dockWidget() const { return m_dock; }
+    /** The group's identity — §11.1's "Group 1" — which is what the object
+     *  names, the saved layouts and `MainWindow::studioDock()` are keyed on. It
+     *  is **not** what the title bar reads: see `headerName()`. */
     QString groupName() const { return m_name; }
+
+    /** What the title bar says this group is: the panels it holds right now,
+     *  named by its own tab strip. §11.1 numbers the groups so that §11.3 can
+     *  refer to them, and a number is the wrong thing to put on screen — "Group
+     *  1" tells you nothing that the three tabs under it do not say better
+     *  (JAN-453).
+     *
+     *  Taken from the tab strip rather than written down anywhere, so a group
+     *  that gains or loses a panel renames itself: close Preflight from
+     *  View ▸ Studio and the header stops claiming it. */
+    QString headerName() const;
+    /** The group's panels, in strip order — what `headerName()` is made of. */
+    QStringList panelNames() const;
+    /** The label the header name is written on. */
+    QLabel *titleLabel() const { return m_title; }
+
+    /** As many of @a names as fit @a room, joined, with `+n` for the rest.
+     *
+     *  Whole names only: a header elided mid-word reads as a bug, and a 272px
+     *  Studio cannot hold six panel names however they are cut (JAN-463 is the
+     *  same rule one level down). At least one name always comes back, even
+     *  when it overruns on its own — a nameless group is worse than a tight
+     *  one. Exposed for the test, which has no other way to pin the arithmetic
+     *  at a width it chooses. */
+    static QString fitted(const QStringList &names, int room, const QFontMetrics &metrics);
+
+    /** Recompute `headerName()` onto the label. Called when the strip changes
+     *  and when the bar is resized; cheap, and a no-op when nothing moved. */
+    void refreshHeaderName();
 
     /** §12.3: shrink the group to its title bar, and back. The height it gives
      *  up goes to whichever groups are still open, which is what the dock
@@ -155,17 +198,31 @@ Q_SIGNALS:
     void collapsedChanged(bool collapsed);
     void floatingChanged(bool floating);
 
+protected:
+    /** Watches the title bar for a resize: a wider bar fits one more panel name
+     *  in the header, a narrower one fits one fewer. */
+    bool eventFilter(QObject *watched, QEvent *e) override;
+
 private:
     void applyChevron();
+    /** The group's own tab strip, which is the source of `headerName()`. */
+    QTabBar *strip() const;
+    /** The width the title label has to write in: the bar, less the margins,
+     *  the gaps and the three buttons that must never be squeezed out. */
+    int headerRoom() const;
 
     QDockWidget *m_dock = nullptr;
     QWidget *m_floatHost = nullptr;
     QString m_name;
     QWidget *m_titleBar = nullptr;
+    QLabel *m_title = nullptr;
     QToolButton *m_chevron = nullptr;
     QToolButton *m_floatButton = nullptr;
     FloatingPanel *m_float = nullptr;
     bool m_collapsed = false;
+    // Whether the title bar has been given a width by the dock layout yet.
+    // `headerRoom()` says why a false here is not the same as 100px.
+    bool m_laidOut = false;
     // The height range to give back on expand. A collapse fixes the dock's
     // height rather than only capping it (setCollapsed says why), so both ends
     // have to be put back.

@@ -1,6 +1,7 @@
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "app/Build.h"
 #include "doc/Hyperlink.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
@@ -67,6 +68,7 @@
 #include <QMargins>
 #include <QFileDialog>
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -102,6 +104,7 @@
 #include <QStandardPaths>
 #include <QStyleOption>
 #include <QSet>
+#include <QStackedWidget>
 #include <QTest>
 #include <QTextEdit>
 #include <QTreeWidget>
@@ -128,6 +131,7 @@ private Q_SLOTS:
     void init();
 
     // --- the shell, built from the specification (parity A) ---
+    void theTitleSaysWhichOfTheTwoPagedesignersThisIs();
     void theMenuBarIsTheSpecifiedMenuBar();
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
@@ -136,7 +140,10 @@ private Q_SLOTS:
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
+    void noStudioPanelAsksForMoreWidthThanTheStudioHas();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
+    void theChromeRoundTheWorkHasTheAirAskedFor();
+    void aStudioGroupIsNamedAfterThePanelsItHolds();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
@@ -147,10 +154,13 @@ private Q_SLOTS:
 
     // --- the canvas (parity A and C) ---
     void thePageIsCentredAndFitAtStartUp();
+    void aPublicationOpensWithTheWholePageInTheWindow();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
     void theWheelZoomsWithControlAndScrollsWithout();
     void panningMovesTheView();
+    void aRightDragPansAndARightPressAloneDoesNot();
+    void aRightPressUnderTheThresholdNeverPans();
     void theRulerOriginMoves();
     void theRulersAgreeWithTheCanvas();
     void pageToViewportRoundTrips();
@@ -280,6 +290,9 @@ private Q_SLOTS:
     void aScrollBarIsALineUntilItIsPointedAt();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
+    void myTemplatesSaysSomethingUsefulInAllFourStates();
+    void hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading();
+    void aTemplateFromTheUsersOwnFolderBecomesANewPublication();
     void aTemplateFromTheAssistantBecomesThePublication();
     void aThemeFromTheAssistantBecomesSeveralPages();
     void theAssetBrowserIsARailOverlayThatInsertsAndPins();
@@ -442,6 +455,31 @@ void TestWindow::dragOnCanvas(CanvasView *canvas, const QPointF &fromPage,
 
 // ------------------------------------------------------------------- shell
 
+void TestWindow::theTitleSaysWhichOfTheTwoPagedesignersThisIs()
+{
+    // Jan has two installed applications whose menu entries, icons, mime
+    // family and settings file all say "just a... PAGEdesigner". Measured
+    // 11 December 2026: their window titles did too, character for character
+    // apart from where each put the modified marker. So "it looks like the old
+    // one" could not be answered, and his own documents still open the Python
+    // one (JAN-474).
+    //
+    // The assertion is therefore about being *distinguishable*, not about a
+    // particular word: the title has to carry something the bare name does
+    // not.
+    MainWindow w;
+    const QString title = w.windowTitle();
+
+    QVERIFY2(title.contains(App::Build::plainName()),
+             qPrintable(QStringLiteral("the title stopped naming the application: %1")
+                            .arg(title)));
+    QVERIFY2(App::Build::displayName() != App::Build::plainName(),
+             "the display name no longer distinguishes this build from the Python one");
+    QVERIFY2(title.contains(App::Build::displayName()),
+             qPrintable(QStringLiteral("the title does not say which build this is: %1")
+                            .arg(title)));
+}
+
 void TestWindow::theMenuBarIsTheSpecifiedMenuBar()
 {
     MainWindow w;
@@ -584,8 +622,22 @@ void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
 
     // One publication open: the chooser names it, and the two stepping
     // buttons are disabled rather than doing nothing.
+    //
+    // It names the *publication* and not the window title. This compared the
+    // two for equality until JAN-474, which is the same assertion only for as
+    // long as the title is nothing but the document — and it never was: it
+    // ends in the application name. A switcher that repeats that on every row
+    // buries the part that differs, so the title is asserted to *begin* with
+    // what the chooser shows, and the chooser not to carry the application
+    // name at all.
     QCOMPARE(chooser->count(), 1);
-    QCOMPARE(chooser->currentText(), w.windowTitle());
+    QVERIFY(!chooser->currentText().isEmpty());
+    QVERIFY2(w.windowTitle().startsWith(chooser->currentText()),
+             qPrintable(QStringLiteral("title \"%1\" does not begin with the chooser's \"%2\"")
+                            .arg(w.windowTitle(), chooser->currentText())));
+    QVERIFY2(!chooser->currentText().contains(App::Build::plainName()),
+             qPrintable(QStringLiteral("the chooser repeats the application name: %1")
+                            .arg(chooser->currentText())));
     QVERIFY(!previous->isEnabled());
     QVERIFY(!next->isEnabled());
 
@@ -992,6 +1044,134 @@ void TestWindow::theStudioDocksDoNotOverlapEachOther()
     check(w.minimumSizeHint(), "at the minimum size");
 }
 
+void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
+{
+    // JAN-450, the half the stylesheet cannot reach. The chromeless sweep
+    // landed and Jan's own window came back with the chevron on every combo
+    // and the arrows on every spinner sliced down the middle at the panel's
+    // right edge — the Character panel's Font, Size, Tracking and Kerning all
+    // ending in half a glyph.
+    //
+    // That is not a paint fault. A Studio panel is a QScrollArea with
+    // `setWidgetResizable(true)`, so its page is laid out at *no less than*
+    // the page's own minimum width. A page that asks for more than §11.1's
+    // 272px Studio is therefore drawn past the viewport and clipped, with a
+    // horizontal scroll bar underneath that nobody reads as "there is more of
+    // this field to the right".
+    //
+    // There are two ways a page comes to ask for too much, and both are a
+    // *floor* set by one control rather than anything visible in the sheet:
+    // a QComboBox's minimum size hint carries the width of its longest item,
+    // so a box filled at run time with every font family on the machine sets
+    // the floor for every row beside it (fixed by name on the fontbox); and a
+    // QAbstractSpinBox ships `QSizePolicy::Minimum`, which means "my size hint
+    // is my minimum", so a row of two spinners cannot give a pixel back. The
+    // second one is what clipped the Character panel.
+    //
+    // So this measures the page rather than either culprit, on every tab of
+    // every group, and names the widest thing it finds — which is the only
+    // part a fix needs to know.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QList<QDockWidget *> studio;
+    for (QDockWidget *d : w.findChildren<QDockWidget *>()) {
+        if (d->objectName().startsWith(QLatin1String("studio:")))
+            studio.append(d);
+    }
+    QVERIFY(!studio.isEmpty());
+
+    const int studioWidth = Tokens::px(QStringLiteral("region-studio"), 272);
+    QList<int> widths;
+    for (int i = 0; i < studio.size(); ++i)
+        widths.append(studioWidth);
+    w.resizeDocks(studio, widths, Qt::Horizontal);
+    QApplication::processEvents();
+
+    // The widest thing in a page, named, so a failure says what to fix rather
+    // than only that something is too wide.
+    const auto name = [](QWidget *widget) {
+        return QStringLiteral("%1 %2")
+            .arg(QString::fromLatin1(widget->metaObject()->className()),
+                 widget->objectName().isEmpty() ? QStringLiteral("(unnamed)")
+                                                : widget->objectName());
+    };
+    const auto widest = [&name](QWidget *page) {
+        QWidget *worst = nullptr;
+        int worstWidth = 0;
+        for (QWidget *child : page->findChildren<QWidget *>()) {
+            const int asks = child->minimumSizeHint().width();
+            if (asks > worstWidth) {
+                worstWidth = asks;
+                worst = child;
+            }
+        }
+        if (!worst)
+            return QStringLiteral("nothing in particular");
+        QStringList inside;
+        for (QWidget *child : worst->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            inside.append(QStringLiteral("%1 %2px").arg(name(child)).arg(
+                child->minimumSizeHint().width()));
+        return QStringLiteral("%1 asks %2px [%3]")
+            .arg(name(worst))
+            .arg(worstWidth)
+            .arg(inside.join(QStringLiteral(" + ")));
+    };
+
+    // Two pages used to be named here with an allowance, because neither was
+    // a size policy away from fitting: both were over on the width of their
+    // own *words*. Preflight put all four of its action buttons across one
+    // row, which is 304px of label in a 256px panel; the Paragraph panel's
+    // "Keep the space above at a frame or column start" is 298px of words on
+    // its own, and a QCheckBox clips its label rather than shortening it.
+    // Both predate the chromeless sweep — the panel inset went from 6px to
+    // 8px a side, so they asked 316px and 310px of the same 256px viewport
+    // before it. They were fixed in their own panels rather than here, by
+    // pairing the buttons two by two and by giving the sentence-long check
+    // boxes a label that wraps, so the allowance is gone and every page is
+    // held to its own viewport (JAN-463).
+
+    QStringList tooWide;
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        QVERIFY(tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(i));
+            QVERIFY2(scroll, qPrintable(QStringLiteral("%1 tab %2 is not scrolled")
+                                            .arg(d->objectName(), tabs->tabText(i))));
+            QWidget *page = scroll->widget();
+            QVERIFY(page);
+
+            // A tab that has never been current has never been given the
+            // group's geometry, so its viewport is still the default 86px and
+            // measuring against that says nothing. Show it first.
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+
+            // The budget is the viewport's own width: the vertical scroll bar
+            // is reserved space a long panel genuinely needs, and the frame is
+            // already gone (NoFrame). What is left is what a row may use.
+            const int budget = scroll->viewport()->width();
+            const int asks = page->minimumSizeHint().width();
+            if (asks > budget) {
+                tooWide.append(QStringLiteral("%1 ▸ %2 asks %3px of a %4px viewport — %5")
+                                   .arg(d->objectName(), tabs->tabText(i))
+                                   .arg(asks)
+                                   .arg(budget)
+                                   .arg(widest(page)));
+            }
+        }
+    }
+
+    QVERIFY2(tooWide.isEmpty(),
+             qPrintable(QStringLiteral("the Studio is %1px wide and these panels want more, "
+                                       "so their right-hand controls are clipped:\n  %2")
+                            .arg(studioWidth)
+                            .arg(tooWide.join(QStringLiteral("\n  ")))));
+}
+
 void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
 {
     // JAN-333, carrying JAN-269 and JAN-270 across from GRAPHICartist. Three
@@ -1110,6 +1290,239 @@ void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
     // GRAPHICartist checklist should have been making all along.
     for (QWidget *top : QApplication::topLevelWidgets())
         QVERIFY2(!qobject_cast<FloatingPanel *>(top), qPrintable(top->objectName()));
+}
+
+void TestWindow::theChromeRoundTheWorkHasTheAirAskedFor()
+{
+    // JAN-361, and both halves are Jan's own measurements rather than a
+    // designer's: *"the black gaps between the sections on the right tab need
+    // to be much wider... about 0.5cm"*, and *"the ruler top and left need a
+    // cap between them and the icons"*.
+    //
+    // The first is asserted as a *length* and not as a token value, because the
+    // length is the ask. Three things touch to make the band a person sees —
+    // the upper group's own seam, the separator the dock layout drags, and the
+    // lower group's seam — so a check on any one of them would pass while the
+    // band stayed the wrong width.
+    // Under ModernStyle, because the band is laid out from
+    // PM_DockWidgetSeparatorExtent and that is where the token reaches the
+    // layout — `app.qss`'s `QMainWindow::separator` width paints the band but
+    // reserves nothing, which is the finding in ModernStyle::pixelMetric. The
+    // application installs the style in main(); this suite does not, so a case
+    // that measures the band has to.
+    ModernStyle style;
+    MainWindow w;
+    w.setStyle(&style);
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.studioDocks().size() >= 2);
+    QCOMPARE(style.pixelMetric(QStyle::PM_DockWidgetSeparatorExtent, nullptr, &w),
+             Tokens::px(QStringLiteral("region-studio-gap"), 11));
+
+    QList<QDockWidget *> stacked;
+    for (StudioDock *group : w.studioDocks())
+        stacked.append(group->dockWidget());
+    std::sort(stacked.begin(), stacked.end(), [](QDockWidget *a, QDockWidget *b) {
+        return a->geometry().top() < b->geometry().top();
+    });
+
+    const int dragged = stacked.at(1)->geometry().top()
+                      - stacked.at(0)->geometry().bottom() - 1;
+    QCOMPARE(dragged, Tokens::px(QStringLiteral("region-studio-gap"), 15));
+
+    // Measured from the window down, and not as `dragged + 2 x seam`. That sum
+    // is the obvious one and it is wrong by four pixels: a group's band is
+    // drawn round its `#dockGroup` wrapper and the wrapper sits *below* the
+    // group's title bar, so what follows the separator is the lower group's
+    // title bar, not its border. The sum said 19 while the screen said 15, and
+    // only a pixel scan of a real render caught it — so the band is measured
+    // here as what it is on screen: from the first pixel of the upper group's
+    // bottom seam to the first pixel of the lower group's title bar.
+    QWidget *upper = stacked.at(0)->widget();
+    QVERIFY(upper);
+    QCOMPARE(upper->objectName(), QStringLiteral("dockGroup"));
+    const int seam = Tokens::px(QStringLiteral("region-seam"), 4);
+    const int bandTop = upper->mapTo(&w, QPoint(0, upper->height() - seam)).y();
+
+    QWidget *lowerBar = nullptr;
+    for (StudioDock *group : w.studioDocks())
+        if (group->dockWidget() == stacked.at(1))
+            lowerBar = group->titleBar();
+    QVERIFY(lowerBar);
+    const int bandEnd = lowerBar->mapTo(&w, QPoint(0, 0)).y();
+
+    const double band = bandEnd - bandTop;
+    const double halfACentimetre = 0.5 / 2.54 * 96.0; // 18.9px, stated at 96 dpi
+    QVERIFY2(qAbs(band - halfACentimetre) <= 1.0,
+             qPrintable(QStringLiteral("the band between two Studio groups runs from "
+                                       "y=%1 to y=%2, so it is %3px, and half a "
+                                       "centimetre is %4px")
+                            .arg(bandTop)
+                            .arg(bandEnd)
+                            .arg(band)
+                            .arg(halfACentimetre, 0, 'f', 1)));
+
+    // The cap. A margin and not a border: what fills it is the canvas area's
+    // own background, so the chrome ends where the chrome ends with nothing
+    // drawn to say so. Right and bottom stay at nothing — those edges are the
+    // Studio's own band and the status bar's seam, which are already there.
+    QWidget *area = w.findChild<QWidget *>(QStringLiteral("canvasArea"));
+    QVERIFY(area);
+    QVERIFY(area->layout());
+    const int cap = Tokens::px(QStringLiteral("region-cap"), 4);
+    QCOMPARE(area->layout()->contentsMargins(), QMargins(cap, cap, 0, 0));
+    // And it is spent where it was meant to be: the ruler block starts `cap`
+    // in from the top-left of the canvas area, not against it.
+    QVERIFY2(w.canvas()->mapTo(area, QPoint(0, 0)).x() >= cap,
+             "the canvas is not held off the left edge of its area");
+}
+
+void TestWindow::aStudioGroupIsNamedAfterThePanelsItHolds()
+{
+    // JAN-453. The three group headers read "Group 1", "Group 2" and "Group 3"
+    // over tab rows that were correctly named, so the tabs knew what they were
+    // and the groups did not. §11.1's numbers are the groups' *identity* — what
+    // the object names and §12.5's saved layouts are keyed on — and the header
+    // is the panels it holds, read off its own strip so a panel coming or going
+    // renames the section instead of leaving it stale.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // --- the arithmetic, pinned at a width of the test's own choosing. The
+    // numbers below are font-independent: a width of 0 can fit nothing and
+    // QWIDGETSIZE_MAX fits everything.
+    const QStringList three{QStringLiteral("Pages"), QStringLiteral("Layers"),
+                            QStringLiteral("Preflight")};
+    const QFontMetrics fm(w.font());
+    QCOMPARE(StudioDock::fitted(three, QWIDGETSIZE_MAX, fm),
+             QStringLiteral("Pages · Layers · Preflight"));
+    // No room at all still names one panel: a nameless group is worse than a
+    // tight one, and it is never cut mid-word to get there.
+    QCOMPARE(StudioDock::fitted(three, 0, fm), QStringLiteral("Pages +2"));
+    QCOMPARE(StudioDock::fitted(QStringList{QStringLiteral("Colour")}, 0, fm),
+             QStringLiteral("Colour"));
+    // An emptied group says so rather than falling back on the number.
+    QCOMPARE(StudioDock::fitted(QStringList(), QWIDGETSIZE_MAX, fm),
+             QStringLiteral("No panels"));
+    // Whole names only, and the count accounts for every one left out. The room
+    // asked for is exactly what the two-name form needs, `+1` included — the
+    // suffix is part of what has to fit, not an extra allowed to overrun.
+    const QString tight = StudioDock::fitted(
+        three, fm.horizontalAdvance(QStringLiteral("Pages · Layers +1")), fm);
+    QCOMPARE(tight, QStringLiteral("Pages · Layers +1"));
+
+    // --- the real groups. Each header is the strip beneath it, whole names,
+    // inside the label it is written on, and not a counter anywhere.
+    for (StudioDock *group : w.studioDocks()) {
+        const QString where = group->groupName();
+        const QStringList panels = group->panelNames();
+        QVERIFY2(!panels.isEmpty(), qPrintable(where));
+        // The strip is the specified strip, so the header below is drawn from
+        // the specification by way of the tabs rather than from a second list.
+        QStringList specified;
+        for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
+            if (g.group == where)
+                specified = g.tabs;
+        }
+        QCOMPARE(panels, specified);
+
+        QLabel *title = group->titleLabel();
+        QVERIFY2(title, qPrintable(where));
+        const QString shown = title->text();
+        const QString said = QStringLiteral("%1 reads \"%2\"").arg(where, shown);
+
+        // The placeholder is gone from the screen and from the window title Qt
+        // puts in its own dock-area menu.
+        QVERIFY2(!shown.contains(QStringLiteral("Group ")), qPrintable(said));
+        QCOMPARE(group->dockWidget()->windowTitle(), shown);
+        // It starts with the first panel, in strip order.
+        QVERIFY2(shown.startsWith(panels.first()), qPrintable(said));
+        // Either every panel is named, or the ones that are not are counted.
+        int named = 0;
+        for (const QString &name : panels) {
+            if (shown.contains(name))
+                ++named;
+        }
+        QVERIFY2(named >= 1, qPrintable(said));
+        if (named < panels.size())
+            QVERIFY2(shown.endsWith(QStringLiteral(" +%1").arg(panels.size() - named)),
+                     qPrintable(said));
+        else
+            QVERIFY2(!shown.contains(QLatin1Char('+')), qPrintable(said));
+        // And it fits: JAN-463's rule one level up — a header is not allowed to
+        // lose a word to the 272px it is written in. The whole bar is the thing
+        // to measure, not the label: with a stretch between the label and the
+        // buttons the label is handed its own size hint whatever that is, and
+        // what overflows is the bar.
+        QWidget *bar = group->titleBar();
+        QVERIFY2(bar->sizeHint().width() <= bar->width(),
+                 qPrintable(QStringLiteral("%1, bar wants %2px of %3px")
+                                .arg(said)
+                                .arg(bar->sizeHint().width())
+                                .arg(bar->width())));
+        QVERIFY2(title->width() >= title->sizeHint().width(), qPrintable(said));
+        // The full list is always a hover away, so a `+4` is not a dead end.
+        QCOMPARE(title->toolTip(), panels.join(QStringLiteral(" · ")));
+    }
+
+    // --- it does not go stale. Taking Preflight out of group 1 from
+    // View ▸ Studio has to take it out of the header too, and putting it back
+    // has to put it back.
+    StudioDock *first = w.studioDocks().first();
+    QVERIFY(first->panelNames().contains(QStringLiteral("Preflight")));
+    QVERIFY(first->titleLabel()->text().contains(QStringLiteral("Preflight")));
+
+    QAction *item = nullptr;
+    QAction *studio = w.action(QStringLiteral("view.studio"));
+    QVERIFY(studio && studio->menu());
+    for (QAction *a : studio->menu()->actions()) {
+        if (a->objectName() == QStringLiteral("studio-panel:preflight"))
+            item = a;
+    }
+    QVERIFY(item);
+
+    item->setChecked(false);
+    Q_EMIT item->triggered(false);
+    QApplication::processEvents();
+    QVERIFY(!first->panelNames().contains(QStringLiteral("Preflight")));
+    QVERIFY2(!first->titleLabel()->text().contains(QStringLiteral("Preflight")),
+             qPrintable(first->titleLabel()->text()));
+
+    item->setChecked(true);
+    Q_EMIT item->triggered(true);
+    QApplication::processEvents();
+    QVERIFY(first->panelNames().contains(QStringLiteral("Preflight")));
+    QVERIFY2(first->titleLabel()->text().contains(QStringLiteral("Preflight")),
+             qPrintable(first->titleLabel()->text()));
+
+    // --- torn off, it carries the header it had and not the number. The two
+    // are separate strings for a reason: what is written on the bar changes
+    // when a panel is closed, and the float's object names — which is how
+    // anything addresses it — must not.
+    const QString carried = first->titleLabel()->text();
+    first->floatButton()->click();
+    QApplication::processEvents();
+    FloatingPanel *floater = first->floatingPanel();
+    QVERIFY(floater);
+    QCOMPARE(floater->titleLabel()->text(), carried);
+    QVERIFY2(!carried.contains(QStringLiteral("Group ")), qPrintable(carried));
+    // Identity, however, is still §11.1's number, on the float and on both of
+    // its buttons.
+    QCOMPARE(floater->panelName(), first->groupName());
+    QCOMPARE(floater->dockButton()->objectName(),
+             QStringLiteral("floatDock:%1").arg(first->groupName()));
+    QCOMPARE(floater->closeButton()->objectName(),
+             QStringLiteral("floatClose:%1").arg(first->groupName()));
+
+    floater->dockButton()->click();
+    QApplication::processEvents();
+    QVERIFY(!first->isFloating());
+    // Docked again, the header is read off the returned strip rather than left
+    // on whatever it said while the group was away.
+    QCOMPARE(first->titleLabel()->text(), carried);
 }
 
 void TestWindow::theStatusBarIsTheSpecifiedStatusBar()
@@ -1273,6 +1686,105 @@ void TestWindow::thePageIsCentredAndFitAtStartUp()
     QVERIFY(canvas->sceneRect().contains(canvas->pageRect()));
 }
 
+void TestWindow::aPublicationOpensWithTheWholePageInTheWindow()
+{
+    // The case above is named "at start up" but calls zoomToFitPage() before it
+    // measures anything, so it pins the zoom it then checks and can say nothing
+    // about the view a publication actually opens at. That is how Jan came to
+    // be looking at a page opening as a strip at 36% in a wide canvas:
+    // MainWindow asks for the default from its constructor, before the window
+    // is shown and the layout has given the canvas a size worth measuring.
+    // Nothing here touches the zoom.
+    //
+    // The *fit* itself has since changed under Jan's own verdict (JAN-361). The
+    // first fix made the opening view fit-width, and he rejected it on sight:
+    // *"Too big now — I have to zoom out to see the whole page"*. So the claim
+    // asserted here is the whole page in the window, which is a stronger thing
+    // to assert than a span, and it is asserted in viewport pixels rather than
+    // as a zoom percentage because a percentage is only ever a proxy for it.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    QVERIFY2(vp->width() > 200,
+             qPrintable(QStringLiteral("viewport is only %1 wide").arg(vp->width())));
+
+    // Measured rather than asserted inside a helper, because QVERIFY2 expands
+    // to a bare `return` and inside a lambda that would leave a failed case
+    // running on.
+    auto onDesk = [canvas] { return canvas->toViewport(canvas->pageRect()); };
+    const double pad = 24;
+
+    // Returns what is wrong, or nothing. A lambda full of QVERIFY2 would record
+    // its failures and then return from the *lambda*, leaving a failed case
+    // running on, so the judgement comes back as a string and the call site
+    // asserts it.
+    auto wrongWith = [&]() -> QString {
+        const QRectF page = onDesk();
+        const QString where = QStringLiteral("page is %1x%2 in a %3x%4 viewport")
+                                  .arg(page.width())
+                                  .arg(page.height())
+                                  .arg(vp->width())
+                                  .arg(vp->height());
+        // The whole of it, both ways, and filling one of the two: a fit that
+        // leaves air on every side is a zoom nobody asked for.
+        if (page.height() > vp->height() + 1 || page.width() > vp->width() + 1)
+            return QStringLiteral("the page is not all in the window — ") + where;
+        if (qAbs(page.height() - (vp->height() - pad)) >= 2
+            && qAbs(page.width() - (vp->width() - pad)) >= 2)
+            return QStringLiteral("the page fills neither side of the window — ") + where;
+        // And in the middle of the window rather than in a corner of it.
+        if (qAbs(page.center().x() - vp->width() / 2.0) >= 2
+            || qAbs(page.center().y() - vp->height() / 2.0) >= 2)
+            return QStringLiteral("the page is not centred — ") + where;
+        return QString();
+    };
+
+    QVERIFY2(wrongWith().isEmpty(), qPrintable(QStringLiteral("on opening: %1")
+                                                   .arg(wrongWith())));
+
+    // Neither bar is showing, because there is no more than the page to see —
+    // Jan's own ask on the same card. `AsNeeded` on its own does not give him
+    // this: the scrollable scene is the page plus a pasteboard margin all
+    // round, so its range is never empty and a fitted page kept a bar down each
+    // side. `updateScrollBars()` decides it from the page.
+    QVERIFY2(!canvas->horizontalScrollBar()->isVisible()
+                 && !canvas->verticalScrollBar()->isVisible(),
+             "a page that fits the window still has scroll bars beside it");
+
+    // Still fitted after a second resize, because nobody has chosen a zoom yet.
+    // This is the Wayland case and not a hypothetical one: the compositor hands
+    // the toplevel its real size in a pass of its own, after the layout has
+    // already settled on one.
+    w.resize(1500, 900);
+    QApplication::processEvents();
+    QVERIFY2(wrongWith().isEmpty(), qPrintable(QStringLiteral("after a resize: %1")
+                                                   .arg(wrongWith())));
+
+    // And once a person has picked a zoom, resizing the window leaves it alone
+    // — the opening fit must never be able to take their view back off them.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(canvas->zoom(), 1.0);
+    w.resize(1320, 840);
+    QApplication::processEvents();
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Last, because it chooses a zoom: the bars come back the moment there is
+    // more than the page to see. The desk stays reachable, and a bar that never
+    // appeared again would be the opposite fault to the one Jan reported.
+    canvas->setZoom(4.0);
+    QApplication::processEvents();
+    QVERIFY2(canvas->horizontalScrollBar()->isVisible()
+                 && canvas->verticalScrollBar()->isVisible(),
+             "a page four times the size of the window has no scroll bars");
+    canvas->zoomToFitPage();
+    QApplication::processEvents();
+    QVERIFY(!canvas->verticalScrollBar()->isVisible());
+}
+
 void TestWindow::zoomCommandsChangeTheZoom()
 {
     MainWindow w;
@@ -1374,6 +1886,113 @@ void TestWindow::panningMovesTheView()
              qPrintable(QStringLiteral("%1 -> %2")
                             .arg(before)
                             .arg(canvas->horizontalScrollBar()->value())));
+}
+
+// =============================================================================
+// JAN-417: right-drag moves the page. Jan, on JAN-412: *"ALSO can you make the
+// right-click drag move the page/document in all the apps"*.
+//
+// Nothing in this canvas answers the right button today -- `mousePressEvent`
+// hands anything that is not the middle or left button to QAbstractScrollArea,
+// which does nothing with it -- so there is no menu here to protect. What there
+// is to get right is the threshold, and the fact that the *press* must not act:
+// the kit is a state machine and PAGEdesigner's copy of it has to be the same
+// state machine as the other seven applications'.
+// =============================================================================
+
+void TestWindow::aRightDragPansAndARightPressAloneDoesNot()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    const int before = canvas->horizontalScrollBar()->value();
+
+    // The Pointer, deliberately: the point of the card is that this works in
+    // every tool rather than only in the one that was already a pan.
+    railButton(&w, QStringLiteral("pointer"))->click();
+    const QPoint from(400, 300);
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    QApplication::processEvents();
+    QCOMPARE(canvas->horizontalScrollBar()->value(), before);   // the press decides nothing
+
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(60 * step / 4, 0));
+    QApplication::processEvents();
+    const int during = canvas->horizontalScrollBar()->value();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(60, 0));
+    QApplication::processEvents();
+
+    // Dragging left scrolls right: the page follows the hand, exactly as the
+    // Hand tool and the middle button already did.
+    QVERIFY2(during > before,
+             qPrintable(QStringLiteral("a right-drag did not pan: %1 -> %2")
+                            .arg(before).arg(during)));
+    QCOMPARE(canvas->horizontalScrollBar()->value(), during);   // and the release held it
+    // It panned by the distance dragged, from where the button went down —
+    // clamped at the end of the bar, which is the bar's business and not this
+    // card's. Written as a clamp rather than as `before + 60` so the case does
+    // not depend on the window the compositor happened to give it.
+    QCOMPARE(during, qMin(before + 60, canvas->horizontalScrollBar()->maximum()));
+
+    // And the right button did not leave the canvas in a drag of its own: a
+    // marquee would have selected whatever the 60px band crossed.
+    QVERIFY2(canvas->selection().isEmpty(), "a right-drag selected something");
+}
+
+void TestWindow::aRightPressUnderTheThresholdNeverPans()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    railButton(&w, QStringLiteral("pointer"))->click();
+
+    // Written off Qt's own threshold rather than a hard-coded 10, because that
+    // is the number the kit asks, and a platform theme is allowed to change it.
+    const int thr = QApplication::startDragDistance();
+    QVERIFY2(thr >= 4, "the platform's drag threshold is too small to test either side of");
+    const int under = (thr - 2) / 2;            // manhattan travel of thr-2
+    const QPoint from(400, 300);
+
+    const int before = canvas->horizontalScrollBar()->value();
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(under, under) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(under, under));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() == before,
+             qPrintable(QStringLiteral("a right-press that wobbled %1px (threshold %2) "
+                                       "panned: %3 -> %4")
+                            .arg(under * 2).arg(thr).arg(before)
+                            .arg(canvas->horizontalScrollBar()->value())));
+
+    // One pixel the other side of the line and it is a pan.
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(thr, thr) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(thr, thr));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() != before,
+             qPrintable(QStringLiteral("a right-drag of %1px (threshold %2) did not pan")
+                            .arg(thr * 2).arg(thr)));
 }
 
 void TestWindow::theRulerOriginMoves()
@@ -9376,8 +9995,11 @@ void TestWindow::theStartupAssistantWearsTheWordmark()
     QCOMPARE(art->pixmap().width(), assistant.width() - 24);
 
     // The picture carries the application's name, so something has to say it
-    // to a screen reader.
-    QCOMPARE(art->accessibleName(), QStringLiteral("just a… PAGEdesigner"));
+    // to a screen reader — and it is Jan's own banner from the Python app,
+    // the same image in both, so what it says has to include the marker that
+    // tells them apart. A screen-reader user cannot fall back on reading the
+    // title bar (JAN-474).
+    QCOMPARE(art->accessibleName(), App::Build::displayName());
 
     // And it is not said twice: the text heading it replaces is a fallback for
     // a build with no brand resource, not a second title.
@@ -9568,9 +10190,12 @@ void TestWindow::aScrollBarIsALineUntilItIsPointedAt()
 void TestWindow::theStartupAssistantOffersEveryRoute()
 {
     StartupAssistant assistant(nullptr, {});
-    // X9's five: Open, New Publication, Templates, Learn, News.
-    QCOMPARE(StartupAssistant::routes().size(), 5);
+    // X9's five — Open, New Publication, Templates, Learn, News — and the
+    // Python application's sixth, My Templates, which Jan asked for on
+    // JAN-285. Beside the others in the same list, not bolted on elsewhere.
+    QCOMPARE(StartupAssistant::routes().size(), 6);
     QCOMPARE(StartupAssistant::routes().first(), QStringLiteral("Open"));
+    QCOMPARE(StartupAssistant::routes().at(3), QStringLiteral("My Templates"));
     for (const QString &route : StartupAssistant::routes()) {
         assistant.showRoute(route);
         QCOMPARE(assistant.route(), route);
@@ -9626,6 +10251,319 @@ void TestWindow::theStartupAssistantSearchesNamesSizesAndTemplates()
     QCOMPARE(assistant.route(), QStringLiteral("Search"));
     assistant.search(QString());
     QCOMPARE(assistant.route(), QStringLiteral("Templates"));
+}
+
+void TestWindow::myTemplatesSaysSomethingUsefulInAllFourStates()
+{
+    // JAN-285's "unset, empty and missing-folder states each say something
+    // useful". The assertion is on the sentence, because the whole complaint
+    // was a route that showed an empty list or nothing at all.
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.showRoute(QStringLiteral("My Templates"));
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Unset);
+        QCOMPARE(assistant.myTemplateCount(), 0);
+
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        // It says what to do, and the thing it tells you to do is on screen.
+        QVERIFY(message->text().contains(QStringLiteral("not chosen a folder")));
+        QVERIFY(assistant.findChild<QPushButton *>(
+            QStringLiteral("startupMyFolderChoose")));
+        // And Look again is not offered: there is nothing yet to look at
+        // again, and a button that does nothing is worse than no button.
+        QVERIFY(assistant.findChild<QPushButton *>(
+                             QStringLiteral("startupMyFolderRefresh"))
+                    ->isHidden());
+        // The list is not what is showing: an empty tree is not an explanation.
+        auto *stack = assistant.findChild<QStackedWidget *>(QStringLiteral("startupMyStack"));
+        QVERIFY(stack);
+        QCOMPARE(stack->currentWidget(), message);
+    }
+
+    // Missing — the 5.5 TB Seagate that is not plugged in. The path is said,
+    // and it is still remembered afterwards.
+    const QString gone = QStringLiteral("/mnt/no-such-drive/PagePlus Templates");
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(gone);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Missing);
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        QVERIFY2(message->text().contains(gone), qPrintable(message->text()));
+        QVERIFY(message->text().contains(QStringLiteral("not there")));
+        // It says how to get it back rather than only that it is gone.
+        QVERIFY(message->text().contains(QStringLiteral("Look again")));
+        QVERIFY(assistant.findChild<QPushButton *>(
+            QStringLiteral("startupMyFolderRefresh")));
+        // Said once. The path line above the list is the list's, and printing
+        // the folder there as well as in the sentence about it reads as two
+        // folders at a glance.
+        QVERIFY(assistant.findChild<QLabel *>(QStringLiteral("startupMyFolderPath"))
+                    ->isHidden());
+        // Look again is offered here, though: plugging the drive in is the
+        // whole way out of this state.
+        QVERIFY(!assistant.findChild<QPushButton *>(
+                             QStringLiteral("startupMyFolderRefresh"))
+                     ->isHidden());
+    }
+    QCOMPARE(App::preferences().myTemplatesFolder, gone);
+
+    // Empty — there, and holding nothing this application can read.
+    const QString empty = m_dir.path() + QStringLiteral("/my-templates-empty");
+    QVERIFY(QDir().mkpath(empty));
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(empty);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Empty);
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        QVERIFY2(message->text().contains(empty), qPrintable(message->text()));
+        QVERIFY(message->text().contains(QStringLiteral("No templates")));
+    }
+
+    // Ready — and now it is the list that is showing, not the sentence.
+    const QString filled = m_dir.path() + QStringLiteral("/my-templates");
+    QVERIFY(QDir().mkpath(filled));
+    {
+        Doc::Publication source;
+        QVERIFY(Doc::PagcFile::write(filled + QStringLiteral("/Pack__Harbour Menu.pagc"),
+                                     &source, nullptr));
+    }
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(filled);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Ready);
+        QCOMPARE(assistant.myTemplateCount(), 1);
+
+        auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+        QVERIFY(tree);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Pack"));
+        QCOMPARE(tree->topLevelItem(0)->child(0)->text(0), QStringLiteral("Harbour Menu"));
+
+        auto *stack = assistant.findChild<QStackedWidget *>(QStringLiteral("startupMyStack"));
+        QVERIFY(stack);
+        QVERIFY(stack->currentWidget()
+                != assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage")));
+        // Something is selected, so the Start button is live and the caption
+        // says which file it would start from.
+        auto *use =
+            assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+        QVERIFY(use);
+        QVERIFY(use->isEnabled());
+        auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
+        QVERIFY(caption);
+        QVERIFY(caption->text().contains(QStringLiteral("Harbour Menu")));
+        // And here the path line is the list's own, so it is showing and says
+        // how many the folder turned out to hold.
+        auto *where = assistant.findChild<QLabel *>(QStringLiteral("startupMyFolderPath"));
+        QVERIFY(!where->isHidden());
+        QVERIFY2(where->text().contains(filled)
+                     && where->text().contains(QStringLiteral("1 template")),
+                 qPrintable(where->text()));
+
+        // And it is searchable beside everything else the dialog knows.
+        assistant.search(QStringLiteral("Harbour Menu"));
+        QVERIFY(assistant.searchResultCount() > 0);
+    }
+
+    // The preference survived every one of those, which is the "survives a
+    // restart" half: a fresh dialog reads it back off disk.
+    QCOMPARE(App::loadPreferences().myTemplatesFolder, filled);
+    {
+        StartupAssistant fresh(nullptr, {});
+        QCOMPARE(fresh.myTemplatesState(), Asset::FolderState::Ready);
+        QCOMPARE(fresh.myTemplateCount(), 1);
+    }
+
+    p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+void TestWindow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
+{
+    // The shape of a real library, which is the shape of Jan's: his 713 sit in
+    // 98 folders across four depths, three of them called `0-10`, `18-21` and
+    // `30-80`. A route that headed those groups by the last folder alone would
+    // offer him a list with **0-10** in it, so the route shows the chain he
+    // filed them under, as a tree.
+    const QString root = m_dir.path() + QStringLiteral("/deep-library");
+    const QStringList files = {
+        QStringLiteral("/Greeting Cards/Happy Birthday/0-10/01_Today.ppp"),
+        QStringLiteral("/Greeting Cards/Happy Birthday/18-21/21_Key.ppp"),
+        QStringLiteral("/Greeting Cards/Wedding/Classic.ppp"),
+    };
+    for (const QString &name : files) {
+        QVERIFY(QDir().mkpath(QFileInfo(root + name).absolutePath()));
+        QFile file(root + name);
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.fileName()));
+        file.write("a .ppp as far as the folder knows");
+        file.close();
+    }
+
+    StartupAssistant assistant(nullptr, {});
+    assistant.setMyTemplatesFolder(root);
+    assistant.showRoute(QStringLiteral("My Templates"));
+    QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Ready);
+    QCOMPARE(assistant.myTemplateCount(), 3);
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+    QVERIFY(tree);
+    // One root, his own: Greeting Cards. Not three headings, and not "0-10".
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QTreeWidgetItem *cards = tree->topLevelItem(0);
+    QCOMPARE(cards->text(0), QStringLiteral("Greeting Cards"));
+    QCOMPARE(cards->childCount(), 2);
+    QCOMPARE(cards->child(0)->text(0), QStringLiteral("Happy Birthday"));
+    QCOMPARE(cards->child(1)->text(0), QStringLiteral("Wedding"));
+    // Four levels deep, and the band is a folder under the occasion rather
+    // than a heading on its own.
+    QCOMPARE(cards->child(0)->childCount(), 2);
+    QCOMPARE(cards->child(0)->child(0)->text(0), QStringLiteral("0-10"));
+    QCOMPARE(cards->child(0)->child(0)->child(0)->text(0), QStringLiteral("01 Today"));
+
+    // Only templates carry a path, so a folder node cannot be started from.
+    QVERIFY(cards->data(0, Qt::UserRole).toString().isEmpty());
+    QVERIFY(!cards->child(0)->child(0)->child(0)->data(0, Qt::UserRole).toString().isEmpty());
+
+    // The first template is selected even though it is four levels down, so
+    // the preview and the Start button are live the moment the route opens.
+    QVERIFY(tree->currentItem());
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("01 Today"));
+    QVERIFY(assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"))
+                ->isEnabled());
+
+    // The caption carries the template's whole path, which is three wrapped
+    // lines where a name is one. Asked for more height than the column had,
+    // the preview's hard minimum did not shrink the preview — it *overlapped*
+    // the caption, and the path was drawn straight through the picture.
+    // Asserted on the laid-out geometry, because that is where it happened.
+    assistant.showRoute(QStringLiteral("My Templates"));
+    assistant.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&assistant));
+    // Sized after showing, because a dialog settles its own size on the way
+    // up and a resize before that is discarded. 1000×680 is what the window
+    // the overlap was found in was.
+    assistant.resize(1000, 680);
+    // Rendered, not merely shown: under the offscreen platform a dialog is
+    // exposed before its nested layouts have run, and reading geometry off an
+    // unlaid-out widget measures nothing. A grab is what the screenshot does,
+    // and it is the drawing that overlapped.
+    assistant.grab();
+    auto *preview = assistant.findChild<QLabel *>(QStringLiteral("startupMyPreview"));
+    auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
+    auto *start = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+    QVERIFY(preview && caption && start);
+    const auto rectOf = [&assistant](QWidget *w) {
+        return QRect(w->mapTo(&assistant, QPoint()), w->size());
+    };
+    // Read when the layout has settled, not the moment the resize is asked
+    // for. 680 is shorter than this dialog's own minimum, so the resize is
+    // clamped and the window is laid out twice; read in between, the three
+    // rects come from two different passes — a preview from one beside a
+    // caption from the other — and report an overlap that was never drawn.
+    // The wait itself asserts nothing, deliberately: an overlap that is real
+    // rather than mid-flight outlives it, and is then reported with its own
+    // numbers by the check below rather than as a lambda that returned false.
+    // Its answer is discarded rather than asserted on for that reason: running
+    // out is not the failure, overlapping after it is.
+    (void)QTest::qWaitFor(
+        [&] {
+            return !rectOf(preview).intersects(rectOf(caption))
+                && !rectOf(caption).intersects(rectOf(start));
+        },
+        5000);
+    const QRect previewRect = rectOf(preview);
+    const QRect captionRect = rectOf(caption);
+    const QRect startRect = rectOf(start);
+    QVERIFY2(!previewRect.intersects(captionRect),
+             qPrintable(QStringLiteral("in a %9x%10 dialog, preview %1,%2 %3x%4 overlaps "
+                                       "caption %5,%6 %7x%8")
+                            .arg(previewRect.x())
+                            .arg(previewRect.y())
+                            .arg(previewRect.width())
+                            .arg(previewRect.height())
+                            .arg(captionRect.x())
+                            .arg(captionRect.y())
+                            .arg(captionRect.width())
+                            .arg(captionRect.height())
+                            .arg(assistant.width())
+                            .arg(assistant.height())));
+    QVERIFY(!captionRect.intersects(startRect));
+    // And the caption got the height its own wrapped text needs, rather than
+    // a fixed guess the longest path overruns.
+    QVERIFY2(captionRect.height() >= caption->heightForWidth(captionRect.width()),
+             qPrintable(QStringLiteral("caption %1 high, needs %2")
+                            .arg(captionRect.height())
+                            .arg(caption->heightForWidth(captionRect.width()))));
+    assistant.close();
+
+    // And a search for the band finds it, because there is no tree in a
+    // search result to show the shape with.
+    assistant.search(QStringLiteral("18-21"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+void TestWindow::aTemplateFromTheUsersOwnFolderBecomesANewPublication()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A template of his own with something on the page, so there is something
+    // to recognise in the publication that comes out of it.
+    const QString folder = m_dir.path() + QStringLiteral("/own-templates");
+    QVERIFY(QDir().mkpath(folder));
+    const QString templatePath = folder + QStringLiteral("/Letterheads__House.pagc");
+    {
+        QScopedPointer<Doc::Publication> source(
+            Asset::createFromTemplate(QStringLiteral("stationery-letterhead")));
+        QVERIFY(!source.isNull());
+        QVERIFY(Doc::PagcFile::write(templatePath, source.data(), nullptr));
+    }
+
+    StartupAssistant assistant(&w, {});
+    assistant.setMyTemplatesFolder(folder);
+    assistant.showRoute(QStringLiteral("My Templates"));
+    QCOMPARE(assistant.myTemplateCount(), 1);
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+    QVERIFY(tree);
+    tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+    auto *use = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+    QVERIFY(use);
+    use->click();
+
+    QCOMPARE(assistant.result(), int(QDialog::Accepted));
+    const StartupAssistant::Choice chosen = assistant.choice();
+    QCOMPARE(chosen.kind, StartupAssistant::Choice::Kind::TemplateFile);
+    QCOMPARE(chosen.path, templatePath);
+
+    // The window makes a *new* publication of it. The template's own path must
+    // not become the publication's, or the first Ctrl+S would write over the
+    // template and the folder would stop being a folder of templates.
+    const qint64 before = QFileInfo(templatePath).size();
+    QVERIFY(w.startFrom(chosen));
+    QVERIFY(w.publication());
+    QVERIFY(w.publication()->filePath().isEmpty());
+    QVERIFY(w.publication()->isModified());
+    QVERIFY(!w.publication()->currentPage().objects.isEmpty());
+    QCOMPARE(QFileInfo(templatePath).size(), before);
+
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
 }
 
 void TestWindow::aTemplateFromTheAssistantBecomesThePublication()

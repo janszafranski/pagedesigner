@@ -260,6 +260,15 @@ int ModernStyle::pixelMetric(PixelMetric metric, const QStyleOption *opt, const 
         // reserved 12 for a bar painted at 10 is the same dead strip by
         // another route.
         return tk("scrollbar", 10);
+    case PM_DockWidgetSeparatorExtent:
+        // The band between two Studio groups, and the same lesson as the bar
+        // above: `QMainWindow::separator` in app.qss paints a width but does
+        // not *reserve* one, because QMainWindowLayout lays the separator out
+        // from this metric and never asks the sheet. Measured — the sheet said
+        // 4 and then 11, and the gap on screen was 6 both times, which is
+        // QCommonStyle's own number. So the sheet's width was decorative from
+        // the day it was written, and JAN-361's 0.5 cm had to come from here.
+        return tk("region-studio-gap", 11);
     default:
         break;
     }

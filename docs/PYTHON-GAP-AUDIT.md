@@ -33,7 +33,7 @@ Not by reading 18,139 lines of Python against 106,443 of C++. By building both
 windows and walking them:
 
 ```sh
-cmake --build build --target surfacedump
+flock /var/tmp/paperclip-build.lock cmake --build build -j2 --target surfacedump
 QT_QPA_PLATFORM=offscreen ./build/app/surfacedump > /tmp/qt.json
 
 # PC_SRC absolute, and a throwaway XDG_CONFIG_HOME: see the two notes below.
@@ -253,7 +253,7 @@ sites that own their own keys (`Session.cpp`, `MainWindow.cpp`,
 | `pin_left`, `pin_right` | `12050`, read `12041` | no equivalent — this build's dock pinning lives inside `restoreState()` and in the `workspaceLayouts` group (`Session.cpp:56`) | **dropped**, with the reason: the two applications do not have the same docks, so a boolean per side cannot mean the same thing in both. Jan has both `true`, which is this build's default (docks pinned, not auto-hiding). |
 | `geometry`, `state` | `17994`, `18111`, read `12053` | `Session.cpp` reads geometry and state **inside** `workspaceLayouts/<name>/`, never at the top level | **dropped**, with the reason: a `restoreState()` blob is keyed to its own window's object names and `LAYOUT_VERSION`; handing the Python window's blob to this one would at best be ignored and at worst place docks that do not exist. The window size resets once, on the first run. The two stale top-level keys are harmless — nothing reads them. |
 | `recent` | `16457`, read `16452` | reads **`recentFiles`** (`MainWindow.cpp:85`) | **gap** — different name, so Open Recent starts empty. See §3.2: in Jan's file this one is better lost than carried. |
-| `templatesFolder` | `9923`, read `9821` | no equivalent; `asset/Templates.*` finds packs itself | **gap — and Jan has since answered it: add it.** Python's Startup Assistant has a "My Templates" folder a person points somewhere, defaulting to `~/Documents/pageplus-templates`. Jan has not set it, so nothing is lost at the swap — but the *affordance* had no counterpart here, and that is a dialogs-dimension line as much as a preferences one. He picked `add_it` on JAN-252 (5 December); it is **built** as JAN-285, which reads it back under **Python's own key name** (`Options.h: myTemplatesFolder`, key `templatesFolder`) precisely because both applications share one `PAGEdesigner.conf` — so this is the one row of the migration table that needs no migration. See §6.4 G7, including what this line originally overstated. |
+| `templatesFolder` | `9923`, read `9821` | reads **`templatesFolder`** (`Options.cpp:130`) | **closed, and the one row on this table with nothing to migrate.** Python's Startup Assistant has a "My Templates" folder a person points somewhere, defaulting to `~/Documents/pageplus-templates`. Jan has not set it, so nothing is lost at the swap — but the *affordance* had no counterpart here, and that is a dialogs-dimension line as much as a preferences one. He picked `add_it` on JAN-252 (5 December); it is **built** as JAN-285 and lands on `main` with that merge, reading the folder back under **Python's own key name** (`Options.h: myTemplatesFolder`, key `templatesFolder`) precisely because both applications share one `PAGEdesigner.conf` — so a key read under the name it was written under needs no migration step at all. The thing JAN-279 has to do five times, this row does for free. See §6.4 G7, including what this line originally overstated. |
 | `serifRoot` | `16554`, `16589`, `16650`, `16701`, read `16539` | no equivalent | **gap, low stakes.** Where the Python app last found a Serif installation to import from. Jan has not set it. |
 | `pppDir`, `wppDir`, `canvaDir`, `importDir`, `placePdfDir`, `publishDir` | `16639`, `16565`, `17670`, `16503`, `12922`, `17745` | one key, **`lastDirectory`** (`MainWindow.cpp:4830`) | **present, deliberately narrower.** Six per-errand last-folders against one. Jan has none of the six set. `wppDir` is `.wpp`'s and goes with JAN-249. |
 | `bmcUrl` | `12792`, read `12783` | `App::Collection::coffeeUrl()` is a constant — `https://buymeacoffee.com/IryQXWM5Id` (`Collection.cpp:116`) | **present, as a constant rather than a setting.** It is Jan's own URL and the same one. Jan has not overridden it. |
@@ -729,11 +729,14 @@ anywhere he likes, and a preference naming it. That is the gap, and it is
 narrower than this section first claimed — the kind of over-reading §6.2 is
 about, caught the same way, by reading `main` rather than an impression.
 
-**Jan's answer, 5 December, JAN-252: `add_it`.** Built as JAN-285, on
-`origin/jan-285-my-templates` (`9a1af25`) and **not on `main`** — its card
-reads *done*, which is exactly the G2 shape §6.2 warns about, so it is written
-here as the branch it is. The commit adds the pointed folder as a preference
-and a fifth Assistant route over it.
+**Jan's answer, 5 December, JAN-252: `add_it`.** Built as JAN-285 (`9a1af25`)
+and **landed on `main` by this merge**. It was written here as a branch first,
+because its card read *done* while its commit sat on `origin/jan-285-my-templates`
+alone — exactly the G2 shape §6.2 warns about, and caught by §6.2 rather than
+by anyone noticing. The commit adds the pointed folder as a preference and a
+**sixth** Assistant route over it (`routes()` is
+`{Open, New, Templates, Mine, Learn, News}`, `StartupAssistant.cpp:110`);
+"a fifth route" counted Python's four rather than this build's five.
 
 ---
 
@@ -785,7 +788,7 @@ line against what is actually on his disk.
 | **G4** no centimetres | §4.4 — **built and merged**, JAN-281 (`895dd46`): `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited | yes |
 | **G5** Create an image with AI | §6.4 — **answered `build_pollinations` and built**, JAN-284, on `origin/jan-284-ai-pictures`. Where it lands and whether it is installed are Jan's open questions on JAN-252 | **no** |
 | **G6** no screen colour picker | §6.4 — **built and merged**, JAN-282 (`2c2e85b`): *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland | **no** — it merged after the installed binary was built |
-| **G7** no My Templates folder Jan points at | §6.4 — **answered `add_it` and built**, JAN-285, on `origin/jan-285-my-templates`; not on `main` | **no** |
+| **G7** no My Templates folder Jan points at | §6.4 — **answered `add_it`, built and merged**, JAN-285 (`9a1af25`), landed on `main` by this merge | **no** — it merged after the installed binary was built |
 
 So the installed build carries the gate and four of the seven G-lines, and
 three affordances — G5, G6, G7 — exist in commits it was built before. That is
@@ -907,7 +910,7 @@ commits — `/home/jan/.local/bin/pagedesigner`, 21,435,672 bytes, 2.612-03,
 | **G1**–**G4**, the gate, the two JAN-83 leftovers | yes, as at 11:46 |
 | **G5** Create an image with AI | **yes** — `Create with AI…` and the free provider's endpoint are both in it |
 | **G6** no screen colour picker | **yes** — `Pick from Screen`, which is what the eyedropper is called in the UI; `eyedropper` appears only in source comments, which is why it reads as absent to anyone grepping the user-facing name |
-| **G7** no My Templates folder Jan points at | **no** — `Asset::userTemplates()` is in it, and has been since P9, but Python's `templatesFolder` key is not, and a folder Jan points at is the actual gap. JAN-285 is built on `origin/jan-285-my-templates` and is not on `main` |
+| **G7** no My Templates folder Jan points at | **no** — `Asset::userTemplates()` is in it, and has been since P9, but Python's `templatesFolder` key is not, and a folder Jan points at is the actual gap. JAN-285 lands on `main` by this merge, so like G6 it is owed as a reinstall rather than as work |
 
 One trap worth writing down, because it nearly produced a false alarm here:
 these strings are `QStringLiteral`s, so they are stored UTF-16 and a plain

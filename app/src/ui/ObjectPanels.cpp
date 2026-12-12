@@ -75,7 +75,7 @@ TransformPanel::TransformPanel(QWidget *parent)
 void TransformPanel::build()
 {
     auto *layout = new QVBoxLayout(this);
-    const int pad = Tokens::px(QStringLiteral("space-3"), 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
 
@@ -413,7 +413,7 @@ AlignPanel::AlignPanel(QWidget *parent)
 void AlignPanel::build()
 {
     auto *layout = new QVBoxLayout(this);
-    const int pad = Tokens::px(QStringLiteral("space-3"), 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
 

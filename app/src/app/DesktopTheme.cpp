@@ -355,9 +355,10 @@ public:
             return;
         m_wearing = mark;
 
-        m_app->setPalette(r.palette);
+        // The tokens first, because the sheet is substituted from them; the
+        // palette inside `restyle`, because it has to go on *after* the sheet.
         Tokens::setOverrides(overridesFor(r.palette));
-        restyle();
+        restyle(&r.palette);
     }
 
 private:
@@ -382,14 +383,14 @@ private:
         }
     }
 
-    /** Re-resolve the application stylesheet, and re-apply every widget sheet
-     *  that *names* a palette role.
+    /** Re-resolve the application stylesheet, set @a palette if there is one,
+     *  and re-apply every widget sheet that *names* a palette role.
      *
      *  The first is this repository's own mechanism: `app.qss` is substituted
      *  from the tokens, so re-running it is how a scheme change reaches every
      *  surface at once.
      *
-     *  The second is JAN-206's other half, and it is the part nobody had seen:
+     *  The last is JAN-206's other half, and it is the part nobody had seen:
      *  Qt resolves `palette(mid)` inside a stylesheet when the *sheet* is
      *  parsed and then keeps the colour. Changing the application palette
      *  afterwards does not reach it, so a widget sheet naming a role stays on
@@ -411,8 +412,21 @@ private:
      *  whole window light with the menu bar still dark, which is JAN-309's
      *  `theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections` on its
      *  pixel check. Done here instead, where the scheme moving is actually
-     *  known rather than inferred from an event. */
-    void restyle()
+     *  known rather than inferred from an event.
+     *
+     *  **The three are in that order, and the order is worth a factor of two
+     *  to three.** `QApplication::setPalette` marks every widget's resolved
+     *  palette dirty, and a `setStyleSheet` behind it then has to repolish and
+     *  re-lay-out all of them from nothing rather than once (JAN-364).
+     *
+     *  Setting the sheet before the palette is safe rather than merely faster,
+     *  and for a reason particular to this repository: `app.qss` names no
+     *  palette role — it cannot, every colour in it is `@token`-substituted,
+     *  and the tokens were set from this very palette before we were called.
+     *  So there is nothing in the application sheet for a stale palette to be
+     *  resolved against. The handful of *widget* sheets that do name a role
+     *  are the loop at the end, which runs after the palette, where it must. */
+    void restyle(const QPalette *palette = nullptr)
     {
         // The icon cache is keyed by theme and holds recoloured pixmaps, so it
         // has to be dropped before anything repaints off it — otherwise the
@@ -433,6 +447,9 @@ private:
         // off `fontMetrics()` and would otherwise do its arithmetic on a face
         // the bar is about to stop wearing.
         applyChromeFont();
+
+        if (palette)
+            m_app->setPalette(*palette);
 
         const QList<QWidget *> widgets = m_app->allWidgets();
         for (QWidget *w : widgets) {
@@ -851,6 +868,15 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     //  L3  what sits on top of something — cards, menus, popups.
     out.insert(QStringLiteral("surface-chrome"), L(0));
     out.insert(QStringLiteral("surface-panel"), L(1));
+    // The icon bars, and the band round a Studio group, which Jan asked to be
+    // the same grey as each other and not the menu bar's black (JAN-361). L3 is
+    // where `--surface-raised` already sits: a rung away from the window is
+    // what every row of this table means by a surface, and on a dark scheme —
+    // his, and the only polarity his wallpaper produces — away from the window
+    // is lighter, which is the ask. Sharing a rung with `--surface-raised` is
+    // not a collision: a menu over a toolbar is a menu over something that is
+    // the same colour as the bar, and it has `--border-hard` round it.
+    out.insert(QStringLiteral("surface-toolbar"), L(3));
     // The trough a scroll bar runs in is the window's rung, not the panel's, so
     // it reads as recessed under the panel it sits in; the handle is `--border-
     // strong`, three rungs up, which is the separation the screenshot has.

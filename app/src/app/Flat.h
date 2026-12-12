@@ -25,8 +25,15 @@
 //
 // "no border" above has exactly one: **a region is separated from the next by a
 // flat seam** — `--border-hard`, drawn at `--seam` between two chrome bars and
-// at `--region-seam` round the Studio groups and the canvas. UI-SPEC §12.6 is
+// at `--region-seam` round the canvas and a floating panel. UI-SPEC §12.6 is
 // where it is argued and `app/app.qss` is where it is drawn.
+//
+// The band round a *docked* Studio group is the same joinery in a different
+// colour since JAN-361: `--surface-toolbar`, because Jan asked for the dock's
+// borders and the icon bars to be the one grey. It is still off the ladder's
+// job of telling two surfaces apart and still a band rather than a line; what
+// changed is which field it has to be seen against, and a group in the dock
+// has chrome either side of it where a float has the desk.
 //
 // It used to be a 1px `--border-subtle` hairline, which kept the exception
 // inside the ladder — the edge tokens stayed within a tone step of their

@@ -14,6 +14,7 @@
 #include "MergeDialogs.h"
 #include "OutputDialogs.h"
 #include "PrintPreview.h"
+#include "StartupAssistant.h"
 
 #include <functional>
 #include <QPointer>
@@ -404,6 +405,16 @@ private:
      *  brings it, which is the rule the menus follow too. */
     bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
     void refreshStatusBar();
+    /** What this window is showing, with no application name on it: the file
+     *  name, or the publication's name when it has never been saved, plus `*`
+     *  while it is modified.
+     *
+     *  Shared by the title bar, which adds the application name after it, and
+     *  by the Publications toolbar's chooser, which must not — a switcher
+     *  between two open publications that repeats "just a... PAGEdesigner
+     *  (rebuild)" on every row says nothing on the rows and buries the part
+     *  that differs (JAN-474). */
+    QString documentLabel() const;
     void refreshTitle();
     void refreshEditActions();
     /** Put the View menu's toggles back in step with the canvas. */
@@ -465,6 +476,11 @@ public:
      *  Startup Assistant and Help ▸ Welcome Screen. Returns false when the
      *  user closed it without choosing. */
     bool showStartupAssistant();
+    /** Act on what the Startup Assistant was told: open the file, make the
+     *  publication, import the template. Separate from the dialog so a test
+     *  can drive it — the dialog is modal, and a choice nothing can act on
+     *  outside a modal loop is a choice nothing can measure. */
+    bool startFrom(const StartupAssistant::Choice &chosen);
     /** Open the Assets browser on @a category — Insert ▸ Asset, and the
      *  Studio's own way in. */
     void showAssets(Asset::Category category = Asset::Category::Graphics);
