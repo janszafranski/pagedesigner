@@ -1075,13 +1075,19 @@ void TestTheme::theSeamReadsOnTheSpecsOwnThemes()
         const QColor seam = Tokens::colour(QStringLiteral("border-hard"));
         QVERIFY(seam.isValid());
 
-        // A seam is cut under the menu bar, under an icon bar, across the top
-        // of a tab pane and drawn across the desk, so it has to be visible
-        // against all four. These are the surfaces the `@border-hard` rules in
-        // `app.qss` actually sit on — `--surface-toolbar` joined them in
-        // JAN-361, when the icon bars stopped sharing the menu bar's rung, and
-        // a seam that reads on one of two surfaces is a seam that disappears
-        // halfway along the top of the window.
+        // A seam is cut under the menu bar, across the top of a tab pane and
+        // drawn across the desk, so it has to be visible against all of those.
+        // These are the surfaces the `@border-hard` rules in `app.qss` actually
+        // sit on — `--surface-toolbar` joined them in JAN-361, when the icon
+        // bars stopped sharing the menu bar's rung, and a seam that reads on
+        // one of two surfaces is a seam that disappears halfway along the top
+        // of the window.
+        //
+        // The bars stopped cutting a seam of their own in JAN-503 (*"remove the
+        // lines around the icon bars"*), but `--surface-toolbar` stays on this
+        // list: the `--region-cap` band under the context bar and beside the
+        // Tools rail is `--border-hard` laid directly against the bars' grey,
+        // and that is the one Jan asked for by name.
         for (const QString &against :
              {QStringLiteral("surface-chrome"), QStringLiteral("surface-toolbar"),
               QStringLiteral("surface-panel"), QStringLiteral("pasteboard")}) {
@@ -1157,6 +1163,25 @@ void TestTheme::theIconBarsAreTheirOwnSurface()
                      qPrintable(QStringLiteral("`%1` does not name @surface-toolbar, so "
                                                "the bars and the Studio band are free to "
                                                "drift apart:%2")
+                                    .arg(rule, body)));
+        }
+
+        // JAN-503, the other half of the same ask: *"remove the lines around
+        // the icon bars... these are not part of a flat ui"*. The tone step
+        // measured below is the whole of what separates a bar, so neither the
+        // horizontal bars nor the Tools rail may draw an edge of its own —
+        // `--border-hard` at either `--seam` or `--region-seam` is a near-black
+        // rule on his scheme, which is the line he pointed at.
+        for (const QString &rule : {QStringLiteral("QToolBar {"),
+                                    QStringLiteral("QToolBar[orientation=\"2\"] {")}) {
+            const int at = qss.indexOf(rule);
+            QVERIFY2(at >= 0, qPrintable(QStringLiteral("app.qss has no `%1` rule")
+                                             .arg(rule)));
+            const QString body = qss.mid(at, qss.indexOf(QLatin1Char('}'), at) - at);
+            QVERIFY2(!body.contains(QStringLiteral("@border-hard")),
+                     qPrintable(QStringLiteral("`%1` draws a seam of its own — JAN-503 "
+                                               "took the lines off the icon bars and the "
+                                               "tone step is what separates them:%2")
                                     .arg(rule, body)));
         }
     }
