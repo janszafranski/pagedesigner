@@ -1263,7 +1263,14 @@ void MainWindow::connectAppActions()
         action->setCheckable(true);
         action->setChecked(!(*one.bar)->isHidden());
         QToolBar *bar = *one.bar;
-        connect(action, &QAction::toggled, this, [bar](bool on) { bar->setVisible(on); });
+        connect(action, &QAction::toggled, this, [this, bar](bool on) {
+            // Ticking Context takes that bar off the selection's hands for
+            // good (§8.1, JAN-476): a person who has said they want the row
+            // should not lose it to the next click on the page.
+            if (bar == m_contextBar)
+                m_contextBarFollowsSelection = false;
+            bar->setVisible(on);
+        });
         m_implemented.insert(QString::fromLatin1(one.id));
     }
     // The submenu takes its ticks from the bars every time it is opened: a bar

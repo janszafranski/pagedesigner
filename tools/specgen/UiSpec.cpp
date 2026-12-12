@@ -53,6 +53,17 @@ std::vector<std::string> iconIdsIn(const std::string& cell)
     return out;
 }
 
+// A menu says "Print…" where a toolbar button says "Print": the ellipsis is
+// the menu's promise of a dialog, not part of the command's name. §4.1's check
+// that a dropped control is still on a menu compares the names without it.
+std::string withoutEllipsis(std::string s)
+{
+    static const std::string dots = "\xE2\x80\xA6"; // "…"
+    if (s.size() >= dots.size() && s.compare(s.size() - dots.size(), dots.size(), dots) == 0)
+        s.erase(s.size() - dots.size());
+    return trim(s);
+}
+
 struct TypeSpec {
     std::string type;
     int count = 1;
@@ -233,8 +244,16 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
     // Re-walk the emitted menus for counts and duplicate shortcuts. Doing it
     // from the JSON rather than from the markdown means the check sees exactly
     // what the app will see.
+    std::set<std::string> menuCommands; // every menu label, "…" trimmed
     {
         const std::string dumped = spec.dump();
+        // §4.1's promise — a control dropped from the default row is still a
+        // command on a menu — is checked against this. Only the menus have
+        // been emitted so far, so every `label` in the dump is one of theirs.
+        static const std::regex lab("\"label\": \"([^\"]+)\"");
+        for (auto it = std::sregex_iterator(dumped.begin(), dumped.end(), lab);
+             it != std::sregex_iterator(); ++it)
+            menuCommands.insert(withoutEllipsis((*it)[1]));
         static const std::regex sc("\"shortcut\": \"([^\"]+)\"");
         for (auto it = std::sregex_iterator(dumped.begin(), dumped.end(), sc);
              it != std::sregex_iterator(); ++it) {
@@ -260,6 +279,11 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
         const int cIcon = t.col({"Icon"});
         const int cKey = t.col({"Shortcut"});
         const int cNotes = t.col({"Notes"});
+        // §4.1's column. Only §4 has one; a toolbar without it is all default,
+        // which is what `hasDefaultColumn` being false says downstream.
+        const int cDefault = t.col({"Default"});
+        const bool hasDefaultColumn = cDefault >= 0;
+        int defaults = 0;
         int expect = 1;
         for (const auto& row : t.rows) {
             if (firstCode(t.cell(row, cLabel)) == "sep") {
@@ -287,6 +311,20 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
             if (!icon.empty()) namedIcons.insert(icon);
             v.set("shortcut", json::strOrNull(dashToEmpty(stripCode(t.cell(row, cKey)))));
             v.set("notes", json::strOrNull(dashToEmpty(t.cell(row, cNotes))));
+            // §4.1: the row a window opens with, and the promise that goes
+            // with leaving a control off it. A toolbar with no Default column
+            // is carried whole, so every control on it is in its default set.
+            const std::string label = stripEmphasis(t.cell(row, cLabel));
+            const bool inDefaultSet =
+                !hasDefaultColumn || !trim(dashToEmpty(t.cell(row, cDefault))).empty();
+            v.set("default", json::Value::boolean(inDefaultSet));
+            if (inDefaultSet) {
+                ++defaults;
+            } else if (!menuCommands.count(withoutEllipsis(label))) {
+                lint.fail(std::string("§") + section + " " + label,
+                          "is not in the default set and is not a command on any §3 menu, "
+                          "so leaving it off the row would put it out of reach");
+            }
             if (!ts.type.empty() && !toolbarVocab.count(ts.type))
                 lint.fail(std::string("§") + section + " " + stripEmphasis(t.cell(row, cLabel)),
                           "control type `" + ts.type + "` is not in the §1.1 toolbar vocabulary");
@@ -295,6 +333,10 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
                           "a `" + ts.type + "` needs an icon");
             out.push(std::move(v));
         }
+        if (hasDefaultColumn && defaults == 0)
+            lint.fail(std::string("§") + section,
+                      "has a Default column and nothing marked in it, which would open "
+                      "the window with an empty row");
         spec.set(key, std::move(out));
     };
     readToolbar("4", "standardToolbar");
