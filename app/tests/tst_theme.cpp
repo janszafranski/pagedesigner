@@ -1625,6 +1625,46 @@ void TestTheme::theChromeTextIsTheSpecsSizeAndNotTheDesktops()
     DesktopTheme::applyChromeFont();
     QCOMPARE(QApplication::font("QMenuBar").pixelSize(), base);
 
+    // And it has to survive the *palette* too, which is no longer an academic
+    // question: JAN-364 moved `QApplication::setPalette` to after the sheet for
+    // speed, and merging that with this fix left it after `applyChromeFont` as
+    // well. If a palette change rebuilt the per-class table the way setting a
+    // sheet does, every scheme change would silently undo the chrome size with
+    // the one call already spent — the original bug back, on a timer, because
+    // Jan's wallpaper moves the scheme on its own. Asserted here rather than
+    // reasoned about from Qt's sources, since the whole class of fault on this
+    // card was a number that was right and a pixel that was not.
+    //
+    // The application's *default* font has to be moved off the spec's size
+    // first, and that is the whole reason this is five lines rather than two.
+    // `QApplication::font(cls)` answers with the default font for a class that
+    // has no entry — and `applyChromeFont` has just set that default to `base`
+    // as well, so a table emptied by the palette would still answer `base` and
+    // the check would pass without testing anything. Exactly the vacuous shape
+    // the comment above describes catching once already. With the default at
+    // `desktopSize`, a lost entry answers `desktopSize` and the case fails.
+    const QFont restoreDefault = QApplication::font();
+    QFont decoy = restoreDefault;
+    decoy.setPixelSize(desktopSize);
+    QApplication::setFont(decoy);
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), base); // the entry, not the default
+
+    const QPalette borrowed = qApp->palette();
+    QPalette moved = borrowed;
+    moved.setColor(QPalette::Window, borrowed.color(QPalette::Window).lighter(110));
+    qApp->setPalette(moved);
+    const int afterPalette = QApplication::font("QMenuBar").pixelSize();
+    qApp->setPalette(borrowed);
+    QApplication::setFont(restoreDefault);
+    QVERIFY2(afterPalette == base,
+             qPrintable(QStringLiteral("a palette change dropped the menu bar to %1px and the "
+                                       "spec says %2px — `QApplication::setPalette` empties the "
+                                       "per-class font table the way a stylesheet does, so "
+                                       "`applyChromeFont` has to run after it in `restyle`, "
+                                       "not before it")
+                            .arg(afterPalette)
+                            .arg(base)));
+
     // Put the table back where this case found it, so the window the next case
     // builds is not wearing a font this one invented.
     for (const char *cls : watched)
@@ -1815,6 +1855,42 @@ void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
     const QColor before = qApp->palette().color(QPalette::Window);
     QCOMPARE(before, QColor(0x0d, 0x0d, 0x0d));
 
+    // JAN-456, and this is the case that claim belongs in rather than a unit
+    // poke at the font table. The chrome size lives in Qt's *per-class* font
+    // table, and setting a stylesheet rebuilds that table from the platform
+    // theme — so every one of these regenerations is a chance to throw the
+    // size away again. Jan's wallpaper moves the scheme on its own, which
+    // makes it the worst shape of regression available: a window that starts
+    // at the right size and shrinks its own text some minutes later with
+    // nobody having touched it. Measured as ink off the grabbed window and not
+    // read back out of the table, because a table holding the right number
+    // while the pixels disagreed is precisely what the original bug was.
+    const auto letteringHeight = [&window]() -> int {
+        QMenuBar *bar = window.menuBar();
+        const QImage shot = window.grab().toImage();
+        const QColor fill = barPixel(&window, bar);
+        if (!fill.isValid())
+            return -1;
+        const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
+        const int seam = Tokens::px(QStringLiteral("seam"), 2);
+        for (QAction *item : bar->actions()) {
+            const QRect r = bar->actionGeometry(item);
+            if (r.isEmpty() || item->text().isEmpty())
+                continue;
+            const QRect band(origin.x() + r.left(), origin.y(), r.width(),
+                             bar->height() - seam);
+            if (!shot.rect().contains(band))
+                continue;
+            const QPair<int, int> ink = inkRows(shot, band, fill);
+            if (ink.first < 0)
+                continue;
+            return ink.second - ink.first + 1;
+        }
+        return -1;
+    };
+    const int lettering = letteringHeight();
+    QVERIFY2(lettering > 0, "no menu-bar label had any ink on it to measure");
+
     for (int pass = 0; pass < 2; ++pass) {
         // The regeneration, done the way matugen does it.
         const QString other = pass == 0 ? QStringLiteral("scheme-light.json")
@@ -1853,6 +1929,32 @@ void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
 
         // And paper is still paper, two wallpaper changes later.
         QCOMPARE(Tokens::colour(QStringLiteral("page")), QColor(Qt::white));
+
+        // The chrome size, through the whole real path: the follower re-set the
+        // sheet, which rebuilt the per-class table, and `restyle` has to have
+        // put the size back.
+        //
+        // The ink is the load-bearing half of this and the table read below is
+        // the cheap one, deliberately in that order. `QApplication::font(cls)`
+        // answers with the default application font for a class that has no
+        // entry, and this executable's process is one where `QMenuBar` has no
+        // entry of its own to start with — so the table read can be satisfied
+        // by the plain application font and prove nothing. The ink cannot.
+        //
+        // One pixel of tolerance on it and no more: the glyphs are antialiased
+        // against a background that has just changed tone, so an edge row can
+        // fall either side of `inkRows`' threshold. The fault being watched for
+        // is a 15px face dropping back to 10.
+        QCOMPARE(QApplication::font("QMenuBar").pixelSize(),
+                 Tokens::px(QStringLiteral("type-base"), 14));
+        const int now = letteringHeight();
+        QVERIFY2(now > 0 && qAbs(now - lettering) <= 1,
+                 qPrintable(QStringLiteral("the menu bar's lettering was %1px tall and is %2px "
+                                           "after wallpaper change %3 — a scheme change has "
+                                           "taken the chrome font back off the per-class table")
+                                .arg(lettering)
+                                .arg(now)
+                                .arg(pass + 1)));
     }
 
     // Back where it started, which also proves the second change was followed
