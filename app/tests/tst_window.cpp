@@ -953,7 +953,18 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
 
 void TestWindow::theToolsRailIsTheSpecifiedRail()
 {
+    // Under ModernStyle, for the same reason as the dock band in
+    // `theChromeRoundTheWorkHasTheAirAskedFor`: the flyout check below measures
+    // what PM_MenuButtonIndicator leaves the icon, and main() installs the
+    // style while this suite does not. Measured — without this the case asks
+    // *Fusion*, gets its 12px indicator instead of the 8 the style hands back,
+    // and reports a 20px icon squeezed to 16 in a rail that is not at fault.
+    // An assertion about our own style that is answered by the default one is
+    // worse than no assertion: it fails on correct code and would have been
+    // "fixed" by changing the code it was meant to protect.
+    ModernStyle style;
     MainWindow w;
+    w.setStyle(&style);
     auto *rail = w.findChild<QToolBar *>(QStringLiteral("toolsRail"));
     QVERIFY(rail);
     QCOMPARE(rail->width(), Tokens::px(QStringLiteral("region-tools")));
@@ -986,13 +997,18 @@ void TestWindow::theToolsRailIsTheSpecifiedRail()
             opt.rect = b->rect();
             opt.subControls = QStyle::SC_ToolButton | QStyle::SC_ToolButtonMenu;
             opt.features = QStyleOptionToolButton::MenuButtonPopup;
-            const QRect face =
-                b->style()->subControlRect(QStyle::CC_ToolButton, &opt,
-                                           QStyle::SC_ToolButton, b);
+            // `style` and not `b->style()`: QWidget::style() returns the
+            // widget's own style or else the *application's*, and never walks
+            // up to a parent, so `w.setStyle()` above does not reach a button
+            // the constructor already made. The band case below asks the style
+            // object directly for the same reason.
+            const QRect face = style.subControlRect(QStyle::CC_ToolButton, &opt,
+                                                    QStyle::SC_ToolButton, b);
             QVERIFY2(face.width() >= Tokens::px(QStringLiteral("icon"), 20),
-                     qPrintable(QStringLiteral("%1 leaves the icon %2px of a %3px "
-                                               "button, so a flyout tool draws "
-                                               "smaller than a plain one")
+                     qPrintable(QStringLiteral("%1 leaves the icon %2px, less than "
+                                               "the %3px it is meant to draw at, "
+                                               "so a flyout tool is smaller than a "
+                                               "plain one")
                                     .arg(slot.id)
                                     .arg(face.width())
                                     .arg(Tokens::px(QStringLiteral("icon"), 20))));
@@ -1394,7 +1410,13 @@ void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         // --- the left column is still *allowed*, which is what makes `<`
         // nothing more than a button: no new docking support was needed.
         QVERIFY2(dock->allowedAreas().testFlag(Qt::LeftDockWidgetArea), qPrintable(where));
-        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        // The side §11.1 gives this group, and not `Right` written out. That
+        // was the same thing until JAN-509, which adds a fourth group that
+        // *starts* on the left — so a hardcoded `Right` here was a stale
+        // premise rather than a finding, and it failed on the one group whose
+        // whole point is being where Jan kept saying the left tab was not.
+        QCOMPARE(w.dockWidgetArea(dock),
+                 Qt::DockWidgetArea(dock->property("studioSide").toInt()));
 
         // --- and a drag on the bar does nothing at all. The press goes on the
         // bar's own background rather than on a button, because that is where a
@@ -1523,9 +1545,19 @@ void TestWindow::theChromeRoundTheWorkHasTheAirAskedFor()
     QCOMPARE(style.pixelMetric(QStyle::PM_DockWidgetSeparatorExtent, nullptr, &w),
              Tokens::px(QStringLiteral("region-studio-gap"), 11));
 
+    // One column's worth, and since JAN-509 that has to be said: the band being
+    // measured is the one between two groups stacked in the *same* dock area,
+    // and a fourth group now starts on the left. Sorting all four by `top` and
+    // taking the first two paired a left-hand group with a right-hand one and
+    // measured the vertical gap between two things side by side — which came
+    // back -190, a number that is not a band at all.
     QList<QDockWidget *> stacked;
-    for (StudioDock *group : w.studioDocks())
-        stacked.append(group->dockWidget());
+    for (StudioDock *group : w.studioDocks()) {
+        QDockWidget *dock = group->dockWidget();
+        if (w.dockWidgetArea(dock) == Qt::RightDockWidgetArea)
+            stacked.append(dock);
+    }
+    QVERIFY(stacked.size() >= 2);
     std::sort(stacked.begin(), stacked.end(), [](QDockWidget *a, QDockWidget *b) {
         return a->geometry().top() < b->geometry().top();
     });
@@ -7011,9 +7043,30 @@ void TestWindow::panWithinFrameMovesThePictureAndNotTheFrame()
     // which is the behaviour that makes the toggle necessary rather than
     // optional.
     QVERIFY(!w.canvas()->panWithinFrame());
+
+    // The drag the helper can actually perform, which is not quite the one
+    // asked for. `dragOnCanvas()` quantises both ends to whole device pixels —
+    // as a real mouse does — so what the object sees is the *pixel* delta
+    // converted back to page units, and that differs from the 30 asked for by
+    // up to one pixel's worth.
+    //
+    // This was written as a literal 130 and passed only because the opening
+    // zoom happened to round it that way. JAN-509's fit correction changes the
+    // opening zoom, the quantisation lands the other side, and it read 131 —
+    // a failure that says nothing about panning. Derived from the same
+    // conversion the drag uses, the case measures the pan and not the zoom,
+    // and it stays exact rather than gaining a tolerance that would hide a
+    // real one-unit drift. Taken before the drag, because panning scrolls.
+    const double perPx = w.canvas()->toViewport(QPointF(201, 170)).x()
+                       - w.canvas()->toViewport(QPointF(200, 170)).x();
+    QVERIFY(perPx > 0);
+    const double pixels = w.canvas()->toViewport(QPointF(230, 170)).toPoint().x()
+                        - w.canvas()->toViewport(QPointF(200, 170)).toPoint().x();
+    const double expected = 100.0 + pixels / perPx;
+
     dragOnCanvas(w.canvas(), QPointF(200, 170), QPointF(230, 170));
     QApplication::processEvents();
-    QCOMPARE(qRound(w.publication()->object(id)->box.left()), 130);
+    QCOMPARE(qRound(w.publication()->object(id)->box.left()), qRound(expected));
 
     // With it on, the same drag moves the picture inside the frame instead.
     w.canvas()->setPanWithinFrame(true);
@@ -11115,14 +11168,31 @@ void TestWindow::aGroupMissingFromARestoredLayoutIsPutBack()
     auto *left = w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(spec->group));
     QVERIFY(left);
 
-    // A blob that predates the group, made the way one actually arises: the
-    // dock is taken out of the layout before the state is saved, so its name
-    // is not in the stream.
-    w.removeDockWidget(left);
+    // A blob that predates the group means one whose stream carries no entry
+    // under this dock's object name at all, and getting one is fiddlier than
+    // it looks.
+    //
+    // `removeDockWidget()` before `saveState()` does **not** produce it, which
+    // is what this case used to do. Qt keeps a *placeholder* item for a dock
+    // taken out of the layout, so that showing it again puts it back where it
+    // was; the placeholder carries the name and area and `saveState()` writes
+    // it out like any other item. Measured: that setup restores to
+    // `LeftDockWidgetArea`, i.e. the restore places the dock from its own
+    // placeholder, `migrateDockAreas()` finds nothing to do, and a case built
+    // on it asserted the right answer for the wrong reason — it would have
+    // gone green with the migration deleted.
+    //
+    // Renaming the dock across the save is what actually makes its name
+    // absent, and absent-by-name is precisely what an old layout is: the
+    // stream holds the three groups that existed, under the names they had.
+    const QString real = left->objectName();
+    left->setObjectName(real + QStringLiteral(" (pre-JAN-509)"));
     const QByteArray older = w.saveState();
+    left->setObjectName(real);
     QVERIFY(!older.isEmpty());
 
-    // Restoring it is what leaves the left edge empty...
+    // Restoring it is what leaves the left edge empty — the group is built,
+    // parented and invisible, in no area at all.
     QVERIFY(w.restoreState(older));
     QCOMPARE(w.dockWidgetArea(left), Qt::NoDockWidgetArea);
 
