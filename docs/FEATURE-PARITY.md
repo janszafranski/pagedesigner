@@ -367,6 +367,18 @@ context toolbar, which is where `P3` put it.
 - [x] Multiple publications open at once, Window menu
 - [x] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
 - [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
+      <br>JAN-251 closed the two things the tick was covering for: a picture the
+      publication only **names**, which Serif linked out of its own install tree
+      and kept nothing but the path for, now resolves through
+      `serif.themeassets` against a copy of that tree and is counted and
+      reported; and a Serif metafile (`.smf`) — a display list, not a picture
+      format — now comes across as SVG with the publication's scheme colours in
+      it. The copy of the install tree **ships**: `assets/theme-assets/`,
+      fourteen files, the one named exception to "no Serif content ships"
+      (`docs/THIRD-PARTY.md` §2.2), so the tick does not depend on which
+      machine the import runs on. Only `webplus-x8` is in it, so the 27
+      templates that name `PagePlus\X4` paths still come in named and undrawn
+      until that media is mined (JAN-273). `docs/FORMATS.md` §4.3.
 - [x] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
       <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
       canvas renders it — driven from the running window since section **M**,

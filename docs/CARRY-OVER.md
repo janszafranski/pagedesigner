@@ -110,11 +110,11 @@ as distinct from off the page, and — the big one — **each issue clickable
 through to the object it is about**. A list of sentences is a report; a
 preflight check is a way of fixing things.
 
-### What the `.ppp` import does not bring across yet
+### The two pictures the `.ppp` import used not to bring across
 
 Found while measuring JAN-249 and recorded here because it was nearly
-mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C,
-`docs/FEATURE-PARITY.md:304`, is ticked, and these two are still open:
+mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C in
+`docs/FEATURE-PARITY.md` was ticked, and these two were open:
 
 1. **Theme assets.** A `.ppp` can *name* a picture without containing it —
    Serif linked it out of its own install tree and kept only the path. The
@@ -122,22 +122,58 @@ mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C,
    the copy bundled at `assets/theme-assets` in the collection, which is what
    makes a themed background draw on a machine that is not Jan's
    (`wpp_theme_assets()` :7399, `theme_asset()` :7922, the `themed` count
-   reported to the user at :16657). `tools/ppp-read.py` resolves only pictures
+   reported to the user at :16657). `tools/ppp-read.py` resolved only pictures
    whose bytes are inside the container (`obj.image_part in images`); a named
-   one becomes an empty frame carrying its filename. The rebuild also has no
-   `assets/theme-assets` — the Python collection's copy is 15 files, 296 KB.
+   one became an empty frame carrying its filename.
 2. **`.smf` Serif metafiles.** A metafile is not a picture format, it is a
    little display list; `serif.metafile` draws one as SVG. The Python importer
    converts them, both embedded (:7894) and as theme assets (:7930), applying
    the publication's scheme colours, and rescales `pt`→`px` by 96/72 —
-   `wpp_metafile_svg()` :7421. Five of the 15 bundled theme assets *are*
-   `.smf`. `tools/ppp-read.py` has no metafile path at all, so that vector
-   artwork drops.
+   `wpp_metafile_svg()` :7421. Five of the fourteen theme assets *are* `.smf`.
+   `tools/ppp-read.py` had no metafile path at all, so that vector artwork
+   dropped.
 
-Both are bounded: `serif.metafile` and `serif.themeassets` are already in the
-serif-linux checkout that `tools/ppp-read.py:45 find_reader()` locates, so
-this is helper-side work plus shipping and installing the asset copy — not a
-new reader.
+**Both are done — JAN-251.** `docs/FORMATS.md` §4.3 is the standing
+description; what is worth keeping here is where the port does and does not
+follow the Python:
+
+- **The pictures ship, after all — and that is a decision, not a default.**
+  The plan said ship `assets/theme-assets`. The first pass did not, because
+  `docs/THIRD-PARTY.md` and `docs/CLEAN-ROOM.md` both said in so many words
+  that no Serif asset ships and no Serif content is committed, and these
+  fourteen files are Serif's own install-tree artwork; it resolved them off
+  whichever machine the import ran on instead. **Jan reversed that on
+  5 December 2026** and the two documents were rewritten to record the
+  exception rather than be contradicted by the tree — `docs/THIRD-PARTY.md`
+  §2.2 is now the reasoning in full and §2.3 is what still does not ship.
+
+  The argument that carried it: a resolved-at-run-time asset makes the *same
+  file import differently on two machines*, which is the one thing an importer
+  must not do, and these fourteen are the only Serif content whose absence
+  makes a document the **user** chose to open come in wrong rather than just
+  leaving a section of the asset browser empty. 253 KiB, Jan's own licensed
+  media. It also settles a disagreement: the Python collection has committed
+  its copy since the X8 media was mined, and the two projects differing about
+  the same fourteen files was part of why this was a question at all.
+- **No `pt`→`px` conversion.** The Python app scales a metafile's `width` and
+  `height` by 96/72 because it works in pixels. `docs/FORMATS.md` §1 is that
+  this one works in **points**, which is the unit `serif.metafile` already
+  writes, so copying the conversion across would lay every metafile out a
+  third too large. Only the `pt` suffix is dropped, because Qt reads
+  `11.242pt` as 11 user units and a browser reads it as 15.
+- **Nothing in the corpus exercises it yet, and that was measured.** Across
+  all 754 `.ppp` files on this machine — Jan's 41 documents and the 713
+  templates — **none** resolves against the shipped install trees, and
+  **none** embeds a `.smf`. `assets/theme-assets` holds `webplus-x8` only: 27
+  templates do name install-tree paths, but into `PagePlus\X4` and
+  `PagePlus\X4Template`, whose media has never been mined. So the Python app's
+  `.ppp` import draws no theme asset today either, and the parity gap was in
+  the code rather than in anything Jan can see. The plumbing is right, tested
+  (`tst_ppp::aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg`, which builds a
+  `.ppp` that names `MR10005.smf` and checks the pixels come back), and the
+  day the X4 media is mined into `pageplus-x4/` the import lights up with no
+  further work. **Mining it is JAN-273**, raised rather than left as a note
+  here, because a note in a document is where things go to be forgotten.
 
 ## 3. Not carried over: the web-authoring inheritance
 
@@ -209,7 +245,8 @@ both and is solved differently in the rebuild, by `tools/ppp-read.py`'s
 `find_reader()`.
 
 So **theme assets and `.smf` metafiles are not excluded** — they belong to the
-`.ppp` import, which is in scope. See the note under section 2.
+`.ppp` import, which is in scope, and JAN-251 brought both across. See the
+note under section 2, and `docs/FORMATS.md` §4.3.
 
 ### 3.2 Serif `.wpack` asset packs — a gap, not an exclusion
 

@@ -8,7 +8,11 @@
 app/build/
 release/
 
-# Jan's licensed Serif content: read from ~/serif-archive, never committed
+# Jan's licensed Serif content: read from ~/serif-archive, never committed.
+# `assets/theme-assets/` is deliberately **not** here: the fourteen pictures a
+# `.ppp` can only name are the one committed exception, and they are committed
+# because a file the user opens otherwise imports wrong (docs/THIRD-PARTY.md
+# §2.2, assets/theme-assets/README.md).
 assets/pageplus-templates/
 
 # CMake build tree. `build-*/` too, because `install.sh --build-dir` is a
