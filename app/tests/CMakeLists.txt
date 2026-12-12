@@ -61,6 +61,17 @@ foreach(test ${APP_TESTS})
         TIMEOUT 600)
 endforeach()
 
+# tst_ppack runs `guidegen --check` itself, with a pack of its own making in
+# reach and then with none, and the two have to agree: the Asset Browser's
+# counts go up where Jan's archive is attached, so a committed guide that
+# recorded them was a guide only a machine without the discs could pass
+# (JAN-540). It needs to know where the generator and the repository are —
+# and to be rebuilt when the generator is.
+target_compile_definitions(tst_ppack PRIVATE
+    PAGEDESIGNER_GUIDEGEN="$<TARGET_FILE:guidegen>"
+    PAGEDESIGNER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+add_dependencies(tst_ppack guidegen)
+
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
 #

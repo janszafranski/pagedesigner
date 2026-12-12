@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
@@ -48,6 +49,7 @@ private Q_SLOTS:
     void aWebPackIsNotOffered();
     void aPacksBitmapIsEmbeddedWhenPlaced();
     void theBrowserOffersThePackItems();
+    void theGuideDoesNotCountTheArchive();
     void thePackIsNotTouched();
     void jansOwnPacksRead();
 
@@ -503,6 +505,51 @@ void TestPpack::theBrowserOffersThePackItems()
     // The generated graphics are still there. Reading Jan's packs adds to the
     // browser; it does not replace what the application draws itself.
     QVERIFY(graphics.size() > 1);
+}
+
+void TestPpack::theGuideDoesNotCountTheArchive()
+{
+    if (!m_haveReader)
+        QSKIP("serif-linux is not on this machine, so no pack can be read");
+    QVERIFY(!writePack(QStringLiteral("Shapes.ppack"),
+                       triangleParts(QStringLiteral("PAGEdesigner Test Shapes"),
+                                     QStringLiteral("S2DCurve")))
+                 .isEmpty());
+    // The fixture is live before anything is concluded from it: Graphics
+    // really does hold one asset this application did not draw, so a guide
+    // that counted the browser would count it. Without this the case is a
+    // guard that has quietly stopped guarding.
+    QCOMPARE(Packs::items(Category::Graphics).size(), 1);
+
+    // `guidegen --check` twice over, differing in nothing but whether a pack
+    // is in reach. Whether the committed guide is *current* is `guides-lint`'s
+    // business; what this says is that the answer does not depend on Jan's
+    // archive — which is the half of that lint no machine without the discs
+    // can fail, and so the half that failed on his alone for eight days
+    // (JAN-540). 646 of his graphics, 93 of his backgrounds and 89 of his
+    // picture frames are in the browser and must be in no committed file.
+    QTemporaryDir empty;
+    QVERIFY(empty.isValid());
+    const auto check = [](const QString &packs) {
+        QProcess guidegen;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("PAGEDESIGNER_SERIF_PACKS"), packs);
+        guidegen.setProcessEnvironment(env);
+        guidegen.setProcessChannelMode(QProcess::MergedChannels);
+        guidegen.start(QStringLiteral(PAGEDESIGNER_GUIDEGEN),
+                       {QStringLiteral(PAGEDESIGNER_REPO_ROOT), QStringLiteral("--check")});
+        if (!guidegen.waitForFinished(300000) || guidegen.exitStatus() != QProcess::NormalExit)
+            return QPair<int, QString>(-1, guidegen.errorString());
+        return QPair<int, QString>(guidegen.exitCode(),
+                                   QString::fromUtf8(guidegen.readAll()).trimmed());
+    };
+
+    const QPair<int, QString> withPacks = check(m_dir.path());
+    const QPair<int, QString> without = check(empty.path());
+    QVERIFY2(without.first >= 0, qPrintable(without.second));
+    QVERIFY2(withPacks.first >= 0, qPrintable(withPacks.second));
+    QCOMPARE(withPacks.second, without.second);
+    QCOMPARE(withPacks.first, without.first);
 }
 
 void TestPpack::thePackIsNotTouched()
