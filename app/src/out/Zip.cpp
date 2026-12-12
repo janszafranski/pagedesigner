@@ -288,7 +288,25 @@ QVector<Listing> listing(const QByteArray &zip)
         const int extraLength = get16(zip, at + 30);
         const int commentLength = get16(zip, at + 32);
         entry.offset = get32(zip, at + 42);
-        entry.name = QString::fromUtf8(zip.mid(at + 46, nameLength));
+        // The name is `nameLength` *bytes*, and a writer is free to spend some
+        // of them on a terminator it did not need: every member of every Serif
+        // `.ppack` and `.wpack` is stored with a trailing NUL inside its own
+        // name length — 190 of 190 in `Clipart/Food & Drink.ppack`, 576 of 576
+        // in `Theme Layouts/Textured/Heirloom.ppack`, 162 of 162 in the
+        // WebPlus `Silhouettes/Floral.wpack`. Keeping it made every lookup by
+        // name miss, because nothing asking for a member spells it with a NUL
+        // on the end. That is not a cosmetic miss: `Packs::preview()` asks for
+        // Serif's own 100x100 thumbnail here and takes `design()` — a Python
+        // helper process — when it comes back empty, so a grid of 618 pack
+        // assets cost 618 forks and 96 s of helper time, and PAGEdesigner took
+        // 111 s to put a window on screen on a machine with the asset discs
+        // installed (JAN-509). A NUL is not part of a Zip name; it is trimmed
+        // here, where the name is read, rather than at each of the three
+        // call sites that could forget to.
+        QByteArray name = zip.mid(at + 46, nameLength);
+        while (name.endsWith('\0'))
+            name.chop(1);
+        entry.name = QString::fromUtf8(name);
         out.append(entry);
         at += 46 + nameLength + extraLength + commentLength;
     }

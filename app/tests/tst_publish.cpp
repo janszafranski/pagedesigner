@@ -1453,6 +1453,23 @@ void TestPublish::aZipRoundTripsThroughItsOwnReader()
                           QStringLiteral("a/big.txt")}));
     QCOMPARE(Out::Zip::read(path, QStringLiteral("a/small.txt")), QByteArrayLiteral("hello"));
     QCOMPARE(Out::Zip::read(path, QStringLiteral("a/big.txt")), big);
+
+    // A member whose stored name ends in a NUL *inside its own name length*,
+    // which is how every member of every Serif `.ppack` and `.wpack` on Jan's
+    // two discs is written. The reader used to keep the terminator, so a
+    // lookup by the name anyone would spell missed and `read()` came back
+    // empty on a member that was there. JAN-509: that is what made the asset
+    // browser render 618 pack thumbnails through a Python helper instead of
+    // reading the 618 thumbnails sitting in the packs, and PAGEdesigner took
+    // 111 s to put a window on screen.
+    const QString serif = dir.filePath(QStringLiteral("serif-shaped.zip"));
+    QVERIFY(Out::Zip::writeFile(
+        serif, {{QStringLiteral("images/00000000.wdp") + QChar(u'\0'),
+                 QByteArrayLiteral("thumbnail bytes"), true}}));
+    QCOMPARE(Out::Zip::names(serif), QStringList({QStringLiteral("images/00000000.wdp")}));
+    QCOMPARE(Out::Zip::read(serif, QStringLiteral("images/00000000.wdp")),
+             QByteArrayLiteral("thumbnail bytes"));
+
     // The stored entry must still be stored: EPUB identifies a file from the
     // first thirty bytes and a deflated mimetype defeats that.
     QFile file(path);
