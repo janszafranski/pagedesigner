@@ -1636,17 +1636,34 @@ void TestTheme::theChromeTextIsTheSpecsSizeAndNotTheDesktops()
     // card was a number that was right and a pixel that was not.
     //
     // The application's *default* font has to be moved off the spec's size
-    // first, and that is the whole reason this is five lines rather than two.
-    // `QApplication::font(cls)` answers with the default font for a class that
-    // has no entry — and `applyChromeFont` has just set that default to `base`
-    // as well, so a table emptied by the palette would still answer `base` and
-    // the check would pass without testing anything. Exactly the vacuous shape
-    // the comment above describes catching once already. With the default at
-    // `desktopSize`, a lost entry answers `desktopSize` and the case fails.
+    // first, and that is the whole reason this is a dozen lines rather than
+    // two. `QApplication::font(cls)` answers with the default font for a class
+    // that has no entry — and `applyChromeFont` has just set that default to
+    // `base` as well, so a table emptied by the palette would still answer
+    // `base` and the check would pass without testing anything. Exactly the
+    // vacuous shape the comment above describes catching once already. With
+    // the default at `desktopSize`, a lost entry answers `desktopSize`.
+    //
+    // The order of those two writes is load-bearing, and getting it wrong is
+    // what the first version of this block did: **`QApplication::setFont` with
+    // no class name empties the per-class table**, the same way setting a
+    // stylesheet does. Measured — moving the default with the entries already
+    // in place dropped `font("QMenuBar")` from 14px to 10px with no palette
+    // anywhere near it. So the decoy default goes in *first* and the entries
+    // are written over the top of it, and the clear is asserted rather than
+    // left as a remark, because it is also why `applyChromeFont` sets the
+    // default before it walks its class list and not after.
     const QFont restoreDefault = QApplication::font();
     QFont decoy = restoreDefault;
     decoy.setPixelSize(desktopSize);
     QApplication::setFont(decoy);
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), desktopSize); // no entry survived it
+
+    for (const char *cls : watched) {
+        QFont f = decoy;
+        f.setPixelSize(base);
+        QApplication::setFont(f, cls);
+    }
     QCOMPARE(QApplication::font("QMenuBar").pixelSize(), base); // the entry, not the default
 
     const QPalette borrowed = qApp->palette();
