@@ -19,3 +19,10 @@ assets/pageplus-templates/
 # as a modification, and it is right to; the ignore was just too narrow.
 build/
 build-*/
+
+# And `Testing/` at the root, which a `ctest` typed at the source root rather
+# than with `--test-dir build` creates unasked — `*.log` above already hid
+# LastTest.log, so the whole of the dirt was the 125 bytes of
+# Testing/Temporary/CTestCostData.txt (JAN-446). Anchored like `/out/`: a bare
+# `Testing/` would also swallow a future app/src/Testing/.
+/Testing/
