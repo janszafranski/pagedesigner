@@ -1010,18 +1010,24 @@ void TestTheme::aFieldIsToldFromItsPanelByItsFill_data()
 
 void TestTheme::aFieldIsToldFromItsPanelByItsFill()
 {
-    // The other half of `noControlIsOutlinedAtRest`, and the price of it. Once
-    // a combo box has no edge at rest, its *fill* is the only thing that says
-    // there is a control there at all — so the fill has to be a real tone step
-    // off both surfaces a field is ever laid on: the panel (L1) and the chrome
-    // bar (L0).
+    // `--surface-field` is the fill a field takes **when it is touched** —
+    // `QComboBox:focus` and the rules beside it in `app.qss`. It has to be a
+    // real tone step off both surfaces a field is ever laid on, the panel (L1)
+    // and the chrome bar (L0), or focusing one shows nothing.
     //
-    // Taking `QPalette::Base` and trusting it is what failed. A scheme may hand
-    // back a Base equal to its Window, and Jan's does: every field in his
-    // window painted the exact colour behind it, and dropping the outline left
-    // "Noto Serif" and "11.00 pt" as muted text floating on the panel with no
-    // box anywhere. The outline had been covering for a fill that was never
-    // doing its job — on either theme.
+    // It is no longer the *resting* fill, and that is JAN-461's second pass.
+    // A field at rest is `transparent`, so it is the colour of whatever it
+    // sits on and there is no box. This test's earlier reading — that the fill
+    // is the only thing saying a control is there, so a field must carry it
+    // always — is what put a white rectangle under every combo and spinner on
+    // a light scheme. Measured off the installed binary: dark put a #000000
+    // field on a #000000 toolbar and Jan accepted it; light put #ffffff on
+    // #dde1e6 and he rejected it twice. Separation is required of the touched
+    // state, which is what is asserted below.
+    //
+    // Taking `QPalette::Base` and trusting it is still wrong for that state: a
+    // scheme may hand back a Base equal to its Window, and Jan's does, so a
+    // focused field would be painting the colour behind it.
     QFETCH(QString, fixtureName);
     bool ok = false;
     const QPalette pal =

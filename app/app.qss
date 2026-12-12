@@ -154,12 +154,41 @@ QToolButton:disabled {
 
 /* ------------------------------------------------------------------ fields */
 
-/* §2.5. A field at rest is a *tone* on the surface it sits in and nothing
- * else — `--surface-field` against `--surface-panel`, which is the same rule
- * the item views below follow and spec R1's whole claim. The hairline is
- * reserved in transparent rather than left out, so that focusing a field
- * cannot reflow the row it is in by a pixel, and it only takes a colour once
- * the caret is actually there.
+/* §2.5, and the operative half of it is **at rest**: a field at rest has no
+ * fill of its own, so it is the colour of whatever it is sitting on. The fill
+ * and the ring both arrive on being touched, in the rules below.
+ *
+ * `transparent` rather than a token, and the difference is the whole fix.
+ * `--surface-field` is one colour, but a field in this window sits on three
+ * different surfaces — the toolbars, a Studio panel, a dialog — so any single
+ * tone is flush against one of them and a rectangle on the other two. Taking
+ * the surface itself is the only value that is chromeless on all three, and it
+ * costs no token to say.
+ *
+ * JAN-461, and this is Jan's judgement on his own screenshots rather than
+ * mine. Measured off the installed binary, both schemes, same widget:
+ *
+ *     dark   toolbar #000000   field #000000      panel #121212  field #121212
+ *     light  toolbar #dde1e6   field #ffffff      panel #efefef  field #ffffff
+ *
+ * The dark column is the look he accepted — the field is *byte-identical* to
+ * the surface behind it, which is to say there is no pulldown box, only text
+ * and a chevron. The light column is the one he has now rejected twice: the
+ * same rule, "a rung away from the ink", walks toward white on a light scheme,
+ * lands on the page's own colour, and draws the white-box-on-grey that is
+ * exactly the old Windows field. The rule read symmetrically and its results
+ * never were.
+ *
+ * My own earlier pass is what put the fill here: with the resting outlines
+ * gone a field needed *something*, and I gave it a floor — `fieldFill`'s
+ * `ToneMinDL` — with no ceiling. A floor with no ceiling is what let light
+ * take `QPalette::Base` whole. The ceiling is `transparent`, and the thing
+ * that makes a field aimable at rest is the chevron, the caret and the label
+ * next to it, none of which moved.
+ *
+ * The hairline is reserved in transparent rather than left out, so that
+ * focusing a field cannot reflow the row it is in by a pixel, and it only
+ * takes a colour once the caret is actually there.
  *
  * The resting `@border` these carried is what made the Character panel's font,
  * size and underline controls read as three boxes on a flat field, and the
@@ -179,7 +208,7 @@ QLineEdit,
 QSpinBox,
 QDoubleSpinBox,
 QPlainTextEdit {
-    background: @surface-field;
+    background: transparent;
     color: @text;
     border: @@hairline solid transparent;
     border-radius: @@radius;
@@ -208,14 +237,19 @@ QPlainTextEdit:focus {
     border-color: @border-focus;
 }
 
+/* Faint ink and nothing else. A disabled field used to take `--surface-sunken`,
+ * which made it the one field in the window that *did* have a fill — so on a
+ * light scheme a panel with nothing selected read as a grid of boxes while the
+ * live panel next to it read as text. Jan's light screenshot has the Character
+ * panel in exactly that state, and it is half of what "old frames" is pointing
+ * at. Unavailable is a quieter thing than available, never a louder one. */
 QComboBox:disabled,
 QLineEdit:disabled,
 QSpinBox:disabled,
 QDoubleSpinBox:disabled,
 QPlainTextEdit:disabled {
     color: @text-faint;
-    background: @surface-sunken;
-    border-color: @surface-sunken;
+    background: transparent;
 }
 
 QComboBox QAbstractItemView {
