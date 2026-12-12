@@ -149,15 +149,28 @@ if [ -n "$SUITE" ]; then
     # fixed the same way, so it has to be checked in the same venue — under
     # `offscreen` a surface that wrongly became a toplevel would still report
     # the geometry it asked for and the case would pass.
+    # Each case is bounded, and a case that fails does NOT abort the run. Two
+    # reasons, both learned here. A GUI case on a real compositor can wait for
+    # something no one is going to do — the first JAN-452 run on this script
+    # sat for 300 s and was killed holding the machine-wide build lock. And
+    # under `set -e` a single red case exits before `grim` ever runs, so the
+    # one artefact Jan can actually look at is lost to a test result he could
+    # have read underneath it.
     for case_name in aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
                      theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut; do
         echo "=== $case_name under QT_QPA_PLATFORM=wayland, on $HL"
-        QT_QPA_PLATFORM=wayland "$SUITE" "$case_name"
+        rc=0
+        QT_QPA_PLATFORM=wayland timeout "${CASE_TIMEOUT:-90}" "$SUITE" "$case_name" || rc=$?
+        [ "$rc" -eq 0 ] || echo "=== $case_name exit=$rc (124 = timed out)"
     done
 fi
 
 echo "=== $BIN${CFG:+, XDG_CONFIG_HOME=$CFG}"
-env ${CFG:+XDG_CONFIG_HOME="$CFG"} QT_QPA_PLATFORM=wayland "$BIN" >/dev/null 2>&1 &
+# The application's own output goes beside the shot rather than to /dev/null.
+# A screenshot shows where a thing ended up but never why, and on JAN-452 the
+# why was a qWarning this script was throwing away.
+echo "=== app log: $OUT.log"
+env ${CFG:+XDG_CONFIG_HOME="$CFG"} QT_QPA_PLATFORM=wayland "$BIN" >"$OUT.log" 2>&1 &
 APP_PID=$!
 for _ in $(seq 1 60); do
     sleep 0.5

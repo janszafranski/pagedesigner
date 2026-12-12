@@ -2177,7 +2177,29 @@ where the position is Qt's own arithmetic. Three things follow from it.
 
 The wordmark is re-scaled on every resize rather than fixed at the width the
 constructor used, because a banner that keeps its launch width holds the whole
-surface open at that width and leaves it nowhere narrow to be put.
+surface open at that width and leaves it nowhere narrow to be put. It is also
+`QSizePolicy::Ignored` horizontally, and that is not belt-and-braces: a QLabel
+carrying a pixmap answers `minimumSizeHint()` with the *pixmap's* size and a
+layout takes the larger of that and `minimumSize`, so clearing the minimum
+width alone left the Assistant with a layout minimum of 958 × 763 — its whole
+width, held open by its own banner.
+
+**And the window is not its final size when the Assistant opens, which is the
+part that actually bit.** `main()` calls `showStartupAssistant()` straight
+after `show()`, and a Wayland toplevel has no real geometry until the
+compositor has configured it a few frames later. Measured on Jan's Hyprland:
+the canvas area was **963 × 791** when the placement ran and **1555 × 885** by
+the time he saw it. Against the smaller one nothing is tall enough for the
+Assistant's minimum, so the placement fell back to the top-left corner exactly
+as specified — and then the window grew and left it sitting over the page, the
+original complaint wearing a different hat. The arithmetic was right and the
+question was asked too early. So the default is recomputed on every host
+resize, and stops being recomputed the moment the surface is where *he* put it
+rather than where we put it (`WelcomePlacement` in `ui/MainWindowApp.cpp`).
+
+The general form of that, worth keeping: **a geometry read during startup on
+Wayland is a guess.** Anything that measures the window to decide a placement
+has to be prepared to be asked again.
 
 ---
 

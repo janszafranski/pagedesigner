@@ -9677,42 +9677,68 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     App::Session::setAssistantPlace(QRect()); // a cold start, nothing remembered
     const QRect moveTo(40, 40, 760, 520);
 
+    // **Nothing in here asserts.** `showStartupAssistant()` runs a nested
+    // event loop that only this lambda can end, and QVERIFY returns from the
+    // function it fails in — so an assertion here exits the lambda *before*
+    // the close, and the loop then runs for ever. Measured on JAN-452 under
+    // the real compositor: one honest failure became a 90 s hang holding the
+    // machine-wide build lock, and the stack trace buried the one line saying
+    // what was actually wrong. So the facts are collected, the surface is
+    // always closed, and the asserting is done further down where returning
+    // early costs nothing.
     bool opened = false;
-    QString why;
+    bool panelIsChildSurface = false;
+    bool noStrayDialogToplevel = true;
+    QString stray;
+    QRect page;
+    QRect surface;
     QTimer::singleShot(0, &w, [&] {
         auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
-        QVERIFY(panel);
-        auto *assistant = panel->findChild<StartupAssistant *>();
-        QVERIFY(assistant);
+        auto *assistant = w.canvasArea()->findChild<StartupAssistant *>();
 
-        // Not a window, and neither is the dialog inside it: one toplevel out
-        // of this is one placement the compositor owns.
-        QVERIFY(!panel->isWindow());
-        QVERIFY(!assistant->isWindow());
-        QCOMPARE(panel->parentWidget(), w.canvasArea());
-        for (QWidget *top : QApplication::topLevelWidgets())
-            QVERIFY2(top == &w || !top->isVisible() || !qobject_cast<QDialog *>(top),
-                     qPrintable(top->objectName()));
+        if (panel && assistant) {
+            opened = true;
+            // Not a window, and neither is the dialog inside it: one toplevel
+            // out of this is one placement the compositor owns.
+            panelIsChildSurface = !panel->isWindow() && !assistant->isWindow()
+                                  && panel->parentWidget() == w.canvasArea();
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                if (top == &w || !top->isVisible() || !qobject_cast<QDialog *>(top))
+                    continue;
+                noStrayDialogToplevel = false;
+                stray = top->objectName();
+            }
 
-        // And it is not over the page. The window is deliberately wide enough
-        // for there to be somewhere else to be.
-        const QRectF onScreen = w.canvas()->toViewport(w.canvas()->pageRect());
-        const QRect page(w.canvasArea()->mapFromGlobal(
+            // And it is not over the page. The window is deliberately wide
+            // enough for there to be somewhere else to be.
+            const QRectF onScreen = w.canvas()->toViewport(w.canvas()->pageRect());
+            page = QRect(w.canvasArea()->mapFromGlobal(
                              w.canvas()->viewport()->mapToGlobal(onScreen.topLeft().toPoint())),
                          onScreen.size().toSize());
-        why = QStringLiteral("page %1, surface %2")
-                  .arg(rectText(page), rectText(panel->geometry()));
-        QVERIFY2(!panel->geometry().intersects(page), qPrintable(why));
+            surface = panel->geometry();
 
-        // Put it somewhere of his own and close it: that is the choice that
-        // has to survive the restart.
-        panel->setFloatGeometry(moveTo);
-        opened = true;
-        panel->closeButton()->click();
+            // Put it somewhere of his own: that is the choice that has to
+            // survive the restart.
+            panel->setFloatGeometry(moveTo);
+        }
+
+        // Always, whatever was found: this is the only thing that ends the
+        // nested loop.
+        if (panel)
+            panel->closeButton()->click();
+        else if (assistant)
+            assistant->reject();
+        else
+            w.close();
     });
 
     QVERIFY(!w.showStartupAssistant()); // Close means "Not now", as it always did
     QVERIFY2(opened, "the welcome surface never opened");
+    QVERIFY(panelIsChildSurface);
+    QVERIFY2(noStrayDialogToplevel, qPrintable(stray));
+    QVERIFY2(!surface.intersects(page),
+             qPrintable(QStringLiteral("page %1, surface %2")
+                            .arg(rectText(page), rectText(surface))));
     QCOMPARE(App::Session::assistantPlace(), moveTo);
 
     // Nothing of it is left over the page afterwards.
@@ -9720,15 +9746,20 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
 
     // Opened again, it is where he left it rather than back at the default.
     bool reopened = false;
-    QTimer::singleShot(0, &w, [&] {
+    QRect cameBackAt;
+    QTimer::singleShot(0, &w, [&] { // asserts nothing, for the reason above
         auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
-        QVERIFY(panel);
-        QCOMPARE(panel->floatGeometry(), moveTo);
-        reopened = true;
-        panel->closeButton()->click();
+        if (panel) {
+            reopened = true;
+            cameBackAt = panel->floatGeometry();
+            panel->closeButton()->click();
+        } else {
+            w.close();
+        }
     });
     w.showStartupAssistant();
     QVERIFY2(reopened, "the welcome surface never came back");
+    QCOMPARE(cameBackAt, moveTo);
     QCOMPARE(App::Session::assistantPlace(), moveTo);
 }
 

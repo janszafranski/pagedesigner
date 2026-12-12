@@ -56,9 +56,16 @@ QLabel *banner(QWidget *parent)
 {
     auto *label = new QLabel(parent);
     label->setObjectName(QStringLiteral("startupBanner"));
-    // Its own text is never shown, so its minimum must not be a text's: a
-    // banner that will not narrow is a dialog that will not narrow.
-    label->setMinimumWidth(0);
+    // **A banner that will not narrow is a dialog that will not narrow**, and
+    // `setMinimumWidth(0)` alone does not make it narrow: a QLabel carrying a
+    // pixmap answers `minimumSizeHint()` with the *pixmap's* size, and a
+    // layout takes the larger of that and `minimumSize`. Measured on JAN-452
+    // with only the minimum width cleared, the Assistant's layout minimum came
+    // out 958 × 763 — its whole width, held open by the wordmark — so no strip
+    // beside the page was ever wide enough and every cold start fell back to
+    // the top-left corner, still over the page. Ignored is what actually makes
+    // the hint stop counting.
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     // The picture carries the name, so the name has to reach a screen reader
     // some other way.
     label->setAccessibleName(QStringLiteral("just a… PAGEdesigner"));
@@ -266,9 +273,17 @@ QRect StartupAssistant::placeClearOfPage(const QSize &host, const QRect &page,
     const QRect inside(kPlaceMargin, kPlaceMargin,
                        qMax(0, host.width() - 2 * kPlaceMargin),
                        qMax(0, host.height() - 2 * kPlaceMargin));
+    // What it will actually be, which is not always what it asked for: a
+    // surface cannot be laid out below its own minimum, so a @a want smaller
+    // than @a least in either direction is arithmetic about a size that can
+    // never exist. Measured on JAN-452 the Assistant asks for 960 × 620 and
+    // has a minimum *height* of 789 — reserving 620 and then being handed 789
+    // is how a surface placed in a strip ends up hanging out of it and back
+    // over the page.
+    const QSize asked = want.expandedTo(least);
     // The size it may have at most: what it asked for, or the room there is.
-    const QSize fits(qMin(want.width(), inside.width()),
-                     qMin(want.height(), inside.height()));
+    const QSize fits(qMin(asked.width(), inside.width()),
+                     qMin(asked.height(), inside.height()));
     const QRect topLeft(inside.topLeft(), fits);
 
     const QRect clear = page.intersected(QRect(QPoint(0, 0), host));

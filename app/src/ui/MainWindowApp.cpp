@@ -149,6 +149,70 @@ QRect welcomePlaceIn(QWidget *host, CanvasView *canvas, const QSize &want,
     return StartupAssistant::placeClearOfPage(room, page, want, least);
 }
 
+/** Holds the welcome surface at its computed default until he moves it.
+ *
+ *  **The window is not its final size when the Assistant opens.** `main()`
+ *  calls `showStartupAssistant()` straight after `show()`, and a Wayland
+ *  toplevel does not have its real geometry until the compositor has
+ *  configured it a few frames later. Measured on JAN-452 on Jan's Hyprland:
+ *  the canvas area was **963 × 791** at the moment the placement ran and
+ *  **1555 × 885** by the time he saw it. Against the smaller one no strip is
+ *  tall enough for the Assistant's 781-pixel minimum, so the placement
+ *  correctly fell back to the top-left corner — and then the window grew and
+ *  left it sitting there over the page, which is the very complaint this card
+ *  is about. The arithmetic was right and the question was asked too early.
+ *
+ *  So the default is worked out again on every host resize, and stops being
+ *  worked out the moment it is his placement rather than ours. A remembered
+ *  place is his by definition, so nothing is tracked at all in that case. */
+class WelcomePlacement : public QObject
+{
+public:
+    WelcomePlacement(QWidget *host, CanvasView *canvas, FloatingPanel *panel, const QSize &want)
+        : m_host(host)
+        , m_canvas(canvas)
+        , m_panel(panel)
+        , m_want(want)
+        , m_ours(App::Session::assistantPlace().isEmpty())
+    {
+        apply();
+        if (m_host && m_ours)
+            m_host->installEventFilter(this);
+    }
+
+    /** The last place *we* put it, as the panel reports it rather than as we
+     *  asked — `setFloatGeometry()` clamps, and a value that never compares
+     *  equal would read as "he moved it" and save our own default back. */
+    QRect placed() const { return m_placed; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        // Only while it is still ours: once he has dragged or resized it, the
+        // geometry stops matching and we never touch it again.
+        if (event->type() == QEvent::Resize && m_panel && m_panel->floatGeometry() == m_placed)
+            apply();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void apply()
+    {
+        if (!m_panel)
+            return;
+        m_panel->setFloatGeometry(
+            welcomePlaceIn(m_host, m_canvas, m_want, m_panel->minimumSizeHint()));
+        m_placed = m_panel->floatGeometry();
+    }
+
+    QPointer<QWidget> m_host;
+    QPointer<CanvasView> m_canvas;
+    QPointer<FloatingPanel> m_panel;
+    QSize m_want;
+    bool m_ours;
+    QRect m_placed;
+};
+
 } // namespace
 
 /** Put @a text where the caret is, or — when nothing is being edited — into a
@@ -467,9 +531,9 @@ bool MainWindow::showStartupAssistant()
     // only thing its title bar has to offer, and it means "Not now".
     panel->dockButton()->hide();
     connect(panel, &FloatingPanel::closeRequested, &assistant, &QDialog::reject);
-    const QRect placed = welcomePlaceIn(m_canvasArea, m_canvas, want,
-                                        panel->minimumSizeHint());
-    panel->setFloatGeometry(placed);
+    // Places it now and keeps the default honest while the window settles into
+    // the size the compositor actually gives it.
+    WelcomePlacement placement(m_canvasArea, m_canvas, panel, want);
     panel->show();
     panel->raise();
     // A window manager used to hand the dialog the keyboard; a surface in the
@@ -494,7 +558,7 @@ bool MainWindow::showStartupAssistant()
     // writing the computed default back would freeze it, and the next run in a
     // window of a different size would be given yesterday's arithmetic instead
     // of today's.
-    if (panel->floatGeometry() != placed)
+    if (panel->floatGeometry() != placement.placed())
         App::Session::setAssistantPlace(panel->floatGeometry());
 
     // Out of the host before the host is destroyed, or the panel's destructor
