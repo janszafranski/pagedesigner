@@ -217,9 +217,13 @@ The same colour is what the band round a Studio group is drawn in, and that
 second half is what makes this a token rather than one more value: Jan asked for
 the bars and the dock's borders to be the *same* grey, so they are one token and
 cannot drift apart. `--border-hard` keeps the seams it already had — the menu
-bar's own underside, the Tools rail's right edge against the desk, a tab pane's
-top and the tooltip — because those are joinery between a region and something
-that is not chrome, which is the distinction §3.5 draws.
+bar's own underside, the `--region-cap` band between the chrome and the ruler
+block, a tab pane's top and the tooltip — because those are joinery between a
+region and something that is not chrome, which is the distinction §3.5 draws.
+The Tools rail's own right edge was in that list until JAN-503 (*"remove the
+lines around the icon bars"*) and is not a seam any more: the cap beside the
+rulers was already drawing that edge, and an icon bar is told from its
+neighbours by this tone step alone.
 
 **It has to clear two surfaces, not one**, and the first draft of it did not.
 `--grey-050` was the obvious light value — a rung the *other* way, toward the
@@ -495,7 +499,7 @@ is a *rule* — it divides two things that are already the same kind of thing, a
 it scales with the display so it stays one device line. A seam is **joinery**:
 it is as wide as it is because it has to read as a deliberate black band at any
 size, and it never thins to a hairline at 100%. `--region-seam` (§5.3) is the
-wider one, round the Studio dock and the canvas.
+wider one, round a Studio group and a float.
 
 A scroll bar is a line until it is pointed at. `--scrollbar` is the room it
 takes and does not change with state — a bar that grew under the pointer would
@@ -539,7 +543,7 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | `--region-bottom-grip` | 12 | collapsed bottom dock |
 | `--region-status` | 28 | |
 | `--region-hint` | 26 | |
-| `--region-seam` | 4 | the band round the Studio dock and the canvas |
+| `--region-seam` | 4 | the band round a Studio group and a float |
 | `--region-studio-gap` | 15 | the band the dock layout drags between two Studio groups |
 | `--region-cap` | 4 | the seam between the rulers and the chrome above and left of them |
 | `--region-canvas-min-w` | 320 | the window stops shrinking past this |

@@ -1935,8 +1935,21 @@ across a 272px panel, against a near-black desk, is not an edge. The exception
 is now an exception to the ladder as well as to the rule — `--border-hard` sits
 off the end of it rather than on a rung — and it is bounded by being
 *structural*: a seam separates two **regions** of the window, and only the
-Studio groups, the chrome bars, the canvas surround and the things that float
-over them have one. No control has a border; `--border`, `--border-subtle` and
+Studio groups, the menu bar's underside, the canvas surround and the things that
+float over them have one.
+
+**The icon bars do not, since JAN-503**: *"remove the lines around the icon
+bars... these are not part of a flat ui"*. A `QToolBar` used to cut a `--seam`
+under itself and the Tools rail a `--region-seam` down its right-hand edge, and
+on Jan's scheme those are near-black rules laid across grey bars — a drawn line
+where the rule above says a tone step belongs. What separates a bar from the
+menu above it is now `--surface-toolbar` against `--surface-chrome` alone, which
+`theIconBarsAreTheirOwnSurface` holds at or above `Flat::ToneMinDL`; what
+separates the bottom bar and the rail from the work is JAN-361's `--region-cap`,
+the band of `#canvasArea`'s own `--border-hard` that Jan asked for by name. The
+rail's border was a second 4px statement of that same edge.
+
+No control has a border; `--border`, `--border-subtle` and
 `--border-strong` are unchanged and still inside the ladder the flat guard
 measures (`app/tests/tst_theme.cpp`, `chromeHasNoGradient`), and since JAN-461's
 second pass nothing in `app.qss` draws them as a line at rest —

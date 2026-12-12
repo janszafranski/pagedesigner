@@ -88,17 +88,30 @@ QMenu::separator {
 /* JAN-361. The icon bars are `--surface-toolbar` and the menu bar above them is
  * not: Jan asked for the bars grey and the menu left black, having looked at
  * the installed window where all of it was one near-black field with three rows
- * of icons floating in it. Tokens §3.4 has the rung and the reasoning. */
+ * of icons floating in it. Tokens §3.4 has the rung and the reasoning.
+ *
+ * JAN-503, and it is `border: 0` and no seam on purpose: *"remove the lines
+ * around the icon bars... these are not part of a flat ui"*. A bar used to cut
+ * a `--seam` of `--border-hard` under itself, which on Jan's scheme is a
+ * near-black rule across a grey bar — a drawn line, and the thing spec R1
+ * rejects. What tells a bar from the menu above it and from the work below it
+ * is the tone step, `--surface-toolbar` against `--surface-chrome`: that step
+ * is the whole point of the token and `TestTheme::theIconBarsAreTheirOwnSurface`
+ * holds it at or above `Flat::ToneMinDL` on every theme, so dropping the rule
+ * does not leave the top of the window as one field. */
 QToolBar {
     background: @surface-toolbar;
     border: 0;
-    border-bottom: @@seam solid @border-hard;
     spacing: @@space-2;
     padding: 0 @@space-4;
 }
 
-/* The Tools rail, down the left edge: its seam is the canvas's own left edge,
- * which is why it is the wider one.
+/* The Tools rail, down the left edge. Its right-hand `--region-seam` is gone
+ * with the horizontal bars' seams above (JAN-503) and nothing replaces it: the
+ * band that still separates the rail from the rulers is `#canvasArea`'s own
+ * `--border-hard`, which JAN-361's `--region-cap` holds back off the left of
+ * the ruler block and which Jan asked for by name. The rail's own border was a
+ * second 4px statement of that same edge.
  *
  * The air above the first tool is NOT set here, and this padding does nothing
  * for the layout — a QToolBar takes its margins from PM_ToolBarItemMargin and
@@ -108,8 +121,6 @@ QToolBar {
  * is the one to read. This line is left because the two horizontal ends are
  * conventional and harmless, not because it is doing work. */
 QToolBar[orientation="2"] {
-    border-bottom: 0;
-    border-right: @@region-seam solid @border-hard;
     padding: @@space-4 0;
 }
 
@@ -704,11 +715,13 @@ QLabel#hintBar {
  * so this only has to stop Qt drawing a frame round it.
  *
  * JAN-461: and it draws **no edge of its own**. Every side of the canvas is
- * already a seam belonging to the region next to it — the context
- * toolbar's bottom, the Tools rail's right, the Studio dock's own band, the
- * status bar's top — and the only line inside the canvas's own rect is the
- * ruler's, which keeps it (`ui/Ruler.cpp`). An outline here on top of those was
- * the doubled edge Jan marked up. */
+ * already a seam belonging to the region next to it — `--region-cap` above and
+ * to the left (below, `#canvasArea`, and since JAN-503 that is the whole of
+ * what is drawn there: the context bar's own seam and the Tools rail's are
+ * gone), the Studio dock's own band to the right, the status bar's top below —
+ * and the only line inside the canvas's own rect is the ruler's, which keeps it
+ * (`ui/Ruler.cpp`). An outline here on top of those was the doubled edge Jan
+ * marked up. */
 CanvasView {
     border: 0;
 }
