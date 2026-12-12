@@ -87,6 +87,7 @@ private Q_SLOTS:
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
+    void aNulTerminatedMemberNameStillReads();
     void aPictureExportMeasuresTheSameAreaThreeWays();
     void aPictureIsExportedInEveryFormatTheDialogOffers();
     void anEpubIsAValidPackageAndCarriesTheWriting();
@@ -1470,6 +1471,60 @@ void TestPublish::aZipRoundTripsThroughItsOwnReader()
         QVERIFY2(process.exitCode() == 0,
                  qPrintable(QString::fromUtf8(process.readAllStandardOutput())));
     }
+}
+
+void TestPublish::aNulTerminatedMemberNameStillReads()
+{
+    // Serif's asset packs are ZIPs whose name field is one byte longer than
+    // the name, with a `\0` on the end — `bin/00000000.bin\0`, `nameLength`
+    // 17. A ZIP name is a counted string, so the terminator is Serif's own
+    // invention; but every reader that matters drops it (Python's `zipfile`
+    // truncates at the first NUL), and this one kept it. The cost was not an
+    // error: `read()` simply never matched a name, returned empty, and the
+    // Asset Browser fell back to a helper process for every grid cell —
+    // ninety-nine seconds to open a window on Jan's machine, measured.
+    //
+    // Hand-built rather than written with `Out::Zip::write`, because the
+    // writer is correct and must stay correct: the only way to have the shape
+    // under test is to lay the bytes out.
+    const QByteArray body = QByteArrayLiteral("serif wrote this");
+    const QByteArray name("bin/00000000.bin\0", 17);
+    const auto le16 = [](quint16 v) {
+        return QByteArray(1, char(v & 0xff)) + QByteArray(1, char(v >> 8));
+    };
+    const auto le32 = [&le16](quint32 v) {
+        return le16(quint16(v & 0xffff)) + le16(quint16(v >> 16));
+    };
+
+    QByteArray local = QByteArrayLiteral("PK\x03\x04");
+    local += le16(10) + le16(0) + le16(0) /*stored*/ + le16(0) + le16(0);
+    local += le32(0) /*crc, which this reader does not check*/
+        + le32(quint32(body.size())) + le32(quint32(body.size()));
+    local += le16(quint16(name.size())) + le16(0) + name + body;
+
+    QByteArray central = QByteArrayLiteral("PK\x01\x02");
+    central += le16(20) + le16(10) + le16(0) + le16(0) + le16(0) + le16(0);
+    central += le32(0) + le32(quint32(body.size())) + le32(quint32(body.size()));
+    central += le16(quint16(name.size())) + le16(0) + le16(0);
+    central += le16(0) + le16(0) + le32(0) + le32(0) + name;
+
+    QByteArray end = QByteArrayLiteral("PK\x05\x06");
+    end += le16(0) + le16(0) + le16(1) + le16(1);
+    end += le32(quint32(central.size())) + le32(quint32(local.size())) + le16(0);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("serif-style.ppack"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(local + central + end), local.size() + central.size() + end.size());
+    file.close();
+
+    // The name the rest of the application knows, with no terminator on it.
+    QCOMPARE(Out::Zip::names(path), QStringList({QStringLiteral("bin/00000000.bin")}));
+    QCOMPARE(Out::Zip::read(path, QStringLiteral("bin/00000000.bin")), body);
+    // And the terminator is not a second, alternative name for the member.
+    QVERIFY(Out::Zip::read(path, QStringLiteral("bin/00000000.bin\0")).isEmpty());
 }
 
 void TestPublish::aPictureExportMeasuresTheSameAreaThreeWays()
