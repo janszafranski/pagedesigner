@@ -154,8 +154,8 @@ upwards from `grey-100`; the dark theme walks it downwards from `grey-900`.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--surface-chrome` | `--grey-100` | menu bar, dock background, status/hint bar |
-| `--surface-toolbar` | `--grey-150` | the icon bars, and the band round a Studio group |
+| `--surface-chrome` | `--grey-100` | menu bar, dock background, status bar |
+| `--surface-toolbar` | `--grey-150` | the icon bars, the ruler, the band round a Studio group, a Studio group's heading, the hint bar, and a view that lives in an icon bar |
 | `--surface-panel` | `--grey-050` | Studio panel bodies |
 | `--surface-field` | `--grey-000` | text inputs, spin boxes, galleries |
 | `--surface-raised` | `--grey-000` | flyouts, popups, floating panels, menus |
@@ -234,6 +234,28 @@ rung on both the dark table and the live ladder, and now neither shares. A menu
 over a toolbar is a tone step off it, which is what every other row here means
 by a surface. The light table is unchanged — `--grey-150` is already the darker
 direction on a light scheme, and the rung below it is `--surface-sunken`.
+
+**JAN-509's second pass takes three more surfaces onto it**, and each was named
+by Jan off the installed window rather than found by us: the **hint bar** (*"the
+first line... make it match the grey borders"*), a **Studio group's heading**
+(*"the block headings: Assets, Pages, Character, colour etc should also be the
+same grey"*), and **a view that lives in an icon bar** (*"the last ends with a
+black band/row"* — §9.1's Colour Scheme gallery, which was taking
+`--surface-field` because galleries are listed with the text inputs two rows up).
+
+The pattern across all three is one thing worth stating once: a token names a
+*kind of surface*, and the kind is decided by what a thing sits in, not by what
+class it is. A gallery on a panel is a field and is sunk into the panel; the
+same gallery in a toolbar is cut out of the chrome, so the chrome is what it
+wears. The hint bar and the heading were on `--surface-sunken` and
+`--surface-chrome`, two tokens that both resolve to the same near-black on Jan's
+own scheme — which is how three separately-reasoned choices arrived as one black
+slab in his screenshot.
+
+The **status bar stays on `--surface-chrome`**, deliberately. Jan named the
+first of his two bottom rows and only the first, and two rows in the bars' grey
+is one row again; the tone step between the two tokens is what tells them apart,
+which is the same step §3.4 measures between the menu bar and the icon bars.
 
 The same colour is what the band round a Studio group is drawn in, and that
 second half is what makes this a token rather than one more value: Jan asked for

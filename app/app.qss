@@ -419,9 +419,24 @@ QDockWidget::title {
  * group ("dockTitle:Colour") so the test can find one bar rather than all of
  * them, and a Qt stylesheet matches an attribute exactly — there is no prefix
  * form of `[objectName=...]` to write that with. */
+/* JAN-509, second pass. Jan: *"the block headings: Assets, Pages, Character,
+ * colour etc should also be the same grey"*. Those four names are exactly what
+ * `refreshHeaderName()` writes into this bar — the active tab of each Studio
+ * group — so this rule is the whole of that ask.
+ *
+ * It wore `--surface-chrome`, which is the menu bar's black and on his scheme
+ * the same `#060606` the dock background is. A heading in the dock's own
+ * background colour is not a heading; it is a gap with words in it. On
+ * `--surface-toolbar` it is the same grey as the band `#dockGroup` draws round
+ * it below, so the group reads as one object with a titled top.
+ *
+ * The seam under it goes for the reason given at the hint bar: a `--border-hard`
+ * line between the heading and the panel is the darker row Jan has now asked
+ * four times to be rid of. The heading still separates from the panel body —
+ * `--surface-panel` is its own rung and a measured dL* 4.88 off this one. */
 QWidget[studioTitle="true"], #floatTitle {
-    background: @surface-chrome;
-    border-bottom: @@seam solid @border-hard;
+    background: @surface-toolbar;
+    border-bottom: @@seam solid @surface-toolbar;
 }
 
 #panelTitle {
@@ -596,6 +611,33 @@ QAbstractItemView::item:selected {
     color: @text;
 }
 
+/* A view that lives **in an icon bar** is chrome, not a field.
+ *
+ * JAN-509, second pass. Jan: *"on the top 3 icon bars... the last ends with a
+ * black band/row. Remove/recolour it grey."* Measured on his own shot the band
+ * is 855px wide and 24px tall at y 126-149, and it is not the bar: the bar is
+ * `#131213` for its whole length. It is §9.1's *Colour Scheme* gallery, which
+ * `MainWindow.cpp` builds as a `QListWidget` because that is what a `gallery`
+ * control is, which takes `--surface-field` from the rule above because
+ * tokens §3.4 lists galleries with the text inputs — and which, being empty and
+ * horizontally greedy, takes every pixel of the row that the Preflight button
+ * at the far right does not.
+ *
+ * `--surface-field` is the right colour for a field **on a panel**, where a
+ * sunken well says "type here". In a toolbar there is nothing to sink into:
+ * the surface it is cut out of is the bar, so the bar is what it wears. A
+ * descendant selector outranks the bare `QAbstractItemView` above, the same way
+ * the combo popup does.
+ *
+ * This is a colour, not a layout change: the gallery is still there, still that
+ * size, and still fills with schemes when there are any. That it is 855px of
+ * nothing when there are none is a separate fault and has its own card — zone D
+ * wants a drop-down of schemes, not an inline gallery in a 24px slot. */
+QToolBar QAbstractItemView {
+    background: @surface-toolbar;
+    border: 0;
+}
+
 /* A grid is a divider between rows under another name, so it is painted the
  * colour of the fill it is drawn on: there for the API that wants it, and not
  * there for the eye (§2.2). */
@@ -701,12 +743,31 @@ QStatusBar QLabel {
     padding: 0 @@space-4;
 }
 
-/* The hint bar: one line of contextual help, quieter than the status bar
- * above it because it is read on purpose rather than monitored. */
+/* The hint bar: one line of contextual help, below the canvas and above the
+ * status bar.
+ *
+ * JAN-509, second pass. Jan: *"there are 2 rows at the base of the screen: one
+ * that starts 'click to select', and another below it. Make the first line
+ * match the grey borders"*. The first line is this one, and *the grey borders*
+ * is `#dockGroup`'s band — `--surface-toolbar`, the same grey the icon bars and
+ * the ruler already wear.
+ *
+ * It had `--surface-sunken`, chosen to read quieter than the status bar. On his
+ * own scheme that intent did not survive: `--surface-sunken` and the status
+ * bar's `--surface-chrome` both resolve to the same near-black (measured
+ * `#060606` for each), so the two rows he is describing were one black block
+ * with a seam in it. Grey here is the thing that actually separates them.
+ *
+ * Its top edge goes with it. A `--border-hard` seam above a grey bar is the
+ * darker row this card has had removed three times now — from the icon bars
+ * (item 3), from the ruler (item 4) and from `#canvasArea`'s cap — and it is
+ * the same fault each time: an edge drawn in the one colour the surface beside
+ * it is not. The status bar below keeps its own seam, because the bar under it
+ * is still `--surface-chrome` and the seam is what tells the two apart. */
 QLabel#hintBar {
-    background: @surface-sunken;
+    background: @surface-toolbar;
     color: @text-muted;
-    border-top: @@seam solid @border-hard;
+    border-top: @@seam solid @surface-toolbar;
 }
 
 /* ------------------------------------------------------------------ canvas */

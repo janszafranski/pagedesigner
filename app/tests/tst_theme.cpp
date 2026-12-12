@@ -198,6 +198,7 @@ private slots:
     void theSeamReadsOnTheSpecsOwnThemes();
     void theIconBarsAreTheirOwnSurface_data();
     void theIconBarsAreTheirOwnSurface();
+    void theRestOfTheChromeJanNamedIsTheSameGrey();
     void aPillIsAsRoundAsItsBoxGoes();
     void listsAreOneColourTheirWholeLength();
 
@@ -1378,6 +1379,74 @@ void TestTheme::theIconBarsAreTheirOwnSurface()
 
     Tokens::clearOverrides();
     Tokens::setTheme(Tokens::Theme::Light);
+}
+
+void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
+{
+    // JAN-509, second pass. Three more surfaces, named by Jan off the installed
+    // window and each one located in pixels on the shot he was looking at
+    // before it was touched:
+    //
+    //   "there are 2 rows at the base of the screen: one that starts 'click to
+    //    select', and another below it. Make the first line match the grey
+    //    borders"                                 -> QLabel#hintBar, was #060606
+    //   "on the top 3 icon bars... the last ends with a black band/row.
+    //    Remove/recolour it grey"                 -> an empty `gallery` control
+    //                                                in the context bar, 855x24
+    //                                                of --surface-field #090909
+    //   "the block headings: Assets, Pages, Character, colour etc should also
+    //    be the same grey"                        -> QWidget[studioTitle],
+    //                                                was --surface-chrome #060606
+    //
+    // *The grey borders* is `#dockGroup`'s band, which is `--surface-toolbar` —
+    // so this is the same token the bars, the ruler and the band already share,
+    // and these three joining it is the whole of the change. Read off the sheet
+    // for the reason the rule above gives: a value that is not a shared token is
+    // free to drift, and three of these four surfaces drifted exactly that way.
+    QFile sheet(QStringLiteral(":/app.qss"));
+    QVERIFY(sheet.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString qss = QString::fromUtf8(sheet.readAll());
+
+    const auto bodyOf = [&qss](const QString &rule) {
+        const int at = qss.indexOf(rule);
+        if (at < 0)
+            return QString();
+        return qss.mid(at, qss.indexOf(QLatin1Char('}'), at) - at);
+    };
+
+    for (const QString &rule : {QStringLiteral("QLabel#hintBar {"),
+                                QStringLiteral("QWidget[studioTitle=\"true\"], #floatTitle {"),
+                                QStringLiteral("QToolBar QAbstractItemView {")}) {
+        const QString body = bodyOf(rule);
+        QVERIFY2(!body.isEmpty(),
+                 qPrintable(QStringLiteral("app.qss has no `%1` rule").arg(rule)));
+        QVERIFY2(body.contains(QStringLiteral("@surface-toolbar")),
+                 qPrintable(QStringLiteral("`%1` does not name @surface-toolbar, so it is "
+                                           "not the grey Jan asked these to match:%2")
+                                .arg(rule, body)));
+        // And none of them closes itself with a hard rule. Every black row this
+        // card has removed — off the icon bars, off the ruler, off
+        // `#canvasArea`'s cap — was the same mistake: an edge drawn in the one
+        // colour the surface beside it is not.
+        QVERIFY2(!body.contains(QStringLiteral("@border-hard")),
+                 qPrintable(QStringLiteral("`%1` draws a @border-hard edge, which on Jan's "
+                                           "scheme is the black row he has now asked four "
+                                           "times to be rid of:%2")
+                                .arg(rule, body)));
+    }
+
+    // The status bar is the *second* of his two rows and it deliberately does
+    // not move: he named the first line only, and a pair of rows both wearing
+    // the bars' grey is one row again. `--surface-chrome` against
+    // `--surface-toolbar` is the same tone step the case above measures between
+    // the menu bar and the icon bars, so what tells his two rows apart is the
+    // step rather than the seam between them.
+    const QString status = bodyOf(QStringLiteral("QStatusBar {"));
+    QVERIFY2(!status.isEmpty(), "app.qss has no `QStatusBar {` rule");
+    QVERIFY2(status.contains(QStringLiteral("@surface-chrome")),
+             qPrintable(QStringLiteral("the status bar left --surface-chrome, so Jan's two "
+                                       "bottom rows are one row again:%1")
+                            .arg(status)));
 }
 
 void TestTheme::aPillIsAsRoundAsItsBoxGoes()

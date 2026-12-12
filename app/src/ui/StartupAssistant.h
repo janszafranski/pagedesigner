@@ -61,7 +61,7 @@ class Publication;
  *  compositor is parked centred over the parent on every cold start and
  *  `move()` is accepted and dropped. Jan's complaint and JAN-361's tear-off
  *  are one cause (JAN-452). Where it goes instead is
- *  `placeClearOfPage()`, and where he puts it is remembered in
+ *  `placeCentred()`, and where he puts it is remembered in
  *  `App::Session::assistantPlace()`.
  */
 class StartupAssistant : public QDialog
@@ -124,24 +124,31 @@ public:
     /** How many rows the search found. */
     int searchResultCount() const;
 
-    /** Where a welcome surface goes when nobody has put it anywhere yet.
+    /** Where a welcome surface goes when nobody has put it anywhere yet: the
+     *  **centre** of @a host.
      *
-     *  @a host is the size of the widget it sits in — the canvas area. @a page
-     *  is the page's rectangle in that widget's coordinates, which is the one
-     *  thing it must keep off; a null @a page means there is nothing to keep
-     *  off and the surface goes to the top left. @a want is the size it would
-     *  like, @a least the size below which it stops being usable.
+     *  @a host is the size of the widget it sits in — the canvas area. @a want
+     *  is the size it would like, @a least the size below which it stops being
+     *  usable; the result is @a want expanded to @a least and then trimmed to
+     *  the room there is, so the returned rectangle is one the layout can
+     *  actually produce rather than one it will overflow.
      *
-     *  The page is centred in the canvas area, so "not over the page" means
-     *  the strip beside it: the four regions around the page are measured and
-     *  the roomiest one that can hold @a least wins, right and left before
-     *  below and above because a tall surface fits a tall gap. When no region
-     *  can — a window too small for the Assistant to stand beside its own page
-     *  — it is anchored to the top left rather than centred, which leaves as
-     *  much of the page showing as the arithmetic allows and is never the
-     *  dead-centre placement Jan asked us to stop doing (JAN-452). */
-    static QRect placeClearOfPage(const QSize &host, const QRect &page, const QSize &want,
-                                  const QSize &least);
+     *  **This used to place it clear of the page and that was deliberate**
+     *  (JAN-452, `placeClearOfPage()`): Jan had said *"the welcome dialog opens
+     *  centred over the page on every cold start"*, so the four strips around
+     *  the page were measured and the roomiest one won. JAN-509 is him looking
+     *  at the result — *"I noticed the welcome popup isnt centred any more.
+     *  Don't like it. Put it back in the centre."* — so the later instruction
+     *  wins and the strip arithmetic is gone rather than left behind unused.
+     *
+     *  The half of JAN-452 that was a real bug stays, and it is the half that
+     *  makes this promise keepable: the Assistant is a `FloatingPanel` child of
+     *  the canvas area and not a toplevel, so this rectangle is Qt's arithmetic
+     *  inside a widget. The old dead-centre placement Jan disliked was the
+     *  *compositor's*, granted to a transient and not ours to refuse — which is
+     *  why asking for centre and being given centre are only now the same
+     *  thing. */
+    static QRect placeCentred(const QSize &host, const QSize &want, const QSize &least);
 
     /** The template tree's row count on the Templates route, after whatever
      *  filtering is in force. For the test. */
@@ -174,8 +181,8 @@ protected:
     /** The wordmark is re-scaled here rather than fixed at the width the
      *  constructor happened to resize to. A surface in the window is resized
      *  by its own title-bar edges, and a banner that keeps its launch width
-     *  holds the whole Assistant open at that width — which would defeat
-     *  placeClearOfPage() finding it a narrower gap beside the page. */
+     *  holds the whole Assistant open at that width — which would stop him
+     *  making it narrow and stop placeCentred() centring what he then has. */
     void resizeEvent(QResizeEvent *event) override;
 
 private:

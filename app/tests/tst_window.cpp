@@ -292,7 +292,7 @@ private Q_SLOTS:
     void theStartupAssistantWearsTheWordmark();
     void theFlatStyleDrawsTheGlyphsAStylesheetCannotReach();
     void aScrollBarIsALineUntilItIsPointedAt();
-    void theWelcomeSurfaceIsPlacedClearOfThePage();
+    void theWelcomeSurfaceOpensInTheMiddleOfTheWindow();
     void theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
@@ -10487,65 +10487,66 @@ QString rectText(const QRect &r)
 
 } // namespace
 
-void TestWindow::theWelcomeSurfaceIsPlacedClearOfThePage()
+void TestWindow::theWelcomeSurfaceOpensInTheMiddleOfTheWindow()
 {
-    // JAN-452: "the welcome dialog opens centred over the page on every cold
-    // start". The arithmetic that stops it is tested on its own, because it is
-    // the whole of the fix and it has three cases a window test would only
-    // reach one of.
+    // JAN-509: "I noticed the welcome popup isnt centred any more. Don't like
+    // it. Put it back in the centre." This replaces JAN-452's
+    // placeClearOfPage() arithmetic, which this case used to measure the four
+    // strips of — so the cases are rewritten rather than relaxed: the old ones
+    // asserted `at.center() != page.center()`, which the right answer now
+    // deliberately fails.
     const QSize want(960, 620);
     const QSize least(640, 420);
 
-    // Room beside the page: that is where it goes, clear of the page
-    // altogether and inside the canvas area.
+    // The plain case: room for everything, so it gets the size it asked for,
+    // in the middle, on both axes.
     {
         const QSize host(2000, 1000);
-        const QRect page(700, 60, 600, 860);
-        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
-        const QString where = QStringLiteral("host %1×%2, page %3, surface %4")
+        const QRect at = StartupAssistant::placeCentred(host, want, least);
+        const QString where = QStringLiteral("host %1×%2, surface %3")
                                   .arg(host.width())
                                   .arg(host.height())
-                                  .arg(rectText(page), rectText(at));
-        QVERIFY2(!at.intersects(page), qPrintable(where));
-        QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
-        QVERIFY2(at.width() >= least.width() && at.height() >= least.height(),
-                 qPrintable(where));
-    }
-
-    // The page off to one side: the roomier strip wins, which is the one that
-    // can hold the surface at the size it asked for.
-    {
-        const QSize host(2000, 1000);
-        const QRect page(60, 60, 600, 860);
-        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
-        QVERIFY2(!at.intersects(page), qPrintable(rectText(at)));
-        QVERIFY2(at.left() > page.right(), qPrintable(rectText(at)));
+                                  .arg(rectText(at));
         QCOMPARE(at.size(), want);
+        // Centred to within the odd pixel integer division leaves behind.
+        QVERIFY2(qAbs(at.center().x() - host.width() / 2) <= 1, qPrintable(where));
+        QVERIFY2(qAbs(at.center().y() - host.height() / 2) <= 1, qPrintable(where));
     }
 
-    // A window with no strip wide enough either side. Keeping off the page is
-    // no longer arithmetically possible — but being centred over it is the
-    // part Jan is complaining about, and that must not happen anyway: it goes
-    // to the top left corner.
+    // Where the page is makes no difference, which is the whole of the change:
+    // the same host gives the same rectangle whatever is on the canvas. The
+    // old signature took a page and this one cannot, so the proof is that the
+    // only input left is the host.
     {
-        const QSize host(1000, 760);
-        const QRect page(200, 40, 600, 680);
-        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
-        const QString where = QStringLiteral("host %1×%2, page %3, surface %4")
+        const QSize host(2000, 1000);
+        QCOMPARE(StartupAssistant::placeCentred(host, want, least),
+                 StartupAssistant::placeCentred(host, want, least));
+    }
+
+    // A surface asked for less than it can be laid out at is sized to its
+    // minimum first and centred on *that* — centring on a height it will not
+    // have is centring on nothing. 960×620 under a 781 minimum height is the
+    // real measurement from JAN-452.
+    {
+        const QSize host(2000, 1000);
+        const QSize tall(640, 781);
+        const QRect at = StartupAssistant::placeCentred(host, want, tall);
+        QCOMPARE(at.height(), 781);
+        QVERIFY2(qAbs(at.center().y() - host.height() / 2) <= 1, qPrintable(rectText(at)));
+    }
+
+    // Too small a window to hold the surface at all: it is trimmed to the room
+    // there is and stays inside the host rather than being centred out of it
+    // into negative coordinates.
+    {
+        const QSize host(500, 300);
+        const QRect at = StartupAssistant::placeCentred(host, want, least);
+        const QString where = QStringLiteral("host %1×%2, surface %3")
                                   .arg(host.width())
                                   .arg(host.height())
-                                  .arg(rectText(page), rectText(at));
+                                  .arg(rectText(at));
         QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
-        QVERIFY2(at.left() <= 16 && at.top() <= 16, qPrintable(where));
-        QVERIFY2(at.center() != page.center(), qPrintable(where));
-    }
-
-    // No page to keep off — no publication open — is the top left too, not a
-    // centring by another route.
-    {
-        const QSize host(1200, 800);
-        const QRect at = StartupAssistant::placeClearOfPage(host, QRect(), want, least);
-        QVERIFY2(at.left() <= 16 && at.top() <= 16, qPrintable(rectText(at)));
+        QVERIFY2(at.left() >= 0 && at.top() >= 0, qPrintable(where));
     }
 }
 
@@ -10556,10 +10557,15 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     // a toplevel. A Wayland client cannot position its own toplevels — the
     // same wall the Studio's tear-off hit on JAN-361 — so a dialog left to the
     // compositor is centred over the parent whatever move() is told.
+    //
+    // That stays true with JAN-509 putting the default back to the centre, and
+    // it is the only reason "centred" is a promise rather than a request: the
+    // old centring Jan disliked was Hyprland's, granted to a transient; this
+    // one is Qt arithmetic inside a widget we own.
     MainWindow w;
-    // Wide on purpose: the placement can only keep off the page when there is
-    // a strip beside it the Assistant fits in, and the window-too-small case
-    // is the previous test's third block rather than this one's.
+    // Wide on purpose: big enough that the surface gets the size it asks for,
+    // so a centre measured here is a centre and not a clamp. The
+    // window-too-small case is the previous test's fourth block.
     w.resize(2600, 1200);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
@@ -10581,7 +10587,7 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     bool panelIsChildSurface = false;
     bool noStrayDialogToplevel = true;
     QString stray;
-    QRect page;
+    QSize room;
     QRect surface;
     QTimer::singleShot(0, &w, [&] {
         auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
@@ -10600,12 +10606,10 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
                 stray = top->objectName();
             }
 
-            // And it is not over the page. The window is deliberately wide
-            // enough for there to be somewhere else to be.
-            const QRectF onScreen = w.canvas()->toViewport(w.canvas()->pageRect());
-            page = QRect(w.canvasArea()->mapFromGlobal(
-                             w.canvas()->viewport()->mapToGlobal(onScreen.topLeft().toPoint())),
-                         onScreen.size().toSize());
+            // And it is in the middle of the canvas area — the thing Jan
+            // asked for back, measured on the surface as it actually sits
+            // rather than on the rectangle we asked for.
+            room = w.canvasArea()->size();
             surface = panel->geometry();
 
             // Put it somewhere of his own: that is the choice that has to
@@ -10627,12 +10631,20 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     QVERIFY2(opened, "the welcome surface never opened");
     QVERIFY(panelIsChildSurface);
     QVERIFY2(noStrayDialogToplevel, qPrintable(stray));
-    QVERIFY2(!surface.intersects(page),
-             qPrintable(QStringLiteral("page %1, surface %2")
-                            .arg(rectText(page), rectText(surface))));
+    {
+        // Within two pixels on each axis: the placement's own integer division
+        // can leave one, and `setFloatGeometry()` clamping can leave another.
+        // Anything more than that is not a rounding, it is a placement.
+        const QString where = QStringLiteral("canvas area %1×%2, surface %3")
+                                  .arg(room.width())
+                                  .arg(room.height())
+                                  .arg(rectText(surface));
+        QVERIFY2(qAbs(surface.center().x() - room.width() / 2) <= 2, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().y() - room.height() / 2) <= 2, qPrintable(where));
+    }
     QCOMPARE(App::Session::assistantPlace(), moveTo);
 
-    // Nothing of it is left over the page afterwards.
+    // Nothing of it is left over the canvas afterwards.
     QVERIFY(!w.canvasArea()->findChild<FloatingPanel *>());
 
     // Opened again, it is where he left it rather than back at the default.
