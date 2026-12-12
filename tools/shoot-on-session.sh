@@ -61,6 +61,20 @@
 #    windows in front of him for twelve seconds.
 set -euo pipefail
 
+# Qt's default handler writes to journald when it finds a journal socket, so
+# redirecting the application's stderr captures an EMPTY file and the thing you
+# redirected it for is in Jan's journal under his own HOME. Measured on JAN-452:
+# two shots whose `$OUT.log` came back 0 bytes, and a third that explained the
+# bug only because this was forced by hand. Force it here instead.
+#
+# Not `QT_LOGGING_TO_CONSOLE`: that is the name the JAN-452 run used, and Qt
+# answers it with `Environment variable QT_LOGGING_TO_CONSOLE is deprecated,
+# use QT_ASSUME_STDERR_HAS_CONSOLE and/or QT_FORCE_STDERR_LOGGING instead`.
+# Exported once so it covers the `--cases` run as well as the shot: a case's
+# PASS/FAIL comes from QTest on stdout, but a qWarning from the placement code
+# under test goes the same journald way.
+export QT_FORCE_STDERR_LOGGING=1
+
 OUT=""
 CFG=""
 SAFE_CFG=""
@@ -242,7 +256,9 @@ fi
 
 # The application's own output goes beside the shot rather than to /dev/null.
 # A screenshot shows where a thing ended up but never why, and on JAN-452 the
-# why was a qWarning this script was throwing away.
+# why was a qWarning this script was throwing away. This redirect only catches
+# it because QT_FORCE_STDERR_LOGGING is exported at the top of the file — on its
+# own it collects an empty file. Do not drop one without the other.
 echo "=== app log: $OUT.log"
 echo "=== $BIN, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
 cp -f "$XDGS_DATA_HOME/justapps/theme.json" "$SHOT_TMP/theme.json" 2>/dev/null || true
