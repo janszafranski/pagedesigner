@@ -110,12 +110,24 @@ int main(int argc, char *argv[])
         // and the label a person actually sees is the button's tooltip. The
         // Tools rail is entirely this: nineteen buttons and no action text.
         QJsonArray buttons;
+        // `dead` is the same list filtered to what cannot be pressed in the
+        // state this window opened in. A permanent strip is only worth its
+        // row if most of it is live at rest, and that is the question JAN-476
+        // put to Jan — so the number is measured off a built window here
+        // rather than counted off the specification, which cannot know.
+        QJsonArray dead;
         const auto btns = tb->findChildren<QToolButton *>();
-        for (QToolButton *b : btns)
-            if (!b->toolTip().isEmpty())
-                buttons.append(clean(b->toolTip()));
+        for (QToolButton *b : btns) {
+            if (b->toolTip().isEmpty())
+                continue;
+            buttons.append(clean(b->toolTip()));
+            if (!b->isEnabled())
+                dead.append(clean(b->toolTip()));
+        }
         o["actions"] = acts;
         o["buttons"] = buttons;
+        o["dead"] = dead;
+        o["visible"] = tb->isVisibleTo(&w);
         bars.append(o);
     }
     result["toolbars"] = bars;

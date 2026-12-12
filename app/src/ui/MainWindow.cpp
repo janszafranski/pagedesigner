@@ -467,10 +467,107 @@ void MainWindow::buildMenus()
 
 // ---------------------------------------------------------------- toolbars
 
+// JAN-476's four candidate densities, behind `PD_TOOLBAR_PROTO`.
+//
+// Jan's window carries three permanent strips and a rail, and the card that
+// owns that asks him to pick a direction *before* one is built. A direction
+// described in prose is not a thing anyone can have taste about, so this
+// switch exists to photograph the four — nothing in the application sets it,
+// no preference exposes it, and unset (every run but the camera's) is the
+// shipped layout to the pixel. It comes out when the direction is chosen,
+// taking three of the four branches with it.
+namespace {
+
+enum Proto {
+    ProtoShipped = 0,  //!< the three strips as they stand
+    ProtoDefaultSet,   //!< 1 — same three rows, only the commands that earn one
+    ProtoOneRow,       //!< 2 — Standard only; stroke/fill and arrange go contextual
+    ProtoLabelled,     //!< 3 — one row of larger icons, each with its word
+    ProtoRailTwoCol,   //!< 4 — the rail at --region-tools-2col, nine rows not eighteen
+};
+
+int toolbarProto()
+{
+    static const int chosen = qEnvironmentVariableIntValue("PD_TOOLBAR_PROTO");
+    return chosen;
+}
+
+/** Option 1 and 2's keep-list: the commands that earn a permanent strip.
+ *  Everything absent here is still on a menu and still has its shortcut —
+ *  that is the whole bet, and it is the one Jan is being asked to take. */
+bool earnsAPermanentStrip(const QString &bar, const QString &label)
+{
+    static const QSet<QString> standard = {
+        QStringLiteral("New"),   QStringLiteral("Open"),  QStringLiteral("Save"),
+        QStringLiteral("Publish PDF"),
+        QStringLiteral("Undo"),  QStringLiteral("Redo"),
+        QStringLiteral("Cut"),   QStringLiteral("Copy"),  QStringLiteral("Paste"),
+        QStringLiteral("Zoom"),  QStringLiteral("Fit Page"),
+        QStringLiteral("Studio"), QStringLiteral("Find"),
+    };
+    static const QSet<QString> attributes = {
+        QStringLiteral("Fill"),         QStringLiteral("Line Colour"),
+        QStringLiteral("Line Width"),   QStringLiteral("Transparency"),
+        QStringLiteral("Shadow"),       QStringLiteral("Object Style"),
+    };
+    static const QSet<QString> arrange = {
+        QStringLiteral("Bring to Front"), QStringLiteral("Send to Back"),
+        QStringLiteral("Align Objects"),  QStringLiteral("Group"),
+        QStringLiteral("Ungroup"),        QStringLiteral("Lock Object"),
+    };
+    if (bar == QLatin1String("standard"))
+        return standard.contains(label);
+    if (bar == QLatin1String("attributes"))
+        return attributes.contains(label);
+    return arrange.contains(label);
+}
+
+/** Option 3's row: the few that are worth the width a word costs. */
+bool earnsAWord(const QString &label)
+{
+    static const QSet<QString> kept = {
+        QStringLiteral("New"),      QStringLiteral("Open"),  QStringLiteral("Save"),
+        QStringLiteral("Undo"),     QStringLiteral("Redo"),
+        QStringLiteral("Publish PDF"),
+        QStringLiteral("Fit Page"), QStringLiteral("Studio"),
+    };
+    return kept.contains(label);
+}
+
+/** The keep-list applied, with the separators it strands taken out: a run of
+ *  controls removed between two separators otherwise leaves the two touching,
+ *  which is a rule of dividers and not of this card. */
+QVector<UiSpec::Control> thinned(const QString &bar,
+                                 const QVector<UiSpec::Control> &controls,
+                                 bool (*keep)(const QString &, const QString &))
+{
+    QVector<UiSpec::Control> out;
+    for (const UiSpec::Control &c : controls) {
+        if (c.separator) {
+            if (!out.isEmpty() && !out.last().separator)
+                out.append(c);
+            continue;
+        }
+        if (keep(bar, c.label))
+            out.append(c);
+    }
+    while (!out.isEmpty() && out.last().separator)
+        out.removeLast();
+    return out;
+}
+
+} // namespace
+
 void MainWindow::buildToolbars()
 {
-    const int h = Tokens::px(QStringLiteral("region-toolbar"), 32);
-    const int icon = Tokens::px(QStringLiteral("icon"), 16);
+    const int proto = toolbarProto();
+    // Option 3 is the only one that changes the size of a row: a word under a
+    // glyph needs the height, and a glyph with a word beside it may as well be
+    // worth looking at. The other three leave the shipped metrics alone, which
+    // is the point — they are arguments about *how many*, not about how big.
+    const bool labelled = proto == ProtoLabelled;
+    const int h = labelled ? 58 : Tokens::px(QStringLiteral("region-toolbar"), 32);
+    const int icon = labelled ? 24 : Tokens::px(QStringLiteral("icon"), 16);
 
     // `phaseKey` is what an unimplemented control's tooltip is dated from:
     // the Attributes bar is colour and effects (section H, P6), the Arrange
@@ -484,6 +581,8 @@ void MainWindow::buildToolbars()
         bar->setMovable(false);
         bar->setFixedHeight(h);
         bar->setIconSize(QSize(icon, icon));
+        if (labelled)
+            bar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         for (const UiSpec::Control &c : controls) {
             if (c.separator) {
                 bar->addSeparator();
@@ -507,8 +606,24 @@ void MainWindow::buildToolbars()
                 if (a->icon().isNull() && !c.icon.isEmpty())
                     a->setIcon(Icons::icon(c.icon));
                 button->setDefaultAction(a);
-                button->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
-                                     Tokens::px(QStringLiteral("btn"), 26));
+                if (labelled) {
+                    // `widgetForControl` has already pinned this button to a
+                    // 28px square with a 20px glyph in it, and a square the
+                    // size of the glyph has no room for the word under it —
+                    // setFixedSize sets minimum *and* maximum, so both have to
+                    // come off before the button will ask for its own width.
+                    button->setMinimumSize(0, 0);
+                    button->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+                    button->setIconSize(QSize(icon, icon));
+                    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+                    // The control's own label, not the menu item's: a menu
+                    // says "PDF…" under File ▸ Publish, and a word that only
+                    // reads as a command underneath its menu is not a label.
+                    button->setText(c.label);
+                } else {
+                    button->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
+                                         Tokens::px(QStringLiteral("btn"), 26));
+                }
                 // A control whose command is a *submenu* — View ▸ Studio is
                 // one — drops that menu down rather than triggering an action
                 // nothing listens to. `setDefaultAction()` has already adopted
@@ -536,19 +651,47 @@ void MainWindow::buildToolbars()
         return bar;
     };
 
+    // Which commands the Standard strip carries. Options 1 and 2 thin it to
+    // the keep-list; option 3 thins it further still, because a word is about
+    // six times the width of the glyph it names.
+    QVector<UiSpec::Control> standard = UiSpec::standardToolbar();
+    if (proto == ProtoDefaultSet || proto == ProtoOneRow) {
+        standard = thinned(QStringLiteral("standard"), standard, &earnsAPermanentStrip);
+    } else if (proto == ProtoLabelled) {
+        standard = thinned(QStringLiteral("standard"), standard,
+                           [](const QString &, const QString &label) { return earnsAWord(label); });
+    }
+
     m_standardBar = build(QStringLiteral("standardToolbar"), QStringLiteral("Standard"),
-                          QString(), UiSpec::standardToolbar());
+                          QString(), standard);
     addToolBar(Qt::TopToolBarArea, m_standardBar);
     addToolBarBreak(Qt::TopToolBarArea);
 
     // The specification puts Attributes and Arrange on one row, Attributes
     // left and Arrange right (§2's note on the region table).
+    QVector<UiSpec::Control> attributes = UiSpec::attributesToolbar();
+    QVector<UiSpec::Control> arrange = UiSpec::arrangeToolbar();
+    if (proto == ProtoDefaultSet) {
+        attributes = thinned(QStringLiteral("attributes"), attributes, &earnsAPermanentStrip);
+        arrange = thinned(QStringLiteral("arrange"), arrange, &earnsAPermanentStrip);
+    }
+
     m_attributesBar = build(QStringLiteral("attributesToolbar"), QStringLiteral("Attributes"),
-                            QStringLiteral("format"), UiSpec::attributesToolbar());
+                            QStringLiteral("format"), attributes);
     addToolBar(Qt::TopToolBarArea, m_attributesBar);
     m_arrangeBar = build(QStringLiteral("arrangeToolbar"), QStringLiteral("Arrange"),
-                         QStringLiteral("arrange"), UiSpec::arrangeToolbar());
+                         QStringLiteral("arrange"), arrange);
     addToolBar(Qt::TopToolBarArea, m_arrangeBar);
+
+    // Options 2 and 3 are the ones that say the second row should not be
+    // permanent at all: every one of its 26 controls is about a selected
+    // object, and the context toolbar is already where a selected object's
+    // controls live. The bars are built and hidden rather than skipped, so
+    // View ▸ Toolbars still has something to switch back on.
+    if (proto == ProtoOneRow || proto == ProtoLabelled) {
+        m_attributesBar->hide();
+        m_arrangeBar->hide();
+    }
 
     // §6.1's Publications toolbar: the fourth of §3's five, on a row of its
     // own and **hidden by default**. A person with one publication open has
@@ -758,6 +901,17 @@ void MainWindow::refreshContextToolbar()
         row = UiSpec::contextToolbarFor(QStringLiteral("pages-nothing-selected"));
     if (!row)
         return;
+
+    // JAN-476 options 2 and 3: a *context* toolbar with nothing selected is
+    // not context, it is a third permanent strip wearing the word. These two
+    // options take it away until there is something for it to be about, which
+    // is what makes them one row at rest rather than two.
+    if (toolbarProto() == ProtoOneRow || toolbarProto() == ProtoLabelled) {
+        const bool aboutSomething = id != QLatin1String("pages-nothing-selected");
+        m_contextBar->setVisible(aboutSomething);
+        if (!aboutSomething)
+            return;
+    }
 
     for (const UiSpec::Control &c : row->controls) {
         if (c.separator) {
@@ -1839,6 +1993,56 @@ void MainWindow::buildToolsRail()
     railGap->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_toolsRail->addWidget(railGap);
 
+    // JAN-476 option 4: the rail at `--region-tools-2col`, which the token
+    // table has carried since the beginning and nothing has ever read. Two
+    // columns turn eighteen rows into nine, which is the one change on that
+    // card that costs no command — every tool is still on the rail, it is
+    // just half as tall and stops being a column the eye has to run down.
+    //
+    // A QToolBar lays its own items out in one line, so the grid is a single
+    // widget *inside* the bar rather than a property of it.
+    const bool twoColumn = toolbarProto() == ProtoRailTwoCol;
+    QGridLayout *railGrid = nullptr;
+    int gridRow = 0;
+    int gridColumn = 0;
+    if (twoColumn) {
+        m_toolsRail->setFixedWidth(Tokens::px(QStringLiteral("region-tools-2col"), 60));
+        auto *host = new QWidget(m_toolsRail);
+        host->setObjectName(QStringLiteral("toolsRailGrid"));
+        railGrid = new QGridLayout(host);
+        railGrid->setContentsMargins(0, 0, 0, 0);
+        railGrid->setSpacing(0);
+        m_toolsRail->addWidget(host);
+    }
+    // A separator in two columns is a rule across both of them, and it starts
+    // a fresh row — a divider that lands mid-row divides nothing.
+    const auto placeSeparator = [&] {
+        if (!twoColumn) {
+            m_toolsRail->addSeparator();
+            return;
+        }
+        if (gridColumn != 0) {
+            ++gridRow;
+            gridColumn = 0;
+        }
+        auto *rule = new QFrame;
+        rule->setFrameShape(QFrame::HLine);
+        rule->setFrameShadow(QFrame::Plain);
+        rule->setFixedHeight(Tokens::px(QStringLiteral("space-4"), 8));
+        railGrid->addWidget(rule, gridRow++, 0, 1, 2);
+    };
+    const auto placeTool = [&](QToolButton *b) {
+        if (!twoColumn) {
+            m_toolsRail->addWidget(b);
+            return;
+        }
+        railGrid->addWidget(b, gridRow, gridColumn);
+        if (++gridColumn == 2) {
+            gridColumn = 0;
+            ++gridRow;
+        }
+    };
+
     // The tools this phase implements. The rest are on the rail — the rail is
     // the specified rail — but disabled with the phase that brings them.
     QSet<QString> implemented = {
@@ -1877,7 +2081,7 @@ void MainWindow::buildToolsRail()
 
     for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
         if (slot.separator) {
-            m_toolsRail->addSeparator();
+            placeSeparator();
             continue;
         }
         auto *b = new QToolButton(m_toolsRail);
@@ -1929,7 +2133,7 @@ void MainWindow::buildToolsRail()
         }
 
         m_toolButtons.insert(slot.id, b);
-        m_toolsRail->addWidget(b);
+        placeTool(b);
     }
 
     addToolBar(Qt::LeftToolBarArea, m_toolsRail);

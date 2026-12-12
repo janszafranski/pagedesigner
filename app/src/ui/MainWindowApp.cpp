@@ -127,6 +127,18 @@ QImage MainWindow::screenshot(const QString &surface)
     };
     settle();
 
+    // JAN-476's camera needs a selected object, because the question that card
+    // asks about options 2 and 3 is what the window looks like *with* one —
+    // the shipped surfaces all open at rest, where a context toolbar has
+    // nothing to be about. Harness only; nothing in the application sets it.
+    if (qEnvironmentVariableIsSet("PD_SHOT_SELECT") && m_canvas) {
+        m_canvas->selectAll();
+        const QStringList all = m_canvas->selection();
+        if (!all.isEmpty())
+            m_canvas->setSelection({all.first()});
+        settle();
+    }
+
     if (surface == QLatin1String("startup")) {
         // Built but not exec()'d — a modal dialog that ran its own loop would
         // never come back to be grabbed.
