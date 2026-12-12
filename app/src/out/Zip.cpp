@@ -288,7 +288,22 @@ QVector<Listing> listing(const QByteArray &zip)
         const int extraLength = get16(zip, at + 30);
         const int commentLength = get16(zip, at + 32);
         entry.offset = get32(zip, at + 42);
-        entry.name = QString::fromUtf8(zip.mid(at + 46, nameLength));
+        // The name ends at the first NUL, if there is one before the length
+        // the header gives. A ZIP name is a counted string and has no business
+        // carrying a terminator — but Serif's asset packs write one anyway:
+        // every member of a `.ppack` has `nameLength` one byte longer than its
+        // name, with a trailing `\0` (measured: `bin/00000000.bin\0`, length
+        // 17). Keeping it made every name here one character longer than the
+        // same name read by anything else, so a lookup by name silently missed
+        // and `read()` returned nothing — which is indistinguishable from an
+        // empty member and is exactly how JAN-532's pack thumbnails came to
+        // cost a helper process each. Python's `zipfile` truncates here too,
+        // which is why `tools/ppack-read.py` and this reader disagreed.
+        QByteArray name = zip.mid(at + 46, nameLength);
+        const int terminator = name.indexOf('\0');
+        if (terminator >= 0)
+            name.truncate(terminator);
+        entry.name = QString::fromUtf8(name);
         out.append(entry);
         at += 46 + nameLength + extraLength + commentLength;
     }

@@ -282,8 +282,8 @@ void StartupAssistant::resizeEvent(QResizeEvent *event)
     layOutBanner();
 }
 
-QRect StartupAssistant::placeClearOfPage(const QSize &host, const QRect &page,
-                                         const QSize &want, const QSize &least)
+QRect StartupAssistant::placeCentred(const QSize &host, const QSize &want,
+                                     const QSize &least)
 {
     const QRect inside(kPlaceMargin, kPlaceMargin,
                        qMax(0, host.width() - 2 * kPlaceMargin),
@@ -292,50 +292,23 @@ QRect StartupAssistant::placeClearOfPage(const QSize &host, const QRect &page,
     // surface cannot be laid out below its own minimum, so a @a want smaller
     // than @a least in either direction is arithmetic about a size that can
     // never exist. Measured on JAN-452 the Assistant asks for 960 × 620 and
-    // has a minimum *height* of 789 — reserving 620 and then being handed 789
-    // is how a surface placed in a strip ends up hanging out of it and back
-    // over the page.
+    // has a minimum *height* of 789. That mattered then because a surface
+    // reserved 620 of a strip and then handed 789 hung out of it; it still
+    // matters now, because a rectangle centred on a height it will not have is
+    // a rectangle centred on nothing.
     const QSize asked = want.expandedTo(least);
     // The size it may have at most: what it asked for, or the room there is.
     const QSize fits(qMin(asked.width(), inside.width()),
                      qMin(asked.height(), inside.height()));
-    const QRect topLeft(inside.topLeft(), fits);
 
-    const QRect clear = page.intersected(QRect(QPoint(0, 0), host));
-    if (clear.isEmpty())
-        return topLeft;
-
-    // The four strips around the page, in the order a tall surface prefers
-    // them: beside it before above or below it.
-    const QVector<QRect> regions = {
-        QRect(clear.right() + 1 + kPlaceMargin, inside.top(),
-              inside.right() - clear.right() - kPlaceMargin, inside.height()),
-        QRect(inside.left(), inside.top(),
-              clear.left() - kPlaceMargin - inside.left(), inside.height()),
-        QRect(inside.left(), clear.bottom() + 1 + kPlaceMargin, inside.width(),
-              inside.bottom() - clear.bottom() - kPlaceMargin),
-        QRect(inside.left(), inside.top(), inside.width(),
-              clear.top() - kPlaceMargin - inside.top()),
-    };
-
-    QRect best;
-    for (const QRect &region : regions) {
-        if (region.width() < least.width() || region.height() < least.height())
-            continue;
-        const QSize size(qMin(fits.width(), region.width()),
-                         qMin(fits.height(), region.height()));
-        // Centred in the strip it was given: the surface is laid over the
-        // canvas, and a float jammed against the window edge reads as chrome.
-        const QRect at(region.left() + (region.width() - size.width()) / 2,
-                       region.top() + (region.height() - size.height()) / 2,
-                       size.width(), size.height());
-        if (int(size.width()) * size.height() > int(best.width()) * best.height())
-            best = at;
-    }
-    // Nothing beside the page is big enough to stand in, so the top left it
-    // is: not clear of the page, but not centred over it either, which is the
-    // half of this that can always be kept.
-    return best.isEmpty() ? topLeft : best;
+    // Centre it in the host, then clamp back inside the margin. The clamp is
+    // not belt and braces: `fits` is capped at `inside`, so the centred origin
+    // can only fall short of `inside.topLeft()` when the host is smaller than
+    // twice the margin — a window too small for a welcome screen at all, where
+    // the honest answer is the top left rather than a negative coordinate.
+    const int x = qMax(inside.left(), inside.left() + (inside.width() - fits.width()) / 2);
+    const int y = qMax(inside.top(), inside.top() + (inside.height() - fits.height()) / 2);
+    return QRect(QPoint(x, y), fits);
 }
 
 bool StartupAssistant::showOnLaunch() const

@@ -804,6 +804,18 @@ conversion was checked against them rather than by eye alone: over a sample of
 median intersection-over-union of **0.96**, with the residual dominated by how
 Serif framed its own thumbnails and by sub-pixel registration of fine detail.
 
+**The member names are NUL-terminated**, which is the one thing about these
+Zips that catches a reader out. A ZIP name is a counted string, so the
+terminator is Serif's own addition: every member of a `.ppack` has its
+`nameLength` one byte longer than its name, with a trailing `\0` —
+`bin/00000000.bin\0`, length 17. Python's `zipfile` truncates at the first NUL
+and so does `Out::Zip` (JAN-245); a reader that does not will find that *no*
+member matches by name, which is not an error anywhere and looks exactly like
+a pack full of empty members. That is what it cost before it was found: the
+Asset Browser's grid fell through from Serif's thumbnail to converting the
+object tree, one helper process per cell, and one `MainWindow` on Jan's
+machine took **98.9 seconds** to build instead of 3.4.
+
 ## 5. PDF
 
 A placed PDF is an object of type `pdf` whose `source` is the path to the file
