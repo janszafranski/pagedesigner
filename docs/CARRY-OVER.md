@@ -211,6 +211,62 @@ both and is solved differently in the rebuild, by `tools/ppp-read.py`'s
 So **theme assets and `.smf` metafiles are not excluded** — they belong to the
 `.ppp` import, which is in scope. See the note under section 2.
 
+### 3.2 Serif `.wpack` asset packs — a gap, not an exclusion
+
+JAN-245 §3 asks for "the `.wpack` reader work (JAN-116, JAN-187)" to come
+across from GRAPHIC, and the Asset Browser (`asset/Assets.h`) is where it
+would land. Neither that issue nor this document had ever said what is in the
+packs, so `tools/wpack-read.py --survey` was written to say it. Measured over
+every `.wpack` on Jan's machine:
+
+| | |
+| --- | --- |
+| packs | **120**, all under `~/serif-archive/installers/webplus-x8-disc/Assets/` |
+| written by | **WebPlus**, all 471 `SaveHistory` entries, not one of them PagePlus |
+| assets inside them | 6,704 SerifXML object trees |
+| pictures | 5,147, of which **4,417 are JPEG XR** (3,840 `.wdp` + 577 `.jxr`) |
+| carrying a `Web*`/`Css*`/`Button*` class | **111 of 120** |
+
+Two things follow, and they point in opposite directions.
+
+**111 of the 120 are already excluded by section 3.** Their `Class.List` names
+`WebBackgroundInfo`, `WebExportInfo`, `CssPropertiesObject`, `ButtonObject` —
+a page background that is a CSS rule, a navigation button, an export cache
+keyed by URL. That is the web document model section 3 declines, and a reader
+for them would be WEBcreator's under JAN-249.
+
+**Nine are not.** `Graphics/Flags`, `Graphics/Smilies`, `Icons/Detail`,
+`Picture Frames/Picture Frames`, `Separators/Separators` and the four
+`Silhouettes` packs carry no web class at all — only `S2DCurve`,
+`PolyCurveObject`, `QuickShape`, `GroupObject`, `CFillSolid`, `CFillLinear`,
+`PictureObject`, `DecorationObject`. That is this app's own object model, and
+`Picture Frames` lands squarely on the Asset Browser's own Picture Frames
+category. They are vector artwork that happens to have been shipped with a
+web application.
+
+**But the packs that would actually be in scope are not on this machine.**
+There is no PagePlus asset pack here of any kind — the WebPlus X8 disc is the
+only install media extracted into the archive. `installers/README.md` records
+that **PagePlus X8 (`ESDPK-PPX8-PagePlusX8-en-GB.exe`, 1.20 GiB) and two
+PagePlus content packs** (`ESD_PagePlusContent_Poster-Pack1_Setup.exe`,
+`…_BusinessStationery-Electrical_Setup.exe`) are on Jan's Seagate Backup Plus
+drive, which is attached but not mounted.
+
+So this line is **a gap with a dependency, not an exclusion**: JAN-505 fetches
+the PagePlus X8 content off the drive, and only then is there a corpus whose
+reader belongs in a print app without a scope argument. Whether the nine
+non-web WebPlus packs may feed it in the meantime is a scope call, raised on
+**JAN-506** rather than taken here.
+
+#### A citation corrected while measuring
+
+JAN-245 §3 reads "the JPEG XR decode path so template pictures are real and
+not grey placeholder boxes (JAN-115/165/237 — `jxrlib`, 4,417 pack graphics)",
+which reads as though the 698 X8 templates held 4,417 JPEG XR pictures. They
+hold **none** — every bitmap in them is JPEG or PNG (measured on JAN-262).
+The 4,417 is this corpus's, confirmed to the digit by the survey above. The
+two facts were never in conflict; they are about different files.
+
 ## 4. Two things on disk that must not move
 
 | Thing | Why |
