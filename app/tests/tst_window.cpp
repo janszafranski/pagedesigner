@@ -10588,6 +10588,7 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     bool noStrayDialogToplevel = true;
     QString stray;
     QSize room;
+    QRect desk;
     QRect surface;
     QTimer::singleShot(0, &w, [&] {
         auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
@@ -10606,10 +10607,18 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
                 stray = top->objectName();
             }
 
-            // And it is in the middle of the canvas area — the thing Jan
-            // asked for back, measured on the surface as it actually sits
-            // rather than on the rectangle we asked for.
+            // And it is in the middle of the **desk** — the thing Jan asked
+            // for back, measured on the surface as it actually sits rather
+            // than on the rectangle we asked for.
+            //
+            // The desk is the canvas, not the canvas *area*. The area is a
+            // grid of four cells and the rulers plus `--region-cap` are 24
+            // pixels of it, all on the top and left — so a surface centred in
+            // the area sits 12 pixels up and to the left of the middle of what
+            // he can see. On the shot he was sent that read as 25 pixels of
+            // desk to the surface's left against 49 to its right.
             room = w.canvasArea()->size();
+            desk = w.canvas()->geometry();
             surface = panel->geometry();
 
             // Put it somewhere of his own: that is the choice that has to
@@ -10635,12 +10644,30 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
         // Within two pixels on each axis: the placement's own integer division
         // can leave one, and `setFloatGeometry()` clamping can leave another.
         // Anything more than that is not a rounding, it is a placement.
-        const QString where = QStringLiteral("canvas area %1×%2, surface %3")
+        const QString where = QStringLiteral("canvas area %1×%2, desk %3, surface %4")
                                   .arg(room.width())
                                   .arg(room.height())
-                                  .arg(rectText(surface));
-        QVERIFY2(qAbs(surface.center().x() - room.width() / 2) <= 2, qPrintable(where));
-        QVERIFY2(qAbs(surface.center().y() - room.height() / 2) <= 2, qPrintable(where));
+                                  .arg(rectText(desk), rectText(surface));
+
+        // First, that this case can tell the two centres apart at all. If the
+        // rulers and the cap were ever not there, the desk would *be* the
+        // canvas area, every assertion below would hold for either arithmetic,
+        // and the guard would be measuring nothing — which is the failure mode
+        // this card has already produced twice. 24 is `--region-cap` 4 plus a
+        // 20-pixel ruler, and it is the whole of the difference being guarded.
+        QVERIFY2(desk.left() > 0 && desk.top() > 0, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().x() - desk.center().x()) <= 2, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().y() - desk.center().y()) <= 2, qPrintable(where));
+
+        // Stated as the margins rather than as a centre, because the margins
+        // are what Jan was looking at when he said it was not centred, and
+        // because this is the form that fails loudly if the desk is ever
+        // mistaken for the canvas area again: those rulers would put 24 of
+        // these pixels on one side.
+        QVERIFY2(qAbs((surface.left() - desk.left()) - (desk.right() - surface.right())) <= 2,
+                 qPrintable(where));
+        QVERIFY2(qAbs((surface.top() - desk.top()) - (desk.bottom() - surface.bottom())) <= 2,
+                 qPrintable(where));
     }
     QCOMPARE(App::Session::assistantPlace(), moveTo);
 

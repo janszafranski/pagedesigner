@@ -134,18 +134,34 @@ private:
  *  point of remembering it — JAN-509 put the default back to the centre, it did
  *  not take away his ability to move it off.
  *
- *  The canvas is no longer asked anything. It was asked for the page rectangle,
- *  because the default was *clear of the page*; the centre of the host does not
- *  depend on where the page is, so the parameter went with the arithmetic. */
-QRect welcomePlaceIn(QWidget *host, const QSize &want, const QSize &least)
+ *  The canvas is no longer asked *where the page is*. It was asked for the page
+ *  rectangle, because the default was *clear of the page*; the centre does not
+ *  depend on where the page is, so that parameter went with the arithmetic.
+ *
+ *  It is still asked for its own rectangle, and @a room is why. The host is the
+ *  canvas *area*, which is a grid of four cells — corner, two rulers, canvas —
+ *  with `--region-cap` held off its top and left. The rulers and that cap are
+ *  20 + 4 pixels, and all 24 of them are on one side, so centring in the host
+ *  puts the surface 12 pixels left of, and 12 above, the middle of the desk Jan
+ *  is actually looking at. Measured on the shot he was sent: 25 pixels of desk
+ *  to its left against 49 to its right, which is near enough 2:1 to read as
+ *  off-centre even though 12 on 1034 sounds like nothing. He asked for this
+ *  surface to be put back in the centre and then looked at the result, so the
+ *  centre it is measured against has to be the one he can see. */
+QRect welcomePlaceIn(QWidget *host, QWidget *room, const QSize &want, const QSize &least)
 {
     const QRect remembered = App::Session::assistantPlace();
     if (!remembered.isEmpty())
         return remembered;
 
-    const QSize room = host ? host->size() : QSize();
+    // `room` is a child of `host`, so its geometry is already in the host's
+    // coordinates — which is the space `setFloatGeometry()` wants. Without one
+    // the host is the best answer available rather than no answer.
+    const QRect desk = room ? room->geometry() : QRect(QPoint(), host ? host->size() : QSize());
     // The floor is the surface's own minimum, not a number of its own.
-    return StartupAssistant::placeCentred(room, want, least);
+    QRect at = StartupAssistant::placeCentred(desk.size(), want, least);
+    at.translate(desk.topLeft());
+    return at;
 }
 
 /** Holds the welcome surface at its computed default until he moves it.
@@ -167,21 +183,32 @@ QRect welcomePlaceIn(QWidget *host, const QSize &want, const QSize &least)
  *  left of the middle — which is exactly as off-centre as the strip placement
  *  it replaced and would read to Jan as nothing having changed.
  *
- *  So the default is worked out again on every host resize, and stops being
- *  worked out the moment it is his placement rather than ours. A remembered
- *  place is his by definition, so nothing is tracked at all in that case. */
+ *  So the default is worked out again on every resize, and stops being worked
+ *  out the moment it is his placement rather than ours. A remembered place is
+ *  his by definition, so nothing is tracked at all in that case.
+ *
+ *  **What is watched is the canvas, not the host, and that is not arbitrary.**
+ *  The rectangle the surface is centred in is the canvas's geometry, and an
+ *  event filter runs *before* the watched widget's own `event()` — which is
+ *  where `QWidget` activates its layout. A filter on the host would therefore
+ *  read a canvas geometry from before the re-layout and place the surface
+ *  against the size the window used to be. The canvas's own resize arrives
+ *  after its geometry is set, so asking it then asks a question that has an
+ *  answer. It resizes whenever the host does, being the grid's only stretching
+ *  cell, so nothing is missed by watching the narrower thing. */
 class WelcomePlacement : public QObject
 {
 public:
-    WelcomePlacement(QWidget *host, FloatingPanel *panel, const QSize &want)
+    WelcomePlacement(QWidget *host, QWidget *room, FloatingPanel *panel, const QSize &want)
         : m_host(host)
+        , m_room(room)
         , m_panel(panel)
         , m_want(want)
         , m_ours(App::Session::assistantPlace().isEmpty())
     {
         apply();
-        if (m_host && m_ours)
-            m_host->installEventFilter(this);
+        if (QWidget *watch = m_room ? m_room.data() : m_host.data(); watch && m_ours)
+            watch->installEventFilter(this);
     }
 
     /** The last place *we* put it, as the panel reports it rather than as we
@@ -205,11 +232,12 @@ private:
         if (!m_panel)
             return;
         m_panel->setFloatGeometry(
-            welcomePlaceIn(m_host, m_want, m_panel->minimumSizeHint()));
+            welcomePlaceIn(m_host, m_room, m_want, m_panel->minimumSizeHint()));
         m_placed = m_panel->floatGeometry();
     }
 
     QPointer<QWidget> m_host;
+    QPointer<QWidget> m_room;
     QPointer<FloatingPanel> m_panel;
     QSize m_want;
     bool m_ours;
@@ -547,7 +575,7 @@ bool MainWindow::showStartupAssistant()
     connect(panel, &FloatingPanel::closeRequested, &assistant, &QDialog::reject);
     // Places it now and keeps the default honest while the window settles into
     // the size the compositor actually gives it.
-    WelcomePlacement placement(m_canvasArea, panel, want);
+    WelcomePlacement placement(m_canvasArea, m_canvas, panel, want);
     panel->show();
     panel->raise();
     // A window manager used to hand the dialog the keyboard; a surface in the
