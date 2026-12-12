@@ -275,7 +275,9 @@ set(APP_SOURCES
     src/ui/Ruler.cpp
     src/ui/Ruler.h
     src/ui/SizingReadout.cpp
-    src/ui/SizingReadout.h)
+    src/ui/SizingReadout.h
+    src/ui/WheelGuard.cpp
+    src/ui/WheelGuard.h)
 
 add_library(pagedesigner-core STATIC ${APP_SOURCES})
 target_include_directories(pagedesigner-core PUBLIC src)
