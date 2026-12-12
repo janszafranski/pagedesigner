@@ -593,7 +593,34 @@ install(FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg
 #
 # A DESTDIR build is stamped too, deliberately: the package then carries the
 # commit it was built from, which is the same question one step removed.
+#
+# INSTALL_SOURCE_SCOPE is the paths that reach an installed build, and it is
+# what the stamp's `state:` is asked about: the whole repository is the wrong
+# question, where the answer is no almost always and so says nothing — an edit
+# to `README.md` or to a test had `--check` report that the installed files
+# "are not necessarily that commit's" about files that provably were (JAN-488).
+# The list is packaging/installed-paths, shared with `install.sh` so the two
+# install paths cannot drift apart. Read at configure time because
+# `cmake --install` runs the install script with no CMake context of its own,
+# and absent from a stripped source tree — in which case it stays empty and the
+# guard asks the whole tree, which is what it did before this was here.
+set(ISG_SCOPE "")
+if(EXISTS ${CMAKE_SOURCE_DIR}/packaging/installed-paths)
+    # ENCODING UTF-8 is not decoration. Without it `file(STRINGS)` reads the
+    # file the way `strings(1)` does — runs of printable ASCII — and every
+    # comment line in it broke at its em-dash, so the half after the dash
+    # arrived here as a line of its own with no `#` on it and went into the
+    # scope as a path.
+    file(STRINGS ${CMAKE_SOURCE_DIR}/packaging/installed-paths ISG_SCOPE_LINES
+         ENCODING UTF-8)
+    foreach(isg_line IN LISTS ISG_SCOPE_LINES)
+        if(NOT isg_line MATCHES "^[ \t]*(#|$)")
+            string(APPEND ISG_SCOPE "${isg_line}\n")
+        endif()
+    endforeach()
+endif()
 install(CODE "
+set(ENV{INSTALL_SOURCE_SCOPE} \"${ISG_SCOPE}\")
 execute_process(
     COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
             --record \"${CMAKE_SOURCE_DIR}\"
