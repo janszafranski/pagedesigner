@@ -29,6 +29,7 @@
 #include "ui/Filters.h"
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
+#include "ui/WheelGuard.h"
 #include "ui/ImagesPanel.h"
 #include "ui/PictureDialogs.h"
 #include "ui/Render.h"
@@ -90,6 +91,7 @@
 #include <QDialog>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QMessageBox>
 #include <QTimer>
 #include <QUndoView>
 #include <QScopedPointer>
@@ -303,6 +305,7 @@ private Q_SLOTS:
     void theHowToPanelOnlyOffersCommandsThisBuildHas();
     void theHelpMenuIsItemForItemTheOneCarriedOver();
     void theOptionsDialogEditsACopyAndCancelIsCancel();
+    void theWheelDoesNotRewriteAFieldThePointerIsOnlyPassingOver();
     void theInsertItemsThatReadAPreferenceOrAVariableWork();
     void saveAsTemplateMakesOneTheAssistantOffers();
     void autosaveLeavesARecoveryCopyAndSavingTakesItAway();
@@ -335,6 +338,11 @@ private:
     void chooseTool(MainWindow *w, const QString &id) const;
     void dragOnCanvas(CanvasView *canvas, const QPointF &fromPage, const QPointF &toPage,
                       Qt::KeyboardModifiers modifiers = Qt::NoModifier) const;
+    /** @a notches of the wheel over @a widget — 120 units each, positive for a
+     *  scroll up, which is the step a mouse reports. Sent to the control
+     *  itself, which is where the platform's delivery arrives: a spin box's
+     *  wheel lands on its inner line edit and Qt walks it up to here. */
+    void wheelOver(QWidget *widget, int notches) const;
 
     QTemporaryDir m_dir;
 };
@@ -346,6 +354,13 @@ void TestWindow::initTestCase()
     QString error;
     QVERIFY2(Tokens::load(&error), qPrintable(error));
     QVERIFY2(UiSpec::load(&error), qPrintable(error));
+
+    // The window's own behaviour rather than this suite's convenience: the
+    // guard is one filter on the application, put there before any widget
+    // exists, and `main.cpp` installs it in the same place. Without it the
+    // tests below would be driving a window that differs from the shipped one
+    // in exactly the way JAN-501 was about.
+    WheelGuard::install();
 
     // Keep the recent-file list and the last directory out of Jan's real
     // configuration — QSettings would otherwise write to
@@ -453,6 +468,22 @@ void TestWindow::dragOnCanvas(CanvasView *canvas, const QPointF &fromPage,
     }
     QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, modifiers, to);
     QApplication::processEvents();
+}
+
+void TestWindow::wheelOver(QWidget *widget, int notches) const
+{
+    const QPointF at(widget->width() / 2.0, widget->height() / 2.0);
+    // One event per notch rather than one of n × 120, because that is what a
+    // flick of a wheel is and because QAbstractSpinBox accumulates a remainder
+    // across events — a guard that worked only on a single large delta would
+    // not be a guard.
+    for (int i = 0; i < qAbs(notches); ++i) {
+        QWheelEvent wheel(at, widget->mapToGlobal(at), QPoint(),
+                          QPoint(0, notches > 0 ? 120 : -120), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(widget, &wheel);
+        QApplication::processEvents();
+    }
 }
 
 // ------------------------------------------------------------------- shell
@@ -11036,6 +11067,179 @@ void TestWindow::theOptionsDialogEditsACopyAndCancelIsCancel()
     QVERIFY(App::preferencesPath().startsWith(m_dir.path()));
 
     App::setPreferences(before);
+}
+
+void TestWindow::theWheelDoesNotRewriteAFieldThePointerIsOnlyPassingOver()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const App::Preferences defaults;
+    App::setPreferences(defaults);
+    QCOMPARE(App::preferences().uiScale, 1.0);
+    QCOMPARE(App::preferences().iconSize, 20);
+
+    // The page a control is on, brought to the front — the two fields the
+    // fault was measured in are on different tabs, and a control on a tab
+    // nobody has turned to is not visible, cannot hold the focus, and would
+    // make either half of this test pass for the wrong reason.
+    const auto turnTo = [](QWidget *field) {
+        auto *tabs = field->window()->findChild<QTabWidget *>(QStringLiteral("optionsTabs"));
+        if (!tabs)
+            return;
+        for (int i = 0; i < tabs->count(); ++i) {
+            if (tabs->widget(i)->isAncestorOf(field)) {
+                tabs->setCurrentIndex(i);
+                break;
+            }
+        }
+        QApplication::processEvents();
+    };
+
+    // What the two controls looked like while the dialog was up. Read inside
+    // the dialog's own event loop and checked out here, because an assertion
+    // that fails in there leaves a modal dialog with nobody to close it.
+    struct Fields
+    {
+        bool found = false;
+        double scale = 0;
+        int iconSize = 0;
+        bool scaleHadFocus = true;
+        bool iconSizeHadFocus = true;
+        Qt::FocusPolicy scalePolicy = Qt::NoFocus;
+        Qt::FocusPolicy iconSizePolicy = Qt::NoFocus;
+    } seen;
+
+    // --- §14.26's two fields, the ones the fault was measured in -----------
+    // The flick that set Jan's window to 2× and his icons to 24 px: four
+    // notches up the Interface scale and one down the Icon size, with neither
+    // control clicked into (JAN-501, app/src/ui/WheelGuard.h). Before the
+    // guard this reached `uiScale=2` and `iconSize=24` — the maximum of both,
+    // because the scale clamps at it — and OK wrote them to the file.
+    QTimer::singleShot(0, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *scale = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("optionsUiScale"));
+        auto *iconSize = dialog->findChild<QComboBox *>(QStringLiteral("optionsIconSize"));
+        if (scale && iconSize) {
+            turnTo(scale);
+            const bool scaleHadFocus = scale->hasFocus();
+            wheelOver(scale, 4);
+            turnTo(iconSize);
+            const bool iconSizeHadFocus = iconSize->hasFocus();
+            wheelOver(iconSize, -1);
+            seen = {true,
+                    scale->value(),
+                    iconSize->currentData().toInt(),
+                    scaleHadFocus,
+                    iconSizeHadFocus,
+                    scale->focusPolicy(),
+                    iconSize->focusPolicy()};
+        }
+        dialog->accept(); // OK, so anything the wheel had done would be saved
+    });
+    // If a notch ever does get through again, the window reports the new scale
+    // in a modal box of its own (JAN-456) and there is nobody here to click it.
+    // Dismissed as it appears, so that a regression fails on the comparisons
+    // below rather than wedging the suite until its timeout.
+    QTimer sweep;
+    sweep.setInterval(10);
+    connect(&sweep, &QTimer::timeout, [] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->accept();
+    });
+    sweep.start();
+    w.action(QStringLiteral("tools.options"))->trigger();
+    sweep.stop();
+    QVERIFY2(seen.found, "the Options dialog never opened");
+    // Turning to a tab does not click into a field on it, so neither control
+    // is addressed by the wheel.
+    QVERIFY2(!seen.scaleHadFocus, "the scale had the focus, so this proves nothing");
+    QVERIFY2(!seen.iconSizeHadFocus, "the icon size had the focus, so this proves nothing");
+    QCOMPARE(seen.scale, 1.0);
+    QCOMPARE(seen.iconSize, 20);
+    // And neither can be focused *by* the wheel, which is the other half of
+    // it: Qt's default policy for both classes is Qt::WheelFocus, so a guard
+    // that only asked hasFocus() would stop the first notch of a flick and
+    // let the rest of it through.
+    QCOMPARE(seen.scalePolicy, Qt::StrongFocus);
+    QCOMPARE(seen.iconSizePolicy, Qt::StrongFocus);
+    // Through to the file, which is what the dialog's OK does with them.
+    QCOMPARE(App::preferences().uiScale, 1.0);
+    QCOMPARE(App::preferences().iconSize, 20);
+    QCOMPARE(App::loadPreferences().uiScale, 1.0);
+    QCOMPARE(App::loadPreferences().iconSize, 20);
+
+    // --- the same two controls, clicked into, still take the wheel ---------
+    // Through AppDialogs::options rather than the action: the window reports a
+    // changed scale in a modal box of its own (JAN-456) and this half changes
+    // it on purpose.
+    App::Preferences p = App::preferences();
+    seen = Fields();
+    QTimer::singleShot(0, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *scale = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("optionsUiScale"));
+        auto *iconSize = dialog->findChild<QComboBox *>(QStringLiteral("optionsIconSize"));
+        if (scale && iconSize) {
+            turnTo(scale);
+            scale->setFocus();
+            QApplication::processEvents();
+            const bool scaleHadFocus = scale->hasFocus();
+            wheelOver(scale, 1);
+            turnTo(iconSize);
+            iconSize->setFocus();
+            QApplication::processEvents();
+            const bool iconSizeHadFocus = iconSize->hasFocus();
+            wheelOver(iconSize, -1);
+            seen = {true,
+                    scale->value(),
+                    iconSize->currentData().toInt(),
+                    scaleHadFocus,
+                    iconSizeHadFocus,
+                    scale->focusPolicy(),
+                    iconSize->focusPolicy()};
+        }
+        dialog->accept();
+    });
+    QVERIFY(AppDialogs::options(&w, &p));
+    QVERIFY2(seen.found, "the Options dialog never opened");
+    QVERIFY2(seen.scaleHadFocus, "the scale never took the focus, so this proves nothing");
+    QVERIFY2(seen.iconSizeHadFocus, "the icon size never took the focus, so this proves nothing");
+    QCOMPARE(seen.scale, 1.25);
+    QCOMPARE(seen.iconSize, 24);
+    QCOMPARE(p.uiScale, 1.25);
+    QCOMPARE(p.iconSize, 24);
+
+    // --- and the Studio's own fields, which is where it matters most -------
+    // §12's panels are columns of these controls and they sit directly under
+    // the pointer while the canvas is being scrolled, so a notch that landed
+    // on one of them changed a font size or a colour channel.
+    auto *fontSize = w.findChild<QDoubleSpinBox *>(QStringLiteral("character:size"));
+    auto *channel = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:channel1"));
+    auto *slider = w.findChild<QSlider *>(QStringLiteral("panel:colour:slider1"));
+    QVERIFY(fontSize);
+    QVERIFY(channel);
+    QVERIFY(slider);
+    const double fontSizeWas = fontSize->value();
+    const double channelWas = channel->value();
+    const int sliderWas = slider->value();
+    for (QWidget *field : {static_cast<QWidget *>(fontSize), static_cast<QWidget *>(channel),
+                           static_cast<QWidget *>(slider)}) {
+        QVERIFY(!field->hasFocus());
+        QCOMPARE(field->focusPolicy(), Qt::StrongFocus);
+    }
+    wheelOver(fontSize, -3);
+    wheelOver(channel, 3);
+    wheelOver(slider, -3);
+    QCOMPARE(fontSize->value(), fontSizeWas);
+    QCOMPARE(channel->value(), channelWas);
+    QCOMPARE(slider->value(), sliderWas);
+
+    App::setPreferences(defaults);
 }
 
 void TestWindow::theInsertItemsThatReadAPreferenceOrAVariableWork()
