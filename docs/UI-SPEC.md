@@ -1819,16 +1819,51 @@ The Rail state above was already built this way, for the same reason
 (`ui/AssetPanels.h`'s `RailOverlay`); the two are siblings now rather than one
 overlay and one window.
 
-### 12.2 Dragging
+### 12.2 Moving a group — and the tear-off, which is cancelled
 
-- Drag a tab or a floating panel's title bar to move it.
-- Drop zones highlight with a 2px `--accent` band: a group's tab strip
-  (re-tab), the seam between two groups (new group), the dock's outer edge
-  (new group at that end), the bottom dock, or anywhere else (float).
-- A drop that would leave a group with no tabs removes the group and
-  redistributes its height to its neighbours.
-- `Esc` during a drag cancels it and the panel returns.
-- A panel dragged onto the canvas floats at the pointer, not centred.
+**A Studio group's title bar is not a drag handle. There is no tear-off.** This
+is Jan's own decision, taken on JAN-443 at 09:11 UTC on 12 December 2026 while
+closing JAN-361, and it replaces the clause this section used to hold:
+
+> I am fed up with this. Forget it and stop the 'tear off' feature... just leave
+> it at the 'float' icon and implenent the \< icon to move the block to the left
+> tab
+
+So the Studio's docks carry `QDockWidget::NoDockWidgetFeatures` (JAN-504).
+`DockWidgetMovable` **is** the tear-off: Qt gates the title-bar drag, the ghost
+outline and double-click-to-float on that one flag, and dropping it takes all
+three. A press on a group's title bar now does nothing at all.
+
+What is left is two buttons, on the group's own title bar (§12.3's bar):
+
+- **`<` / `>` — the side.** It moves the whole block, the group and every tab in
+  it, between the two Studio columns. On the right it reads `<` and sends the
+  block to the left column; on the left it reads `>` and sends it back. The
+  glyph reads the side it would take you to, the way the chevron reads the state
+  it would take you to. Both columns were already allowed areas, so this needed
+  a button and an `addDockWidget()` and no new docking support.
+- **Float.** Unchanged — §12.1's frameless child of the canvas area.
+
+The side is part of §12.5's saved layout, carried by the docks' own names
+(`studio:<group>`), and `tst_window`'s
+`theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn` checks the round trip
+rather than assuming it.
+
+A block that changes column **joins** that column; it does not tab itself onto
+whatever is already there. §11.1 stacks the Studio's groups down a column and
+Jan calls that column "the right tab" (JAN-361: *"the black gaps between the
+sections on the right tab"*), so "the left tab" above is the left **column** —
+and a block that tabbed itself on landing would mean `<` then `>` left his three
+sections as two plus a tab of one of them. The same button pressed twice has to
+put the window back.
+
+**Floated-panel placement on Wayland is closed, not outstanding.** If a panel
+floated with the Float button appears centre-screen and cannot be dragged, that
+is the accepted behaviour; §12.1 carries the measurement of why a client cannot
+do better, and the `<` button above is the supported way to move a block.
+
+Dragging a *tab* within a group's strip is untouched: that is `QTabBar`'s own
+reorder and it never involved a dock feature.
 
 ### 12.3 Collapse
 
@@ -1851,10 +1886,11 @@ the moment it would read "expand" is a one-way button. And the icon has to
 chevron that means "open again" are two states of one control.
 
 The title bar that carries it is ours and not `QDockWidget`'s stock one, which
-is also where §12.1's **Float** button and the group's **Close** button now
-live. `QDockWidget::DockWidgetFloatable` and `DockWidgetClosable` are both off:
-their buttons are on the bar this replaces, and the first of them is the
-JAN-269 fault.
+is also where §12.1's **Float** button, §12.2's **`<` / `>`** and the group's
+**Close** button now live. The Studio's docks hold no stock dock features at
+all: `DockWidgetFloatable` and `DockWidgetClosable` because their buttons are on
+the bar this replaces and the first of them is the JAN-269 fault, and
+`DockWidgetMovable` because it is the tear-off Jan cancelled (§12.2).
 
 ### 12.4 Resize
 
@@ -1867,10 +1903,11 @@ JAN-269 fault.
 
 ### 12.5 Saved layouts
 
-A workspace layout records: group composition and order, each group's height,
-the dock width, which tab is current in each group, panel states, floating
-panel geometry, toolbar visibility, the Tools rail's flyout defaults, and the
-hint and status bar visibility. It does **not** record zoom, page, measurement
+A workspace layout records: group composition and order, **which column each
+group is in** (§12.2's side), each group's height, the dock width, which tab is
+current in each group, panel states, floating panel geometry, toolbar
+visibility, the Tools rail's flyout defaults, and the hint and status bar
+visibility. It does **not** record zoom, page, measurement
 unit or publication scale — those belong to the publication (x5. 25).
 
 Three layouts ship: **Default**, **Typography** (group 2 expanded, Character

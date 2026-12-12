@@ -1990,20 +1990,32 @@ void MainWindow::buildStudio()
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("studio:%1").arg(group.group));
         dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
-        // Movable, never floatable. `DockWidgetFloatable` makes a torn-off
-        // group a *desktop window*, and a Wayland client cannot position one of
-        // those: Hyprland tiled it beside the publication and its title bar
-        // could not be dragged a pixel (JAN-269). §12.1's float is
-        // `StudioDock`'s instead — a frameless child of the canvas area, which
-        // is Qt's own arithmetic and owes the compositor nothing. Movable is
-        // untouched: dragging a group between the main window's own dock areas
-        // never creates a toplevel, so that half of §12.2 always worked.
+        // **No stock dock features at all, and that is the whole of JAN-504.**
         //
-        // Closable is off for the same kind of reason: the stock close box
-        // lives on the stock title bar, and `StudioDock` replaces that bar to
-        // put §12.3's chevron somewhere a collapse cannot hide it (JAN-270).
-        // The replacement carries Close itself.
-        dock->setFeatures(QDockWidget::DockWidgetMovable);
+        // `DockWidgetFloatable` was already off: it makes a torn-off group a
+        // *desktop window*, and a Wayland client cannot position one of those —
+        // Hyprland tiled it beside the publication and its title bar could not
+        // be dragged a pixel (JAN-269). §12.1's float is `StudioDock`'s own
+        // instead, a frameless child of the canvas area, which is Qt's
+        // arithmetic and owes the compositor nothing. `DockWidgetClosable` was
+        // off because the stock close box lives on the stock title bar and
+        // `StudioDock` replaces that bar; the replacement carries Close itself
+        // (JAN-270).
+        //
+        // `DockWidgetMovable` goes now. It is the **tear-off**: the feature that
+        // lets the title bar be dragged, and the one Jan has been fighting ever
+        // since — *"I am fed up with this. Forget it and stop the 'tear off'
+        // feature... just leave it at the 'float' icon and implenent the \<
+        // icon to move the block to the left tab"* (JAN-443, closing JAN-361).
+        // Dropping it takes the drag, the ghost outline and the
+        // double-click-to-float with it, because Qt gates all three on this one
+        // flag — so a press on a group's title bar now does nothing at all.
+        //
+        // The left column stays allowed above, because it is still reachable:
+        // `StudioDock::setSide()` is the `<` Jan asked for, and
+        // `addDockWidget()` has never needed a feature flag to move a dock the
+        // mouse no longer can.
+        dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
 
         auto *tabs = new QTabWidget(dock);
         tabs->setTabPosition(QTabWidget::North);

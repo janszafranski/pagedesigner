@@ -168,6 +168,16 @@ landed with `P9`.
       `offscreen` can usefully say here — that no float is a top-level widget,
       so there is nothing for a compositor to place — and the drag itself was
       driven by hand on the real session.
+      <br>**"detachable" no longer means dragged.** JAN-504: Jan cancelled the
+      tear-off outright — *"Forget it and stop the 'tear off' feature... just
+      leave it at the 'float' icon and implenent the \< icon to move the block
+      to the left tab"* — so the Studio's docks carry
+      `QDockWidget::NoDockWidgetFeatures` and a press on a group's title bar
+      does nothing at all. Detach is the **Float** button, re-dock is the
+      float's own **Dock** button, and a group changes column through a new
+      `<` / `>` on the same bar. The box stays ticked and all three behaviours
+      are still there; what is gone is the gesture, which had never worked on
+      his desktop. UI-SPEC §12.2 carries the decision.
 - [x] Status bar: cursor position in ruler units, page navigation, zoom controls, snapping toggles
       <br>`P2`: the tool name, the selection size, the current layer, the current master, page navigation, the view mode, the three snapping toggles, the unit picker and the zoom controls, and the layer and master segments click through to the Layers panel and to editing that master.
       <br>Section **M** closed the two that were not: the **cursor position**, which was built and never written to, and now reports the pointer in the publication's unit *and* its scale; and §13's **preflight dot**, which was a disabled label saying "— P8". The dot lights `--ok`, `--warn` or `--danger` from the Preflight panel's last report and goes **dim** when the publication changes, because a check that is out of date is worse than none; clicking it runs one and opens the panel. It deliberately does not run a check of its own — `refreshStatusBar()` is called on every pointer move. The audit also found the panel re-running a whole-publication preflight on every `changed()` signal, which is one per keystroke; it now coalesces them.

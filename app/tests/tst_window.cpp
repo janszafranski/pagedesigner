@@ -142,6 +142,7 @@ private Q_SLOTS:
     void theStudioDocksDoNotOverlapEachOther();
     void noStudioPanelAsksForMoreWidthThanTheStudioHas();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
+    void theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn();
     void theChromeRoundTheWorkHasTheAirAskedFor();
     void aStudioGroupIsNamedAfterThePanelsItHolds();
     void theStatusBarIsTheSpecifiedStatusBar();
@@ -1292,6 +1293,146 @@ void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
     // GRAPHICartist checklist should have been making all along.
     for (QWidget *top : QApplication::topLevelWidgets())
         QVERIFY2(!qobject_cast<FloatingPanel *>(top), qPrintable(top->objectName()));
+}
+
+void TestWindow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
+{
+    // JAN-504, and it is one case because the two halves are one decision.
+    // Jan, closing JAN-361: *"I am fed up with this. Forget it and stop the
+    // 'tear off' feature... just leave it at the 'float' icon and implenent
+    // the \< icon to move the block to the left tab"*.
+    //
+    // The tear-off is `QDockWidget::DockWidgetMovable`. Three runs tried to
+    // make the window it produced land somewhere his compositor would accept,
+    // and the honest answer turned out to be that a Wayland client cannot
+    // choose — so the feature goes, and the `<` button below is the supported
+    // way to move a block instead. What this case can prove under
+    // `offscreen` is exactly the right thing for once: the flag's absence and
+    // the button's effect are both facts about this process, not about a
+    // compositor.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(!w.studioDocks().isEmpty());
+
+    for (StudioDock *group : w.studioDocks()) {
+        const QString where = group->groupName();
+        QDockWidget *dock = group->dockWidget();
+
+        // --- the tear-off, gone. Not "no drag happened" — the *feature*, which
+        // is the only thing that makes the title bar draggable at all, and
+        // which Qt also gates the ghost outline and the double-click-to-float
+        // on. Asserted as the whole flag set and not just one bit: the two that
+        // were already off (JAN-269's float, JAN-270's close) have to stay off,
+        // and a later edit that reached for `setFeatures` would be the way they
+        // came back.
+        QVERIFY2(!dock->features().testFlag(QDockWidget::DockWidgetMovable),
+                 qPrintable(where));
+        QCOMPARE(dock->features(), QDockWidget::NoDockWidgetFeatures);
+
+        // --- the left column is still *allowed*, which is what makes `<`
+        // nothing more than a button: no new docking support was needed.
+        QVERIFY2(dock->allowedAreas().testFlag(Qt::LeftDockWidgetArea), qPrintable(where));
+        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+
+        // --- and a drag on the bar does nothing at all. The press goes on the
+        // bar's own background rather than on a button, because that is where a
+        // tear-off used to start.
+        //
+        // The move is built by hand rather than with `QTest::mouseMove()`:
+        // that helper sends a move with **no buttons held**, and a dock drag is
+        // only ever started by a move that reports the left button still down.
+        // A move with the state wrong cannot start a drag whatever the features
+        // say, so a case using it would pass against the flag restored.
+        QWidget *bar = group->titleBar();
+        const QPoint grab(bar->width() / 2, bar->height() / 2);
+        const QPoint to = grab + QPoint(-220, 40);
+        QTest::mousePress(bar, Qt::LeftButton, Qt::NoModifier, grab);
+        QMouseEvent drag(QEvent::MouseMove, QPointF(to), QPointF(bar->mapToGlobal(to)),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bar, &drag);
+        QApplication::processEvents();
+        QVERIFY2(!dock->isFloating(), qPrintable(where));
+        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, to);
+        QApplication::processEvents();
+        QVERIFY2(!dock->isFloating(), qPrintable(where));
+        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        QVERIFY2(!dock->isWindow(), qPrintable(where));
+
+        // --- nor does a double-click, which Qt answers with a float of its
+        // own when Movable and Floatable are both on.
+        QTest::mouseDClick(bar, Qt::LeftButton, Qt::NoModifier, grab);
+        QApplication::processEvents();
+        QVERIFY2(!dock->isFloating(), qPrintable(where));
+        QVERIFY2(!dock->isWindow(), qPrintable(where));
+
+        // --- the `<`: the whole block, every tab of it, to the left column.
+        QToolButton *sideButton = group->sideButton();
+        QVERIFY2(sideButton, qPrintable(where));
+        QVERIFY2(bar->isAncestorOf(sideButton), qPrintable(where));
+        const QString rightTip = sideButton->toolTip();
+        QTabWidget *wasTabs = groupTabs(dock);
+        QVERIFY2(wasTabs, qPrintable(where));
+        const QStringList wasPanels = group->panelNames();
+        QVERIFY2(!wasPanels.isEmpty(), qPrintable(where));
+
+        sideButton->click();
+        QApplication::processEvents();
+        QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+        QCOMPARE(group->side(), Qt::LeftDockWidgetArea);
+        // The tabs went with it: the block moved, not a copy of its header.
+        QVERIFY2(groupTabs(dock) == wasTabs, qPrintable(where));
+        QCOMPARE(group->panelNames(), wasPanels);
+        QVERIFY2(dock->isVisible(), qPrintable(where));
+        QVERIFY2(!dock->isFloating(), qPrintable(where));
+        // --- and the same button now reads `>`. A control that moved the
+        // thing and went on claiming it would move it the same way is the
+        // chevron's fault from JAN-270 wearing a different hat.
+        QTRY_VERIFY2(sideButton->toolTip() != rightTip,
+                     qPrintable(QStringLiteral("%1: the side button still says \"%2\"")
+                                    .arg(where, sideButton->toolTip())));
+
+        // --- the side survives a saveState/restoreState round trip, which is
+        // the mechanism a relaunch uses: View ▸ Workspace saves this blob and
+        // the next run restores it. The docks are named `studio:<group>`, so
+        // the arrangement is addressable in it — but *verified* rather than
+        // assumed, because the whole card turns on the side being kept.
+        const QByteArray onTheLeft = w.saveState();
+        const QString leftTip = sideButton->toolTip();
+
+        sideButton->click();
+        QApplication::processEvents();
+        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        QTRY_COMPARE(sideButton->toolTip(), rightTip);
+
+        QVERIFY2(w.restoreState(onTheLeft), qPrintable(where));
+        QApplication::processEvents();
+        QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+        // The glyph came back with it. `restoreState()` moves a dock without
+        // going anywhere near `setSide()`, so this is the assertion that the
+        // button follows the dock rather than its own last press.
+        //
+        // `QTRY_` and not `QCOMPARE`: the area above is layout *state* and is
+        // true the instant the blob is read, while the glyph is driven off the
+        // dock actually being moved across the window, which the layout does
+        // when it next activates. The two are a layout pass apart and only one
+        // of them is worth waiting for.
+        QTRY_COMPARE(sideButton->toolTip(), leftTip);
+
+        // Put it back for the group after this one, so each is measured from
+        // the window's own starting arrangement.
+        sideButton->click();
+        QApplication::processEvents();
+        QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+    }
+
+    // Nothing in any of that became a desktop window — the JAN-269 assertion,
+    // restated here because dropping Movable is also the last way a Studio
+    // group could have reached Qt's own floating path.
+    for (StudioDock *group : w.studioDocks())
+        QVERIFY(!group->dockWidget()->isWindow());
 }
 
 void TestWindow::theChromeRoundTheWorkHasTheAirAskedFor()

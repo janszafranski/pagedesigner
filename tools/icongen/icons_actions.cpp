@@ -259,6 +259,22 @@ void addActions(Table& t)
     A(t, "act-expand", "Expand", "Open this section again.",
       {p("b", "M3.5 6 8 10.5 12.5 6")});
 
+    // JAN-504's pair: send this whole group to the other side of the window.
+    // Jan asked for them as `<` and `>` and that is what the accent is, but a
+    // bare chevron is not enough on its own — it would be the collapse chevron
+    // above turned on its side, sitting two buttons along from it on the same
+    // bar, which is the identical-silhouette trap docs/ICONS.md §6 says lint
+    // cannot catch. So the base tone is the **wall the block is going to**: a
+    // filled bar down the destination edge, which is also what makes the icon
+    // read in high contrast once the accent is dropped.
+    A(t, "act-send-left", "Move to the Left",
+      "Move this section to the left of the window.",
+      {r("bf", 2, 2, 2, 12), p("a", "M12.5 3.5 7.5 8 12.5 12.5")});
+
+    A(t, "act-send-right", "Move to the Right",
+      "Move this section to the right of the window.",
+      {r("bf", 12, 2, 2, 12), p("a", "M3.5 3.5 8.5 8 3.5 12.5")});
+
     A(t, "act-open-user-guide", "Open User Guide", "Open the full user guide.",
       {p("b", "M8 4.4C6.4 2.6 3.9 2.4 1.6 3v9.4c2.3-.6 4.8-.4 6.4 1.4"),
        p("b", "M8 4.4c1.6-1.8 4.1-2 6.4-1.4V12.4c-2.3-.6-4.8-.4-6.4 1.4"),

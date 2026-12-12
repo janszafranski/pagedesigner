@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMainWindow>
 #include <QMouseEvent>
 #include <QTabBar>
 #include <QTabWidget>
@@ -58,10 +59,13 @@ QString join()
 }
 
 /** How many items the title bar's layout has gaps between: the label, the
- *  stretch, and the three buttons. Spelled out because `headerRoom()` has to
- *  subtract them before the label has been laid out even once. */
-constexpr int kHeaderGaps = 4;
-constexpr int kHeaderButtons = 3;
+ *  stretch, and the four buttons. Spelled out because `headerRoom()` has to
+ *  subtract them before the label has been laid out even once. Four since
+ *  JAN-504 added the side button: a count left at three would budget the header
+ *  one button's width more than it has, and `fitted()` would put a panel name
+ *  in the label that does not fit the bar. */
+constexpr int kHeaderGaps = 5;
+constexpr int kHeaderButtons = 4;
 
 /** §12.1's floor for a float: small enough to park a tool column in a corner,
  *  big enough that the title bar is not the whole panel. */
@@ -358,6 +362,21 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     h->addWidget(m_title);
     h->addStretch(1);
 
+    // §12.2's side, and it comes first because it is the one that answers
+    // "where is this block" rather than "what is it doing". Its icon and its
+    // tooltip are set by `applySideButton()` below, from the side the dock is
+    // actually on — the dock has already been added to an area by the time
+    // `buildStudio()` constructs this, so there is a real answer to read.
+    m_sideButton = headerButton(QStringLiteral("act-send-left"),
+                                tr("Move this section to the left of the window"),
+                                m_titleBar);
+    m_sideButton->setObjectName(QStringLiteral("dockSide:%1").arg(m_name));
+    connect(m_sideButton, &QToolButton::clicked, this, [this] {
+        setSide(side() == Qt::LeftDockWidgetArea ? Qt::RightDockWidgetArea
+                                                 : Qt::LeftDockWidgetArea);
+    });
+    h->addWidget(m_sideButton);
+
     m_floatButton = headerButton(QStringLiteral("act-float"),
                                  tr("Float this panel over the page"), m_titleBar);
     m_floatButton->setObjectName(QStringLiteral("dockFloat:%1").arg(m_name));
@@ -392,6 +411,73 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
         connect(bar, &QTabBar::currentChanged, this, &StudioDock::refreshHeaderName);
     }
     refreshHeaderName();
+
+    // The side button has to follow the dock rather than only the press that
+    // moved it: a restored layout puts a group back on whichever column it was
+    // saved with without going anywhere near `setSide()`, so a button that
+    // updated itself there alone would come up reading `<` on a group already
+    // on the left (JAN-504's "the side survives a relaunch"). `eventFilter()`
+    // says why the dock's own move is watched as well.
+    m_dock->installEventFilter(this);
+    connect(m_dock, &QDockWidget::dockLocationChanged, this,
+            [this] { applySideButton(); });
+    applySideButton();
+}
+
+QMainWindow *StudioDock::window() const
+{
+    return qobject_cast<QMainWindow *>(m_dock->parentWidget());
+}
+
+Qt::DockWidgetArea StudioDock::side() const
+{
+    QMainWindow *host = window();
+    return host ? host->dockWidgetArea(m_dock) : Qt::NoDockWidgetArea;
+}
+
+void StudioDock::setSide(Qt::DockWidgetArea area)
+{
+    QMainWindow *host = window();
+    if (!host || !m_dock->allowedAreas().testFlag(area) || area == side())
+        return;
+
+    // A float has no column to be moved between, so "send this block left"
+    // means dock it first and then send it. Which is also what somebody
+    // pressing `<` on a floating group's empty slot would mean by it.
+    if (isFloating())
+        setFloating(false);
+
+    // `addDockWidget()` and nothing else. The dock's features are
+    // `NoDockWidgetFeatures` since JAN-504, but a feature flag gates the *user's*
+    // drag and not this call — Qt's API has always been able to move a dock the
+    // mouse cannot.
+    //
+    // No `tabifyDockWidget()` on arrival, deliberately. §11.1 stacks the
+    // Studio's groups down a column and Jan calls that column "the right tab"
+    // (JAN-361, *"the black gaps between the sections on the right tab"*), so
+    // "move the block to the left tab" is the left **column** — and a block
+    // that tabbed itself onto a neighbour on landing would mean `<` then `>`
+    // left his three sections as two plus a tab of one of them. A move you
+    // cannot undo by pressing the same button again is the shape of complaint
+    // this card exists to end.
+    host->addDockWidget(area, m_dock);
+    // The button is not touched here: it is driven off the dock, by the two
+    // notifications `eventFilter()` describes, so that a side arriving from a
+    // restored layout is handled by the same code as a side arriving from this
+    // press. One path, not two that can disagree.
+    Q_EMIT sideChanged(area);
+}
+
+void StudioDock::applySideButton()
+{
+    // It reads the side it would take you to, the way the chevron reads the
+    // state it would take you to: `<` while the group is on the right, `>`
+    // while it is on the left.
+    const bool onLeft = side() == Qt::LeftDockWidgetArea;
+    m_sideButton->setIcon(Icons::icon(onLeft ? QStringLiteral("act-send-right")
+                                             : QStringLiteral("act-send-left")));
+    m_sideButton->setToolTip(onLeft ? tr("Move this section to the right of the window")
+                                    : tr("Move this section to the left of the window"));
 }
 
 QTabBar *StudioDock::strip() const
@@ -488,6 +574,17 @@ bool StudioDock::eventFilter(QObject *watched, QEvent *e)
         m_laidOut = true;
         refreshHeaderName();
     }
+    // The dock changing column moves it across the window, and a move is the
+    // one notification a column change cannot happen without — which is why it
+    // is watched here as well as `dockLocationChanged` being connected.
+    // `restoreState()` is the case that needs both: it puts a group back on
+    // whichever side the layout was saved with, and Qt documents no promise
+    // that a restore announces itself the way `addDockWidget()` does. The glyph
+    // is cheap to recompute and wrong is not survivable — a `<` on a group
+    // already hard against the left edge is the only thing on this bar that
+    // could lie about where a press would send it.
+    if (watched == m_dock && e->type() == QEvent::Move)
+        applySideButton();
     return QObject::eventFilter(watched, e);
 }
 
