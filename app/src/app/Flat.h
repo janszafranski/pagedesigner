@@ -85,6 +85,38 @@ constexpr double ToneStep = 0.06;
  *  where a step across a large flat field stops being visible. */
 constexpr double ToneMinDL = 2.0;
 
+/** The lowest CIE L* the ladder's base is allowed to sit at, and the one
+ *  absolute lightness in a look that is otherwise entirely relative (JAN-471,
+ *  ported here by JAN-511).
+ *
+ *  A relative ladder has nothing to be relative *to* at L* 0. The step is 6% of
+ *  the way from the surface to the text, so the room a step has is proportional
+ *  to the distance left, and sRGB is at its least linear right at black: off a
+ *  pure #000000 window — which a scheme carrying only `background` still
+ *  resolves to, and which Jan runs — the first rung is +4.32 dL*, the thinnest
+ *  first rung any reference palette gets. It clears ToneMinDL, so nothing here
+ *  is broken by the look's own floor; it is simply the whole of the chrome
+ *  crowded into the bottom L* 12 of the range, which is what Jan photographed
+ *  on the launcher and called a black band.
+ *
+ *  6.0 is the smaller of the two figures measured on JAN-471, and the smaller
+ *  was taken deliberately: it is under the L* 7.07 of the Zoom dark screenshot
+ *  the whole look was measured off, so the reference image's own tone does not
+ *  move and every earlier judgement against it stays comparable. What it moves
+ *  is only the schemes darker than that screenshot — this repository's mocha
+ *  fixture 3.64 -> 9.26, and pure black 0.00 -> 11.76. Every light scheme comes
+ *  out byte-identical, because none of them can enter the clamp. */
+constexpr double LadderMinLStar = 6.0;
+
+/** How many tone-steps the ladder's base may take to clear LadderMinLStar.
+ *
+ *  One is enough on every dark reference palette; pure black takes two, and a
+ *  low-contrast near-black scheme (grey text on black) takes three. Four is the
+ *  whole ladder and one more, as for the desk — and a scheme that cannot clear
+ *  L* 6 inside four steps is a scheme whose text is nearly the colour of its
+ *  window, where no amount of stepping buys a visible surface. */
+constexpr int LadderMaxLift = 4;
+
 /** Minimum CIE L* between the desk and the paper on it: the page edge.
  *
  *  Four times ToneMinDL, and argued rather than picked (JAN-217). The page edge
@@ -186,8 +218,35 @@ int pill(int px);
  *  measures with. */
 QColor step(const QColor &base, int n, const QColor &toward);
 
-/** `step` off @a pal's Window, toward its WindowText — the ladder's own rungs,
- *  which are 0, 1 and 2. */
+/** The tone the ladder's rungs are counted off: @a pal's Window, floored at the
+ *  dark end of the range (JAN-471, ported by JAN-511).
+ *
+ *  Every ladder surface in this look resolves its fill through `tone` or through
+ *  `DesktopTheme::overridesFor`'s rungs, which both count their steps from here.
+ *  So this is the one place the dark end of the range can be answered, and
+ *  answering it here is what makes the fix a *ladder* fix: the base moves and
+ *  the rungs move with it, keeping the 6% spacing they were designed with.
+ *  Lifting one surface instead — a header taken from `tone(level - 1)` to
+ *  `tone(level + 1)`, which is the shape JAN-471 started as — trebles that one
+ *  gap and makes that surface the odd one out, on the light schemes as much as
+ *  the dark.
+ *
+ *  A window already clear of LadderMinLStar is handed straight back, byte for
+ *  byte, which is every light scheme exactly.
+ *
+ *  The desk is **not** counted off this, and that is not an oversight: it is
+ *  derived from the document it holds rather than from the ladder
+ *  (`deskColour`), and the seam is derived off the chrome the band is cut into
+ *  (`seamColour`). Flooring the ladder widens the gap between the desk and the
+ *  panel beside it and closes none, and it leaves both of those byte-for-byte
+ *  where JAN-208, JAN-217 and JAN-461 settled them. */
+QColor ladderBase(const QPalette &pal);
+
+/** `step` off `ladderBase(pal)`, toward @a pal's WindowText — the ladder's own
+ *  rungs, which are 0, 1 and 2.
+ *
+ *  Off the floored base and not off the raw window since JAN-511, so that a
+ *  near-black scheme's chrome is a ladder rather than a black band. */
 QColor tone(const QPalette &pal, int n);
 
 /** CIE L* of a colour: 0 for black, 100 for white.

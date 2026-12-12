@@ -130,8 +130,10 @@ void Ruler::paintEvent(QPaintEvent *)
     // JAN-509: `--surface-toolbar` and not `--surface-chrome`. Jan, on the
     // installed window: *"change the black bits on the ruler to the same colour
     // grey"* as the icon bars he had just asked to be darker. `--surface-chrome`
-    // is the window's own field — L0, which on his scheme is the #0d0d0d the
-    // menu bar wears — so the ruler block was reading as a black band let into
+    // is the window's own field — L0, which on his scheme is the near-black the
+    // menu bar wears (#0d0d0d then, #1a1a1a since JAN-511 floored the ladder's
+    // base; the bottom rung either way) — so the ruler block was reading as a
+    // black band let into
     // the chrome between the bars above it and the desk below. It is the same
     // kind of surface as a bar and now it is the same token, which is the
     // literal ask and also means the two cannot drift apart again.

@@ -100,9 +100,27 @@ QColor step(const QColor &base, int n, const QColor &toward)
                   mix(base.blue(), toward.blue(), t), base.alpha());
 }
 
+QColor ladderBase(const QPalette &pal)
+{
+    const QColor window = pal.color(QPalette::Window);
+    if (lstar(window) >= LadderMinLStar)
+        return window;                      // which is every light scheme, exactly
+    const QColor text = pal.color(QPalette::WindowText);
+    QColor lifted = window;
+    for (int n = 1; n <= LadderMaxLift; ++n) {
+        lifted = step(window, n, text);
+        if (lstar(lifted) >= LadderMinLStar)
+            break;
+    }
+    // Either it cleared the floor, or four steps is as far as the ladder goes
+    // and this is the best of a scheme whose text is nearly its window; the flat
+    // guard names the palette in that case rather than this guessing further.
+    return lifted;
+}
+
 QColor tone(const QPalette &pal, int n)
 {
-    return step(pal.color(QPalette::Window), n, pal.color(QPalette::WindowText));
+    return step(ladderBase(pal), n, pal.color(QPalette::WindowText));
 }
 
 double lstar(const QColor &col)
