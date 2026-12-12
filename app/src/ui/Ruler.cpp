@@ -127,7 +127,18 @@ int Ruler::minorDivisions() const
 void Ruler::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    p.fillRect(rect(), token("surface-chrome", QColor("#eef1f4")));
+    // JAN-509: `--surface-toolbar` and not `--surface-chrome`. Jan, on the
+    // installed window: *"change the black bits on the ruler to the same colour
+    // grey"* as the icon bars he had just asked to be darker. `--surface-chrome`
+    // is the window's own field — L0, which on his scheme is the #0d0d0d the
+    // menu bar wears — so the ruler block was reading as a black band let into
+    // the chrome between the bars above it and the desk below. It is the same
+    // kind of surface as a bar and now it is the same token, which is the
+    // literal ask and also means the two cannot drift apart again.
+    //
+    // The page extent below keeps `--surface-raised` and is the one part of
+    // this widget that is supposed to stand out.
+    p.fillRect(rect(), token("surface-toolbar", QColor("#eef1f4")));
 
     if (!m_canvas->publication())
         return;
@@ -221,11 +232,23 @@ void Ruler::paintEvent(QPaintEvent *)
             p.drawLine(QPointF(0, px), QPointF(thickness, px));
     }
 
-    p.setPen(token("border", QColor("#ced4da")));
-    if (m_orientation == Qt::Horizontal)
-        p.drawLine(0, height() - 1, width(), height() - 1);
-    else
-        p.drawLine(width() - 1, 0, width() - 1, height());
+    // JAN-509, and there is no edge drawn here any more. This widget used to
+    // close itself with a `--border` rule down its canvas-facing side, and
+    // JAN-461 kept it on the grounds that it was the only line inside the
+    // canvas's own rect. That argument does not survive the fill above moving
+    // to `--surface-toolbar`: the ruler is now the same surface as an icon bar,
+    // and JAN-503 took the rules off those (*"remove the lines around the icon
+    // bars... these are not part of a flat ui"*), so leaving this one would
+    // make the ruler the single chrome bar in the window still wearing a rule.
+    //
+    // Nothing replaces it, because nothing has to. What this line separated was
+    // the ruler from the desk, and the desk is held `Flat::DeskMinDL` off the
+    // chrome by `Flat::deskColour` — on Jan's scheme #3d3d3d against the bars'
+    // #282828, dL* 9.4, four times over the floor at which a step between two
+    // large flat fields is visible. That is spec R1's tone step doing the work
+    // it is there to do. The chrome-facing side of the block is drawn by
+    // `--region-cap`, which `MainWindow::buildCanvasArea` holds back off the
+    // ruler and which Jan asked for by name on JAN-361.
 }
 
 double Ruler::guidePositionFor(const QPointF &localPosition) const

@@ -82,12 +82,19 @@ struct DockGroup
     QString group;
     int defaultHeight = 0;
     QStringList tabs;
+    /** Which dock area §11.1's table puts the group in on a fresh profile —
+     *  `Qt::LeftDockWidgetArea` for group 4, `Qt::RightDockWidgetArea` for
+     *  groups 1–3 (JAN-509). Not an allowed-areas list: both columns stay
+     *  reachable from §12.4's `<` and `>` whatever this says. */
+    Qt::DockWidgetArea side = Qt::RightDockWidgetArea;
 };
 
-/** A panel that does not live in a dock at all — §16.7's three browsers.
- *  Assets, the Gallery and How To each want 400px and up, and three of those
- *  in the Studio dock would make it too wide for the canvas, so they open over
- *  the canvas and can be pinned. */
+/** One of §16.7's three browsers — Assets, the Gallery and How To.
+ *
+ *  They are tabs of §11.1's group 4 since JAN-509, where they were pinnable
+ *  overlays over the canvas before it. What survives the move is the one thing
+ *  this struct is still read for: each wants 400px and up, which is more than
+ *  the right-hand column has and is what sets the width of the left one. */
 struct RailPanel
 {
     QString panel;
@@ -145,7 +152,7 @@ const QVector<DockGroup> &dockGroups();
  *  Separate from `dockGroups()` because they dock along the bottom and start
  *  collapsed, not beside the canvas. */
 const QVector<DockGroup> &bottomDockGroups();
-/** §16.7's rail overlays — Assets, Gallery and How To. */
+/** §16.7's three browsers — Assets, Gallery and How To, §11.1's group 4. */
 const QVector<RailPanel> &railPanels();
 const RailPanel *railPanel(const QString &name);
 const QVector<StatusSegment> &statusBar();

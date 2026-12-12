@@ -152,7 +152,7 @@ landed with `P9`.
       group a **desktop window**: a Wayland client cannot position one of
       those, so on Jan's Hyprland the panel was tiled beside the publication
       and its title bar could not be dragged a pixel. It is now a frameless
-      **child of the canvas area** — a sibling of the rail overlays above,
+      **child of the canvas area** — for the reason §12.1 records,
       which were already built that way — and the flag is off across the whole
       window. §12.3's collapse had **no control at all**: each group now
       carries a chevron on a title bar of our own, `^` open and `v` shrunk, on
@@ -243,10 +243,10 @@ of their own.
 | Text Styles | P3 | paragraph and character styles |
 | Fonts | P3 | installed fonts, recent, favourites, in-situ preview on hover |
 | Character / Paragraph | P3 | full text property control |
-| Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles — a rail overlay (§16.7) |
+| Assets | P9 | asset browser: pictures, graphics, backgrounds, frames, styles — a tab of §11.1's left-hand group 4 (§16.7) |
 | Images | P5 | every picture in the publication: relink, embed, extract, report |
-| Gallery | P9 | ready-made logos, flashes, picture frames — a rail overlay |
-| How To | P9 | task-oriented help feed, with a Do It that runs the command — a rail overlay |
+| Gallery | P9 | ready-made logos, flashes, picture frames — a tab of group 4 |
+| How To | P9 | task-oriented help feed, with a Do It that runs the command — a tab of group 4 |
 
 ## B. Tools toolbar — complete tool list
 
@@ -773,7 +773,7 @@ the theme layouts over them, `PagePlusPack.{h,cpp}` the 698, and
 services — `Options` the preferences, `Fonts` the bundled typefaces, `Session`
 autosave and workspace layouts, `Update` Check for Updates, `Collection` the
 guides and the siblings. The surfaces are **`ui/StartupAssistant.cpp`**
-(§14.1), **`ui/AssetPanels.cpp`** (§16.7's three rail overlays),
+(§14.1), **`ui/AssetPanels.cpp`** (§16.7's three browsers, §11.1's group 4),
 **`ui/AppDialogs.cpp`** (§14.26, §14.20, §14.25 and the small ones) and
 **`ui/MainWindowApp.cpp`** (the Help menu, the Window menu, the workspace
 layouts and the Insert items sections A, C and E left to this phase).

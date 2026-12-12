@@ -20,53 +20,6 @@ class Publication;
 class UndoStack;
 }
 
-/** The chrome §16.7 specifies: a browser that opens **over** the canvas rather
- *  than in the Studio dock, and can be pinned.
- *
- *  Three browsers each wanting 400px and up cannot live in the Studio dock
- *  without making it too wide for the canvas, which is the decision §16.7
- *  records and the one GRAPHICartist made for its Images panel. So this is a
- *  frameless panel laid over the canvas area, anchored to its right edge, with
- *  a title, a pin toggle and a close button.
- *
- *  **Pinned is about what happens after you use it.** Unpinned, the panel
- *  closes when you insert something — which is right, because you asked for
- *  one logo and then want the page back. Pinned, it stays, which is right when
- *  you are placing twenty. That is what the pin means in PagePlus and it is
- *  the only behaviour worth having.
- */
-class RailOverlay : public QFrame
-{
-    Q_OBJECT
-
-public:
-    /** @a over is the widget the overlay covers — the canvas area. @a name is
-     *  the panel's name in UI spec §11.3, which is also where its width comes
-     *  from. */
-    RailOverlay(QWidget *over, const QString &name, QWidget *content);
-
-    bool isPinned() const;
-    void setPinned(bool pinned);
-    QWidget *content() const { return m_content; }
-    QString name() const { return m_name; }
-
-    /** Show it, laid over the right-hand edge of what it covers. */
-    void reveal();
-    /** What an insertion calls: closes unless pinned. */
-    void usedOnce();
-
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
-private:
-    void layOut();
-
-    QString m_name;
-    QWidget *m_over = nullptr;
-    QWidget *m_content = nullptr;
-    QToolButton *m_pin = nullptr;
-};
-
 /** The **Assets** panel — the Asset Browser (`X9` p. 36, UI spec §11.3).
  *
  *  The seven categories, a grid of 72px cells, a search box across packs and

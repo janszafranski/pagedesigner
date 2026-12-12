@@ -38,6 +38,7 @@
 #include <QEventLoop>
 #include <QClipboard>
 #include <QDir>
+#include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -310,19 +311,21 @@ QImage MainWindow::screenshot(const QString &surface)
     return grab().toImage();
 }
 
-// ------------------------------------------------------------- rail overlays
+// --------------------------------------------------------- the asset panels
 
-void MainWindow::buildRailOverlays()
+// JAN-509 moved these three out of an overlay over the canvas and into §11.1's
+// group 4, the left-hand column — so `buildStudio()` constructs them with the
+// other eighteen and this is only the wiring. It stays a pass of its own
+// because every connect below reaches for a dialog, an action or the undo
+// stack, none of which exists when the dock is built.
+void MainWindow::wireAssetPanels()
 {
-    if (!m_canvasArea)
+    if (!m_assetsPanel || !m_galleryPanel || !m_howToPanel)
         return;
 
-    m_assetsPanel = new AssetsPanel(m_canvasArea);
-    m_assetsOverlay = new RailOverlay(m_canvasArea, QStringLiteral("Assets"), m_assetsPanel);
     connect(m_assetsPanel, &AssetsPanel::inserted, this, [this](const QStringList &ids) {
         if (m_canvas)
             m_canvas->setSelection(ids);
-        m_assetsOverlay->usedOnce();
         showHint(QStringLiteral("Inserted. Drag it where you like; Ctrl+Z puts it back."));
     });
     connect(m_assetsPanel, &AssetsPanel::addToMyDesignsRequested, this, [this] {
@@ -373,20 +376,13 @@ void MainWindow::buildRailOverlays()
         showHint(QStringLiteral("Kept in this publication — it travels with the file."));
     });
     // The same method the Insert menu item calls, because the Python app's two
-    // routes are two ways into one generator and not two features. An
-    // unpinned overlay closes after it, as an insertion does.
-    connect(m_assetsPanel, &AssetsPanel::aiImageRequested, this, [this] {
-        createPictureWithAiDialog();
-        m_assetsOverlay->usedOnce();
-    });
+    // routes are two ways into one generator and not two features.
+    connect(m_assetsPanel, &AssetsPanel::aiImageRequested, this,
+            [this] { createPictureWithAiDialog(); });
 
-    m_galleryPanel = new GalleryPanel(m_canvasArea);
-    m_galleryOverlay =
-        new RailOverlay(m_canvasArea, QStringLiteral("Gallery"), m_galleryPanel);
     connect(m_galleryPanel, &GalleryPanel::inserted, this, [this](const QStringList &ids) {
         if (m_canvas)
             m_canvas->setSelection(ids);
-        m_galleryOverlay->usedOnce();
         showHint(QStringLiteral("Inserted as a group. Ungroup it to edit one part."));
     });
     connect(m_galleryPanel, &GalleryPanel::addYourOwnRequested, this, [this] {
@@ -415,8 +411,6 @@ void MainWindow::buildRailOverlays()
         m_galleryPanel->refresh();
     });
 
-    m_howToPanel = new HowToPanel(m_canvasArea);
-    m_howToOverlay = new RailOverlay(m_canvasArea, QStringLiteral("How To"), m_howToPanel);
     connect(m_howToPanel, &HowToPanel::runRequested, this, [this](const QString &id) {
         if (QAction *action = m_actions.value(id)) {
             if (action->isEnabled())
@@ -428,57 +422,71 @@ void MainWindow::buildRailOverlays()
             action->trigger();
     });
 
-    // §16.7's three are panels of the 21 like any other, so View ▸ Studio
-    // lists them beside the eighteen in the docks. They have no tab strip, so
-    // showing one is showing the overlay.
-    struct OverlayPanel
-    {
-        const char *id;
-        RailOverlay *overlay;
-        QWidget *panel;
-    };
-    const OverlayPanel overlays[] = {
-        {"assets", m_assetsOverlay, m_assetsPanel},
-        {"gallery", m_galleryOverlay, m_galleryPanel},
-        {"how-to", m_howToOverlay, m_howToPanel},
-    };
-    for (const OverlayPanel &one : overlays) {
-        if (!one.overlay || !one.panel)
+    // Nothing registers a `PanelSite` here any more. These three used to have
+    // no tab strip, so "show the Assets panel" meant "show the overlay" and
+    // the site had to be written by hand with a null `tabs`. They are group 4's
+    // tabs now, so `buildStudio()`'s own `rememberPanelSite()` has already
+    // filed all three the way it files the other eighteen — including naming
+    // each widget `panel:<id>` — and View ▸ Studio needs no special case for
+    // them at all. That is the simplification the move buys (JAN-509).
+}
+
+/** Put a Studio group back on the side §11.1 gives it if a restored layout did
+ *  not place it at all.
+ *
+ *  **JAN-509's migration, and it is not optional.** `QMainWindow::saveState()`
+ *  writes a blob keyed on the dock widgets' object names, and `restoreState()`
+ *  rebuilds the dock layout from *that list* — a dock the blob has never heard
+ *  of is taken out of the layout and left in no area at all. Group 4 did not
+ *  exist when any layout now on Jan's disk was saved, so restoring one of his
+ *  own arrangements would hand him back the three right-hand groups and the
+ *  empty left edge he has been complaining about, with the new column built
+ *  and invisible.
+ *
+ *  Only groups the restore *failed* to place are touched, which is what makes
+ *  this a migration and not an override: a layout that does carry group 4 — or
+ *  that deliberately has it on the right because §12.4's `>` put it there —
+ *  restores exactly as saved. `dockWidgetArea()` returns
+ *  `Qt::NoDockWidgetArea` for a dock the layout is not holding, and that is
+ *  the whole test. */
+void MainWindow::migrateDockAreas()
+{
+    for (QDockWidget *dock : findChildren<QDockWidget *>()) {
+        if (!dock->objectName().startsWith(QLatin1String("studio:")))
             continue;
-        one.panel->setObjectName(QStringLiteral("panel:%1").arg(QLatin1String(one.id)));
-        const UiSpec::Panel *spec = UiSpec::panel(QString::fromLatin1(one.id));
-        PanelSite site;
-        site.page = one.panel;
-        site.overlay = one.overlay;
-        site.name = spec ? spec->name : QString::fromLatin1(one.id);
-        site.icon = spec ? spec->tabIcon : QString();
-        m_panelSites.insert(QString::fromLatin1(one.id), site);
+        const QVariant side = dock->property("studioSide");
+        if (!side.isValid() || dock->isFloating())
+            continue;
+        if (dockWidgetArea(dock) != Qt::NoDockWidgetArea)
+            continue;
+        addDockWidget(Qt::DockWidgetArea(side.toInt()), dock);
+        dock->show();
     }
 }
 
 void MainWindow::showAssets(Asset::Category category)
 {
-    if (!m_assetsOverlay)
+    if (!m_assetsPanel)
         return;
     m_assetsPanel->setPublication(m_publication, m_undo);
     m_assetsPanel->setSelection(m_canvas ? m_canvas->selection() : QStringList());
     m_assetsPanel->showCategory(category);
-    m_assetsOverlay->reveal();
+    raisePanel(QStringLiteral("assets"));
 }
 
 void MainWindow::showGallery(Asset::GalleryCategory category)
 {
-    if (!m_galleryOverlay)
+    if (!m_galleryPanel)
         return;
     m_galleryPanel->setPublication(m_publication, m_undo);
     m_galleryPanel->showCategory(category);
     m_galleryPanel->refresh();
-    m_galleryOverlay->reveal();
+    raisePanel(QStringLiteral("gallery"));
 }
 
 void MainWindow::showHowTo(const QString &topicId)
 {
-    if (!m_howToOverlay)
+    if (!m_howToPanel)
         return;
     QStringList live;
     for (const QString &id : m_implemented)
@@ -486,7 +494,7 @@ void MainWindow::showHowTo(const QString &topicId)
     m_howToPanel->setLiveActions(live);
     if (!topicId.isEmpty())
         m_howToPanel->showTopic(topicId);
-    m_howToOverlay->reveal();
+    raisePanel(QStringLiteral("how-to"));
 }
 
 // --------------------------------------------------------- Startup Assistant
@@ -884,6 +892,7 @@ void MainWindow::applyWorkspaceLayout(const QString &name)
             restoreGeometry(layout.geometry);
         if (!layout.state.isEmpty())
             restoreState(layout.state);
+        migrateDockAreas();
     }
 
     m_workspaceLayout = name;
@@ -1414,7 +1423,11 @@ void MainWindow::refreshAppActions()
                              : QStringLiteral("Update Available"));
     }
 
-    if (m_assetsPanel && m_assetsOverlay && m_assetsOverlay->isVisible())
+    // The Assets panel applies a Styles asset to what is selected, so it has
+    // to be told. Only when it is actually on show: it is a tab of group 4 now
+    // rather than an overlay (JAN-509), so the question is whether its tab is
+    // the current one and not whether a floating panel is visible.
+    if (m_assetsPanel && isPanelVisible(QStringLiteral("assets")))
         m_assetsPanel->setSelection(m_canvas ? m_canvas->selection() : QStringList());
 }
 

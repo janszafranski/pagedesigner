@@ -719,7 +719,8 @@ QLabel#hintBar {
  * to the left (below, `#canvasArea`, and since JAN-503 that is the whole of
  * what is drawn there: the context bar's own seam and the Tools rail's are
  * gone), the Studio dock's own band to the right, the status bar's top below —
- * and the only line inside the canvas's own rect is the ruler's, which keeps it
+ * and since JAN-509 there is no line inside the canvas's own rect either: the
+ * ruler's was the last one and it went when the ruler took the bars' own grey
  * (`ui/Ruler.cpp`). An outline here on top of those was the doubled edge Jan
  * marked up. */
 CanvasView {

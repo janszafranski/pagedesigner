@@ -33,7 +33,7 @@ class QToolButton;
  *  StudioDock's float host is where the parent comes from. Measured on Jan's
  *  Hyprland; GRAPHICartist hit the same wall first (JAN-269).
  *
- *  `RailOverlay` in `ui/AssetPanels.h` is the same decision taken earlier for
+ *  §12.1's Rail state was the same decision taken earlier for
  *  §12.1's Rail state, and this is its sibling.
  *
  *  The panel body is not rebuilt to float. The same widget is moved out of the

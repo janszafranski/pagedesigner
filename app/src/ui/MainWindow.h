@@ -25,7 +25,6 @@ class AssetsPanel;
 class CanvasView;
 class GalleryPanel;
 class HowToPanel;
-class RailOverlay;
 class ChartDataPanel;
 class ChartsPanel;
 class InkColourPanel;
@@ -185,13 +184,13 @@ private:
         /** The widget the tab strip holds: the panel, or the scroll area it
          *  is wrapped in. */
         QWidget *page = nullptr;
-        /** The strip it belongs to, or nullptr for one of §16.7's three
-         *  overlays. */
+        /** The strip it belongs to. Always set since JAN-509 — §16.7's
+         *  three were the only panels that had no strip, and they are
+         *  §11.1 group 4's tabs now. */
         QTabWidget *tabs = nullptr;
         int index = 0;
         QString name;
         QString icon;
-        RailOverlay *overlay = nullptr;
     };
     void rememberPanelSite(const UiSpec::Panel *panel, const QString &name, QWidget *page,
                            QTabWidget *tabs, int index);
@@ -457,16 +456,24 @@ private:
     Out::Job defaultJob() const;
 
     // --- assets, templates and the way in (section K, `P9`; MainWindowApp.cpp)
-    /** The Help menu, the Startup Assistant, the three rail overlays, the
+    /** The Help menu, the Startup Assistant, the three asset browsers, the
      *  Options dialog, the Resource Manager, BookPlus, the Window menu, the
      *  workspace layouts and the Insert items section E left to this phase.
      *  Its own method for the same reason the text, object, picture, content,
      *  colour and output ones are: a menu's worth of commands is its own
      *  subject. */
     void connectAppActions();
-    /** Build the three rail overlays over the canvas area. Called from
-     *  buildCanvasArea(), because they are laid over what it builds. */
-    void buildRailOverlays();
+    /** Wire §11.1 group 4's three asset browsers. `buildStudio()` builds
+     *  them with the other eighteen panels; this is a separate pass only
+     *  because their connects reach for actions and dialogs that do not exist
+     *  until the menus are up (JAN-509). */
+    void wireAssetPanels();
+    /** Bring the panel @a id to the front of whichever group holds it. */
+    void raisePanel(const QString &id);
+    /** Put every Studio group back on the side §11.1 gives it if a restored
+     *  layout left it with none — the migration JAN-509's group 4 needs for a
+     *  profile whose saved blob predates it. */
+    void migrateDockAreas();
     /** Put the Insert and View items this phase owns in step with what is
      *  selected and what is open. */
     void refreshAppActions();
@@ -530,17 +537,21 @@ public:
     /** The group of that name, or null. */
     StudioDock *studioDock(const QString &group) const;
     /** The canvas and its two rulers as one widget — what §12.1's floats and
-     *  §12.1's rail overlays are laid over and clamped to. Both are children
-     *  of it rather than windows of their own (JAN-269). */
+     *  §12.1's float is laid over and clamped to — a child of it rather than
+     *  a window of its own (JAN-269). */
     QWidget *canvasArea() const { return m_canvasArea; }
 
-    /** The three overlays, for the test. */
-    RailOverlay *assetsOverlay() const { return m_assetsOverlay; }
-    RailOverlay *galleryOverlay() const { return m_galleryOverlay; }
-    RailOverlay *howToOverlay() const { return m_howToOverlay; }
+    /** §11.1 group 4's three, for the test. */
     AssetsPanel *assetsPanel() const { return m_assetsPanel; }
     GalleryPanel *galleryPanel() const { return m_galleryPanel; }
     HowToPanel *howToPanel() const { return m_howToPanel; }
+    /** Whether the panel @a id is on its group's tab strip, for the test.
+     *
+     *  These three used to be asked `overlay->isVisible()`, which is the one
+     *  thing that stopped working when JAN-509 made them docked tabs: a tab is
+     *  "visible" by being *on the strip*, and the dock around it is shown or
+     *  hidden as a whole. */
+    bool isPanelVisibleForTest(const QString &id) const { return isPanelVisible(id); }
 
     /** Every open window, oldest first — what the Window menu acts on. */
     static QList<MainWindow *> openWindows();
@@ -674,9 +685,6 @@ private:
     AssetsPanel *m_assetsPanel = nullptr;
     GalleryPanel *m_galleryPanel = nullptr;
     HowToPanel *m_howToPanel = nullptr;
-    RailOverlay *m_assetsOverlay = nullptr;
-    RailOverlay *m_galleryOverlay = nullptr;
-    RailOverlay *m_howToOverlay = nullptr;
     /** §12's Studio groups, in the order §11 lists them. */
     QList<StudioDock *> m_studioDocks;
     /** The autosave timer, and the key this window's recovery copy is kept

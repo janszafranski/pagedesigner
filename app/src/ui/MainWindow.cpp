@@ -251,9 +251,10 @@ MainWindow::MainWindow(QWidget *parent)
     buildToolsRail();
     buildStudio();
     buildStatusBar();
-    // §16.7's three browsers lie over the canvas area, so they are built after
-    // it and after the Studio they are deliberately not in.
-    buildRailOverlays();
+    // §11.1 group 4's three browsers are built by buildStudio() with the other
+    // eighteen panels; only their wiring waits until here, because it reaches
+    // for actions and dialogs the menus above have just created (JAN-509).
+    wireAssetPanels();
 
     connectActions();
     markUnimplemented();
@@ -1907,7 +1908,23 @@ void MainWindow::buildToolsRail()
                 connect(a, &QAction::triggered, this, [this, memberId] { setTool(memberId); });
             }
             b->setMenu(menu);
-            b->setPopupMode(QToolButton::DelayedPopup);
+            // JAN-509, and `DelayedPopup` was the whole of what was wrong. Jan
+            // has asked three times for *"the left icons that have flyouts to
+            // ACTUALLY HAVE FLYOUTS"*, and every member of every flyout has
+            // been built and wired from here the entire time — including this
+            // slot's 24 live Smart Shapes. What he could not do was open one:
+            // `DelayedPopup` shows a menu only after a press-and-hold and draws
+            // **no indicator at all**, so the button looked like the plain ones
+            // beside it and a click just picked the tool.
+            //
+            // `MenuButtonPopup` splits it in two without changing either half's
+            // behaviour: the icon keeps the `clicked` connect below and stays
+            // click-to-pick, and the arrow section is a flyout that opens on one
+            // click and can be *seen* to be there. It is also how PagePlus drew
+            // it. `ModernStyle::pixelMetric` gives the arrow the button's own
+            // padding so the icon still draws at `--icon` in a rail whose width
+            // is pinned.
+            b->setPopupMode(QToolButton::MenuButtonPopup);
         }
 
         const QString id = slot.id;
@@ -2139,6 +2156,21 @@ void MainWindow::buildStudio()
                 connect(m_schemesPanel, &SchemesPanel::editSchemeRequested, this,
                         [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
                 built = m_schemesPanel;
+            } else if (name == QLatin1String("Assets")) {
+                // §11.1's group 4, which is JAN-509's left-hand column. These
+                // three are *constructed* here, with the other eighteen, and
+                // wired in `wireAssetPanels()` after the window has its menus:
+                // their connects reach for actions and dialogs that do not
+                // exist yet at this point in the constructor. That is the only
+                // reason the wiring is not inline like every branch above it.
+                m_assetsPanel = new AssetsPanel(tabs);
+                built = m_assetsPanel;
+            } else if (name == QLatin1String("Gallery")) {
+                m_galleryPanel = new GalleryPanel(tabs);
+                built = m_galleryPanel;
+            } else if (name == QLatin1String("How To")) {
+                m_howToPanel = new HowToPanel(tabs);
+                built = m_howToPanel;
             }
             if (!built) {
                 auto *page = new QWidget(tabs);
@@ -2219,7 +2251,18 @@ void MainWindow::buildStudio()
         groupLayout->addWidget(tabs);
 
         dock->setWidget(groupBody);
-        addDockWidget(Qt::RightDockWidgetArea, dock);
+        // §11.1's Side column, and before JAN-509 this was `Right` written out
+        // for every group. The left area has been in `setAllowedAreas` above
+        // the whole time and `StudioDock::setSide()` has moved a group into it
+        // since JAN-504 — what was missing was a group that *starts* there, so
+        // a fresh profile came up with an empty left edge and Jan went on
+        // asking for "the (still not there) left tab".
+        //
+        // `dock->setProperty` keeps the side on the widget, because
+        // `migrateDockAreas()` has to know where a group belongs after a
+        // restored layout that predates it has had its say.
+        dock->setProperty("studioSide", int(group.side));
+        addDockWidget(group.side, dock);
         // §12.1's float and §12.3's collapse, on a title bar of our own. The
         // canvas area is the float host and not the window: a float is a child
         // widget there, for the reason StudioDock.h sets out at length.
@@ -2234,10 +2277,33 @@ void MainWindow::buildStudio()
     // resizing the docks behind its back: a QDockWidget in a main window is
     // laid out by QMainWindowLayout, so a resize() on one is either ignored or
     // leaves the layout holding a geometry it did not choose.
-    if (!docks.isEmpty()) {
-        const int width = Tokens::px(QStringLiteral("region-studio"), 320);
-        resizeDocks(docks, QList<int>(docks.size(), width), Qt::Horizontal);
-        resizeDocks(docks, heights, Qt::Vertical);
+    //
+    // A column at a time since JAN-509, because the two are not the same
+    // width: `--region-studio` is what §11.1 pins the right-hand property
+    // panels to, and the left column is as wide as the widest browser in it
+    // asks for in §11.1's third table — which is the one number that entry
+    // still exists to carry. Splitting the vertical pass the same way is not
+    // strictly needed, but a `resizeDocks` whose list spans two dock areas is
+    // asking one layout about another's slack, and the heights are per column
+    // anyway.
+    const int studio = Tokens::px(QStringLiteral("region-studio"), 320);
+    int browser = 0;
+    for (const UiSpec::RailPanel &p : UiSpec::railPanels())
+        browser = qMax(browser, p.defaultWidth);
+    for (const Qt::DockWidgetArea side : {Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea}) {
+        QList<QDockWidget *> column;
+        QList<int> columnHeights;
+        for (int i = 0; i < docks.size(); ++i) {
+            if (Qt::DockWidgetArea(docks.at(i)->property("studioSide").toInt()) == side) {
+                column.append(docks.at(i));
+                columnHeights.append(heights.at(i));
+            }
+        }
+        if (column.isEmpty())
+            continue;
+        const int width = side == Qt::LeftDockWidgetArea && browser > 0 ? browser : studio;
+        resizeDocks(column, QList<int>(column.size(), width), Qt::Horizontal);
+        resizeDocks(column, columnHeights, Qt::Vertical);
     }
 
     buildBottomDock();
@@ -2926,21 +2992,37 @@ void MainWindow::rememberPanelSite(const UiSpec::Panel *panel, const QString &na
 bool MainWindow::isPanelVisible(const QString &id) const
 {
     const PanelSite site = m_panelSites.value(id);
-    if (site.overlay)
-        return site.overlay->isVisible();
     if (site.tabs && site.page)
         return site.tabs->indexOf(site.page) >= 0;
     return false;
 }
 
+/** Bring a panel to the front of whichever group holds it: show the tab if it
+ *  has been closed, make it current, and show and raise the dock.
+ *
+ *  JAN-509. The three asset browsers used to answer Insert ▸ Asset and friends
+ *  with `RailOverlay::reveal()`, and a docked tab has no equivalent single
+ *  call — `setPanelVisible()` raises the dock only when it is *re-adding* a
+ *  closed tab, which is the case this is not. */
+void MainWindow::raisePanel(const QString &id)
+{
+    if (!isPanelVisible(id))
+        setPanelVisible(id, true);
+    const PanelSite site = m_panelSites.value(id);
+    if (!site.tabs || !site.page)
+        return;
+    const int at = site.tabs->indexOf(site.page);
+    if (at >= 0)
+        site.tabs->setCurrentIndex(at);
+    if (QDockWidget *dock = dockHolding(site.tabs)) {
+        dock->show();
+        dock->raise();
+    }
+}
+
 void MainWindow::setPanelVisible(const QString &id, bool on)
 {
     const PanelSite site = m_panelSites.value(id);
-    if (site.overlay) {
-        site.overlay->setVisible(on);
-        refreshStudioMenu();
-        return;
-    }
     if (!site.tabs || !site.page)
         return;
     const int at = site.tabs->indexOf(site.page);
@@ -3016,13 +3098,12 @@ void MainWindow::buildStudioMenu()
     connect(none, &QAction::triggered, this, [this] {
         // The docks, not the panels: hiding the Studio is one gesture that can
         // be undone by one gesture, and taking 21 tabs away would not be.
+        // Both columns: group 4 is a `studio:` dock like the other three
+        // since JAN-509, so the three asset browsers are hidden by this loop
+        // and no longer need a second one of their own.
         for (QDockWidget *d : findChildren<QDockWidget *>()) {
             if (d->objectName().startsWith(QLatin1String("studio:")))
                 d->hide();
-        }
-        for (RailOverlay *overlay : {m_assetsOverlay, m_galleryOverlay, m_howToOverlay}) {
-            if (overlay)
-                overlay->hide();
         }
         refreshStudioMenu();
     });

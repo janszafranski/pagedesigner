@@ -10673,7 +10673,8 @@
           "Pages",
           "Layers",
           "Preflight"
-        ]
+        ],
+        "side": "right"
       },
       {
         "group": "Group 2",
@@ -10685,7 +10686,8 @@
           "Fonts",
           "Transform",
           "Align"
-        ]
+        ],
+        "side": "right"
       },
       {
         "group": "Group 3",
@@ -10697,7 +10699,18 @@
           "Transparency",
           "Styles",
           "Schemes"
-        ]
+        ],
+        "side": "right"
+      },
+      {
+        "group": "Group 4",
+        "defaultHeight": "flex, min 180px",
+        "tabs": [
+          "Assets",
+          "Gallery",
+          "How To"
+        ],
+        "side": "left"
       }
     ],
     "bottom": [
@@ -10714,17 +10727,17 @@
     "railPanels": [
       {
         "panel": "Assets",
-        "opensAs": "overlay over the canvas, pinnable",
+        "opensAs": "a tab of group 4, down the left edge",
         "defaultWidth": "420px"
       },
       {
         "panel": "Gallery",
-        "opensAs": "overlay over the canvas, pinnable",
+        "opensAs": "a tab of group 4, down the left edge",
         "defaultWidth": "420px"
       },
       {
         "panel": "How To",
-        "opensAs": "overlay over the canvas, pinnable",
+        "opensAs": "a tab of group 4, down the left edge",
         "defaultWidth": "320px"
       }
     ],
@@ -12369,7 +12382,7 @@
       {
         "name": "Assets",
         "id": "assets",
-        "placement": "rail overlay, 420px",
+        "placement": "group 4, 420px",
         "tabIcon": "panel-assets",
         "controls": [
           {
@@ -12457,7 +12470,7 @@
       {
         "name": "Gallery",
         "id": "gallery",
-        "placement": "rail overlay, 420px",
+        "placement": "group 4, 420px",
         "tabIcon": "panel-gallery",
         "controls": [
           {
@@ -12513,7 +12526,7 @@
       {
         "name": "How To",
         "id": "how-to",
-        "placement": "rail overlay, 320px",
+        "placement": "group 4, 320px",
         "tabIcon": "panel-how-to",
         "controls": [
           {

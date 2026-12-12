@@ -1291,6 +1291,35 @@ void TestTheme::theIconBarsAreTheirOwnSurface()
         }
     }
 
+    // JAN-509's fourth item, and the same shape of claim one file further out:
+    // *"change the black bits on the ruler to the same colour grey"*. The ruler
+    // is painted in C++ rather than from the sheet, so what has to be measured
+    // is which token `Ruler::paintEvent` reaches for. `--surface-chrome` is L0
+    // — the window's own field, the near-black the menu bar wears — and that is
+    // the band Jan photographed. The ruler is the same kind of surface as an
+    // icon bar, so it takes the same token and the two cannot drift apart.
+    {
+        QFile ruler(QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/src/ui/Ruler.cpp"));
+        QVERIFY(ruler.open(QIODevice::ReadOnly));
+        QString code = QString::fromUtf8(ruler.readAll());
+        // The commentary quotes the token it is arguing away.
+        code.remove(QRegularExpression(QStringLiteral("//[^\n]*")));
+        QVERIFY2(code.contains(QStringLiteral("token(\"surface-toolbar\"")),
+                 "Ruler.cpp does not fill itself with --surface-toolbar, so the ruler is "
+                 "not the grey the icon bars are");
+        QVERIFY2(!code.contains(QStringLiteral("token(\"surface-chrome\"")),
+                 "Ruler.cpp still reaches for --surface-chrome, which is L0 — the window's "
+                 "own near-black field, and the black band JAN-509 is about");
+        // And it does not close itself with a rule where the bars above it just
+        // lost theirs (JAN-503). `--surface-raised` stays: that is the page
+        // extent, the one part of the ruler meant to stand out.
+        QVERIFY2(!code.contains(QStringLiteral("token(\"border\"")),
+                 "Ruler.cpp draws an edge in --border — the ruler is a chrome bar now and "
+                 "JAN-503 took the rules off those");
+        QVERIFY2(code.contains(QStringLiteral("token(\"surface-raised\"")),
+                 "Ruler.cpp no longer shades the page extent");
+    }
+
     QFETCH(QString, fixtureName);
     QHash<QString, QColor> over;
     if (fixtureName.isEmpty()) {
@@ -1329,6 +1358,23 @@ void TestTheme::theIconBarsAreTheirOwnSurface()
     QVERIFY2(band >= Flat::ToneMinDL,
              qPrintable(QStringLiteral("the Studio band %1 is dL* %2 off a panel body %3")
                             .arg(bar.name(), QString::number(band, 'f', 2), panel.name())));
+
+    // JAN-509, and this is the assertion JAN-361 could not make. The bars and
+    // `--surface-raised` shared a rung then, and that note had to argue the
+    // collision away — a menu over a toolbar was a menu the exact colour of the
+    // bar under it, held apart by `--border-hard` alone. Jan asking for darker
+    // bars moved one and not the other, so the two are now a tone step apart
+    // on every fixture and the argument is replaced by a measurement.
+    const QColor raised = Tokens::colour(QStringLiteral("surface-raised"));
+    QVERIFY(raised.isValid());
+    const double lid = Flat::dl(bar, raised);
+    QVERIFY2(lid >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("a menu or flyout %1 opened over an icon bar %2 is "
+                                       "dL* %3 off it — under the %4 floor, so a popup "
+                                       "over a bar has no edge of its own")
+                            .arg(raised.name(), bar.name(),
+                                 QString::number(lid, 'f', 2))
+                            .arg(Flat::ToneMinDL)));
 
     Tokens::clearOverrides();
     Tokens::setTheme(Tokens::Theme::Light);

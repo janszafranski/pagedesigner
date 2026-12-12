@@ -991,17 +991,29 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("surface-chrome"), L(0));
     out.insert(QStringLiteral("surface-panel"), L(1));
     // The icon bars, and the band round a Studio group, which Jan asked to be
-    // the same grey as each other and not the menu bar's black (JAN-361). L3 is
-    // where `--surface-raised` already sits: a rung away from the window is
-    // what every row of this table means by a surface, and on a dark scheme —
-    // his, and the only polarity his wallpaper produces — away from the window
-    // is lighter, which is the ask. Sharing a rung with `--surface-raised` is
-    // not a collision: a menu over a toolbar is a menu over something that is
-    // the same colour as the bar, and it has `--border-hard` round it.
-    out.insert(QStringLiteral("surface-toolbar"), L(3));
+    // the same grey as each other and not the menu bar's black (JAN-361). On a
+    // dark scheme — his, and the only polarity his wallpaper produces — away
+    // from the window is lighter, which was that ask.
+    //
+    // JAN-509 takes it back a rung, to L2. Jan has now looked at the L3 result
+    // and asked for the opposite of the thing JAN-361 corrected: *"make the
+    // icon bars darker grey... make the borders in the tab darker grey"*. Those
+    // are one edit and not two, because they are one token — `#dockGroup`'s
+    // `--region-seam` band and `QMainWindow::separator` are both drawn in
+    // `--surface-toolbar` precisely so the dock's borders and the bars cannot
+    // drift apart (app.qss, Flat.h). L2 is the last rung that still clears
+    // `Flat::ToneMinDL` off `--surface-panel` one step below it, which is what
+    // `theIconBarsAreTheirOwnSurface` measures and what stops the three Studio
+    // groups reading as one scrolling field.
+    //
+    // `--surface-raised` stays at L3 and no longer shares this rung, which is
+    // the one thing the JAN-361 note had to argue away: a menu opened over a
+    // bar is now a rung off the bar rather than the same colour as it.
+    out.insert(QStringLiteral("surface-toolbar"), L(2));
     // The trough a scroll bar runs in is the window's rung, not the panel's, so
     // it reads as recessed under the panel it sits in; the handle is `--border-
-    // strong`, three rungs up, which is the separation the screenshot has.
+    // strong`, two rungs up since JAN-509, which is still a separation a scroll
+    // bar reads at — the handle is 24px at its shortest, not a hairline.
     out.insert(QStringLiteral("surface-sunken"), L(0));
     out.insert(QStringLiteral("surface-hover"), L(2));
     out.insert(QStringLiteral("surface-raised"), L(3));
@@ -1047,9 +1059,23 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     // moves the widget inside it, which is a layout change dressed up as a
     // colour one. `tests/check-flat` measures the result rather than trusting
     // it: a chrome edge has to sit inside the ladder.
+    //
+    // JAN-509 drops the upper two a rung with `--surface-toolbar` above, so the
+    // edge tokens stay ordered under the surface they are drawn against rather
+    // than climbing past it. `--border-subtle` stays at L1: L0 is the window
+    // colour exactly, and an edge drawn in the field behind it is not a darker
+    // hairline, it is no hairline — which is not what was asked for.
+    //
+    // Nothing in `app/app.qss` draws `--border` or `--border-strong` as a line
+    // at rest (JAN-461's third pass, and `noControlIsOutlinedAtRest` lints it),
+    // so what actually moves here is the scroll bar handle, a check box's
+    // outline, and `CanvasView`'s page edge. All three gain contrast rather
+    // than lose it: each is seen against the paper or against a field lighter
+    // than the chrome, so a rung back toward the window is a rung away from
+    // what it has to be seen on.
     out.insert(QStringLiteral("border-subtle"), L(1));
-    out.insert(QStringLiteral("border"), L(2));
-    out.insert(QStringLiteral("border-strong"), L(3));
+    out.insert(QStringLiteral("border"), L(1));
+    out.insert(QStringLiteral("border-strong"), L(2));
     out.insert(QStringLiteral("border-focus"), pal.color(QPalette::Highlight));
 
     // The one edge that is not a rung: the seam between two regions, off the

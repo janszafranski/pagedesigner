@@ -1323,16 +1323,32 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 ### 11.1 Structure
 
 320px wide at the right edge, between the context toolbar and the status bar.
-Three stacked **groups**, each with its own 28px tab strip and its own body.
-A group's height is user-draggable; group 3 takes the remainder.
+Three stacked **groups** there, each with its own 28px tab strip and its own
+body. A group's height is user-draggable; group 3 takes the remainder.
 
-| Group | Default height | Tabs |
-| --- | --- | --- |
-| **Group 1** | 212px | Pages · Layers · Preflight |
-| **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align |
-| **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes |
+**Group 4 is a column of its own down the left edge**, holding the three asset
+browsers. Jan has asked for it by name and repeatedly — *"the `<` icon on the
+tab's blocks to move said block to the left tab... which should already be there
+with assets on it"* (JAN-509, and the same sentence on JAN-507 and JAN-443). It
+is not a fourth stacked group in the right-hand column and it is not an overlay:
+it is the **left dock area**, which §12.4's `<` has been able to move a group
+into since JAN-504 and which until now nothing was ever put in — which is why he
+kept writing "the (still not there) left tab".
 
-**Group 1, 2 and 3 are how this document refers to them, not what they are
+It reverses §16.7, and the answer to §16.7's own objection is the side. That
+decision was that three browsers wanting 400px each cannot live in the Studio
+dock without making it too wide for the canvas, and it is still true of the
+*right-hand* column: group 4's width comes off the canvas's left edge and none
+of groups 1–3 gets narrower for it.
+
+| Group | Default height | Tabs | Side |
+| --- | --- | --- | --- |
+| **Group 1** | 212px | Pages · Layers · Preflight | right |
+| **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right |
+| **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes | right |
+| **Group 4** | flex, min 180px | Assets · Gallery · How To | left |
+
+**Group 1, 2, 3 and 4 are how this document refers to them, not what they are
 called on screen.** A group's header names the panels it is holding — "Pages ·
 Layers · Preflight" — taken from its own tab strip and recomputed when that
 changes, so closing Preflight from View ▸ Studio drops it from the header and a
@@ -1348,15 +1364,15 @@ The **bottom dock** is 148px tall across the canvas width, collapsed to its
 | --- | --- | --- |
 | **Publication** | Chart Data · Charts · Images | collapsed |
 
-Three panels live on the Studio's own 26px rail instead of in a group, because
-each is a browser that wants more than 320px and is used in bursts rather than
-continuously:
+Three of the panels are browsers rather than property sheets, and each wants
+more than the 320px the right-hand column has. They are group 4's tabs, and
+the widest of them is what sets that column's width:
 
 | Panel | Opens as | Default width |
 | --- | --- | --- |
-| **Assets** | overlay over the canvas, pinnable | 420px |
-| **Gallery** | overlay over the canvas, pinnable | 420px |
-| **How To** | overlay over the canvas, pinnable | 320px |
+| **Assets** | a tab of group 4, down the left edge | 420px |
+| **Gallery** | a tab of group 4, down the left edge | 420px |
+| **How To** | a tab of group 4, down the left edge | 320px |
 
 21 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
 
@@ -1688,7 +1704,7 @@ Three buttons that swap the panel body, exactly as the guide describes
 | Extract | `btn` | |
 | Report | `btn` | the embedded/linked report (parity §G) |
 
-#### Assets — rail overlay, 420px
+#### Assets — group 4, 420px
 
 The Asset Browser (x9. 36).
 
@@ -1705,7 +1721,7 @@ The Asset Browser (x9. 36).
 | Insert | `btn` | drag onto the page also works |
 | Cell Size | `drop` | Small, Medium, Large |
 
-#### Gallery — rail overlay, 420px
+#### Gallery — group 4, 420px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1716,7 +1732,7 @@ The Asset Browser (x9. 36).
 | Add Your Own | `btn` | |
 | Delete | `btn` | |
 
-#### How To — rail overlay, 320px
+#### How To — group 4, 320px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1799,7 +1815,7 @@ layout:
 | **Tabbed** | in a Studio group or the bottom dock, sharing a tab strip |
 | **Docked solo** | its own group in the Studio, its own full-width strip |
 | **Floating** | a frameless panel laid **over the canvas area**, `--shadow-float`, resizable from any edge to its own minimum of 180×140 |
-| **Rail** | collapsed to a 26px rail button; clicking opens it as an overlay over the canvas, with a pin button that converts it to Docked solo |
+| **Rail** | collapsed to a 26px rail button; clicking opens it. **Cancelled by JAN-509** — the only three panels that were ever in this state are §11.1's group 4 now, so nothing is in it and no panel can enter it |
 
 **Floating is a child widget, not a top-level window** — amended, and this is
 the amendment (JAN-333, after JAN-269 on GRAPHICartist). It used to read "a
@@ -1815,9 +1831,11 @@ whole window, and §12.1's float is a frameless child of the canvas area
 instead — where `move()` is Qt's own arithmetic and owes the compositor nothing.
 `app/src/ui/StudioDock.h` is the implementation and carries the measurement.
 
-The Rail state above was already built this way, for the same reason
-(`ui/AssetPanels.h`'s `RailOverlay`); the two are siblings now rather than one
-overlay and one window.
+The Rail state above was built the same way for the same reason, and JAN-509
+has since emptied it: Assets, Gallery and How To are tabs of §11.1's group 4
+down the left edge, so the float is the only one of the four states that is a
+frameless child of the canvas area. §16.7 carries that decision and what it
+gave up.
 
 ### 12.2 Moving a group — and the tear-off, which is cancelled
 
@@ -2360,12 +2378,26 @@ shapes he uses, the geometry is already written in code we may lift
 (`docs/CLEAN-ROOM.md`), and 24 fills four gallery rows exactly. Shapes can be
 added to the table without touching this spec.
 
-### 16.7 Rail overlay for Assets, Gallery and How To
+### 16.7 A left-hand column for Assets, Gallery and How To
 
 Three browsers that each want 400px and up cannot live in the Studio dock
-without making it too wide for the canvas. They open as pinnable overlays
-instead — the same decision GRAPHICartist made for its Images panel, for the
-same reason.
+without making it too wide for the canvas. **They are a column of their own
+down the left edge** — §11.1's group 4 — and not tabs of groups 1–3.
+
+This entry used to read "they open as pinnable overlays instead — the same
+decision GRAPHICartist made for its Images panel, for the same reason", and
+JAN-509 is Jan rejecting that: *"the left tab... which should already be there
+with assets on it"*, asked for a fourth time. The reasoning above survives
+intact and is in fact what picks the side: what cannot afford 420px is the
+**right-hand** column, which is pinned at `--region-studio` between the canvas
+and the window edge. The left dock area is empty, the `<` of §12.4 already
+moves a group into it, and 420px taken off the canvas's left is 420px no
+property panel loses.
+
+What is given up with the overlay is the **pin**, and nothing replaces it
+because nothing has to: pinning existed to answer "does this panel stay after
+you insert something", and a docked tab stays until it is closed. An overlay
+that covered the page was also the thing making the question worth asking.
 
 ### 16.8 What this spec deliberately does not include
 
