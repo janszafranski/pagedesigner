@@ -3,6 +3,7 @@
 #include "asset/Packs.h"
 #include "doc/Publication.h"
 #include "out/Zip.h"
+#include "pic/ImageStore.h"
 
 #include <QBuffer>
 #include <QDateTime>
@@ -50,6 +51,7 @@ private Q_SLOTS:
     void theBrowserOffersThePackItems();
     void thePackIsNotTouched();
     void jansOwnPacksRead();
+    void theGridIsDrawnFromSerifsOwnThumbnails();
 
 private:
     /** A `.ppack` of @a parts under the scratch directory, named @a fileName.
@@ -570,6 +572,67 @@ void TestPpack::jansOwnPacksRead()
         QVERIFY2(!design.isEmpty(),
                  qPrintable(QStringLiteral("%1 produced no objects").arg(entry.key)));
         QVERIFY(design.box.width() > 0 && design.box.height() > 0);
+    }
+}
+
+void TestPpack::theGridIsDrawnFromSerifsOwnThumbnails()
+{
+    // `Packs.h` says the grid is drawn from the 100×100 bitmap Serif shipped
+    // beside every asset "rather than by converting 828 object trees to find
+    // out what they look like". It was not: Serif writes its ZIP member names
+    // NUL-terminated, `Out::Zip` kept the terminator, so every lookup by name
+    // missed, `preview()` fell through to `design()`, and the browser spawned
+    // a helper process per cell. One `MainWindow` on Jan's machine took
+    // **98.9 seconds** to build instead of 3.4, and the window the shoot
+    // script waits 34 seconds for never appeared at all.
+    //
+    // So this asserts the thumbnail branch was taken, and does it by value
+    // rather than by clock: the preview has to be Serif's own bitmap decoded,
+    // which a rendering of the object tree would not match.
+    qunsetenv("PAGEDESIGNER_SERIF_PACKS");
+    Packs::forget();
+    const auto restore = qScopeGuard([this] {
+        qputenv("PAGEDESIGNER_SERIF_PACKS", m_dir.path().toUtf8());
+        Packs::forget();
+    });
+
+    if (!m_haveReader)
+        QSKIP("serif-linux is not on this machine, so no pack can be read");
+    if (!QFileInfo(QDir::homePath()
+                   + QStringLiteral("/serif-archive/installers/pageplus-x8-disc"))
+             .isDir())
+        QSKIP("~/serif-archive is not on this machine: no Serif packs to read");
+
+    const QVector<Packs::Entry> all = Packs::entries();
+    QVERIFY(!all.isEmpty());
+
+    // Every one of them, because the fault was uniform: not one name matched.
+    int readable = 0;
+    for (const Packs::Entry &entry : all) {
+        QVERIFY2(!entry.previewMember.isEmpty(),
+                 qPrintable(QStringLiteral("%1 has no thumbnail member").arg(entry.key)));
+        if (!Out::Zip::read(entry.packPath, entry.previewMember).isEmpty())
+            ++readable;
+    }
+    QCOMPARE(readable, all.size());
+
+    // And the cell really is that bitmap, scaled, for one of each kind.
+    for (Category category : {Category::Graphics, Category::Backgrounds,
+                              Category::PictureFrames}) {
+        const Packs::Entry entry = Packs::items(category).first();
+        const QSize size(48, 48);
+        const QByteArray bytes = Out::Zip::read(entry.packPath, entry.previewMember);
+        const QImage serifs =
+            Pic::readDataUri(QStringLiteral("data:application/octet-stream;base64,")
+                                 + QString::fromLatin1(bytes.toBase64()),
+                             size)
+                .image;
+        QVERIFY2(!serifs.isNull(),
+                 qPrintable(QStringLiteral("%1's own thumbnail did not decode")
+                                .arg(entry.key)));
+        const QImage cell = Packs::preview(entry, size);
+        QVERIFY(!cell.isNull());
+        QCOMPARE(cell, serifs.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
 }
 
