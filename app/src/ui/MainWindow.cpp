@@ -537,8 +537,11 @@ void MainWindow::buildToolbars()
         return bar;
     };
 
+    // §4.1's default set rather than all twenty-one of §4's controls: the
+    // eight left off are each a command on a menu, with its shortcut, and
+    // `specgen` fails the build if one of them is not (JAN-476).
     m_standardBar = build(QStringLiteral("standardToolbar"), QStringLiteral("Standard"),
-                          QString(), UiSpec::standardToolbar());
+                          QString(), UiSpec::standardToolbarDefault());
     addToolBar(Qt::TopToolBarArea, m_standardBar);
     addToolBarBreak(Qt::TopToolBarArea);
 
@@ -550,6 +553,15 @@ void MainWindow::buildToolbars()
     m_arrangeBar = build(QStringLiteral("arrangeToolbar"), QStringLiteral("Arrange"),
                          QStringLiteral("arrange"), UiSpec::arrangeToolbar());
     addToolBar(Qt::TopToolBarArea, m_arrangeBar);
+
+    // And that row is **off by default** (§5, §6, JAN-476). Every control on
+    // both bars is about a selected object — all thirteen of Arrange's are
+    // disabled with nothing selected — and a selected object brings the
+    // context toolbar, which carries the same commands for the type that is
+    // selected. The bars are built and hidden rather than skipped, so View ▸
+    // Toolbars is a way back to them and not a menu of three dead ticks.
+    m_attributesBar->hide();
+    m_arrangeBar->hide();
 
     // §6.1's Publications toolbar: the fourth of §3's five, on a row of its
     // own and **hidden by default**. A person with one publication open has
@@ -646,7 +658,9 @@ void MainWindow::buildContextToolbar()
     m_contextBar->setFixedHeight(Tokens::px(QStringLiteral("region-context"), 32));
     m_contextBar->setIconSize(QSize(Tokens::px(QStringLiteral("icon"), 16),
                                     Tokens::px(QStringLiteral("icon"), 16)));
-    // Never hidden: it is the primary control surface (§2).
+    // Not closeable from its own handle: it is the primary control surface
+    // (§2), and what shows or hides it is the selection (§8.1) or View ▸
+    // Toolbars ▸ Context, neither of which is the bar's own context menu.
     m_contextBar->toggleViewAction()->setEnabled(false);
     addToolBar(Qt::TopToolBarArea, m_contextBar);
 }
@@ -656,6 +670,18 @@ void MainWindow::refreshContextToolbar()
     if (!m_contextBar)
         return;
     m_contextBar->clear();
+
+    // §8.1's rule, JAN-476: the row is hidden while the bar it would show is
+    // §9.1's — the publication's own controls, which are not what the window
+    // is about with nothing selected. It is built either way, because View ▸
+    // Toolbars ▸ Context is the way back to it and a bar that was empty until
+    // the next selection change would be a worse answer than none. Once that
+    // tick has been touched, `m_contextBarFollowsSelection` is false and the
+    // bar stays where the person put it.
+    const auto followSelection = [this](const QString &rowId) {
+        if (m_contextBarFollowsSelection)
+            m_contextBar->setVisible(rowId != QLatin1String("pages-nothing-selected"));
+    };
 
     QString id = m_tool;
     // The fourteen picture-frame members and the 24 Smart Shapes are one tool
@@ -684,6 +710,7 @@ void MainWindow::refreshContextToolbar()
                 m_contextBar->addWidget(w);
             }
             m_contextBar->setWindowTitle(row->title);
+            followSelection(row->id);
             return;
         }
     }
@@ -774,6 +801,7 @@ void MainWindow::refreshContextToolbar()
         m_contextBar->addWidget(w);
     }
     m_contextBar->setWindowTitle(row->title);
+    followSelection(row->id);
     // §9.32's Target and Open In both depend on its Target Kind, which is the
     // control before them — so they are put in step once the whole row
     // exists rather than as each is built.
@@ -2837,7 +2865,7 @@ void MainWindow::tidyToolbarTooltips()
         const QVector<UiSpec::Control> *controls;
     };
     const Row rows[] = {
-        {m_standardBar, "standardToolbar", &UiSpec::standardToolbar()},
+        {m_standardBar, "standardToolbar", &UiSpec::standardToolbarDefault()},
         {m_attributesBar, "attributesToolbar", &UiSpec::attributesToolbar()},
         {m_arrangeBar, "arrangeToolbar", &UiSpec::arrangeToolbar()},
         {m_publicationsBar, "publicationsToolbar", &UiSpec::publicationsToolbar()},
@@ -3643,8 +3671,13 @@ void MainWindow::connectActions()
         m_implemented.insert(id);
     };
     wireToggle(QStringLiteral("view.toolbars.standard"), m_standardBar, true);
-    wireToggle(QStringLiteral("view.toolbars.attributes"), m_attributesBar, true);
-    wireToggle(QStringLiteral("view.toolbars.arrange"), m_arrangeBar, true);
+    // Off, because §5 and §6 are off by default (JAN-476). The tick is the
+    // state of the bar and `refreshAppActions()` takes it from the bar every
+    // time the submenu opens, so this is the same answer either way — but a
+    // tick that starts on while its bar is hidden is a lie for as long as it
+    // takes someone to look.
+    wireToggle(QStringLiteral("view.toolbars.attributes"), m_attributesBar, false);
+    wireToggle(QStringLiteral("view.toolbars.arrange"), m_arrangeBar, false);
     wireToggle(QStringLiteral("view.toolbars.publications"), m_publicationsBar, false);
     wireToggle(QStringLiteral("view.toolbars.tools"), m_toolsRail, true);
     wireToggle(QStringLiteral("view.hint-bar"), m_hintBar, true);

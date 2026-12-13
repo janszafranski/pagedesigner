@@ -632,6 +632,11 @@ private:
     QToolBar *m_publicationsBar = nullptr;
     QHash<QString, PanelSite> m_panelSites;
     QToolBar *m_contextBar = nullptr;
+    /** §8.1, JAN-476: the context bar is hidden while it would be §9.1's
+     *  publication bar. View ▸ Toolbars ▸ Context takes it off the selection's
+     *  hands — once a person has said whether they want the row, it stays
+     *  where they put it. */
+    bool m_contextBarFollowsSelection = true;
     QToolBar *m_toolsRail = nullptr;
 
     QHash<QString, QToolButton *> m_toolButtons;

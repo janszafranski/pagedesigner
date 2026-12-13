@@ -155,6 +155,8 @@ private Q_SLOTS:
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
     void theContextToolbarSwapsWithTheSelection();
+    void theContextToolbarComesAndGoesWithTheSelection();
+    void tickingContextTakesTheBarOffTheSelectionsHands();
     void everyNamedIconExists();
     void theStylesheetResolvesEveryToken();
     void everyColourTokenLoads();
@@ -612,10 +614,68 @@ void TestWindow::theThreeToolbarsAndTheContextToolbarAreThere()
     QVERIFY(countControls(UiSpec::attributesToolbar()) > 0);
     QVERIFY(countControls(UiSpec::arrangeToolbar()) > 0);
 
-    // The context toolbar is never hidden — it is the primary control surface.
+    // §4.1, JAN-476: the Standard bar is built from the default set, which is
+    // a proper subset of §4's specified controls. The rest are specified
+    // still — they are what a customise-the-toolbar card has to offer — so
+    // the two counts must differ rather than one having replaced the other.
+    const int specified = countControls(UiSpec::standardToolbar());
+    const int byDefault = countControls(UiSpec::standardToolbarDefault());
+    QVERIFY2(byDefault > 0 && byDefault < specified,
+             qPrintable(QStringLiteral("%1 of %2").arg(byDefault).arg(specified)));
+    for (const UiSpec::Control &c : UiSpec::standardToolbarDefault()) {
+        if (c.separator)
+            continue;
+        QVERIFY2(w.findChild<QWidget *>(QStringLiteral("standardToolbar:%1").arg(c.label)),
+                 qPrintable(c.label));
+    }
+    // Every menu label, "…" aside — a menu writes "Print…" where a button
+    // writes "Print", and the ellipsis is the menu's promise of a dialog
+    // rather than part of the command's name. `specgen` trims it the same way.
+    QSet<QString> menuCommands;
+    const std::function<void(const QVector<UiSpec::MenuItem> &)> collect =
+        [&](const QVector<UiSpec::MenuItem> &items) {
+            for (const UiSpec::MenuItem &item : items) {
+                QString label = item.label;
+                if (label.endsWith(QChar(0x2026)))
+                    label.chop(1);
+                menuCommands.insert(label.trimmed());
+                collect(item.items);
+            }
+        };
+    for (const UiSpec::Menu &m : UiSpec::menus())
+        collect(m.items);
+
+    // And a control that is not in the default set is not on the bar at all,
+    // rather than being there and hidden — a hidden widget still answers
+    // `findChild`, which would make this test agree with either behaviour.
+    int dropped = 0;
+    for (const UiSpec::Control &c : UiSpec::standardToolbar()) {
+        if (c.separator || c.inDefaultSet)
+            continue;
+        ++dropped;
+        QVERIFY2(!w.findChild<QWidget *>(QStringLiteral("standardToolbar:%1").arg(c.label)),
+                 qPrintable(c.label));
+        // §4.1's promise, and the reason dropping these is not the same as
+        // removing them: each is still a command on a menu. `specgen` fails
+        // the build if one is not, and this is the same check at run time
+        // against the spec the window actually loaded.
+        QVERIFY2(menuCommands.contains(c.label), qPrintable(c.label));
+    }
+    QCOMPARE(dropped, specified - byDefault);
+
+    // §5 and §6 are off by default (JAN-476), so row 2 is not there at rest.
+    // Built, though — View ▸ Toolbars is the way back and a bar that was
+    // never built could not be shown.
+    QVERIFY(w.findChild<QToolBar *>(QStringLiteral("attributesToolbar"))->isHidden());
+    QVERIFY(w.findChild<QToolBar *>(QStringLiteral("arrangeToolbar"))->isHidden());
+    QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("standardToolbar"))->isHidden());
+
+    // The context toolbar is not closeable from its own handle: what shows and
+    // hides it is the selection (§8.1) or View ▸ Toolbars ▸ Context.
     QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("contextToolbar"))
                  ->toggleViewAction()
                  ->isEnabled());
+    QVERIFY(w.isImplemented(QStringLiteral("view.toolbars.context")));
 }
 
 void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
@@ -762,11 +822,15 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
                  qPrintable(QStringLiteral("%1 still has nothing behind: %2")
                                 .arg(bar, dead.join(QStringLiteral("; ")))));
     };
-    audit(QStringLiteral("standardToolbar"), UiSpec::standardToolbar());
+    // §4.1's default set, because that is what the bar is built from — the
+    // eight controls left off it have no widget to audit (JAN-476). They are
+    // audited for reachability instead, below.
+    audit(QStringLiteral("standardToolbar"), UiSpec::standardToolbarDefault());
     audit(QStringLiteral("attributesToolbar"), UiSpec::attributesToolbar());
     audit(QStringLiteral("arrangeToolbar"), UiSpec::arrangeToolbar());
 
-    // §4's three controls that are not a command, each wired in section M.
+    // §4's controls that are not a command, each wired in section M. Of the
+    // three, Zoom and Find are in §4.1's default set and Workspace is not.
     auto *zoom = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Zoom"));
     QVERIFY(zoom && zoom->isEnabled());
     zoom->setCurrentText(QStringLiteral("250%"));
@@ -779,9 +843,19 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
     QApplication::processEvents();
     QCOMPARE(zoom->currentText(), QStringLiteral("100%"));
 
-    auto *workspace = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Workspace"));
-    QVERIFY(workspace && workspace->isEnabled());
-    QVERIFY(workspace->count() >= 3); // Default, Typography, Layout
+    // Workspace is off §4.1's default row, so there is no combo on the bar to
+    // drive. What §4.1 promises instead is that it is still reachable, and
+    // View ▸ Workspace is where: its three built-in arrangements, checkable
+    // and wired to the same `applyWorkspaceLayout` the combo called.
+    QVERIFY(!w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Workspace")));
+    int layouts = 0;
+    for (const QString &name : App::Session::builtInLayouts()) {
+        QAction *a = w.action(QStringLiteral("view.workspace.%1").arg(name.toLower()));
+        QVERIFY2(a && a->isCheckable(), qPrintable(name));
+        QVERIFY2(w.isImplemented(a->objectName()), qPrintable(name));
+        ++layouts;
+    }
+    QCOMPARE(layouts, 3); // Default, Typography, Layout
 
     auto *find = w.findChild<QLineEdit *>(QStringLiteral("standardToolbar:Find"));
     QVERIFY(find && find->isEnabled());
@@ -2035,6 +2109,76 @@ void TestWindow::theContextToolbarSwapsWithTheSelection()
     w.canvas()->clearSelection();
     QCOMPARE(bar->windowTitle(),
              UiSpec::contextToolbarFor(QStringLiteral("pages-nothing-selected"))->title);
+}
+
+void TestWindow::theContextToolbarComesAndGoesWithTheSelection()
+{
+    // §8.1, JAN-476 — the half of option 2 that the swap test above does not
+    // reach. That one asserts *what* the bar says; this asserts *whether it is
+    // there at all*, which is the whole reason the window now opens with one
+    // row instead of three. Without it the bar could be permanently visible
+    // and every existing context test would still pass.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    // At rest the row it would show is §9.1's publication bar, which is not
+    // what the window is about with nothing selected.
+    QVERIFY(bar->isHidden());
+
+    PageObject a;
+    a.box = QRectF(10, 10, 100, 100);
+    const QString first = w.publication()->addObject(a);
+
+    w.canvas()->setSelection({first});
+    QVERIFY(!bar->isHidden());
+    // Visible *and* about the selection — a bar that appeared still carrying
+    // the publication's controls would be a worse answer than none.
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("pointer-one-object-selected"))->title);
+
+    w.canvas()->clearSelection();
+    QVERIFY(bar->isHidden());
+}
+
+void TestWindow::tickingContextTakesTheBarOffTheSelectionsHands()
+{
+    // The latch in `wireAppActions`: a person who has asked for the row by
+    // name should not lose it to their next click on the page. Asserted
+    // because the only way to notice it by hand is to tick the box and then
+    // click away, and the failure looks like a flicker rather than a bug.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    QVERIFY(bar->isHidden());
+
+    QAction *tick = w.action(QStringLiteral("view.toolbars.context"));
+    QVERIFY(tick && tick->isCheckable());
+    QVERIFY(!tick->isChecked());
+
+    tick->trigger();
+    QVERIFY(tick->isChecked());
+    QVERIFY(!bar->isHidden());
+
+    // The selection changing both ways no longer moves it.
+    PageObject a;
+    a.box = QRectF(10, 10, 100, 100);
+    const QString first = w.publication()->addObject(a);
+    w.canvas()->setSelection({first});
+    QVERIFY(!bar->isHidden());
+    w.canvas()->clearSelection();
+    QVERIFY2(!bar->isHidden(),
+             "the context bar was asked for by name and the selection took it away again");
+
+    // And the tick still closes it.
+    tick->trigger();
+    QVERIFY(bar->isHidden());
 }
 
 void TestWindow::everyNamedIconExists()
@@ -10748,6 +10892,14 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     // Wide on purpose: big enough that the surface gets the size it asks for,
     // so a centre measured here is a centre and not a clamp. The
     // window-too-small case is the previous test's fourth block.
+    //
+    // 2600 and not JAN-476's 3000: that bump existed to keep a wide enough
+    // strip beside the page for the surface to sit off the page in, and
+    // JAN-509 round 2 replaced keeping-off-the-page with centring on the desk.
+    // With nothing to sit beside, the window only has to be big enough that
+    // the surface is not clamped, which 2600 was before JAN-476 and still is —
+    // taking the Attributes and Arrange rows off (§4.1, §5, §6) gives the
+    // canvas 64px *more* height, so this direction of the premise only gained.
     w.resize(2600, 1200);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));

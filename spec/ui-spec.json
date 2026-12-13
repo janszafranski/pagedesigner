@@ -145,28 +145,28 @@
       "size": "32 h",
       "resizable": "",
       "collapsible": "yes (View ▸ Toolbars)",
-      "notes": null
+      "notes": "§4's default set, not all twenty-one of its controls (§4.1, JAN-476)"
     },
     {
       "region": "Attributes toolbar",
       "size": "32 h",
       "resizable": "",
       "collapsible": "yes",
-      "notes": "shares row 2 with Arrange, left-aligned"
+      "notes": "shares row 2 with Arrange, left-aligned; **off by default** (§5, JAN-476)"
     },
     {
       "region": "Arrange toolbar",
       "size": "32 h",
       "resizable": "",
       "collapsible": "yes",
-      "notes": "shares row 2 with Attributes, right-aligned"
+      "notes": "shares row 2 with Attributes, right-aligned; **off by default** (§6, JAN-476)"
     },
     {
       "region": "Context toolbar",
       "size": "32 h",
       "resizable": "",
-      "collapsible": "no",
-      "notes": "never hidden; it is the primary control surface"
+      "collapsible": "yes (View ▸ Toolbars)",
+      "notes": "the primary control surface, and the only row on by default beside Standard; hidden while it would be §9.1's publication bar (§8.1, JAN-476)"
     },
     {
       "region": "Tools rail",
@@ -2495,7 +2495,8 @@
       "type": "split",
       "icon": "std-new",
       "shortcut": "Ctrl+N",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2504,7 +2505,8 @@
       "type": "split",
       "icon": "std-open",
       "shortcut": "Ctrl+O",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2513,7 +2515,8 @@
       "type": "btn",
       "icon": "std-save",
       "shortcut": "Ctrl+S",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2525,7 +2528,8 @@
       "type": "btn",
       "icon": "std-publication-setup",
       "shortcut": "Ctrl+Shift+P",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2534,7 +2538,8 @@
       "type": "btn",
       "icon": "std-preflight",
       "shortcut": "Ctrl+F9",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2543,7 +2548,8 @@
       "type": "btn",
       "icon": "std-preview",
       "shortcut": "Ctrl+Alt+P",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2552,7 +2558,8 @@
       "type": "btn",
       "icon": "std-print",
       "shortcut": "Ctrl+P",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2561,7 +2568,8 @@
       "type": "split",
       "icon": "std-pdf",
       "shortcut": "Ctrl+E",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2573,7 +2581,8 @@
       "type": "btn",
       "icon": "std-cut",
       "shortcut": "Ctrl+X",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2582,7 +2591,8 @@
       "type": "btn",
       "icon": "std-copy",
       "shortcut": "Ctrl+C",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2591,7 +2601,8 @@
       "type": "split",
       "icon": "std-paste",
       "shortcut": "Ctrl+V",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2600,7 +2611,8 @@
       "type": "tgl",
       "icon": "std-format-painter",
       "shortcut": "Ctrl+Shift+F",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "sep"
@@ -2612,7 +2624,8 @@
       "type": "split",
       "icon": "std-undo",
       "shortcut": "Ctrl+Z",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2621,7 +2634,8 @@
       "type": "split",
       "icon": "std-redo",
       "shortcut": "Ctrl+Y",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2633,7 +2647,8 @@
       "type": "combo",
       "icon": null,
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2642,7 +2657,8 @@
       "type": "btn",
       "icon": "std-zoom-out",
       "shortcut": "Ctrl+-",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2651,7 +2667,8 @@
       "type": "btn",
       "icon": "std-zoom-in",
       "shortcut": "Ctrl+=",
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2660,7 +2677,8 @@
       "type": "btn",
       "icon": "std-fit-page",
       "shortcut": "Ctrl+0",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2672,7 +2690,8 @@
       "type": "split",
       "icon": "std-studio",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2681,7 +2700,8 @@
       "type": "drop",
       "icon": null,
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": false
     },
     {
       "kind": "control",
@@ -2690,7 +2710,8 @@
       "type": "text",
       "icon": "std-find",
       "shortcut": "Ctrl+H",
-      "notes": null
+      "notes": null,
+      "default": true
     }
   ],
   "attributesToolbar": [
@@ -2701,7 +2722,8 @@
       "type": "split",
       "icon": "tool-fill",
       "shortcut": null,
-      "notes": "swatch half applies, arrow opens the fill gallery; arms the Fill tool (§9.26)"
+      "notes": "swatch half applies, arrow opens the fill gallery; arms the Fill tool (§9.26)",
+      "default": true
     },
     {
       "kind": "control",
@@ -2710,7 +2732,8 @@
       "type": "split",
       "icon": "attr-line-colour",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2719,7 +2742,8 @@
       "type": "combo",
       "icon": null,
       "shortcut": null,
-      "notes": "pt, accepts `Hairline`"
+      "notes": "pt, accepts `Hairline`",
+      "default": true
     },
     {
       "kind": "control",
@@ -2728,7 +2752,8 @@
       "type": "drop",
       "icon": null,
       "shortcut": null,
-      "notes": "None, Single, Calligraphic, 5 dashed, 3 double (x5. 199)"
+      "notes": "None, Single, Calligraphic, 5 dashed, 3 double (x5. 199)",
+      "default": true
     },
     {
       "kind": "control",
@@ -2737,7 +2762,8 @@
       "type": "drop",
       "icon": null,
       "shortcut": null,
-      "notes": "arrowheads, diamonds, quills (parity §H)"
+      "notes": "arrowheads, diamonds, quills (parity §H)",
+      "default": true
     },
     {
       "kind": "sep"
@@ -2749,7 +2775,8 @@
       "type": "split",
       "icon": "tool-transparency",
       "shortcut": null,
-      "notes": "arms the Transparency tool (§9.27)"
+      "notes": "arms the Transparency tool (§9.27)",
+      "default": true
     },
     {
       "kind": "control",
@@ -2758,7 +2785,8 @@
       "type": "split",
       "icon": "tool-shadow",
       "shortcut": null,
-      "notes": "arms the Shadow tool (§9.28)"
+      "notes": "arms the Shadow tool (§9.28)",
+      "default": true
     },
     {
       "kind": "control",
@@ -2767,7 +2795,8 @@
       "type": "btn",
       "icon": "attr-filter-effects",
       "shortcut": null,
-      "notes": "opens the effects dialog (§14.6)"
+      "notes": "opens the effects dialog (§14.6)",
+      "default": true
     },
     {
       "kind": "control",
@@ -2776,7 +2805,8 @@
       "type": "tgl",
       "icon": "attr-instant-3d",
       "shortcut": null,
-      "notes": "switches the bar to §9.34"
+      "notes": "switches the bar to §9.34",
+      "default": true
     },
     {
       "kind": "sep"
@@ -2788,7 +2818,8 @@
       "type": "split",
       "icon": "tool-square-crop",
       "shortcut": null,
-      "notes": "arrow: Square Crop, Irregular Crop, Crop to Shape, Remove Crop (x5. 80)"
+      "notes": "arrow: Square Crop, Irregular Crop, Crop to Shape, Remove Crop (x5. 80)",
+      "default": true
     },
     {
       "kind": "control",
@@ -2797,7 +2828,8 @@
       "type": "split",
       "icon": "tool-mesh-warp",
       "shortcut": null,
-      "notes": "arrow: preset envelopes, Reattach Warp, Remove Warp (x5. 93)"
+      "notes": "arrow: preset envelopes, Reattach Warp, Remove Warp (x5. 93)",
+      "default": true
     },
     {
       "kind": "sep"
@@ -2809,7 +2841,8 @@
       "type": "split",
       "icon": "attr-object-style",
       "shortcut": null,
-      "notes": "arrow opens the Styles gallery"
+      "notes": "arrow opens the Styles gallery",
+      "default": true
     },
     {
       "kind": "control",
@@ -2818,7 +2851,8 @@
       "type": "btn",
       "icon": "attr-text-wrap",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     }
   ],
   "arrangeToolbar": [
@@ -2829,7 +2863,8 @@
       "type": "btn",
       "icon": "arr-front",
       "shortcut": "Ctrl+Shift+]",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2838,7 +2873,8 @@
       "type": "btn",
       "icon": "arr-forward",
       "shortcut": "Ctrl+]",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2847,7 +2883,8 @@
       "type": "btn",
       "icon": "arr-backward",
       "shortcut": "Ctrl+[",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2856,7 +2893,8 @@
       "type": "btn",
       "icon": "arr-back",
       "shortcut": "Ctrl+Shift+[",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2868,7 +2906,8 @@
       "type": "split",
       "icon": "arr-align",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2877,7 +2916,8 @@
       "type": "split",
       "icon": "arr-join",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2889,7 +2929,8 @@
       "type": "btn",
       "icon": "arr-group",
       "shortcut": "Ctrl+G",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2898,7 +2939,8 @@
       "type": "btn",
       "icon": "arr-ungroup",
       "shortcut": "Ctrl+Shift+G",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2907,7 +2949,8 @@
       "type": "tgl",
       "icon": "arr-lock",
       "shortcut": "Ctrl+L",
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2919,7 +2962,8 @@
       "type": "btn",
       "icon": "arr-rotate-left",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2928,7 +2972,8 @@
       "type": "btn",
       "icon": "arr-rotate-right",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2937,7 +2982,8 @@
       "type": "btn",
       "icon": "arr-flip-h",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2946,7 +2992,8 @@
       "type": "btn",
       "icon": "arr-flip-v",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     }
   ],
   "publicationsToolbar": [
@@ -2957,7 +3004,8 @@
       "type": "drop",
       "icon": null,
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2966,7 +3014,8 @@
       "type": "btn",
       "icon": "pub-previous",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2975,7 +3024,8 @@
       "type": "btn",
       "icon": "pub-next",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -2987,7 +3037,8 @@
       "type": "btn",
       "icon": "pub-close",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "control",
@@ -2996,7 +3047,8 @@
       "type": "btn",
       "icon": "act-properties",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     },
     {
       "kind": "sep"
@@ -3008,7 +3060,8 @@
       "type": "btn",
       "icon": "pub-book",
       "shortcut": null,
-      "notes": null
+      "notes": null,
+      "default": true
     }
   ],
   "toolsRail": [
@@ -3516,7 +3569,7 @@
       "id": "pages-nothing-selected",
       "iconPrefix": "page",
       "extendsPrevious": false,
-      "intro": "`Icons: page`. The default bar. This is the publication's own control surface and it is what you see on a blank page (x5. 33, x9. 26).",
+      "intro": "`Icons: page`. The default bar. This is the publication's own control surface, and it is what a blank page shows once View ▸ Toolbars ▸ Context asks for the row — by default a window at rest hides it rather than carrying it (§8.1, JAN-476) (x5. 33, x9. 26).",
       "controls": [
         {
           "kind": "control",

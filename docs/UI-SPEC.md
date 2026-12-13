@@ -162,10 +162,10 @@ tool rail v.ruler                                                 Studio dock
 | --- | --- | --- | --- | --- |
 | Title bar | 30 h | — | — | frameless; grows to 56 to host the Publications tab strip when more than one publication is open |
 | Menu bar | 48 h | — | — | double height (JAN-461); items centred in it |
-| Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | |
-| Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned |
-| Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned |
-| Context toolbar | 32 h | — | no | never hidden; it is the primary control surface |
+| Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | §4's default set, not all twenty-one of its controls (§4.1, JAN-476) |
+| Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned; **off by default** (§5, JAN-476) |
+| Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned; **off by default** (§6, JAN-476) |
+| Context toolbar | 32 h | — | yes (View ▸ Toolbars) | the primary control surface, and the only row on by default beside Standard; hidden while it would be §9.1's publication bar (§8.1, JAN-476) |
 | Tools rail | 34 w | no | yes | left edge, full height between context toolbar and status bar |
 | Horizontal ruler | 20 h | — | yes (Ctrl+R) | |
 | Vertical ruler | 20 w | — | yes (Ctrl+R) | |
@@ -183,16 +183,19 @@ at 61% — so the default zoom on a new A4 publication is Fit Page, not 100%.
 
 1. Bottom dock collapses to its grip.
 2. Studio dock collapses to its 26px rail.
-3. Attributes and Arrange collapse into one chevron popup each, in that order.
+3. Attributes and Arrange collapse into one chevron popup each, in that order
+   — if they are on at all, which by default they are not (§5, §6).
 4. Tools rail scrolls (§7.4) — it never wraps to two columns automatically;
    two-column is a user preference.
 5. Context toolbar overflows into a chevron popup (§8.2).
 6. Rulers hide.
 
 The canvas is never allowed below 320×240; past that the window itself stops
-shrinking. The context toolbar is never the thing that gives way, because on
-every other row the controls also exist in a menu and on the context toolbar
-some of them do not.
+shrinking. The context toolbar is never the thing that gives way *for space*,
+because on every other row the controls also exist in a menu and on the
+context toolbar some of them do not: it overflows into a chevron rather than
+going. §8.1's rule is a different thing — a bar hidden because there is
+nothing for it to be about is not a bar that has given way.
 
 ---
 
@@ -254,34 +257,34 @@ provider picker or the API-key fields that came with it.
 32px row, 26px buttons, 7px separators, 6px end padding. Left-aligned; the
 search box is right-aligned and takes the remaining width to a maximum of 220.
 
-| # | Control | Type | Icon | Shortcut |
-| --- | --- | --- | --- | --- |
-| 1 | New | `split` | `std-new` | `Ctrl+N` |
-| 2 | Open | `split` | `std-open` | `Ctrl+O` |
-| 3 | Save | `btn` | `std-save` | `Ctrl+S` |
-| | `sep` | `sep` | | |
-| 4 | Publication Setup | `btn` | `std-publication-setup` | `Ctrl+Shift+P` |
-| 5 | Preflight Check | `btn` | `std-preflight` | `Ctrl+F9` |
-| 6 | Print/PDF Preview | `btn` | `std-preview` | `Ctrl+Alt+P` |
-| 7 | Print | `btn` | `std-print` | `Ctrl+P` |
-| 8 | Publish PDF | `split` | `std-pdf` | `Ctrl+E` |
-| | `sep` | `sep` | | |
-| 9 | Cut | `btn` | `std-cut` | `Ctrl+X` |
-| 10 | Copy | `btn` | `std-copy` | `Ctrl+C` |
-| 11 | Paste | `split` | `std-paste` | `Ctrl+V` |
-| 12 | Format Painter | `tgl` | `std-format-painter` | `Ctrl+Shift+F` |
-| | `sep` | `sep` | | |
-| 13 | Undo | `split` | `std-undo` | `Ctrl+Z` |
-| 14 | Redo | `split` | `std-redo` | `Ctrl+Y` |
-| | `sep` | `sep` | | |
-| 15 | Zoom | `combo` | — | — |
-| 16 | Zoom Out | `btn` | `std-zoom-out` | `Ctrl+-` |
-| 17 | Zoom In | `btn` | `std-zoom-in` | `Ctrl+=` |
-| 18 | Fit Page | `btn` | `std-fit-page` | `Ctrl+0` |
-| | `sep` | `sep` | | |
-| 19 | Studio | `split` | `std-studio` | — |
-| 20 | Workspace | `drop` | — | — |
-| 21 | Find | `text` | `std-find` | `Ctrl+H` |
+| # | Control | Type | Icon | Shortcut | Default |
+| --- | --- | --- | --- | --- | --- |
+| 1 | New | `split` | `std-new` | `Ctrl+N` | ● |
+| 2 | Open | `split` | `std-open` | `Ctrl+O` | ● |
+| 3 | Save | `btn` | `std-save` | `Ctrl+S` | ● |
+| | `sep` | `sep` | | | |
+| 4 | Publication Setup | `btn` | `std-publication-setup` | `Ctrl+Shift+P` | |
+| 5 | Preflight Check | `btn` | `std-preflight` | `Ctrl+F9` | |
+| 6 | Print/PDF Preview | `btn` | `std-preview` | `Ctrl+Alt+P` | |
+| 7 | Print | `btn` | `std-print` | `Ctrl+P` | |
+| 8 | Publish PDF | `split` | `std-pdf` | `Ctrl+E` | ● |
+| | `sep` | `sep` | | | |
+| 9 | Cut | `btn` | `std-cut` | `Ctrl+X` | ● |
+| 10 | Copy | `btn` | `std-copy` | `Ctrl+C` | ● |
+| 11 | Paste | `split` | `std-paste` | `Ctrl+V` | ● |
+| 12 | Format Painter | `tgl` | `std-format-painter` | `Ctrl+Shift+F` | |
+| | `sep` | `sep` | | | |
+| 13 | Undo | `split` | `std-undo` | `Ctrl+Z` | ● |
+| 14 | Redo | `split` | `std-redo` | `Ctrl+Y` | ● |
+| | `sep` | `sep` | | | |
+| 15 | Zoom | `combo` | — | — | ● |
+| 16 | Zoom Out | `btn` | `std-zoom-out` | `Ctrl+-` | |
+| 17 | Zoom In | `btn` | `std-zoom-in` | `Ctrl+=` | |
+| 18 | Fit Page | `btn` | `std-fit-page` | `Ctrl+0` | ● |
+| | `sep` | `sep` | | | |
+| 19 | Studio | `split` | `std-studio` | — | ● |
+| 20 | Workspace | `drop` | — | — | |
+| 21 | Find | `text` | `std-find` | `Ctrl+H` | ● |
 
 The `split` arrows: New opens the page-setup gallery, Open the recent list,
 Publish PDF the PDF profile list, Paste the Paste Special menu, Undo and Redo
@@ -290,11 +293,34 @@ the named undo history (parity §I), Studio the panel show/hide list.
 `Format Painter` is a toggle rather than a button because X9's copies object
 *and* text formatting and stays armed until dismissed (x9. 66).
 
+### 4.1 The default set
+
+The **Default** column is the row a window opens with: the thirteen marked ●,
+with the separators between them closed up. The other eight are specified
+controls of this toolbar and nothing here unspecifies them — they are what a
+later customise-the-toolbar card has to offer — but they are not on the row by
+default, because a strip of twenty-one small glyphs reads as a wall rather
+than as a set of commands (JAN-476, Jan's own words on JAN-450: "two dense
+rows of ~40 tiny icons across the top").
+
+The eight are the ones that lose least by being a menu away, and the test of
+that is mechanical rather than a matter of taste: **every control left out of
+the default set is a command on a menu in §3**, with its shortcut, and
+`specgen` fails the build if one is not. Nothing becomes unreachable by being
+dropped from this row.
+
 ## 5. Attributes toolbar
 
 Row 2, left-aligned. This is where PagePlus keeps object appearance (x9. 17).
 Every control here acts on the selection and disables without one, except the
 three tool-activating `split`s, which arm a tool and so are always enabled.
+
+**Off by default** (JAN-476). Every control on this bar is about a selected
+object, and a selected object already brings the context toolbar — which
+carries this bar's primary properties for the type that is selected. A
+permanent row that is grey until something is selected is a picture of a
+toolbar rather than one, so it is off until View ▸ Toolbars ▸ Attributes asks
+for it, and then it stays on.
 
 | # | Control | Type | Icon | Notes |
 | --- | --- | --- | --- | --- |
@@ -318,6 +344,14 @@ three tool-activating `split`s, which arm a tool and so are always enabled.
 ## 6. Arrange toolbar
 
 Row 2, right-aligned, separated from Attributes by the flexible gap.
+
+**Off by default** (JAN-476), and of the three rows this is the one with the
+least to lose: all thirteen of its controls are disabled with nothing
+selected, twelve of the thirteen are on the Arrange menu with their shortcuts
+(Align Objects is the exception), and the four reached for most — Bring to
+Front, Send to Back, Group, Lock Object — are on §9.2's generic object run,
+which appears the moment there is an object to arrange. View ▸ Toolbars ▸
+Arrange puts the row back.
 
 | # | Control | Type | Icon | Shortcut |
 | --- | --- | --- | --- | --- |
@@ -460,6 +494,29 @@ most important thing to get right in `P1`. With nothing selected it is the
 Pages bar (§9.1) — publication setup, layout guides, master pages, user
 details (x5. 150) — not an empty strip.
 
+**And with nothing selected the row is hidden rather than shown** (JAN-476).
+The bar is still built, and it is still §9.1's; what changes is that a window
+at rest shows one toolbar row instead of two. The reasoning is the same one
+that takes §5 and §6 off by default: a *context* toolbar with no context is a
+permanent strip wearing the word, and §9.1's controls are all about the
+publication rather than about the page in front of you, so a person who wants
+them is going looking rather than reaching. Three things make that safe:
+
+- View ▸ Toolbars ▸ Context shows the row, and once that tick has been
+  touched the bar stays where it was put — the selection stops moving it.
+- Every live control on §9.1 has a second route: Publication Setup, Paper
+  Size, both Orientations and Publication Scale are §14.2's dialog; Layout
+  Guides, Dot Grid, Baseline Grid and Snapping are on the File and View
+  menus; Master Pages, Edit Master Page and Assign Master are the Pages
+  panel's own strip and drop-down (§11.3); Measurement Unit is the status
+  bar's (§13.5); Colour Scheme is Format ▸ Colour Schemes and the Schemes
+  panel; Preflight Check is File ▸ Preflight Check.
+- The bar comes straight back the moment anything is selected or a modal or
+  creation tool is armed, which is every state in §8.1's list but the last.
+
+§9.35's master-page bar is *not* covered by this: editing a master is a mode
+rather than a rest state, and the bar is what says you are in it.
+
 Resolution order, first match wins:
 
 1. A **modal tool** is active — Zoom, Pan, Guide, Crop, Fill, Transparency,
@@ -528,8 +585,10 @@ be a different application.
 
 ### 9.1 Pages — nothing selected
 
-`Icons: page`. The default bar. This is the publication's own control surface
-and it is what you see on a blank page (x5. 33, x9. 26).
+`Icons: page`. The default bar. This is the publication's own control surface,
+and it is what a blank page shows once View ▸ Toolbars ▸ Context asks for the
+row — by default a window at rest hides it rather than carrying it (§8.1,
+JAN-476) (x5. 33, x9. 26).
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
