@@ -33,9 +33,9 @@ What counts as landed, in order:
   * the work product records `metadata.landedAs: "<sha>"` and *that* commit is
     an ancestor. This is the escape hatch for work re-landed by hand under a
     different commit (JAN-200, JAN-251). It is a claim the audit verifies, not
-    a claim it believes. It is consulted even when the recorded head was never
-    pushed at all, because work done in a repository with no remote can only
-    ever have landed under some other commit (JAN-194).
+    a claim it believes. It is consulted even when the recorded head is not on
+    the remote at all, because work committed where there is no remote to push
+    to can only ever have landed under some other commit.
 
 A work product's own `status` field is never trusted. `status: "merged"` on a
 head that is not an ancestor is exactly the lie this audit is looking for, and
@@ -354,11 +354,17 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
     if kind == "commit":
         commit = gh(f"repos/{repo}/commits/{ref}")
         if commit is None:
-            # A commit that was never pushed is the case `landedAs` is most
-            # needed for, not least: the work was done somewhere without a
-            # remote and re-landed by hand, so its own sha can never become an
-            # ancestor of anything. Ask the escape hatch before giving up
-            # (JAN-194, JAN-114).
+            # A commit that is not on this remote is the case `landedAs` is
+            # most needed for, not least: the work was committed where there
+            # was no remote to push to and re-landed by hand, so its own sha
+            # can never become an ancestor here. Ask the escape hatch before
+            # giving up.
+            #
+            # `missing` is still the more usual answer, and it is worth
+            # distrusting: JAN-559 met two records that read `missing` only
+            # because their `url` named no repository, so the fallback asked a
+            # remote the commit had never belonged to. Check which repository
+            # is being asked before concluding anything was lost.
             claim = landed_as(wp)
             if claim and is_ancestor(repo, claim):
                 row["verdict"] = "landed"
