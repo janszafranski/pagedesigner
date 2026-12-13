@@ -154,6 +154,7 @@ Result read(const QString &path, Publication *publication)
         r.warnings.append(v.toString());
     for (const QJsonValue &v : root.value(QStringLiteral("skipped")).toArray())
         r.skipped.append(v.toString());
+    r.themed = root.value(QStringLiteral("themed")).toInt();
 
     r.ok = true;
     return r;

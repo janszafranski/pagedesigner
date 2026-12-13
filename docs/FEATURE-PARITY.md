@@ -377,6 +377,18 @@ context toolbar, which is where `P3` put it.
 - [x] Multiple publications open at once, Window menu
 - [x] Our own document format, versioned, with a written schema in `docs/FORMATS.md`
 - [x] Open a Serif **`.ppp`** publication: read-only on the original, imported onto a new unsaved publication (see `docs/CLEAN-ROOM.md`)
+      <br>JAN-251 closed the two things the tick was covering for: a picture the
+      publication only **names**, which Serif linked out of its own install tree
+      and kept nothing but the path for, now resolves through
+      `serif.themeassets` against a copy of that tree and is counted and
+      reported; and a Serif metafile (`.smf`) — a display list, not a picture
+      format — now comes across as SVG with the publication's scheme colours in
+      it. The copy of the install tree **ships**: `assets/theme-assets/`,
+      fourteen files, the one named exception to "no Serif content ships"
+      (`docs/THIRD-PARTY.md` §2.2), so the tick does not depend on which
+      machine the import runs on. Only `webplus-x8` is in it, so the 27
+      templates that name `PagePlus\X4` paths still come in named and undrawn
+      until that media is mined (JAN-273). `docs/FORMATS.md` §4.3.
 - [x] Place / import a **PDF** as publication content, and **PDF pass-through** for a placed PDF (X9 new feature)
       <br>`P1`: Insert ▸ Place PDF places a page of a PDF at its true size and the
       canvas renders it — driven from the running window since section **M**,
@@ -780,12 +792,20 @@ layouts and the Insert items sections A, C and E left to this phase).
 `app/tests/tst_assets.cpp` and `tst_app.cpp` drive the model;
 `tst_window.cpp` drives the running window.
 
-**Everything in the browsers is generated**, the same way the icon set and the
-texture library are: `docs/CLEAN-ROOM.md` puts Serif's asset-pack artwork out
-of reach, and a library of drawings is megabytes of resource for something a
-function can produce at the size it is wanted. An asset arrives on the page as
-real, editable objects — and in **scheme colours**, so a theme change repaints
-it rather than leaving it the one thing on the page that did not follow.
+**Everything the application ships in the browsers is generated**, the same
+way the icon set and the texture library are: `docs/CLEAN-ROOM.md` puts
+Serif's asset-pack artwork out of *this repository*, and a library of drawings
+is megabytes of resource for something a function can produce at the size it
+is wanted. An asset arrives on the page as real, editable objects — and in
+**scheme colours**, so a theme change repaints it rather than leaving it the
+one thing on the page that did not follow.
+
+**Jan's own packs are read beside them** (JAN-532, `asset/Packs.{h,cpp}`,
+`tools/ppack-read.py`). He owns PagePlus X8 and WebPlus X8 and the packs are
+on his disk, so the Asset Browser offers their 828 artwork assets where they
+are — on the same terms as the 698 templates and for the same reason. Nothing
+from a pack is committed or compiled in, and a machine without the archive has
+no pack items rather than a grid of cells it cannot draw.
 
 - [x] **Startup Assistant**, with X9's routes: Open (with recent history), **New Publication** from a page setup, **Templates**, Learn, News, and a keyword **search** box that filters across publication names, page sizes and template names
 - [x] **Design templates**, browsable by family and kind, with a preview
@@ -806,6 +826,14 @@ it rather than leaving it the one thing on the page that did not follow.
       own designs, which travel with the file (`.pagc` version 4). A Styles
       asset is *applied* rather than placed, and a background covers the page
       and goes to the back.
+      <br>And, where Jan's archive is on the machine, **Serif's own packs**:
+      646 clip art and silhouettes into Graphics, 93 into Backgrounds and 89
+      into Picture Frames, out of the 40 `.ppack`/`.wpack` that carry no web
+      class (JAN-506's scope, JAN-505's corpus, JAN-532's reader). A pack's
+      clip art becomes **curves**, not a picture of curves, so it is editable
+      the moment it is on the page; its tags are what the search box reaches;
+      and the grid is drawn from Serif's own 100 × 100 thumbnails, so browsing
+      828 assets reads no object trees at all. `docs/FORMATS.md` §4.4.
 - [x] **Gallery**: ready-made logos, flashes and picture frames; add your own designs
       <br>Eight logos, eight flashes and six decorative frames, each several
       objects that arrive grouped — a logo should be a logo, not three loose

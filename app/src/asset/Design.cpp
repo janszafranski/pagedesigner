@@ -58,6 +58,23 @@ QVector<Text::Paragraph> paragraphsFor(const Words &words)
     return out;
 }
 
+/** Move @a object's embedded pictures into @a publication's asset table and
+ *  point the object at them.
+ *
+ *  Two places can hold one: the picture itself, and a photographic border's
+ *  tile. Both take the same two forms a source can — a path, an `asset:` key
+ *  — plus this third one, and only this third one has anywhere else to go. */
+void embedPictures(Doc::Publication *publication, Doc::PageObject *object)
+{
+    const QLatin1String data("data:");
+    if (object->source.startsWith(data))
+        object->source = QLatin1String("asset:") + publication->addAsset(object->source);
+    if (object->border.name.startsWith(data)) {
+        object->border.name =
+            QLatin1String("asset:") + publication->addAsset(object->border.name);
+    }
+}
+
 } // namespace
 
 int Design::add(const Doc::PageObject &object, const Words &words)
@@ -80,6 +97,13 @@ QStringList place(Doc::Publication *publication, const Design &design, const QPo
     for (int i = 0; i < design.objects.size(); ++i) {
         const Doc::PageObject source = transformed(design.objects.at(i), at, s);
         Doc::PageObject o = source;
+        // A design can carry its pictures rather than name files. An asset
+        // read out of a Serif pack holds the pack's own bitmaps — members of
+        // a Zip, not files on disk — so they arrive as `data:` URIs and are
+        // embedded here, where there is at last a publication to embed them
+        // in. `addAsset()` is content-addressed, so the same background
+        // placed ten times is stored once (`asset/Packs.h`, JAN-532).
+        embedPictures(publication, &o);
         // A text object's story is made first and the frame points at it:
         // addObject() takes the object as it is, and a frame that named a
         // story that did not exist yet would be dropped by the loader's own

@@ -23,6 +23,7 @@ set(APP_TESTS
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
     tst_readout    # the sizing readout, driven as press-move-move-release
     tst_ppp        # Serif .ppp, read-only
+    tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
 foreach(test ${APP_TESTS})
@@ -60,6 +61,17 @@ foreach(test ${APP_TESTS})
         TIMEOUT 600)
 endforeach()
 
+# tst_ppack runs `guidegen --check` itself, with a pack of its own making in
+# reach and then with none, and the two have to agree: the Asset Browser's
+# counts go up where Jan's archive is attached, so a committed guide that
+# recorded them was a guide only a machine without the discs could pass
+# (JAN-540). It needs to know where the generator and the repository are —
+# and to be rebuilt when the generator is.
+target_compile_definitions(tst_ppack PRIVATE
+    PAGEDESIGNER_GUIDEGEN="$<TARGET_FILE:guidegen>"
+    PAGEDESIGNER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+add_dependencies(tst_ppack guidegen)
+
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
 #
@@ -85,6 +97,12 @@ set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
 # Hyprland and photographs it, because this suite has already shipped a fault
 # that passed offscreen for weeks (JAN-218's menu bar).
 set_tests_properties(tst_readout PROPERTIES DEPENDS spec-lint)
+
+# `assets/theme-assets` — Serif's install-tree pictures, which a `.ppp` can only
+# name. They are committed, so the theme-asset test must not skip in a build
+# tree; this is how it finds them without being run from the source directory.
+target_compile_definitions(tst_ppp PRIVATE
+    PAGEDESIGNER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
@@ -149,4 +167,29 @@ set_tests_properties(guides-lint PROPERTIES
 add_test(NAME guides-portable COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
 set_tests_properties(guides-portable PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=/nonexistent/jan-211;XDG_CONFIG_HOME=/nonexistent/jan-211/config;XDG_DATA_HOME=/nonexistent/jan-211/data;XDG_CACHE_HOME=/nonexistent/jan-211/cache"
+    DEPENDS spec-lint)
+
+# And once more under a $HOME that is not *empty*, which is the half the two
+# runs above both miss: they resolve the user's own folders to nothing, so a
+# guide that recorded how many pictures are in them recorded a zero and agreed
+# with itself. The committed guide did exactly that, and `ctest` then failed on
+# the one machine with photographs in its library and passed everywhere else
+# (JAN-261). One file with a picture's suffix in the shared library is enough:
+# if a count out of a user folder reaches a guide again, this is the run that
+# disagrees.
+set(guides_populated_home "${CMAKE_CURRENT_BINARY_DIR}/guides-home")
+file(MAKE_DIRECTORY "${guides_populated_home}/data/justapps/images/Samples")
+# The picture is put there by a fixture rather than at configure time, because
+# a guard that quietly stops guarding is worse than no guard: with the library
+# empty this run is `guides-portable` again and passes whatever the guide says.
+# As a fixture, a missing library is a failure of its own.
+add_test(NAME guides-populated-library
+         COMMAND ${CMAKE_COMMAND} -E touch
+                 "${guides_populated_home}/data/justapps/images/Samples/one.png")
+set_tests_properties(guides-populated-library PROPERTIES
+    FIXTURES_SETUP guides_populated_library)
+add_test(NAME guides-populated COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
+set_tests_properties(guides-populated PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=${guides_populated_home};XDG_CONFIG_HOME=${guides_populated_home}/config;XDG_DATA_HOME=${guides_populated_home}/data;XDG_CACHE_HOME=${guides_populated_home}/cache"
+    FIXTURES_REQUIRED guides_populated_library
     DEPENDS spec-lint)

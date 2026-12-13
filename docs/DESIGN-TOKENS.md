@@ -154,8 +154,8 @@ upwards from `grey-100`; the dark theme walks it downwards from `grey-900`.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--surface-chrome` | `--grey-100` | menu bar, dock background, status/hint bar |
-| `--surface-toolbar` | `--grey-150` | the icon bars, and the band round a Studio group |
+| `--surface-chrome` | `--grey-100` | menu bar, dock background, status bar |
+| `--surface-toolbar` | `--grey-150` | the icon bars, the ruler, the band round a Studio group, a Studio group's heading, the hint bar, and a view that lives in an icon bar |
 | `--surface-panel` | `--grey-050` | Studio panel bodies |
 | `--surface-field` | `--grey-000` | text inputs, spin boxes, galleries |
 | `--surface-raised` | `--grey-000` | flyouts, popups, floating panels, menus |
@@ -220,7 +220,10 @@ other direction — *"make the icon bars darker grey... make the borders in the
 tab darker grey"*. Both halves of that sentence are this one token, which is the
 point of §3.4's next paragraph, so they move together and cannot disagree.
 
-The live scheme drops to **L2**, `#282828` on his window. The dark table drops
+The live scheme drops to **L2**, `#323233` on his window — this figure read
+`#282828` when JAN-509 landed and was wrong twice over: L2 off his raw `#0d0d0d`
+window is `#272627`, and since JAN-511 floored the base the rungs are counted
+from (below) it is `#323233`. The dark table drops
 to `--grey-750`, which is a rung added for this: `--grey-800` is
 `--surface-panel`, so the obvious move would have put the band round a Studio
 group at dL\* **0.00** off the panel body inside it and re-opened the fault
@@ -234,6 +237,28 @@ rung on both the dark table and the live ladder, and now neither shares. A menu
 over a toolbar is a tone step off it, which is what every other row here means
 by a surface. The light table is unchanged — `--grey-150` is already the darker
 direction on a light scheme, and the rung below it is `--surface-sunken`.
+
+**JAN-509's second pass takes three more surfaces onto it**, and each was named
+by Jan off the installed window rather than found by us: the **hint bar** (*"the
+first line... make it match the grey borders"*), a **Studio group's heading**
+(*"the block headings: Assets, Pages, Character, colour etc should also be the
+same grey"*), and **a view that lives in an icon bar** (*"the last ends with a
+black band/row"* — §9.1's Colour Scheme gallery, which was taking
+`--surface-field` because galleries are listed with the text inputs two rows up).
+
+The pattern across all three is one thing worth stating once: a token names a
+*kind of surface*, and the kind is decided by what a thing sits in, not by what
+class it is. A gallery on a panel is a field and is sunk into the panel; the
+same gallery in a toolbar is cut out of the chrome, so the chrome is what it
+wears. The hint bar and the heading were on `--surface-sunken` and
+`--surface-chrome`, two tokens that both resolve to the same near-black on Jan's
+own scheme — which is how three separately-reasoned choices arrived as one black
+slab in his screenshot.
+
+The **status bar stays on `--surface-chrome`**, deliberately. Jan named the
+first of his two bottom rows and only the first, and two rows in the bars' grey
+is one row again; the tone step between the two tokens is what tells them apart,
+which is the same step §3.4 measures between the menu bar and the icon bars.
 
 The same colour is what the band round a Studio group is drawn in, and that
 second half is what makes this a token rather than one more value: Jan asked for
@@ -254,6 +279,55 @@ paper — and `theIconBarsAreTheirOwnSurface` failed it at dL\* 0.00: that is
 drawn in the colour of the panel it is laid on and the light theme would have
 lost the edge this card is about. A surface that is also a band is measured
 against the bar above it *and* against the panel inside it.
+
+**The live ladder has a floor at the dark end** (JAN-511, porting JAN-471 from
+the Python suite). Everything above is a *relative* step off `QPalette::Window`,
+and a relative ladder has nothing to be relative to at L\* 0. The step is 6% of
+the way from a surface to the text, so what it buys is proportional to the
+distance left, and sRGB is at its least linear right at black: off a pure
+`#000000` window — which a scheme carrying only `background` resolves to — the
+first rung is **+4.32 dL\***, the thinnest first rung any reference palette gets,
+and the whole of the chrome then sits inside the bottom L\* 12 of the range. That
+clears `Flat::ToneMinDL`, so the flat guard's rung-against-rung check never saw
+it; what it is is the black band Jan photographed on the launcher.
+
+So `Flat::ladderBase` lifts the window toward the ink until it clears
+`Flat::LadderMinLStar` (**L\* 6.0**), up to `Flat::LadderMaxLift` (**4**) steps,
+and every rung — `Flat::tone`, and each `L(n)` in `DesktopTheme::overridesFor` —
+counts from there. The base moves and the rungs move with it, so the 6% spacing
+they were designed with is kept; lifting one surface instead trebles that one
+gap and makes it the odd one out, which is the shape JAN-471 was rejected as.
+
+L\* 6.0 is under the L\* 7.07 of the Zoom dark screenshot the whole look was
+measured off, so the reference image's own tone does not move and every earlier
+judgement against it stays comparable. What moves is only the schemes darker
+than that screenshot:
+
+| scheme | window | was | floored base | lift |
+| --- | --- | --- | --- | --- |
+| catppuccin mocha, Jan's own | `#0d0d0d` | L\* 3.64 | `#1a1a1a`, L\* 9.26 | 1 step |
+| mocha, no `surfaceContainer` | `#0a0a0a` | L\* 2.74 | `#171717`, L\* 7.74 | 1 step |
+| the light fixture's Dark arm | `#1c1105` | L\* 5.94 | `#281d12`, L\* 11.75 | 1 step |
+| pure `#000000` (`background` only) | `#000000` | L\* 0.00 | `#1f1f1f`, L\* 11.76 | 2 steps |
+| grey text on black | `#000000` | L\* 0.00 | `#171717`, L\* 7.74 | 3 steps |
+
+The Dark-arm row is this repository's `DesktopTheme::mirror`; the suite's own
+mirror of the same fixture lands on `#1e0e04`, L\* 5.41, so its table reports
+`#2a1b11` / L\* 11.39 for that one row. Two transforms, the same conclusion.
+
+Every light scheme comes back **byte for byte**, because the clamp cannot be
+entered from above: the five light reference palettes, the two static tables in
+§3.3 and §3.4, and `--page` and everything else in §3.8 are all untouched.
+`tst_theme`'s `theLaddersBottomRungHasSomewhereToBe` and
+`aSchemeAboveTheFloorIsNotMovedAtAll` are the two halves of that, measured on
+the ten palettes the suite's `tools/check-flat.py` uses and one more of our own
+— grey text on black, which is the scheme that needs three steps to get out.
+
+The **desk** is not counted off the base, and that is not an oversight: it is
+derived from the document it holds (§3.8, JAN-217) and the seam off the chrome
+the band is cut into (§3.5, JAN-461), so both come back unmoved on every scheme
+— Jan's desk is still `#3d3d3d` and his seam still `#000000`. Flooring the
+ladder widens the gap between the desk and the panel beside it and closes none.
 
 ### 3.5 Borders
 

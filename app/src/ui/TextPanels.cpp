@@ -6,6 +6,7 @@
 #include "../text/Hyphenator.h"
 #include "../text/SpellChecker.h"
 #include "CanvasView.h"
+#include "ElidingLabel.h"
 #include "TextEditor.h"
 
 #include <QCheckBox>
@@ -259,7 +260,13 @@ QWidget *TextPanel::row(const QString &label, const QList<QWidget *> &controls)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
     if (!label.isEmpty()) {
-        auto *text = new QLabel(label, holder);
+        // One width for every row, so the controls line up down the panel
+        // rather than each starting wherever its own label ended. The column
+        // is kept — it is what the alignment is — but a plain QLabel capped
+        // below its text clips it and says nothing, which made "Widow/orphan"
+        // into "Widow/orpha" (JAN-464). ElidingLabel ends it in an ellipsis
+        // and carries the whole label as its tooltip.
+        auto *text = new ElidingLabel(label, holder);
         text->setMinimumWidth(76);
         text->setMaximumWidth(76);
         layout->addWidget(text);

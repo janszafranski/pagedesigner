@@ -294,6 +294,19 @@ QVector<GalleryCategory> galleryCategories()
             GalleryCategory::MyDesigns};
 }
 
+bool isUserSupplied(GalleryCategory category)
+{
+    switch (category) {
+    case GalleryCategory::MyDesigns:
+        return true;
+    case GalleryCategory::Logos:
+    case GalleryCategory::Flashes:
+    case GalleryCategory::PictureFrames:
+        return false;
+    }
+    return false;
+}
+
 QString galleryCategoryName(GalleryCategory category)
 {
     switch (category) {

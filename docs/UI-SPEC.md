@@ -1555,13 +1555,17 @@ is a report; a preflight check is a way of fixing things
 | Hyphenation Zone | `spin` | |
 | Max Consecutive Hyphens | `spin` | 0 … 9, 0 means unlimited |
 | Suppress Space Between Same Style | `check` | X9's spacing options (x9. 10) |
-| Ignore Space Before at Frame Start | `check` |  |
+| Keep Space Before at Frame Start | `check` | set keeps it; clear drops it, which is PagePlus's own behaviour |
 | Combine Space After and Before | `check` |  |
 | Tabs | `btn` | opens the tab-stop editor |
 
 The last three are one of X9's smaller headline changes and they are easy to
 miss. They are listed separately rather than as one "spacing options" button
-because each is independently settable and each belongs in a text style.
+because each is independently settable and each belongs in a text style. The
+middle one reads the way it does because X9's own wording for it is "remove
+suppression of 'Space before' at start of text frame/column" (x9. 10): the
+suppression is PagePlus's default, so the box is the one that keeps the space,
+not the one that drops it.
 
 #### Text Styles — group 2, 232px
 
@@ -2319,13 +2323,25 @@ So the Assistant is handed to the same `FloatingPanel` host §12.1's float uses:
 a frameless child of the canvas area, moved and resized by its own title bar,
 where the position is Qt's own arithmetic. Three things follow from it.
 
-- **Where it opens.** `StartupAssistant::placeClearOfPage()` measures the four
-  strips around the page's on-screen rectangle and puts the Assistant in the
-  roomiest one that can hold it — beside the page before above or below it,
-  because the surface is taller than it is wide. In a window with no strip wide
-  enough it goes to the **top left** of the canvas area. Keeping off the page
-  is then arithmetically impossible, but being centred over it is the part
-  being complained about and that never happens again.
+- **Where it opens.** `StartupAssistant::placeCentred()` puts it in the
+  **middle of the canvas area**, at the size it asks for or the room there is,
+  whichever is smaller.
+
+  *This line is JAN-509 reversing JAN-452's, and the reversal is Jan's own.*
+  JAN-452 read this section as "never centred", and `placeClearOfPage()`
+  measured the four strips around the page, took the roomiest, and fell back to
+  the top left when none would hold it. He has now looked at that result: *"I
+  noticed the welcome popup isnt centred any more. Don't like it. Put it back
+  in the centre."* The later instruction wins, and the strip arithmetic is gone
+  rather than left in the file unused.
+
+  What JAN-452 was *right* about is below and stays — and it is the half that
+  makes this line keepable at all. The Assistant is a child surface, not a
+  toplevel. The centring he objected to on 11 Dec was **Hyprland's**, applied
+  to a transient and not ours to decline; this one is Qt arithmetic inside a
+  widget we own. Asking for the centre and being given the centre are only the
+  same thing because of that change, which is why reversing the placement does
+  not reverse the fix.
 - **Where it stays.** The place he puts it is remembered in
   `App::Session::assistantPlace()` and restored on the next launch, clamped to
   the canvas area as it is then. Only a place he chose is written: saving the
@@ -2358,6 +2374,12 @@ original complaint wearing a different hat. The arithmetic was right and the
 question was asked too early. So the default is recomputed on every host
 resize, and stops being recomputed the moment the surface is where *he* put it
 rather than where we put it (`WelcomePlacement` in `ui/MainWindowApp.cpp`).
+
+**That recomputation is also what makes JAN-509's centre a centre.** Centre of
+963 × 791 is not centre of 1555 × 885, so a middle worked out once — before the
+compositor configures the toplevel — leaves the surface up and to the left of
+the middle, which is as off-centre as the placement it replaced and would read
+to Jan as nothing having changed.
 
 The general form of that, worth keeping: **a geometry read during startup on
 Wayland is a guess.** Anything that measures the window to decide a placement

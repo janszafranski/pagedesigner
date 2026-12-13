@@ -21,7 +21,11 @@ class QIODevice;
 // Reading is here too, because the Canva bridge imports `.pptx` as well as
 // exporting it. The reader is deliberately minimal: it walks the central
 // directory, which is where a ZIP's truth is, and inflates the entries asked
-// for.
+// for. It reads **where a member lies** and not the archive around it: the end
+// record and the central directory are both at the end of the file, so naming
+// one member costs a few kilobytes however big the file is. JAN-541 is why
+// that is spelled out — the Asset Browser reads one member per grid cell, and
+// a reader that slurped first turned 20 thumbnails of 5 KB into 220 MB.
 namespace Out {
 namespace Zip {
 
@@ -49,8 +53,8 @@ QStringList names(const QString &path, QString *error = nullptr);
  *  here. */
 QByteArray read(const QString &path, const QString &name);
 /** Every entry, which is what reading a small `.pptx` wants: the parts refer
- *  to each other and the reader would otherwise open the file once per
- *  part. */
+ *  to each other and the reader would otherwise walk the central directory
+ *  once per part. */
 QHash<QString, QByteArray> readAll(const QString &path, QString *error = nullptr);
 
 } // namespace Zip

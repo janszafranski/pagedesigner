@@ -401,6 +401,15 @@ reader; the application finds it at `$PAGEDESIGNER_SERIF_LINUX`, then
 `~/Documents/Development/serif-linux`, then
 `/usr/share/pagedesigner/serif-linux`, and says so plainly when it finds none.
 
+A `.ppp` can also *name* a picture it does not carry — Serif linked its own
+theme backgrounds, social icons and placeholders out of its install tree and
+kept only the path. Those resolve against `assets/theme-assets/`, which is in
+this repository and is installed beside the reader: fourteen files, 253 KiB,
+the one named exception to "no Serif content ships" and the only Serif content
+whose absence would make a file *you* opened come in wrong — silently, as blank
+frames (`docs/THIRD-PARTY.md` §2.2, `assets/theme-assets/README.md`).
+`$SERIF_THEME_ASSETS` overrides where it is looked for. `docs/FORMATS.md` §4.3.
+
 There is no manual step and no second language toolchain in the build: both
 generators are C++17 host tools built by the same CMake project.
 
@@ -436,6 +445,26 @@ Both are pinned, so regenerating the guides without changing them now leaves
 `git status` empty and a stale PDF fails `guides-lint` exactly as a stale HTML
 file does.
 
+A **count** out of the user's own folders is the same mistake as a path out of
+them, and it hid for longer: the Asset Browser's Pictures row and the
+Gallery's My Designs row list the user's own library, so the committed guide
+recorded the generating machine's file count and `guides-lint` then failed for
+everybody whose library was not empty. Those rows now read "yours" by which
+category they are rather than by how many it happens to hold, and `ctest -R
+guides-populated` runs the lint a third time under a `$HOME` with a picture in
+it — the case neither run above can catch, because where the user's folders
+are empty a count and "yours" agree.
+
+The Asset Browser's other three counts went the same way for a second reason
+as soon as it learned to read Serif's asset packs: Graphics, Backgrounds and
+Picture Frames hold the packs' artwork too where Jan's archive is attached, so
+the guide recorded 679 graphics on his machine and 33 everywhere else. A
+committed guide says what this repository *draws*, so `guidegen` reads no
+packs at all — one `qputenv` in `main()` beside the ones that pin the time
+zone and the hash seed, rather than a discount in every table that might ever
+count one — and `tst_ppack` runs `guidegen --check` with a pack of its own
+making in reach and then with none, which has to come out the same both times.
+
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,
 so a reader of the repository can see what the spec resolves to without
@@ -465,6 +494,42 @@ ways on JAN-301.
 
 Six unreviewed commits reached a workspace's `main` in ninety minutes on
 5 December 2026, which is what the guard is for (JAN-290, JAN-301).
+
+### Landing — the other half of committing
+
+A commit on a branch is not work anybody can run. The branch has to reach
+`main`, and the check for that is one line:
+
+```sh
+git merge-base --is-ancestor <head> origin/main
+```
+
+That is the line nobody runs. Nine cards were closed `done` on work that never
+landed — JAN-212, JAN-233, JAN-268, JAN-200, JAN-339, JAN-352, JAN-540,
+JAN-251, JAN-504 — and every one was found by somebody who happened to look,
+up to eight days later (JAN-557).
+
+So it is asked mechanically instead:
+
+```sh
+tools/merge-audit.py                    # every closed card, every repository
+tools/merge-audit.py --issue JAN-251    # one card, before closing it
+tools/merge-audit.py --since 2026-12-01 # only cards closed since a date
+```
+
+It reads the board's closed cards and their `pull_request`, `branch` and
+`commit` work products, resolves each head commit, and asks GitHub whether it
+is an ancestor of that repository's default branch. Exit status is the answer:
+`0` nothing stranded, `1` something is, `2` the audit could not run. A merged
+pull request counts as landed even though a squash rewrites the commit, and a
+work product may record `metadata.landedAs: "<sha>"` for work re-landed by
+hand — a claim the audit verifies rather than believes. A work product's own
+`status` field is never trusted; `status: "merged"` on a head that is not an
+ancestor is the exact lie being looked for.
+
+**The rule it exists to enforce:** a card whose work sits in an unmerged branch
+or an open pull request is `in_review`, not `done`. The pull request *is* the
+review. `done` means a person can run it.
 
 ## Why a rebuild and not a patch
 
@@ -565,6 +630,7 @@ just-a-pagedesigner/
 └── tools/
     ├── githooks/         the commit guard, and its installer
     ├── icongen/          the icon geometry table and its emitter   (P0)
+    ├── merge-audit.py    did the closed work actually land?
     ├── ppp-read.py       the Serif reader, as a helper process     (P1)
     └── specgen/          docs/*.md -> spec/*.json, and the lints   (P0)
 ```

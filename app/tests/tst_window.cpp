@@ -26,6 +26,7 @@
 #include "content/Merge.h"
 #include "content/Table.h"
 #include "content/Toc.h"
+#include "ui/ElidingLabel.h"
 #include "ui/Filters.h"
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
@@ -109,6 +110,7 @@
 #include <QSet>
 #include <QStackedWidget>
 #include <QTest>
+#include <QTextDocument>   // Qt::mightBeRichText
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QToolBar>
@@ -144,6 +146,7 @@ private Q_SLOTS:
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
     void noStudioPanelAsksForMoreWidthThanTheStudioHas();
+    void noStudioLabelLosesItsTailWithoutSayingSo();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
     void theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn();
     void theChromeRoundTheWorkHasTheAirAskedFor();
@@ -294,7 +297,7 @@ private Q_SLOTS:
     void theStartupAssistantWearsTheWordmark();
     void theFlatStyleDrawsTheGlyphsAStylesheetCannotReach();
     void aScrollBarIsALineUntilItIsPointedAt();
-    void theWelcomeSurfaceIsPlacedClearOfThePage();
+    void theWelcomeSurfaceOpensInTheMiddleOfTheWindow();
     void theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut();
     void theStartupAssistantOffersEveryRoute();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
@@ -306,6 +309,7 @@ private Q_SLOTS:
     void theAssetBrowsersAreTheLeftHandStudioColumn();
     void aGroupMissingFromARestoredLayoutIsPutBack();
     void theAssetBrowserAppliesAStyleToTheSelection();
+    void theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharacter();
     void theGalleryInsertsALogoAsAGroup();
     void theHowToPanelOnlyOffersCommandsThisBuildHas();
     void theHelpMenuIsItemForItemTheOneCarriedOver();
@@ -1323,6 +1327,184 @@ void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
                                        "so their right-hand controls are clipped:\n  %2")
                             .arg(studioWidth)
                             .arg(tooWide.join(QStringLiteral("\n  ")))));
+}
+
+void TestWindow::noStudioLabelLosesItsTailWithoutSayingSo()
+{
+    // JAN-464, and the one Studio overflow the test above cannot see.
+    //
+    // `noStudioPanelAsksForMoreWidthThanTheStudioHas` measures what a page
+    // *asks* for, which catches every control that insists on more width than
+    // the Studio has. A label that has been capped below its text asks for the
+    // cap, so the page measures as fitting — and QLabel answers the shortfall
+    // by painting as much as there is room for and stopping mid-glyph. No
+    // ellipsis, no wrap, no scroll bar: the Paragraph panel's "Widow/orphan"
+    // row simply read "Widow/orpha", which looks like a field with that name
+    // rather than like something clipped. `TextPanel::row` caps every label at
+    // 76px so the controls line up, so the Studio is where this happens.
+    //
+    // Two things, then. A sweep of every label on every page at the width the
+    // Studio really gives it, which names anything that would be cut off. And
+    // then the label Jan reported, driven at a width its words do not fit —
+    // which cannot be left to the theme's font to arrange, or the case says
+    // nothing at all on a machine where 76px happens to hold the word.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QList<QDockWidget *> studio;
+    for (QDockWidget *d : w.findChildren<QDockWidget *>()) {
+        if (d->objectName().startsWith(QLatin1String("studio:")))
+            studio.append(d);
+    }
+    QVERIFY(!studio.isEmpty());
+
+    const int studioWidth = Tokens::px(QStringLiteral("region-studio"), 272);
+    QList<int> widths;
+    for (int i = 0; i < studio.size(); ++i)
+        widths.append(studioWidth);
+    w.resizeDocks(studio, widths, Qt::Horizontal);
+    QApplication::processEvents();
+
+    // Every label in the Studio, at the width the layout gives it. The ones
+    // that are over are reported either way: a label that elides is honest,
+    // but a label whose words do not fit the column is also a wording
+    // question, and that one is Jan's rather than this test's (JAN-464).
+    QStringList clipped;
+    QStringList over;
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        QVERIFY(tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(i));
+            QVERIFY(scroll);
+            QWidget *page = scroll->widget();
+            QVERIFY(page);
+
+            // A tab that has never been current has never been given the
+            // group's geometry, so its labels are still at their default width
+            // and measuring them says nothing. Show it first.
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+
+            for (QLabel *label : page->findChildren<QLabel *>()) {
+                // A label that wraps has somewhere for the rest of the words
+                // to go, and an empty one has no words to lose. A rich-text
+                // one is not measurable from here at all — `text()` is the
+                // markup, which is wider than what gets drawn — and the
+                // Studio's are the How To steps and the Preflight headings,
+                // both of which wrap or have a whole row to themselves.
+                const Qt::TextFormat format = label->textFormat();
+                const bool rich = format == Qt::RichText
+                    || (format == Qt::AutoText && Qt::mightBeRichText(label->text()));
+                if (label->text().isEmpty() || label->wordWrap() || rich)
+                    continue;
+
+                // A label the panel keeps hidden until it has something to say
+                // — the Colour panel's out-of-gamut warning is the one here —
+                // is outside its layout, so the width it is sitting at is
+                // whatever it last had rather than what it will be given. Show
+                // it for the measurement and put it back: hidden or not, the
+                // question is whether the words fit the panel when it appears.
+                const bool wasHidden = label->isHidden();
+                if (wasHidden) {
+                    label->show();
+                    QApplication::processEvents();
+                }
+                const int room = label->contentsRect().width();
+                const int words = label->fontMetrics().horizontalAdvance(label->text());
+                const QString tip = label->toolTip();
+                const QString shown = [label] {
+                    auto *e = dynamic_cast<ElidingLabel *>(label);
+                    return e ? e->displayedText() : label->text();
+                }();
+                if (wasHidden) {
+                    label->hide();
+                    QApplication::processEvents();
+                }
+                if (words <= room)
+                    continue;
+
+                const QString where = QStringLiteral("%1 ▸ %2 ▸ \"%3\" wants %4px of %5px")
+                                          .arg(d->objectName(), tabs->tabText(i), label->text())
+                                          .arg(words)
+                                          .arg(room);
+                // Everything below is the reading taken at the shown width;
+                // `label` may be hidden again by now.
+                if (!dynamic_cast<ElidingLabel *>(label)) {
+                    clipped.append(where + QStringLiteral(" and is a plain QLabel, so it clips"));
+                } else if (shown == label->text()) {
+                    clipped.append(where + QStringLiteral(" and did not elide"));
+                } else if (tip != label->text()) {
+                    clipped.append(where + QStringLiteral(" and elides without a tooltip, so the "
+                                                          "whole label is unreachable"));
+                } else {
+                    over.append(where + QStringLiteral(", elided to \"%1\"").arg(shown));
+                }
+            }
+        }
+    }
+
+    if (!over.isEmpty()) {
+        qInfo().noquote() << QStringLiteral("these Studio labels are wider than their column and "
+                                            "elide:\n  %1").arg(over.join(QStringLiteral("\n  ")));
+    }
+    QVERIFY2(clipped.isEmpty(),
+             qPrintable(QStringLiteral("these Studio labels lose their tail with nothing on "
+                                       "screen to say so:\n  %1")
+                            .arg(clipped.join(QStringLiteral("\n  ")))));
+
+    // And the label Jan reported, driven at a width its words do not fit
+    // whatever the theme's font turns out to be. This part resizes the label
+    // out from under its layout, so it comes last: everything above wants the
+    // geometry the Studio really gives.
+    ElidingLabel *widow = nullptr;
+    for (QLabel *label : w.findChildren<QLabel *>()) {
+        if (label->text() == QStringLiteral("Widow/orphan"))
+            widow = dynamic_cast<ElidingLabel *>(label);
+    }
+    QVERIFY2(widow, "the Paragraph panel's Widow/orphan row has no eliding label");
+
+    // On screen, on its own tab. The sweep above left each group showing its
+    // last tab, and a hidden widget is only *posted* its resize event — it
+    // arrives when it is next shown — so a label driven while its tab is away
+    // would be measured at its new width but have missed the event that
+    // refreshes the tooltip. That is not the state Jan sees the row in.
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        for (int i = 0; tabs && i < tabs->count(); ++i) {
+            if (tabs->widget(i)->isAncestorOf(widow))
+                tabs->setCurrentIndex(i);
+        }
+    }
+    QApplication::processEvents();
+    QVERIFY2(widow->isVisible(), "the Widow/orphan row is not on screen to be measured");
+
+    const int whole = widow->fontMetrics().horizontalAdvance(widow->text());
+    const int tall = qMax(1, widow->height());
+    // The row pins the column at both ends, and `resize` honours both, so the
+    // pins come out first: the width is what is being driven here.
+    widow->setMinimumWidth(0);
+    widow->setMaximumWidth(QWIDGETSIZE_MAX);
+
+    widow->resize(whole / 2, tall);
+    QVERIFY2(widow->isElided(), "half the width of the words is not enough to elide at");
+    QVERIFY2(widow->displayedText().endsWith(QStringLiteral("…")),
+             qPrintable(QStringLiteral("elided to '%1', which does not end in an ellipsis")
+                            .arg(widow->displayedText())));
+    QVERIFY2(widow->fontMetrics().horizontalAdvance(widow->displayedText())
+                 <= widow->contentsRect().width(),
+             "what it elided to still does not fit");
+    // and the whole label is still reachable rather than only hinted at.
+    QCOMPARE(widow->toolTip(), widow->text());
+
+    // Given room it is a QLabel again: the whole text, and no tooltip to
+    // repeat what is already on screen.
+    widow->resize(whole + 20, tall);
+    QVERIFY(!widow->isElided());
+    QCOMPARE(widow->displayedText(), widow->text());
+    QVERIFY(widow->toolTip().isEmpty());
 }
 
 void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
@@ -10631,65 +10813,66 @@ QString rectText(const QRect &r)
 
 } // namespace
 
-void TestWindow::theWelcomeSurfaceIsPlacedClearOfThePage()
+void TestWindow::theWelcomeSurfaceOpensInTheMiddleOfTheWindow()
 {
-    // JAN-452: "the welcome dialog opens centred over the page on every cold
-    // start". The arithmetic that stops it is tested on its own, because it is
-    // the whole of the fix and it has three cases a window test would only
-    // reach one of.
+    // JAN-509: "I noticed the welcome popup isnt centred any more. Don't like
+    // it. Put it back in the centre." This replaces JAN-452's
+    // placeClearOfPage() arithmetic, which this case used to measure the four
+    // strips of — so the cases are rewritten rather than relaxed: the old ones
+    // asserted `at.center() != page.center()`, which the right answer now
+    // deliberately fails.
     const QSize want(960, 620);
     const QSize least(640, 420);
 
-    // Room beside the page: that is where it goes, clear of the page
-    // altogether and inside the canvas area.
+    // The plain case: room for everything, so it gets the size it asked for,
+    // in the middle, on both axes.
     {
         const QSize host(2000, 1000);
-        const QRect page(700, 60, 600, 860);
-        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
-        const QString where = QStringLiteral("host %1×%2, page %3, surface %4")
+        const QRect at = StartupAssistant::placeCentred(host, want, least);
+        const QString where = QStringLiteral("host %1×%2, surface %3")
                                   .arg(host.width())
                                   .arg(host.height())
-                                  .arg(rectText(page), rectText(at));
-        QVERIFY2(!at.intersects(page), qPrintable(where));
-        QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
-        QVERIFY2(at.width() >= least.width() && at.height() >= least.height(),
-                 qPrintable(where));
-    }
-
-    // The page off to one side: the roomier strip wins, which is the one that
-    // can hold the surface at the size it asked for.
-    {
-        const QSize host(2000, 1000);
-        const QRect page(60, 60, 600, 860);
-        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
-        QVERIFY2(!at.intersects(page), qPrintable(rectText(at)));
-        QVERIFY2(at.left() > page.right(), qPrintable(rectText(at)));
+                                  .arg(rectText(at));
         QCOMPARE(at.size(), want);
+        // Centred to within the odd pixel integer division leaves behind.
+        QVERIFY2(qAbs(at.center().x() - host.width() / 2) <= 1, qPrintable(where));
+        QVERIFY2(qAbs(at.center().y() - host.height() / 2) <= 1, qPrintable(where));
     }
 
-    // A window with no strip wide enough either side. Keeping off the page is
-    // no longer arithmetically possible — but being centred over it is the
-    // part Jan is complaining about, and that must not happen anyway: it goes
-    // to the top left corner.
+    // Where the page is makes no difference, which is the whole of the change:
+    // the same host gives the same rectangle whatever is on the canvas. The
+    // old signature took a page and this one cannot, so the proof is that the
+    // only input left is the host.
     {
-        const QSize host(1000, 760);
-        const QRect page(200, 40, 600, 680);
-        const QRect at = StartupAssistant::placeClearOfPage(host, page, want, least);
-        const QString where = QStringLiteral("host %1×%2, page %3, surface %4")
+        const QSize host(2000, 1000);
+        QCOMPARE(StartupAssistant::placeCentred(host, want, least),
+                 StartupAssistant::placeCentred(host, want, least));
+    }
+
+    // A surface asked for less than it can be laid out at is sized to its
+    // minimum first and centred on *that* — centring on a height it will not
+    // have is centring on nothing. 960×620 under a 781 minimum height is the
+    // real measurement from JAN-452.
+    {
+        const QSize host(2000, 1000);
+        const QSize tall(640, 781);
+        const QRect at = StartupAssistant::placeCentred(host, want, tall);
+        QCOMPARE(at.height(), 781);
+        QVERIFY2(qAbs(at.center().y() - host.height() / 2) <= 1, qPrintable(rectText(at)));
+    }
+
+    // Too small a window to hold the surface at all: it is trimmed to the room
+    // there is and stays inside the host rather than being centred out of it
+    // into negative coordinates.
+    {
+        const QSize host(500, 300);
+        const QRect at = StartupAssistant::placeCentred(host, want, least);
+        const QString where = QStringLiteral("host %1×%2, surface %3")
                                   .arg(host.width())
                                   .arg(host.height())
-                                  .arg(rectText(page), rectText(at));
+                                  .arg(rectText(at));
         QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
-        QVERIFY2(at.left() <= 16 && at.top() <= 16, qPrintable(where));
-        QVERIFY2(at.center() != page.center(), qPrintable(where));
-    }
-
-    // No page to keep off — no publication open — is the top left too, not a
-    // centring by another route.
-    {
-        const QSize host(1200, 800);
-        const QRect at = StartupAssistant::placeClearOfPage(host, QRect(), want, least);
-        QVERIFY2(at.left() <= 16 && at.top() <= 16, qPrintable(rectText(at)));
+        QVERIFY2(at.left() >= 0 && at.top() >= 0, qPrintable(where));
     }
 }
 
@@ -10700,21 +10883,24 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     // a toplevel. A Wayland client cannot position its own toplevels — the
     // same wall the Studio's tear-off hit on JAN-361 — so a dialog left to the
     // compositor is centred over the parent whatever move() is told.
-    MainWindow w;
-    // Wide on purpose: the placement can only keep off the page when there is
-    // a strip beside it the Assistant fits in, and the window-too-small case
-    // is the previous test's third block rather than this one's.
     //
-    // 3000 rather than the 2600 this asked for until JAN-476, and the reason
-    // is worth writing down because the number is not arbitrary and was not
-    // safe. At 2600 the canvas area came out 1814 wide, Fit Page made the page
-    // 715 of that, and the strip left beside it was **548** against the
-    // Assistant's floor of **546** — the premise held by two pixels. Taking
-    // the Attributes and Arrange rows off the window (§4.1, §5, §6) gives the
-    // canvas 64px more height, Fit Page is height-constrained here, so the
-    // page grew to 1011 × 715 and the strip fell to 538. The test was right
-    // and the window was two pixels from being too small all along.
-    w.resize(3000, 1200);
+    // That stays true with JAN-509 putting the default back to the centre, and
+    // it is the only reason "centred" is a promise rather than a request: the
+    // old centring Jan disliked was Hyprland's, granted to a transient; this
+    // one is Qt arithmetic inside a widget we own.
+    MainWindow w;
+    // Wide on purpose: big enough that the surface gets the size it asks for,
+    // so a centre measured here is a centre and not a clamp. The
+    // window-too-small case is the previous test's fourth block.
+    //
+    // 2600 and not JAN-476's 3000: that bump existed to keep a wide enough
+    // strip beside the page for the surface to sit off the page in, and
+    // JAN-509 round 2 replaced keeping-off-the-page with centring on the desk.
+    // With nothing to sit beside, the window only has to be big enough that
+    // the surface is not clamped, which 2600 was before JAN-476 and still is —
+    // taking the Attributes and Arrange rows off (§4.1, §5, §6) gives the
+    // canvas 64px *more* height, so this direction of the premise only gained.
+    w.resize(2600, 1200);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     QApplication::processEvents();
@@ -10735,10 +10921,9 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     bool panelIsChildSurface = false;
     bool noStrayDialogToplevel = true;
     QString stray;
-    QRect page;
+    QSize room;
+    QRect desk;
     QRect surface;
-    QSize host;
-    QSize least;
     QTimer::singleShot(0, &w, [&] {
         auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
         auto *assistant = w.canvasArea()->findChild<StartupAssistant *>();
@@ -10756,19 +10941,19 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
                 stray = top->objectName();
             }
 
-            // And it is not over the page. The window is deliberately wide
-            // enough for there to be somewhere else to be.
-            const QRectF onScreen = w.canvas()->toViewport(w.canvas()->pageRect());
-            page = QRect(w.canvasArea()->mapFromGlobal(
-                             w.canvas()->viewport()->mapToGlobal(onScreen.topLeft().toPoint())),
-                         onScreen.size().toSize());
+            // And it is in the middle of the **desk** — the thing Jan asked
+            // for back, measured on the surface as it actually sits rather
+            // than on the rectangle we asked for.
+            //
+            // The desk is the canvas, not the canvas *area*. The area is a
+            // grid of four cells and the rulers plus `--region-cap` are 24
+            // pixels of it, all on the top and left — so a surface centred in
+            // the area sits 12 pixels up and to the left of the middle of what
+            // he can see. On the shot he was sent that read as 25 pixels of
+            // desk to the surface's left against 49 to its right.
+            room = w.canvasArea()->size();
+            desk = w.canvas()->geometry();
             surface = panel->geometry();
-            // The host and the surface's own floor, because without them the
-            // failure message cannot be read: whether a strip beside the page
-            // is big enough is arithmetic about these four numbers, and "page
-            // and surface overlap" on its own does not say which of them moved.
-            host = w.canvasArea()->size();
-            least = panel->minimumSizeHint();
 
             // Put it somewhere of his own: that is the choice that has to
             // survive the restart.
@@ -10789,34 +10974,38 @@ void TestWindow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
     QVERIFY2(opened, "the welcome surface never opened");
     QVERIFY(panelIsChildSurface);
     QVERIFY2(noStrayDialogToplevel, qPrintable(stray));
-    QVERIFY2(!surface.intersects(page),
-             qPrintable(QStringLiteral("host %1×%2, page %3, surface %4, floor %5×%6")
-                            .arg(host.width())
-                            .arg(host.height())
-                            .arg(rectText(page), rectText(surface))
-                            .arg(least.width())
-                            .arg(least.height())));
+    {
+        // Within two pixels on each axis: the placement's own integer division
+        // can leave one, and `setFloatGeometry()` clamping can leave another.
+        // Anything more than that is not a rounding, it is a placement.
+        const QString where = QStringLiteral("canvas area %1×%2, desk %3, surface %4")
+                                  .arg(room.width())
+                                  .arg(room.height())
+                                  .arg(rectText(desk), rectText(surface));
 
-    // And the premise is now asserted rather than assumed. Keeping off the
-    // page by a rounding error passes this test while telling nobody that the
-    // next layout change breaks it for a reason that has nothing to do with
-    // the welcome surface — which is exactly what happened on JAN-476. The
-    // margin is stated so that the failure, when it comes, says "the window
-    // in this test is too small now" instead of "the placement is broken".
-    // `kPlaceMargin` in StartupAssistant.cpp, which is file-local there: the
-    // strip loses one margin to the window edge and one to the page.
-    constexpr int placeMargin = 12;
-    const int strip = qMin(page.left(), host.width() - page.left() - page.width())
-                      - 2 * placeMargin;
-    QVERIFY2(strip >= least.width() + 100,
-             qPrintable(QStringLiteral("the strip beside the page is %1 and the surface's "
-                                       "floor is %2: this window is no longer wide enough "
-                                       "for the test's own premise")
-                            .arg(strip)
-                            .arg(least.width())));
+        // First, that this case can tell the two centres apart at all. If the
+        // rulers and the cap were ever not there, the desk would *be* the
+        // canvas area, every assertion below would hold for either arithmetic,
+        // and the guard would be measuring nothing — which is the failure mode
+        // this card has already produced twice. 24 is `--region-cap` 4 plus a
+        // 20-pixel ruler, and it is the whole of the difference being guarded.
+        QVERIFY2(desk.left() > 0 && desk.top() > 0, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().x() - desk.center().x()) <= 2, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().y() - desk.center().y()) <= 2, qPrintable(where));
+
+        // Stated as the margins rather than as a centre, because the margins
+        // are what Jan was looking at when he said it was not centred, and
+        // because this is the form that fails loudly if the desk is ever
+        // mistaken for the canvas area again: those rulers would put 24 of
+        // these pixels on one side.
+        QVERIFY2(qAbs((surface.left() - desk.left()) - (desk.right() - surface.right())) <= 2,
+                 qPrintable(where));
+        QVERIFY2(qAbs((surface.top() - desk.top()) - (desk.bottom() - surface.bottom())) <= 2,
+                 qPrintable(where));
+    }
     QCOMPARE(App::Session::assistantPlace(), moveTo);
 
-    // Nothing of it is left over the page afterwards.
+    // Nothing of it is left over the canvas afterwards.
     QVERIFY(!w.canvasArea()->findChild<FloatingPanel *>());
 
     // Opened again, it is where he left it rather than back at the default.
@@ -11447,6 +11636,45 @@ void TestWindow::theAssetBrowserAppliesAStyleToTheSelection()
     QVERIFY(!w.publication()->object(id)->objectStyle.isEmpty());
     QCOMPARE(w.publication()->currentPage().objects.size(), objects);
     QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Apply Style"));
+}
+
+void TestWindow::theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharacter()
+{
+    // JAN-541. `QLineEdit::textChanged` fires once per character and filling
+    // the grid draws a thumbnail for every cell in view, so typing a word used
+    // to be six rebuilds — and with Jan's 828 pack assets attached a match of
+    // a few hundred is a few hundred JPEG XR decodes on the GUI thread, per
+    // character. It stuttered under his fingers, and this is the case rather
+    // than the feel of it.
+    MainWindow w;
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel);
+    panel->showCategory(Asset::Category::Graphics);
+    const int listed = panel->shownCount();
+    QVERIFY(listed > 0);
+
+    auto *search = panel->findChild<QLineEdit *>(QStringLiteral("assetSearch"));
+    QVERIFY(search);
+
+    // A word whose matches are a different set from the category now shown,
+    // so that "the grid changed" is a thing this case can actually see.
+    const QString word = QStringLiteral("arrow");
+    const int matches = Asset::search(word).size();
+    QVERIFY(matches > 0);
+    QVERIFY(matches != listed);
+
+    for (int typed = 1; typed <= word.size(); ++typed) {
+        search->setText(word.left(typed));
+        QCOMPARE(panel->shownCount(), listed);
+    }
+    // The pause answers, and answers once.
+    QVERIFY(AssetsPanel::searchDelayMs() > 0);
+    QTRY_COMPARE(panel->shownCount(), matches);
+
+    // Clearing it is a keystroke like any other and goes back the same way.
+    search->clear();
+    QCOMPARE(panel->shownCount(), matches);
+    QTRY_COMPARE(panel->shownCount(), listed);
 }
 
 void TestWindow::theGalleryInsertsALogoAsAGroup()

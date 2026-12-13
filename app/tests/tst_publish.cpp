@@ -19,6 +19,8 @@
 #include <QPainter>
 #include <QBuffer>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -87,6 +89,8 @@ private Q_SLOTS:
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
+    void aNulTerminatedMemberNameStillReads();
+    void oneMemberCostsTheSameWhateverTheArchiveWeighs();
     void aPictureExportMeasuresTheSameAreaThreeWays();
     void aPictureIsExportedInEveryFormatTheDialogOffers();
     void anEpubIsAValidPackageAndCarriesTheWriting();
@@ -1470,6 +1474,107 @@ void TestPublish::aZipRoundTripsThroughItsOwnReader()
         QVERIFY2(process.exitCode() == 0,
                  qPrintable(QString::fromUtf8(process.readAllStandardOutput())));
     }
+}
+
+void TestPublish::aNulTerminatedMemberNameStillReads()
+{
+    // Serif's asset packs are ZIPs whose name field is one byte longer than
+    // the name, with a `\0` on the end — `bin/00000000.bin\0`, `nameLength`
+    // 17. A ZIP name is a counted string, so the terminator is Serif's own
+    // invention; but every reader that matters drops it (Python's `zipfile`
+    // truncates at the first NUL), and this one kept it. The cost was not an
+    // error: `read()` simply never matched a name, returned empty, and the
+    // Asset Browser fell back to a helper process for every grid cell —
+    // ninety-nine seconds to open a window on Jan's machine, measured.
+    //
+    // Hand-built rather than written with `Out::Zip::write`, because the
+    // writer is correct and must stay correct: the only way to have the shape
+    // under test is to lay the bytes out.
+    const QByteArray body = QByteArrayLiteral("serif wrote this");
+    const QByteArray name("bin/00000000.bin\0", 17);
+    const auto le16 = [](quint16 v) {
+        return QByteArray(1, char(v & 0xff)) + QByteArray(1, char(v >> 8));
+    };
+    const auto le32 = [&le16](quint32 v) {
+        return le16(quint16(v & 0xffff)) + le16(quint16(v >> 16));
+    };
+
+    QByteArray local = QByteArrayLiteral("PK\x03\x04");
+    local += le16(10) + le16(0) + le16(0) /*stored*/ + le16(0) + le16(0);
+    local += le32(0) /*crc, which this reader does not check*/
+        + le32(quint32(body.size())) + le32(quint32(body.size()));
+    local += le16(quint16(name.size())) + le16(0) + name + body;
+
+    QByteArray central = QByteArrayLiteral("PK\x01\x02");
+    central += le16(20) + le16(10) + le16(0) + le16(0) + le16(0) + le16(0);
+    central += le32(0) + le32(quint32(body.size())) + le32(quint32(body.size()));
+    central += le16(quint16(name.size())) + le16(0) + le16(0);
+    central += le16(0) + le16(0) + le32(0) + le32(0) + name;
+
+    QByteArray end = QByteArrayLiteral("PK\x05\x06");
+    end += le16(0) + le16(0) + le16(1) + le16(1);
+    end += le32(quint32(central.size())) + le32(quint32(local.size())) + le16(0);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("serif-style.ppack"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(local + central + end), local.size() + central.size() + end.size());
+    file.close();
+
+    // The name the rest of the application knows, with no terminator on it.
+    QCOMPARE(Out::Zip::names(path), QStringList({QStringLiteral("bin/00000000.bin")}));
+    QCOMPARE(Out::Zip::read(path, QStringLiteral("bin/00000000.bin")), body);
+    // And the terminator is not a second, alternative name for the member.
+    QVERIFY(Out::Zip::read(path, QStringLiteral("bin/00000000.bin\0")).isEmpty());
+}
+
+void TestPublish::oneMemberCostsTheSameWhateverTheArchiveWeighs()
+{
+    // JAN-541. `read()` used to take the whole file in for every member it
+    // was asked for, and the Asset Browser asks once per grid cell: the 20
+    // cells of Jan's 11 MB `Backgrounds/Contemporary.ppack` read 220 MB to
+    // get 20 thumbnails of about 5 KB each. A ZIP's truth is its central
+    // directory and that is at the end of the file, so a member can be found
+    // and read where it lies, and the archive around it never touched.
+    //
+    // Timed, because the number of bytes a reader reads is not something a
+    // test can see — but the margin is not a fine one. 400 reads of a
+    // sixteen-byte member out of a 64 MB archive is 26 GB of file for a
+    // reader that slurps, and 6 KB for one that does not.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("heavy.zip"));
+
+    // Incompressible, so that the archive really is as big as it says: random
+    // bytes from one seed, which keeps the case repeatable.
+    QByteArray bulk(64 * 1024 * 1024, Qt::Uninitialized);
+    quint32 state = 0x5e21f000;
+    for (char &byte : bulk) {
+        state = state * 1664525u + 1013904223u;
+        byte = char(state >> 24);
+    }
+    QString error;
+    QVERIFY2(Out::Zip::writeFile(path,
+                                 {{QStringLiteral("bulk.bin"), bulk, true},
+                                  {QStringLiteral("thumb.bin"),
+                                   QByteArrayLiteral("sixteen bytes!!!"), true}},
+                                 &error),
+             qPrintable(error));
+    QVERIFY(QFileInfo(path).size() > 64 * 1024 * 1024);
+
+    QElapsedTimer clock;
+    clock.start();
+    for (int i = 0; i < 400; ++i) {
+        QCOMPARE(Out::Zip::read(path, QStringLiteral("thumb.bin")),
+                 QByteArrayLiteral("sixteen bytes!!!"));
+    }
+    const qint64 elapsed = clock.elapsed();
+    QVERIFY2(elapsed < 3000,
+             qPrintable(QStringLiteral("400 member reads out of a 64 MB archive took "
+                                       "%1 ms, which is the archive being read and not "
+                                       "the member").arg(elapsed)));
 }
 
 void TestPublish::aPictureExportMeasuresTheSameAreaThreeWays()

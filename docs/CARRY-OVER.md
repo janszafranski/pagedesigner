@@ -110,11 +110,11 @@ as distinct from off the page, and — the big one — **each issue clickable
 through to the object it is about**. A list of sentences is a report; a
 preflight check is a way of fixing things.
 
-### What the `.ppp` import does not bring across yet
+### The two pictures the `.ppp` import used not to bring across
 
 Found while measuring JAN-249 and recorded here because it was nearly
-mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C,
-`docs/FEATURE-PARITY.md:304`, is ticked, and these two are still open:
+mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C in
+`docs/FEATURE-PARITY.md` was ticked, and these two were open:
 
 1. **Theme assets.** A `.ppp` can *name* a picture without containing it —
    Serif linked it out of its own install tree and kept only the path. The
@@ -122,22 +122,58 @@ mis-filed as part of the WebPlus exclusion (section 3.1). Parity line C,
    the copy bundled at `assets/theme-assets` in the collection, which is what
    makes a themed background draw on a machine that is not Jan's
    (`wpp_theme_assets()` :7399, `theme_asset()` :7922, the `themed` count
-   reported to the user at :16657). `tools/ppp-read.py` resolves only pictures
+   reported to the user at :16657). `tools/ppp-read.py` resolved only pictures
    whose bytes are inside the container (`obj.image_part in images`); a named
-   one becomes an empty frame carrying its filename. The rebuild also has no
-   `assets/theme-assets` — the Python collection's copy is 15 files, 296 KB.
+   one became an empty frame carrying its filename.
 2. **`.smf` Serif metafiles.** A metafile is not a picture format, it is a
    little display list; `serif.metafile` draws one as SVG. The Python importer
    converts them, both embedded (:7894) and as theme assets (:7930), applying
    the publication's scheme colours, and rescales `pt`→`px` by 96/72 —
-   `wpp_metafile_svg()` :7421. Five of the 15 bundled theme assets *are*
-   `.smf`. `tools/ppp-read.py` has no metafile path at all, so that vector
-   artwork drops.
+   `wpp_metafile_svg()` :7421. Five of the fourteen theme assets *are* `.smf`.
+   `tools/ppp-read.py` had no metafile path at all, so that vector artwork
+   dropped.
 
-Both are bounded: `serif.metafile` and `serif.themeassets` are already in the
-serif-linux checkout that `tools/ppp-read.py:45 find_reader()` locates, so
-this is helper-side work plus shipping and installing the asset copy — not a
-new reader.
+**Both are done — JAN-251.** `docs/FORMATS.md` §4.3 is the standing
+description; what is worth keeping here is where the port does and does not
+follow the Python:
+
+- **The pictures ship, after all — and that is a decision, not a default.**
+  The plan said ship `assets/theme-assets`. The first pass did not, because
+  `docs/THIRD-PARTY.md` and `docs/CLEAN-ROOM.md` both said in so many words
+  that no Serif asset ships and no Serif content is committed, and these
+  fourteen files are Serif's own install-tree artwork; it resolved them off
+  whichever machine the import ran on instead. **Jan reversed that on
+  5 December 2026** and the two documents were rewritten to record the
+  exception rather than be contradicted by the tree — `docs/THIRD-PARTY.md`
+  §2.2 is now the reasoning in full and §2.3 is what still does not ship.
+
+  The argument that carried it: a resolved-at-run-time asset makes the *same
+  file import differently on two machines*, which is the one thing an importer
+  must not do, and these fourteen are the only Serif content whose absence
+  makes a document the **user** chose to open come in wrong rather than just
+  leaving a section of the asset browser empty. 253 KiB, Jan's own licensed
+  media. It also settles a disagreement: the Python collection has committed
+  its copy since the X8 media was mined, and the two projects differing about
+  the same fourteen files was part of why this was a question at all.
+- **No `pt`→`px` conversion.** The Python app scales a metafile's `width` and
+  `height` by 96/72 because it works in pixels. `docs/FORMATS.md` §1 is that
+  this one works in **points**, which is the unit `serif.metafile` already
+  writes, so copying the conversion across would lay every metafile out a
+  third too large. Only the `pt` suffix is dropped, because Qt reads
+  `11.242pt` as 11 user units and a browser reads it as 15.
+- **Nothing in the corpus exercises it yet, and that was measured.** Across
+  all 754 `.ppp` files on this machine — Jan's 41 documents and the 713
+  templates — **none** resolves against the shipped install trees, and
+  **none** embeds a `.smf`. `assets/theme-assets` holds `webplus-x8` only: 27
+  templates do name install-tree paths, but into `PagePlus\X4` and
+  `PagePlus\X4Template`, whose media has never been mined. So the Python app's
+  `.ppp` import draws no theme asset today either, and the parity gap was in
+  the code rather than in anything Jan can see. The plumbing is right, tested
+  (`tst_ppp::aNamedThemeAssetIsResolvedAndAMetafileBecomesSvg`, which builds a
+  `.ppp` that names `MR10005.smf` and checks the pixels come back), and the
+  day the X4 media is mined into `pageplus-x4/` the import lights up with no
+  further work. **Mining it is JAN-273**, raised rather than left as a note
+  here, because a note in a document is where things go to be forgotten.
 
 ## 3. Not carried over: the web-authoring inheritance
 
@@ -209,9 +245,10 @@ both and is solved differently in the rebuild, by `tools/ppp-read.py`'s
 `find_reader()`.
 
 So **theme assets and `.smf` metafiles are not excluded** — they belong to the
-`.ppp` import, which is in scope. See the note under section 2.
+`.ppp` import, which is in scope, and JAN-251 brought both across. See the
+note under section 2, and `docs/FORMATS.md` §4.3.
 
-### 3.2 Serif `.wpack` asset packs — a gap, not an exclusion
+### 3.2 Serif `.wpack` / `.ppack` asset packs — measured, not excluded
 
 JAN-245 §3 asks for "the `.wpack` reader work (JAN-116, JAN-187)" to come
 across from GRAPHIC, and the Asset Browser (`asset/Assets.h`) is where it
@@ -244,19 +281,89 @@ for them would be WEBcreator's under JAN-249.
 category. They are vector artwork that happens to have been shipped with a
 web application.
 
-**But the packs that would actually be in scope are not on this machine.**
-There is no PagePlus asset pack here of any kind — the WebPlus X8 disc is the
-only install media extracted into the archive. `installers/README.md` records
-that **PagePlus X8 (`ESDPK-PPX8-PagePlusX8-en-GB.exe`, 1.20 GiB) and two
-PagePlus content packs** (`ESD_PagePlusContent_Poster-Pack1_Setup.exe`,
-`…_BusinessStationery-Electrical_Setup.exe`) are on Jan's Seagate Backup Plus
-drive, which is attached but not mounted.
+**The packs that would actually be in scope were not on this machine** when
+the table above was measured — the WebPlus X8 disc was the only install media
+extracted into the archive. JAN-505 has since fetched PagePlus X8's own packs
+off Jan's Seagate drive, and they are a different corpus; the numbers are
+below.
 
-So this line is **a gap with a dependency, not an exclusion**: JAN-505 fetches
-the PagePlus X8 content off the drive, and only then is there a corpus whose
-reader belongs in a print app without a scope argument. Whether the nine
-non-web WebPlus packs may feed it in the meantime is a scope call, raised on
-**JAN-506** rather than taken here.
+#### The PagePlus corpus, measured on JAN-505
+
+`ESDPK-PPX8-PagePlusX8-en-GB.exe` (1.20 GiB, read-only mount, `7z` only, drive
+unmounted again) ships **79 asset packs under `Asset Packs/`, and they are
+`.ppack`** — `.wpack` is WebPlus's extension, `.ppack` is PagePlus's. The
+container is the same Zip and `tools/wpack-read.py` reads it unchanged;
+`--survey` now walks both. All 79 verify against the sha256s this archive
+recorded for them on 7 November 2026, and they live at
+`~/serif-archive/installers/pageplus-x8-disc/`, nothing committed here.
+
+| | |
+| --- | --- |
+| packs | **79**, 0 unreadable, 735 MiB |
+| written by | **nothing** — not one pack carries a `SaveHistory`, so the media is the only evidence of the writer |
+| assets inside them | 7,780 SerifXML object trees |
+| pictures | 7,988, of which **7,322 are JPEG XR** (6,944 `.wdp` + 378 `.jxr`) |
+| carrying a `Web*` class | **48 of 79** |
+
+That last row is the surprise, and it is the one that matters here: all 48 are
+the `Theme Layouts` packs, and they name `WebBackgroundInfo` and
+`WebPageProperties` (one also `WebExportInfo`). PagePlus X8 published web sites
+as well as print, so its theme layouts carry the web page model this section
+declines — and not incidentally: 102 of the 137 asset trees in
+`Theme Layouts/Editorial/Clean.ppack` reference it.
+
+The **31 artwork packs are clean** — `Backgrounds` (6), `Clipart` (12),
+`Picture Frames` (8) and `Sillhouettes` (5), with **759 assets and 746 JPEG XR
+pictures** of nothing but this app's own object model (`S2DCurve`,
+`PolyCurveObject`, `QuickShape`, `PictureObject`, `DecorationObject`,
+`SMetaFile*`). The two categories they land on, Picture Frames and Clipart,
+are already the Asset Browser's own.
+
+So this is no longer a scope call and no longer a gap. **JAN-506 decided it on
+12 December 2026**: build the reader against the PagePlus X8 packs, now that
+JAN-505 has read the drive, and let the nine non-web WebPlus packs fall out as
+a free extra or not at all, on the evidence. The 111 web `.wpack` and the 48
+web `.ppack` stay out — WEBcreator's under JAN-249. That leaves the reader a
+**40-pack corpus — 1,102 assets, 938 JPEG XR pictures** (31 PagePlus packs
+with 759 and 746, nine WebPlus packs with 343 and 192) — to be built against,
+and it is sequenced, not pending a decision.
+
+One piece is not obtainable: the two `ESD_PagePlusContent_*` content packs are
+0-byte placeholders in every copy on the drive, so they are not part of this
+corpus. `installers/README.md` records it.
+
+#### Built, on JAN-532 — and what the corpus turned out to hold
+
+The reader exists: `tools/ppack-read.py` translates a pack asset into an
+`Asset::Design`, `app/src/asset/Packs.h` offers them to the Asset Browser, and
+`docs/FORMATS.md` §4.4 is the format note. Three of the seven categories
+receive them — Graphics, Backgrounds and Picture Frames — and a machine
+without Jan's archive has no pack items rather than a grid of cells it cannot
+draw.
+
+Converting all 40 packs corrected one number in the table above. **1,102 was
+every `.xml` member**, which is what `tools/wpack-read.py` counts, and that
+includes each pack's `Root.xml`, `summary.xml` and `resources.xml`, the nine
+WebPlus packs' per-asset `resources/*.xml`, and the 20 `pp-settings` parts
+that hold document settings rather than artwork. The **placeable** assets —
+the ones with an object tree that becomes something on a page — are **828**:
+
+| | packs | placeable assets | objects they become |
+| --- | --- | --- | --- |
+| PagePlus X8 `.ppack` | 31 | 663 | 15,839 |
+| WebPlus X8 `.wpack` | 9 | 165 | 2,793 |
+| **in scope** | **40** | **828** | **18,632** |
+
+By category: 646 Graphics, 93 Backgrounds, 89 Picture Frames. Two of the nine
+WebPlus packs are worth naming. `Separators/Separators.wpack` holds nothing
+but `pp-settings` and so contributes none at all; and `Picture Frames.wpack`
+files its nine picture frames under `pp-layouts`, the directory the theme
+packs use for drop-on-page layout blocks, so the category is taken from what
+the asset holds rather than from the directory Serif filed it in.
+
+Every one of the 828 converts, with no errors and no empty designs. Fifteen
+records in the whole corpus have no model here and are named rather than
+dropped — `docs/FORMATS.md` §4.4 lists them.
 
 #### A citation corrected while measuring
 

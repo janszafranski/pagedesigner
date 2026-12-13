@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""Is the work something a person can run? — the one check nobody runs, mechanised.
+
+    git merge-base --is-ancestor <head> origin/main
+
+A card goes `done`, its branch is never merged, and nobody notices for a week.
+JAN-557 counted nine of them. This asks the question for every card at once.
+
+For every Paperclip issue in a closing status that carries a git work product
+(`pull_request`, `branch`, `commit`), resolve the head commit and ask GitHub
+whether it is an ancestor of that repository's default branch. A `done` card
+whose head is not an ancestor is *stranded*: the work exists, and nobody can
+run it.
+
+Two modes:
+
+    merge-audit.py                      sweep every `done` card, every repo
+    merge-audit.py --issue JAN-251      gate one card before closing it
+
+Exit status is the answer, so this works as a guard:
+
+    0   nothing stranded in scope
+    1   at least one card is stranded or its ref has gone missing
+    2   the audit itself could not run
+
+What counts as landed, in order:
+
+  * the head commit is an ancestor of the default branch — the real check;
+  * GitHub says the pull request is `merged` — a squash or rebase merge
+    rewrites the commit, so the head of a merged PR is legitimately not an
+    ancestor;
+  * a merged pull request exists for the branch, same reason;
+  * the work product records `metadata.landedAs: "<sha>"` and *that* commit is
+    an ancestor. This is the escape hatch for work re-landed by hand under a
+    different commit (JAN-200, JAN-251). It is a claim the audit verifies, not
+    a claim it believes. It is consulted even when the recorded head is not on
+    the remote at all, because work committed where there is no remote to push
+    to can only ever have landed under some other commit.
+
+A work product's own `status` field is never trusted. `status: "merged"` on a
+head that is not an ancestor is exactly the lie this audit is looking for, and
+it is reported as such.
+
+Board-wide and repo-agnostic: it reads the repository list from Paperclip and
+talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
+because this is where the agents work.
+
+Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID, and
+an authenticated `gh` on PATH.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+GIT_WORK_PRODUCTS = ("pull_request", "branch", "commit")
+CLOSING_STATUSES = ("done",)
+
+# compare/<base>...<head> says the head is reachable from the base.
+ANCESTOR_STATES = ("identical", "behind")
+
+
+class AuditError(RuntimeError):
+    pass
+
+
+# --- Paperclip -------------------------------------------------------------
+
+
+def api_base() -> str:
+    url = os.environ.get("PAPERCLIP_API_URL", "").rstrip("/")
+    if not url:
+        raise AuditError("PAPERCLIP_API_URL is not set")
+    return url[: -len("/api")] if url.endswith("/api") else url
+
+
+def api_get(path: str):
+    key = os.environ.get("PAPERCLIP_API_KEY")
+    if not key:
+        raise AuditError("PAPERCLIP_API_KEY is not set")
+    req = urllib.request.Request(
+        f"{api_base()}/api{path}", headers={"Authorization": f"Bearer {key}"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        raise AuditError(f"GET {path} -> {exc.code} {exc.read()[:200]!r}") from exc
+    except OSError as exc:
+        raise AuditError(f"GET {path} -> {exc}") from exc
+
+
+def fetch_issues() -> list[dict]:
+    company = os.environ.get("PAPERCLIP_COMPANY_ID")
+    if not company:
+        raise AuditError("PAPERCLIP_COMPANY_ID is not set")
+    return api_get(f"/companies/{company}/issues?view=compact")
+
+
+def fetch_work_products(issue_id: str) -> list[dict]:
+    return api_get(f"/issues/{issue_id}/work-products")
+
+
+_project_repos: dict[str, str | None] = {}
+
+
+def project_repo(project_id: str) -> str | None:
+    """The owner/repo a project's checkout points at, or None.
+
+    Paperclip does not store the repository on the project record, but it does
+    store the managed checkout folder — so ask git.
+    """
+    if project_id not in _project_repos:
+        repo = None
+        try:
+            folder = (api_get(f"/projects/{project_id}").get("codebase") or {}).get(
+                "effectiveLocalFolder"
+            )
+        except AuditError:
+            folder = None
+        if folder:
+            proc = subprocess.run(
+                ["git", "-C", folder, "remote", "get-url", "origin"],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode == 0:
+                repo = repo_from_url(proc.stdout.strip())
+        _project_repos[project_id] = repo
+    return _project_repos[project_id]
+
+
+# --- GitHub ----------------------------------------------------------------
+
+
+def gh(path: str):
+    """`gh api <path>`. Returns None for 404, raises for anything else."""
+    proc = subprocess.run(
+        ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        stderr = proc.stderr.strip()
+        # 404 for a missing ref, 422 for a sha GitHub has never seen.
+        if "404" in stderr or "Not Found" in stderr or "HTTP 422" in stderr:
+            return None
+        raise AuditError(f"gh api {path} -> {stderr[:300]}")
+    return json.loads(proc.stdout) if proc.stdout.strip() else None
+
+
+_default_branches: dict[str, str] = {}
+
+
+def default_branch(repo: str) -> str:
+    if repo not in _default_branches:
+        info = gh(f"repos/{repo}")
+        if info is None:
+            raise AuditError(f"repository {repo} not found")
+        _default_branches[repo] = info["default_branch"]
+    return _default_branches[repo]
+
+
+_ancestor_cache: dict[tuple[str, str], bool] = {}
+
+
+def is_ancestor(repo: str, sha: str) -> bool:
+    """The check. True when sha is reachable from the repository's default branch."""
+    key = (repo, sha)
+    if key not in _ancestor_cache:
+        base = default_branch(repo)
+        cmp = gh(f"repos/{repo}/compare/{base}...{sha}")
+        if cmp is None:
+            raise AuditError(f"{repo}: cannot compare {base}...{sha}")
+        _ancestor_cache[key] = cmp["status"] in ANCESTOR_STATES
+    return _ancestor_cache[key]
+
+
+def merged_pr_for_branch(repo: str, branch: str) -> dict | None:
+    owner = repo.split("/")[0]
+    prs = gh(f"repos/{repo}/pulls?state=all&head={owner}:{branch}&per_page=100") or []
+    for pr in prs:
+        if pr.get("merged_at"):
+            return pr
+    return None
+
+
+# --- Work-product parsing --------------------------------------------------
+
+_REF_URL = re.compile(
+    r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?/(?:pull|tree|commit)/(?P<ref>[^/?#]+)"
+)
+_REPO_URL = re.compile(r"github\.com[:/](?P<repo>[^/]+/[^/?#]+?)(?:\.git)?(?:/|$|\?|#)")
+
+
+def repo_from_url(url: str | None) -> str | None:
+    match = _REPO_URL.search(url or "")
+    return match.group("repo") if match else None
+
+
+def parse_ref(wp: dict, fallback_repo: str | None) -> tuple[str | None, str | None]:
+    """(repo, ref) for a git work product.
+
+    Work products are inconsistent about where the repository is recorded: a
+    full URL, an `owner/repo#ref` externalId, a bare repo URL plus a bare ref,
+    or a bare ref and nothing else. Take whichever is there, and fall back to
+    the issue's own repository for the bare case.
+    """
+    url = wp.get("url") or ""
+    match = _REF_URL.search(url)
+    if match:
+        return match.group("repo"), match.group("ref")
+
+    external = (wp.get("externalId") or "").strip()
+    if "#" in external:
+        repo, _, ref = external.partition("#")
+        if "/" in repo and ref:
+            return repo, ref
+
+    if url and "github.com" not in url:
+        return None, None  # a local or non-GitHub remote; not checkable here
+    ref = external.removeprefix("refs/heads/") or None
+    return repo_from_url(url) or fallback_repo, ref
+
+
+def landed_as(wp: dict) -> str | None:
+    meta = wp.get("metadata")
+    if isinstance(meta, dict):
+        value = meta.get("landedAs")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+# --- The audit -------------------------------------------------------------
+
+
+def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict:
+    """One work product -> one verdict row."""
+    row = {
+        "issue": issue.get("identifier"),
+        "issueId": issue.get("id"),
+        "issueStatus": issue.get("status"),
+        "title": issue.get("title"),
+        "completedAt": issue.get("completedAt"),
+        "type": wp.get("type"),
+        "workProductId": wp.get("id"),
+        "claimedStatus": wp.get("status"),
+        "url": wp.get("url"),
+        "repo": None,
+        "ref": None,
+        "head": None,
+        "verdict": "unknown",
+        "detail": "",
+    }
+
+    repo, ref = parse_ref(wp, fallback_repo)
+    row["repo"], row["ref"] = repo, ref
+    if not repo or not ref:
+        row["verdict"] = "unresolved"
+        row["detail"] = (
+            f"no checkable GitHub repo/ref: url={wp.get('url')!r} "
+            f"externalId={wp.get('externalId')!r}"
+        )
+        return row
+
+    try:
+        _resolve(row, wp, repo, ref)
+    except AuditError as exc:
+        row["verdict"] = "unknown"
+        row["detail"] = str(exc)
+    return row
+
+
+def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
+    kind = wp.get("type")
+
+    if kind == "pull_request":
+        pr = gh(f"repos/{repo}/pulls/{ref}")
+        if pr is None:
+            row["verdict"] = "unresolved"
+            row["detail"] = f"no PR #{ref} in {repo}"
+            return
+        row["head"] = pr["head"]["sha"]
+        row["ref"] = f"#{ref} {pr['head']['ref']}"
+        if pr.get("merged"):
+            row["verdict"] = "landed"
+            row["detail"] = f"merged {(pr.get('merged_at') or '')[:10]}"
+            return
+        # Open or closed-unmerged. Either way the commit may have gone in
+        # another way, so still ask the real question.
+        state = "closed unmerged" if pr["state"] == "closed" else "open"
+        mergeable = pr.get("mergeable_state") or "unknown"
+        if _ancestor_or_landed_as(row, wp, repo, row["head"]):
+            row["detail"] = f"PR {state}, but {row['detail']}"
+            return
+        row["verdict"] = "stranded"
+        row["detail"] = f"PR {state}, mergeable_state={mergeable}"
+        return
+
+    if kind == "branch":
+        branch = gh(f"repos/{repo}/branches/{ref}")
+        if branch is None:
+            # The branch is gone, or the externalId was a commit all along.
+            pr = merged_pr_for_branch(repo, ref)
+            if pr is not None:
+                row["verdict"] = "landed"
+                row["detail"] = f"branch gone, merged as PR #{pr['number']}"
+                return
+            meta = wp.get("metadata") if isinstance(wp.get("metadata"), dict) else {}
+            for head in (meta.get("headCommit"), ref):
+                if not head or not re.fullmatch(r"[0-9a-f]{7,40}", head):
+                    continue
+                if gh(f"repos/{repo}/commits/{head}") is None:
+                    continue
+                row["head"] = head
+                if _ancestor_or_landed_as(row, wp, repo, head):
+                    row["detail"] = f"branch gone, but {row['detail']}"
+                else:
+                    row["verdict"] = "stranded"
+                    row["detail"] = (
+                        f"branch gone and {head[:9]} is not an ancestor of "
+                        + default_branch(repo)
+                    )
+                return
+            # No branch and no head commit: there is no ref to check. Either it
+            # merged and was deleted, or the record was never usable.
+            row["verdict"] = "unresolved"
+            row["detail"] = (
+                f"branch {ref} is not on the remote and no head commit is recorded"
+            )
+            return
+        row["head"] = branch["commit"]["sha"]
+        if _ancestor_or_landed_as(row, wp, repo, row["head"]):
+            return
+        pr = merged_pr_for_branch(repo, ref)
+        if pr is not None:
+            row["verdict"] = "landed"
+            row["detail"] = f"squash/rebase merged as PR #{pr['number']}"
+            return
+        row["verdict"] = "stranded"
+        row["detail"] = "branch head is not an ancestor of " + default_branch(repo)
+        return
+
+    if kind == "commit":
+        commit = gh(f"repos/{repo}/commits/{ref}")
+        if commit is None:
+            # A commit that is not on this remote is the case `landedAs` is
+            # most needed for, not least: the work was committed where there
+            # was no remote to push to and re-landed by hand, so its own sha
+            # can never become an ancestor here. Ask the escape hatch before
+            # giving up.
+            #
+            # `missing` is still the more usual answer, and it is worth
+            # distrusting: JAN-559 met two records that read `missing` only
+            # because their `url` named no repository, so the fallback asked a
+            # remote the commit had never belonged to. Check which repository
+            # is being asked before concluding anything was lost.
+            claim = landed_as(wp)
+            if claim and is_ancestor(repo, claim):
+                row["verdict"] = "landed"
+                row["detail"] = f"never pushed, re-landed as {claim[:12]}, verified"
+                return
+            row["verdict"] = "missing"
+            row["detail"] = "commit not on the remote — never pushed"
+            if claim:
+                row["detail"] += f"; metadata.landedAs {claim[:12]} is not an ancestor either"
+            return
+        row["head"] = commit["sha"]
+        if _ancestor_or_landed_as(row, wp, repo, row["head"]):
+            return
+        row["verdict"] = "stranded"
+        row["detail"] = "commit is not an ancestor of " + default_branch(repo)
+        return
+
+    row["verdict"] = "unresolved"
+    row["detail"] = f"unhandled work-product type {kind!r}"
+
+
+def _ancestor_or_landed_as(row: dict, wp: dict, repo: str, sha: str) -> bool:
+    """Set row to `landed` if sha is an ancestor, or a verified landedAs is."""
+    if is_ancestor(repo, sha):
+        row["verdict"] = "landed"
+        row["detail"] = f"ancestor of {default_branch(repo)}"
+        return True
+    claim = landed_as(wp)
+    if claim and is_ancestor(repo, claim):
+        row["verdict"] = "landed"
+        row["detail"] = f"re-landed as {claim[:12]}, verified"
+        return True
+    if claim:
+        row["verdict"] = "stranded"
+        row["detail"] = f"metadata.landedAs {claim[:12]} is not an ancestor either"
+    return False
+
+
+def issue_repo(issue: dict, wps: list[dict]) -> str | None:
+    """The repository a card's bare refs belong to.
+
+    A sibling work product that names the repository outright is the best
+    evidence; the card's project checkout is the fallback.
+    """
+    named = {
+        repo
+        for wp in wps
+        for repo in [repo_from_url(wp.get("url")) or _repo_from_external(wp)]
+        if repo
+    }
+    if len(named) == 1:
+        return named.pop()
+    if issue.get("projectId"):
+        return project_repo(issue["projectId"])
+    return None
+
+
+def _repo_from_external(wp: dict) -> str | None:
+    external = (wp.get("externalId") or "")
+    repo, _, ref = external.partition("#")
+    return repo if ref and "/" in repo else None
+
+
+def run_audit(issues: list[dict], workers: int) -> list[dict]:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        products = list(pool.map(lambda i: fetch_work_products(i["id"]), issues))
+
+    jobs = []
+    for issue, wps in zip(issues, products):
+        git_wps = [wp for wp in wps if wp.get("type") in GIT_WORK_PRODUCTS]
+        if not git_wps:
+            continue
+        fallback = issue_repo(issue, wps)
+        jobs += [(issue, wp, fallback) for wp in git_wps]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(lambda job: audit_work_product(*job), jobs))
+
+
+# --- Reporting -------------------------------------------------------------
+
+BAD = ("stranded", "missing")
+ODD = ("unknown", "unresolved")
+# Worst first: one bad work product makes the card bad.
+PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed")
+
+
+def issue_verdict(rows: list[dict]) -> str:
+    """One card is stranded if any of its git work products is."""
+    for state in PRECEDENCE:
+        if any(r["verdict"] == state for r in rows):
+            return state
+    return "unknown"
+
+
+def report(rows: list[dict], scope: str) -> str:
+    by_issue: dict[str, list[dict]] = {}
+    for row in rows:
+        by_issue.setdefault(row["issue"] or row["issueId"], []).append(row)
+
+    bad = {k: v for k, v in by_issue.items() if issue_verdict(v) in BAD}
+    odd = {k: v for k, v in by_issue.items() if issue_verdict(v) in ODD}
+
+    out = [f"# merge-audit — {scope}", ""]
+    out.append(
+        f"{len(by_issue)} card(s) with a git work product, "
+        f"{len(by_issue) - len(bad) - len(odd)} landed, "
+        f"**{len(bad)} stranded**, {len(odd)} undetermined."
+    )
+    out.append("")
+
+    if bad:
+        out += [
+            "## Stranded — `done`, but nobody can run it",
+            "",
+            "| card | closed | work product | head | says | the check |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for key in sorted(bad, key=_sort_key):
+            for r in bad[key]:
+                if r["verdict"] not in BAD:
+                    continue
+                out.append(
+                    f"| {key} | {(r['completedAt'] or '-')[:10]} | "
+                    f"{r['type']} {r['ref'] or ''} | "
+                    f"`{(r['head'] or '-')[:9]}` | {r['claimedStatus'] or '-'} | "
+                    f"**{r['verdict']}** — {r['detail']} |"
+                )
+        out.append("")
+        out.append(
+            "A `done` card in this table should be `in_review` until its head is "
+            "an ancestor of the default branch, or the work product should record "
+            "a verified `metadata.landedAs`."
+        )
+        out.append("")
+
+    if odd:
+        out += [
+            "## Undetermined — no checkable ref recorded",
+            "",
+            "| card | work product | why |",
+            "| --- | --- | --- |",
+        ]
+        for key in sorted(odd, key=_sort_key):
+            for r in odd[key]:
+                if r["verdict"] in ODD:
+                    out.append(
+                        f"| {key} | {r['type']} {r['ref'] or '-'} | {r['detail']} |"
+                    )
+        out += [
+            "",
+            "These are gaps in the record rather than verdicts: there is no ref "
+            "left to check, or nothing says which repository the ref belongs to. "
+            "A git work product should carry its `url` — `.../pull/N`, "
+            "`.../tree/<branch>` or `.../commit/<sha>` — and a `branch` should "
+            "record `metadata.headCommit`, so the question stays answerable "
+            "after the branch is deleted.",
+        ]
+        out.append("")
+
+    if not bad and not odd:
+        out.append("Every card checked is an ancestor of its default branch.")
+        out.append("")
+    return "\n".join(out)
+
+
+def _sort_key(identifier: str):
+    match = re.search(r"(\d+)$", identifier or "")
+    return (0, int(match.group(1))) if match else (1, 0)
+
+
+# --- Entry point -----------------------------------------------------------
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description="Audit closed cards for work that was never merged."
+    )
+    parser.add_argument(
+        "--issue",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="audit one card by identifier (JAN-251) or uuid; repeatable. "
+        "Use before setting a card to `done`.",
+    )
+    parser.add_argument(
+        "--status",
+        default=",".join(CLOSING_STATUSES),
+        help=f"issue statuses to sweep (default: {','.join(CLOSING_STATUSES)}); "
+        "'all' for every status",
+    )
+    parser.add_argument(
+        "--since",
+        metavar="YYYY-MM-DD",
+        help="only sweep cards closed on or after this date",
+    )
+    parser.add_argument("--json", action="store_true", help="emit rows as JSON")
+    parser.add_argument("--workers", type=int, default=8, help="parallel requests")
+    args = parser.parse_args(argv)
+
+    try:
+        issues = fetch_issues()
+    except AuditError as exc:
+        print(f"merge-audit: {exc}", file=sys.stderr)
+        return 2
+
+    if args.issue:
+        wanted = {w.strip() for w in args.issue}
+        issues = [i for i in issues if i["identifier"] in wanted or i["id"] in wanted]
+        missing = wanted - {i["identifier"] for i in issues} - {i["id"] for i in issues}
+        if missing:
+            print(f"merge-audit: no such issue: {', '.join(sorted(missing))}", file=sys.stderr)
+            return 2
+        scope = ", ".join(sorted(i["identifier"] for i in issues))
+    else:
+        statuses = (
+            None if args.status == "all" else {s.strip() for s in args.status.split(",")}
+        )
+        if statuses is not None:
+            issues = [i for i in issues if i["status"] in statuses]
+        if args.since:
+            issues = [i for i in issues if (i.get("completedAt") or "") >= args.since]
+        scope = f"{len(issues)} {args.status} card(s)"
+        if args.since:
+            scope += f" closed since {args.since}"
+
+    try:
+        rows = run_audit(issues, max(1, args.workers))
+    except AuditError as exc:
+        print(f"merge-audit: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        json.dump(rows, sys.stdout, indent=1)
+        sys.stdout.write("\n")
+    else:
+        print(report(rows, scope))
+
+    return 1 if any(r["verdict"] in BAD for r in rows) else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
