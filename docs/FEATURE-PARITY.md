@@ -780,12 +780,20 @@ layouts and the Insert items sections A, C and E left to this phase).
 `app/tests/tst_assets.cpp` and `tst_app.cpp` drive the model;
 `tst_window.cpp` drives the running window.
 
-**Everything in the browsers is generated**, the same way the icon set and the
-texture library are: `docs/CLEAN-ROOM.md` puts Serif's asset-pack artwork out
-of reach, and a library of drawings is megabytes of resource for something a
-function can produce at the size it is wanted. An asset arrives on the page as
-real, editable objects — and in **scheme colours**, so a theme change repaints
-it rather than leaving it the one thing on the page that did not follow.
+**Everything the application ships in the browsers is generated**, the same
+way the icon set and the texture library are: `docs/CLEAN-ROOM.md` puts
+Serif's asset-pack artwork out of *this repository*, and a library of drawings
+is megabytes of resource for something a function can produce at the size it
+is wanted. An asset arrives on the page as real, editable objects — and in
+**scheme colours**, so a theme change repaints it rather than leaving it the
+one thing on the page that did not follow.
+
+**Jan's own packs are read beside them** (JAN-532, `asset/Packs.{h,cpp}`,
+`tools/ppack-read.py`). He owns PagePlus X8 and WebPlus X8 and the packs are
+on his disk, so the Asset Browser offers their 828 artwork assets where they
+are — on the same terms as the 698 templates and for the same reason. Nothing
+from a pack is committed or compiled in, and a machine without the archive has
+no pack items rather than a grid of cells it cannot draw.
 
 - [x] **Startup Assistant**, with X9's routes: Open (with recent history), **New Publication** from a page setup, **Templates**, Learn, News, and a keyword **search** box that filters across publication names, page sizes and template names
 - [x] **Design templates**, browsable by family and kind, with a preview
@@ -806,6 +814,14 @@ it rather than leaving it the one thing on the page that did not follow.
       own designs, which travel with the file (`.pagc` version 4). A Styles
       asset is *applied* rather than placed, and a background covers the page
       and goes to the back.
+      <br>And, where Jan's archive is on the machine, **Serif's own packs**:
+      646 clip art and silhouettes into Graphics, 93 into Backgrounds and 89
+      into Picture Frames, out of the 40 `.ppack`/`.wpack` that carry no web
+      class (JAN-506's scope, JAN-505's corpus, JAN-532's reader). A pack's
+      clip art becomes **curves**, not a picture of curves, so it is editable
+      the moment it is on the page; its tags are what the search box reaches;
+      and the grid is drawn from Serif's own 100 × 100 thumbnails, so browsing
+      828 assets reads no object trees at all. `docs/FORMATS.md` §4.3.
 - [x] **Gallery**: ready-made logos, flashes and picture frames; add your own designs
       <br>Eight logos, eight flashes and six decorative frames, each several
       objects that arrive grouped — a logo should be a logo, not three loose
