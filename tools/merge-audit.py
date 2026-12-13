@@ -19,9 +19,23 @@ Two modes:
 
 Exit status is the answer, so this works as a guard:
 
-    0   nothing stranded in scope
+    0   every card in scope was checked, and nothing is stranded
     1   at least one card is stranded or its ref has gone missing
-    2   the audit itself could not run
+    2   the audit itself could not run — including the case where a single
+        ref could not be read, because an unchecked card is not a clean one
+
+`2` outranks `1`: once a read has failed the sweep is incomplete, and saying
+so is more honest than a count taken from the cards that happened to answer.
+`0` therefore means *checked and clean*, never *asked and heard nothing*
+(JAN-590: during the GitHub-identity outage the audit exited `0` on a card it
+had not managed to look at once).
+
+Reads work without an identity. `gh api` goes first; the moment `gh` reports
+that it has no credentials, the audit falls back to unauthenticated
+`api.github.com`, which can read these public repositories perfectly well. The
+report says which transport answered, so an anonymous verdict is visible as
+one. The anonymous rate limit is 60 requests an hour, and exhausting it is a
+failed read like any other: `unreadable`, exit `2`.
 
 What counts as landed, in order:
 
@@ -45,8 +59,11 @@ Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
 because this is where the agents work.
 
-Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID, and
-an authenticated `gh` on PATH.
+Read-only throughout: `gh api` GETs and anonymous GETs, nothing that writes,
+pushes, or needs the credential broker.
+
+Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID. A `gh`
+on PATH is used when it has an identity and not needed when it does not.
 """
 
 from __future__ import annotations
@@ -57,6 +74,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -141,57 +159,185 @@ def project_repo(project_id: str) -> str | None:
 # --- GitHub ----------------------------------------------------------------
 
 
+GITHUB_API = "https://api.github.com"
+
+# `gh: Not Found (HTTP 404)` for a missing ref, `HTTP 422` for a sha GitHub has
+# never seen. Anchored on gh's own status wording: the path is echoed back in
+# the error, and a sha can contain "404".
+_GH_ABSENT = re.compile(r"\bHTTP (?:404|422)\b|gh: Not Found")
+# gh has no credentials. This is not a failure to read — these repositories are
+# public — so it is the cue to stop asking gh, not the cue to give up.
+_GH_NO_IDENTITY = re.compile(
+    r"gh auth login|GH_TOKEN|GitHub access unavailable|No managed GitHub identity"
+    r"|authentication token|\bHTTP 401\b",
+    re.IGNORECASE,
+)
+
+# Which transports answered. Per row, so a verdict can say where it came from;
+# globally, so the report can say so once at the top.
+_row_transports = threading.local()
+TRANSPORTS_USED: set[str] = set()
+_transports_lock = threading.Lock()
+
+_gh_usable = True
+
+
+def note_transports(names) -> None:
+    used = getattr(_row_transports, "used", None)
+    if used is None:
+        used = _row_transports.used = set()
+    used.update(names)
+    with _transports_lock:
+        TRANSPORTS_USED.update(names)
+
+
+def take_row_transports() -> list[str]:
+    used = getattr(_row_transports, "used", None)
+    _row_transports.used = set()
+    return sorted(used or ())
+
+
+class capture_transports:
+    """What transports this block of reads used, without discarding the row's.
+
+    Cached answers have a provenance too — it belongs to whichever row paid for
+    the read — so a cache remembers it and replays it to every later hit.
+    """
+
+    def __enter__(self):
+        self._outer = getattr(_row_transports, "used", set())
+        _row_transports.used = set()
+        self.used: list[str] = []
+        return self
+
+    def __exit__(self, *exc_info):
+        self.used = sorted(_row_transports.used)
+        _row_transports.used = self._outer | set(self.used)
+        return False
+
+
 def gh(path: str):
-    """`gh api <path>`. Returns None for 404, raises for anything else."""
-    proc = subprocess.run(
-        ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
-        capture_output=True,
-        text=True,
-        timeout=120,
+    """One GitHub read. None when GitHub says the thing is not there.
+
+    `gh api` while it has an identity, anonymous `api.github.com` once it does
+    not. Raises AuditError when the read could not be made at all — which the
+    caller must never mistake for "nothing there", since that is how an outage
+    turns into a green audit.
+    """
+    global _gh_usable
+
+    if _gh_usable:
+        try:
+            proc = subprocess.run(
+                ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except FileNotFoundError:
+            _gh_usable = False
+        except subprocess.TimeoutExpired as exc:
+            raise AuditError(f"gh api {path} -> timed out after 120s") from exc
+        else:
+            if proc.returncode == 0:
+                note_transports(["gh"])
+                return json.loads(proc.stdout) if proc.stdout.strip() else None
+            stderr = proc.stderr.strip()
+            if _GH_ABSENT.search(stderr):
+                note_transports(["gh"])
+                return None
+            if not _GH_NO_IDENTITY.search(stderr):
+                raise AuditError(f"gh api {path} -> {stderr[:300]}")
+            _gh_usable = False
+
+    return _anon_api(path)
+
+
+def _anon_api(path: str):
+    """Unauthenticated api.github.com. Enough for a public repository."""
+    url = f"{GITHUB_API}/{path.lstrip('/')}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "merge-audit",
+        },
     )
-    if proc.returncode != 0:
-        stderr = proc.stderr.strip()
-        # 404 for a missing ref, 422 for a sha GitHub has never seen.
-        if "404" in stderr or "Not Found" in stderr or "HTTP 422" in stderr:
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 422):
+            note_transports(["anonymous"])
             return None
-        raise AuditError(f"gh api {path} -> {stderr[:300]}")
-    return json.loads(proc.stdout) if proc.stdout.strip() else None
+        if exc.code in (403, 429):
+            raise AuditError(
+                f"anonymous GET {path} -> HTTP {exc.code}: rate limited. "
+                "Unauthenticated api.github.com allows 60 requests an hour; "
+                "a board-wide sweep needs an authenticated `gh`."
+            ) from exc
+        raise AuditError(f"anonymous GET {path} -> HTTP {exc.code}") from exc
+    except OSError as exc:
+        raise AuditError(f"anonymous GET {path} -> {exc}") from exc
+    note_transports(["anonymous"])
+    return json.loads(body) if body.strip() else None
 
 
-_default_branches: dict[str, str] = {}
+_default_branches: dict[str, tuple[str, list[str]]] = {}
 
 
 def default_branch(repo: str) -> str:
     if repo not in _default_branches:
-        info = gh(f"repos/{repo}")
+        with capture_transports() as reads:
+            info = gh(f"repos/{repo}")
         if info is None:
             raise AuditError(f"repository {repo} not found")
-        _default_branches[repo] = info["default_branch"]
-    return _default_branches[repo]
+        _default_branches[repo] = (info["default_branch"], reads.used)
+    branch, transports = _default_branches[repo]
+    note_transports(transports)
+    return branch
 
 
-_ancestor_cache: dict[tuple[str, str], bool] = {}
+_ancestor_cache: dict[tuple[str, str], tuple[bool, list[str]]] = {}
 
 
 def is_ancestor(repo: str, sha: str) -> bool:
     """The check. True when sha is reachable from the repository's default branch."""
     key = (repo, sha)
     if key not in _ancestor_cache:
-        base = default_branch(repo)
-        cmp = gh(f"repos/{repo}/compare/{base}...{sha}")
+        with capture_transports() as reads:
+            base = default_branch(repo)
+            cmp = gh(f"repos/{repo}/compare/{base}...{sha}")
         if cmp is None:
             raise AuditError(f"{repo}: cannot compare {base}...{sha}")
-        _ancestor_cache[key] = cmp["status"] in ANCESTOR_STATES
-    return _ancestor_cache[key]
+        _ancestor_cache[key] = (cmp["status"] in ANCESTOR_STATES, reads.used)
+    verdict, transports = _ancestor_cache[key]
+    note_transports(transports)
+    return verdict
 
 
 def merged_pr_for_branch(repo: str, branch: str) -> dict | None:
+    """The merged pull request whose head was this branch, if there was one.
+
+    A merged-and-deleted branch is the normal end state of a card, not a gap in
+    the record, so this is asked before anything is called undetermined.
+    """
     owner = repo.split("/")[0]
     prs = gh(f"repos/{repo}/pulls?state=all&head={owner}:{branch}&per_page=100") or []
     for pr in prs:
         if pr.get("merged_at"):
             return pr
     return None
+
+
+def pr_landed_detail(pr: dict) -> str:
+    """How a merged PR is cited: its number and the commit it put on the base."""
+    merge_sha = (pr.get("merge_commit_sha") or "")[:12]
+    cite = f"PR #{pr['number']}"
+    if merge_sha:
+        cite += f" as {merge_sha}"
+    merged_at = (pr.get("merged_at") or "")[:10]
+    return f"{cite}{f', merged {merged_at}' if merged_at else ''}"
 
 
 # --- Work-product parsing --------------------------------------------------
@@ -246,6 +392,7 @@ def landed_as(wp: dict) -> str | None:
 
 def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict:
     """One work product -> one verdict row."""
+    take_row_transports()  # pool threads are reused; start this row's tally clean
     row = {
         "issue": issue.get("identifier"),
         "issueId": issue.get("id"),
@@ -259,8 +406,9 @@ def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict
         "repo": None,
         "ref": None,
         "head": None,
-        "verdict": "unknown",
+        "verdict": "unreadable",
         "detail": "",
+        "reads": [],
     }
 
     repo, ref = parse_ref(wp, fallback_repo)
@@ -276,9 +424,17 @@ def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict
     try:
         _resolve(row, wp, repo, ref)
     except AuditError as exc:
-        row["verdict"] = "unknown"
-        row["detail"] = str(exc)
+        # The read failed. This is not a verdict and must never read as one:
+        # `unreadable` is what makes the whole audit exit 2.
+        row["verdict"] = "unreadable"
+        row["detail"] = _one_line(str(exc))
+    row["reads"] = take_row_transports()
     return row
+
+
+def _one_line(text: str) -> str:
+    """Error text fit for a table cell."""
+    return " ".join(text.split())
 
 
 def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
@@ -294,7 +450,7 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
         row["ref"] = f"#{ref} {pr['head']['ref']}"
         if pr.get("merged"):
             row["verdict"] = "landed"
-            row["detail"] = f"merged {(pr.get('merged_at') or '')[:10]}"
+            row["detail"] = pr_landed_detail(pr)
             return
         # Open or closed-unmerged. Either way the commit may have gone in
         # another way, so still ask the real question.
@@ -311,10 +467,15 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
         branch = gh(f"repos/{repo}/branches/{ref}")
         if branch is None:
             # The branch is gone, or the externalId was a commit all along.
+            # Gone is the *expected* end state — GitHub deletes the head branch
+            # on merge — so ask the merged pull requests before calling this a
+            # gap. JAN-590 was exactly this: a branch deleted on merge, read as
+            # "no ref recorded".
             pr = merged_pr_for_branch(repo, ref)
             if pr is not None:
                 row["verdict"] = "landed"
-                row["detail"] = f"branch gone, merged as PR #{pr['number']}"
+                row["head"] = pr["head"]["sha"]
+                row["detail"] = f"branch deleted on merge, {pr_landed_detail(pr)}"
                 return
             meta = wp.get("metadata") if isinstance(wp.get("metadata"), dict) else {}
             for head in (meta.get("headCommit"), ref):
@@ -345,7 +506,7 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
         pr = merged_pr_for_branch(repo, ref)
         if pr is not None:
             row["verdict"] = "landed"
-            row["detail"] = f"squash/rebase merged as PR #{pr['number']}"
+            row["detail"] = f"squash/rebase merged, {pr_landed_detail(pr)}"
             return
         row["verdict"] = "stranded"
         row["detail"] = "branch head is not an ancestor of " + default_branch(repo)
@@ -447,9 +608,13 @@ def run_audit(issues: list[dict], workers: int) -> list[dict]:
 # --- Reporting -------------------------------------------------------------
 
 BAD = ("stranded", "missing")
-ODD = ("unknown", "unresolved")
+# A read failed. Not a verdict, and kept well away from the ones that are.
+UNREADABLE = ("unreadable",)
+# No checkable ref was ever recorded. A gap in the board's record, not an
+# outage, and not something a later re-run will answer differently.
+ODD = ("unresolved",)
 # Worst first: one bad work product makes the card bad.
-PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed")
+PRECEDENCE = ("stranded", "missing", "unreadable", "unresolved", "landed")
 
 
 def issue_verdict(rows: list[dict]) -> str:
@@ -457,23 +622,84 @@ def issue_verdict(rows: list[dict]) -> str:
     for state in PRECEDENCE:
         if any(r["verdict"] == state for r in rows):
             return state
-    return "unknown"
+    return "unreadable"
 
 
-def report(rows: list[dict], scope: str) -> str:
+def exit_code(rows: list[dict]) -> int:
+    """0 checked and clean, 1 something stranded, 2 the audit could not run.
+
+    A failed read outranks a stranded card: the sweep is incomplete, so its
+    counts are a floor and not an answer. Both are non-zero, so a gate reading
+    only the status still refuses either way — which is the whole point.
+    """
+    if any(r["verdict"] in UNREADABLE for r in rows):
+        return 2
+    return 1 if any(r["verdict"] in BAD for r in rows) else 0
+
+
+def _bucket(by_issue: dict[str, list[dict]], verdicts) -> dict[str, list[dict]]:
+    """Cards with at least one work product in these verdicts, and those rows.
+
+    Row-driven rather than card-driven, so a card carrying both a definite
+    finding and a failed read is listed under each and neither row goes
+    unprinted. The headline counts stay card-level, by precedence, so they
+    still add up to the number of cards.
+    """
+    hits = {k: [r for r in v if r["verdict"] in verdicts] for k, v in by_issue.items()}
+    return {k: v for k, v in hits.items() if v}
+
+
+def _provenance() -> str:
+    """How the verdicts were read, when it was not simply an authenticated gh."""
+    if "anonymous" not in TRANSPORTS_USED:
+        return ""
+    if "gh" in TRANSPORTS_USED:
+        return (
+            "Some verdicts were read anonymously: `gh` lost its identity "
+            "part-way through, so the rest went to unauthenticated "
+            "api.github.com. Rows marked *(anon)* below."
+        )
+    return (
+        "**Read anonymously throughout.** `gh` has no identity in this run, so "
+        "every verdict came from unauthenticated api.github.com — fine for a "
+        "public repository, and limited to 60 requests an hour. Private "
+        "repositories cannot be read this way and would appear as `unreadable`."
+    )
+
+
+def _anon_mark(row: dict) -> str:
+    return " *(anon)*" if "anonymous" in (row.get("reads") or ()) else ""
+
+
+def report(rows: list[dict], scope: str, show_landed: bool = False) -> str:
     by_issue: dict[str, list[dict]] = {}
     for row in rows:
         by_issue.setdefault(row["issue"] or row["issueId"], []).append(row)
 
-    bad = {k: v for k, v in by_issue.items() if issue_verdict(v) in BAD}
-    odd = {k: v for k, v in by_issue.items() if issue_verdict(v) in ODD}
+    bad = _bucket(by_issue, BAD)
+    unread = _bucket(by_issue, UNREADABLE)
+    odd = _bucket(by_issue, ODD)
+
+    counts = dict.fromkeys(PRECEDENCE, 0)
+    for card in by_issue.values():
+        counts[issue_verdict(card)] += 1
 
     out = [f"# merge-audit — {scope}", ""]
     out.append(
         f"{len(by_issue)} card(s) with a git work product, "
-        f"{len(by_issue) - len(bad) - len(odd)} landed, "
-        f"**{len(bad)} stranded**, {len(odd)} undetermined."
+        f"{counts['landed']} landed, "
+        f"**{counts['stranded'] + counts['missing']} stranded**, "
+        f"{counts['unreadable']} unreadable, {counts['unresolved']} undetermined."
     )
+    if unread:
+        out.append("")
+        out.append(
+            f"**{len(unread)} card(s) could not be checked**, so these counts "
+            "are a floor, not an answer. Exit status 2."
+        )
+    provenance = _provenance()
+    if provenance:
+        out += ["", provenance]
     out.append("")
 
     if bad:
@@ -485,13 +711,11 @@ def report(rows: list[dict], scope: str) -> str:
         ]
         for key in sorted(bad, key=_sort_key):
             for r in bad[key]:
-                if r["verdict"] not in BAD:
-                    continue
                 out.append(
                     f"| {key} | {(r['completedAt'] or '-')[:10]} | "
                     f"{r['type']} {r['ref'] or ''} | "
                     f"`{(r['head'] or '-')[:9]}` | {r['claimedStatus'] or '-'} | "
-                    f"**{r['verdict']}** — {r['detail']} |"
+                    f"**{r['verdict']}** — {r['detail']}{_anon_mark(r)} |"
                 )
         out.append("")
         out.append(
@@ -500,6 +724,29 @@ def report(rows: list[dict], scope: str) -> str:
             "a verified `metadata.landedAs`."
         )
         out.append("")
+
+    if unread:
+        out += [
+            "## Unreadable — the audit could not check these",
+            "",
+            "| card | work product | the read that failed |",
+            "| --- | --- | --- |",
+        ]
+        for key in sorted(unread, key=_sort_key):
+            for r in unread[key]:
+                out.append(f"| {key} | {r['type']} {r['ref'] or '-'} | {r['detail']} |")
+        out += [
+            "",
+            "These are **not** verdicts. Nothing here has been shown to have "
+            "landed and nothing has been shown to be stranded — the question "
+            "was asked and no answer came back. Treat each as unmerged until a "
+            "run that can read the remote says otherwise, and do not close a "
+            "card on this table. Fix the access and re-run; if `gh` has no "
+            "identity the audit already retries anonymously, so a row here "
+            "means the anonymous read failed too (rate limit, network, or a "
+            "private repository).",
+            "",
+        ]
 
     if odd:
         out += [
@@ -510,23 +757,39 @@ def report(rows: list[dict], scope: str) -> str:
         ]
         for key in sorted(odd, key=_sort_key):
             for r in odd[key]:
-                if r["verdict"] in ODD:
-                    out.append(
-                        f"| {key} | {r['type']} {r['ref'] or '-'} | {r['detail']} |"
-                    )
+                out.append(f"| {key} | {r['type']} {r['ref'] or '-'} | {r['detail']} |")
         out += [
             "",
-            "These are gaps in the record rather than verdicts: there is no ref "
-            "left to check, or nothing says which repository the ref belongs to. "
-            "A git work product should carry its `url` — `.../pull/N`, "
-            "`.../tree/<branch>` or `.../commit/<sha>` — and a `branch` should "
-            "record `metadata.headCommit`, so the question stays answerable "
-            "after the branch is deleted.",
+            "These are gaps in the board's record rather than verdicts, and "
+            "distinct from `unreadable` above: GitHub answered, and what it "
+            "said is that nothing names a ref worth checking. A git work "
+            "product should carry its `url` — `.../pull/N`, `.../tree/<branch>` "
+            "or `.../commit/<sha>` — and a `branch` should record "
+            "`metadata.headCommit`, so the question stays answerable after the "
+            "branch is deleted. A merged-and-deleted branch does not land here: "
+            "it is resolved from its merged pull request.",
         ]
         out.append("")
 
-    if not bad and not odd:
-        out.append("Every card checked is an ancestor of its default branch.")
+    landed = _bucket(by_issue, ("landed",))
+    if landed and show_landed:
+        # Gating a named card: the evidence *is* the deliverable, so cite it.
+        out += [
+            "## Landed — checked, and here is what says so",
+            "",
+            "| card | work product | head | why it counts as landed |",
+            "| --- | --- | --- | --- |",
+        ]
+        for key in sorted(landed, key=_sort_key):
+            for r in landed[key]:
+                out.append(
+                    f"| {key} | {r['type']} {r['ref'] or '-'} | "
+                    f"`{(r['head'] or '-')[:9]}` | {r['detail']}{_anon_mark(r)} |"
+                )
+        out.append("")
+
+    if not bad and not unread and not odd:
+        out.append("Every card in scope was checked, and every one has landed.")
         out.append("")
     return "\n".join(out)
 
@@ -602,9 +865,17 @@ def main(argv: list[str]) -> int:
         json.dump(rows, sys.stdout, indent=1)
         sys.stdout.write("\n")
     else:
-        print(report(rows, scope))
+        print(report(rows, scope, show_landed=bool(args.issue)))
 
-    return 1 if any(r["verdict"] in BAD for r in rows) else 0
+    status = exit_code(rows)
+    if status == 2:
+        sys.stdout.flush()  # the report is the context for the line below
+        print(
+            "merge-audit: could not check every card in scope — see Unreadable. "
+            "Exiting 2: this run proves nothing about those cards.",
+            file=sys.stderr,
+        )
+    return status
 
 
 if __name__ == "__main__":

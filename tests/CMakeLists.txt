@@ -13,6 +13,21 @@ add_test(NAME resolver-not-forked
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/resolver-drift-test.sh
                  ${CMAKE_SOURCE_DIR})
 
+# The close gate's own gate. merge-audit.py is what the working process runs
+# before a card is closed, and the exit status is all the process reads — so the
+# case under test is the absence of a verdict, not a verdict: on 2026-12-13 the
+# managed GitHub identity went away, every read failed, and the audit exited `0`
+# on a card it had never seen (JAN-590). Fully stubbed, so it needs no network,
+# no `gh`, no board, and no build.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_test(NAME merge-audit
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-test.py)
+else()
+    message(STATUS "Python3 not found: skipping the merge-audit test")
+endif()
+
 # P0's own behavioural test: the generated JSON has to be loadable and complete
 # as the application will load it, with Qt's own parser rather than ours. The
 # running window arrives in P1; until then this is what "it works" means.

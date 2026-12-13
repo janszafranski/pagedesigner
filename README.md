@@ -520,7 +520,14 @@ tools/merge-audit.py --since 2026-12-01 # only cards closed since a date
 It reads the board's closed cards and their `pull_request`, `branch` and
 `commit` work products, resolves each head commit, and asks GitHub whether it
 is an ancestor of that repository's default branch. Exit status is the answer:
-`0` nothing stranded, `1` something is, `2` the audit could not run. A merged
+`0` checked and clean, `1` something is stranded, `2` the audit could not run —
+and a *single* ref it could not read is enough for `2`, because an unchecked
+card is not a clean one. During the 2026-12-13 identity outage the audit exited
+`0` on a card it had not managed to look at once (JAN-590); `0` now means
+checked, never asked-and-heard-nothing. Reads need no identity: `gh api` goes
+first, and when `gh` has no credentials the audit falls back to unauthenticated
+`api.github.com`, which reads these public repositories perfectly well — the
+report says when a verdict came in that way. A merged
 pull request counts as landed even though a squash rewrites the commit, and a
 work product may record `metadata.landedAs: "<sha>"` for work re-landed by
 hand — a claim the audit verifies rather than believes. A work product's own
