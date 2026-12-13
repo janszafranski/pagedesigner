@@ -12,15 +12,26 @@
 #   --config DIR   XDG_CONFIG_HOME for the launched application, so a fixture
 #                  layout can be restored without touching his real settings.
 #   --safe-config  build that directory from his own, as a symlink farm with a
-#                  sanitised `PAGEdesigner.conf`. This is what you want: it
-#                  keeps his theme and drops the saved geometry, which is the
-#                  only reason the window can land on his monitor. See below.
+#                  sanitised `PAGEdesigner.conf`, plus a data root whose only
+#                  shadowed directory is the recovery one. This is what you
+#                  want: it keeps his theme and his asset packs, drops the
+#                  saved geometry — the only reason the window can land on his
+#                  monitor — and keeps the kill at the end of this script out
+#                  of his own files. See below.
 #   --click X,Y    click the left button at X,Y in the WINDOW's own coordinates
 #                  before shooting; repeatable, applied in order. Added on
 #                  JAN-504, which asks for a shot of a Studio block moved to
 #                  the left column — a state no launch arrives in, because the
 #                  only thing that produces it is a press on a button. Without
 #                  this the acceptance shot cannot be taken at all.
+#
+#                  Three things about `ydotool` had to be found by measuring,
+#                  and each of them produced a shot that looked fine and was
+#                  of a window nothing had been pressed in — so read the
+#                  comments at the clicks before changing any of it: the
+#                  absolute coordinates are not pixels, the default press has
+#                  no duration, and a warp on its own is not motion the
+#                  application ever hears about.
 #   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
 #
@@ -262,11 +273,57 @@ if [ -n "$SAFE_CFG" ] && [ -z "$CFG" ]; then
     rm -f "$CFG/justapagecreator"
     mkdir -p "$CFG/justapagecreator"
     if [ -r "$XDGS_CONFIG_HOME/justapagecreator/PAGEdesigner.conf" ]; then
-        grep -v '^\(geometry\|state\)=' \
+        grep -v '^\(geometry\|state\|showStartupAssistant\)=' \
             "$XDGS_CONFIG_HOME/justapagecreator/PAGEdesigner.conf" \
             > "$CFG/justapagecreator/PAGEdesigner.conf"
     fi
-    echo "safe config: $CFG (geometry and state dropped; his own file untouched)"
+    # The Startup Assistant is on by default and opens over the canvas, so
+    # every shot of anything behind it starts with a click to send it away —
+    # and a click is the one thing here that cannot be made reliable, since it
+    # takes seconds in which the layout can change under it. Off in the copy
+    # only; his own checkbox is in his own file and is not touched.
+    # Into `[General]`, not onto the end: QSettings reads an un-grouped key
+    # from `[General]`, and appending would drop it into whatever section
+    # happens to be last in his file.
+    if grep -q '^\[General\]' "$CFG/justapagecreator/PAGEdesigner.conf" 2>/dev/null; then
+        sed -i '/^\[General\]/a showStartupAssistant=false' \
+            "$CFG/justapagecreator/PAGEdesigner.conf"
+    else
+        printf '[General]\nshowStartupAssistant=false\n' \
+            >> "$CFG/justapagecreator/PAGEdesigner.conf"
+    fi
+    echo "safe config: $CFG (geometry, state and the Startup Assistant dropped; his own file untouched)"
+
+    # And the same treatment for the one directory under the data root that a
+    # shot run writes to: `justapagecreator/PAGEdesigner/recovery`.
+    #
+    # Every shot ends by killing the application, which is a run that "did not
+    # close cleanly", so each one leaves an autosave behind in Jan's real data
+    # directory and the NEXT launch opens on the recovery dialog — a modal, over
+    # the window, in the photograph, swallowing every `--click` behind it. It is
+    # also litter in his own files: there was already a
+    # `recovery-agentlitter-20261212` beside it when this was written, from an
+    # earlier run that had to sweep up by hand.
+    #
+    # Only `recovery` is shadowed, and it is shadowed by shadowing the two
+    # directories above it a level at a time, because everything else under the
+    # data root has to stay real: the asset packs the Assets panel lists live
+    # there, and a shot of an empty Assets panel is a shot of a machine that
+    # does not exist.
+    DATA="$SHOT_TMP/data"
+    farm() {  # farm <real dir> <farm dir> <name to leave out>
+        mkdir -p "$2"
+        for entry in "$1"/* "$1"/.[!.]*; do
+            [ -e "$entry" ] || continue
+            [ "$(basename "$entry")" = "$3" ] && continue
+            ln -s "$entry" "$2/$(basename "$entry")"
+        done
+    }
+    farm "$XDGS_DATA_HOME"                                   "$DATA"                               justapagecreator
+    farm "$XDGS_DATA_HOME/justapagecreator"                  "$DATA/justapagecreator"              PAGEdesigner
+    farm "$XDGS_DATA_HOME/justapagecreator/PAGEdesigner"     "$DATA/justapagecreator/PAGEdesigner" recovery
+    mkdir -p "$DATA/justapagecreator/PAGEdesigner/recovery"
+    echo "safe data: $DATA (recovery shadowed; asset packs and the rest are his own)"
 fi
 
 # The application's own output goes beside the shot rather than to /dev/null.
@@ -279,7 +336,7 @@ echo "=== $BIN, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
 cp -f "$XDGS_DATA_HOME/justapps/theme.json" "$SHOT_TMP/theme.json" 2>/dev/null || true
 env HOME="$XDGS_HOME" \
     XDG_CONFIG_HOME="${CFG:-$XDGS_CONFIG_HOME}" \
-    XDG_DATA_HOME="$XDGS_DATA_HOME" \
+    XDG_DATA_HOME="${DATA:-$XDGS_DATA_HOME}" \
     XDG_STATE_HOME="$XDGS_STATE_HOME" \
     JUSTA_THEME_FILE="$SHOT_TMP/theme.json" \
     QT_QPA_PLATFORM=wayland "$BIN" >"$OUT.log" 2>&1 &
@@ -318,6 +375,7 @@ if [ "$win_mon" != "$hl_id" ]; then
 fi
 echo "window is on $HL (monitor id $win_mon)"
 
+
 # --- the clicks, if any (JAN-504) -------------------------------------------
 #
 # `ydotool` writes to uinput, so a click is global: it lands wherever the
@@ -330,6 +388,33 @@ echo "window is on $HL (monitor id $win_mon)"
 # clamped: an off-by-a-dock-width is a bug in the caller, and silently moving
 # the press somewhere that happens to be safe would hide it and photograph the
 # wrong thing.
+read -r hl_x hl_y hl_w hl_h < <(j monitors | python3 -c \
+    "import json,sys
+m=next(m for m in json.load(sys.stdin) if m['name']=='$HL')
+print(m['x'], m['y'], m['width'], m['height'])")
+
+# Anything of Jan's standing on the output we are about to press or photograph.
+#
+# Geometric, not `c['monitor']==$hl_id`: a window dragged here with the
+# workspace it belongs to still reports the monitor that workspace is bound to,
+# so the label said "monitor 0" while the thing was plainly in the frame. The
+# rectangle cannot lie about it. Measured on JAN-504 — a shot came back with
+# half the frame taken by his browser, his own conversation legible in it, past
+# a check that had just reported the output clear.
+intruders_on_hl() {
+    j clients | python3 -c \
+        "import json,sys
+hx,hy,hw,hh = $hl_x,$hl_y,$hl_w,$hl_h
+names=set()
+for c in json.load(sys.stdin):
+    if c.get('pid')==$APP_PID:
+        continue
+    x,y = c['at']; w,h = c['size']
+    if x < hx+hw and x+w > hx and y < hy+hh and y+h > hy:
+        names.add(c['class'] or '?')
+print(','.join(sorted(names)))"
+}
+
 if [ ${#CLICKS[@]} -gt 0 ]; then
     [ -S "${YDOTOOL_SOCKET:-$XDG_RUNTIME_DIR/.ydotool_socket}" ] || {
         echo "--click needs ydotoold; no socket at ${YDOTOOL_SOCKET:-$XDG_RUNTIME_DIR/.ydotool_socket}" >&2
@@ -340,12 +425,41 @@ if [ ${#CLICKS[@]} -gt 0 ]; then
 c=next(c for c in json.load(sys.stdin)
        if c['class']=='pagedesigner' and c.get('pid')==$APP_PID)
 print(c['at'][0], c['at'][1])")
-    read -r hl_x hl_y hl_w hl_h < <(j monitors | python3 -c \
+    # The layout's own extent, which is what the pointer is clamped to and so
+    # what tells an aim "the pointer is pinned, not merely short".
+    read -r lay_w lay_h < <(j monitors | python3 -c \
         "import json,sys
-m=next(m for m in json.load(sys.stdin) if m['name']=='$HL')
-print(m['x'], m['y'], m['width'], m['height'])")
-    echo "window at $win_x,$win_y; $HL is ${hl_w}x${hl_h} at $hl_x,$hl_y"
+ms=json.load(sys.stdin)
+print(max(m['x']+m['width'] for m in ms), max(m['y']+m['height'] for m in ms))")
+    echo "window at $win_x,$win_y; $HL is ${hl_w}x${hl_h} at $hl_x,$hl_y; layout ${lay_w}x${lay_h}"
+    here=$(intruders_on_hl)
+    if [ -n "$here" ]; then
+        echo "REFUSING TO CLICK: $HL also holds $here, which is not ours." >&2
+        echo "A press on that output could land in one of Jan's windows." >&2
+        exit 7
+    fi
     for spot in "${CLICKS[@]}"; do
+        # Re-read the window's position for every click rather than translating
+        # them all against the one reading taken above. A window arriving on
+        # the headless workspace re-tiles ours under it, and the clicks of a
+        # run that had already measured then land a half-window out — measured,
+        # and the press went somewhere harmless only by luck.
+        # The biggest of our surfaces, not the first one Hyprland happens to
+        # list: an in-window panel can be its own client for as long as it is
+        # up, and reading `next(...)` got the welcome panel's box one click and
+        # the main window's the next — a 460 px jump between two presses of the
+        # same run, which the refusal below caught.
+        here=$(intruders_on_hl)
+        if [ -n "$here" ]; then
+            echo "REFUSING TO CLICK: $HL now holds $here, which arrived mid-run." >&2
+            exit 7
+        fi
+        read -r win_x win_y < <(j clients | python3 -c \
+            "import json,sys
+ours=[c for c in json.load(sys.stdin)
+      if c['class']=='pagedesigner' and c.get('pid')==$APP_PID]
+c=max(ours, key=lambda c: c['size'][0]*c['size'][1])
+print(c['at'][0], c['at'][1])")
         gx=$(( win_x + ${spot%,*} ))
         gy=$(( win_y + ${spot#*,} ))
         if [ "$gx" -lt "$hl_x" ] || [ "$gy" -lt "$hl_y" ] \
@@ -355,13 +469,137 @@ print(m['x'], m['y'], m['width'], m['height'])")
             exit 6
         fi
         echo "click $spot -> $gx,$gy"
-        ydotool mousemove --absolute -x "$gx" -y "$gy"
-        sleep 0.4
-        # 0xC0 is ydotool's "left button down then up".
-        ydotool click 0xC0
+        # `ydotool mousemove --absolute` does NOT take compositor pixels, and
+        # believing that it does is how the first JAN-504 acceptance shot was
+        # taken of a window nothing had been pressed in. It writes ABS_X/ABS_Y
+        # to a uinput device of its own, and the compositor stretches that
+        # device's axis range over the WHOLE monitor layout — so the number it
+        # is given means "this fraction of the desktop", and the fraction moves
+        # whenever an output is added. Measured on Jan's box, HDMI-A-2 alone at
+        # 3440x1440: ask for 860,360 and the pointer lands on 1721,721; ask for
+        # 1719,719 and it lands on 3438,1438, i.e. exactly twice the number
+        # plus one. With the headless output attached the layout is 5360 wide
+        # and the factor changes again, so there is no constant to hardcode.
+        #
+        # So aim closed-loop: move, read the pointer back out of Hyprland,
+        # correct proportionally (the mapping is linear), and only press when
+        # the pointer is really within a pixel or two of the target. Refuse
+        # rather than press if it will not converge — an unaimed press is the
+        # one thing here that can reach Jan's own windows.
+        req_x=$gx; req_y=$gy; aimed=0; prev_x=; prev_y=
+        for _ in 1 2 3 4 5 6 7 8; do
+            ydotool mousemove --absolute -x "$req_x" -y "$req_y"
+            sleep 0.4
+            read -r cur_x cur_y < <(hyprctl cursorpos | tr -d ' ' | tr ',' ' ')
+            case "$cur_x$cur_y" in *[!0-9]*|'') echo "cannot read cursorpos: $cur_x,$cur_y" >&2; exit 6 ;; esac
+            dx=$(( gx - cur_x )); dy=$(( gy - cur_y ))
+            if [ "${dx#-}" -le 2 ] && [ "${dy#-}" -le 2 ]; then aimed=1; break; fi
+            echo "  aim: asked $req_x,$req_y -> pointer $cur_x,$cur_y (off by $dx,$dy)"
+            # Proportional while the pointer is moving; halve when a changed
+            # request did not move it at all, which is the signature of it
+            # being pinned against the end of the layout. Pinned, the reading
+            # carries no information about how far past the edge the request
+            # was, and the proportional step crawls — measured, eight steps and
+            # still 96 px short. The pinned value is not `lay_w - 1` either
+            # (Hyprland reported 5358 on a 5360-wide layout), so this tests the
+            # symptom rather than a number that would have to be guessed right.
+            # An axis already on target is left alone: the axes converge at
+            # different rates, and "re-correcting" a y that is one pixel out
+            # would walk it off the button while x is still closing.
+            if [ "${dx#-}" -gt 2 ]; then
+                if [ -n "$prev_x" ] && [ "$cur_x" -eq "$prev_x" ]; then
+                    req_x=$(( req_x / 2 ))
+                elif [ "$cur_x" -gt 0 ]; then
+                    req_x=$(( gx * req_x / cur_x ))
+                fi
+            fi
+            if [ "${dy#-}" -gt 2 ]; then
+                if [ -n "$prev_y" ] && [ "$cur_y" -eq "$prev_y" ]; then
+                    req_y=$(( req_y / 2 ))
+                elif [ "$cur_y" -gt 0 ]; then
+                    req_y=$(( gy * req_y / cur_y ))
+                fi
+            fi
+            prev_x=$cur_x; prev_y=$cur_y
+        done
+        if [ "$aimed" -ne 1 ]; then
+            echo "REFUSING TO CLICK: the pointer would not aim at $gx,$gy; it is at $cur_x,$cur_y." >&2
+            exit 6
+        fi
+        # The bounds check above was on the arithmetic. This one is on the
+        # pointer itself, which is the thing that is about to be pressed.
+        if [ "$cur_x" -lt "$hl_x" ] || [ "$cur_y" -lt "$hl_y" ] \
+           || [ "$cur_x" -ge $(( hl_x + hl_w )) ] || [ "$cur_y" -ge $(( hl_y + hl_h )) ]; then
+            echo "REFUSING TO CLICK: the pointer is at $cur_x,$cur_y, outside $HL." >&2
+            exit 6
+        fi
+        echo "  pointer on $cur_x,$cur_y"
+        # A relative nudge, there and back, before the press.
+        #
+        # The absolute move warps the compositor's cursor — `hyprctl cursorpos`
+        # proves it — but the application does not get a motion event out of
+        # it, so Qt still believes the pointer is wherever it last saw it and
+        # the press is delivered THERE. Measured: a press aimed at a group
+        # header put the status bar into "Drop the guide on the page", which is
+        # the ruler's hint, from a pointer position minutes old. One pixel of
+        # relative movement makes it a real motion and the press lands under
+        # the cursor.
+        ydotool mousemove -x 1 -y 0
+        sleep 0.2
+        ydotool mousemove -x -1 -y 0
+        sleep 0.2
+        # 0xC0 is ydotool's "left button down then up", and `-D` is the gap
+        # between the two. Without it they go out back to back in the same
+        # instant and nothing downstream treats that as a click: the pointer
+        # was measurably on the button, the frame showed it there, and neither
+        # the menu it was over nor the button it was over did anything.
+        ydotool click -D 40 0xC0
         sleep 1
     done
 fi
 
-grim -o "$HL" "$OUT"
+# `grim -o` photographs an OUTPUT, not a window, so it takes whatever else is
+# on that output with it. The headless one is supposed to hold nothing but the
+# window this script launched — but a window opening while the shot is set up
+# goes to the focused workspace, which is this one, and Hyprland tiles it
+# alongside ours. Measured on JAN-504: a shot came back with half the frame
+# taken by Jan's chat client, his own conversation legible in it, in a file
+# meant to be uploaded to an issue. So the frame is checked before it is kept,
+# and a frame with anything of his in it is refused rather than written.
+# The clicks are done, so the focus can go home before the shot — and it has
+# to, because every window Jan opens while the focus is here opens HERE, on a
+# workspace he cannot see. It cannot go home any earlier than this: an
+# unfocused window spends the first press activating itself, so a `--click`
+# sent with the focus already handed back aims correctly, lands correctly, and
+# does nothing — measured, the button under the pointer in the frame and the
+# dock still on the right.
+lua "hl.dsp.focus{monitor='$home_mon'}" >/dev/null 2>&1 || true
+lua "hl.dsp.focus{workspace=$home_ws}"  >/dev/null 2>&1 || true
+
+intruders=$(intruders_on_hl)
+if [ -n "$intruders" ]; then
+    echo "REFUSING TO SHOOT: $HL also holds $intruders, which is not ours." >&2
+    echo "A frame of that output would photograph one of Jan's windows." >&2
+    exit 7
+fi
+
+# The window's own rectangle, not the whole output.
+#
+# An output holds more than the window even when nothing else is docked on it:
+# a headless output is never painted where no surface covers it, so `grim -o`
+# returns whatever was last in that part of the compositor's buffer — and on
+# this box that was a frame of Jan's own screen, his browser and his
+# conversation in it, frozen and legible down the left third of three
+# successive shots. `hyprctl clients` reports no window there, because there is
+# no window there; it is the buffer, and no check against the window list can
+# see it. Photographing the window's own box is the only framing that cannot
+# contain anything but the window.
+read -r shot_x shot_y shot_w shot_h < <(j clients | python3 -c \
+    "import json,sys
+ours=[c for c in json.load(sys.stdin)
+      if c['class']=='pagedesigner' and c.get('pid')==$APP_PID]
+c=max(ours, key=lambda c: c['size'][0]*c['size'][1])
+print(c['at'][0], c['at'][1], c['size'][0], c['size'][1])")
+echo "frame: ${shot_w}x${shot_h} at $shot_x,$shot_y"
+grim -g "$shot_x,$shot_y ${shot_w}x${shot_h}" "$OUT"
 echo "wrote $OUT"
