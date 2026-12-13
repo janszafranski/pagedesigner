@@ -307,6 +307,7 @@ private Q_SLOTS:
     void theAssetBrowsersAreTheLeftHandStudioColumn();
     void aGroupMissingFromARestoredLayoutIsPutBack();
     void theAssetBrowserAppliesAStyleToTheSelection();
+    void theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharacter();
     void theGalleryInsertsALogoAsAGroup();
     void theHowToPanelOnlyOffersCommandsThisBuildHas();
     void theHelpMenuIsItemForItemTheOneCarriedOver();
@@ -11483,6 +11484,45 @@ void TestWindow::theAssetBrowserAppliesAStyleToTheSelection()
     QVERIFY(!w.publication()->object(id)->objectStyle.isEmpty());
     QCOMPARE(w.publication()->currentPage().objects.size(), objects);
     QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Apply Style"));
+}
+
+void TestWindow::theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharacter()
+{
+    // JAN-541. `QLineEdit::textChanged` fires once per character and filling
+    // the grid draws a thumbnail for every cell in view, so typing a word used
+    // to be six rebuilds — and with Jan's 828 pack assets attached a match of
+    // a few hundred is a few hundred JPEG XR decodes on the GUI thread, per
+    // character. It stuttered under his fingers, and this is the case rather
+    // than the feel of it.
+    MainWindow w;
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel);
+    panel->showCategory(Asset::Category::Graphics);
+    const int listed = panel->shownCount();
+    QVERIFY(listed > 0);
+
+    auto *search = panel->findChild<QLineEdit *>(QStringLiteral("assetSearch"));
+    QVERIFY(search);
+
+    // A word whose matches are a different set from the category now shown,
+    // so that "the grid changed" is a thing this case can actually see.
+    const QString word = QStringLiteral("arrow");
+    const int matches = Asset::search(word).size();
+    QVERIFY(matches > 0);
+    QVERIFY(matches != listed);
+
+    for (int typed = 1; typed <= word.size(); ++typed) {
+        search->setText(word.left(typed));
+        QCOMPARE(panel->shownCount(), listed);
+    }
+    // The pause answers, and answers once.
+    QVERIFY(AssetsPanel::searchDelayMs() > 0);
+    QTRY_COMPARE(panel->shownCount(), matches);
+
+    // Clearing it is a keystroke like any other and goes back the same way.
+    search->clear();
+    QCOMPARE(panel->shownCount(), matches);
+    QTRY_COMPARE(panel->shownCount(), listed);
 }
 
 void TestWindow::theGalleryInsertsALogoAsAGroup()

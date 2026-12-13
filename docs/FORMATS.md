@@ -882,6 +882,38 @@ Asset Browser's grid fell through from Serif's thumbnail to converting the
 object tree, one helper process per cell, and one `MainWindow` on Jan's
 machine took **98.9 seconds** to build instead of 3.4.
 
+**What a window costs now**, measured by phase with `tst_window
+theStudioIsTheSpecifiedStudio` under Jan's `HOME` (JAN-541). The 3.4 s that
+remained after the names were fixed was three costs and not one:
+
+| | before | what it is |
+|---|---|---|
+| the catalogue | 1,210–2,614 ms | `--library`: 828 XML parts, parsed in Python |
+| the thumbnails | ~700 ms | 646 JPEG XR decodes, one per Graphics cell |
+| the Zip reads | ~300 ms | the whole archive, once per cell |
+
+So the slurp the ticket named was the smallest of the three. Each of them is
+answered where it arises, and any one left alone would keep a window over a
+second:
+
+- `Out::Zip::read()` reads **where a member lies** — end record, central
+  directory, member — so a member costs three seeks whatever the archive
+  weighs. The browser reads one per cell and the packs run to 44 MB.
+- The catalogue is **kept between runs** in the user's cache directory,
+  against the size and modification time of every pack under the roots. It
+  holds names, Serif's own keywords and member paths, and no artwork; the
+  rules above are untouched, since the `.ppack` is not written and nothing is
+  written beside it.
+- The grid draws **the cells that are in view** — about twenty of the 646,
+  with a page either side — and `Packs::preview()` keeps what it decodes
+  within a bounded cache, so the second fill of a category is free.
+
+```
+                    packs on     with the packs disabled
+first run ever      1,607 ms     273 ms
+every run after       292 ms     270 ms
+```
+
 ## 5. PDF
 
 A placed PDF is an object of type `pdf` whose `source` is the path to the file

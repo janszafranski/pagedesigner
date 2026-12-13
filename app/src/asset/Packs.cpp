@@ -4,13 +4,16 @@
 #include "../pic/ImageStore.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace Asset {
@@ -95,6 +98,70 @@ QVector<QPair<QString, Design>> &keptDesigns()
     return kept;
 }
 
+/** How many bytes of grid thumbnails are kept. A preview is cheap now — one
+ *  Zip member, read where it lies — but it is not free, and the panel asks
+ *  for the *same* ones over and over: every keystroke in the search box
+ *  refills the grid, and so does every return to a category.
+ *
+ *  24 MB at the 72px cell §11.3 specifies is about 1,150 thumbnails, so the
+ *  whole 828-asset corpus fits at the size the browser actually opens at, and
+ *  the second fill of any category is free. The three cell sizes together
+ *  would not fit, and that is the point of a bound: the large cells push the
+ *  medium ones out rather than both being held for ever. */
+constexpr qint64 kKeptPreviewBytes = 24 * 1024 * 1024;
+
+/** The kept thumbnails, and the order they arrived in — oldest evicted first,
+ *  which for a grid filled in catalogue order is the cells furthest from the
+ *  one being looked at. */
+QHash<QString, QImage> &keptPreviews()
+{
+    static QHash<QString, QImage> kept;
+    return kept;
+}
+
+QStringList &previewOrder()
+{
+    static QStringList order;
+    return order;
+}
+
+qint64 &keptPreviewBytes()
+{
+    static qint64 bytes = 0;
+    return bytes;
+}
+
+/** One asset at one cell size — the two things a preview is a function of. */
+QString previewKey(const Entry &entry, const QSize &size)
+{
+    return QStringLiteral("%1@%2x%3").arg(entry.key).arg(size.width()).arg(size.height());
+}
+
+/** Drop everything held against a catalogue: the designs and the thumbnails.
+ *  Both are keyed by an entry key, and a new catalogue may spell a different
+ *  asset the same way, so they go when it does. */
+void forgetKept()
+{
+    keptDesigns().clear();
+    keptPreviews().clear();
+    previewOrder().clear();
+    keptPreviewBytes() = 0;
+}
+
+void keepPreview(const QString &key, const QImage &image)
+{
+    const qint64 bytes = image.sizeInBytes();
+    if (bytes <= 0 || bytes > kKeptPreviewBytes)
+        return;
+    keptPreviews().insert(key, image);
+    previewOrder().append(key);
+    keptPreviewBytes() += bytes;
+    while (keptPreviewBytes() > kKeptPreviewBytes && !previewOrder().isEmpty()) {
+        const QString oldest = previewOrder().takeFirst();
+        keptPreviewBytes() -= keptPreviews().take(oldest).sizeInBytes();
+    }
+}
+
 /** Run the helper with @a arguments and parse what it says. Empty on any
  *  failure — a pack that cannot be read is a pack that is not offered, which
  *  is the same answer as a pack that is not there. */
@@ -174,6 +241,134 @@ void readPack(const QJsonObject &pack, QVector<Entry> &out, QStringList &usedKey
         usedKeys.append(entry.key);
         out.append(entry);
     }
+}
+
+// --------------------------------------------- the catalogue, between runs
+
+// `--library` is 828 XML parts parsed in Python. Measured over Jan's two
+// discs it is 1.2–2.6 s, and it was the single largest cost of opening a
+// window: `AssetsPanel`'s constructor fills its grid, and it cannot fill it
+// without the catalogue (JAN-541).
+//
+// The packs are a read-only disc that does not change, so the catalogue is a
+// function of the files — and a function of files is something to remember
+// rather than to recompute every time the application starts. It is kept in
+// the user's **cache** directory and it is disposable: the worst a deleted,
+// truncated or unreadable one costs is the walk it was going to save.
+//
+// **Nothing of a pack's artwork is in it** — the names, Serif's own keywords
+// and the member paths the grid needs to list the assets, and no bitmaps.
+// docs/CLEAN-ROOM.md's rules are untouched: the `.ppack` is not written, and
+// nothing is written beside it.
+
+/** Bumped when the shape below changes, so an old file is a miss rather than
+ *  a misreading. */
+constexpr int kCatalogueVersion = 1;
+
+QString cataloguePath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+        + QStringLiteral("/serif-packs.json");
+}
+
+/** What the packs under @a roots are *now*: every `.ppack` and `.wpack`, with
+ *  its size and its modification time. A disc mounted, a pack added, replaced
+ *  or removed — each of them changes this, and so makes the kept catalogue
+ *  stale. Sorted, because a directory walk's order is the filesystem's. */
+QJsonArray packStamp(const QStringList &roots)
+{
+    QStringList seen;
+    for (const QString &root : roots) {
+        QDirIterator walk(root, {QStringLiteral("*.ppack"), QStringLiteral("*.wpack")},
+                          QDir::Files, QDirIterator::Subdirectories);
+        while (walk.hasNext()) {
+            const QFileInfo info(walk.next());
+            seen.append(QStringLiteral("%1\t%2\t%3")
+                            .arg(info.absoluteFilePath())
+                            .arg(info.size())
+                            .arg(info.lastModified().toMSecsSinceEpoch()));
+        }
+    }
+    seen.sort();
+    return QJsonArray::fromStringList(seen);
+}
+
+QJsonObject toJson(const Entry &entry)
+{
+    return QJsonObject{
+        {QStringLiteral("key"), entry.key},
+        {QStringLiteral("name"), entry.name},
+        {QStringLiteral("pack"), entry.pack},
+        {QStringLiteral("category"), categoryToken(entry.category)},
+        {QStringLiteral("keywords"), QJsonArray::fromStringList(entry.keywords)},
+        {QStringLiteral("packPath"), entry.packPath},
+        {QStringLiteral("assetId"), entry.assetId},
+        {QStringLiteral("preview"), entry.previewMember},
+    };
+}
+
+Entry readEntry(const QJsonObject &object)
+{
+    Entry entry;
+    entry.key = object.value(QStringLiteral("key")).toString();
+    entry.name = object.value(QStringLiteral("name")).toString();
+    entry.pack = object.value(QStringLiteral("pack")).toString();
+    entry.category = categoryFor(object.value(QStringLiteral("category")).toString());
+    for (const QJsonValue &word : object.value(QStringLiteral("keywords")).toArray())
+        entry.keywords.append(word.toString());
+    entry.packPath = object.value(QStringLiteral("packPath")).toString();
+    entry.assetId = object.value(QStringLiteral("assetId")).toString();
+    entry.previewMember = object.value(QStringLiteral("preview")).toString();
+    return entry;
+}
+
+/** The kept catalogue, where it is still the catalogue of what is on the disc.
+ *  @a out is only added to on a full match, so a miss leaves it alone. */
+bool readCatalogue(const QStringList &roots, const QJsonArray &stamp, QVector<Entry> &out)
+{
+    QFile file(cataloguePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    if (root.value(QStringLiteral("version")).toInt() != kCatalogueVersion)
+        return false;
+    if (root.value(QStringLiteral("roots")).toArray() != QJsonArray::fromStringList(roots))
+        return false;
+    if (root.value(QStringLiteral("packs")).toArray() != stamp)
+        return false;
+
+    const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
+    if (assets.isEmpty())
+        return false;
+    for (const QJsonValue &value : assets)
+        out.append(readEntry(value.toObject()));
+    return true;
+}
+
+/** Keep @a entries against @a stamp. Atomically, because two test binaries
+ *  under `ctest -j` may write this at once and half a file read back as the
+ *  catalogue would be a miss at best. Silent on failure: it is a cache. */
+void writeCatalogue(const QStringList &roots, const QJsonArray &stamp,
+                    const QVector<Entry> &entries)
+{
+    const QString path = cataloguePath();
+    QDir().mkpath(QFileInfo(path).path());
+
+    QJsonArray assets;
+    for (const Entry &entry : entries)
+        assets.append(toJson(entry));
+    const QJsonObject root{
+        {QStringLiteral("version"), kCatalogueVersion},
+        {QStringLiteral("roots"), QJsonArray::fromStringList(roots)},
+        {QStringLiteral("packs"), stamp},
+        {QStringLiteral("assets"), assets},
+    };
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    file.commit();
 }
 
 /** The nine-slice frame bitmap cut down to the one tile `Ink::Border` holds.
@@ -342,7 +537,11 @@ const QVector<Entry> &entries()
     cachedRoots() = here;
     cacheIsWarm() = true;
     cachedEntries().clear();
-    keptDesigns().clear();
+    forgetKept();
+
+    const QJsonArray stamp = packStamp(here);
+    if (readCatalogue(here, stamp, cachedEntries()))
+        return cachedEntries();
 
     QStringList usedKeys;
     for (const QString &root : here) {
@@ -350,6 +549,8 @@ const QVector<Entry> &entries()
         for (const QJsonValue &value : library.value(QStringLiteral("packs")).toArray())
             readPack(value.toObject(), cachedEntries(), usedKeys);
     }
+    if (!cachedEntries().isEmpty())
+        writeCatalogue(here, stamp, cachedEntries());
     return cachedEntries();
 }
 
@@ -439,6 +640,11 @@ QImage preview(const Entry &entry, const QSize &size)
     if (entry.isNull() || size.isEmpty())
         return {};
 
+    const QString cacheKey = previewKey(entry, size);
+    const auto kept = keptPreviews().constFind(cacheKey);
+    if (kept != keptPreviews().constEnd())
+        return kept.value();
+
     if (!entry.previewMember.isEmpty()) {
         // Serif's own thumbnail, out of the pack. Read straight from the Zip
         // rather than through the helper: it is one member of one archive,
@@ -453,8 +659,12 @@ QImage preview(const Entry &entry, const QSize &size)
                                      + QString::fromLatin1(bytes.toBase64()),
                                  size)
                     .image;
-            if (!bits.isNull())
-                return bits.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            if (!bits.isNull()) {
+                const QImage scaled =
+                    bits.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                keepPreview(cacheKey, scaled);
+                return scaled;
+            }
         }
     }
 
@@ -462,7 +672,11 @@ QImage preview(const Entry &entry, const QSize &size)
     // is every one of them. Draw the artwork instead, which costs a helper
     // process and is still a picture of the right thing.
     const Design one = design(entry);
-    return one.isEmpty() ? QImage() : Asset::preview(one, size, /*paper=*/false);
+    if (one.isEmpty())
+        return {};
+    const QImage drawn = Asset::preview(one, size, /*paper=*/false);
+    keepPreview(cacheKey, drawn);
+    return drawn;
 }
 
 void forget()
@@ -470,7 +684,7 @@ void forget()
     cacheIsWarm() = false;
     cachedRoots().clear();
     cachedEntries().clear();
-    keptDesigns().clear();
+    forgetKept();
 }
 
 } // namespace Packs

@@ -51,6 +51,8 @@ private Q_SLOTS:
     void aPacksBitmapIsEmbeddedWhenPlaced();
     void theBrowserOffersThePackItems();
     void theGuideDoesNotCountTheArchive();
+    void aPreviewIsKeptUntilItIsForgotten();
+    void theCatalogueIsKeptBetweenRuns();
     void thePackIsNotTouched();
     void jansOwnPacksRead();
     void theGridIsDrawnFromSerifsOwnThumbnails();
@@ -273,6 +275,9 @@ void TestPpack::initTestCase()
     // Only the packs this test writes, so an archive on the machine running it
     // cannot change what these assertions see.
     qputenv("PAGEDESIGNER_SERIF_PACKS", m_dir.path().toUtf8());
+    // And the catalogue `Packs::entries()` keeps between runs goes in here
+    // too, rather than in the cache directory of whoever is running the test.
+    qputenv("XDG_CACHE_HOME", m_dir.filePath(QStringLiteral("cache")).toUtf8());
 
     // The container reader. Without it the helper can say nothing about any
     // pack, synthetic or Jan's, so every reading test skips rather than fails.
@@ -552,6 +557,88 @@ void TestPpack::theGuideDoesNotCountTheArchive()
     QVERIFY2(withPacks.first >= 0, qPrintable(withPacks.second));
     QCOMPARE(withPacks.second, without.second);
     QCOMPARE(withPacks.first, without.first);
+}
+
+void TestPpack::aPreviewIsKeptUntilItIsForgotten()
+{
+    if (!m_haveReader)
+        QSKIP("serif-linux is not on this machine, so no pack can be read");
+    const QString path = writePack(QStringLiteral("Shapes.ppack"),
+                                   triangleParts(QStringLiteral("PAGEdesigner Test Shapes"),
+                                                 QStringLiteral("S2DCurve")));
+    QVERIFY(!path.isEmpty());
+    const QVector<Packs::Entry> graphics = Packs::items(Category::Graphics);
+    QCOMPARE(graphics.size(), 1);
+    const Packs::Entry entry = graphics.first();
+
+    const QSize cell(48, 48);
+    const QImage first = Packs::preview(entry, cell);
+    QVERIFY(!first.isNull());
+
+    // JAN-541: the browser asks for the same thumbnails over and over —
+    // every keystroke in the search box refills the grid — so they are kept.
+    // The proof that this one was kept rather than read again is to take the
+    // pack away: nothing on disk can answer now, and the same call still does.
+    QVERIFY(QFile::remove(path));
+    QCOMPARE(Packs::preview(entry, cell), first);
+    // A different cell size is a different question, and has no answer left.
+    QVERIFY(Packs::preview(entry, QSize(112, 112)).isNull());
+
+    // And `forget()` empties what is kept, which the cases around this one
+    // rely on to see their own packs and not the previous case's.
+    Packs::forget();
+    QVERIFY(Packs::preview(entry, cell).isNull());
+}
+
+void TestPpack::theCatalogueIsKeptBetweenRuns()
+{
+    if (!m_haveReader)
+        QSKIP("serif-linux is not on this machine, so no pack can be read");
+    const QString path = writePack(QStringLiteral("Shapes.ppack"),
+                                   triangleParts(QStringLiteral("PAGEdesigner Test Shapes"),
+                                                 QStringLiteral("S2DCurve")));
+    QVERIFY(!path.isEmpty());
+    const QVector<Packs::Entry> read = Packs::entries();
+    QCOMPARE(read.size(), 1);
+
+    // JAN-541: reading the catalogue is 828 XML parts parsed in Python over
+    // Jan's two discs — 1.2–2.6 s, and the Assets panel cannot draw a cell
+    // without it — so it is kept against the size and modification time of
+    // every pack under the roots.
+    //
+    // Which is what this replaces the pack with: nonsense of exactly the same
+    // length, at exactly the same time. That is the one change the stamp
+    // cannot see, and it is deliberate — the point is that the catalogue
+    // comes back without the pack having been read, which nothing else here
+    // can prove without taking the reader away from the whole process.
+    const QFileInfo before(path);
+    const qint64 size = before.size();
+    const QDateTime modified = before.lastModified();
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(QByteArray(int(size), 'x')), size);
+        file.close();
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(modified, QFileDevice::FileModificationTime));
+    }
+    QCOMPARE(QFileInfo(path).size(), size);
+    QCOMPARE(QFileInfo(path).lastModified(), modified);
+
+    Packs::forget();
+    const QVector<Packs::Entry> kept = Packs::entries();
+    QCOMPARE(kept.size(), read.size());
+    QCOMPARE(kept.first().key, read.first().key);
+    QCOMPARE(kept.first().name, read.first().name);
+    QCOMPARE(kept.first().pack, read.first().pack);
+    QCOMPARE(kept.first().keywords, read.first().keywords);
+    QCOMPARE(kept.first().previewMember, read.first().previewMember);
+
+    // And a pack that is no longer there takes its assets with it rather than
+    // outliving them — a disc unplugged is the case that matters.
+    QVERIFY(QFile::remove(path));
+    Packs::forget();
+    QVERIFY(Packs::entries().isEmpty());
 }
 
 void TestPpack::thePackIsNotTouched()
