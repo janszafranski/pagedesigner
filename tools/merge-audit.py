@@ -51,6 +51,11 @@ What counts as landed, in order:
     the remote at all, because work committed where there is no remote to push
     to can only ever have landed under some other commit.
 
+A recorded head commit the remote has never seen is the opposite finding, and
+it is reported as `missing`, exit `1`. GitHub answered; what it said is that the
+work is still on one disk. That is the whole point of the audit, so it is never
+filed under "no ref recorded" (JAN-590's own branch was, and exited `0`).
+
 A work product's own `status` field is never trusted. `status: "merged"` on a
 head that is not an ancestor is exactly the lie this audit is looking for, and
 it is reported as such.
@@ -478,10 +483,12 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                 row["detail"] = f"branch deleted on merge, {pr_landed_detail(pr)}"
                 return
             meta = wp.get("metadata") if isinstance(wp.get("metadata"), dict) else {}
+            absent = []
             for head in (meta.get("headCommit"), ref):
                 if not head or not re.fullmatch(r"[0-9a-f]{7,40}", head):
                     continue
                 if gh(f"repos/{repo}/commits/{head}") is None:
+                    absent.append(head)
                     continue
                 row["head"] = head
                 if _ancestor_or_landed_as(row, wp, repo, head):
@@ -491,6 +498,33 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                     row["detail"] = (
                         f"branch gone and {head[:9]} is not an ancestor of "
                         + default_branch(repo)
+                    )
+                return
+            if absent:
+                # The record names a head commit, and the remote has never seen
+                # it. That is not a gap in the record — it is the strongest
+                # evidence there is that the work never left the disk it was
+                # committed on, and it reads the same as `commit` below.
+                # Measured on JAN-590's own branch, which was read here as
+                # "no head commit is recorded" and exited 0 with its one commit
+                # sitting unpushed in the workspace.
+                head = absent[0]
+                row["head"] = head
+                claim = landed_as(wp)
+                if claim and is_ancestor(repo, claim):
+                    row["verdict"] = "landed"
+                    row["detail"] = (
+                        f"branch never pushed, re-landed as {claim[:12]}, verified"
+                    )
+                    return
+                row["verdict"] = "missing"
+                row["detail"] = (
+                    f"branch {ref} is not on the remote and its head "
+                    f"{head[:9]} is not in {repo} at all — never pushed"
+                )
+                if claim:
+                    row["detail"] += (
+                        f"; metadata.landedAs {claim[:12]} is not an ancestor either"
                     )
                 return
             # No branch and no head commit: there is no ref to check. Either it

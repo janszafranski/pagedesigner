@@ -174,6 +174,37 @@ class DeletedBranchIsResolved(unittest.TestCase):
         self.assertEqual(row["verdict"], "unresolved")
         self.assertEqual(audit.exit_code([row]), 0)
 
+    def test_a_recorded_head_the_remote_never_saw_is_missing(self):
+        """Unpushed work is the one thing this audit exists to catch.
+
+        Measured on JAN-590's own branch: a head commit recorded in the work
+        product and absent from the remote read as `unresolved` and exited 0,
+        which is JAN-559's fault wearing the gate's badge.
+        """
+        wp = dict(BRANCH_WP, metadata={"headCommit": "b" * 40})
+        row, text = run_rows({r"branches/": None, r"pulls\?": []}, wp=wp)
+        self.assertEqual(row["verdict"], "missing")
+        self.assertEqual(audit.exit_code([row]), 1)
+        self.assertEqual(row["head"], "b" * 40)
+        self.assertIn("never pushed", row["detail"])
+        self.assertIn("Stranded", text)
+
+    def test_an_unpushed_head_still_honours_a_verified_landed_as(self):
+        """Committed where there was no remote, re-landed by hand, verified."""
+        wp = dict(BRANCH_WP, metadata={"headCommit": "b" * 40, "landedAs": "c" * 40})
+        row, _ = run_rows(
+            {
+                r"branches/": None,
+                r"pulls\?": [],
+                r"compare/": {"status": "behind"},
+                r"repos/[^/]+/[^/]+$": {"default_branch": "main"},
+            },
+            wp=wp,
+        )
+        self.assertEqual(row["verdict"], "landed")
+        self.assertEqual(audit.exit_code([row]), 0)
+        self.assertIn("never pushed, re-landed as", row["detail"])
+
     def test_gone_branch_falls_back_to_recorded_head_commit(self):
         wp = dict(BRANCH_WP, metadata={"headCommit": "df3a9b1"})
         row, _ = run_rows(
