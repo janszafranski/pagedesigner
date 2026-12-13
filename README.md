@@ -318,21 +318,24 @@ Read, in this order:
 
 ```sh
 cmake -S . -B build
-cmake --build build                         # the app, the icons and the spec
-ctest --test-dir build                      # lints, the model, the running window
-cmake --install build --prefix ~/.local     # binary, .desktop, MIME, icon
+flock /var/tmp/paperclip-build.lock cmake --build build -j2  # the app, icons, spec
+ctest --test-dir build                                      # lints, model, window
+cmake --install build --prefix ~/.local                     # binary, .desktop, MIME
 ```
 
 Or, the supported way, which puts it where your desktop session will find it:
 
 ```sh
-cmake -S . -B build && cmake --build build
+cmake -S . -B build
+flock /var/tmp/paperclip-build.lock cmake --build build -j2
 ./install.sh                # install or upgrade, as "… PAGEdesigner (rebuild)"
 ./install.sh --replace      # take the plain name over from the Python build
 ./install.sh --restore      # give it back
 ./install.sh --where        # print the destinations, and where each came from
 ./install.sh --check        # does the install match this checkout, and is it
                             # where your session looks?
+./install.sh --force        # install even when `main` has commits this tree
+                            # has not — a one-off, and recorded as one
 ./uninstall.sh              # take it away, and leave your work
 ```
 
@@ -340,6 +343,26 @@ The binary comes from `build/` unless you say otherwise — `./install.sh
 --build-dir <dir>`, or `PAGEDESIGNER_BUILD_DIR` in the environment. `ctest`
 passes its own binary directory in that way, so `ctest -R install-destinations`
 passes from an out-of-tree build and not only from `<source>/build`.
+
+**`-j2`, and the `flock`, are not decoration.** This builds on one desktop that
+is also Jan's, 8 cores and 16 GB shared by every agent run, the Paperclip server
+and Postgres. `cmake --build build` with no `-j` is one compiler per core under
+Ninja, and one `cc1plus` translation unit in this tree was measured at 998 MB:
+eight of them is more memory than everything here has to spend, which is how a
+2.7 s test case came back at 312 s with 12 GB in swap and read as a regression
+in the theme code. The lock is a single path on the machine — not in the
+checkout, where a worktree per branch means a lock per branch and nothing
+contending — so a PAGEdesigner compile also queues behind a GRAPHICartist one.
+`PAPERCLIP_BUILD_LOCK` overrides the path. Agents should go through
+`guarded-build.sh` in the `machine-capacity-and-measurement-trust` skill, which
+takes the same lock, hardcodes `-j2`, and refuses to start while the box is in
+swap so that a timing it produces is evidence:
+
+```sh
+GUARD="bash ~/.paperclip/instances/default/skills/<company>/machine-capacity-and-measurement-trust/guarded-build.sh"
+$GUARD build --target tst_spec       # cmake --build build -j2 --target tst_spec
+$GUARD --cmd ./build/tests/tst_spec  # a test binary, under the same lock
+```
 
 **The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 Python build. Two entries with one name is worse than no entry at all, so this
@@ -353,6 +376,21 @@ never from the shell the installer runs in, by the collection's own
 `tools/xdg-session-paths.sh` — *found* rather than copied, which is the JAN-78
 fix as this project was asked to make it. `tools/session-paths.sh` says why,
 and `./install.sh --where` says which copy it used.
+
+**The branch.** An install replaces the whole application and not just the
+change the branch you are on made to it, so installing from a tree that `main`
+has moved past takes other people's landed work off the machine and says
+nothing — which is what happened to four of the seven Python applications on
+5 December, with nine worktrees of this fleet live at the time. So an install
+**refuses** to run from a tree that is not a descendant of `main`, names the
+commits that would be lost, and offers `--force` for a deliberate one-off; and
+every install writes `.installed-from` beside its payload, naming the commit,
+the branch and the worktree it came from, which `--where` prints and `--check`
+reports against the checkout you are standing in. `cmake --install` is guarded
+the same way, through `app/CMakeLists.txt`, with `INSTALL_SOURCE_GUARD_FORCE=1`
+as the escape it has no flag for. `tools/install-source-guard.sh` is all of it,
+and the reasoning; the collection's `tools/test-install-guard.sh` is the suite,
+and it keeps this copy byte-for-byte identical to the other two.
 
 Needs Qt 6.5 or newer with Widgets, Network, Svg, PrintSupport, Pdf and Test.
 To build only the generators — which need nothing but CMake and a C++17 compiler —
@@ -368,7 +406,7 @@ generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
-| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 398 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 409 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
 | the specification, `app/src/asset/`, `app/src/app/` | `guidegen` | `docs/guide/` — the User Guide and the Quick Start, HTML and PDF |
@@ -397,6 +435,26 @@ to compare and committed a fifth of a megabyte of binary on every regeneration.
 Both are pinned, so regenerating the guides without changing them now leaves
 `git status` empty and a stale PDF fails `guides-lint` exactly as a stale HTML
 file does.
+
+A **count** out of the user's own folders is the same mistake as a path out of
+them, and it hid for longer: the Asset Browser's Pictures row and the
+Gallery's My Designs row list the user's own library, so the committed guide
+recorded the generating machine's file count and `guides-lint` then failed for
+everybody whose library was not empty. Those rows now read "yours" by which
+category they are rather than by how many it happens to hold, and `ctest -R
+guides-populated` runs the lint a third time under a `$HOME` with a picture in
+it — the case neither run above can catch, because where the user's folders
+are empty a count and "yours" agree.
+
+The Asset Browser's other three counts went the same way for a second reason
+as soon as it learned to read Serif's asset packs: Graphics, Backgrounds and
+Picture Frames hold the packs' artwork too where Jan's archive is attached, so
+the guide recorded 679 graphics on his machine and 33 everywhere else. A
+committed guide says what this repository *draws*, so `guidegen` reads no
+packs at all — one `qputenv` in `main()` beside the ones that pin the time
+zone and the hash seed, rather than a discount in every table that might ever
+count one — and `tst_ppack` runs `guidegen --check` with a pack of its own
+making in reach and then with none, which has to come out the same both times.
 
 The markdown and the geometry table are the source of truth. The JSON and the
 SVGs are build outputs and are never hand-edited — but they *are* committed,
@@ -483,11 +541,47 @@ about. Folding two guards into one hook is exactly where the next such mistake
 would hide:
 
 ```sh
-tools/githooks/test-guard.sh    # 51 cases against a throwaway repository
+tools/githooks/test-guard.sh    # 54 cases against a throwaway repository
 ```
 
 None of this is as good as a checkout per run. It is what is available without
 one — see JAN-340, JAN-347 and JAN-348.
+
+### Landing — the other half of committing
+
+A commit on a branch is not work anybody can run. The branch has to reach
+`main`, and the check for that is one line:
+
+```sh
+git merge-base --is-ancestor <head> origin/main
+```
+
+That is the line nobody runs. Nine cards were closed `done` on work that never
+landed — JAN-212, JAN-233, JAN-268, JAN-200, JAN-339, JAN-352, JAN-540,
+JAN-251, JAN-504 — and every one was found by somebody who happened to look,
+up to eight days later (JAN-557).
+
+So it is asked mechanically instead:
+
+```sh
+tools/merge-audit.py                    # every closed card, every repository
+tools/merge-audit.py --issue JAN-251    # one card, before closing it
+tools/merge-audit.py --since 2026-12-01 # only cards closed since a date
+```
+
+It reads the board's closed cards and their `pull_request`, `branch` and
+`commit` work products, resolves each head commit, and asks GitHub whether it
+is an ancestor of that repository's default branch. Exit status is the answer:
+`0` nothing stranded, `1` something is, `2` the audit could not run. A merged
+pull request counts as landed even though a squash rewrites the commit, and a
+work product may record `metadata.landedAs: "<sha>"` for work re-landed by
+hand — a claim the audit verifies rather than believes. A work product's own
+`status` field is never trusted; `status: "merged"` on a head that is not an
+ancestor is the exact lie being looked for.
+
+**The rule it exists to enforce:** a card whose work sits in an unmerged branch
+or an open pull request is `in_review`, not `done`. The pull request *is* the
+review. `done` means a person can run it.
 
 ## Why a rebuild and not a patch
 
@@ -577,7 +671,7 @@ just-a-pagedesigner/
 │                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
-│   └── icons/            398 generated SVGs, sprite, index, .qrc   (P0)
+│   └── icons/            409 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)
@@ -589,6 +683,7 @@ just-a-pagedesigner/
     ├── claim-paths.sh    say which files this run is writing
     ├── githooks/         the commit guard, its installer, its tests
     ├── icongen/          the icon geometry table and its emitter   (P0)
+    ├── merge-audit.py    did the closed work actually land?
     ├── ppp-read.py       the Serif reader, as a helper process     (P1)
     └── specgen/          docs/*.md -> spec/*.json, and the lints   (P0)
 ```

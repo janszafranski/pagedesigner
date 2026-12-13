@@ -1,12 +1,14 @@
 #include "PreflightPanel.h"
 
 #include "../IconLoader.h"
+#include "../Tokens.h"
 #include "../doc/UndoStack.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -65,7 +67,8 @@ PreflightPanel::PreflightPanel(QWidget *parent) : QWidget(parent)
 void PreflightPanel::build()
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
+    layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(4);
 
     auto *top = new QHBoxLayout;
@@ -98,7 +101,6 @@ void PreflightPanel::build()
     m_summary->setStyleSheet(QStringLiteral("color: palette(placeholder-text)"));
     layout->addWidget(m_summary);
 
-    auto *row = new QHBoxLayout;
     m_goTo = button(this, QStringLiteral("preflightGoToObject"),
                     QStringLiteral("Go to Object"), QStringLiteral("act-go-to-object"),
                     QStringLiteral("Turn to the page and select the object"));
@@ -111,12 +113,28 @@ void PreflightPanel::build()
     auto *checks = button(this, QStringLiteral("preflightChecks"),
                           QStringLiteral("Checks"), QStringLiteral("act-checks"),
                           QStringLiteral("Which checks run, and against which profile"));
-    row->addWidget(m_goTo);
-    row->addWidget(m_fix);
-    row->addWidget(m_help);
-    row->addWidget(checks);
-    row->addStretch();
-    layout->addLayout(row);
+
+    // Two by two rather than four across, which is what the width is for
+    // (JAN-463). The four read their icon *and* their label, and a row of four
+    // labels is 304px of button in a panel that has 256: "Go to Object" alone
+    // is 106px, so the page asked 320px of its viewport, was laid out past it
+    // and clipped, and grew the horizontal scroll bar nobody reads as "there
+    // is more of this panel to the right". Paired, the floor is the widest
+    // label in each column instead of the sum of all four.
+    //
+    // The other way out was the Studio's own convention for a cluster of panel
+    // actions — 26px icon-only squares with the label as the tooltip, as
+    // Swatches and Colour do — but these four are the ones a person reaches
+    // for while reading a list of faults they do not yet understand, so they
+    // keep their words.
+    auto *actions = new QGridLayout;
+    actions->setSpacing(4);
+    actions->addWidget(m_goTo, 0, 0);
+    actions->addWidget(m_fix, 0, 1);
+    actions->addWidget(m_help, 1, 0);
+    actions->addWidget(checks, 1, 1);
+    actions->setColumnStretch(2, 1);
+    layout->addLayout(actions);
 
     const auto activate = [this] {
         if (const Out::Issue *issue = currentIssue())

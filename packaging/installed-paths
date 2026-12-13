@@ -1,0 +1,40 @@
+# installed-paths — the paths in this repository that reach an installed build.
+#
+# Read by `install.sh` and by `app/CMakeLists.txt`, which are the two ways this
+# application gets onto a machine, and handed to tools/install-source-guard.sh
+# as INSTALL_SOURCE_SCOPE: that is what "was the tree this came from clean?" is
+# asked about, and the answer goes into `.installed-from` as `state:`, which
+# `--check` reports. Asked of the whole repository the answer is no almost
+# always and says nothing — an edit to `README.md` or to a test made `--check`
+# report that the installed files "are not necessarily that commit's" about
+# files that provably were (JAN-488).
+#
+# Here once rather than in both callers, because two lists that have to agree
+# and are edited separately eventually do not.
+#
+# One path per line, read from the repository root, starting at column 1. A
+# line whose first non-blank character is `#` is a comment; blank lines are
+# ignored. Whole lines only, because the two readers are a `sed` and a CMake
+# `foreach` and the cheap version of this format is the one both can get right.
+
+# Compiled into the binary — one file is the whole program, so the
+# specification, the 398 icons, the design tokens and the 64 typefaces are all
+# inside it and nothing in the source tree is read at run time.
+CMakeLists.txt
+VERSION
+app/CMakeLists.txt
+app/app.qss
+app/src
+assets
+spec
+
+# Copied beside it: the manual and the quick start, the menu entry and the file
+# types, and the `.ppp` reader helper.
+docs/guide
+packaging
+tools/ppp-read.py
+
+# Not here, deliberately: `tests/` and `app/tests`, which are their own targets
+# and are never installed; `tools/` apart from the reader, which generates what
+# is in `spec` and `docs/guide` rather than being copied anywhere; `docs/`
+# outside `guide`; `build*/`, which is output; and `README.md`.

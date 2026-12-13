@@ -14,6 +14,7 @@
 #include "MergeDialogs.h"
 #include "OutputDialogs.h"
 #include "PrintPreview.h"
+#include "StartupAssistant.h"
 
 #include <functional>
 #include <QPointer>
@@ -24,13 +25,13 @@ class AssetsPanel;
 class CanvasView;
 class GalleryPanel;
 class HowToPanel;
-class RailOverlay;
 class ChartDataPanel;
 class ChartsPanel;
 class InkColourPanel;
 class InkTransparencyPanel;
 class LinePanel;
 class SchemesPanel;
+class StudioDock;
 class StylesPanel;
 class SwatchesPanel;
 class CharacterPanel;
@@ -183,13 +184,13 @@ private:
         /** The widget the tab strip holds: the panel, or the scroll area it
          *  is wrapped in. */
         QWidget *page = nullptr;
-        /** The strip it belongs to, or nullptr for one of §16.7's three
-         *  overlays. */
+        /** The strip it belongs to. Always set since JAN-509 — §16.7's
+         *  three were the only panels that had no strip, and they are
+         *  §11.1 group 4's tabs now. */
         QTabWidget *tabs = nullptr;
         int index = 0;
         QString name;
         QString icon;
-        RailOverlay *overlay = nullptr;
     };
     void rememberPanelSite(const UiSpec::Panel *panel, const QString &name, QWidget *page,
                            QTabWidget *tabs, int index);
@@ -403,6 +404,16 @@ private:
      *  brings it, which is the rule the menus follow too. */
     bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
     void refreshStatusBar();
+    /** What this window is showing, with no application name on it: the file
+     *  name, or the publication's name when it has never been saved, plus `*`
+     *  while it is modified.
+     *
+     *  Shared by the title bar, which adds the application name after it, and
+     *  by the Publications toolbar's chooser, which must not — a switcher
+     *  between two open publications that repeats "just a... PAGEdesigner
+     *  (rebuild)" on every row says nothing on the rows and buries the part
+     *  that differs (JAN-474). */
+    QString documentLabel() const;
     void refreshTitle();
     void refreshEditActions();
     /** Put the View menu's toggles back in step with the canvas. */
@@ -445,16 +456,24 @@ private:
     Out::Job defaultJob() const;
 
     // --- assets, templates and the way in (section K, `P9`; MainWindowApp.cpp)
-    /** The Help menu, the Startup Assistant, the three rail overlays, the
+    /** The Help menu, the Startup Assistant, the three asset browsers, the
      *  Options dialog, the Resource Manager, BookPlus, the Window menu, the
      *  workspace layouts and the Insert items section E left to this phase.
      *  Its own method for the same reason the text, object, picture, content,
      *  colour and output ones are: a menu's worth of commands is its own
      *  subject. */
     void connectAppActions();
-    /** Build the three rail overlays over the canvas area. Called from
-     *  buildCanvasArea(), because they are laid over what it builds. */
-    void buildRailOverlays();
+    /** Wire §11.1 group 4's three asset browsers. `buildStudio()` builds
+     *  them with the other eighteen panels; this is a separate pass only
+     *  because their connects reach for actions and dialogs that do not exist
+     *  until the menus are up (JAN-509). */
+    void wireAssetPanels();
+    /** Bring the panel @a id to the front of whichever group holds it. */
+    void raisePanel(const QString &id);
+    /** Put every Studio group back on the side §11.1 gives it if a restored
+     *  layout left it with none — the migration JAN-509's group 4 needs for a
+     *  profile whose saved blob predates it. */
+    void migrateDockAreas();
     /** Put the Insert and View items this phase owns in step with what is
      *  selected and what is open. */
     void refreshAppActions();
@@ -464,6 +483,11 @@ public:
      *  Startup Assistant and Help ▸ Welcome Screen. Returns false when the
      *  user closed it without choosing. */
     bool showStartupAssistant();
+    /** Act on what the Startup Assistant was told: open the file, make the
+     *  publication, import the template. Separate from the dialog so a test
+     *  can drive it — the dialog is modal, and a choice nothing can act on
+     *  outside a modal loop is a choice nothing can measure. */
+    bool startFrom(const StartupAssistant::Choice &chosen);
     /** Open the Assets browser on @a category — Insert ▸ Asset, and the
      *  Studio's own way in. */
     void showAssets(Asset::Category category = Asset::Category::Graphics);
@@ -504,13 +528,30 @@ public:
      *  that ask for the prompt and show the message. */
     QString createPictureWithAi(const QString &prompt, QString *error = nullptr);
 
-    /** The three overlays, for the test. */
-    RailOverlay *assetsOverlay() const { return m_assetsOverlay; }
-    RailOverlay *galleryOverlay() const { return m_galleryOverlay; }
-    RailOverlay *howToOverlay() const { return m_howToOverlay; }
+    /** The Studio groups' own chrome — §12.3's chevron and §12.1's float, in
+     *  §11's group order. The GUI test drives the real buttons through these: a
+     *  `findChildren` sweep over a QDockWidget cannot tell the chevron from the
+     *  float button, and a test that clicks the wrong one proves nothing
+     *  (JAN-333). */
+    const QList<StudioDock *> &studioDocks() const { return m_studioDocks; }
+    /** The group of that name, or null. */
+    StudioDock *studioDock(const QString &group) const;
+    /** The canvas and its two rulers as one widget — what §12.1's floats and
+     *  §12.1's float is laid over and clamped to — a child of it rather than
+     *  a window of its own (JAN-269). */
+    QWidget *canvasArea() const { return m_canvasArea; }
+
+    /** §11.1 group 4's three, for the test. */
     AssetsPanel *assetsPanel() const { return m_assetsPanel; }
     GalleryPanel *galleryPanel() const { return m_galleryPanel; }
     HowToPanel *howToPanel() const { return m_howToPanel; }
+    /** Whether the panel @a id is on its group's tab strip, for the test.
+     *
+     *  These three used to be asked `overlay->isVisible()`, which is the one
+     *  thing that stopped working when JAN-509 made them docked tabs: a tab is
+     *  "visible" by being *on the strip*, and the dock around it is shown or
+     *  hidden as a whole. */
+    bool isPanelVisibleForTest(const QString &id) const { return isPanelVisible(id); }
 
     /** Every open window, oldest first — what the Window menu acts on. */
     static QList<MainWindow *> openWindows();
@@ -644,9 +685,8 @@ private:
     AssetsPanel *m_assetsPanel = nullptr;
     GalleryPanel *m_galleryPanel = nullptr;
     HowToPanel *m_howToPanel = nullptr;
-    RailOverlay *m_assetsOverlay = nullptr;
-    RailOverlay *m_galleryOverlay = nullptr;
-    RailOverlay *m_howToOverlay = nullptr;
+    /** §12's Studio groups, in the order §11 lists them. */
+    QList<StudioDock *> m_studioDocks;
     /** The autosave timer, and the key this window's recovery copy is kept
      *  under — stable for the life of the window, so two unsaved
      *  publications cannot overwrite one another's copy. */

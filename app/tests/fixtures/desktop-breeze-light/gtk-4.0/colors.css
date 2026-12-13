@@ -1,0 +1,6 @@
+/* The same shape on a light desktop, and the `@import url(...)` spelling.
+   This is the control: nothing about the chain may make a light desktop dark. */
+@define-color theme_fg_color_breeze #232629;
+@define-color theme_bg_color_breeze #eff0f1;
+@define-color theme_base_color_breeze #fcfcfc;
+@define-color theme_unfocused_bg_color_breeze #d8dadb;

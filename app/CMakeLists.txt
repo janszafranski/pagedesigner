@@ -1,7 +1,7 @@
 # just a... PAGEdesigner — the native application.
 #
 # C++17 and Qt 6 Widgets, one compiled binary, no web runtime (docs/STACK.md).
-# The UI specification, the design tokens and the 403-icon set are compiled in
+# The UI specification, the design tokens and the 407-icon set are compiled in
 # as Qt resources, so the executable needs nothing from the source tree at run
 # time — which is also what makes an installed build identical to a built one.
 
@@ -52,8 +52,12 @@ set(APP_SOURCES
     src/asset/HowTo.h
     src/asset/PagePlusPack.cpp
     src/asset/PagePlusPack.h
+    src/asset/Packs.cpp
+    src/asset/Packs.h
     src/asset/Templates.cpp
     src/asset/Templates.h
+    src/app/Build.cpp
+    src/app/Build.h
     src/app/Collection.cpp
     src/app/Collection.h
     src/app/DesktopTheme.cpp
@@ -68,6 +72,8 @@ set(APP_SOURCES
     src/app/Options.h
     src/app/Session.cpp
     src/app/Session.h
+    src/app/SuiteTheme.cpp
+    src/app/SuiteTheme.h
     src/app/Update.cpp
     src/app/Update.h
     src/colour/Cms.cpp
@@ -266,8 +272,14 @@ set(APP_SOURCES
     src/ui/ScreenColour.h
     src/ui/StartupAssistant.cpp
     src/ui/StartupAssistant.h
+    src/ui/StudioDock.cpp
+    src/ui/StudioDock.h
     src/ui/Ruler.cpp
-    src/ui/Ruler.h)
+    src/ui/Ruler.h
+    src/ui/SizingReadout.cpp
+    src/ui/SizingReadout.h
+    src/ui/WheelGuard.cpp
+    src/ui/WheelGuard.h)
 
 add_library(pagedesigner-core STATIC ${APP_SOURCES})
 target_include_directories(pagedesigner-core PUBLIC src)
@@ -490,6 +502,13 @@ target_link_libraries(guidegen PRIVATE pagedesigner-core)
 qt_add_executable(surfacedump ${CMAKE_SOURCE_DIR}/tools/surfacedump/main.cpp)
 target_link_libraries(surfacedump PRIVATE pagedesigner-core)
 
+# shootreadout — the sizing readout (JAN-369), held open so the session can
+# photograph it. Here for surfacedump's reason, and not in ALL for the same one:
+# it links `pagedesigner-core` so the drag happens on this build's canvas, and
+# it is an instrument run by `tools/shoot-readout.py` rather than a build step.
+qt_add_executable(shootreadout ${CMAKE_SOURCE_DIR}/tools/shootreadout/main.cpp)
+target_link_libraries(shootreadout PRIVATE pagedesigner-core)
+
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
 # fails when they are stale, which is the same bargain the spec and the icons
@@ -503,11 +522,63 @@ add_custom_target(guides
 # -------------------------------------------------------------------- install
 include(GNUInstallDirs)
 
+# Is this tree one that carries `main`? FIRST, before a single file is copied,
+# and the same question `install.sh` asks — `cmake --install` is the other way
+# this application reaches a machine, and it overwrites the same two
+# directories. An install from a branch that `main` has moved past succeeds
+# completely and takes other people's landed work with it, which is what
+# happened to four of the seven Python applications on 5 December with nine
+# worktrees of this fleet live (JAN-368).
+#
+# The guard is a shell script rather than CMake: it is one file shared by the
+# three code bases that install here, and `install.sh` sources the same one.
+# `INSTALL_SOURCE_GUARD_FORCE=1 cmake --install ...` is the escape, because
+# there is no `--force` to pass through this path.
+#
+# Status 1 is a refusal and must stop the install. Anything else — no bash, the
+# script missing from a stripped source tree — is a warning: a guard that
+# cannot run is not grounds for refusing to install software.
+# The payload directory is handed over as well, so the guard can ask the
+# question `main` cannot: does this tree carry the commit already installed
+# there? Two sibling branches each a single commit ahead of `main` both satisfy
+# the ancestry check and neither carries the other, so only the stamp beside
+# the installed files can tell them apart. Measured here on JAN-366, where the
+# installed build came from `jan-369-sizing-readout` and an install from
+# `jan-351-hairline-scrollbars` would have removed the sizing readout with
+# nothing said (JAN-412).
+#
+# Empty for a DESTDIR build, deliberately: that path stages a package, the
+# staging directory is not what is installed on this machine, and guarding
+# against it would be guarding against nothing. The guard drops an empty
+# payload argument and asks the `main` question alone.
+install(CODE "
+if(DEFINED ENV{DESTDIR})
+    set(isg_payload \"\")
+else()
+    set(isg_payload \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/pagedesigner\")
+endif()
+execute_process(
+    COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
+            --guard \"${CMAKE_SOURCE_DIR}\" \"\${isg_payload}\"
+    RESULT_VARIABLE guard_status)
+if(guard_status EQUAL 1)
+    message(FATAL_ERROR \"refusing to install: see above, or set INSTALL_SOURCE_GUARD_FORCE=1 to install this tree deliberately\")
+elseif(NOT guard_status EQUAL 0)
+    message(WARNING \"could not run tools/install-source-guard.sh (\${guard_status}); installing without checking this tree against main\")
+endif()
+")
+
 install(TARGETS pagedesigner RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # The `.ppp` reader helper goes beside the binary's data, which is the first
 # place PppImport::helperPath() looks after the binary's own directory.
 install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/ppp-read.py
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
+
+# The asset-pack reader helper, beside it, for the same reason: it is the
+# first place Asset::Packs::helperPath() looks after the binary's own
+# directory (JAN-532).
+install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/ppack-read.py
         DESTINATION ${CMAKE_INSTALL_DATADIR}/pagedesigner)
 
 # The guides, where App::Collection::guidePath() looks for them.
@@ -525,6 +596,46 @@ install(FILES ${CMAKE_SOURCE_DIR}/packaging/pagedesigner-mime.xml
 install(FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
         RENAME pagedesigner.svg)
+
+# Last: the commit these files came from, written into the payload so that
+# "which of the worktrees is this?" has an answer on the machine rather than
+# only in the checkout that produced it. `install.sh --check` reads it back.
+#
+# A DESTDIR build is stamped too, deliberately: the package then carries the
+# commit it was built from, which is the same question one step removed.
+#
+# INSTALL_SOURCE_SCOPE is the paths that reach an installed build, and it is
+# what the stamp's `state:` is asked about: the whole repository is the wrong
+# question, where the answer is no almost always and so says nothing — an edit
+# to `README.md` or to a test had `--check` report that the installed files
+# "are not necessarily that commit's" about files that provably were (JAN-488).
+# The list is packaging/installed-paths, shared with `install.sh` so the two
+# install paths cannot drift apart. Read at configure time because
+# `cmake --install` runs the install script with no CMake context of its own,
+# and absent from a stripped source tree — in which case it stays empty and the
+# guard asks the whole tree, which is what it did before this was here.
+set(ISG_SCOPE "")
+if(EXISTS ${CMAKE_SOURCE_DIR}/packaging/installed-paths)
+    # ENCODING UTF-8 is not decoration. Without it `file(STRINGS)` reads the
+    # file the way `strings(1)` does — runs of printable ASCII — and every
+    # comment line in it broke at its em-dash, so the half after the dash
+    # arrived here as a line of its own with no `#` on it and went into the
+    # scope as a path.
+    file(STRINGS ${CMAKE_SOURCE_DIR}/packaging/installed-paths ISG_SCOPE_LINES
+         ENCODING UTF-8)
+    foreach(isg_line IN LISTS ISG_SCOPE_LINES)
+        if(NOT isg_line MATCHES "^[ \t]*(#|$)")
+            string(APPEND ISG_SCOPE "${isg_line}\n")
+        endif()
+    endforeach()
+endif()
+install(CODE "
+set(ENV{INSTALL_SOURCE_SCOPE} \"${ISG_SCOPE}\")
+execute_process(
+    COMMAND bash \"${CMAKE_SOURCE_DIR}/tools/install-source-guard.sh\"
+            --record \"${CMAKE_SOURCE_DIR}\"
+            \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/pagedesigner\")
+")
 
 # The databases the desktop reads are caches, so they are refreshed after an
 # install into a real prefix. DESTDIR builds (a package) skip it: the package

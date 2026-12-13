@@ -15,6 +15,7 @@
 
 #include "../IconLoader.h"
 #include "../app/Collection.h"
+#include "../app/DesktopTheme.h"
 #include "../app/Fonts.h"
 #include "../app/Session.h"
 #include "../app/Update.h"
@@ -27,13 +28,17 @@
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
+#include "StudioDock.h"
 #include "TextPanels.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QDesktopServices>
+#include <QEvent>
+#include <QEventLoop>
 #include <QClipboard>
 #include <QDir>
+#include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -43,8 +48,10 @@
 #include <QMenu>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPointer>
 #include <QScreen>
 #include <QToolBar>
+#include <QToolButton> // FloatingPanel::dockButton() returns one, and hides it
 #include <QTimer>
 #include <QUrl>
 
@@ -61,6 +68,181 @@ QString recoveryKeyFor(const QString &path, const QString &windowKey)
 {
     return path.isEmpty() ? windowKey : path;
 }
+
+/** Modality for a surface that is not a window.
+ *
+ *  `QWidget::setWindowModality()` is for windows, and the welcome screen is
+ *  deliberately not one (`showStartupAssistant()` says why). So the input it
+ *  should be swallowing is swallowed here: anything pointed or typed at the
+ *  window it sits in, unless it is aimed at the surface itself.
+ *
+ *  Scoped to that one window on purpose. A file dialog the Assistant opens, a
+ *  combo box popup inside it and a message box are each a window of their own
+ *  and must keep working — a modality that stops Browse from answering is not
+ *  modality, it is a hang. */
+class SurfaceModality : public QObject
+{
+public:
+    explicit SurfaceModality(QWidget *surface)
+        : m_surface(surface)
+    {
+        qApp->installEventFilter(this);
+    }
+    ~SurfaceModality() override { qApp->removeEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::Wheel:
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::ContextMenu:
+        // Qt blocks a window-manager close on a window a modal dialog is over,
+        // and the welcome screen has to keep that: a publication window shut
+        // from under a nested event loop leaves the loop running over nothing.
+        case QEvent::Close:
+            break;
+        default:
+            return QObject::eventFilter(watched, event);
+        }
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (!widget || !m_surface)
+            return QObject::eventFilter(watched, event);
+        if (widget->window() != m_surface->window())
+            return QObject::eventFilter(watched, event);
+        if (widget == m_surface || m_surface->isAncestorOf(widget))
+            return QObject::eventFilter(watched, event);
+        return true;
+    }
+
+private:
+    QPointer<QWidget> m_surface;
+};
+
+/** Where the welcome surface goes, in @a host's coordinates: the place it was
+ *  last left when there is one — §14.1's half of JAN-452, the choice has to
+ *  survive a restart — and otherwise the centre of the host.
+ *
+ *  A remembered place is handed over as it was saved rather than re-checked
+ *  here: `FloatingPanel::setFloatGeometry()` already clamps it to the host as
+ *  the host is *now*, which is the case that matters when the window has been
+ *  resized since. A place he chose outranks the centre, and that is the whole
+ *  point of remembering it — JAN-509 put the default back to the centre, it did
+ *  not take away his ability to move it off.
+ *
+ *  The canvas is no longer asked *where the page is*. It was asked for the page
+ *  rectangle, because the default was *clear of the page*; the centre does not
+ *  depend on where the page is, so that parameter went with the arithmetic.
+ *
+ *  It is still asked for its own rectangle, and @a room is why. The host is the
+ *  canvas *area*, which is a grid of four cells — corner, two rulers, canvas —
+ *  with `--region-cap` held off its top and left. The rulers and that cap are
+ *  20 + 4 pixels, and all 24 of them are on one side, so centring in the host
+ *  puts the surface 12 pixels left of, and 12 above, the middle of the desk Jan
+ *  is actually looking at. Measured on the shot he was sent: 25 pixels of desk
+ *  to its left against 49 to its right, which is near enough 2:1 to read as
+ *  off-centre even though 12 on 1034 sounds like nothing. He asked for this
+ *  surface to be put back in the centre and then looked at the result, so the
+ *  centre it is measured against has to be the one he can see. */
+QRect welcomePlaceIn(QWidget *host, QWidget *room, const QSize &want, const QSize &least)
+{
+    const QRect remembered = App::Session::assistantPlace();
+    if (!remembered.isEmpty())
+        return remembered;
+
+    // `room` is a child of `host`, so its geometry is already in the host's
+    // coordinates — which is the space `setFloatGeometry()` wants. Without one
+    // the host is the best answer available rather than no answer.
+    const QRect desk = room ? room->geometry() : QRect(QPoint(), host ? host->size() : QSize());
+    // The floor is the surface's own minimum, not a number of its own.
+    QRect at = StartupAssistant::placeCentred(desk.size(), want, least);
+    at.translate(desk.topLeft());
+    return at;
+}
+
+/** Holds the welcome surface at its computed default until he moves it.
+ *
+ *  **The window is not its final size when the Assistant opens.** `main()`
+ *  calls `showStartupAssistant()` straight after `show()`, and a Wayland
+ *  toplevel does not have its real geometry until the compositor has
+ *  configured it a few frames later. Measured on JAN-452 on Jan's Hyprland:
+ *  the canvas area was **963 × 791** at the moment the placement ran and
+ *  **1555 × 885** by the time he saw it. Against the smaller one no strip is
+ *  tall enough for the Assistant's 781-pixel minimum, so the placement
+ *  correctly fell back to the top-left corner — and then the window grew and
+ *  left it sitting there over the page, which is the very complaint that card
+ *  was about. The arithmetic was right and the question was asked too early.
+ *
+ *  **This class is why JAN-509 can promise "centred" at all.** Centre of
+ *  963 × 791 is not centre of 1555 × 885, so a centre computed once, before the
+ *  compositor has configured the toplevel, is a surface sitting up and to the
+ *  left of the middle — which is exactly as off-centre as the strip placement
+ *  it replaced and would read to Jan as nothing having changed.
+ *
+ *  So the default is worked out again on every resize, and stops being worked
+ *  out the moment it is his placement rather than ours. A remembered place is
+ *  his by definition, so nothing is tracked at all in that case.
+ *
+ *  **What is watched is the canvas, not the host, and that is not arbitrary.**
+ *  The rectangle the surface is centred in is the canvas's geometry, and an
+ *  event filter runs *before* the watched widget's own `event()` — which is
+ *  where `QWidget` activates its layout. A filter on the host would therefore
+ *  read a canvas geometry from before the re-layout and place the surface
+ *  against the size the window used to be. The canvas's own resize arrives
+ *  after its geometry is set, so asking it then asks a question that has an
+ *  answer. It resizes whenever the host does, being the grid's only stretching
+ *  cell, so nothing is missed by watching the narrower thing. */
+class WelcomePlacement : public QObject
+{
+public:
+    WelcomePlacement(QWidget *host, QWidget *room, FloatingPanel *panel, const QSize &want)
+        : m_host(host)
+        , m_room(room)
+        , m_panel(panel)
+        , m_want(want)
+        , m_ours(App::Session::assistantPlace().isEmpty())
+    {
+        apply();
+        if (QWidget *watch = m_room ? m_room.data() : m_host.data(); watch && m_ours)
+            watch->installEventFilter(this);
+    }
+
+    /** The last place *we* put it, as the panel reports it rather than as we
+     *  asked — `setFloatGeometry()` clamps, and a value that never compares
+     *  equal would read as "he moved it" and save our own default back. */
+    QRect placed() const { return m_placed; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        // Only while it is still ours: once he has dragged or resized it, the
+        // geometry stops matching and we never touch it again.
+        if (event->type() == QEvent::Resize && m_panel && m_panel->floatGeometry() == m_placed)
+            apply();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void apply()
+    {
+        if (!m_panel)
+            return;
+        m_panel->setFloatGeometry(
+            welcomePlaceIn(m_host, m_room, m_want, m_panel->minimumSizeHint()));
+        m_placed = m_panel->floatGeometry();
+    }
+
+    QPointer<QWidget> m_host;
+    QPointer<QWidget> m_room;
+    QPointer<FloatingPanel> m_panel;
+    QSize m_want;
+    bool m_ours;
+    QRect m_placed;
+};
 
 } // namespace
 
@@ -158,19 +340,21 @@ QImage MainWindow::screenshot(const QString &surface)
     return grab().toImage();
 }
 
-// ------------------------------------------------------------- rail overlays
+// --------------------------------------------------------- the asset panels
 
-void MainWindow::buildRailOverlays()
+// JAN-509 moved these three out of an overlay over the canvas and into §11.1's
+// group 4, the left-hand column — so `buildStudio()` constructs them with the
+// other eighteen and this is only the wiring. It stays a pass of its own
+// because every connect below reaches for a dialog, an action or the undo
+// stack, none of which exists when the dock is built.
+void MainWindow::wireAssetPanels()
 {
-    if (!m_canvasArea)
+    if (!m_assetsPanel || !m_galleryPanel || !m_howToPanel)
         return;
 
-    m_assetsPanel = new AssetsPanel(m_canvasArea);
-    m_assetsOverlay = new RailOverlay(m_canvasArea, QStringLiteral("Assets"), m_assetsPanel);
     connect(m_assetsPanel, &AssetsPanel::inserted, this, [this](const QStringList &ids) {
         if (m_canvas)
             m_canvas->setSelection(ids);
-        m_assetsOverlay->usedOnce();
         showHint(QStringLiteral("Inserted. Drag it where you like; Ctrl+Z puts it back."));
     });
     connect(m_assetsPanel, &AssetsPanel::addToMyDesignsRequested, this, [this] {
@@ -221,20 +405,13 @@ void MainWindow::buildRailOverlays()
         showHint(QStringLiteral("Kept in this publication — it travels with the file."));
     });
     // The same method the Insert menu item calls, because the Python app's two
-    // routes are two ways into one generator and not two features. An
-    // unpinned overlay closes after it, as an insertion does.
-    connect(m_assetsPanel, &AssetsPanel::aiImageRequested, this, [this] {
-        createPictureWithAiDialog();
-        m_assetsOverlay->usedOnce();
-    });
+    // routes are two ways into one generator and not two features.
+    connect(m_assetsPanel, &AssetsPanel::aiImageRequested, this,
+            [this] { createPictureWithAiDialog(); });
 
-    m_galleryPanel = new GalleryPanel(m_canvasArea);
-    m_galleryOverlay =
-        new RailOverlay(m_canvasArea, QStringLiteral("Gallery"), m_galleryPanel);
     connect(m_galleryPanel, &GalleryPanel::inserted, this, [this](const QStringList &ids) {
         if (m_canvas)
             m_canvas->setSelection(ids);
-        m_galleryOverlay->usedOnce();
         showHint(QStringLiteral("Inserted as a group. Ungroup it to edit one part."));
     });
     connect(m_galleryPanel, &GalleryPanel::addYourOwnRequested, this, [this] {
@@ -263,8 +440,6 @@ void MainWindow::buildRailOverlays()
         m_galleryPanel->refresh();
     });
 
-    m_howToPanel = new HowToPanel(m_canvasArea);
-    m_howToOverlay = new RailOverlay(m_canvasArea, QStringLiteral("How To"), m_howToPanel);
     connect(m_howToPanel, &HowToPanel::runRequested, this, [this](const QString &id) {
         if (QAction *action = m_actions.value(id)) {
             if (action->isEnabled())
@@ -276,57 +451,71 @@ void MainWindow::buildRailOverlays()
             action->trigger();
     });
 
-    // §16.7's three are panels of the 21 like any other, so View ▸ Studio
-    // lists them beside the eighteen in the docks. They have no tab strip, so
-    // showing one is showing the overlay.
-    struct OverlayPanel
-    {
-        const char *id;
-        RailOverlay *overlay;
-        QWidget *panel;
-    };
-    const OverlayPanel overlays[] = {
-        {"assets", m_assetsOverlay, m_assetsPanel},
-        {"gallery", m_galleryOverlay, m_galleryPanel},
-        {"how-to", m_howToOverlay, m_howToPanel},
-    };
-    for (const OverlayPanel &one : overlays) {
-        if (!one.overlay || !one.panel)
+    // Nothing registers a `PanelSite` here any more. These three used to have
+    // no tab strip, so "show the Assets panel" meant "show the overlay" and
+    // the site had to be written by hand with a null `tabs`. They are group 4's
+    // tabs now, so `buildStudio()`'s own `rememberPanelSite()` has already
+    // filed all three the way it files the other eighteen — including naming
+    // each widget `panel:<id>` — and View ▸ Studio needs no special case for
+    // them at all. That is the simplification the move buys (JAN-509).
+}
+
+/** Put a Studio group back on the side §11.1 gives it if a restored layout did
+ *  not place it at all.
+ *
+ *  **JAN-509's migration, and it is not optional.** `QMainWindow::saveState()`
+ *  writes a blob keyed on the dock widgets' object names, and `restoreState()`
+ *  rebuilds the dock layout from *that list* — a dock the blob has never heard
+ *  of is taken out of the layout and left in no area at all. Group 4 did not
+ *  exist when any layout now on Jan's disk was saved, so restoring one of his
+ *  own arrangements would hand him back the three right-hand groups and the
+ *  empty left edge he has been complaining about, with the new column built
+ *  and invisible.
+ *
+ *  Only groups the restore *failed* to place are touched, which is what makes
+ *  this a migration and not an override: a layout that does carry group 4 — or
+ *  that deliberately has it on the right because §12.4's `>` put it there —
+ *  restores exactly as saved. `dockWidgetArea()` returns
+ *  `Qt::NoDockWidgetArea` for a dock the layout is not holding, and that is
+ *  the whole test. */
+void MainWindow::migrateDockAreas()
+{
+    for (QDockWidget *dock : findChildren<QDockWidget *>()) {
+        if (!dock->objectName().startsWith(QLatin1String("studio:")))
             continue;
-        one.panel->setObjectName(QStringLiteral("panel:%1").arg(QLatin1String(one.id)));
-        const UiSpec::Panel *spec = UiSpec::panel(QString::fromLatin1(one.id));
-        PanelSite site;
-        site.page = one.panel;
-        site.overlay = one.overlay;
-        site.name = spec ? spec->name : QString::fromLatin1(one.id);
-        site.icon = spec ? spec->tabIcon : QString();
-        m_panelSites.insert(QString::fromLatin1(one.id), site);
+        const QVariant side = dock->property("studioSide");
+        if (!side.isValid() || dock->isFloating())
+            continue;
+        if (dockWidgetArea(dock) != Qt::NoDockWidgetArea)
+            continue;
+        addDockWidget(Qt::DockWidgetArea(side.toInt()), dock);
+        dock->show();
     }
 }
 
 void MainWindow::showAssets(Asset::Category category)
 {
-    if (!m_assetsOverlay)
+    if (!m_assetsPanel)
         return;
     m_assetsPanel->setPublication(m_publication, m_undo);
     m_assetsPanel->setSelection(m_canvas ? m_canvas->selection() : QStringList());
     m_assetsPanel->showCategory(category);
-    m_assetsOverlay->reveal();
+    raisePanel(QStringLiteral("assets"));
 }
 
 void MainWindow::showGallery(Asset::GalleryCategory category)
 {
-    if (!m_galleryOverlay)
+    if (!m_galleryPanel)
         return;
     m_galleryPanel->setPublication(m_publication, m_undo);
     m_galleryPanel->showCategory(category);
     m_galleryPanel->refresh();
-    m_galleryOverlay->reveal();
+    raisePanel(QStringLiteral("gallery"));
 }
 
 void MainWindow::showHowTo(const QString &topicId)
 {
-    if (!m_howToOverlay)
+    if (!m_howToPanel)
         return;
     QStringList live;
     for (const QString &id : m_implemented)
@@ -334,7 +523,7 @@ void MainWindow::showHowTo(const QString &topicId)
     m_howToPanel->setLiveActions(live);
     if (!topicId.isEmpty())
         m_howToPanel->showTopic(topicId);
-    m_howToOverlay->reveal();
+    raisePanel(QStringLiteral("how-to"));
 }
 
 // --------------------------------------------------------- Startup Assistant
@@ -352,11 +541,75 @@ bool MainWindow::showStartupAssistant()
         }
     }
 
-    StartupAssistant assistant(this, recent);
+    // **A surface in the window, not a desktop window.** §14.1 called the
+    // Assistant full-window and Qt's own answer to that is a modal QDialog
+    // centred on its parent — which on Jan's Hyprland is the one placement a
+    // client cannot argue with: a Wayland client may not position its own
+    // toplevels, `move()` is accepted and silently dropped, and so every cold
+    // start parked the welcome screen dead centre over the page. That is
+    // JAN-452, and the Studio's tear-off landing centre-screen is the same
+    // cause with a different widget (JAN-361, `StudioDock.h` tells it in
+    // full). So it is hosted in the same FloatingPanel the tear-off uses,
+    // where the position is Qt's arithmetic inside the canvas area and owes
+    // the compositor nothing.
+    StartupAssistant assistant(m_canvasArea, recent);
+    assistant.setWindowFlags(Qt::Widget);
     connect(&assistant, &StartupAssistant::guideRequested, this, [](const QString &path) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     });
-    const int result = assistant.exec();
+
+    // The size it wants, read **before** the panel takes it into a layout: once
+    // it is a body widget its geometry is the layout's to set, so asking it
+    // afterwards asks the wrong question and can answer with a child widget's
+    // default rather than the 960×620 its constructor chose.
+    const QSize want = assistant.size();
+
+    // JAN-453 split FloatingPanel's identity from the text its title bar shows.
+    // The welcome screen is not a dock group, so the two are the same string —
+    // which is exactly what the single argument used to mean here.
+    auto *panel = new FloatingPanel(assistant.windowTitle(), assistant.windowTitle(), &assistant,
+                                    m_canvasArea);
+    // There is no dock for the welcome screen to go back into; Close is the
+    // only thing its title bar has to offer, and it means "Not now".
+    panel->dockButton()->hide();
+    connect(panel, &FloatingPanel::closeRequested, &assistant, &QDialog::reject);
+    // Places it now and keeps the default honest while the window settles into
+    // the size the compositor actually gives it.
+    WelcomePlacement placement(m_canvasArea, m_canvas, panel, want);
+    panel->show();
+    panel->raise();
+    // A window manager used to hand the dialog the keyboard; a surface in the
+    // window has to take it. The search box, because that is where the focus
+    // went when it was a dialog — and because Esc only reaches `QDialog` to be
+    // read as Close if something inside the dialog has the key events.
+    if (QWidget *search = assistant.findChild<QWidget *>(QStringLiteral("startupSearch")))
+        search->setFocus(Qt::ActiveWindowFocusReason);
+
+    // Modality has to be ours too: `setWindowModality()` does nothing for a
+    // widget that is not a window, and a welcome screen you can click straight
+    // past into the page behind is a nested event loop waiting to be
+    // re-entered.
+    SurfaceModality modal(panel);
+
+    QEventLoop loop;
+    connect(&assistant, &QDialog::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+
+    // Where he put it, before the host is taken down — §14.1's own half of
+    // JAN-452: the place has to survive the restart. Only when he moved it:
+    // writing the computed default back would freeze it, and the next run in a
+    // window of a different size would be given yesterday's arithmetic instead
+    // of today's.
+    if (panel->floatGeometry() != placement.placed())
+        App::Session::setAssistantPlace(panel->floatGeometry());
+
+    // Out of the host before the host is destroyed, or the panel's destructor
+    // takes this stack-allocated dialog with it.
+    assistant.hide();
+    assistant.setParent(nullptr);
+    delete panel;
+
+    const int result = assistant.result();
 
     // The checkbox is read whichever way the dialog closed: unticking it and
     // then pressing Escape still means "do not show me this again".
@@ -367,9 +620,12 @@ bool MainWindow::showStartupAssistant()
     }
     if (result != QDialog::Accepted)
         return false;
+    return startFrom(assistant.choice());
+}
 
+bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
+{
     using Choice = StartupAssistant::Choice;
-    const Choice chosen = assistant.choice();
     switch (chosen.kind) {
     case Choice::Kind::Nothing:
         return false;
@@ -446,6 +702,43 @@ bool MainWindow::showStartupAssistant()
         // the original, onto a new unsaved publication (docs/CLEAN-ROOM.md).
         return openFile(path);
     }
+
+    case Choice::Kind::TemplateFile: {
+        // One of the user's own, out of his My Templates folder (JAN-285).
+        const QFileInfo file(chosen.path);
+        if (!file.isFile()) {
+            QMessageBox::warning(this, QStringLiteral("My Templates"),
+                                 QStringLiteral("“%1” is no longer there.")
+                                     .arg(file.fileName()));
+            return false;
+        }
+        // A `.ppp` already lands on a new unsaved publication, so the ordinary
+        // import path is exactly right for it.
+        if (file.suffix().compare(QLatin1String("ppp"), Qt::CaseInsensitive) == 0)
+            return openFile(chosen.path);
+
+        if (!maybeSave())
+            return false;
+        auto *fresh = new Doc::Publication(this);
+        const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(chosen.path, fresh);
+        if (!r.ok) {
+            fresh->deleteLater();
+            QMessageBox::warning(this, QStringLiteral("My Templates"), r.error);
+            return false;
+        }
+        // Started from, not opened: the template's own path must not become the
+        // publication's, or the first Ctrl+S would write over the template.
+        fresh->setFilePath(QString());
+        fresh->setModified(true);
+        fresh->setUnit(App::preferences().unit);
+        adopt(fresh);
+        setTool(QStringLiteral("pointer"));
+        substituteMissingFonts();
+        showHint(QStringLiteral("Started from “%1”. This is a new, unsaved publication — "
+                                "the template itself is untouched.")
+                     .arg(file.completeBaseName()));
+        return true;
+    }
     }
     return false;
 }
@@ -455,11 +748,48 @@ bool MainWindow::showStartupAssistant()
 void MainWindow::showOptions(const QString &page)
 {
     App::Preferences p = App::preferences();
+    // The Appearance page shows the scheme the window is *in*, which is the
+    // collection's shared mode and not necessarily what `theme` says: the
+    // preference is that file's shadow, and on the first run after JAN-309 it
+    // can still hold a value from when this page was wired to nothing. Put in
+    // step here rather than written back on launch — a window opening is not
+    // somebody changing a setting.
+    p.theme = DesktopTheme::preferenceKey(DesktopTheme::mode());
+    const double scaleWas = p.uiScale;
+    const int iconWas = p.iconSize;
     if (!AppDialogs::options(this, &p, page))
         return;
     App::setPreferences(p);
+    // The Appearance page's Theme and View ▸ Appearance are two controls for one
+    // setting, so the dialog's answer goes where the menu's goes: the
+    // collection's shared `theme.json` (JAN-256, app/src/app/SuiteTheme.h), with
+    // the preference kept as its shadow. Through `setMode` rather than applied
+    // here, or picking Dark in Options would repaint this window and leave the
+    // other seven — and the menu's tick — behind.
+    //
+    // Here and not in `applyPreferences`, which also runs when the window is
+    // built and when the update settings are saved: the shadow can be older
+    // than the shared file — the suite moved while this application was closed,
+    // or §14.26's combo was wired to nothing before JAN-309 — and a stale
+    // shadow written back on launch would drag the whole collection with it.
+    DesktopTheme::setMode(DesktopTheme::modeFromPreference(p.theme));
     applyPreferences();
     showHint(QStringLiteral("Preferences saved to %1").arg(App::preferencesPath()));
+
+    // JAN-456. The two metrics are the only preferences this window cannot
+    // show you the result of, so they are the only ones that get a dialog.
+    // Said here rather than only on the Accessibility page's note, because the
+    // icon size is set on *Appearance* and somebody who never opened the other
+    // tab would otherwise close this and conclude, again, that it did nothing.
+    if (!qFuzzyCompare(p.uiScale, scaleWas) || p.iconSize != iconWas) {
+        QMessageBox::information(
+            this, QStringLiteral("Preferences"),
+            QStringLiteral("The interface scale is %1 and icons are %2 px.\n\n"
+                           "Both are applied when PAGEdesigner next starts — the "
+                           "window you are looking at was built at the old size.")
+                .arg(QStringLiteral("%1%").arg(qRound(p.uiScale * 100)),
+                     QString::number(p.iconSize)));
+    }
 }
 
 void MainWindow::applyPreferences()
@@ -485,6 +815,10 @@ void MainWindow::applyPreferences()
     }
     rebuildRecentMenu();
     refreshViewActions();
+    // Deliberately not the colour scheme: that one is kept in a file shared
+    // with the rest of the collection and `theme` is only its shadow, so it is
+    // set where somebody actually chose it — `showOptions` above, and
+    // View ▸ Appearance.
 }
 
 // ------------------------------------------------------- autosave, recovery
@@ -587,6 +921,7 @@ void MainWindow::applyWorkspaceLayout(const QString &name)
             restoreGeometry(layout.geometry);
         if (!layout.state.isEmpty())
             restoreState(layout.state);
+        migrateDockAreas();
     }
 
     m_workspaceLayout = name;
@@ -1117,7 +1452,11 @@ void MainWindow::refreshAppActions()
                              : QStringLiteral("Update Available"));
     }
 
-    if (m_assetsPanel && m_assetsOverlay && m_assetsOverlay->isVisible())
+    // The Assets panel applies a Styles asset to what is selected, so it has
+    // to be told. Only when it is actually on show: it is a tab of group 4 now
+    // rather than an overlay (JAN-509), so the question is whether its tab is
+    // the current one and not whether a floating panel is visible.
+    if (m_assetsPanel && isPanelVisible(QStringLiteral("assets")))
         m_assetsPanel->setSelection(m_canvas ? m_canvas->selection() : QStringList());
 }
 

@@ -22,12 +22,16 @@ truth; the JSON is a build output and is never hand-edited.
 
 1. **Dense first.** Chrome steals pixels from the page, and a DTP page is
    usually taller than the screen. Every row is as short as it can be while
-   staying clickable: 24px menu rows, 26px toolbar buttons, 22px input
-   controls. We are explicitly not following touch-target guidance here; `P9`
-   adds a Comfortable density mode that scales every metric token by 1.15.
-2. **Two tones, no gradients.** Chrome is flat. Depth comes from 1px borders
-   and one elevation shadow for floating things (flyouts, floating panels,
-   popups). No bevels, no inner glows, no fake glass.
+   staying clickable *and legible*: 28px menu rows, 28px toolbar buttons, 26px
+   input controls, each holding one line of 14px text. We are explicitly not
+   following touch-target guidance here; `P9` adds a Comfortable density mode
+   that scales every metric token by 1.15.
+2. **Two tones, no gradients.** Chrome is flat. Surfaces are told apart by tone;
+   *regions* are told apart by a flat seam (`--border-hard`, §3.5), which is a
+   band and not an outline, and which is a tone like everything else here — the
+   darkest the scheme has, not a literal black. One elevation shadow for
+   floating things (flyouts, floating panels, popups). No bevels, no inner
+   glows, no fake glass, and no control outlined at rest.
 3. **The page is the only colourful thing.** Chrome is desaturated so the
    publication is never competing with the UI. The accent blue is reserved for
    selection, focus and active state — never decoration.
@@ -51,28 +55,59 @@ All metric tokens are authored at **100% scale (1 logical px = 1 device px)**.
 
 | Scale | Multiplier | Icon raster | Hairline border | Notes |
 | --- | --- | --- | --- | --- |
-| 100% | 1.00 | 16px | 1px | reference |
-| 125% | 1.25 | 20px | 1px | metrics rounded to nearest even px |
-| 150% | 1.50 | 24px | 2px | |
-| 175% | 1.75 | 28px | 2px | |
-| 200% | 2.00 | 32px | 2px | |
+| 100% | 1.00 | 20px | 1px | reference |
+| 125% | 1.25 | 24px | 1px | metrics rounded to nearest even px |
+| 150% | 1.50 | 30px | 2px | |
+| 175% | 1.75 | 36px | 2px | |
+| 200% | 2.00 | 40px | 2px | |
 
 Rules:
 
 - **Icons are SVG on a 16px grid** (`assets/icons/`), authored so every stroke
   sits on a half-integer coordinate with `stroke-width: 1`. At any integer or
   1.25/1.5 scale factor the strokes still land on pixel boundaries. See
-  `docs/ICONS.md`.
+  `docs/ICONS.md`. They are *drawn* at `--icon` (20px since JAN-461), which is
+  the 16px grid at 1.25 — a scale the grid was authored to survive.
 - **Never scale a border.** Borders are drawn with the `--hairline` token,
-  which resolves to `1px` below 150% and `2px` at and above it.
+  which resolves to `1px` below 150% and `2px` at and above it. A **seam** is
+  not a border and does not follow this: `--seam` and `--region-seam` are the
+  width the band is meant to read at, and scale with the rest.
 - **Round region metrics, don't scale them continuously.** Multiply the token
-  by the scale factor, then round to the nearest even integer. `Tokens::px()`
-  exposes this so no widget does it by hand.
+  by the scale factor, then round to the nearest even integer, breaking a tie
+  towards even — that last clause is what makes `--icon` 24px at 125% rather
+  than 26px, and 36px at 175%. `Tokens::px()` exposes this so no widget does it
+  by hand.
 - Chrome text is scaled by the platform font DPI; we set sizes in points for
   document text and pixels for chrome text and never mix the two in one widget.
 - **Page rendering is independent of chrome scaling.** The canvas renders at
   `devicePixelRatio × zoom` from the publication's own geometry in points.
   Chrome scaling must never change where a 10pt baseline lands.
+
+Where the scale comes from, and when it arrives (JAN-456). It is §14.26's
+**Accessibility ▸ Interface scale**, 100%–200%, and `main.cpp` hands it to
+`Tokens::setScale` before the application stylesheet, the chrome font or the
+first window is built. Until JAN-456 it was handed to nothing: the preference
+was read from the config file, bounds-checked, shown in the dialog, taken back
+out of it and written again — and no widget ever asked for it. The same was
+true of **Appearance ▸ Icon size**, which *is* `--icon` and now reaches it
+through `Tokens::setMetric`; its default is that token's own 20px, so a launch
+cannot quietly undo the size JAN-461 settled on.
+
+A metric is read once, when the widget holding it is constructed, and the
+stylesheet and the chrome font are built once per process. So both controls
+take effect **at the next launch** — not at the next window, which is what the
+dialog used to promise and could not deliver. The table above is asserted
+against `Tokens::px` itself by `tst_theme`'s
+`theScaleTableIsWhatPxActuallyDoes`, so a row moved here without the code
+moving with it fails the suite.
+
+Five metrics do **not** follow the scale, and they are the last two rules above
+rather than exceptions to them. `--pasteboard-margin` is 24 mm of paper, the
+one token stated in a document unit. `--window-min-w`, `--window-min-h`,
+`--region-canvas-min-w` and `--region-canvas-min-h` are measured against *the
+screen*: at 150% a scaled `--window-min-w` is 1536px, wider than the 1440
+Jan works on, so asking for bigger text would have given him a window with a
+minimum size larger than the display and no way to put it down.
 
 ---
 
@@ -81,7 +116,7 @@ Rules:
 ### 3.1 Grey ramp
 
 One cool-grey ramp drives all chrome in both themes. The light theme walks it
-upwards from `grey-050`; the dark theme walks it downwards from `grey-900`.
+upwards from `grey-100`; the dark theme walks it downwards from `grey-900`.
 
 | Token | Hex |
 | --- | --- |
@@ -96,6 +131,7 @@ upwards from `grey-050`; the dark theme walks it downwards from `grey-900`.
 | `--grey-500` | `#737e8a` |
 | `--grey-600` | `#5a646f` |
 | `--grey-700` | `#434c55` |
+| `--grey-750` | `#394149` |
 | `--grey-800` | `#2f363d` |
 | `--grey-850` | `#272d33` |
 | `--grey-900` | `#1f242a` |
@@ -118,19 +154,44 @@ upwards from `grey-050`; the dark theme walks it downwards from `grey-900`.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--surface-chrome` | `--grey-050` | menu bar, toolbars, dock background, status/hint bar |
-| `--surface-panel` | `--grey-025` | Studio panel bodies |
+| `--surface-chrome` | `--grey-100` | menu bar, dock background, status bar |
+| `--surface-toolbar` | `--grey-150` | the icon bars, the ruler, the band round a Studio group, a Studio group's heading, the hint bar, and a view that lives in an icon bar |
+| `--surface-panel` | `--grey-050` | Studio panel bodies |
 | `--surface-field` | `--grey-000` | text inputs, spin boxes, galleries |
 | `--surface-raised` | `--grey-000` | flyouts, popups, floating panels, menus |
-| `--surface-sunken` | `--grey-100` | ruler troughs, tab strip background, slider tracks |
-| `--surface-hover` | `#e9eef6` | hover on any chrome button |
-| `--surface-active` | `--accent-wash` | checked / current state |
+| `--surface-sunken` | `--grey-150` | ruler troughs, tab strip background, slider tracks |
+| `--surface-hover` | `#dbe4f2` | hover on any chrome button |
+| `--surface-active` | `#cfdef5` | checked / current state |
+
+**The light ladder was moved down a rung** (JAN-461). It used to be `--grey-050`
+/ `--grey-025` / `--grey-000` for chrome, panel and field — three rungs inside
+the top four L\* of the range, because a fixed step in bytes near white is
+almost no step in lightness (the same 13/255 that is dL\* 3.6 off black is
+dL\* 0.5 off white). The field sat **dL\* 1.4** off the panel, under
+`Flat::ToneMinDL`, so there was no visible box round a combo box at all.
+
+That did not show while every field wore a `--border` outline. With the outlines
+gone (§1.2) the fill is the whole of what says a control is there, and "Noto
+Serif" in a property panel was muted text floating on nothing. So chrome and
+panel each drop a rung and the field keeps white: 92.6 / 96.1 / 100, which
+separates every pair by dL\* 3.5 or more and gives the light theme the same
+spread the dark one has always had. `--surface-sunken`, `--surface-hover` and
+`--surface-active` follow them down, or they would land on the surfaces they
+have to be seen against — `--accent-wash` on the new chrome is dL\* 0.6, which
+is a checked toolbar button you cannot tell from an unchecked one. The wash
+itself is unchanged, because it is shared with GRAPHICartist (§3.2) and it is
+still right where it is used, on a white field behind a selected row.
+
+`DesktopTheme::overridesFor` applies the same floor to the live desktop scheme,
+where `QPalette::Base` is free to come back equal to the window — and on Jan's
+scheme does, which is the same fault arriving by the other road.
 
 ### 3.4 Semantic surfaces — dark theme
 
 | Token | Value |
 | --- | --- |
 | `--surface-chrome` | `--grey-850` |
+| `--surface-toolbar` | `--grey-750` |
 | `--surface-panel` | `--grey-800` |
 | `--surface-field` | `--grey-900` |
 | `--surface-raised` | `--grey-700` |
@@ -138,14 +199,168 @@ upwards from `grey-050`; the dark theme walks it downwards from `grey-900`.
 | `--surface-hover` | `#363e46` |
 | `--surface-active` | `#24374f` |
 
+**`--surface-toolbar` is new in JAN-361** and it is Jan's own ask, on the
+window as installed: *"make the icon toolbars grey instead of black (leave the
+menu colour black) and also make the borders inside the right tab the same
+grey"*. The bars that hold icons used to share `--surface-chrome` with the menu
+bar, so on his near-black scheme the whole top of the window was one black
+field with three rows of icons floating in it and no edge anywhere — and the
+only thing in the window he had ever asked to *keep* black was the menu.
+
+So the icon bars are **a rung off the window toward the ink**, which is the same
+direction every other surface in this section steps in and needs no second rule:
+on a dark scheme that is lighter — "grey instead of black", which is the ask —
+and on a light one it is darker.
+
+**How far off the window is JAN-509**, and it is the second time Jan has sized
+this by eye on the installed window. JAN-361 put the live scheme's bars on the
+ladder's **L3** rung and the dark table's on `--grey-700`, which on his
+near-black window is `#363636`; he has now looked at that and asked for the
+other direction — *"make the icon bars darker grey... make the borders in the
+tab darker grey"*. Both halves of that sentence are this one token, which is the
+point of §3.4's next paragraph, so they move together and cannot disagree.
+
+The live scheme drops to **L2**, `#323233` on his window — this figure read
+`#282828` when JAN-509 landed and was wrong twice over: L2 off his raw `#0d0d0d`
+window is `#272627`, and since JAN-511 floored the base the rungs are counted
+from (below) it is `#323233`. The dark table drops
+to `--grey-750`, which is a rung added for this: `--grey-800` is
+`--surface-panel`, so the obvious move would have put the band round a Studio
+group at dL\* **0.00** off the panel body inside it and re-opened the fault
+JAN-270, JAN-461 and JAN-503 were each a pass at. At `--grey-750` the bar is
+dL\* 4.88 off the panel, 8.98 off the chrome and 4.74 off `--surface-raised`,
+which stays on `--grey-700`.
+
+That last number is the one thing the JAN-361 note had to argue away and no
+longer does: the bars and the thing that opens *over* the bars used to share a
+rung on both the dark table and the live ladder, and now neither shares. A menu
+over a toolbar is a tone step off it, which is what every other row here means
+by a surface. The light table is unchanged — `--grey-150` is already the darker
+direction on a light scheme, and the rung below it is `--surface-sunken`.
+
+**JAN-509's second pass takes three more surfaces onto it**, and each was named
+by Jan off the installed window rather than found by us: the **hint bar** (*"the
+first line... make it match the grey borders"*), a **Studio group's heading**
+(*"the block headings: Assets, Pages, Character, colour etc should also be the
+same grey"*), and **a view that lives in an icon bar** (*"the last ends with a
+black band/row"* — §9.1's Colour Scheme gallery, which was taking
+`--surface-field` because galleries are listed with the text inputs two rows up).
+
+The pattern across all three is one thing worth stating once: a token names a
+*kind of surface*, and the kind is decided by what a thing sits in, not by what
+class it is. A gallery on a panel is a field and is sunk into the panel; the
+same gallery in a toolbar is cut out of the chrome, so the chrome is what it
+wears. The hint bar and the heading were on `--surface-sunken` and
+`--surface-chrome`, two tokens that both resolve to the same near-black on Jan's
+own scheme — which is how three separately-reasoned choices arrived as one black
+slab in his screenshot.
+
+The **status bar stays on `--surface-chrome`**, deliberately. Jan named the
+first of his two bottom rows and only the first, and two rows in the bars' grey
+is one row again; the tone step between the two tokens is what tells them apart,
+which is the same step §3.4 measures between the menu bar and the icon bars.
+
+The same colour is what the band round a Studio group is drawn in, and that
+second half is what makes this a token rather than one more value: Jan asked for
+the bars and the dock's borders to be the *same* grey, so they are one token and
+cannot drift apart. `--border-hard` keeps the seams it already had — the menu
+bar's own underside, the `--region-cap` band between the chrome and the ruler
+block, a tab pane's top and the tooltip — because those are joinery between a
+region and something that is not chrome, which is the distinction §3.5 draws.
+The Tools rail's own right edge was in that list until JAN-503 (*"remove the
+lines around the icon bars"*) and is not a seam any more: the cap beside the
+rulers was already drawing that edge, and an icon bar is told from its
+neighbours by this tone step alone.
+
+**It has to clear two surfaces, not one**, and the first draft of it did not.
+`--grey-050` was the obvious light value — a rung the *other* way, toward the
+paper — and `theIconBarsAreTheirOwnSurface` failed it at dL\* 0.00: that is
+`--surface-panel` exactly, so the band round a Studio group would have been
+drawn in the colour of the panel it is laid on and the light theme would have
+lost the edge this card is about. A surface that is also a band is measured
+against the bar above it *and* against the panel inside it.
+
+**The live ladder has a floor at the dark end** (JAN-511, porting JAN-471 from
+the Python suite). Everything above is a *relative* step off `QPalette::Window`,
+and a relative ladder has nothing to be relative to at L\* 0. The step is 6% of
+the way from a surface to the text, so what it buys is proportional to the
+distance left, and sRGB is at its least linear right at black: off a pure
+`#000000` window — which a scheme carrying only `background` resolves to — the
+first rung is **+4.32 dL\***, the thinnest first rung any reference palette gets,
+and the whole of the chrome then sits inside the bottom L\* 12 of the range. That
+clears `Flat::ToneMinDL`, so the flat guard's rung-against-rung check never saw
+it; what it is is the black band Jan photographed on the launcher.
+
+So `Flat::ladderBase` lifts the window toward the ink until it clears
+`Flat::LadderMinLStar` (**L\* 6.0**), up to `Flat::LadderMaxLift` (**4**) steps,
+and every rung — `Flat::tone`, and each `L(n)` in `DesktopTheme::overridesFor` —
+counts from there. The base moves and the rungs move with it, so the 6% spacing
+they were designed with is kept; lifting one surface instead trebles that one
+gap and makes it the odd one out, which is the shape JAN-471 was rejected as.
+
+L\* 6.0 is under the L\* 7.07 of the Zoom dark screenshot the whole look was
+measured off, so the reference image's own tone does not move and every earlier
+judgement against it stays comparable. What moves is only the schemes darker
+than that screenshot:
+
+| scheme | window | was | floored base | lift |
+| --- | --- | --- | --- | --- |
+| catppuccin mocha, Jan's own | `#0d0d0d` | L\* 3.64 | `#1a1a1a`, L\* 9.26 | 1 step |
+| mocha, no `surfaceContainer` | `#0a0a0a` | L\* 2.74 | `#171717`, L\* 7.74 | 1 step |
+| the light fixture's Dark arm | `#1c1105` | L\* 5.94 | `#281d12`, L\* 11.75 | 1 step |
+| pure `#000000` (`background` only) | `#000000` | L\* 0.00 | `#1f1f1f`, L\* 11.76 | 2 steps |
+| grey text on black | `#000000` | L\* 0.00 | `#171717`, L\* 7.74 | 3 steps |
+
+The Dark-arm row is this repository's `DesktopTheme::mirror`; the suite's own
+mirror of the same fixture lands on `#1e0e04`, L\* 5.41, so its table reports
+`#2a1b11` / L\* 11.39 for that one row. Two transforms, the same conclusion.
+
+Every light scheme comes back **byte for byte**, because the clamp cannot be
+entered from above: the five light reference palettes, the two static tables in
+§3.3 and §3.4, and `--page` and everything else in §3.8 are all untouched.
+`tst_theme`'s `theLaddersBottomRungHasSomewhereToBe` and
+`aSchemeAboveTheFloorIsNotMovedAtAll` are the two halves of that, measured on
+the ten palettes the suite's `tools/check-flat.py` uses and one more of our own
+— grey text on black, which is the scheme that needs three steps to get out.
+
+The **desk** is not counted off the base, and that is not an oversight: it is
+derived from the document it holds (§3.8, JAN-217) and the seam off the chrome
+the band is cut into (§3.5, JAN-461), so both come back unmoved on every scheme
+— Jan's desk is still `#3d3d3d` and his seam still `#000000`. Flooring the
+ladder widens the gap between the desk and the panel beside it and closes none.
+
 ### 3.5 Borders
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
+| `--border-hard` | `--grey-300` | `#000000` | the flat seam between two regions |
 | `--border-strong` | `--grey-300` | `--grey-950` | region separators (toolbar/canvas, dock/canvas) |
-| `--border` | `--grey-200` | `#1a1e23` | control outlines, panel edges |
-| `--border-subtle` | `--grey-150` | `--grey-700` | internal dividers, table rules |
+| `--border` | `--grey-200` | `#1a1e23` | the ladder's L1 rung since JAN-509; no longer drawn as a line |
+| `--border-subtle` | `--grey-150` | `--grey-700` | internal dividers — the menu separator, and nothing else |
 | `--border-focus` | `--accent` | `--accent` | 1px focus outline plus 2px offset halo |
+
+`--border-hard` is the one colour token that is **off the end of the tone
+ladder rather than on it**. JAN-461: a hairline one rung off its surface is a
+line you cannot see on a dark scheme, and what Jan asked for is a *structural*
+edge — the window's regions separated by a flat band that reads as joinery, the
+way a press sheet is trimmed. It is drawn at `--seam` between two chrome regions
+and at `--region-seam` round the Studio dock, and it is what the desk is made
+dark grey (§3.8) to be read against. Everywhere else the rule is unchanged:
+surfaces are told apart by tone, and `--border`, `--border-subtle` and
+`--border-strong` stay inside the ladder the flat guard measures — and since
+JAN-461's third pass none of them is drawn as a visible line at rest, which is
+what the fields and the toolbar separators lost.
+
+**It is off the end of the ladder; it is not black.** It was `#000000` in both
+themes for one pass, which is right on Jan's own near-black scheme and is the
+old-fashioned look on a light one — black joinery on near-white chrome is an
+outlined window, and it is where "black bits carried over from the dark mode"
+came from. So the band is `SeamMinDL` *below the chrome*, away from the paper:
+on a dark theme there is no headroom that way and it stays `#000000`, and on the
+light one it lands on `--grey-300`, which clears the light chrome by dL\* 20 and
+the light desk (§3.8) by dL\* 15. `Flat::seamColour` is the run-time half of the
+same rule, for the band the live desktop scheme produces — it takes its hue off
+the scheme, so a warm wallpaper gets warm joinery.
 
 ### 3.6 Text
 
@@ -179,10 +394,21 @@ differ *only* by where the accent sits (`docs/ICONS.md` §2 rule 6).
 | --- | --- | --- | --- |
 | `--page` | `--grey-000` | `--grey-000` | the publication page; always paper |
 | `--page-shadow` | `rgba(0,0,0,.28)` | `rgba(0,0,0,.55)` | 3px offset, 8px blur under the page |
-| `--pasteboard` | `#8d959e` | `#101316` | the area around the page |
-| `--pasteboard-grid` | `#7d858e` | `#191d21` | 64px reference squares, off by default |
+| `--pasteboard` | `#8d959e` | `#3d4146` | the area around the page |
+| `--pasteboard-grid` | `#7d858e` | `#4b5057` | 64px reference squares, off by default |
 | `--spread-gutter` | `#b4bcc5` | `#2a3036` | the 1px seam between facing pages |
 | `--page-inactive` | `#f0f1f3` | `#e8eaec` | the non-current page of a spread |
+
+The dark theme's desk is a **dark grey and not a near-black** (JAN-461). It used
+to be `#101316`, which on Jan's near-black scheme left the desk, the chrome
+round it and the black seam between them as one unbroken field — he could not
+see where the canvas ended. The desk is the largest flat area in the window and
+it is the thing both the page edge *and* the seam are read against, so it has to
+sit clear of both. `Flat::SeamMinDL` is the run-time half of the same rule, for
+the desk the live desktop scheme produces — and on a light scheme it is the
+*seam* that moves rather than the desk, because the desk is already pinned near
+the paper by the page edge and the band has the whole range below the chrome to
+move into.
 
 The grid, the baselines and the margin lines are drawn **on the page** and so do
 not darken with the theme — `--page` is white in both, and a dark grid value
@@ -263,16 +489,47 @@ appear in chrome.
 
 | Token | Size | Line | Weight | Use |
 | --- | --- | --- | --- | --- |
-| `--type-xs` | 10px | 12px | 400 | ruler numerals, swatch captions, page-number badges |
-| `--type-sm` | 11px | 14px | 400 | toolbar labels, panel bodies, status bar, hint bar |
-| `--type-md` | 12px | 16px | 400 | menu items, dialog bodies, tree rows |
-| `--type-lg` | 13px | 18px | 600 | panel group titles, dialog section headings |
-| `--type-xl` | 18px | 24px | 600 | Startup Assistant headings only |
-| `--type-num` | 11px | 14px | 400 | numeric fields — tabular figures, `font-variant-numeric` |
+| `--type-xs` | 12px | 14px | 400 | ruler numerals, swatch captions, page-number badges |
+| `--type-sm` | 13px | 16px | 400 | toolbar labels, panel bodies, status bar, hint bar |
+| `--type-md` | 14px | 18px | 400 | menu items, dialog bodies, tree rows |
+| `--type-lg` | 16px | 20px | 600 | panel group titles, dialog section headings |
+| `--type-xl` | 22px | 28px | 600 | Startup Assistant headings only |
+| `--type-num` | 13px | 16px | 400 | numeric fields — tabular figures, `font-variant-numeric` |
 
 `--type-num` exists because a spin box whose digits change width makes a
 toolbar jitter as a value is dragged. Every `spin`, `slide` and ruler readout
 uses it.
+
+The scale moved up two points across the board in JAN-461. "Dense first" (§1
+rule 1) is about *rows*, not about type: a 24px menu row set in 11px is not
+dense, it is small, and on a 1440-wide screenshot of the real window Jan could
+not read the menu bar. The row metrics in §5.2 moved with it, so the density is
+unchanged — every row still holds exactly its one line of text and its icon,
+with the same air round them as before.
+
+`--type-base` and `--type-fine` (§5.2) are this table's `--type-md` and
+`--type-xs` as numbers the application can read. Only the metric tables are
+flattened into `Tokens::px`, and the two sizes the C++ sets by hand have to come
+from somewhere: the chrome font is set on `QApplication` rather than in the
+stylesheet — a `font-size` in QSS outranks every `setFont` a widget makes, which
+would take the font pickers' own previews with it — and the ruler paints its
+numerals itself. Move a size here and move it in §5.2; nothing else in the five
+needs a number at run time.
+
+One `QApplication::setFont` is not enough to do it, which JAN-456 found the
+hard way. Qt keeps a **second, per-class font table**; a platform theme fills
+it from the desktop's own settings, and it beats the application's default
+font. On Jan's session — `QT_QPA_PLATFORMTHEME=kde` —
+`QApplication::font("QMenuBar")` was his desktop's 10pt menu font while
+`QApplication::font()` held this table's 14px, so neither `--type-base` nor the
+interface scale moved a single letter in the menu bar. Under Fusion, which is
+what every offscreen render the suite had ever shot used, it worked correctly:
+the same shape as JAN-218, one table over. `DesktopTheme::applyChromeFont`
+restates the *size* against every class a theme is allowed to claim, leaving
+each class's family alone, and it is called after **every** `setStyleSheet` —
+setting a sheet is what rebuilds the table, and Jan's wallpaper re-applies the
+sheet on its own. `tst_theme`'s
+`theChromeTextIsTheSpecsSizeAndNotTheDesktops` holds both halves.
 
 ---
 
@@ -295,38 +552,71 @@ uses it.
 
 | Token | px | Notes |
 | --- | --- | --- |
-| `--btn` | 26 | square toolbar button, 16px icon centred |
+| `--icon` | 20 | the icon inside a chrome button, and the raster `--btn` is sized round; §14.26's Appearance ▸ Icon size replaces it |
+| `--btn` | 28 | square toolbar button, 20px icon centred |
 | `--btn-arrow` | 11 | the dropdown half of a `split` |
-| `--btn-sm` | 20 | panel-header buttons, 16px icon, 2px air |
-| `--field-h` | 22 | every `drop` / `combo` / `spin` / `slide` / `text` |
-| `--field-w-num` | 56 | a length or size field, e.g. `210 mm` |
-| `--field-w-num-sm` | 44 | a percentage or count, e.g. `100%`, `3` |
-| `--field-w-angle` | 52 | `-12.5°` |
-| `--field-w-pt` | 48 | a point value, e.g. `10.5 pt` |
+| `--btn-sm` | 24 | panel-header buttons, 20px icon, 2px air |
+| `--field-h` | 26 | every `drop` / `combo` / `spin` / `slide` / `text` |
+| `--field-w-num` | 64 | a length or size field, e.g. `210 mm` |
+| `--field-w-num-sm` | 50 | a percentage or count, e.g. `100%`, `3` |
+| `--field-w-angle` | 58 | `-12.5°` |
+| `--field-w-pt` | 54 | a point value, e.g. `10.5 pt` |
 | `--field-w-font` | 160 | the `fontbox` |
 | `--field-w-style` | 140 | the `stylebox` |
 | `--field-w-wide` | 120 | fill type, line style, chart type |
-| `--swatch` | 22 | a colour button |
+| `--swatch` | 26 | a colour button |
 | `--swatch-cell` | 20 | a cell in the Swatches panel grid |
 | `--gallery-cell` | 44 | a cell in a toolbar `gallery` popup |
 | `--asset-cell` | 72 | a cell in the Assets / Gallery panel grid |
 | `--page-thumb-w` | 64 | a page thumbnail in the Pages panel |
-| `--row` | 20 | a `tree` or list row inside a panel |
-| `--menu-row` | 24 | a menu item row |
-| `--menu-gutter` | 20 | the check/icon column of a menu |
-| `--tab` | 24 | a Studio tab-strip tab |
+| `--row` | 24 | a `tree` or list row inside a panel |
+| `--menu-row` | 28 | a menu item row |
+| `--menu-gutter` | 24 | the check/icon column of a menu |
+| `--tab` | 28 | a Studio tab-strip tab |
 | `--sep` | 7 | a `sep`: 1px rule with 3px either side |
 | `--indent` | 12 | one `tree` indent level |
 | `--toggle-col` | 16 | a per-row toggle column in a `tree` |
-| `--indicator` | 14 | the tick box of a `check`, a menu check and an item-view check |
-| `--scrollbar` | 12 | a scroll bar, both the painted bar and the room left for it |
+| `--indicator` | 16 | the tick box of a `check`, a menu check and an item-view check |
+| `--scrollbar` | 10 | the room a scroll bar takes, at rest and hovered alike |
+| `--scrollbar-inset` | 3 | the strip either side of the thumb at rest, so the thumb is 4px |
 | `--slider-track` | 4 | |
 | `--slider-thumb` | 12 | |
 | `--handle` | 7 | an on-canvas resize handle |
 | `--handle-hit` | 11 | its hit area |
 | `--hairline` | 1 | 2 at 150% and above |
+| `--seam` | 2 | a flat `--border-hard` edge between two chrome regions |
 | `--radius` | 3 | buttons, fields, panels |
 | `--radius-lg` | 6 | floating panels, dialogs, popups |
+| `--type-base` | 14 | the chrome text size, set on `QApplication`; §4's `--type-md` in pixels |
+| `--type-fine` | 12 | ruler numerals and swatch captions; §4's `--type-xs` in pixels |
+
+`--seam` is not a hairline and is deliberately not derived from one. A hairline
+is a *rule* — it divides two things that are already the same kind of thing, and
+it scales with the display so it stays one device line. A seam is **joinery**:
+it is as wide as it is because it has to read as a deliberate black band at any
+size, and it never thins to a hairline at 100%. `--region-seam` (§5.3) is the
+wider one, round a Studio group and a float.
+
+A scroll bar is a line until it is pointed at. `--scrollbar` is the room it
+takes and does not change with state — a bar that grew under the pointer would
+reflow the view it is scrolling — and `--scrollbar-inset` is how much of that
+room is left empty either side of the thumb at rest, which leaves a 4px line.
+Hovering the bar drops the inset and the thumb fills the 10px. Jan, 5 December,
+across all three code bases: *"The scroll bars throughout the new apps seems too
+wide. Make them narrower (possibly practically just lines that grow when hovered
+over)."* This application was the widest of the three and the one he will have
+been looking at: a 12px bar with a 12px thumb in it, on a painted
+`--surface-sunken` track. The track is gone with it; what is behind the bar
+shows through.
+
+The inset is **the bar's own padding**, not a margin on the thumb, and that is
+forced rather than chosen. Qt will not carry a widget-level `:hover` into a
+sub-control — `QScrollBar:hover::handle` is not a selector it honours, measured
+on Qt 6.12 — and `QScrollBar::handle:hover` only fires with the pointer inside
+the thumb's own rect, which at 4px wide is a target nobody hits on purpose.
+Padding on the `QScrollBar` rule shrinks the groove the thumb is laid out in,
+and `QScrollBar:…:hover` on that same rule fires anywhere over the bar's full
+width, which is the behaviour the paragraph above describes.
 
 ### 5.3 Regions
 
@@ -335,25 +625,75 @@ Stated at 100%. The authority on how they compose is `docs/UI-SPEC.md` §2.
 | Token | px | Notes |
 | --- | --- | --- |
 | `--region-title` | 30 | 56 when the Publications tab strip is showing |
-| `--region-menubar` | 24 | |
+| `--region-menubar` | 48 | double, JAN-461 — the one region that is not sized by what it holds |
 | `--region-toolbar` | 32 | each of the three toolbar rows |
 | `--region-context` | 32 | the context toolbar; never hidden |
 | `--region-tools` | 34 | the Tools rail, left edge |
 | `--region-tools-2col` | 60 | the two-column Tools rail preference |
 | `--region-ruler` | 20 | horizontal and vertical |
-| `--region-studio` | 272 | the Studio dock |
-| `--region-studio-min` | 220 | |
+| `--region-studio` | 320 | the Studio dock |
+| `--region-studio-min` | 260 | |
 | `--region-studio-max` | 480 | |
 | `--region-studio-rail` | 26 | collapsed Studio |
 | `--region-bottom` | 148 | the bottom dock (Chart Data, WritePlus preview) |
 | `--region-bottom-grip` | 12 | collapsed bottom dock |
-| `--region-status` | 24 | |
-| `--region-hint` | 22 | |
+| `--region-status` | 28 | |
+| `--region-hint` | 26 | |
+| `--region-seam` | 4 | the band round a Studio group and a float |
+| `--region-studio-gap` | 15 | the band the dock layout drags between two Studio groups |
+| `--region-cap` | 4 | the seam between the rulers and the chrome above and left of them |
 | `--region-canvas-min-w` | 320 | the window stops shrinking past this |
 | `--region-canvas-min-h` | 240 | |
 | `--window-min-w` | 1024 | |
 | `--window-min-h` | 700 | |
 | `--pasteboard-margin` | 92 | 24 mm at 100%; the minimum air around the page |
+
+The Studio went from 272 to 320 in JAN-461, and that is arithmetic rather than
+taste: a group's tab strip holds three or four tabs of icon-plus-label, the
+labels are now 14px, and at 272 the third tab was clipped to `Prefl ‹ ›` on
+every group. A tab strip that overflows is a panel you have to go looking for.
+The `--region-seam` band round each group costs 8px of the width as well.
+
+`--region-studio-gap` is **15 because of what it adds up to**, and that is the
+only reason. Jan, 11 December: *"the black gaps between the sections on the
+right tab need to be much wider... about 0.5cm"*. What a person sees between two
+stacked Studio groups is the upper group's own `--region-seam` and the separator
+the dock layout drags, touching and in the same colour, so the band is
+`4 + 15 = 19px` — and 19px is 0.5 cm at 96 dpi (0.5 cm is 0.1969 in, 18.9 px).
+
+**The lower group's seam is not part of it**, and assuming it was is how this
+first came out at 15px against an ask for 19. A group's band is drawn round the
+`#dockGroup` wrapper and the wrapper sits *below* the group's title bar, so what
+follows the separator is the title bar of the group beneath, not its border. The
+arithmetic looked right on paper and the band on screen was four pixels short of
+it; it took a pixel scan of a real render to see, and
+`theChromeRoundTheWorkHasTheAirAskedFor` measures the rendered band now rather
+than summing tokens.
+
+Widening `--region-seam` instead would have
+been the obvious edit and the wrong one: it is drawn on all four sides of every
+group, so it would have taken 0.5 cm off the dock's usable width twice over and
+put the tab strips back to the clipping the paragraph above is about.
+
+`--region-cap` is the seam between the rulers and the chrome above and to the
+left of them, and it is the other half of the same ask: *"the ruler top and
+left need a cap between them and the icons"*, and *"drop the left side icons a
+bit so they dont run into the horizontal icons"*. The horizontal ruler used to
+begin in the pixel below the context toolbar and the vertical one in the pixel
+beside the Tools rail, so a 20px strip of numerals read as one more row of
+chrome rather than as the edge of the work. It is a layout margin on the canvas
+area rather than a border on anything — `MainWindow::buildCanvasArea` is where
+it is spent — and `--border-hard` is what shows through it. It was the bars'
+own grey for one build, which measured as no cap at all: grey air under a grey
+toolbar is a toolbar 4px taller.
+
+`--field-w-font` is a **minimum and not a fixed width**, and the Character
+panel is where that matters. An editable `QComboBox` sizes its own minimum to
+the longest item it holds; the fontbox holds every family on the machine, so
+on a laptop with the Noto set installed its minimum was wider than the dock and
+the panel grew a horizontal scroll bar under it with the chevron clipped off
+the right edge. The row stretches the fontbox past 160 whenever there is room —
+it may just not *demand* more than the token (JAN-450).
 
 `--pasteboard-margin` is the one token stated in a document unit. It is
 `24 mm`, rounded to 92px at 96 dpi and 100% zoom, and the renderer computes it
@@ -438,17 +778,17 @@ body text, 3:1 for large text and non-text indicators (1.4.11).
 
 | Pair | Light | Dark | Floor | |
 | --- | --- | --- | --- | --- |
-| `--text` on `--surface-chrome` | 14.9:1 | 11.5:1 | 4.5 | pass |
-| `--text` on `--surface-panel` | 15.8:1 | 10.1:1 | 4.5 | pass |
-| `--text-muted` on `--surface-chrome` | 5.5:1 | 7.2:1 | 4.5 | pass |
-| `--text-muted` on `--surface-panel` | 5.8:1 | 6.4:1 | 4.5 | pass |
+| `--text` on `--surface-chrome` | 13.7:1 | 11.5:1 | 4.5 | pass |
+| `--text` on `--surface-panel` | 14.9:1 | 10.1:1 | 4.5 | pass |
+| `--text-muted` on `--surface-chrome` | 5.0:1 | 7.2:1 | 4.5 | pass |
+| `--text-muted` on `--surface-panel` | 5.5:1 | 6.4:1 | 4.5 | pass |
 | `--text-faint` on `--surface-field` | 2.8:1 | 3.8:1 | 3.0 | **light theme misses** |
 | `--text-on-accent` on `--accent` | 4.9:1 | 6.7:1 | 4.5 | pass |
-| `--icon-base` on `--surface-chrome` | 5.5:1 | 9.3:1 | 3.0 | pass |
+| `--icon-base` on `--surface-chrome` | 5.0:1 | 9.3:1 | 3.0 | pass |
 | `--icon-base` on `--surface-raised` | 6.0:1 | 5.8:1 | 3.0 | pass |
-| `--icon-accent` on `--surface-chrome` | 3.8:1 | 6.1:1 | 3.0 | pass |
+| `--icon-accent` on `--surface-chrome` | 3.5:1 | 6.1:1 | 3.0 | pass |
 | `--icon-accent` on `--surface-raised` | 4.2:1 | 3.8:1 | 3.0 | pass, tightest in the set |
-| `--border` on `--surface-chrome` | 1.4:1 | 1.2:1 | — | decorative, exempt |
+| `--border` on `--surface-chrome` | 1.2:1 | 1.2:1 | — | decorative, exempt |
 | `--guide` on `--page` | 4.3:1 | 4.3:1 | 3.0 | pass |
 | `--guide-bleed` on `--page` | 2.7:1 | 2.7:1 | 3.0 | **fails as a hairline** |
 | `--baseline` on `--page` | 1.9:1 | 1.9:1 | 3.0 | **fails as a hairline** |
@@ -500,4 +840,34 @@ the check that makes the dark theme work without a second pass, and it is
 cheaper to enforce from the first commit than to retrofit.
 
 Theme selection follows the desktop (`QStyleHints::colorScheme`), with an
-explicit override in Tools ▸ Options ▸ Appearance.
+explicit override in Tools ▸ Options ▸ Appearance and in View ▸ Appearance.
+
+That override is **one setting for the whole "just a…" collection**, not this
+application's own: it is kept in `~/.local/share/justapps/theme.json` as
+`{"mode": "auto"|"light"|"dark"}`, which the seven Python applications and
+`just a… GRAPHICartist` read and write too (JAN-256, JAN-309). So a scheme
+picked in any of their windows moves this one while it is open, and a scheme
+picked here moves theirs. `PAGEdesigner.conf`'s `theme` key — "system", "light"
+or "dark" — shadows that file, and is what a machine with none of the rest of
+the collection installed reads on its next launch. `app/src/app/SuiteTheme.h`
+carries the reasoning, including why the path is expanded from `$HOME` rather
+than from `XDG_DATA_HOME`.
+
+**An override the desktop scheme cannot answer is mirrored, in L\*a\*b\*.** Jan
+runs a dark scheme and asks for a light window; there is no light scheme on disk
+to read, so every palette role is turned over about mid-grey — `L*` becomes
+`100 - L*`, with `a*` and `b*` carried across untouched. Mirroring lightness
+mirrors luminance, so a contrast pair the scheme designed stays a contrast pair
+rather than being replaced by a colour this application invented.
+
+The space matters and JAN-461 is what it cost. This was done in HSL first, which
+preserves `S` — and `S` is not a colourfulness, it is a *fraction of the room
+left at that lightness*. A pale tint is `S` near the maximum, and the same `S`
+low down the range is a fully saturated deep colour: his `#c2c1ff` accent
+mirrored to `#00003e`, which has the right hue and the right chroma in bytes and
+is a **black** to look at. That one number was the light window's selection
+fill, its focus ring, its checked tool and the accent half of every two-tone
+icon — the "black bits carried over from the dark mode". In L\*a\*b\* the same
+turn lands on `#252c5d`, a navy that reads as one. A neutral mirrors to within
+two or three values either way, so the grey ladder — which is nearly all of the
+chrome — is unmoved by the change.

@@ -61,7 +61,8 @@ ImagesPanel::ImagesPanel(QWidget *parent)
 void ImagesPanel::build()
 {
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset
+    layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(4);
 
     auto *top = new QHBoxLayout;

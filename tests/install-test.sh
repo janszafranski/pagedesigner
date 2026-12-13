@@ -78,17 +78,18 @@ printf '%s\n' "$(env -u PAGEDESIGNER_BUILD_DIR bash "$SRC/install.sh" --where)" 
     || fail "with neither given, the build tree is not <source>/build"
 ok "the build tree is handed in, and defaults to <source>/build"
 
-# The vendored resolver is a fallback, not a fork. When the collection is on
-# this machine the two have to be identical, or the fallback is a different
-# answer waiting to be given.
+# Which resolver answered, reported and not asserted on. Whether the vendored
+# copy still matches the collection's is a real question, but it is a question
+# about *another checkout on this machine* and not about this installer: the
+# collection is a live working tree that gets reset and branch-switched under
+# us, so a `cmp` here failed `install-destinations` in under a second for
+# something the installer had no part in (JAN-423). It has its own test now —
+# `resolver-not-forked` — which fails under a name that says what moved.
 RESOLVER="$(printf '%s\n' "$WHERE" | sed -n 's|^  resolver *||p')"
 case "$RESOLVER" in
     "$SRC/tools/vendor/"*)
         printf '  --  the collection is not on this machine; the vendored resolver was used\n' ;;
-    *)
-        cmp -s "$RESOLVER" "$SRC/tools/vendor/xdg-session-paths.sh" || \
-            fail "tools/vendor/xdg-session-paths.sh has drifted from $RESOLVER — re-copy it"
-        ok "the vendored resolver matches the collection's" ;;
+    *) printf '  --  the collection'\''s resolver answered: %s\n' "$RESOLVER" ;;
 esac
 
 # -------------------------------------------------------------------- install

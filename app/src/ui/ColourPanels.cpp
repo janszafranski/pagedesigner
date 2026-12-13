@@ -32,9 +32,14 @@ using Doc::Publication;
 
 namespace {
 
+// A panel body sits this far inside its own edge, on all four sides. It is
+// --space-4 and not --space-3 because DESIGN-TOKENS §5.1 assigns --space-4 to
+// "panel body padding" and the panels were using the rung below it: Jan asked
+// on 10 December for the air round a panel to be wider, which is spacing rather
+// than a thicker line (JAN-450).
 int pad()
 {
-    return Tokens::px(QStringLiteral("space-3"), 6);
+    return Tokens::px(QStringLiteral("space-4"), 8);
 }
 
 QToolButton *panelButton(QWidget *parent, const QString &panel, const QString &label,

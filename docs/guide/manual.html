@@ -50,7 +50,8 @@
 <ul>
 <li><b>Open</b> — what you were working on, and Browse for anything else. A file that has moved is shown and greyed rather than quietly dropped.</li>
 <li><b>New Publication</b> — the page before the publication: a type, a size from the stock table, and an orientation.</li>
-<li><b>Templates</b> — the design templates by family and kind, the theme layouts, your own saved templates, and the PagePlus pack when its archive is on the machine.</li>
+<li><b>Templates</b> — the design templates by family and kind, the theme layouts, the templates you have saved from a publication, and the PagePlus pack when its archive is on the machine. Everything on this route PAGEdesigner found for itself.</li>
+<li><b>My Templates</b> — a folder of your own, wherever you keep it. <i>Choose folder…</i> points at it, and every <code>.ppp</code> and <code>.pagc</code> in that folder and below it is listed, under the folders you filed them in. Starting from one makes a new publication; the file you started from is never written to. If the folder is on a drive that is not plugged in the route says so and keeps the folder — plug the drive in and press <i>Look again</i>.</li>
 <li><b>Learn</b> — the How To topics, and this guide.</li>
 <li><b>News</b> — what this version brought.</li>
 </ul>
@@ -61,7 +62,7 @@
 <table>
 <tr><th>Region</th><th>Size</th><th>Notes</th></tr>
 <tr><td>Title bar</td><td>30 h</td><td>frameless; grows to 56 to host the Publications tab strip when more than one publication is open</td></tr>
-<tr><td>Menu bar</td><td>24 h</td><td></td></tr>
+<tr><td>Menu bar</td><td>48 h</td><td>double height (JAN-461); items centred in it</td></tr>
 <tr><td>Standard toolbar</td><td>32 h</td><td></td></tr>
 <tr><td>Attributes toolbar</td><td>32 h</td><td>shares row 2 with Arrange, left-aligned</td></tr>
 <tr><td>Arrange toolbar</td><td>32 h</td><td>shares row 2 with Attributes, right-aligned</td></tr>
@@ -70,10 +71,10 @@
 <tr><td>Horizontal ruler</td><td>20 h</td><td></td></tr>
 <tr><td>Vertical ruler</td><td>20 w</td><td></td></tr>
 <tr><td>Canvas</td><td>flex</td><td>min 320×240 before the dock is forced to collapse</td></tr>
-<tr><td>Studio dock</td><td>272 w</td><td>right edge</td></tr>
+<tr><td>Studio dock</td><td>320 w</td><td>right edge; 272 until JAN-461, where four 14px tab labels stopped fitting</td></tr>
 <tr><td>Bottom dock</td><td>148 h</td><td>hosts Chart Data and the WritePlus preview</td></tr>
-<tr><td>Status bar</td><td>24 h</td><td></td></tr>
-<tr><td>Hint bar</td><td>22 h</td><td></td></tr>
+<tr><td>Status bar</td><td>28 h</td><td></td></tr>
+<tr><td>Hint bar</td><td>26 h</td><td></td></tr>
 </table>
 <h3>The Tools rail</h3>
 <p>Each slot has a single-key shortcut, and eight of them are flyouts holding a family — the Smart Shapes slot alone holds 24. The hint bar's line for each is the third column, which is what it says when you hover.</p>
@@ -106,18 +107,16 @@
 <tr><td>Hyperlink</td><td><kbd>U</kbd></td><td>Click an object to give it a link.</td><td>—</td></tr>
 </table>
 <h3>The Studio</h3>
-<p>The right-hand dock holds its panels in three groups, each a tab strip. The docks are collapsible, detachable and re-dockable, and the arrangement is remembered — <b>View ▸ Workspace</b> has three built-in arrangements and as many of your own as you save.</p>
+<p>The property panels are in three groups down the <b>right</b> edge, each a tab strip, and the three asset browsers are a fourth group down the <b>left</b>. Groups are collapsible and re-dockable — the <b>&lt;</b> and <b>&gt;</b> on a group's own header move it between the two columns — and the arrangement is remembered: <b>View ▸ Workspace</b> has three built-in arrangements and as many of your own as you save.</p>
 <table>
 <tr><th>Where</th><th>Panels</th></tr>
-<tr><td>Group 1</td><td>Pages · Layers · Preflight</td></tr>
-<tr><td>Group 2</td><td>Character · Paragraph · Text Styles · Fonts · Transform · Align</td></tr>
-<tr><td>Group 3</td><td>Colour · Swatches · Line · Transparency · Styles · Schemes</td></tr>
+<tr><td>Group 1 (right)</td><td>Pages · Layers · Preflight</td></tr>
+<tr><td>Group 2 (right)</td><td>Character · Paragraph · Text Styles · Fonts · Transform · Align</td></tr>
+<tr><td>Group 3 (right)</td><td>Colour · Swatches · Line · Transparency · Styles · Schemes</td></tr>
+<tr><td>Group 4 (left)</td><td>Assets · Gallery · How To</td></tr>
 <tr><td>Bottom dock (Publication)</td><td>Chart Data · Charts · Images</td></tr>
-<tr><td>Assets</td><td>overlay over the canvas, pinnable, 420px</td></tr>
-<tr><td>Gallery</td><td>overlay over the canvas, pinnable, 420px</td></tr>
-<tr><td>How To</td><td>overlay over the canvas, pinnable, 320px</td></tr>
 </table>
-<div class="note"><b>Assets, Gallery and How To open over the canvas</b> rather than in the dock, and each can be pinned. Three browsers each wanting 420px would make the dock too wide for the page. Unpinned, a browser closes once you have inserted something; pinned, it stays — which is what you want when you are placing twenty.</div>
+<div class="note"><b>Assets, Gallery and How To are the left-hand group</b>, and it is there when you first open the application rather than something to drag into place. They are browsers rather than property sheets and each wants 420px, which is more than the right-hand column has — so they have a column of their own, and no property panel is any narrower for it. They stay open until you close them.</div>
 <h2 id="how-do-i">How do I…?</h2>
 <p>The same topics the <b>How To</b> panel carries — <b>Help ▸ How To Panel</b> — where each one also has a <b>Do It</b> button that runs the command it is about.</p>
 <h3>Starting out</h3>
@@ -144,7 +143,7 @@
 <ol>
 <li>Get the publication looking the way you want every one to start.</li>
 <li>File ▸ Save as Template, and give it a name.</li>
-<li>It appears under My Templates in the Startup Assistant.</li>
+<li>It appears on the Startup Assistant's Templates route, under Saved from a Publication.</li>
 </ol>
 <h3>Text</h3>
 <p><b>Flow text through several frames</b></p>
@@ -272,6 +271,7 @@
 <h2 id="assets-templates-and-themes">Assets, templates and themes</h2>
 <p>Everything in the browsers is <b>generated</b> rather than shipped as artwork, which is why an asset arrives as real, editable objects and in <b>your publication's own scheme colours</b> — change the scheme and the asset changes with it.</p>
 <h3>The Asset Browser</h3>
+<p>How many is what PAGEdesigner itself draws. If you own PagePlus or WebPlus and its <b>asset packs</b> are on this machine, their artwork is offered in Graphics, Backgrounds and Picture Frames as well, so those three categories will hold more than the numbers below. Nothing from a pack is part of PAGEdesigner: the artwork stays in your own copy, which is read and never written to. Pictures and My Designs are <i>yours</i>: they list your own folders, so how many is however many you have put there.</p>
 <table>
 <tr><th>Category</th><th>How many</th></tr>
 <tr><td>Pictures</td><td>yours</td></tr>
@@ -288,7 +288,7 @@
 <tr><td>Logos</td><td>8</td></tr>
 <tr><td>Flashes</td><td>8</td></tr>
 <tr><td>Picture Frames</td><td>6</td></tr>
-<tr><td>My Designs</td><td>0</td></tr>
+<tr><td>My Designs</td><td>yours</td></tr>
 </table>
 <h3>Design templates</h3>
 <table>
@@ -756,7 +756,7 @@
 <tr><th>What</th><th>Where</th></tr>
 <tr><td>Settings</td><td><code>$XDG_CONFIG_HOME/justapagecreator/PAGEdesigner.conf</code></td></tr>
 <tr><td>Recovery copies</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/recovery</code></td></tr>
-<tr><td>Your templates</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/templates</code></td></tr>
+<tr><td>Templates saved from a publication</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/templates</code></td></tr>
 <tr><td>My Designs</td><td><code>$XDG_DATA_HOME/justapagecreator/PAGEdesigner/assets/my-designs.json</code></td></tr>
 <tr><td>Bundled typefaces</td><td><code>$XDG_DATA_HOME/fonts/just-a-pagedesigner</code></td></tr>
 </table>

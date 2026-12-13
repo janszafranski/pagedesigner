@@ -37,6 +37,12 @@ enum class Category {
 
 /** Every category, in the tree's order. */
 QVector<Category> categories();
+/** Whether @a category is filled from the user's own files rather than
+ *  generated — the two exceptions above. How many it holds is a fact about one
+ *  machine, so nothing that travels with the source may record a count for it:
+ *  the committed guide once did, and `ctest` then failed for everybody whose
+ *  Pictures folder was not the generating machine's (JAN-261). */
+bool isUserSupplied(Category category);
 QString categoryName(Category category);
 QString categoryToken(Category category);
 Category categoryFromToken(const QString &token, bool *ok = nullptr);

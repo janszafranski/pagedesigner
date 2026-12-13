@@ -63,7 +63,7 @@ rendering its own content — a font list showing each face in that face, a styl
 list showing each style formatted — and a `combo` that renders its rows in the
 chrome font is a different control, not a styling detail.
 
-**Panel controls.** Panels get six more, because a 272px-wide body can hold
+**Panel controls.** Panels get six more, because a 320px-wide body can hold
 two-dimensional controls a 32px row cannot. They are panel-only: none of them
 may appear on a toolbar.
 
@@ -80,7 +80,7 @@ may appear on a toolbar.
 | `compound` | a named cluster of the above whose internal layout is specified where it is used | per use |
 
 `check` and `seg` exist so that a boolean or a short word-choice inside a
-272px panel is not forced to invent a glyph. A `tgl` and a `radio` on a toolbar
+320px panel is not forced to invent a glyph. A `tgl` and a `radio` on a toolbar
 must be iconic because there is no room for a label; in a panel there is, and
 "Keep With Next" as a checkbox is clearer than any 16px drawing of the idea.
 Neither may appear on a toolbar.
@@ -122,7 +122,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ▣ just a… PAGEdesigner — untitled-1.pagc                      ─  □  ✕       │ 30  title bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 24  menu bar
+│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 48  menu bar
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ [new][open][save]│[pdf][print][preview]│[cut][copy][paste]│[undo][redo]│[⌕] │ 32  Standard
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -131,7 +131,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 │ CONTEXT TOOLBAR — swaps completely per selection type, then per active tool  │ 32  context toolbar
 ├────┬────────────────────────────────────────────────────────┬────────────────┤
 │    │ ░░░░░░░░░░░░░░░ horizontal ruler ░░░░░░░░░░░░░░░░░░░░░ │ ╔════════════╗ │ 20  ruler
-│ ▣  ├──┬─────────────────────────────────────────────────────┤ ║ Pages │Lay…║ │ 24  tab strip
+│ ▣  ├──┬─────────────────────────────────────────────────────┤ ║ Pages │Lay…║ │ 28  tab strip
 │ ▣▸ │▓▓│                                                     │ ╟────────────╢ │
 │ ▣  │▓▓│   ┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐  bleed      │ ║  group 1   ║ │
 │ ▣  │▓▓│   │ ┌───────────────────────────────┐ │             │ ╚════════════╝ │
@@ -148,11 +148,11 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ├────┴──┴─────────────────────────────────────────────────────┴────────────────┤
 │ ═════════════════ bottom dock grip (collapsed) ══════════════════════════════│ 12
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 24  status bar
+│ Pointer │ ⌖ 142.0, 88.5 mm │ Master A │ ◀◀ ◀ 1/12 ▶ ▶▶ + │ ⊞⌶⌁ │ ⊖─●─⊕ 100%▾ │ 28  status bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 22  hint bar
+│ Click to select an object. Drag a handle to resize; Shift keeps proportions.  │ 26  hint bar
 └──────────────────────────────────────────────────────────────────────────────┘
-  34      20                                                        272
+  34      20                                                        320
 tool rail v.ruler                                                 Studio dock
 ```
 
@@ -161,7 +161,7 @@ tool rail v.ruler                                                 Studio dock
 | Region | Size | Resizable | Collapsible | Notes |
 | --- | --- | --- | --- | --- |
 | Title bar | 30 h | — | — | frameless; grows to 56 to host the Publications tab strip when more than one publication is open |
-| Menu bar | 24 h | — | — | |
+| Menu bar | 48 h | — | — | double height (JAN-461); items centred in it |
 | Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | |
 | Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned |
 | Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned |
@@ -170,10 +170,10 @@ tool rail v.ruler                                                 Studio dock
 | Horizontal ruler | 20 h | — | yes (Ctrl+R) | |
 | Vertical ruler | 20 w | — | yes (Ctrl+R) | |
 | Canvas | flex | — | — | min 320×240 before the dock is forced to collapse |
-| Studio dock | 272 w | 220–480 | yes → 26 rail | right edge |
+| Studio dock | 320 w | 260–480 | yes → 26 rail | right edge; 272 until JAN-461, where four 14px tab labels stopped fitting |
 | Bottom dock | 148 h | 96 – 50% of canvas | yes → 12 grip | hosts Chart Data and the WritePlus preview |
-| Status bar | 24 h | — | no | |
-| Hint bar | 22 h | — | yes (Tools ▸ Options) | |
+| Status bar | 28 h | — | no | |
+| Hint bar | 26 h | — | yes (Tools ▸ Options) | |
 
 Minimum window **1024 × 700**. At 1280 × 800 the canvas viewport is
 **974 × 582** with the bottom dock collapsed, which shows an A4 portrait page
@@ -198,8 +198,8 @@ some of them do not.
 
 ## 3. Menu bar
 
-24px tall, 11px text, 8px horizontal padding per item. Alt-accelerators on the
-underlined letter. Menus are 24px rows with a 20px left gutter for the
+48px tall, 14px text, 8px horizontal padding per item. Alt-accelerators on the
+underlined letter. Menus are 28px rows with a 24px left gutter for the
 check/icon column and right-aligned shortcut text in `--text-muted`.
 
 Read the Contents column as a `·`-separated sequence. `—` is a separator.
@@ -1322,15 +1322,40 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 
 ### 11.1 Structure
 
-272px wide at the right edge, between the context toolbar and the status bar.
-Three stacked **groups**, each with its own 24px tab strip and its own body.
-A group's height is user-draggable; group 3 takes the remainder.
+320px wide at the right edge, between the context toolbar and the status bar.
+Three stacked **groups** there, each with its own 28px tab strip and its own
+body. A group's height is user-draggable; group 3 takes the remainder.
 
-| Group | Default height | Tabs |
-| --- | --- | --- |
-| **Group 1** | 212px | Pages · Layers · Preflight |
-| **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align |
-| **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes |
+**Group 4 is a column of its own down the left edge**, holding the three asset
+browsers. Jan has asked for it by name and repeatedly — *"the `<` icon on the
+tab's blocks to move said block to the left tab... which should already be there
+with assets on it"* (JAN-509, and the same sentence on JAN-507 and JAN-443). It
+is not a fourth stacked group in the right-hand column and it is not an overlay:
+it is the **left dock area**, which §12.4's `<` has been able to move a group
+into since JAN-504 and which until now nothing was ever put in — which is why he
+kept writing "the (still not there) left tab".
+
+It reverses §16.7, and the answer to §16.7's own objection is the side. That
+decision was that three browsers wanting 400px each cannot live in the Studio
+dock without making it too wide for the canvas, and it is still true of the
+*right-hand* column: group 4's width comes off the canvas's left edge and none
+of groups 1–3 gets narrower for it.
+
+| Group | Default height | Tabs | Side |
+| --- | --- | --- | --- |
+| **Group 1** | 212px | Pages · Layers · Preflight | right |
+| **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right |
+| **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes | right |
+| **Group 4** | flex, min 180px | Assets · Gallery · How To | left |
+
+**Group 1, 2, 3 and 4 are how this document refers to them, not what they are
+called on screen.** A group's header names the panels it is holding — "Pages ·
+Layers · Preflight" — taken from its own tab strip and recomputed when that
+changes, so closing Preflight from View ▸ Studio drops it from the header and a
+group with nothing left in it reads "No panels". As many whole names as fit, in
+strip order, with `+n` for the rest; never a name cut mid-word. The numbers
+survive as the groups' identity, which is what the saved layouts of §12.5 and
+the object names are keyed on (JAN-453).
 
 The **bottom dock** is 148px tall across the canvas width, collapsed to its
 12px grip by default:
@@ -1339,21 +1364,21 @@ The **bottom dock** is 148px tall across the canvas width, collapsed to its
 | --- | --- | --- |
 | **Publication** | Chart Data · Charts · Images | collapsed |
 
-Three panels live on the Studio's own 26px rail instead of in a group, because
-each is a browser that wants more than 272px and is used in bursts rather than
-continuously:
+Three of the panels are browsers rather than property sheets, and each wants
+more than the 320px the right-hand column has. They are group 4's tabs, and
+the widest of them is what sets that column's width:
 
 | Panel | Opens as | Default width |
 | --- | --- | --- |
-| **Assets** | overlay over the canvas, pinnable | 420px |
-| **Gallery** | overlay over the canvas, pinnable | 420px |
-| **How To** | overlay over the canvas, pinnable | 320px |
+| **Assets** | a tab of group 4, down the left edge | 420px |
+| **Gallery** | a tab of group 4, down the left edge | 420px |
+| **How To** | a tab of group 4, down the left edge | 320px |
 
 21 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
 
 ### 11.2 Tab strip
 
-- 24px tall, `--surface-sunken`. Tabs are icon-plus-label at 272px and
+- 28px tall, `--surface-sunken`. Tabs are icon-plus-label at 320px and
   icon-only below 240px.
 - The current tab is `--surface-panel` with no bottom border, so it reads as
   continuous with the body beneath it.
@@ -1679,7 +1704,7 @@ Three buttons that swap the panel body, exactly as the guide describes
 | Extract | `btn` | |
 | Report | `btn` | the embedded/linked report (parity §G) |
 
-#### Assets — rail overlay, 420px
+#### Assets — group 4, 420px
 
 The Asset Browser (x9. 36).
 
@@ -1696,7 +1721,7 @@ The Asset Browser (x9. 36).
 | Insert | `btn` | drag onto the page also works |
 | Cell Size | `drop` | Small, Medium, Large |
 
-#### Gallery — rail overlay, 420px
+#### Gallery — group 4, 420px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1707,7 +1732,7 @@ The Asset Browser (x9. 36).
 | Add Your Own | `btn` | |
 | Delete | `btn` | |
 
-#### How To — rail overlay, 320px
+#### How To — group 4, 320px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1789,19 +1814,74 @@ layout:
 | --- | --- |
 | **Tabbed** | in a Studio group or the bottom dock, sharing a tab strip |
 | **Docked solo** | its own group in the Studio, its own full-width strip |
-| **Floating** | a top-level window, `--shadow-float`, always above the main window, resizable to its own minimum |
-| **Rail** | collapsed to a 26px rail button; clicking opens it as an overlay over the canvas, with a pin button that converts it to Docked solo |
+| **Floating** | a frameless panel laid **over the canvas area**, `--shadow-float`, resizable from any edge to its own minimum of 180×140 |
+| **Rail** | collapsed to a 26px rail button; clicking opens it. **Cancelled by JAN-509** — the only three panels that were ever in this state are §11.1's group 4 now, so nothing is in it and no panel can enter it |
 
-### 12.2 Dragging
+**Floating is a child widget, not a top-level window** — amended, and this is
+the amendment (JAN-333, after JAN-269 on GRAPHICartist). It used to read "a
+top-level window, always above the main window", which cannot be built on
+Wayland: a client is not allowed to position its own toplevels. Qt accepts
+`move()` and `setGeometry()` on one, applies the size, silently drops the
+position and reports success — so every frame of a title-bar drag worked and
+nothing on screen moved. Worse, a new toplevel with no compositor float rule is
+*tiled*: on Jan's Hyprland, tearing a panel off shoved the publication window
+aside, parked the panel beside it, and left a title bar that could not be
+dragged a pixel. `QDockWidget::DockWidgetFloatable` is therefore off across the
+whole window, and §12.1's float is a frameless child of the canvas area
+instead — where `move()` is Qt's own arithmetic and owes the compositor nothing.
+`app/src/ui/StudioDock.h` is the implementation and carries the measurement.
 
-- Drag a tab or a floating panel's title bar to move it.
-- Drop zones highlight with a 2px `--accent` band: a group's tab strip
-  (re-tab), the seam between two groups (new group), the dock's outer edge
-  (new group at that end), the bottom dock, or anywhere else (float).
-- A drop that would leave a group with no tabs removes the group and
-  redistributes its height to its neighbours.
-- `Esc` during a drag cancels it and the panel returns.
-- A panel dragged onto the canvas floats at the pointer, not centred.
+The Rail state above was built the same way for the same reason, and JAN-509
+has since emptied it: Assets, Gallery and How To are tabs of §11.1's group 4
+down the left edge, so the float is the only one of the four states that is a
+frameless child of the canvas area. §16.7 carries that decision and what it
+gave up.
+
+### 12.2 Moving a group — and the tear-off, which is cancelled
+
+**A Studio group's title bar is not a drag handle. There is no tear-off.** This
+is Jan's own decision, taken on JAN-443 at 09:11 UTC on 12 December 2026 while
+closing JAN-361, and it replaces the clause this section used to hold:
+
+> I am fed up with this. Forget it and stop the 'tear off' feature... just leave
+> it at the 'float' icon and implenent the \< icon to move the block to the left
+> tab
+
+So the Studio's docks carry `QDockWidget::NoDockWidgetFeatures` (JAN-504).
+`DockWidgetMovable` **is** the tear-off: Qt gates the title-bar drag, the ghost
+outline and double-click-to-float on that one flag, and dropping it takes all
+three. A press on a group's title bar now does nothing at all.
+
+What is left is two buttons, on the group's own title bar (§12.3's bar):
+
+- **`<` / `>` — the side.** It moves the whole block, the group and every tab in
+  it, between the two Studio columns. On the right it reads `<` and sends the
+  block to the left column; on the left it reads `>` and sends it back. The
+  glyph reads the side it would take you to, the way the chevron reads the state
+  it would take you to. Both columns were already allowed areas, so this needed
+  a button and an `addDockWidget()` and no new docking support.
+- **Float.** Unchanged — §12.1's frameless child of the canvas area.
+
+The side is part of §12.5's saved layout, carried by the docks' own names
+(`studio:<group>`), and `tst_window`'s
+`theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn` checks the round trip
+rather than assuming it.
+
+A block that changes column **joins** that column; it does not tab itself onto
+whatever is already there. §11.1 stacks the Studio's groups down a column and
+Jan calls that column "the right tab" (JAN-361: *"the black gaps between the
+sections on the right tab"*), so "the left tab" above is the left **column** —
+and a block that tabbed itself on landing would mean `<` then `>` left his three
+sections as two plus a tab of one of them. The same button pressed twice has to
+put the window back.
+
+**Floated-panel placement on Wayland is closed, not outstanding.** If a panel
+floated with the Float button appears centre-screen and cannot be dragged, that
+is the accepted behaviour; §12.1 carries the measurement of why a client cannot
+do better, and the `<` button above is the supported way to move a block.
+
+Dragging a *tab* within a group's strip is untouched: that is `QTabBar`'s own
+reorder and it never involved a dock feature.
 
 ### 12.3 Collapse
 
@@ -1812,6 +1892,23 @@ layout:
   name so a collapsed dock is not anonymous.
 - A collapsed Studio still responds to View ▸ Studio ▸ *panel*: the dock
   expands and brings that panel forward.
+
+**Each group also carries its own chevron, on its own title bar** — `^` while
+the section is open, `v` while it is shrunk, the same button in the same place
+(JAN-333, after JAN-270). Three things are being fixed by that one sentence.
+Double-clicking the tab strip was the only gesture the clause above offered and
+nothing on screen advertises it. The chevron cannot go in the panel *header*,
+because the header is what a collapse hides, and a toggle that disappears at
+the moment it would read "expand" is a one-way button. And the icon has to
+*flip* rather than stay put, because a chevron that means "shrink" and a
+chevron that means "open again" are two states of one control.
+
+The title bar that carries it is ours and not `QDockWidget`'s stock one, which
+is also where §12.1's **Float** button, §12.2's **`<` / `>`** and the group's
+**Close** button now live. The Studio's docks hold no stock dock features at
+all: `DockWidgetFloatable` and `DockWidgetClosable` because their buttons are on
+the bar this replaces and the first of them is the JAN-269 fault, and
+`DockWidgetMovable` because it is the tear-off Jan cancelled (§12.2).
 
 ### 12.4 Resize
 
@@ -1824,16 +1921,79 @@ layout:
 
 ### 12.5 Saved layouts
 
-A workspace layout records: group composition and order, each group's height,
-the dock width, which tab is current in each group, panel states, floating
-panel geometry, toolbar visibility, the Tools rail's flyout defaults, and the
-hint and status bar visibility. It does **not** record zoom, page, measurement
+A workspace layout records: group composition and order, **which column each
+group is in** (§12.2's side), each group's height, the dock width, which tab is
+current in each group, panel states, floating panel geometry, toolbar
+visibility, the Tools rail's flyout defaults, and the hint and status bar
+visibility. It does **not** record zoom, page, measurement
 unit or publication scale — those belong to the publication (x5. 25).
 
 Three layouts ship: **Default**, **Typography** (group 2 expanded, Character
 and Paragraph solo, Pages collapsed to rail) and **Layout** (Pages solo and
 tall, Transform and Align in group 2, text panels on the rail). View ▸
 Workspace ▸ Save Layout adds the user's own.
+
+### 12.6 A group has a visible edge
+
+Each Studio group is drawn inside a `--region-seam` band of `--border-hard` —
+4px of flat joinery, black on a dark scheme and a mid tone of the scheme's own
+on a light one — and the seam the dock layout drags between two of them is the
+same band, going `--accent` under the pointer to say it is grabbable.
+
+**This is a deliberate exception to the flat look's "no border anywhere in the
+ladder"** (`app/src/app/Flat.h`, JAN-204's flat spec). It is recorded here
+rather than argued again each time it comes up: Jan has asked four times for an
+edge he could see round a panel, and tone alone was not telling two stacked
+panels apart on his scheme.
+
+The first three answers tried to honour the ladder, drawing the edge as a 1px
+`--border-subtle` hairline (JAN-270). **That is what JAN-461 rejected**, with
+the screenshot marked up: a tone step is two or three L*, and a 1px line of it
+across a 272px panel, against a near-black desk, is not an edge. The exception
+is now an exception to the ladder as well as to the rule — `--border-hard` sits
+off the end of it rather than on a rung — and it is bounded by being
+*structural*: a seam separates two **regions** of the window, and only the
+Studio groups, the menu bar's underside, the canvas surround and the things that
+float over them have one.
+
+**The icon bars do not, since JAN-503**: *"remove the lines around the icon
+bars... these are not part of a flat ui"*. A `QToolBar` used to cut a `--seam`
+under itself and the Tools rail a `--region-seam` down its right-hand edge, and
+on Jan's scheme those are near-black rules laid across grey bars — a drawn line
+where the rule above says a tone step belongs. What separates a bar from the
+menu above it is now `--surface-toolbar` against `--surface-chrome` alone, which
+`theIconBarsAreTheirOwnSurface` holds at or above `Flat::ToneMinDL`; what
+separates the bottom bar and the rail from the work is JAN-361's `--region-cap`,
+the band of `#canvasArea`'s own `--border-hard` that Jan asked for by name. The
+rail's border was a second 4px statement of that same edge.
+
+No control has a border; `--border`, `--border-subtle` and
+`--border-strong` are unchanged and still inside the ladder the flat guard
+measures (`app/tests/tst_theme.cpp`, `chromeHasNoGradient`), and since JAN-461's
+second pass nothing in `app.qss` draws them as a line at rest —
+`noControlIsOutlinedAtRest` is what holds that.
+
+**Off the ladder is not the same as black**, and the second pass is where that
+was settled. The band was a literal `#000000` in both themes for one release,
+which is right on Jan's near-black scheme and is the old-fashioned look on a
+light one: black joinery on near-white chrome is an *outlined* window, which is
+the thing this whole specification is a rejection of. So the band is `SeamMinDL`
+below the chrome, away from the paper — on a dark scheme there is no headroom
+that way and it stays `#000000`, unchanged; on a light one it lands on a mid
+tone carrying the scheme's own hue. `Flat::seamColour` is the run-time half and
+`--border-hard`'s two values in the borders table of `docs/DESIGN-TOKENS.md`
+are the static one.
+
+What makes the band legible rather than a hole is the desk: on a dark scheme the
+pasteboard is lifted to a dark grey and is no longer the scheme's near-black,
+enforced at run time by `Flat::SeamMinDL`. On a light one the desk is already
+pinned near the paper by the page edge, so it is the band that moves instead.
+Only one of the two can be paid on any one scheme; `Flat::SeamReadDL` is what
+has to hold on both, and `theDeskIsMeasuredAgainstThePage` measures it.
+
+Qt reserves no layout space for a stylesheet border on a `QDockWidget`, so the
+band is drawn on a wrapper inside it (`#dockGroup`) which carries the matching
+margin. The same spelling is used for a float.
 
 ---
 
@@ -1996,7 +2156,7 @@ phase.
 
 | # | Window | Opened from | Phase | Shape |
 | --- | --- | --- | --- | --- |
-| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14) |
+| 14.1 | Startup Assistant | launch, File ▸ Startup Assistant, Help ▸ Welcome Screen | P9 | full-window; Open / New Publication / Templates / My Templates / Learn / News, and a keyword search across publication names, page sizes and template names (x9. 14). *My Templates* is the Python app's sixth route rather than X9's: a folder the user points somewhere himself, shown as his own folder tree, with unset, missing and empty each saying so (JAN-285) |
 | 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, **publication scale**, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
@@ -2084,6 +2244,84 @@ An imposition that cannot be done replaces the sheet count with the reason, so
 that "3 × 3 of this page does not fit the sheet" is not shown as an empty
 preview.
 
+**§14.1's "full-window" is a surface in the window, not a window — amended, and
+this is the amendment (JAN-452).** §14.1's Shape column says
+"full-window", and Qt's answer to that — a modal `QDialog` parented on the
+publication window — is the one placement a Wayland client cannot argue with.
+It is the same wall §12.1's float hit above, so read that note first: a client
+is not allowed to position its own toplevels, `move()` is accepted and silently
+dropped, and the compositor centres a transient on its parent. The consequence
+Jan reported is that **every cold start opened the welcome screen dead centre
+over the page**, and no amount of geometry code shifted it — the two complaints
+are one cause, which is why the tear-off on JAN-361 and the welcome screen here
+are fixed in the same place rather than twice.
+
+So the Assistant is handed to the same `FloatingPanel` host §12.1's float uses:
+a frameless child of the canvas area, moved and resized by its own title bar,
+where the position is Qt's own arithmetic. Three things follow from it.
+
+- **Where it opens.** `StartupAssistant::placeCentred()` puts it in the
+  **middle of the canvas area**, at the size it asks for or the room there is,
+  whichever is smaller.
+
+  *This line is JAN-509 reversing JAN-452's, and the reversal is Jan's own.*
+  JAN-452 read this section as "never centred", and `placeClearOfPage()`
+  measured the four strips around the page, took the roomiest, and fell back to
+  the top left when none would hold it. He has now looked at that result: *"I
+  noticed the welcome popup isnt centred any more. Don't like it. Put it back
+  in the centre."* The later instruction wins, and the strip arithmetic is gone
+  rather than left in the file unused.
+
+  What JAN-452 was *right* about is below and stays — and it is the half that
+  makes this line keepable at all. The Assistant is a child surface, not a
+  toplevel. The centring he objected to on 11 Dec was **Hyprland's**, applied
+  to a transient and not ours to decline; this one is Qt arithmetic inside a
+  widget we own. Asking for the centre and being given the centre are only the
+  same thing because of that change, which is why reversing the placement does
+  not reverse the fix.
+- **Where it stays.** The place he puts it is remembered in
+  `App::Session::assistantPlace()` and restored on the next launch, clamped to
+  the canvas area as it is then. Only a place he chose is written: saving the
+  computed default back would freeze it against a window of a different size.
+- **Modality is ours.** `setWindowModality()` does nothing for a widget that is
+  not a window, so the input the Assistant should be swallowing is swallowed by
+  an application event filter scoped to the publication window
+  (`SurfaceModality` in `ui/MainWindowApp.cpp`). Scoped on purpose: a file
+  dialog it opens, a combo box popup and a message box are each a window of
+  their own and have to keep answering.
+
+The wordmark is re-scaled on every resize rather than fixed at the width the
+constructor used, because a banner that keeps its launch width holds the whole
+surface open at that width and leaves it nowhere narrow to be put. It is also
+`QSizePolicy::Ignored` horizontally, and that is not belt-and-braces: a QLabel
+carrying a pixmap answers `minimumSizeHint()` with the *pixmap's* size and a
+layout takes the larger of that and `minimumSize`, so clearing the minimum
+width alone left the Assistant with a layout minimum of 958 × 763 — its whole
+width, held open by its own banner.
+
+**And the window is not its final size when the Assistant opens, which is the
+part that actually bit.** `main()` calls `showStartupAssistant()` straight
+after `show()`, and a Wayland toplevel has no real geometry until the
+compositor has configured it a few frames later. Measured on Jan's Hyprland:
+the canvas area was **963 × 791** when the placement ran and **1555 × 885** by
+the time he saw it. Against the smaller one nothing is tall enough for the
+Assistant's minimum, so the placement fell back to the top-left corner exactly
+as specified — and then the window grew and left it sitting over the page, the
+original complaint wearing a different hat. The arithmetic was right and the
+question was asked too early. So the default is recomputed on every host
+resize, and stops being recomputed the moment the surface is where *he* put it
+rather than where we put it (`WelcomePlacement` in `ui/MainWindowApp.cpp`).
+
+**That recomputation is also what makes JAN-509's centre a centre.** Centre of
+963 × 791 is not centre of 1555 × 885, so a middle worked out once — before the
+compositor configures the toplevel — leaves the surface up and to the left of
+the middle, which is as off-centre as the placement it replaced and would read
+to Jan as nothing having changed.
+
+The general form of that, worth keeping: **a geometry read during startup on
+Wayland is a guess.** Anything that measures the window to decide a placement
+has to be prepared to be asked again.
+
 ---
 
 ## 15. High-DPI and scaling
@@ -2145,7 +2383,7 @@ a faithful page-layout application should too.
 
 JAN-166 lists both among the Studio panels. In the guides they are a dialog
 reached from the Tools menu (x5. 19, 162) and they behave like dialogs — a
-long modal task, run occasionally, needing more than 272px. They are specified
+long modal task, run occasionally, needing more than 320px. They are specified
 as §14.4 and §14.20. If either should be a panel, it is a small change to
 §11.1 and a note on the umbrella task; it is called out here so the
 difference from the issue text is deliberate and visible rather than an
@@ -2158,12 +2396,26 @@ shapes he uses, the geometry is already written in code we may lift
 (`docs/CLEAN-ROOM.md`), and 24 fills four gallery rows exactly. Shapes can be
 added to the table without touching this spec.
 
-### 16.7 Rail overlay for Assets, Gallery and How To
+### 16.7 A left-hand column for Assets, Gallery and How To
 
-Three browsers that each want 320–420px cannot live in a 272px dock without
-making the dock too wide for the canvas. They open as pinnable overlays
-instead — the same decision GRAPHICartist made for its Images panel, for the
-same reason.
+Three browsers that each want 400px and up cannot live in the Studio dock
+without making it too wide for the canvas. **They are a column of their own
+down the left edge** — §11.1's group 4 — and not tabs of groups 1–3.
+
+This entry used to read "they open as pinnable overlays instead — the same
+decision GRAPHICartist made for its Images panel, for the same reason", and
+JAN-509 is Jan rejecting that: *"the left tab... which should already be there
+with assets on it"*, asked for a fourth time. The reasoning above survives
+intact and is in fact what picks the side: what cannot afford 420px is the
+**right-hand** column, which is pinned at `--region-studio` between the canvas
+and the window edge. The left dock area is empty, the `<` of §12.4 already
+moves a group into it, and 420px taken off the canvas's left is 420px no
+property panel loses.
+
+What is given up with the overlay is the **pin**, and nothing replaces it
+because nothing has to: pinning existed to answer "does this panel stay after
+you insert something", and a docked tab stays until it is closed. An overlay
+that covered the page was also the thing making the question worth asking.
 
 ### 16.8 What this spec deliberately does not include
 

@@ -2,6 +2,7 @@
 
 #include "../IconLoader.h"
 #include "../Tokens.h"
+#include "../app/Build.h"
 #include "../app/DesktopTheme.h"
 #include "../app/Options.h"
 #include "../app/Session.h"
@@ -13,6 +14,7 @@
 #include "CanvasView.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
+#include "AppDialogs.h"
 #include "AssetPanels.h"
 #include "Dialogs.h"
 #include <QColorDialog>
@@ -31,6 +33,7 @@
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
+#include "StudioDock.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -217,6 +220,21 @@ QWidget *widgetForControl(const UiSpec::Control &c, QWidget *parent)
     return w;
 }
 
+/** The dock group @a w sits in, or null.
+ *
+ *  An *ancestor* walk and not `parentWidget()`: a Studio tab strip is a
+ *  grandchild of its dock now — it hangs inside the `#dockGroup` wrapper that
+ *  JAN-270's hairline is drawn on — and a floating panel has no dock ancestor
+ *  at all, which is the right answer rather than a miss. */
+QDockWidget *dockHolding(QWidget *w)
+{
+    for (QWidget *p = w; p; p = p->parentWidget()) {
+        if (auto *dock = qobject_cast<QDockWidget *>(p))
+            return dock;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -233,9 +251,10 @@ MainWindow::MainWindow(QWidget *parent)
     buildToolsRail();
     buildStudio();
     buildStatusBar();
-    // §16.7's three browsers lie over the canvas area, so they are built after
-    // it and after the Studio they are deliberately not in.
-    buildRailOverlays();
+    // §11.1 group 4's three browsers are built by buildStudio() with the other
+    // eighteen panels; only their wiring waits until here, because it reaches
+    // for actions and dialogs the menus above have just created (JAN-509).
+    wireAssetPanels();
 
     connectActions();
     markUnimplemented();
@@ -427,6 +446,19 @@ void MainWindow::buildMenus()
         }
     }
 
+    // The appearance toggle, at the far end of the bar (JAN-461). A corner
+    // widget rather than an item after a stretch, because a menu bar has no
+    // stretch to put one after: `setCornerWidget` is the only way Qt gives you
+    // the right-hand end of this bar, and it is the end Jan asked for.
+    //
+    // Set once. `buildMenus` runs again whenever the menus are rebuilt, and a
+    // second toggle would be a second button each time — so the existing one is
+    // kept rather than replaced. It is the same control either way.
+    if (!menuBar()->cornerWidget(Qt::TopRightCorner)) {
+        menuBar()->setCornerWidget(DesktopTheme::appearanceToggle(menuBar()),
+                                   Qt::TopRightCorner);
+    }
+
     // Last, and after every menu exists: the bar has to be re-stated once the
     // style has finished polishing it. See `DesktopTheme::applyToMenuBar` —
     // Jan's `darkly` pins its own palette onto the bar `QMainWindow` builds,
@@ -589,8 +621,11 @@ void MainWindow::refreshPublicationsToolbar()
     if (auto *chooser = qobject_cast<QComboBox *>(find("Publication"))) {
         const QSignalBlocker block(chooser);
         chooser->clear();
+        // The document, not the window title: the title ends in the
+        // application name, and a chooser whose every row ends in the same
+        // fourteen words hides the one part that differs (JAN-474).
         for (MainWindow *window : windows)
-            chooser->addItem(window->windowTitle());
+            chooser->addItem(window->documentLabel());
         chooser->setCurrentIndex(windows.indexOf(this));
     }
     // Disabled with one publication open, which is the honest state of a
@@ -1334,7 +1369,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Paper Size"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
             return true;
         }
@@ -1349,7 +1384,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_publication->setSetup(setup);
                 m_undo->commit(QStringLiteral("Page Orientation"));
                 m_undo->breakMerge();
-                m_canvas->zoomToFitPage();
+                m_canvas->zoomToDefault();
             });
         }
         if (label == QLatin1String("Measurement Unit")) {
@@ -1781,6 +1816,29 @@ void MainWindow::buildToolsRail()
     m_toolsRail->setFixedWidth(Tokens::px(QStringLiteral("region-tools"), 34));
     m_toolsRail->setIconSize(QSize(Tokens::px(QStringLiteral("icon"), 16),
                                    Tokens::px(QStringLiteral("icon"), 16)));
+    // *"drop the left side icons a bit so they dont run into the horizontal
+    // icons"* — the rail's first tool sat eight pixels under the context
+    // toolbar's last one, which on a column of icons under a row of icons is
+    // not a gap, it is a corner.
+    //
+    // Here and not in `app.qss`, because a QToolBar does not honour a
+    // stylesheet `padding` for its layout at all: QToolBarLayout takes its
+    // margins from PM_ToolBarItemMargin and PM_ToolBarFrameWidth and never asks
+    // the sheet. Measured rather than assumed — the sheet was set to a
+    // deliberate `padding: 40px 0 8px 0` and the first tool did not move by one
+    // pixel.
+    //
+    // A spacer and not `layout()->setContentsMargins`, which was the second
+    // thing tried and the second thing measured: QToolBarLayout derives all
+    // four margins from those same style metrics, so setting the top also
+    // replaces the two the style had computed either side, and the rail's
+    // icons went flush to its left edge. A blank first item moves the column
+    // down and says nothing about the other three.
+    auto *railGap = new QWidget(m_toolsRail);
+    railGap->setObjectName(QStringLiteral("toolsRailGap"));
+    railGap->setFixedHeight(Tokens::px(QStringLiteral("space-4"), 8));
+    railGap->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_toolsRail->addWidget(railGap);
 
     // The tools this phase implements. The rest are on the rail — the rail is
     // the specified rail — but disabled with the phase that brings them.
@@ -1850,7 +1908,23 @@ void MainWindow::buildToolsRail()
                 connect(a, &QAction::triggered, this, [this, memberId] { setTool(memberId); });
             }
             b->setMenu(menu);
-            b->setPopupMode(QToolButton::DelayedPopup);
+            // JAN-509, and `DelayedPopup` was the whole of what was wrong. Jan
+            // has asked three times for *"the left icons that have flyouts to
+            // ACTUALLY HAVE FLYOUTS"*, and every member of every flyout has
+            // been built and wired from here the entire time — including this
+            // slot's 24 live Smart Shapes. What he could not do was open one:
+            // `DelayedPopup` shows a menu only after a press-and-hold and draws
+            // **no indicator at all**, so the button looked like the plain ones
+            // beside it and a click just picked the tool.
+            //
+            // `MenuButtonPopup` splits it in two without changing either half's
+            // behaviour: the icon keeps the `clicked` connect below and stays
+            // click-to-pick, and the arrow section is a flyout that opens on one
+            // click and can be *seen* to be there. It is also how PagePlus drew
+            // it. `ModernStyle::pixelMetric` gives the arrow the button's own
+            // padding so the icon still draws at `--icon` in a rail whose width
+            // is pinned.
+            b->setPopupMode(QToolButton::MenuButtonPopup);
         }
 
         const QString id = slot.id;
@@ -1933,8 +2007,32 @@ void MainWindow::buildStudio()
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("studio:%1").arg(group.group));
         dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
-        dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
-                          | QDockWidget::DockWidgetClosable);
+        // **No stock dock features at all, and that is the whole of JAN-504.**
+        //
+        // `DockWidgetFloatable` was already off: it makes a torn-off group a
+        // *desktop window*, and a Wayland client cannot position one of those —
+        // Hyprland tiled it beside the publication and its title bar could not
+        // be dragged a pixel (JAN-269). §12.1's float is `StudioDock`'s own
+        // instead, a frameless child of the canvas area, which is Qt's
+        // arithmetic and owes the compositor nothing. `DockWidgetClosable` was
+        // off because the stock close box lives on the stock title bar and
+        // `StudioDock` replaces that bar; the replacement carries Close itself
+        // (JAN-270).
+        //
+        // `DockWidgetMovable` goes now. It is the **tear-off**: the feature that
+        // lets the title bar be dragged, and the one Jan has been fighting ever
+        // since — *"I am fed up with this. Forget it and stop the 'tear off'
+        // feature... just leave it at the 'float' icon and implenent the \<
+        // icon to move the block to the left tab"* (JAN-443, closing JAN-361).
+        // Dropping it takes the drag, the ghost outline and the
+        // double-click-to-float with it, because Qt gates all three on this one
+        // flag — so a press on a group's title bar now does nothing at all.
+        //
+        // The left column stays allowed above, because it is still reachable:
+        // `StudioDock::setSide()` is the `<` Jan asked for, and
+        // `addDockWidget()` has never needed a feature flag to move a dock the
+        // mouse no longer can.
+        dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
 
         auto *tabs = new QTabWidget(dock);
         tabs->setTabPosition(QTabWidget::North);
@@ -2058,6 +2156,21 @@ void MainWindow::buildStudio()
                 connect(m_schemesPanel, &SchemesPanel::editSchemeRequested, this,
                         [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
                 built = m_schemesPanel;
+            } else if (name == QLatin1String("Assets")) {
+                // §11.1's group 4, which is JAN-509's left-hand column. These
+                // three are *constructed* here, with the other eighteen, and
+                // wired in `wireAssetPanels()` after the window has its menus:
+                // their connects reach for actions and dialogs that do not
+                // exist yet at this point in the constructor. That is the only
+                // reason the wiring is not inline like every branch above it.
+                m_assetsPanel = new AssetsPanel(tabs);
+                built = m_assetsPanel;
+            } else if (name == QLatin1String("Gallery")) {
+                m_galleryPanel = new GalleryPanel(tabs);
+                built = m_galleryPanel;
+            } else if (name == QLatin1String("How To")) {
+                m_howToPanel = new HowToPanel(tabs);
+                built = m_howToPanel;
             }
             if (!built) {
                 auto *page = new QWidget(tabs);
@@ -2099,7 +2212,7 @@ void MainWindow::buildStudio()
             // clipping. That is the ghost rows the panel above paints over the
             // panel below (JAN-200). It is also what keeps a long form — every
             // line property, every channel of a colour model — from making the
-            // Studio wider than §11.1's 272px.
+            // Studio wider than §11.1's `--region-studio`.
             auto *scroll = new QScrollArea(tabs);
             scroll->setWidget(built);
             scroll->setWidgetResizable(true);
@@ -2116,8 +2229,44 @@ void MainWindow::buildStudio()
             rememberPanelSite(panel, name, scroll, tabs, index);
         }
 
-        dock->setWidget(tabs);
-        addDockWidget(Qt::RightDockWidgetArea, dock);
+        // The tab strip in a wrapper rather than straight into the dock, so
+        // JAN-270's edge has something to be drawn on: Qt reserves no layout
+        // space for a stylesheet border on a QDockWidget, and a border with no
+        // space reserved for it is painted over by the first child.
+        // `app.qss`'s `#dockGroup` is the paint; the margin here is the room.
+        // A visible edge round a panel is a deliberate exception to the flat
+        // look's "no border anywhere in the ladder" — Jan has now asked for one
+        // four times, and JAN-461 is the ask that said what was wrong with the
+        // first three: a hairline of a tone step is not an edge. It is
+        // `--region-seam` of the icon bars' own grey now — JAN-361, where he
+        // asked for the dock's borders and the bars to match — and the
+        // amendment is recorded in UI-SPEC §12.6 and in `app/src/app/Flat.h`.
+        auto *groupBody = new QWidget(dock);
+        groupBody->setObjectName(QStringLiteral("dockGroup"));
+        groupBody->setAttribute(Qt::WA_StyledBackground, true);
+        auto *groupLayout = new QVBoxLayout(groupBody);
+        const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
+        groupLayout->setContentsMargins(edge, edge, edge, edge);
+        groupLayout->setSpacing(0);
+        groupLayout->addWidget(tabs);
+
+        dock->setWidget(groupBody);
+        // §11.1's Side column, and before JAN-509 this was `Right` written out
+        // for every group. The left area has been in `setAllowedAreas` above
+        // the whole time and `StudioDock::setSide()` has moved a group into it
+        // since JAN-504 — what was missing was a group that *starts* there, so
+        // a fresh profile came up with an empty left edge and Jan went on
+        // asking for "the (still not there) left tab".
+        //
+        // `dock->setProperty` keeps the side on the widget, because
+        // `migrateDockAreas()` has to know where a group belongs after a
+        // restored layout that predates it has had its say.
+        dock->setProperty("studioSide", int(group.side));
+        addDockWidget(group.side, dock);
+        // §12.1's float and §12.3's collapse, on a title bar of our own. The
+        // canvas area is the float host and not the window: a float is a child
+        // widget there, for the reason StudioDock.h sets out at length.
+        m_studioDocks.append(new StudioDock(dock, m_canvasArea, this));
         docks.append(dock);
         // "flex, min 180px" parses to 180, so a flexible group asks for its
         // minimum and the layout gives it the slack.
@@ -2128,13 +2277,45 @@ void MainWindow::buildStudio()
     // resizing the docks behind its back: a QDockWidget in a main window is
     // laid out by QMainWindowLayout, so a resize() on one is either ignored or
     // leaves the layout holding a geometry it did not choose.
-    if (!docks.isEmpty()) {
-        const int width = Tokens::px(QStringLiteral("region-studio"), 272);
-        resizeDocks(docks, QList<int>(docks.size(), width), Qt::Horizontal);
-        resizeDocks(docks, heights, Qt::Vertical);
+    //
+    // A column at a time since JAN-509, because the two are not the same
+    // width: `--region-studio` is what §11.1 pins the right-hand property
+    // panels to, and the left column is as wide as the widest browser in it
+    // asks for in §11.1's third table — which is the one number that entry
+    // still exists to carry. Splitting the vertical pass the same way is not
+    // strictly needed, but a `resizeDocks` whose list spans two dock areas is
+    // asking one layout about another's slack, and the heights are per column
+    // anyway.
+    const int studio = Tokens::px(QStringLiteral("region-studio"), 320);
+    int browser = 0;
+    for (const UiSpec::RailPanel &p : UiSpec::railPanels())
+        browser = qMax(browser, p.defaultWidth);
+    for (const Qt::DockWidgetArea side : {Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea}) {
+        QList<QDockWidget *> column;
+        QList<int> columnHeights;
+        for (int i = 0; i < docks.size(); ++i) {
+            if (Qt::DockWidgetArea(docks.at(i)->property("studioSide").toInt()) == side) {
+                column.append(docks.at(i));
+                columnHeights.append(heights.at(i));
+            }
+        }
+        if (column.isEmpty())
+            continue;
+        const int width = side == Qt::LeftDockWidgetArea && browser > 0 ? browser : studio;
+        resizeDocks(column, QList<int>(column.size(), width), Qt::Horizontal);
+        resizeDocks(column, columnHeights, Qt::Vertical);
     }
 
     buildBottomDock();
+}
+
+StudioDock *MainWindow::studioDock(const QString &group) const
+{
+    for (StudioDock *dock : m_studioDocks) {
+        if (dock->groupName() == group)
+            return dock;
+    }
+    return nullptr;
 }
 
 void MainWindow::buildBottomDock()
@@ -2148,7 +2329,10 @@ void MainWindow::buildBottomDock()
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("bottomDock:%1").arg(group.group));
         dock->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::TopDockWidgetArea);
-        dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
+        // Not floatable, for the Wayland reason buildStudio() gives in full.
+        // The bottom dock's own collapse is §12.3's 12px grip rather than a
+        // chevron, so it keeps the stock title bar.
+        dock->setFeatures(QDockWidget::DockWidgetMovable
                           | QDockWidget::DockWidgetClosable);
 
         auto *tabs = new QTabWidget(dock);
@@ -2230,8 +2414,20 @@ void MainWindow::buildCanvasArea()
             [this](const QPointF &at) { m_canvas->setRulerOrigin(at); });
 
     m_canvasArea = new QWidget(this);
+    m_canvasArea->setObjectName(QStringLiteral("canvasArea"));
+    m_canvasArea->setAttribute(Qt::WA_StyledBackground, true);
     auto *grid = new QGridLayout(m_canvasArea);
-    grid->setContentsMargins(0, 0, 0, 0);
+    // The cap: `--region-cap` held back off the top and the left of the ruler
+    // block, so the rulers do not begin in the pixel below the context toolbar
+    // and the pixel beside the Tools rail. Jan asked for it in those terms —
+    // "the ruler top and left need a cap between them and the icons" — and it
+    // is a margin rather than a border because what fills it is the canvas
+    // area's own background (`#canvasArea` in app.qss), which means the cap
+    // ends where the chrome ends with nothing drawn to say so. Right and bottom
+    // stay at nothing: those edges are the Studio's own band and the status
+    // bar's seam, which are already there.
+    const int cap = Tokens::px(QStringLiteral("region-cap"), 4);
+    grid->setContentsMargins(cap, cap, 0, 0);
     grid->setSpacing(0);
     grid->addWidget(corner, 0, 0);
     grid->addWidget(m_hRuler, 0, 1);
@@ -2796,21 +2992,37 @@ void MainWindow::rememberPanelSite(const UiSpec::Panel *panel, const QString &na
 bool MainWindow::isPanelVisible(const QString &id) const
 {
     const PanelSite site = m_panelSites.value(id);
-    if (site.overlay)
-        return site.overlay->isVisible();
     if (site.tabs && site.page)
         return site.tabs->indexOf(site.page) >= 0;
     return false;
 }
 
+/** Bring a panel to the front of whichever group holds it: show the tab if it
+ *  has been closed, make it current, and show and raise the dock.
+ *
+ *  JAN-509. The three asset browsers used to answer Insert ▸ Asset and friends
+ *  with `RailOverlay::reveal()`, and a docked tab has no equivalent single
+ *  call — `setPanelVisible()` raises the dock only when it is *re-adding* a
+ *  closed tab, which is the case this is not. */
+void MainWindow::raisePanel(const QString &id)
+{
+    if (!isPanelVisible(id))
+        setPanelVisible(id, true);
+    const PanelSite site = m_panelSites.value(id);
+    if (!site.tabs || !site.page)
+        return;
+    const int at = site.tabs->indexOf(site.page);
+    if (at >= 0)
+        site.tabs->setCurrentIndex(at);
+    if (QDockWidget *dock = dockHolding(site.tabs)) {
+        dock->show();
+        dock->raise();
+    }
+}
+
 void MainWindow::setPanelVisible(const QString &id, bool on)
 {
     const PanelSite site = m_panelSites.value(id);
-    if (site.overlay) {
-        site.overlay->setVisible(on);
-        refreshStudioMenu();
-        return;
-    }
     if (!site.tabs || !site.page)
         return;
     const int at = site.tabs->indexOf(site.page);
@@ -2826,12 +3038,21 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
                 site.tabs->setTabIcon(index, icon);
         }
         site.tabs->setCurrentIndex(index);
-        if (auto *dock = qobject_cast<QDockWidget *>(site.tabs->parentWidget())) {
+        if (QDockWidget *dock = dockHolding(site.tabs)) {
             dock->show();
             dock->raise();
         }
     } else if (!on && at >= 0) {
         site.tabs->removeTab(at);
+    }
+    // The group's header names the panels it holds, so taking one away or
+    // putting it back renames the section (JAN-453). This is the only thing
+    // that adds or removes a tab, and QTabBar has no signal for it.
+    if (QDockWidget *dock = dockHolding(site.tabs)) {
+        for (StudioDock *group : m_studioDocks) {
+            if (group->dockWidget() == dock)
+                group->refreshHeaderName();
+        }
     }
     refreshStudioMenu();
 }
@@ -2877,13 +3098,12 @@ void MainWindow::buildStudioMenu()
     connect(none, &QAction::triggered, this, [this] {
         // The docks, not the panels: hiding the Studio is one gesture that can
         // be undone by one gesture, and taking 21 tabs away would not be.
+        // Both columns: group 4 is a `studio:` dock like the other three
+        // since JAN-509, so the three asset browsers are hidden by this loop
+        // and no longer need a second one of their own.
         for (QDockWidget *d : findChildren<QDockWidget *>()) {
             if (d->objectName().startsWith(QLatin1String("studio:")))
                 d->hide();
-        }
-        for (RailOverlay *overlay : {m_assetsOverlay, m_galleryOverlay, m_howToOverlay}) {
-            if (overlay)
-                overlay->hide();
         }
         refreshStudioMenu();
     });
@@ -4730,7 +4950,7 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_undo, &Doc::UndoStack::stateChanged, this, &MainWindow::refreshEditActions);
 
     m_canvas->setPublication(m_publication, m_undo);
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     if (m_pagesPanel)
         m_pagesPanel->setPublication(m_publication, m_undo);
     if (m_layersPanel) {
@@ -4825,7 +5045,7 @@ void MainWindow::newPublication()
     showHint(QStringLiteral("A new publication. Draw a text frame and start typing."));
 }
 
-void MainWindow::refreshTitle()
+QString MainWindow::documentLabel() const
 {
     const QString file = m_publication && !m_publication->filePath().isEmpty()
         ? QFileInfo(m_publication->filePath()).fileName()
@@ -4833,7 +5053,18 @@ void MainWindow::refreshTitle()
     const QString dirty = m_publication && m_publication->isModified()
         ? QStringLiteral("*")
         : QString();
-    setWindowTitle(QStringLiteral("%1%2 — just a... PAGEdesigner").arg(file, dirty));
+    return file + dirty;
+}
+
+void MainWindow::refreshTitle()
+{
+    // The name carries the variant marker, because the Python app's title bar
+    // reads the bare name and the two were otherwise identical — its only
+    // difference was putting the modified marker in front rather than behind,
+    // which is not something anyone can report from (JAN-474,
+    // app/src/app/Build.h).
+    setWindowTitle(QStringLiteral("%1 — %2").arg(documentLabel(),
+                                                 App::Build::displayName()));
 }
 
 void MainWindow::openDialog()
@@ -4868,7 +5099,11 @@ bool MainWindow::openFile(const QString &path)
         const Doc::PppImport::Result r = Doc::PppImport::read(path, fresh);
         if (!r.ok) {
             fresh->deleteLater();
-            QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), r.error);
+            // Reported rather than shown, because openFile is reachable from
+            // the command line and a blocking dialog there never returns:
+            // AppDialogs::problem() in app/src/ui/AppDialogs.h has the
+            // measurement.
+            AppDialogs::problem(this, r.error);
             return false;
         }
         adopt(fresh);
@@ -4892,7 +5127,7 @@ bool MainWindow::openFile(const QString &path)
     const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(path, fresh);
     if (!r.ok) {
         fresh->deleteLater();
-        QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), r.error);
+        AppDialogs::problem(this, r.error);
         return false;
     }
 
@@ -5173,7 +5408,7 @@ void MainWindow::publicationSetupDialog()
 {
     if (!Dialogs::publicationSetup(this, m_publication, m_undo))
         return;
-    m_canvas->zoomToFitPage();
+    m_canvas->zoomToDefault();
     refreshTitle();
     refreshStatusBar();
     if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {

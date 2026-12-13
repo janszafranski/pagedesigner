@@ -21,7 +21,9 @@ set(APP_TESTS
     tst_assets     # assets, the gallery, templates, theme layouts, How To
     tst_app        # preferences, fonts, autosave, layouts, updates, siblings
     tst_window     # the running window: shell, canvas, draw-type-save-reopen
+    tst_readout    # the sizing readout, driven as press-move-move-release
     tst_ppp        # Serif .ppp, read-only
+    tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
 foreach(test ${APP_TESTS})
@@ -32,14 +34,69 @@ foreach(test ${APP_TESTS})
     add_test(NAME ${test} COMMAND ${test})
     # Offscreen, so the suite runs over ssh and in CI with no display, and so a
     # test cannot be affected by whatever window manager is running.
+    #
+    # And JUSTA_THEME_FILE, because the colour-scheme mode is kept in a file
+    # this application *shares* with the rest of the collection (JAN-309,
+    # app/src/app/SuiteTheme.h) and resolves from `$HOME` rather than from any
+    # XDG root: without the override, every test that builds a window would
+    # read — and a test that picked a scheme would set — the Appearance choice
+    # of every "just a..." window on the machine the suite is running on.
+    #
+    # The budget is the shared one, for every test nobody has had to time. It
+    # is deliberately far larger than any of them needs: 180 was set in 870b1f0,
+    # the first commit of this repository, and it is the number tst_window and
+    # tst_theme both outgrew without anyone noticing until the suite started
+    # failing on a busy machine (JAN-308, JAN-388, JAN-396). The rest of this
+    # group is nowhere near it -- measured on an idle box, `ctest -j1` over the
+    # thirteen of them runs in 23.92s in total, the slowest being tst_publish at
+    # 11.10s and ten of them under 3s -- but that is exactly the position
+    # tst_window was in when 180 was chosen for it.
+    #
+    # So the same reasoning as tst_window below: a hung Qt test hangs for good,
+    # so the only thing this number has to beat is "forever". 600s leaves any
+    # test here room to grow by a factor of fifty before the number is a lie
+    # again, and still reports a wedged one inside ten minutes.
     set_tests_properties(${test} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
-        TIMEOUT 180)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;JUSTA_THEME_FILE=${CMAKE_CURRENT_BINARY_DIR}/suite-theme/${test}.json"
+        TIMEOUT 600)
 endforeach()
+
+# tst_ppack runs `guidegen --check` itself, with a pack of its own making in
+# reach and then with none, and the two have to agree: the Asset Browser's
+# counts go up where Jan's archive is attached, so a committed guide that
+# recorded them was a guide only a machine without the discs could pass
+# (JAN-540). It needs to know where the generator and the repository are —
+# and to be rebuilt when the generator is.
+target_compile_definitions(tst_ppack PRIVATE
+    PAGEDESIGNER_GUIDEGEN="$<TARGET_FILE:guidegen>"
+    PAGEDESIGNER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+add_dependencies(tst_ppack guidegen)
 
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
-set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
+#
+# It also gets its own budget. The 180s above suits the model tests, which are
+# seconds each; tst_window builds and drives the real window 149 times over.
+# That is the one it was timing out on (JAN-308), and the reason is the spread
+# between an idle machine and a busy one rather than any one number: the same
+# test measures 137s with nothing else running and 325s against its 180s while
+# another build's suite had the other cores. tst_theme below is worse -- 159s
+# idle, 455s loaded against its 300s.
+#
+# So the budget cannot be a tight multiple of the idle time, because then
+# machine load decides the result and the suite fails where nothing is wrong.
+# A test budget is there to stop a hang, and a hung Qt test hangs for good --
+# which means the only thing it has to beat is "forever". 900s is a shade over
+# twice the slowest loaded measurement above and still a quarter of an hour, so
+# it is clear of a loaded machine without letting a wedged test sit all day.
+set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
+
+# The readout test builds the same window, and it says in its own output which
+# platform plugin it drove. Offscreen here like everything else, and *not* only
+# offscreen: `tools/shoot-readout.py` runs the same gesture on Jan's live
+# Hyprland and photographs it, because this suite has already shipped a fault
+# that passed offscreen for weeks (JAN-218's menu bar).
+set_tests_properties(tst_readout PROPERTIES DEPENDS spec-lint)
 
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
@@ -65,10 +122,15 @@ set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint)
 #  * Offscreen still, so it runs with no display like everything else: the
 #    window is real and its pixels are read back with QWidget::grab, which is
 #    what "build a real window" needs and all it needs.
-#  * No HOME override. The scheme is read from a committed fixture through
-#    JUSTA_SCHEME_FILE and the Appearance choice is written under a temporary
-#    XDG_DATA_HOME that the test sets itself — so the run neither depends on
-#    Jan's current wallpaper nor rewrites his suite-wide Appearance preference.
+#  * No HOME override, and deliberately no XDG_CONFIG_HOME override either:
+#    that is where the platform theme reads `kdeglobals` and fontconfig reads
+#    its user configuration, so moving it would change what this window is
+#    painted and typeset with — which is the one thing this test must not do.
+#    The scheme is read from a committed fixture through JUSTA_SCHEME_FILE, the
+#    Appearance choice is written to a temporary JUSTA_THEME_FILE, and the
+#    preference that shadows it is redirected with QSettings::setPath — all
+#    three by the test itself, so the run neither depends on Jan's current
+#    wallpaper nor rewrites his collection-wide Appearance choice.
 qt_add_executable(tst_theme tst_theme.cpp)
 target_link_libraries(tst_theme PRIVATE pagedesigner-core Qt6::Test)
 target_compile_definitions(tst_theme PRIVATE
@@ -77,7 +139,7 @@ add_test(NAME tst_theme COMMAND tst_theme)
 set_tests_properties(tst_theme PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=kde;QT_STYLE_OVERRIDE=darkly;QT_LOGGING_RULES=qt.qpa.*=false"
     DEPENDS spec-lint
-    TIMEOUT 300)
+    TIMEOUT 900) # see tst_window above: 159s idle but 455s loaded, past its 300
 
 # The guides are generated from the specification, so a stale one is a guide
 # that describes a window this build no longer has. All four files, HTML and
@@ -99,4 +161,29 @@ set_tests_properties(guides-lint PROPERTIES
 add_test(NAME guides-portable COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
 set_tests_properties(guides-portable PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=/nonexistent/jan-211;XDG_CONFIG_HOME=/nonexistent/jan-211/config;XDG_DATA_HOME=/nonexistent/jan-211/data;XDG_CACHE_HOME=/nonexistent/jan-211/cache"
+    DEPENDS spec-lint)
+
+# And once more under a $HOME that is not *empty*, which is the half the two
+# runs above both miss: they resolve the user's own folders to nothing, so a
+# guide that recorded how many pictures are in them recorded a zero and agreed
+# with itself. The committed guide did exactly that, and `ctest` then failed on
+# the one machine with photographs in its library and passed everywhere else
+# (JAN-261). One file with a picture's suffix in the shared library is enough:
+# if a count out of a user folder reaches a guide again, this is the run that
+# disagrees.
+set(guides_populated_home "${CMAKE_CURRENT_BINARY_DIR}/guides-home")
+file(MAKE_DIRECTORY "${guides_populated_home}/data/justapps/images/Samples")
+# The picture is put there by a fixture rather than at configure time, because
+# a guard that quietly stops guarding is worse than no guard: with the library
+# empty this run is `guides-portable` again and passes whatever the guide says.
+# As a fixture, a missing library is a failure of its own.
+add_test(NAME guides-populated-library
+         COMMAND ${CMAKE_COMMAND} -E touch
+                 "${guides_populated_home}/data/justapps/images/Samples/one.png")
+set_tests_properties(guides-populated-library PROPERTIES
+    FIXTURES_SETUP guides_populated_library)
+add_test(NAME guides-populated COMMAND guidegen ${CMAKE_SOURCE_DIR} --check)
+set_tests_properties(guides-populated PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false;HOME=${guides_populated_home};XDG_CONFIG_HOME=${guides_populated_home}/config;XDG_DATA_HOME=${guides_populated_home}/data;XDG_CACHE_HOME=${guides_populated_home}/cache"
+    FIXTURES_REQUIRED guides_populated_library
     DEPENDS spec-lint)

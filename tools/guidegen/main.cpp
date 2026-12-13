@@ -340,30 +340,32 @@ void theWindow(Guide &g)
 
     g.section(QStringLiteral("The Studio"));
     g.prose(QStringLiteral(
-        "The right-hand dock holds its panels in three groups, each a tab strip. The "
-        "docks are collapsible, detachable and re-dockable, and the arrangement is "
-        "remembered — <b>View ▸ Workspace</b> has three built-in arrangements and as "
+        "The property panels are in three groups down the <b>right</b> edge, each a tab "
+        "strip, and the three asset browsers are a fourth group down the <b>left</b>. "
+        "Groups are collapsible and re-dockable — the <b>&lt;</b> and <b>&gt;</b> on a "
+        "group's own header move it between the two columns — and the arrangement is "
+        "remembered: <b>View ▸ Workspace</b> has three built-in arrangements and as "
         "many of your own as you save."));
     QVector<QStringList> panels;
-    for (const UiSpec::DockGroup &group : UiSpec::dockGroups())
-        panels.append({escape(group.group), escape(group.tabs.join(QStringLiteral(" · ")))});
+    for (const UiSpec::DockGroup &group : UiSpec::dockGroups()) {
+        panels.append({QStringLiteral("%1 (%2)")
+                           .arg(escape(group.group),
+                                group.side == Qt::LeftDockWidgetArea
+                                    ? QStringLiteral("left")
+                                    : QStringLiteral("right")),
+                       escape(group.tabs.join(QStringLiteral(" · ")))});
+    }
     for (const UiSpec::DockGroup &group : UiSpec::bottomDockGroups()) {
         panels.append({QStringLiteral("Bottom dock (%1)").arg(escape(group.group)),
                        escape(group.tabs.join(QStringLiteral(" · ")))});
     }
-    for (const UiSpec::RailPanel &rail : UiSpec::railPanels()) {
-        panels.append({escape(rail.panel),
-                       QStringLiteral("%1, %2px")
-                           .arg(escape(rail.opensAs))
-                           .arg(rail.defaultWidth)});
-    }
     g.table({QStringLiteral("Where"), QStringLiteral("Panels")}, panels);
     g.note(QStringLiteral(
-        "<b>Assets, Gallery and How To open over the canvas</b> rather than in the "
-        "dock, and each can be pinned. Three browsers each wanting 420px would make "
-        "the dock too wide for the page. Unpinned, a browser closes once you have "
-        "inserted something; pinned, it stays — which is what you want when you are "
-        "placing twenty."));
+        "<b>Assets, Gallery and How To are the left-hand group</b>, and it is there "
+        "when you first open the application rather than something to drag into place. "
+        "They are browsers rather than property sheets and each wants 420px, which is "
+        "more than the right-hand column has — so they have a column of their own, and "
+        "no property panel is any narrower for it. They stay open until you close them."));
 }
 
 void theMenus(Guide &g)
@@ -431,20 +433,43 @@ void assetsAndTemplates(Guide &g)
         "<b>your publication's own scheme colours</b> — change the scheme and the "
         "asset changes with it."));
 
+    // "yours" by the category and not by the count: the user's own categories
+    // are read from the user's own folders, so their size is a fact about one
+    // machine. Writing the number when there happened to be one made this
+    // committed guide reproducible only where it was generated, and `--check`
+    // a test of the generating machine's Pictures folder (JAN-261) — the same
+    // mistake `xdgForm()` undoes for paths.
     g.section(QStringLiteral("The Asset Browser"));
+    // And a count is what *this application draws*, which is the number a
+    // reader of the repository can check. Said out loud, because the browser in
+    // front of them may hold more than the table says: `main()` reads no packs.
+    g.prose(QStringLiteral(
+        "How many is what PAGEdesigner itself draws. If you own PagePlus or "
+        "WebPlus and its <b>asset packs</b> are on this machine, their artwork is "
+        "offered in Graphics, Backgrounds and Picture Frames as well, so those "
+        "three categories will hold more than the numbers below. Nothing from a "
+        "pack is part of PAGEdesigner: the artwork stays in your own copy, which "
+        "is read and never written to. Pictures and My Designs are "
+        "<i>yours</i>: they list "
+        "your own folders, so how many is however many you have put there."));
     QVector<QStringList> categories;
     for (Asset::Category category : Asset::categories()) {
-        const int count = Asset::items(category).size();
-        categories.append({escape(Asset::categoryName(category)),
-                           count > 0 ? QString::number(count) : QStringLiteral("yours")});
+        categories.append(
+            {escape(Asset::categoryName(category)),
+             Asset::isUserSupplied(category)
+                 ? QStringLiteral("yours")
+                 : QString::number(Asset::items(category).size())});
     }
     g.table({QStringLiteral("Category"), QStringLiteral("How many")}, categories);
 
     g.section(QStringLiteral("The Gallery"));
     QVector<QStringList> galleries;
     for (Asset::GalleryCategory category : Asset::galleryCategories()) {
-        galleries.append({escape(Asset::galleryCategoryName(category)),
-                          QString::number(Asset::galleryItems(category).size())});
+        galleries.append(
+            {escape(Asset::galleryCategoryName(category)),
+             Asset::isUserSupplied(category)
+                 ? QStringLiteral("yours")
+                 : QString::number(Asset::galleryItems(category).size())});
     }
     g.table({QStringLiteral("Category"), QStringLiteral("How many")}, galleries);
 
@@ -516,7 +541,8 @@ void filesAndPreferences(Guide &g)
     const QVector<QStringList> places = {
         {QStringLiteral("Settings"), xdgForm(App::preferencesPath())},
         {QStringLiteral("Recovery copies"), xdgForm(App::Session::recoveryDirectory())},
-        {QStringLiteral("Your templates"), xdgForm(Asset::userTemplateDirectory())},
+        {QStringLiteral("Templates saved from a publication"),
+         xdgForm(Asset::userTemplateDirectory())},
         {QStringLiteral("My Designs"), xdgForm(Asset::myDesignsPath())},
         {QStringLiteral("Bundled typefaces"), xdgForm(App::Fonts::sessionFontDirectory())},
     };
@@ -751,6 +777,16 @@ int main(int argc, char *argv[])
     // and not in the `guides` target's environment because a guide regenerated
     // by hand has to come out the same as one regenerated by the build.
     qputenv("TZ", "UTC");
+    // And no Serif asset packs, on whosever machine this is running. Where
+    // Jan's archive is attached the Asset Browser also offers his own packs
+    // (`asset/Packs.h`), so 646 of the graphics it lists are a fact about one
+    // disk rather than about this repository — the same mistake as a path out
+    // of one session's directories (`xdgForm()`), and the one that left
+    // `guides-lint` failing on the only machine with the discs on it while it
+    // passed everywhere else (JAN-540). Read no packs at all, rather than
+    // discount them table by table: whatever a later chapter counts, lists or
+    // names, it then cannot be the archive it counted.
+    qputenv("PAGEDESIGNER_SERIF_PACKS", "/nonexistent/jan-540");
     // The font objects in a PDF are written in the order `QPdfEngine` walks its
     // own QHash of them, and Qt seeds every QHash from the OS at startup — so
     // the same guide printed twice came out with its font subsets numbered
@@ -810,8 +846,19 @@ int main(int argc, char *argv[])
              QStringLiteral("<b>New Publication</b> — the page before the publication: "
                             "a type, a size from the stock table, and an orientation."),
              QStringLiteral("<b>Templates</b> — the design templates by family and "
-                            "kind, the theme layouts, your own saved templates, and "
-                            "the PagePlus pack when its archive is on the machine."),
+                            "kind, the theme layouts, the templates you have saved "
+                            "from a publication, and the PagePlus pack when its "
+                            "archive is on the machine. Everything on this route "
+                            "PAGEdesigner found for itself."),
+             QStringLiteral("<b>My Templates</b> — a folder of your own, wherever you "
+                            "keep it. <i>Choose folder…</i> points at it, and every "
+                            "<code>.ppp</code> and <code>.pagc</code> in that folder "
+                            "and below it is listed, under the folders you filed them "
+                            "in. Starting from one makes a new "
+                            "publication; the file you started from is never written "
+                            "to. If the folder is on a drive that is not plugged in "
+                            "the route says so and keeps the folder — plug the drive "
+                            "in and press <i>Look again</i>."),
              QStringLiteral("<b>Learn</b> — the How To topics, and this guide."),
              QStringLiteral("<b>News</b> — what this version brought.")})
         routes.append(route);

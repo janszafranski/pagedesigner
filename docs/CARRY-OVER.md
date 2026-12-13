@@ -211,6 +211,132 @@ both and is solved differently in the rebuild, by `tools/ppp-read.py`'s
 So **theme assets and `.smf` metafiles are not excluded** — they belong to the
 `.ppp` import, which is in scope. See the note under section 2.
 
+### 3.2 Serif `.wpack` / `.ppack` asset packs — measured, not excluded
+
+JAN-245 §3 asks for "the `.wpack` reader work (JAN-116, JAN-187)" to come
+across from GRAPHIC, and the Asset Browser (`asset/Assets.h`) is where it
+would land. Neither that issue nor this document had ever said what is in the
+packs, so `tools/wpack-read.py --survey` was written to say it. Measured over
+every `.wpack` on Jan's machine:
+
+| | |
+| --- | --- |
+| packs | **120**, all under `~/serif-archive/installers/webplus-x8-disc/Assets/` |
+| written by | **WebPlus**, all 471 `SaveHistory` entries, not one of them PagePlus |
+| assets inside them | 6,704 SerifXML object trees |
+| pictures | 5,147, of which **4,417 are JPEG XR** (3,840 `.wdp` + 577 `.jxr`) |
+| carrying a `Web*`/`Css*`/`Button*` class | **111 of 120** |
+
+Two things follow, and they point in opposite directions.
+
+**111 of the 120 are already excluded by section 3.** Their `Class.List` names
+`WebBackgroundInfo`, `WebExportInfo`, `CssPropertiesObject`, `ButtonObject` —
+a page background that is a CSS rule, a navigation button, an export cache
+keyed by URL. That is the web document model section 3 declines, and a reader
+for them would be WEBcreator's under JAN-249.
+
+**Nine are not.** `Graphics/Flags`, `Graphics/Smilies`, `Icons/Detail`,
+`Picture Frames/Picture Frames`, `Separators/Separators` and the four
+`Silhouettes` packs carry no web class at all — only `S2DCurve`,
+`PolyCurveObject`, `QuickShape`, `GroupObject`, `CFillSolid`, `CFillLinear`,
+`PictureObject`, `DecorationObject`. That is this app's own object model, and
+`Picture Frames` lands squarely on the Asset Browser's own Picture Frames
+category. They are vector artwork that happens to have been shipped with a
+web application.
+
+**The packs that would actually be in scope were not on this machine** when
+the table above was measured — the WebPlus X8 disc was the only install media
+extracted into the archive. JAN-505 has since fetched PagePlus X8's own packs
+off Jan's Seagate drive, and they are a different corpus; the numbers are
+below.
+
+#### The PagePlus corpus, measured on JAN-505
+
+`ESDPK-PPX8-PagePlusX8-en-GB.exe` (1.20 GiB, read-only mount, `7z` only, drive
+unmounted again) ships **79 asset packs under `Asset Packs/`, and they are
+`.ppack`** — `.wpack` is WebPlus's extension, `.ppack` is PagePlus's. The
+container is the same Zip and `tools/wpack-read.py` reads it unchanged;
+`--survey` now walks both. All 79 verify against the sha256s this archive
+recorded for them on 7 November 2026, and they live at
+`~/serif-archive/installers/pageplus-x8-disc/`, nothing committed here.
+
+| | |
+| --- | --- |
+| packs | **79**, 0 unreadable, 735 MiB |
+| written by | **nothing** — not one pack carries a `SaveHistory`, so the media is the only evidence of the writer |
+| assets inside them | 7,780 SerifXML object trees |
+| pictures | 7,988, of which **7,322 are JPEG XR** (6,944 `.wdp` + 378 `.jxr`) |
+| carrying a `Web*` class | **48 of 79** |
+
+That last row is the surprise, and it is the one that matters here: all 48 are
+the `Theme Layouts` packs, and they name `WebBackgroundInfo` and
+`WebPageProperties` (one also `WebExportInfo`). PagePlus X8 published web sites
+as well as print, so its theme layouts carry the web page model this section
+declines — and not incidentally: 102 of the 137 asset trees in
+`Theme Layouts/Editorial/Clean.ppack` reference it.
+
+The **31 artwork packs are clean** — `Backgrounds` (6), `Clipart` (12),
+`Picture Frames` (8) and `Sillhouettes` (5), with **759 assets and 746 JPEG XR
+pictures** of nothing but this app's own object model (`S2DCurve`,
+`PolyCurveObject`, `QuickShape`, `PictureObject`, `DecorationObject`,
+`SMetaFile*`). The two categories they land on, Picture Frames and Clipart,
+are already the Asset Browser's own.
+
+So this is no longer a scope call and no longer a gap. **JAN-506 decided it on
+12 December 2026**: build the reader against the PagePlus X8 packs, now that
+JAN-505 has read the drive, and let the nine non-web WebPlus packs fall out as
+a free extra or not at all, on the evidence. The 111 web `.wpack` and the 48
+web `.ppack` stay out — WEBcreator's under JAN-249. That leaves the reader a
+**40-pack corpus — 1,102 assets, 938 JPEG XR pictures** (31 PagePlus packs
+with 759 and 746, nine WebPlus packs with 343 and 192) — to be built against,
+and it is sequenced, not pending a decision.
+
+One piece is not obtainable: the two `ESD_PagePlusContent_*` content packs are
+0-byte placeholders in every copy on the drive, so they are not part of this
+corpus. `installers/README.md` records it.
+
+#### Built, on JAN-532 — and what the corpus turned out to hold
+
+The reader exists: `tools/ppack-read.py` translates a pack asset into an
+`Asset::Design`, `app/src/asset/Packs.h` offers them to the Asset Browser, and
+`docs/FORMATS.md` §4.3 is the format note. Three of the seven categories
+receive them — Graphics, Backgrounds and Picture Frames — and a machine
+without Jan's archive has no pack items rather than a grid of cells it cannot
+draw.
+
+Converting all 40 packs corrected one number in the table above. **1,102 was
+every `.xml` member**, which is what `tools/wpack-read.py` counts, and that
+includes each pack's `Root.xml`, `summary.xml` and `resources.xml`, the nine
+WebPlus packs' per-asset `resources/*.xml`, and the 20 `pp-settings` parts
+that hold document settings rather than artwork. The **placeable** assets —
+the ones with an object tree that becomes something on a page — are **828**:
+
+| | packs | placeable assets | objects they become |
+| --- | --- | --- | --- |
+| PagePlus X8 `.ppack` | 31 | 663 | 15,839 |
+| WebPlus X8 `.wpack` | 9 | 165 | 2,793 |
+| **in scope** | **40** | **828** | **18,632** |
+
+By category: 646 Graphics, 93 Backgrounds, 89 Picture Frames. Two of the nine
+WebPlus packs are worth naming. `Separators/Separators.wpack` holds nothing
+but `pp-settings` and so contributes none at all; and `Picture Frames.wpack`
+files its nine picture frames under `pp-layouts`, the directory the theme
+packs use for drop-on-page layout blocks, so the category is taken from what
+the asset holds rather than from the directory Serif filed it in.
+
+Every one of the 828 converts, with no errors and no empty designs. Fifteen
+records in the whole corpus have no model here and are named rather than
+dropped — `docs/FORMATS.md` §4.3 lists them.
+
+#### A citation corrected while measuring
+
+JAN-245 §3 reads "the JPEG XR decode path so template pictures are real and
+not grey placeholder boxes (JAN-115/165/237 — `jxrlib`, 4,417 pack graphics)",
+which reads as though the 698 X8 templates held 4,417 JPEG XR pictures. They
+hold **none** — every bitmap in them is JPEG or PNG (measured on JAN-262).
+The 4,417 is this corpus's, confirmed to the digit by the survey above. The
+two facts were never in conflict; they are about different files.
+
 ## 4. Two things on disk that must not move
 
 | Thing | Why |
@@ -235,6 +361,72 @@ are what the Python app writes; this build reads `showStartupAssistant`,
 `App::Migrate::fromPython()` carries them once, on the first run, and
 `app/src/app/Migrate.h` is the argument for every part of how
 (JAN-279, measured in `docs/PYTHON-GAP-AUDIT.md` §3.1 and §3.2).
+
+### 4.1 The name a person reads is a third thing, and it did move
+
+Sharing the settings file is the point of §4. Sharing the *name on screen* was
+an accident, and JAN-474 measured what it cost: both applications put
+`<file> — just a... PAGEdesigner` in the title bar, differing only in which
+side of the file name the modified marker went, and `pagedesigner --version`
+aborted on SIGABRT before printing anything. There was no way, from a window
+or from a shell, to answer "which one is open?" — and it is Jan's own
+double-click that decides, so the answer was not guessable either.
+
+So the display name carries a variant marker and the organisation and
+application do not change. They are different questions: `justapagecreator`
+and `PAGEdesigner` address a file, and §4 is why they must not move;
+`QGuiApplication::setApplicationDisplayName` addresses a reader.
+`app/src/app/Build.h` owns all four strings — window title, About box,
+`--version`, `--help` banner — so they cannot drift apart, and
+`install.sh`'s `LABEL_REBUILD` is where the `(rebuild)` wording comes from:
+the window is saying what the menu entry already said.
+
+Two things that deliberately did **not** take the marker:
+
+- **Producer strings in output.** `doc/PagcFile.cpp`'s `kAppName`, the EPS
+  `%%Creator`, the PDF profile descriptions, the iCalendar `PRODID`, the
+  BookPlus `app` field. A document's record of what wrote it is a format
+  promise, and `tst_pagc` pins it — the `.pagc` MIME magic matches on that
+  exact string.
+- **The Startup Assistant's wordmark**, which is a picture rather than text.
+  Its window title and accessible name say which build it is; what the
+  artwork should say is a design question.
+
+Also measured there, and the reason §4 should not be read as a licence to
+separate the two applications later: the clobbering hazard a shared settings
+file suggests is not actually occurring. Of the Python app's 27 keys and this
+build's 24, **the only names both write are `updateRepo` and `updateBranch`**,
+which mean the same thing in both. Python's window `geometry` and `state` are
+top-level; this build keeps its own under `layout/<name>/`. Nothing is
+overwriting anything, so there is no hazard here worth paying §4's price to
+fix.
+
+### 4.2 A path reachable from the command line may not put up a blocking dialog
+
+`QMessageBox::warning`, `::critical` and friends are *blocking* calls: each
+runs its own event loop and returns when a button is pressed. That is correct
+inside a window, and a trap anywhere a run with no display can reach, because
+offscreen there is no button and no press, so the call never returns.
+
+`MainWindow::openFile` is such a path — `pagedesigner <file>` goes straight
+to it — and it was reporting both of its failures that way. Measured 11
+December 2026: `pagedesigner --screenshot window:… valposter.ppp`, on a `.ppp`
+whose import failed, sat in `ppoll` for **sixteen minutes** on 1.3 seconds of
+CPU. No PNG, not one character of output, killed rather than finished. It held
+the machine-wide build lock throughout, so every build on the box queued
+behind a one-line error message nobody could read (JAN-474).
+
+So those paths go through `AppDialogs::problem()`, which shows the modal when
+there is someone who can dismiss it and writes the same words to stderr when
+there is not. The rule it exists to keep: **if a command-line invocation can
+reach the code, the error has to be sayable without a window.** `--screenshot`
+of a file that would not open now exits 1 with the reason on stderr, in about
+four seconds.
+
+This matters more since JAN-474 than it did before it, because the same change
+set made `--screenshot` select the offscreen platform for itself. Before that
+a run with no display aborted in QApplication's constructor and never got far
+enough to hang. Reaching the dialog is the fix working.
 
 ## 5. The current app is not deleted and not frozen
 

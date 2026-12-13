@@ -31,22 +31,34 @@
 #include "UiSpec.h"
 #include "app/DesktopTheme.h"
 #include "app/Flat.h"
+#include "app/Options.h"
+#include "app/SuiteTheme.h"
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QStatusBar>
+#include <QRegularExpression>
+#include <QSet>
+#include <QToolButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -76,6 +88,76 @@ QColor barPixel(QWidget *window, QMenuBar *bar)
  *  colour this guard knows by heart, because it is the one it is watching for. */
 const QColor darklyBar(0x1d, 0x20, 0x27);
 
+/** The rows of @a band in @a shot that have ink on them, as `[first, last]`.
+ *
+ *  "Ink" is any pixel far enough from @a background to be a glyph rather than
+ *  antialiasing against the fill — the text of a menu-bar label, read off the
+ *  grabbed window. A row count rather than a rect because the question being
+ *  asked of it is vertical: how much air is above the lettering and how much
+ *  below.
+ *
+ *  Returns `{-1, -1}` for a band with nothing on it. */
+QPair<int, int> inkRows(const QImage &shot, const QRect &band, const QColor &background)
+{
+    int first = -1, last = -1;
+    for (int y = band.top(); y <= band.bottom(); ++y) {
+        for (int x = band.left(); x <= band.right(); ++x) {
+            const QColor c = shot.pixelColor(x, y);
+            // 24 per channel: a glyph against chrome is a whole tone step
+            // away, and the edge pixels of an antialiased stem are not.
+            if (qAbs(c.red() - background.red()) > 24
+                || qAbs(c.green() - background.green()) > 24
+                || qAbs(c.blue() - background.blue()) > 24) {
+                if (first < 0)
+                    first = y;
+                last = y;
+                break;
+            }
+        }
+    }
+    return {first, last};
+}
+
+/** Puts the token table back as the spec states it.
+ *
+ *  `setScale` and `setMetric` are process-wide, so a case that leaves either
+ *  moved would be sizing every window the rest of this executable builds. A
+ *  reload rather than a remembered value, because that is what the fresh
+ *  process the application starts in actually has. */
+struct ScaleGuard
+{
+    ~ScaleGuard()
+    {
+        Tokens::setScale(1.0);
+        QString error;
+        Tokens::load(&error);
+    }
+};
+
+/** §2 of docs/DESIGN-TOKENS.md, as generated into the compiled spec. */
+QJsonArray scaleTable()
+{
+    QFile f(QStringLiteral(":/spec/tokens.json"));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonArray tables = QJsonDocument::fromJson(f.readAll())
+                                  .object()
+                                  .value(QStringLiteral("sections"))
+                                  .toObject()
+                                  .value(QStringLiteral("2"))
+                                  .toArray();
+    return tables.isEmpty() ? QJsonArray() : tables.first().toArray();
+}
+
+/** `"24px"` as 24. The spec writes its cells the way a person reads them. */
+int pxCell(const QString &cell)
+{
+    QString digits = cell.trimmed();
+    if (digits.endsWith(QLatin1String("px")))
+        digits.chop(2);
+    return digits.toInt();
+}
+
 } // namespace
 
 class TestTheme : public QObject
@@ -92,28 +174,57 @@ private slots:
     void aBrokenSchemeIsNotAFault();
     void windowComesFromSurfaceContainer();
     void polarityIsMeasuredNotNamed();
+    void theDesktopsOwnColourFilesAreRead_data();
+    void theDesktopsOwnColourFilesAreRead();
+    void anExactColourNameBeatsASuffixedOne();
+    void anUnreadableDesktopIsNotADarkOne();
     void anOverrideMirrorsRatherThanInvents();
     void aMirroredColourStillCompares();
     void theWorkKeepsTheSpecsColours();
     void anOverrideCannotInventAToken();
     void theModeIsRememberedAcrossLaunches();
+    void theColourSchemeModeIsReadAndWrittenInTheSuitesOwnSpelling();
 
     // --- the flat guard: tone steps, and nothing but tone steps
     void theLadderSeparates_data();
     void theLadderSeparates();
+    void theLaddersBottomRungHasSomewhereToBe_data();
+    void theLaddersBottomRungHasSomewhereToBe();
+    void aSchemeAboveTheFloorIsNotMovedAtAll_data();
+    void aSchemeAboveTheFloorIsNotMovedAtAll();
     void theDeskIsMeasuredAgainstThePage_data();
     void theDeskIsMeasuredAgainstThePage();
     void chromeHasNoGradient_data();
     void chromeHasNoGradient();
+    void noControlIsOutlinedAtRest();
+    void aFieldIsToldFromItsPanelByItsFill_data();
+    void aFieldIsToldFromItsPanelByItsFill();
+    void theSeamReadsOnTheSpecsOwnThemes();
+    void theIconBarsAreTheirOwnSurface_data();
+    void theIconBarsAreTheirOwnSurface();
+    void theRestOfTheChromeJanNamedIsTheSameGrey();
     void aPillIsAsRoundAsItsBoxGoes();
     void listsAreOneColourTheirWholeLength();
+
+    // --- the scale: §14.26's two metrics, and whether they reach a pixel
+    void theScaleTableIsWhatPxActuallyDoes();
+    void aScaleOfOneMovesNothing();
+    void theIconSizePreferenceReplacesTheToken();
+    void aPreferenceCannotInventAMetric();
 
     // --- the real window, under Jan's own style
     void theStyleIsDarklyInThisTest();
     void theMenuBarFollowsTheScheme_data();
     void theMenuBarFollowsTheScheme();
     void appearanceOffersThreeModes();
+    void theBarsToggleIsAtTheEndOfTheMenuBar();
+    void theChromeTextIsTheSpecsSizeAndNotTheDesktops();
+    void theMenuBarsItemsAreCentredInIt();
+    void theScaleReachesTheWindowsOwnRegions();
+    void theBarsToggleCyclesTheModeAndFollowsTheMenu();
     void aWallpaperChangeRepaintsAnOpenWindow();
+    void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
+    void anOlderPreferenceDoesNotDragTheCollection();
 
 private:
     /** A scheme fixture copied into a writable path, so
@@ -124,6 +235,9 @@ private:
 
     QTemporaryDir m_dir;
     QString m_live;
+    /** The collection's shared mode file, for this run only — see
+     *  `initTestCase`. */
+    QString m_themeFile;
     /** The platform style's name, captured before any stylesheet exists.
      *
      *  It has to be captured rather than asked for later: once a stylesheet is
@@ -142,11 +256,64 @@ void TestTheme::initTestCase()
     QVERIFY2(UiSpec::load(&error), qPrintable(error));
     QVERIFY(m_dir.isValid());
 
-    // The theme override is remembered in a shared file, and this test writes
-    // it. Point the whole XDG tree at a temporary directory first, or the run
-    // sets Jan's own suite-wide Appearance choice as a side effect.
+    // The theme override is remembered in a file shared with the whole
+    // collection, and this test writes it. It is resolved from `$HOME` and not
+    // from `XDG_DATA_HOME` — deliberately, because the seven Python
+    // applications resolve it that way (JAN-309, `SuiteTheme.h`) — so pointing
+    // the XDG tree somewhere temporary is no longer enough to keep this run out
+    // of it: without the override below, the suite would set the colour scheme
+    // of every "just a..." window on the machine it is running on.
+    m_themeFile = m_dir.filePath(QStringLiteral("justapps/theme.json"));
+    qputenv("JUSTA_THEME_FILE", m_themeFile.toUtf8());
+    // The directory, now, because several cases below write the shared file
+    // directly with QFile to play the part of another application. Only
+    // `SuiteTheme::write` creates it, so without this they pass in a whole run —
+    // after some earlier case has written through `setMode` — and fail run on
+    // their own, which is the worst of both. `write` creating the directory is
+    // still covered, by the spelling case's own `spelling/` path.
+    QVERIFY(QDir().mkpath(QFileInfo(m_themeFile).absolutePath()));
+    // The data and state roots as well, which is not about the theme file: the
+    // window this test builds has recovery copies and a scheme file of its own
+    // to resolve, and neither belongs in Jan's.
     qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("data")).toUtf8());
     qputenv("XDG_STATE_HOME", m_dir.filePath(QStringLiteral("state")).toUtf8());
+    // And the `theme` preference is that file's shadow, so this run writes
+    // `PAGEdesigner.conf` too. Redirected through QSettings::setPath rather
+    // than by moving `XDG_CONFIG_HOME`, which would be the obvious way and is
+    // the wrong one *here*: this test's whole point is a real window under
+    // Jan's own style, and `XDG_CONFIG_HOME` is where the platform theme reads
+    // `kdeglobals` and fontconfig reads its user configuration from. Moving it
+    // would change what this window is painted and typeset with in order to
+    // relocate one settings file. The organisation and application names are
+    // the ones `main()` sets, because the point is to write the file the
+    // application writes.
+    QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator"));
+    QCoreApplication::setApplicationName(QStringLiteral("PAGEdesigner"));
+    // NativeFormat, and the distinction is the whole of it. On Unix the native
+    // format *behaves* as the ini one — same parser, same file — but
+    // `setPath`'s registry is keyed on the format enum, so redirecting
+    // `IniFormat` leaves `QSettings()` resolving from `XDG_CONFIG_HOME` exactly
+    // as before, and writes Jan's own file while looking redirected. (It is not
+    // even the same name: `IniFormat` would write `PAGEdesigner.ini`.)
+    // `Options.cpp`'s `openSettings()` default-constructs, which is
+    // `NativeFormat`, so that is the key to move. `tst_window` redirects
+    // `IniFormat` and is still safe, for two reasons this test cannot borrow:
+    // it also calls `setDefaultFormat(IniFormat)`, which makes the
+    // default-constructed QSettings an ini one, and it runs under
+    // `justapagecreator-test`/`PAGEdesigner-test` rather than the real names.
+    // This test wants the real names — the point is the file the application
+    // writes — so moving the native key is what is left.
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                       m_dir.filePath(QStringLiteral("config")));
+    // Asserted rather than assumed: if the redirect ever stopped working, this
+    // run would quietly rewrite Jan's own preferences file instead.
+    QVERIFY2(App::preferencesPath().startsWith(m_dir.path()),
+             qPrintable(App::preferencesPath()));
+    // A session that exports either of these pins the mode for the run, which
+    // would leave half of this test following nothing. Jan's does not today,
+    // but a guard that only works in one session is not a guard.
+    qunsetenv("PAGEDESIGNER_THEME");
+    qunsetenv("JUSTA_THEME");
 
     m_live = m_dir.filePath(QStringLiteral("scheme.json"));
     qputenv("JUSTA_SCHEME_FILE", m_live.toUtf8());
@@ -277,6 +444,107 @@ void TestTheme::polarityIsMeasuredNotNamed()
         DesktopTheme::paletteFromScheme(s, &ok).color(QPalette::Window)));
 }
 
+void TestTheme::theDesktopsOwnColourFilesAreRead_data()
+{
+    QTest::addColumn<QString>("tree");
+    QTest::addColumn<QColor>("gtk");
+    QTest::addColumn<QColor>("kde");
+    QTest::addColumn<bool>("dark");
+
+    // Jan's own shape, and the case this guard was written for (JAN-469). His
+    // `gtk-4.0/gtk.css` is twenty-one bytes of `@import 'colors.css';`, and
+    // every one of the 84 defines in the file it imports is `*_breeze`-suffixed
+    // — so before this both halves of the chain returned nothing on his
+    // machine and `resolve()` fell through to its dark default. It agreed with
+    // his dark desktop by luck, which is why nothing caught it.
+    QTest::newRow("breeze dark, as Jan's desktop writes it")
+        << QStringLiteral("desktop-breeze-dark") << QColor(0x1d, 0x20, 0x27)
+        << QColor(0x1d, 0x20, 0x27) << true;
+
+    // The negative control, and the reason this is a test rather than a
+    // screenshot. A desktop declaring a light window has to come back light
+    // from *both* readers; the failure this replaces was invisible precisely
+    // because a dark answer is also what a reader that reads nothing gives.
+    QTest::newRow("breeze light — a light desktop stays light")
+        << QStringLiteral("desktop-breeze-light") << QColor(0xef, 0xf0, 0xf1)
+        << QColor(0xef, 0xf0, 0xf1) << false;
+
+    // The spellings that already worked, kept so the work above cannot quietly
+    // cost us them: a plain `window_bg_color` in gtk.css itself, and the
+    // decimal triple KDE writes.
+    QTest::newRow("matugen's own gtk.css and a decimal kdeglobals")
+        << QStringLiteral("desktop-matugen-dark") << QColor(0x13, 0x13, 0x17)
+        << QColor(32, 35, 38) << true;
+}
+
+/** Both colour sources, against trees shaped like Jan's real `~/.config-ii`.
+ *
+ *  `resolve()` is deliberately not what is driven here. It cannot tell "this
+ *  desktop is dark" from "this desktop was unreadable, and dark is the
+ *  default" — on JAN-469 a fixture declaring a **pure white** window rendered
+ *  byte-identical to the dark one, five runs out of five — so a guard at that
+ *  level passes while the readers below it are blind. These assert the colour
+ *  each file actually yields. */
+void TestTheme::theDesktopsOwnColourFilesAreRead()
+{
+    QFETCH(QString, tree);
+    QFETCH(QColor, gtk);
+    QFETCH(QColor, kde);
+    QFETCH(bool, dark);
+
+    const QString root = fixture(tree);
+    QCOMPARE(DesktopTheme::gtkWindowBackground(root), gtk);
+    QCOMPARE(DesktopTheme::kdeWindowBackground(root), kde);
+
+    // The property the application actually depends on: each source, on its
+    // own, puts the polarity the right way up. Asserted per reader rather than
+    // once off the chain, so a regression in the second one cannot hide behind
+    // the first still answering.
+    QCOMPARE(DesktopTheme::isDark(DesktopTheme::gtkWindowBackground(root)), dark);
+    QCOMPARE(DesktopTheme::isDark(DesktopTheme::kdeWindowBackground(root)), dark);
+}
+
+/** An `@import` is a set of defaults, and a suffix is a fallback.
+ *
+ *  Two orderings in one tree, both of which a desktop can present: `gtk.css`
+ *  states `window_bg_color #ffffff` *and* imports a file stating
+ *  `window_bg_color #000000` beside a suffixed `theme_bg_color_breeze`. The
+ *  white wins on both counts — the importing file overrides what it imports,
+ *  and an exact name is preferred to a namespaced one — so a desktop that
+ *  writes both is read the way it meant to be. Were either rule the other way
+ *  round this tree would come back dark. */
+void TestTheme::anExactColourNameBeatsASuffixedOne()
+{
+    QCOMPARE(DesktopTheme::gtkWindowBackground(fixture(QStringLiteral("desktop-both-names"))),
+             QColor(0xff, 0xff, 0xff));
+}
+
+/** Nothing there is reported as nothing, not as a colour.
+ *
+ *  The distinction is load-bearing: `desktopPolarity` only clears `*known`
+ *  when every source returns an invalid colour, and that is what lets
+ *  `resolve()` say "leave Qt's palette alone" instead of inventing one. A
+ *  reader that returned a default on a missing file would make a machine with
+ *  no GTK and no KDE indistinguishable from Jan's. */
+void TestTheme::anUnreadableDesktopIsNotADarkOne()
+{
+    const QString empty = m_dir.filePath(QStringLiteral("no-desktop-here"));
+    QVERIFY(QDir().mkpath(empty));
+    QVERIFY(!DesktopTheme::gtkWindowBackground(empty).isValid());
+    QVERIFY(!DesktopTheme::kdeWindowBackground(empty).isValid());
+
+    // And a gtk.css whose import does not resolve is the same answer, rather
+    // than a crash or a hang — the case a half-installed theme leaves behind.
+    const QString dangling = m_dir.filePath(QStringLiteral("dangling/gtk-4.0"));
+    QVERIFY(QDir().mkpath(dangling));
+    QFile f(dangling + QStringLiteral("/gtk.css"));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("@import 'nowhere.css';");
+    f.close();
+    QVERIFY(!DesktopTheme::gtkWindowBackground(m_dir.filePath(QStringLiteral("dangling")))
+                 .isValid());
+}
+
 void TestTheme::anOverrideMirrorsRatherThanInvents()
 {
     // Jan asking for a light app on his dark desktop: mirroring lightness
@@ -287,10 +555,18 @@ void TestTheme::anOverrideMirrorsRatherThanInvents()
     const QColor m1 = DesktopTheme::mirror(primary);
     const QColor m2 = DesktopTheme::mirror(onPrimary);
 
-    // Hue and saturation untouched; only the lightness turns over.
-    QCOMPARE(m1.hslHue(), primary.hslHue());
-    QCOMPARE(m1.hslSaturation(), primary.hslSaturation());
-    QCOMPARE(m1.lightness(), 255 - primary.lightness());
+    // The turn is in L*: what was dL* 80 up the range is dL* 80 down it.
+    QVERIFY2(std::fabs(Flat::lstar(m1) - (100.0 - Flat::lstar(primary))) < 0.6,
+             qPrintable(QStringLiteral("L* %1 mirrored to %2")
+                            .arg(Flat::lstar(primary), 0, 'f', 2)
+                            .arg(Flat::lstar(m1), 0, 'f', 2)));
+    // And the hue survives it. Read in HSL because that is what QColor offers,
+    // and the turn is in L*a*b*, so the two disagree by a few degrees on a
+    // colour this saturated — the claim is "the same blue", not an identity.
+    QVERIFY2(std::abs(m1.hslHue() - primary.hslHue()) <= 15,
+             qPrintable(QStringLiteral("hue %1 mirrored to %2")
+                            .arg(primary.hslHue())
+                            .arg(m1.hslHue())));
 
     // And the pair is still a pair: it was light-on-dark, it is now
     // dark-on-light, and the separation survived.
@@ -298,8 +574,29 @@ void TestTheme::anOverrideMirrorsRatherThanInvents()
     QVERIFY(Flat::lstar(m1) < Flat::lstar(m2));
     QVERIFY(Flat::dl(m1, m2) > 20.0);
 
-    // Mirroring twice is the identity, give or take the rounding in HSL.
+    // Mirroring twice is the identity, give or take the rounding to bytes.
     QVERIFY(Flat::dl(DesktopTheme::mirror(m1), primary) < 1.0);
+
+    // JAN-461, and the reason this is in L*a*b* rather than in HSL. Jan's
+    // accent is a pale periwinkle; HSL mirrored it to `#00003e`, which is the
+    // right hue and the right chroma in bytes and is a black to look at. It
+    // was his light window's selection, focus ring, checked tool and half its
+    // icons — the "black bits carried over from the dark mode". A mirrored
+    // accent has to still be a colour.
+    QVERIFY2(Flat::lstar(m1) > 12.0,
+             qPrintable(QStringLiteral("the mirrored accent %1 is L* %2 — a black, "
+                                       "not a navy")
+                            .arg(m1.name())
+                            .arg(Flat::lstar(m1), 0, 'f', 2)));
+    QVERIFY2(m1.saturation() < 255,
+             "a pale tint mirrored to a fully saturated shade is the HSL fault");
+
+    // A neutral is a neutral on both sides of the turn, which is what keeps
+    // the grey ladder — nearly all of the chrome — where it was.
+    const QColor grey = DesktopTheme::mirror(QColor(0x0d, 0x0d, 0x0d));
+    QVERIFY(std::abs(grey.red() - grey.green()) <= 1);
+    QVERIFY(std::abs(grey.green() - grey.blue()) <= 1);
+    QVERIFY(Flat::lstar(grey) > 90.0);
 }
 
 void TestTheme::aMirroredColourStillCompares()
@@ -360,13 +657,14 @@ void TestTheme::theWorkKeepsTheSpecsColours()
     // moves, which is the single-token version of the fault JAN-206 fixed.
     for (const QString &chrome :
          {QStringLiteral("surface-chrome"), QStringLiteral("surface-panel"),
+          QStringLiteral("surface-toolbar"),
           QStringLiteral("surface-field"), QStringLiteral("surface-raised"),
           QStringLiteral("surface-sunken"), QStringLiteral("surface-hover"),
           QStringLiteral("surface-active"), QStringLiteral("text"),
           QStringLiteral("text-muted"), QStringLiteral("text-faint"),
           QStringLiteral("border"), QStringLiteral("border-subtle"),
-          QStringLiteral("border-strong"), QStringLiteral("accent"),
-          QStringLiteral("pasteboard")})
+          QStringLiteral("border-strong"), QStringLiteral("border-hard"),
+          QStringLiteral("accent"), QStringLiteral("pasteboard")})
         QVERIFY2(over.contains(chrome),
                  qPrintable(QStringLiteral("--%1 is chrome and must follow the scheme")
                                 .arg(chrome)));
@@ -375,9 +673,29 @@ void TestTheme::theWorkKeepsTheSpecsColours()
     // which is what every call site actually asks.
     Tokens::setOverrides(over);
     QCOMPARE(Tokens::colour(QStringLiteral("page")), QColor(Qt::white));
-    QCOMPARE(Tokens::colour(QStringLiteral("surface-chrome")), QColor(0x0d, 0x0d, 0x0d));
+    // The chrome's own L0. #1a1a1a and not the fixture's #0d0d0d window since
+    // JAN-511: that window is L* 3.64, under `Flat::LadderMinLStar`, so the
+    // ladder's base is lifted one step off it and every rung counts from there.
+    // The pair of lines is the point — the work is pinned to a literal and the
+    // chrome is pinned to the scheme's own arithmetic.
+    QCOMPARE(Tokens::colour(QStringLiteral("surface-chrome")), QColor(0x1a, 0x1a, 0x1a));
     Tokens::clearOverrides();
     QVERIFY(Tokens::overrides().isEmpty());
+
+    // And the other arm of the same claim, pinned to the byte: the light
+    // fixture's window is L* 93.5, nowhere near `Flat::LadderMinLStar`, so its
+    // L0 is `surfaceContainer` itself and JAN-511 moved nothing at all. The
+    // figure above is what the floor is *for*; this one is what it must not
+    // touch, and the two together are the pair JAN-471 was argued on.
+    bool lightOk = false;
+    const QHash<QString, QColor> light = DesktopTheme::overridesFor(
+        DesktopTheme::paletteFromScheme(
+            DesktopTheme::readScheme(fixture(QStringLiteral("scheme-light.json"))),
+            &lightOk));
+    QVERIFY(lightOk);
+    Tokens::setOverrides(light);
+    QCOMPARE(Tokens::colour(QStringLiteral("surface-chrome")), QColor(0xfb, 0xeb, 0xe1));
+    Tokens::clearOverrides();
 }
 
 void TestTheme::anOverrideCannotInventAToken()
@@ -400,13 +718,12 @@ void TestTheme::theModeIsRememberedAcrossLaunches()
 {
     // The file is the suite's, not this application's: Jan choosing Dark in
     // DRAWartist is Dark here too, for the same reason the recents list is one
-    // list. `initTestCase` has pointed XDG_DATA_HOME at a temporary directory,
-    // so this is not his real choice being rewritten.
+    // list. `initTestCase` has pointed `JUSTA_THEME_FILE` at a temporary
+    // directory, so this is not his real choice being rewritten.
     DesktopTheme::setMode(DesktopTheme::Mode::Dark);
     QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
 
-    const QString path = QDir(qEnvironmentVariable("XDG_DATA_HOME"))
-                             .filePath(QStringLiteral("justapps/theme.json"));
+    const QString path = SuiteTheme::path();
     QFile f(path);
     QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
     QCOMPARE(QJsonDocument::fromJson(f.readAll())
@@ -427,6 +744,106 @@ void TestTheme::theModeIsRememberedAcrossLaunches()
              DesktopTheme::Mode::Auto);
 
     DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+}
+
+void TestTheme::theColourSchemeModeIsReadAndWrittenInTheSuitesOwnSpelling()
+{
+    // Where the file is, before what is in it. It is expanded from `$HOME` the
+    // way the seven Python applications expand it, and *not* through
+    // `XDG_DATA_HOME`: going through the data root is more correct in the
+    // abstract and silently stops sharing the file on a session that moves it —
+    // which is Jan's session, and which is the whole point of JAN-309.
+    const QByteArray overrideWas = qgetenv("JUSTA_THEME_FILE");
+    const QByteArray dataWas = qgetenv("XDG_DATA_HOME");
+    const QString literal =
+        QDir(QDir::homePath()).filePath(QStringLiteral(".local/share/justapps/theme.json"));
+    qunsetenv("JUSTA_THEME_FILE");
+    QCOMPARE(SuiteTheme::path(), literal);
+    qputenv("XDG_DATA_HOME", "/nonexistent/jan-309");
+    QCOMPARE(SuiteTheme::path(), literal);
+    qputenv("XDG_DATA_HOME", dataWas);
+
+    // The rest on a file of this case's own, because the first assertion below
+    // is about there not being one yet.
+    const QString file = m_dir.filePath(QStringLiteral("spelling/theme.json"));
+    qputenv("JUSTA_THEME_FILE", file.toUtf8());
+    QCOMPARE(SuiteTheme::path(), file);
+
+    // No file is "the suite has no opinion", which is a different answer from
+    // `auto` — "follow the desktop" — and the callers rely on the difference: a
+    // machine with no suite installed must fall back to our own `theme`
+    // preference rather than be forced to auto.
+    QVERIFY(!SuiteTheme::read().has_value());
+
+    const auto modeInFile = [&file] {
+        QFile f(file);
+        if (!f.open(QIODevice::ReadOnly))
+            return QStringLiteral("<absent>");
+        return QJsonDocument::fromJson(f.readAll())
+            .object()
+            .value(QStringLiteral("mode"))
+            .toString();
+    };
+
+    struct Case
+    {
+        DesktopTheme::Mode mode;
+        const char *theirs;     // the shared file's spelling
+        const char *preference; // and `PAGEdesigner.conf`'s
+    };
+    // `auto` is the one that can go wrong silently in both directions: their
+    // reader falls back to it for a mode it does not recognise, so a spelling
+    // mistake here would set the whole collection back to following the desktop
+    // and nothing would fail. Hence the bytes rather than a round trip through
+    // our own reader, which would accept a spelling theirs does not.
+    for (const Case &c : {Case{DesktopTheme::Mode::Auto, "auto", "system"},
+                          Case{DesktopTheme::Mode::Light, "light", "light"},
+                          Case{DesktopTheme::Mode::Dark, "dark", "dark"}}) {
+        QVERIFY(SuiteTheme::write(c.mode));
+        QCOMPARE(modeInFile(), QString::fromLatin1(c.theirs));
+        const std::optional<DesktopTheme::Mode> back = SuiteTheme::read();
+        QVERIFY2(back.has_value(), c.theirs);
+        QCOMPARE(*back, c.mode);
+
+        // And the other half of the mapping, which is this build's own trap:
+        // the preference says "system" where the collection says `auto`, so a
+        // preference key written into the shared file would read as nonsense to
+        // the other seven — and they would fall back to auto.
+        QCOMPARE(DesktopTheme::preferenceKey(c.mode), QString::fromLatin1(c.preference));
+        QCOMPARE(DesktopTheme::modeFromPreference(QString::fromLatin1(c.preference)), c.mode);
+    }
+
+    // Writing the mode that is already there does not touch the file: this is a
+    // file seven other applications read, and a window repainting itself in the
+    // scheme it is already in has no business rewriting it.
+    QVERIFY(SuiteTheme::write(DesktopTheme::Mode::Dark));
+    const QDateTime stamp = QFileInfo(file).lastModified();
+    QTest::qWait(20);
+    QVERIFY(SuiteTheme::write(DesktopTheme::Mode::Dark));
+    QCOMPARE(QFileInfo(file).lastModified(), stamp);
+
+    // A mode none of the three — a hand-edited file, or a later version of the
+    // suite — and a file that is not JSON at all are both "no opinion", not a
+    // scheme. Falling back to our own preference is right; inventing light is
+    // not.
+    for (const QByteArray &body :
+         {QByteArrayLiteral("{\"mode\": \"midnight\"}"), QByteArrayLiteral("{not json"),
+          QByteArrayLiteral("[1,2,3]")}) {
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(body);
+        f.close();
+        QVERIFY2(!SuiteTheme::read().has_value(), body.constData());
+    }
+
+    // An unrecognised *preference* is "follow the desktop" rather than a
+    // refusal, for the same reason `Options.cpp` reads one as "system": the
+    // default is the answer to nonsense.
+    QCOMPARE(DesktopTheme::modeFromPreference(QStringLiteral("midnight")),
+             DesktopTheme::Mode::Auto);
+
+    qputenv("JUSTA_THEME_FILE", overrideWas);
+    QCOMPARE(SuiteTheme::path(), m_themeFile);
 }
 
 // ------------------------------------------------------------ the flat guard
@@ -472,6 +889,157 @@ void TestTheme::theLadderSeparates()
     QVERIFY(toInk * toL3 > 0);
 }
 
+void TestTheme::theLaddersBottomRungHasSomewhereToBe_data()
+{
+    QTest::addColumn<QString>("window");
+    QTest::addColumn<QString>("ink");
+
+    // The suite's own reference palettes — `REFERENCE_PALETTES` in
+    // `just-a-collection-of-apps`' `tools/check-flat.py` — its ten rows copied
+    // one for one, because the flat look has two implementations and this is
+    // the table that makes them answer for the same schemes. The eleventh row
+    // is this repository's own. `window` is what the theme
+    // mapping actually resolves `QPalette::Window` to (`surfaceContainer`), not
+    // the scheme's `background`: since JAN-208 those are different roles, and
+    // measuring the one no application is handed is how the desk rung came to
+    // be reported fixed while it was still collapsed.
+    //
+    // Both arms of the Appearance control are here as well, and that is
+    // JAN-217: `auto` is one of three settings, and light/dark run the resolved
+    // palette through `mirrorPalette`, which is a different palette. The two
+    // override rows are the suite's mirror rather than this repository's — the
+    // two transforms do not agree to the byte (`#1e0e04` there, `#1c1105`
+    // here) — and they are kept anyway, because what is being measured is the
+    // arithmetic's behaviour at the ends of the range and not either mirror.
+    QTest::newRow("catppuccin mocha") << QStringLiteral("#0d0d0d")
+                                      << QStringLiteral("#e5e1e7");
+    QTest::newRow("mocha, Light override") << QStringLiteral("#f2f2f2")
+                                           << QStringLiteral("#1c181e");
+    QTest::newRow("mocha, no surfaceContainer") << QStringLiteral("#0a0a0a")
+                                                << QStringLiteral("#e5e1e7");
+    QTest::newRow("Fusion grey") << QStringLiteral("#efefef")
+                                 << QStringLiteral("#000000");
+    QTest::newRow("MaterialYouLight") << QStringLiteral("#e9eaf4")
+                                      << QStringLiteral("#1b1b1f");
+    QTest::newRow("Zoom dark, the screenshot") << QStringLiteral("#131619")
+                                               << QStringLiteral("#ffffff");
+    QTest::newRow("light fixture") << QStringLiteral("#fbebe1")
+                                   << QStringLiteral("#221a14");
+    QTest::newRow("light fixture, Dark override") << QStringLiteral("#1e0e04")
+                                                  << QStringLiteral("#ebe3dd");
+    QTest::newRow("light fixture, no surfaceContainer") << QStringLiteral("#fff1e8")
+                                                        << QStringLiteral("#221a14");
+    // And the bottom of the range itself, which is the row the floor exists
+    // for. Not a fixture: a scheme that carries `background` and nothing else
+    // resolves Window to pure #000000 — the scheme Jan was looking at when he
+    // called the launcher's header a black band, and the one palette whose
+    // first rung no fixture measures. It is where the 6% step has least to
+    // give: +4.32 dL*, the thinnest first rung in the table.
+    QTest::newRow("pure #000000 (background only)") << QStringLiteral("#000000")
+                                                    << QStringLiteral("#ffffff");
+    // A near-black scheme with grey text rather than white, so the lift has to
+    // take more than one step to get out: the row that says LadderMaxLift is a
+    // budget and not decoration.
+    QTest::newRow("grey text on black") << QStringLiteral("#000000")
+                                        << QStringLiteral("#808080");
+}
+
+void TestTheme::theLaddersBottomRungHasSomewhereToBe()
+{
+    // JAN-471, ported to this repository by JAN-511. The first half of the pair:
+    // the bottom rung has somewhere to be.
+    //
+    // A relative ladder has nothing to be relative *to* at L* 0. Every rung in
+    // this look is 6% of the way from the surface to the text, so what a step
+    // buys is proportional to the distance left, and off a pure #000000 window
+    // the first rung is +4.32 dL* with the whole of the chrome inside the
+    // bottom L* 12 of the range. That clears `Flat::ToneMinDL` — which is why
+    // `theLadderSeparates` passed on it all along, and why this needs an
+    // assertion of its own rather than a tighter floor on the old one.
+    QFETCH(QString, window);
+    QFETCH(QString, ink);
+
+    QPalette pal;
+    pal.setColor(QPalette::Window, QColor(window));
+    pal.setColor(QPalette::WindowText, QColor(ink));
+
+    const QColor base = Flat::ladderBase(pal);
+    QVERIFY2(Flat::lstar(base) >= Flat::LadderMinLStar,
+             qPrintable(QStringLiteral("the ladder's base off a %1 window is %2, L* %3 "
+                                       "— under the L* %4 floor after %5 steps, so the "
+                                       "chrome is a black band")
+                            .arg(window, base.name(),
+                                 QString::number(Flat::lstar(base), 'f', 2))
+                            .arg(Flat::LadderMinLStar)
+                            .arg(Flat::LadderMaxLift)));
+
+    // And the base is still under its own first rung — "under" in the
+    // direction the rungs go, which is toward the text and so down the L* range
+    // on a light scheme and up it on a dark one. Written as the sign of the two
+    // differences rather than as `<`, because this look does not know its own
+    // polarity and a test that assumes one is a test that passes on half the
+    // schemes by luck.
+    const double rungWay = Flat::lstar(Flat::tone(pal, 1)) - Flat::lstar(base);
+    const double inkWay = Flat::lstar(QColor(ink)) - Flat::lstar(QColor(window));
+    QVERIFY2(rungWay * inkWay > 0,
+             qPrintable(QStringLiteral("the base %1 is not behind its own first rung %2 "
+                                       "on the way to the %3 text")
+                            .arg(base.name(), Flat::tone(pal, 1).name(), ink)));
+
+    // The lift itself only ever goes one way: a scheme under the floor comes
+    // back *lighter* than its window, never darker, because the floor is an
+    // absolute L* and the only direction out of L* 0 is up.
+    if (Flat::lstar(QColor(window)) < Flat::LadderMinLStar)
+        QVERIFY2(Flat::lstar(base) > Flat::lstar(QColor(window)),
+                 qPrintable(QStringLiteral("the floor moved the %1 window to %2, which is "
+                                           "no lighter than it was")
+                                .arg(window, base.name())));
+}
+
+void TestTheme::aSchemeAboveTheFloorIsNotMovedAtAll_data()
+{
+    theLaddersBottomRungHasSomewhereToBe_data();
+}
+
+void TestTheme::aSchemeAboveTheFloorIsNotMovedAtAll()
+{
+    // The second half of the pair, and the half that makes the first one a
+    // *ladder* fix rather than a repaint: a scheme already clear of the floor
+    // comes back byte for byte.
+    //
+    // This is the whole of "unmoved" and not a proxy for it. Every ladder
+    // colour in this look — `Flat::tone`, and each rung in
+    // `DesktopTheme::overridesFor` — is `Flat::step` off `Flat::ladderBase`, so
+    // a base identical to the window is arithmetic identical to the arithmetic
+    // before JAN-511, token for token. On the Python side the same claim was
+    // made by shooting three regions before and after and getting identical
+    // PNGs; here it is the one equality those PNGs were evidence of.
+    QFETCH(QString, window);
+    QFETCH(QString, ink);
+
+    const QColor raw(window);
+    if (Flat::lstar(raw) < Flat::LadderMinLStar)
+        QSKIP("this scheme is under the floor — the lift is the other test's claim");
+
+    QPalette pal;
+    pal.setColor(QPalette::Window, raw);
+    pal.setColor(QPalette::WindowText, QColor(ink));
+
+    QCOMPARE(Flat::ladderBase(pal).rgb(), raw.rgb());
+    QCOMPARE(Flat::tone(pal, 0).rgb(), raw.rgb());
+
+    // Which is every light scheme, exactly — the clamp cannot be entered from
+    // above, so none of the five light reference palettes can be touched by it.
+    // Stated as its own assertion because the figure is absolute and the rest
+    // of the look is relative: this is the one place a mistake would be a
+    // *light* window suddenly wearing a lifted ladder.
+    if (Flat::lstar(raw) > 50.0)
+        QVERIFY2(Flat::ladderBase(pal) == raw,
+                 qPrintable(QStringLiteral("the floor reached a light scheme: %1 came "
+                                           "back as %2")
+                                .arg(window, Flat::ladderBase(pal).name())));
+}
+
 void TestTheme::theDeskIsMeasuredAgainstThePage_data()
 {
     theLadderSeparates_data();
@@ -494,8 +1062,10 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     QVERIFY(ok);
 
     const QColor desk = Flat::deskColour(pal);
+    const QColor seam = Flat::seamColour(pal);
     const double vsPage = Flat::dl(desk, Flat::paper());
     const double vsWindow = Flat::dl(desk, pal.color(QPalette::Window));
+    const double vsSeam = Flat::dl(desk, seam);
 
     QVERIFY2(vsPage >= Flat::DeskMinDL,
              qPrintable(QStringLiteral("the desk is dL* %1 off the page — the page "
@@ -505,19 +1075,71 @@ void TestTheme::theDeskIsMeasuredAgainstThePage()
     QVERIFY2(vsWindow >= Flat::ToneMinDL,
              qPrintable(QStringLiteral("the desk is dL* %1 off the window it sits in")
                             .arg(vsWindow, 0, 'f', 2)));
+    // JAN-461's half of it: the seam is drawn *on* the desk, so a desk the seam
+    // cannot be seen against is a window with no visible joinery. The floor is
+    // SeamReadDL and not SeamMinDL because the full step is spent on one side
+    // or the other depending on where the scheme's headroom is — the dark arm
+    // moves the desk, the light arm moves the band — and what has to hold on
+    // both is that the band still reads as a band. Jan's scheme clears it by
+    // miles; the light one is the arm that would have failed, and did, when the
+    // band was the token file's literal black.
+    QVERIFY2(vsSeam >= Flat::SeamReadDL,
+             qPrintable(QStringLiteral("the desk %1 is dL* %2 off the seam %3 — a "
+                                       "seam needs %4 to read as a band")
+                            .arg(desk.name(), QString::number(vsSeam, 'f', 2),
+                                 seam.name())
+                            .arg(Flat::SeamReadDL)));
+    // And off the chrome it is cut into, which is the side `seamColour` derives
+    // against: every seam but the canvas's own four edges is drawn on a bar, a
+    // Studio group or a float.
+    //
+    // Stated as "SeamMinDL, or the end of the range" rather than as a flat
+    // floor, because a near-black scheme has no headroom below its chrome and
+    // no rule can invent any: Jan's band clamps to #000000 and sits dL* 3.6 off
+    // his #0d0d0d bars. That is the window he accepted in `7d6ad97`, and it
+    // works because the seams he can actually see are the ones round the canvas
+    // and the Studio groups, read against the lifted desk above. What this
+    // guards is that the band went **as far as the palette allows** — which on
+    // the light arm is a real step and is the fix.
+    const QColor chrome = pal.color(QPalette::Window);
+    const double seamVsChrome = Flat::dl(seam, chrome);
+    const bool atTheEndOfTheRange =
+        (seam.red() == 0 && seam.green() == 0 && seam.blue() == 0)
+        || (seam.red() == 255 && seam.green() == 255 && seam.blue() == 255);
+    QVERIFY2(seamVsChrome >= Flat::SeamMinDL || atTheEndOfTheRange,
+             qPrintable(QStringLiteral("the seam %1 is dL* %2 off the chrome %3 and "
+                                       "had room to go further")
+                            .arg(seam.name(), QString::number(seamVsChrome, 'f', 2),
+                                 chrome.name())));
 
-    // On Jan's own scheme the answer is a specific colour, and it is the one the
-    // screenshot he pointed at has: the desk rung on black under a #0d0d0d
-    // window. Asserted exactly, because "it separates" was also true of the
-    // version that was wrong.
+    // On Jan's own scheme the answer is a specific colour. Asserted exactly,
+    // because "it separates" was also true of both versions that were wrong:
+    // JAN-217's desk landed on the paper, and JAN-208's landed on #000000 —
+    // correct by the page-edge rule, and the reason Jan could not tell the
+    // canvas from the chrome round it in JAN-461's screenshot. #3d3d3d is four
+    // steps off black toward the paper, which is where SeamMinDL puts it.
     if (fixtureName.contains(QStringLiteral("dark"))) {
-        QCOMPARE(desk, QColor(0x00, 0x00, 0x00));
+        QCOMPARE(desk, QColor(0x3d, 0x3d, 0x3d));
         QCOMPARE(pal.color(QPalette::Window), QColor(0x0d, 0x0d, 0x0d));
+        // And the band is byte-for-byte the one Jan accepted. A near-black
+        // window has no headroom below it, so every step away from the paper
+        // clamps — which is why making the seam a tone did not move his
+        // window at all.
+        QCOMPARE(seam, QColor(0x00, 0x00, 0x00));
     } else {
         // The light arm steps the other way — toward the text, away from the
         // paper — which is the half of JAN-217 that is a direction and not a
         // distance.
         QVERIFY(Flat::lstar(desk) < Flat::lstar(pal.color(QPalette::Window)));
+        // JAN-461's second pass, and the assertion the first pass could not
+        // have: on a light scheme the band is **not black**. Black joinery on
+        // near-white chrome is an outlined window — "basically the old
+        // fashioned look" — and it was the "black bits carried over from the
+        // dark mode". It is a tone of the scheme's own, and the floors above
+        // are what say it is still visible as one.
+        QVERIFY2(seam != QColor(Qt::black),
+                 "a light scheme's seam is a tone, not carried-over black");
+        QVERIFY(Flat::lstar(seam) < Flat::lstar(pal.color(QPalette::Window)));
     }
 }
 
@@ -580,6 +1202,455 @@ void TestTheme::chromeHasNoGradient()
     Tokens::clearOverrides();
 }
 
+void TestTheme::noControlIsOutlinedAtRest()
+{
+    // JAN-461, second pass. Jan's light screenshot had "lines everywhere,
+    // rather than the flat look", and nothing in the sheet had changed since
+    // the dark one he approved — because on a near-black scheme a
+    // `--border-subtle` hairline is a line nobody can see. The same sheet on
+    // near-white chrome is a boxed field per property row and a vertical rule
+    // between every pair of toolbar buttons: the old-fashioned look, drawn by
+    // the tokens working exactly as written.
+    //
+    // So the rule is now stated rather than eyeballed on whichever scheme the
+    // reviewer happens to run: **a border in this sheet is one of four things**
+    // — the region seam, a focus ring, an active state, or the fill of the very
+    // thing it is drawn on (which is a border that cannot be seen, kept only
+    // because `border: 0` would move the text inside every field).
+    //
+    // Linted on the source and not on the resolved sheet, because what has to
+    // be constrained is the *token* that was reached for. Two tokens resolve to
+    // the same bytes on one scheme and to a visible line on the other, which is
+    // the whole bug.
+    QFile f(QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/app.qss"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QString sheet = QString::fromUtf8(f.readAll());
+    // The commentary quotes the tokens it is arguing about, including the ones
+    // this forbids.
+    sheet.remove(QRegularExpression(QStringLiteral("/\\*.*?\\*/"),
+                                    QRegularExpression::DotMatchesEverythingOption));
+
+    static const QSet<QString> allowed = {
+        // The one recorded exception: a region is cut from the next by a band
+        // (Flat.h, UI-SPEC §12.6).
+        QStringLiteral("border-hard"),
+        // The same exception in the colour Jan asked for it (JAN-361): the band
+        // round a docked Studio group is `--surface-toolbar`, so that the dock's
+        // borders and the icon bars are one grey. It is a region band and not a
+        // control's outline — this rule is about a *control* being told from
+        // its surface, and `#dockGroup` is a region.
+        QStringLiteral("surface-toolbar"),
+        // A line where a line is the whole point.
+        QStringLiteral("border-focus"),
+        QStringLiteral("accent"),
+        // The same line in the two states that *are* the exception this rule
+        // names: an active control. `--accent` was already allowed and these
+        // are the hover and pressed steps of it, on the default button's own
+        // edge. The list predates the chromeless sweep's `QPushButton` rules,
+        // so it listed the resting colour and not the two active ones.
+        QStringLiteral("accent-hover"),
+        QStringLiteral("accent-press"),
+        // Drawn in the fill it sits on, i.e. not drawn.
+        QStringLiteral("surface-field"),
+        QStringLiteral("surface-sunken"),
+    };
+
+    QRegularExpression decl(QStringLiteral("(border[a-z-]*)\\s*:([^;}]*);"));
+    auto it = decl.globalMatch(sheet);
+    QVERIFY(it.hasNext()); // a sheet with no borders at all means the lint moved
+    int checked = 0;
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString property = m.captured(1);
+        if (property == QStringLiteral("border-radius"))
+            continue;
+        // `@name` is a colour and `@@name` a measurement, so the lookbehind is
+        // what keeps `@@seam` out of this: the band's *width* is a metric token
+        // and has nothing to say about whether a line is drawn.
+        QRegularExpression ref(QStringLiteral("(?<!@)@([a-z0-9-]+)"));
+        auto refs = ref.globalMatch(m.captured(2));
+        while (refs.hasNext()) {
+            const QString token = refs.next().captured(1);
+            ++checked;
+            QVERIFY2(allowed.contains(token),
+                     qPrintable(QStringLiteral("app.qss draws `%1: @%2`. A control "
+                                               "is told from its surface by tone, "
+                                               "not by an outline — JAN-461. Only "
+                                               "a region seam, a focus ring or an "
+                                               "active state is a line.")
+                                    .arg(property, token)));
+        }
+    }
+    QVERIFY(checked > 0);
+}
+
+void TestTheme::aFieldIsToldFromItsPanelByItsFill_data()
+{
+    theLadderSeparates_data();
+}
+
+void TestTheme::aFieldIsToldFromItsPanelByItsFill()
+{
+    // `--surface-field` is the fill a field takes **when it is touched** —
+    // `QComboBox:focus` and the rules beside it in `app.qss`. It has to be a
+    // real tone step off both surfaces a field is ever laid on, the panel (L1)
+    // and the chrome bar (L0), or focusing one shows nothing.
+    //
+    // It is no longer the *resting* fill, and that is JAN-461's second pass.
+    // A field at rest is `transparent`, so it is the colour of whatever it
+    // sits on and there is no box. This test's earlier reading — that the fill
+    // is the only thing saying a control is there, so a field must carry it
+    // always — is what put a white rectangle under every combo and spinner on
+    // a light scheme. Measured off the installed binary: dark put a #000000
+    // field on a #000000 toolbar and Jan accepted it; light put #ffffff on
+    // #dde1e6 and he rejected it twice. Separation is required of the touched
+    // state, which is what is asserted below.
+    //
+    // Taking `QPalette::Base` and trusting it is still wrong for that state: a
+    // scheme may hand back a Base equal to its Window, and Jan's does, so a
+    // focused field would be painting the colour behind it.
+    QFETCH(QString, fixtureName);
+    bool ok = false;
+    const QPalette pal =
+        DesktopTheme::paletteFromScheme(DesktopTheme::readScheme(fixture(fixtureName)),
+                                        &ok);
+    QVERIFY(ok);
+
+    const QHash<QString, QColor> over = DesktopTheme::overridesFor(pal);
+    const QColor field = over.value(QStringLiteral("surface-field"));
+    QVERIFY(field.isValid());
+
+    for (const QString &under :
+         {QStringLiteral("surface-chrome"), QStringLiteral("surface-panel")}) {
+        const QColor surface = over.value(under);
+        QVERIFY(surface.isValid());
+        const double gap = Flat::dl(field, surface);
+        QVERIFY2(gap >= Flat::ToneMinDL,
+                 qPrintable(QStringLiteral("a field %1 is dL* %2 off --%3 %4 — with "
+                                           "no outline at rest there is nothing "
+                                           "else to see")
+                                .arg(field.name(), QString::number(gap, 'f', 2),
+                                     under, surface.name())));
+    }
+}
+
+void TestTheme::theSeamReadsOnTheSpecsOwnThemes()
+{
+    // The static half of the same rule, for a machine with no desktop scheme to
+    // follow. `Flat::seamColour` cannot reach this: the two themes in
+    // `docs/DESIGN-TOKENS.md` are hand-decided and `--border-hard` is a value
+    // in a table, so the one thing that stops it being `#000000` again is a
+    // measurement of the table.
+    //
+    // Which is how it got through the first time. `#000000` in *both* themes
+    // was written down, reviewed and shipped, and it is right on exactly one of
+    // them — the dark chrome is `--grey-850`, so black reads as a cut; the
+    // light chrome is `--grey-050`, so black reads as an outline drawn round
+    // every region, which is what Jan saw and called "basically the old
+    // fashioned look".
+    for (const Tokens::Theme theme : {Tokens::Theme::Light, Tokens::Theme::Dark}) {
+        Tokens::clearOverrides();
+        Tokens::setTheme(theme);
+        const QString which = theme == Tokens::Theme::Light ? QStringLiteral("light")
+                                                            : QStringLiteral("dark");
+        const QColor seam = Tokens::colour(QStringLiteral("border-hard"));
+        QVERIFY(seam.isValid());
+
+        // A seam is cut under the menu bar, across the top of a tab pane and
+        // drawn across the desk, so it has to be visible against all of those.
+        // These are the surfaces the `@border-hard` rules in `app.qss` actually
+        // sit on — `--surface-toolbar` joined them in JAN-361, when the icon
+        // bars stopped sharing the menu bar's rung, and a seam that reads on
+        // one of two surfaces is a seam that disappears halfway along the top
+        // of the window.
+        //
+        // The bars stopped cutting a seam of their own in JAN-503 (*"remove the
+        // lines around the icon bars"*), but `--surface-toolbar` stays on this
+        // list: the `--region-cap` band under the context bar and beside the
+        // Tools rail is `--border-hard` laid directly against the bars' grey,
+        // and that is the one Jan asked for by name.
+        for (const QString &against :
+             {QStringLiteral("surface-chrome"), QStringLiteral("surface-toolbar"),
+              QStringLiteral("surface-panel"), QStringLiteral("pasteboard")}) {
+            const QColor field = Tokens::colour(against);
+            QVERIFY(field.isValid());
+            const double gap = Flat::dl(seam, field);
+            QVERIFY2(gap >= Flat::SeamReadDL,
+                     qPrintable(QStringLiteral("the %1 theme's seam %2 is dL* %3 off "
+                                               "--%4 %5 — a seam needs %6 to read as "
+                                               "a band")
+                                    .arg(which, seam.name(),
+                                         QString::number(gap, 'f', 2), against,
+                                         field.name())
+                                    .arg(Flat::SeamReadDL)));
+        }
+
+        // And it is deeper than what it is cut into, on both themes — joinery
+        // and not a highlight.
+        QVERIFY(Flat::lstar(seam) < Flat::lstar(Tokens::colour(QStringLiteral(
+                    "surface-chrome"))));
+    }
+
+    // Spelt out, because the numbers are the argument: the light band is a
+    // scheme grey and only the dark one is black.
+    Tokens::clearOverrides();
+    Tokens::setTheme(Tokens::Theme::Light);
+    QCOMPARE(Tokens::colour(QStringLiteral("border-hard")), QColor(0xb4, 0xbc, 0xc5));
+    Tokens::setTheme(Tokens::Theme::Dark);
+    QCOMPARE(Tokens::colour(QStringLiteral("border-hard")), QColor(Qt::black));
+    Tokens::clearOverrides();
+}
+
+void TestTheme::theIconBarsAreTheirOwnSurface_data()
+{
+    QTest::addColumn<QString>("fixtureName");
+    QTest::newRow("mocha, Jan's own") << QStringLiteral("scheme-dark.json");
+    QTest::newRow("a light desktop") << QStringLiteral("scheme-light.json");
+    // The spec's own two tables, which `Flat` cannot reach: `--surface-toolbar`
+    // is a hand-decided value there, so the only thing that stops it being
+    // copied back onto the menu bar's rung is a measurement of the table. That
+    // is how `--border-hard` came to be `#000000` on both themes (see
+    // `theSeamReadsOnTheSpecsOwnThemes`), and it is the same shape of mistake.
+    QTest::newRow("the spec's light table") << QString();
+    QTest::newRow("the spec's dark table") << QStringLiteral("dark");
+}
+
+void TestTheme::theIconBarsAreTheirOwnSurface()
+{
+    // JAN-361. Jan, on the installed window: *"make the icon toolbars grey
+    // instead of black (leave the menu colour black) and also make the borders
+    // inside the right tab the same grey"*. Two claims, and both of them are
+    // measurable:
+    //
+    //  * the bars are told apart from the menu bar — otherwise the top of the
+    //    window is one field again and the ask has quietly gone unanswered;
+    //  * the bars and the Studio band are the *same* grey, which is what makes
+    //    this one token rather than two values free to drift.
+    //
+    // The second is a property of `app.qss` rather than of a colour, so it is
+    // checked by reading the sheet: both rules have to name the same token.
+    {
+        QFile sheet(QStringLiteral(":/app.qss"));
+        QVERIFY(sheet.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString qss = QString::fromUtf8(sheet.readAll());
+        for (const QString &rule : {QStringLiteral("QToolBar {"),
+                                    QStringLiteral("#dockGroup {"),
+                                    QStringLiteral("QMainWindow::separator {")}) {
+            const int at = qss.indexOf(rule);
+            QVERIFY2(at >= 0, qPrintable(QStringLiteral("app.qss has no `%1` rule")
+                                             .arg(rule)));
+            const QString body = qss.mid(at, qss.indexOf(QLatin1Char('}'), at) - at);
+            QVERIFY2(body.contains(QStringLiteral("@surface-toolbar")),
+                     qPrintable(QStringLiteral("`%1` does not name @surface-toolbar, so "
+                                               "the bars and the Studio band are free to "
+                                               "drift apart:%2")
+                                    .arg(rule, body)));
+        }
+
+        // JAN-503, the other half of the same ask: *"remove the lines around
+        // the icon bars... these are not part of a flat ui"*. The tone step
+        // measured below is the whole of what separates a bar, so neither the
+        // horizontal bars nor the Tools rail may draw an edge of its own —
+        // `--border-hard` at either `--seam` or `--region-seam` is a near-black
+        // rule on his scheme, which is the line he pointed at.
+        for (const QString &rule : {QStringLiteral("QToolBar {"),
+                                    QStringLiteral("QToolBar[orientation=\"2\"] {")}) {
+            const int at = qss.indexOf(rule);
+            QVERIFY2(at >= 0, qPrintable(QStringLiteral("app.qss has no `%1` rule")
+                                             .arg(rule)));
+            const QString body = qss.mid(at, qss.indexOf(QLatin1Char('}'), at) - at);
+            QVERIFY2(!body.contains(QStringLiteral("@border-hard")),
+                     qPrintable(QStringLiteral("`%1` draws a seam of its own — JAN-503 "
+                                               "took the lines off the icon bars and the "
+                                               "tone step is what separates them:%2")
+                                    .arg(rule, body)));
+        }
+    }
+
+    // JAN-509's fourth item, and the same shape of claim one file further out:
+    // *"change the black bits on the ruler to the same colour grey"*. The ruler
+    // is painted in C++ rather than from the sheet, so what has to be measured
+    // is which token `Ruler::paintEvent` reaches for. `--surface-chrome` is L0
+    // — the window's own field, the near-black the menu bar wears — and that is
+    // the band Jan photographed. The ruler is the same kind of surface as an
+    // icon bar, so it takes the same token and the two cannot drift apart.
+    {
+        QFile ruler(QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/src/ui/Ruler.cpp"));
+        QVERIFY(ruler.open(QIODevice::ReadOnly));
+        QString code = QString::fromUtf8(ruler.readAll());
+        // The commentary quotes the token it is arguing away.
+        code.remove(QRegularExpression(QStringLiteral("//[^\n]*")));
+        QVERIFY2(code.contains(QStringLiteral("token(\"surface-toolbar\"")),
+                 "Ruler.cpp does not fill itself with --surface-toolbar, so the ruler is "
+                 "not the grey the icon bars are");
+        QVERIFY2(!code.contains(QStringLiteral("token(\"surface-chrome\"")),
+                 "Ruler.cpp still reaches for --surface-chrome, which is L0 — the window's "
+                 "own near-black field, and the black band JAN-509 is about");
+        // And it does not close itself with a rule where the bars above it just
+        // lost theirs (JAN-503). `--surface-raised` stays: that is the page
+        // extent, the one part of the ruler meant to stand out.
+        QVERIFY2(!code.contains(QStringLiteral("token(\"border\"")),
+                 "Ruler.cpp draws an edge in --border — the ruler is a chrome bar now and "
+                 "JAN-503 took the rules off those");
+        QVERIFY2(code.contains(QStringLiteral("token(\"surface-raised\"")),
+                 "Ruler.cpp no longer shades the page extent");
+    }
+
+    QFETCH(QString, fixtureName);
+    QHash<QString, QColor> over;
+    if (fixtureName.isEmpty()) {
+        Tokens::clearOverrides();
+        Tokens::setTheme(Tokens::Theme::Light);
+    } else if (fixtureName == QLatin1String("dark")) {
+        Tokens::clearOverrides();
+        Tokens::setTheme(Tokens::Theme::Dark);
+    } else {
+        bool ok = false;
+        const QPalette pal = DesktopTheme::paletteFromScheme(
+            DesktopTheme::readScheme(fixture(fixtureName)), &ok);
+        QVERIFY(ok);
+        over = DesktopTheme::overridesFor(pal);
+        Tokens::setOverrides(over);
+    }
+
+    const QColor bar = Tokens::colour(QStringLiteral("surface-toolbar"));
+    const QColor menu = Tokens::colour(QStringLiteral("surface-chrome"));
+    QVERIFY(bar.isValid());
+    QVERIFY(menu.isValid());
+
+    const double gap = Flat::dl(bar, menu);
+    QVERIFY2(gap >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("an icon bar %1 is dL* %2 off the menu bar %3 — "
+                                       "under the %4 floor, so the top of the window is "
+                                       "one field and not two")
+                            .arg(bar.name(), QString::number(gap, 'f', 2), menu.name())
+                            .arg(Flat::ToneMinDL)));
+
+    // A panel body still has to be told from the band laid round it, or the
+    // three Studio groups read as one scrolling field — which is the fault
+    // JAN-270, JAN-461 and this card have each been a pass at.
+    const QColor panel = Tokens::colour(QStringLiteral("surface-panel"));
+    const double band = Flat::dl(bar, panel);
+    QVERIFY2(band >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("the Studio band %1 is dL* %2 off a panel body %3")
+                            .arg(bar.name(), QString::number(band, 'f', 2), panel.name())));
+
+    // JAN-509, and this is the assertion JAN-361 could not make. The bars and
+    // `--surface-raised` shared a rung then, and that note had to argue the
+    // collision away — a menu over a toolbar was a menu the exact colour of the
+    // bar under it, held apart by `--border-hard` alone. Jan asking for darker
+    // bars moved one and not the other, so the two are now a tone step apart
+    // on every fixture and the argument is replaced by a measurement.
+    const QColor raised = Tokens::colour(QStringLiteral("surface-raised"));
+    QVERIFY(raised.isValid());
+    const double lid = Flat::dl(bar, raised);
+    QVERIFY2(lid >= Flat::ToneMinDL,
+             qPrintable(QStringLiteral("a menu or flyout %1 opened over an icon bar %2 is "
+                                       "dL* %3 off it — under the %4 floor, so a popup "
+                                       "over a bar has no edge of its own")
+                            .arg(raised.name(), bar.name(),
+                                 QString::number(lid, 'f', 2))
+                            .arg(Flat::ToneMinDL)));
+
+    Tokens::clearOverrides();
+    Tokens::setTheme(Tokens::Theme::Light);
+}
+
+void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
+{
+    // JAN-509, second pass. Three more surfaces, named by Jan off the installed
+    // window and each one located in pixels on the shot he was looking at
+    // before it was touched:
+    //
+    //   "there are 2 rows at the base of the screen: one that starts 'click to
+    //    select', and another below it. Make the first line match the grey
+    //    borders"                                 -> QLabel#hintBar, was #060606
+    //   "on the top 3 icon bars... the last ends with a black band/row.
+    //    Remove/recolour it grey"                 -> an empty `gallery` control
+    //                                                in the context bar, 855x24
+    //                                                of --surface-field #090909
+    //   "the block headings: Assets, Pages, Character, colour etc should also
+    //    be the same grey"                        -> QWidget[studioTitle],
+    //                                                was --surface-chrome #060606
+    //
+    // *The grey borders* is `#dockGroup`'s band, which is `--surface-toolbar` —
+    // so this is the same token the bars, the ruler and the band already share,
+    // and these three joining it is the whole of the change. Read off the sheet
+    // for the reason the rule above gives: a value that is not a shared token is
+    // free to drift, and three of these four surfaces drifted exactly that way.
+    QFile sheet(QStringLiteral(":/app.qss"));
+    QVERIFY(sheet.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString qss = QString::fromUtf8(sheet.readAll());
+
+    // What the sheet *does*, with what it *says about itself* taken out. The
+    // check below is "this selector is not in the sheet", and the rule it
+    // guards carries a comment naming the selector it must not be — so read
+    // against the raw file that check fails on its own explanation. Strip the
+    // comments once, here, rather than wording the prose around the grep.
+    QString rules = qss;
+    rules.remove(QRegularExpression(QStringLiteral("/\\*.*?\\*/"),
+                                    QRegularExpression::DotMatchesEverythingOption));
+
+    const auto bodyOf = [&qss](const QString &rule) {
+        const int at = qss.indexOf(rule);
+        if (at < 0)
+            return QString();
+        return qss.mid(at, qss.indexOf(QLatin1Char('}'), at) - at);
+    };
+
+    for (const QString &rule : {QStringLiteral("QLabel#hintBar {"),
+                                QStringLiteral("QWidget[studioTitle=\"true\"], #floatTitle {"),
+                                QStringLiteral("QToolBar > QAbstractItemView {")}) {
+        const QString body = bodyOf(rule);
+        QVERIFY2(!body.isEmpty(),
+                 qPrintable(QStringLiteral("app.qss has no `%1` rule").arg(rule)));
+        QVERIFY2(body.contains(QStringLiteral("@surface-toolbar")),
+                 qPrintable(QStringLiteral("`%1` does not name @surface-toolbar, so it is "
+                                           "not the grey Jan asked these to match:%2")
+                                .arg(rule, body)));
+        // And none of them closes itself with a hard rule. Every black row this
+        // card has removed — off the icon bars, off the ruler, off
+        // `#canvasArea`'s cap — was the same mistake: an edge drawn in the one
+        // colour the surface beside it is not.
+        QVERIFY2(!body.contains(QStringLiteral("@border-hard")),
+                 qPrintable(QStringLiteral("`%1` draws a @border-hard edge, which on Jan's "
+                                           "scheme is the black row he has now asked four "
+                                           "times to be rid of:%2")
+                                .arg(rule, body)));
+    }
+
+    // And that last rule is a **child** selector, which is load-bearing rather
+    // than tidy. `QToolBar QAbstractItemView` also matches a combo box popup
+    // opened from a toolbar — Qt parents the popup container on the combo, so
+    // the ancestor walk reaches the bar — and it ties with
+    // `QComboBox QAbstractItemView` on specificity and wins by being later in
+    // the sheet. That would take the A4, Millimetres and Master A drop-downs in
+    // the very bar this rule is about off `--surface-field` and off the edge
+    // they have because they sit over the page rather than against chrome.
+    QVERIFY2(!rules.contains(QStringLiteral("QToolBar QAbstractItemView")),
+             "app.qss styles QToolBar QAbstractItemView as a descendant, which also "
+             "catches a combo popup opened from a toolbar — it has to be `QToolBar > "
+             "QAbstractItemView`");
+    QVERIFY2(rules.indexOf(QStringLiteral("QComboBox QAbstractItemView {"))
+                 < rules.indexOf(QStringLiteral("QToolBar > QAbstractItemView {")),
+             "the combo popup rule moved after the toolbar view rule; if the toolbar rule "
+             "is ever widened back to a descendant selector, order is what decides which "
+             "one a toolbar combo's popup gets");
+
+    // The status bar is the *second* of his two rows and it deliberately does
+    // not move: he named the first line only, and a pair of rows both wearing
+    // the bars' grey is one row again. `--surface-chrome` against
+    // `--surface-toolbar` is the same tone step the case above measures between
+    // the menu bar and the icon bars, so what tells his two rows apart is the
+    // step rather than the seam between them.
+    const QString status = bodyOf(QStringLiteral("QStatusBar {"));
+    QVERIFY2(!status.isEmpty(), "app.qss has no `QStatusBar {` rule");
+    QVERIFY2(status.contains(QStringLiteral("@surface-chrome")),
+             qPrintable(QStringLiteral("the status bar left --surface-chrome, so Jan's two "
+                                       "bottom rows are one row again:%1")
+                            .arg(status)));
+}
+
 void TestTheme::aPillIsAsRoundAsItsBoxGoes()
 {
     // JAN-216. A browser clamps an over-large border-radius to half the box and
@@ -634,6 +1705,132 @@ void TestTheme::listsAreOneColourTheirWholeLength()
     QVERIFY2(!qss.contains(QStringLiteral("show-decoration-selected: 0")),
              "a list row's selection must span the row");
     Tokens::clearOverrides();
+}
+
+// ------------------------------------------------- §14.26's two metrics (JAN-456)
+
+void TestTheme::theScaleTableIsWhatPxActuallyDoes()
+{
+    // docs/DESIGN-TOKENS.md §2 is a table of what each interface scale does to
+    // a metric, and until JAN-456 it was a table of what nothing did: the
+    // preference holding the scale was read, validated, shown in the dialog and
+    // written back, and no widget ever asked for it. So the table is asserted
+    // against `Tokens::px` itself, row by row, in both the columns §2 states —
+    // the icon raster and the hairline, which is the only metric with a rule of
+    // its own.
+    const QJsonArray rows = scaleTable();
+    QVERIFY2(!rows.isEmpty(), "spec/tokens.json has no §2 scale table in it");
+
+    const ScaleGuard restore;
+    for (const QJsonValue &row : rows) {
+        const QJsonObject r = row.toObject();
+        bool ok = false;
+        const double multiplier = r.value(QStringLiteral("multiplier")).toString().toDouble(&ok);
+        QVERIFY2(ok, qPrintable(QStringLiteral("§2 multiplier \"%1\" is not a number")
+                                    .arg(r.value(QStringLiteral("multiplier")).toString())));
+        const int icon = pxCell(r.value(QStringLiteral("icon-raster")).toString());
+        const int hairline = pxCell(r.value(QStringLiteral("hairline-border")).toString());
+
+        Tokens::setScale(multiplier);
+        QCOMPARE(Tokens::scale(), multiplier);
+        QCOMPARE(Tokens::px(QStringLiteral("icon")), icon);
+        QCOMPARE(Tokens::px(QStringLiteral("hairline")), hairline);
+    }
+}
+
+void TestTheme::aScaleOfOneMovesNothing()
+{
+    // The spec authors its metrics at 100%, so at 100% this must be the
+    // identity — every one of them, not a sample. `--handle` is the case that
+    // makes it worth asserting: it is 7px because an on-canvas handle wants a
+    // centre pixel, and a scaler that rounded metrics to even unconditionally
+    // would make it 8 at the scale nobody has touched.
+    const ScaleGuard restore;
+    QHash<QString, int> at100;
+    const QStringList names = Tokens::metricNames();
+    QVERIFY(!names.isEmpty());
+    for (const QString &name : names)
+        at100.insert(name, Tokens::px(name));
+
+    Tokens::setScale(1.0);
+    for (const QString &name : names)
+        QCOMPARE(Tokens::px(name), at100.value(name));
+
+    // And above it, something has to move, or the control is dead again.
+    Tokens::setScale(1.5);
+    QVERIFY2(Tokens::px(QStringLiteral("btn")) > at100.value(QStringLiteral("btn")),
+             "a toolbar button is the same size at 150% as at 100%");
+    QVERIFY2(Tokens::px(QStringLiteral("region-menubar"))
+                 > at100.value(QStringLiteral("region-menubar")),
+             "the menu bar is the same height at 150% as at 100%");
+    QVERIFY2(Tokens::px(QStringLiteral("type-base")) > at100.value(QStringLiteral("type-base")),
+             "the chrome text is the same size at 150% as at 100%");
+
+    // And the five that are not chrome must not have moved with it. The window
+    // minimums are measured against the screen: at 150% a scaled
+    // `--window-min-w` is 1536px, wider than the 1440 Jan works on, and asking
+    // for bigger text would have left him unable to put the window down. The
+    // pasteboard margin is 24 mm of paper, which is not a chrome length at all.
+    for (const char *name : {"pasteboard-margin", "window-min-w", "window-min-h",
+                             "region-canvas-min-w", "region-canvas-min-h"}) {
+        const QString token = QString::fromLatin1(name);
+        QVERIFY2(Tokens::px(token) == at100.value(token),
+                 qPrintable(QStringLiteral("--%1 followed the chrome scale: %2 -> %3")
+                                .arg(token)
+                                .arg(at100.value(token))
+                                .arg(Tokens::px(token))));
+    }
+}
+
+void TestTheme::theIconSizePreferenceReplacesTheToken()
+{
+    // §14.26's Appearance ▸ Icon size *is* `--icon`, and this is the whole path
+    // it takes: `main.cpp` puts the preference into the token before the first
+    // window. Every size the dialog offers has to arrive intact.
+    const ScaleGuard restore;
+    const int btn = Tokens::px(QStringLiteral("btn"));
+    const int btnSmall = Tokens::px(QStringLiteral("btn-sm"));
+    for (const int size : App::kIconSizes) {
+        Tokens::setMetric(QStringLiteral("icon"), size);
+        QCOMPARE(Tokens::px(QStringLiteral("icon")), size);
+        // And it still fits in the button it is drawn in. `--btn` is sized
+        // round the token's own 20px, so a size offered here that the button
+        // cannot hold would be a preference whose only effect is clipping.
+        QVERIFY2(size <= btn && size <= btnSmall,
+                 qPrintable(QStringLiteral("a %1px icon does not fit a %2px button")
+                                .arg(size)
+                                .arg(qMin(btn, btnSmall))));
+    }
+
+    // The default has to be the spec's own value, or launching PAGEdesigner
+    // with nothing in the config file would shrink every icon in the window
+    // back off the size JAN-461 settled on.
+    QString error;
+    QVERIFY2(Tokens::load(&error), qPrintable(error));
+    QCOMPARE(App::Preferences().iconSize, Tokens::px(QStringLiteral("icon")));
+    QVERIFY2(App::kIconSizes.contains(App::Preferences().iconSize),
+             "the default icon size is not one of the sizes the dialog offers");
+
+    // And the preference is scaled along with everything else: a person who
+    // asks for 24px icons at 150% is asking for a 150% window, not for 24px.
+    Tokens::setMetric(QStringLiteral("icon"), 24);
+    Tokens::setScale(1.5);
+    QCOMPARE(Tokens::px(QStringLiteral("icon")), 36);
+}
+
+void TestTheme::aPreferenceCannotInventAMetric()
+{
+    // The same rule as `anOverrideCannotInventAToken`, for the same reason: a
+    // preference re-states the spec's vocabulary, it does not extend it. A
+    // typo here would otherwise sit in the table unread for ever.
+    const ScaleGuard restore;
+    const QStringList before = Tokens::metricNames();
+    QTest::ignoreMessage(QtWarningMsg,
+                         "Tokens: --not-a-metric is not a metric in the spec, so it cannot be "
+                         "set.");
+    Tokens::setMetric(QStringLiteral("not-a-metric"), 40);
+    QCOMPARE(Tokens::metricNames(), before);
+    QCOMPARE(Tokens::px(QStringLiteral("not-a-metric"), 7), 7);
 }
 
 // ----------------------------------------------- the real window, under darkly
@@ -714,10 +1911,17 @@ void TestTheme::theMenuBarFollowsTheScheme()
     // The number *and* the pixel. Handing the bar the application palette back
     // fixes the first and not the second: `darkly` does not read the palette
     // for this bar's background, so the fill has to be stated in a sheet.
-    QVERIFY2(Flat::dl(got, want) < 1.0,
-             qPrintable(QStringLiteral("the menu bar paints %1, the scheme's rung is %2")
-                            .arg(got.name(), want.name())));
-    QVERIFY2(Flat::dl(got, darklyBar) > Flat::ToneMinDL,
+    //
+    // Both halves are compared as a **colour** and not as a lightness, which is
+    // JAN-511. They were `Flat::dl(...) < 1.0` and `> ToneMinDL`, and that only
+    // ever worked because no fixture's rung happened to sit near darkly's own
+    // L* 12.22: flooring the ladder puts the mirrored light fixture's bar on
+    // #281d12, dL* 0.45 off darkly's #1d2027 and a completely different colour
+    // — so the old pair would have passed this row whichever of the two the
+    // style had painted. A solid stylesheet fill grabbed off an offscreen
+    // surface is exact, so there is nothing for a tolerance to absorb.
+    QCOMPARE(got.rgb(), want.rgb());
+    QVERIFY2(got.rgb() != darklyBar.rgb(),
              qPrintable(QStringLiteral("the menu bar is still wearing darkly's %1")
                             .arg(darklyBar.name())));
 
@@ -787,6 +1991,315 @@ void TestTheme::appearanceOffersThreeModes()
     QVERIFY(DesktopTheme::describe().startsWith(QStringLiteral("Following the desktop")));
 }
 
+void TestTheme::theBarsToggleIsAtTheEndOfTheMenuBar()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // The right-hand end of a QMenuBar is its corner widget; there is nowhere
+    // else to put one (JAN-461). This test only asks *where* it is and whether
+    // it names the mode in force — it changes no mode, because after
+    // `DesktopTheme::install()` every mode change re-resolves the scheme and
+    // re-applies the application stylesheet, and doing that repeatedly through
+    // a whole MainWindow costs minutes. What the toggle *does* is the next test
+    // and does not need a window to be true.
+    auto *toggle = qobject_cast<QToolButton *>(
+        window.menuBar()->cornerWidget(Qt::TopRightCorner));
+    QVERIFY2(toggle, "the menu bar has no appearance toggle in its top-right corner");
+    QVERIFY2(toggle->text().contains(DesktopTheme::modeLabel(DesktopTheme::mode())),
+             qPrintable(QStringLiteral("toggle says \"%1\" in %2")
+                            .arg(toggle->text(),
+                                 DesktopTheme::modeLabel(DesktopTheme::mode()))));
+
+    // Rebuilding the menus must not leave a second button behind.
+    QCOMPARE(window.menuBar()->findChildren<QToolButton *>(
+                 QStringLiteral("appearanceToggle")).size(), 1);
+}
+
+void TestTheme::theChromeTextIsTheSpecsSizeAndNotTheDesktops()
+{
+    // JAN-456. Qt keeps a per-class font table beside the application's
+    // default font, a platform theme fills it from the desktop's own settings,
+    // and it **wins**. On Jan's machine `QApplication::font("QMenuBar")` was
+    // his desktop's 10pt menu font while `QApplication::font()` held the 14px
+    // the spec asked for, so `--type-base` and the interface scale both
+    // reached a number nothing painted with. Exactly JAN-218's shape, one
+    // table over — `DesktopTheme::applyChromeFont` is the argument.
+    //
+    // The table is *made* here rather than waited for, and that is the honest
+    // way round. Whether a given run's platform theme fills it depends on the
+    // machine, the session and whether `kdeglobals` is where this process can
+    // see it — measured: this executable's own process has no entry for
+    // QMenuBar, while the application under the same two environment variables
+    // does. A test that only asked would therefore have passed with the fix
+    // removed, which is no test at all; it was written that way first and the
+    // negative control caught it. So the condition is set up explicitly: a
+    // class entry that is not the spec's size, which is precisely what a
+    // platform theme leaves behind.
+    const int base = Tokens::px(QStringLiteral("type-base"), 14);
+    QVERIFY(base > 0);
+
+    const char *const watched[] = {"QMenuBar", "QMenu", "QStatusBar", "QLabel", "QToolButton"};
+    const int desktopSize = base > 10 ? base - 4 : base + 4;
+    const auto playTheDesktopsPart = [&] {
+        for (const char *cls : watched) {
+            QFont f = QApplication::font(cls);
+            f.setPixelSize(desktopSize);
+            QApplication::setFont(f, cls);
+        }
+    };
+
+    playTheDesktopsPart();
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), desktopSize);
+
+    DesktopTheme::applyChromeFont();
+    QCOMPARE(QApplication::font().pixelSize(), base);
+    for (const char *cls : watched) {
+        QVERIFY2(QApplication::font(cls).pixelSize() == base,
+                 qPrintable(QStringLiteral("%1 is set in %2px and the spec says %3px — the "
+                                           "platform theme still owns it")
+                                .arg(QString::fromLatin1(cls))
+                                .arg(QApplication::font(cls).pixelSize())
+                                .arg(base)));
+    }
+
+    // And it survives the next stylesheet, because setting one is what rebuilt
+    // the table in the first place. This is the half that cannot be called
+    // once and forgotten: Jan's wallpaper regenerates on its own, every
+    // regeneration re-applies the sheet, and without the call inside
+    // `restyle()` the window would start correct and quietly shrink its own
+    // text some minutes later.
+    QString error;
+    const QString qss = Tokens::stylesheet(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    playTheDesktopsPart();
+    qApp->setStyleSheet(qss);
+    DesktopTheme::applyChromeFont();
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), base);
+
+    // And it has to survive the *palette* too, which is no longer an academic
+    // question: JAN-364 moved `QApplication::setPalette` to after the sheet for
+    // speed, and merging that with this fix left it after `applyChromeFont` as
+    // well. If a palette change rebuilt the per-class table the way setting a
+    // sheet does, every scheme change would silently undo the chrome size with
+    // the one call already spent — the original bug back, on a timer, because
+    // Jan's wallpaper moves the scheme on its own. Asserted here rather than
+    // reasoned about from Qt's sources, since the whole class of fault on this
+    // card was a number that was right and a pixel that was not.
+    //
+    // The application's *default* font has to be moved off the spec's size
+    // first, and that is the whole reason this is a dozen lines rather than
+    // two. `QApplication::font(cls)` answers with the default font for a class
+    // that has no entry — and `applyChromeFont` has just set that default to
+    // `base` as well, so a table emptied by the palette would still answer
+    // `base` and the check would pass without testing anything. Exactly the
+    // vacuous shape the comment above describes catching once already. With
+    // the default at `desktopSize`, a lost entry answers `desktopSize`.
+    //
+    // The order of those two writes is load-bearing, and getting it wrong is
+    // what the first version of this block did: **`QApplication::setFont` with
+    // no class name empties the per-class table**, the same way setting a
+    // stylesheet does. Measured — moving the default with the entries already
+    // in place dropped `font("QMenuBar")` from 14px to 10px with no palette
+    // anywhere near it. So the decoy default goes in *first* and the entries
+    // are written over the top of it, and the clear is asserted rather than
+    // left as a remark, because it is also why `applyChromeFont` sets the
+    // default before it walks its class list and not after.
+    const QFont restoreDefault = QApplication::font();
+    QFont decoy = restoreDefault;
+    decoy.setPixelSize(desktopSize);
+    QApplication::setFont(decoy);
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), desktopSize); // no entry survived it
+
+    for (const char *cls : watched) {
+        QFont f = decoy;
+        f.setPixelSize(base);
+        QApplication::setFont(f, cls);
+    }
+    QCOMPARE(QApplication::font("QMenuBar").pixelSize(), base); // the entry, not the default
+
+    const QPalette borrowed = qApp->palette();
+    QPalette moved = borrowed;
+    moved.setColor(QPalette::Window, borrowed.color(QPalette::Window).lighter(110));
+    qApp->setPalette(moved);
+    const int afterPalette = QApplication::font("QMenuBar").pixelSize();
+    qApp->setPalette(borrowed);
+    QApplication::setFont(restoreDefault);
+    QVERIFY2(afterPalette == base,
+             qPrintable(QStringLiteral("a palette change dropped the menu bar to %1px and the "
+                                       "spec says %2px — `QApplication::setPalette` empties the "
+                                       "per-class font table the way a stylesheet does, so "
+                                       "`applyChromeFont` has to run after it in `restyle`, "
+                                       "not before it")
+                            .arg(afterPalette)
+                            .arg(base)));
+
+    // Put the table back where this case found it, so the window the next case
+    // builds is not wearing a font this one invented.
+    for (const char *cls : watched)
+        QApplication::setFont(QApplication::font(), cls);
+}
+
+void TestTheme::theMenuBarsItemsAreCentredInIt()
+{
+    // JAN-456, and it is a measurement rather than a reading of the stylesheet
+    // on purpose. The bar wears *two* sheets — `app/app.qss` and the one
+    // `DesktopTheme::stateBar` puts on the widget, which beats it for every
+    // property it names — and on a machine with a scheme to follow the widget
+    // sheet is the one in force. Whether the items ended up centred is a
+    // question about the rects Qt laid out, not about either sheet.
+    stage(QStringLiteral("scheme-dark.json"));
+    MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QMenuBar *bar = window.menuBar();
+    QCOMPARE(bar->height(), Tokens::px(QStringLiteral("region-menubar")));
+
+    const QList<QAction *> items = bar->actions();
+    QVERIFY2(!items.isEmpty(), "the menu bar has no menus on it");
+
+    // `actionGeometry` is not the measurement. Qt gives a menu-bar item the
+    // full height of the bar and the stylesheet's vertical padding centres the
+    // *label* inside that rect, so the rects are flush top and bottom whether
+    // the labels are centred or pinned to the top — which is exactly the state
+    // JAN-461 found and fixed. So this reads the lettering itself, off the
+    // grabbed window.
+    const QImage shot = window.grab().toImage();
+    const QColor fill = barPixel(&window, bar);
+    QVERIFY(fill.isValid());
+
+    // The seam is drawn inside the bar's own rect along its bottom edge, so the
+    // room the labels are centred in is the bar less the seam.
+    const int seam = Tokens::px(QStringLiteral("seam"), 2);
+    const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
+    int measured = 0;
+    for (QAction *item : items) {
+        const QRect r = bar->actionGeometry(item);
+        if (r.isEmpty() || item->text().isEmpty())
+            continue; // a hidden menu has no rect, and a separator no label
+
+        const QRect band(origin.x() + r.left(), origin.y(), r.width(),
+                         bar->height() - seam);
+        if (!shot.rect().contains(band))
+            continue;
+        const QPair<int, int> ink = inkRows(shot, band, fill);
+        if (ink.first < 0)
+            continue; // nothing drawn here to measure
+
+        const int above = ink.first - band.top();
+        const int below = band.bottom() - ink.second;
+        // The tolerance is the face's own descent, and that is the principled
+        // number rather than a round one: what a line of text *centres* is its
+        // line box, and the ink inside that box reaches the bottom of it only
+        // when the label has a descender in it. "Arrange" has a `g` and "File"
+        // has nothing below the baseline, so the two cannot have the same air
+        // under them however well they are centred. The fault this is watching
+        // for is nothing like that size — a label pinned to the top of a 48px
+        // bar leaves about 4px above it and 30px below.
+        const int slack = qMax(2, bar->fontMetrics().descent());
+        QVERIFY2(qAbs(above - below) <= slack,
+                 qPrintable(QStringLiteral("\"%1\" has %2px of air above its lettering and "
+                                           "%3px below, in a %4px bar (descent %5)")
+                                .arg(item->text())
+                                .arg(above)
+                                .arg(below)
+                                .arg(bar->height())
+                                .arg(slack)));
+        // And the bar really is taller than the lettering needs — a tall bar
+        // with tall labels filling it is not what was asked for and would pass
+        // the check above.
+        QVERIFY2(above >= 4 && below >= 4,
+                 qPrintable(QStringLiteral("\"%1\" nearly fills the %2px bar: %3px above, "
+                                           "%4px below")
+                                .arg(item->text())
+                                .arg(bar->height())
+                                .arg(above)
+                                .arg(below)));
+        ++measured;
+    }
+    QVERIFY2(measured > 0, "no menu-bar label had any ink on it to measure");
+}
+
+void TestTheme::theScaleReachesTheWindowsOwnRegions()
+{
+    // The end of the path §14.26's Interface scale takes: not that `px()`
+    // multiplies — `theScaleTableIsWhatPxActuallyDoes` has that — but that a
+    // window built afterwards is actually bigger. This is the assertion that
+    // would have failed for the whole life of the preference.
+    const ScaleGuard restore;
+    stage(QStringLiteral("scheme-dark.json"));
+
+    const int barAt100 = Tokens::px(QStringLiteral("region-menubar"));
+    const int statusAt100 = Tokens::px(QStringLiteral("region-status"));
+
+    Tokens::setScale(1.5);
+    const int barAt150 = Tokens::px(QStringLiteral("region-menubar"));
+    QVERIFY(barAt150 > barAt100);
+
+    MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QCOMPARE(window.menuBar()->height(), barAt150);
+    QCOMPARE(window.statusBar()->height(), Tokens::px(QStringLiteral("region-status")));
+    QVERIFY2(window.statusBar()->height() > statusAt100,
+             qPrintable(QStringLiteral("the status bar is %1px at 150%, and was %2px at 100%")
+                            .arg(window.statusBar()->height())
+                            .arg(statusAt100)));
+}
+
+void TestTheme::theBarsToggleCyclesTheModeAndFollowsTheMenu()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+
+    // The control on its own, with no window around it. Both of these are the
+    // same widgets the window builds, wired by the same two calls.
+    QWidget holder;
+    auto *toggle = qobject_cast<QToolButton *>(DesktopTheme::appearanceToggle(&holder));
+    QVERIFY(toggle);
+    QScopedPointer<QMenu> appearance(DesktopTheme::appearanceMenu(&holder));
+    QVERIFY(!appearance.isNull());
+
+    const auto names = [toggle](DesktopTheme::Mode m) {
+        return toggle->text().contains(DesktopTheme::modeLabel(m));
+    };
+
+    // Auto → Light → Dark → Auto, all the way round. Auto has to be reachable
+    // by clicking, or the toggle is something you can fall out of and only the
+    // menu can get you back from.
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+    qApp->processEvents();
+    QVERIFY(names(DesktopTheme::Mode::Auto));
+    for (const DesktopTheme::Mode want : {DesktopTheme::Mode::Light, DesktopTheme::Mode::Dark,
+                                          DesktopTheme::Mode::Auto}) {
+        toggle->click();
+        qApp->processEvents();
+        QCOMPARE(DesktopTheme::mode(), want);
+        QVERIFY2(names(want), qPrintable(QStringLiteral("after clicking to %1 the toggle says \"%2\"")
+                                             .arg(DesktopTheme::modeLabel(want), toggle->text())));
+    }
+
+    // And the half that was actually broken. `SuiteTheme::Follower` stays quiet
+    // about a write this process made — deliberately, so the two ends do not
+    // chase each other — so a control listening only to the Follower would sit
+    // on the bar naming a mode the window had already left. The menu got away
+    // with it by re-reading on `aboutToShow`; a button on screen the whole time
+    // cannot. Set the mode from the *menu*, and the button has to move.
+    appearance->actions().at(1)->trigger(); // Light
+    qApp->processEvents();
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Light);
+    QVERIFY2(names(DesktopTheme::Mode::Light),
+             qPrintable(QStringLiteral("menu set Light, toggle still says \"%1\"")
+                            .arg(toggle->text())));
+}
+
 void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
 {
     // Acceptance criterion 2, and the one that needs the window to be *open*:
@@ -812,6 +2325,42 @@ void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
 
     const QColor before = qApp->palette().color(QPalette::Window);
     QCOMPARE(before, QColor(0x0d, 0x0d, 0x0d));
+
+    // JAN-456, and this is the case that claim belongs in rather than a unit
+    // poke at the font table. The chrome size lives in Qt's *per-class* font
+    // table, and setting a stylesheet rebuilds that table from the platform
+    // theme — so every one of these regenerations is a chance to throw the
+    // size away again. Jan's wallpaper moves the scheme on its own, which
+    // makes it the worst shape of regression available: a window that starts
+    // at the right size and shrinks its own text some minutes later with
+    // nobody having touched it. Measured as ink off the grabbed window and not
+    // read back out of the table, because a table holding the right number
+    // while the pixels disagreed is precisely what the original bug was.
+    const auto letteringHeight = [&window]() -> int {
+        QMenuBar *bar = window.menuBar();
+        const QImage shot = window.grab().toImage();
+        const QColor fill = barPixel(&window, bar);
+        if (!fill.isValid())
+            return -1;
+        const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
+        const int seam = Tokens::px(QStringLiteral("seam"), 2);
+        for (QAction *item : bar->actions()) {
+            const QRect r = bar->actionGeometry(item);
+            if (r.isEmpty() || item->text().isEmpty())
+                continue;
+            const QRect band(origin.x() + r.left(), origin.y(), r.width(),
+                             bar->height() - seam);
+            if (!shot.rect().contains(band))
+                continue;
+            const QPair<int, int> ink = inkRows(shot, band, fill);
+            if (ink.first < 0)
+                continue;
+            return ink.second - ink.first + 1;
+        }
+        return -1;
+    };
+    const int lettering = letteringHeight();
+    QVERIFY2(lettering > 0, "no menu-bar label had any ink on it to measure");
 
     for (int pass = 0; pass < 2; ++pass) {
         // The regeneration, done the way matugen does it.
@@ -851,11 +2400,236 @@ void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
 
         // And paper is still paper, two wallpaper changes later.
         QCOMPARE(Tokens::colour(QStringLiteral("page")), QColor(Qt::white));
+
+        // The chrome size, through the whole real path: the follower re-set the
+        // sheet, which rebuilt the per-class table, and `restyle` has to have
+        // put the size back.
+        //
+        // The ink is the load-bearing half of this and the table read below is
+        // the cheap one, deliberately in that order. `QApplication::font(cls)`
+        // answers with the default application font for a class that has no
+        // entry, and this executable's process is one where `QMenuBar` has no
+        // entry of its own to start with — so the table read can be satisfied
+        // by the plain application font and prove nothing. The ink cannot.
+        //
+        // One pixel of tolerance on it and no more: the glyphs are antialiased
+        // against a background that has just changed tone, so an edge row can
+        // fall either side of `inkRows`' threshold. The fault being watched for
+        // is a 15px face dropping back to 10.
+        QCOMPARE(QApplication::font("QMenuBar").pixelSize(),
+                 Tokens::px(QStringLiteral("type-base"), 14));
+        const int now = letteringHeight();
+        QVERIFY2(now > 0 && qAbs(now - lettering) <= 1,
+                 qPrintable(QStringLiteral("the menu bar's lettering was %1px tall and is %2px "
+                                           "after wallpaper change %3 — a scheme change has "
+                                           "taken the chrome font back off the per-class table")
+                                .arg(lettering)
+                                .arg(now)
+                                .arg(pass + 1)));
     }
 
     // Back where it started, which also proves the second change was followed
     // rather than the first one simply holding.
     QCOMPARE(qApp->palette().color(QPalette::Window), before);
+}
+
+// JAN-309, and the half of JAN-256 this build was left out of. Jan sets the
+// colour scheme once and expects every "just a..." window to follow; the seven
+// Python applications and GRAPHICartist keep one copy of the mode for the whole
+// collection in `~/.local/share/justapps/theme.json`, and until this card
+// PAGEdesigner wrote a file of its own name under its own data root — the same
+// path on a plain session, and a different one on Jan's (JAN-78).
+//
+// Two directions, and the second is the one nothing could see: a scheme picked
+// *here* has to reach them, and a scheme picked *there* has to reach a window
+// of ours that is already open, with no restart. `ApplicationPaletteChange`
+// cannot stand in for the second — a fixed Light or Dark chosen elsewhere is
+// not the desktop changing.
+void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+    DesktopTheme::install();
+
+    MainWindow window;
+    window.resize(1280, 820);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QMenuBar *bar = window.menuBar();
+    QVERIFY(bar);
+    qApp->processEvents();
+
+    QMenu *view = window.findChild<QMenu *>(QStringLiteral("view"));
+    QVERIFY2(view, "the window has no View menu");
+    QMenu *appearance = view->findChild<QMenu *>(QStringLiteral("view.appearance"),
+                                                 Qt::FindDirectChildrenOnly);
+    QVERIFY2(appearance, "View has no Appearance submenu");
+    const QList<QAction *> acts = appearance->actions();
+    QCOMPARE(acts.size(), 3);
+    const auto ticked = [&acts] {
+        for (QAction *a : acts) {
+            if (a->isChecked())
+                return a->text();
+        }
+        return QString();
+    };
+
+    // The bytes, not a round trip through our own reader: that reader would
+    // accept a spelling theirs does not, and the failure would be silent —
+    // their `theme_mode()` falls back to `auto`, so the collection would go
+    // back to following the desktop the next time one of the seven opened.
+    const auto sharedMode = [] {
+        QFile f(SuiteTheme::path());
+        if (!f.open(QIODevice::ReadOnly))
+            return QStringLiteral("<absent>");
+        return QJsonDocument::fromJson(f.readAll())
+            .object()
+            .value(QStringLiteral("mode"))
+            .toString();
+    };
+
+    // --- outwards: the menu moves the whole collection ---------------------
+
+    acts.at(1)->trigger(); // Light
+    QCOMPARE(sharedMode(), QStringLiteral("light"));
+
+    acts.at(0)->trigger(); // Follow desktop
+    QCOMPARE(sharedMode(), QStringLiteral("auto"));
+    // And our own `theme` preference is kept in step as the shadow a machine
+    // with no suite installed reads — in *its* spelling, which says "system"
+    // where the shared file says `auto`. Read back off the disk, because what
+    // this is for is the next launch rather than this one.
+    QCOMPARE(App::loadPreferences().theme, QStringLiteral("system"));
+    acts.at(2)->trigger(); // Dark
+    QCOMPARE(App::loadPreferences().theme, QStringLiteral("dark"));
+
+    // --- inwards: GRAPHICartist moves this window --------------------------
+
+    // From the baked light set, so that the check below cannot pass because the
+    // scheme this ran on happened to be dark already.
+    acts.at(1)->trigger(); // Light
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Light);
+    // Waited for rather than read straight off, and *asserted* rather than
+    // assumed: a stylesheet that has been set is not yet a window that has been
+    // re-polished, and that difference is the whole of "it repainted". Reading
+    // the baseline one `processEvents()` after the trigger is what let this case
+    // compare dark against dark below and call it a pass.
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+                 qPrintable(QStringLiteral("the menu bar is %1, not the light scheme's %2: "
+                                           "this case cannot prove anything from here")
+                                .arg(barPixel(&window, bar).name(),
+                                     Flat::tone(qApp->palette(), 0).name())));
+    const QColor wasPaintedIn = barPixel(&window, bar);
+    QVERIFY(wasPaintedIn.isValid());
+
+    QSignalSpy moved(DesktopTheme::shared(), &SuiteTheme::Follower::modeChanged);
+    QVERIFY(moved.isValid());
+
+    // Written the way they write it — `json.dump({'mode': mode})`, no schema
+    // key and no indent — so this is their file and not a fixture of ours.
+    const auto writeAsTheSuiteWould = [](const QByteArray &mode) {
+        QFile f(SuiteTheme::path());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"mode\": \"" + mode + "\"}");
+    };
+
+    writeAsTheSuiteWould("dark");
+    // `check()` rather than waiting on the QFileSystemWatcher: a watcher is not
+    // synchronous, and a case that waited on one would be a case that sometimes
+    // waits forever on a filesystem that does not report.
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Dark);
+    // The tick moved without the menu having been opened: a tick that is only
+    // correct once somebody looks at it is a window disagreeing with itself.
+    QCOMPARE(ticked(), QStringLiteral("Dark"));
+    // And so did the shadow, so the next launch of this application alone
+    // remembers what was picked in the other one.
+    QCOMPARE(App::loadPreferences().theme, QStringLiteral("dark"));
+
+    // The window, and not only the numbers — a tick saying Dark over a window
+    // still painted light is the failure this case is here to catch, and the one
+    // it did catch: the menu bar was re-stated once when the window built its
+    // menus and never again, so it sat in the scheme it was born in while every
+    // other surface followed. See `DesktopTheme.cpp`'s `restyle`.
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+                 qPrintable(QStringLiteral("the menu bar is %1, not %2: it did not repaint "
+                                           "for a scheme set in another application")
+                                .arg(barPixel(&window, bar).name(),
+                                     Flat::tone(qApp->palette(), 0).name())));
+    const QColor now = barPixel(&window, bar);
+    QVERIFY2(Flat::dl(now, wasPaintedIn) > Flat::ToneMinDL,
+             "the window was already in this scheme, so the check above proved nothing");
+
+    // A write of the mode that is already in force is not a change, and must
+    // not be reported as one.
+    writeAsTheSuiteWould("dark");
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+
+    // Nothing the collection understands is "no opinion", not a scheme: a
+    // half-written file must not drag an open window to light.
+    QFile bad(SuiteTheme::path());
+    QVERIFY(bad.open(QIODevice::WriteOnly));
+    bad.write(QByteArrayLiteral("{not json"));
+    bad.close();
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Dark);
+
+    // And a scheme picked *here* does not then come back through the watcher as
+    // somebody else's — the echo this would otherwise have.
+    acts.at(1)->trigger(); // Light
+    DesktopTheme::shared()->check();
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Light);
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+}
+
+void TestTheme::anOlderPreferenceDoesNotDragTheCollection()
+{
+    // The `theme` preference is the shared file's shadow, which means it can be
+    // older than the file: the collection moved while this application was
+    // closed, or §14.26's Appearance combo was wired to nothing, which it was
+    // until JAN-309. Dark picked elsewhere, "light" left behind here.
+    stage(QStringLiteral("scheme-light.json"));
+    DesktopTheme::install();
+
+    QFile shared(SuiteTheme::path());
+    QVERIFY(shared.open(QIODevice::WriteOnly));
+    shared.write(QByteArrayLiteral("{\"mode\": \"dark\"}"));
+    shared.close();
+    DesktopTheme::shared()->check();
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+
+    App::Preferences stale = App::preferences();
+    stale.theme = QStringLiteral("light");
+    App::setPreferences(stale);
+
+    // Building a window reads the preferences. A window opening is not somebody
+    // choosing a scheme, so the file the other seven read has to come out of it
+    // untouched — writing the shadow back on launch would have moved the whole
+    // collection to light, and nothing in this application would have said so.
+    MainWindow window;
+    window.resize(640, 480);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    QFile back(SuiteTheme::path());
+    QVERIFY(back.open(QIODevice::ReadOnly));
+    QCOMPARE(QJsonDocument::fromJson(back.readAll())
+                 .object()
+                 .value(QStringLiteral("mode"))
+                 .toString(),
+             QStringLiteral("dark"));
+    QCOMPARE(DesktopTheme::mode(), DesktopTheme::Mode::Dark);
+    QCOMPARE(Tokens::theme(), Tokens::Theme::Dark);
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
 }
 
 QTEST_MAIN(TestTheme)

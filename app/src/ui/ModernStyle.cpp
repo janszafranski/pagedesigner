@@ -255,8 +255,39 @@ int ModernStyle::pixelMetric(PixelMetric metric, const QStyleOption *opt, const 
     case PM_ScrollBarExtent:
         // app.qss draws the bar at @@scrollbar; without this the scroll area
         // keeps Fusion's wider idea of how much room to leave for it, and the
-        // gap shows as dead chrome down the side of every panel.
-        return tk("scrollbar", 12);
+        // gap shows as dead chrome down the side of every panel. The fallback
+        // has to be the token's own value, not an older one: a layout that
+        // reserved 12 for a bar painted at 10 is the same dead strip by
+        // another route.
+        return tk("scrollbar", 10);
+    case PM_MenuButtonIndicator:
+        // JAN-509. The Tools rail's flyout slots are split buttons now
+        // (`MainWindow::buildToolsRail`), and a split button spends this metric
+        // out of the *icon's* side of itself: `QCommonStyle` takes
+        // `SC_ToolButtonMenu` off `SC_ToolButton` and then asks the icon for a
+        // pixmap bounded by what is left. The rail's buttons cannot answer that
+        // by growing — the rail is `setFixedWidth(--region-tools)` and
+        // `theToolsRailIsTheSpecifiedRail` measures it against that token — so
+        // Fusion's 12 came straight off the icon and the six flyout tools would
+        // have drawn at 16px in a rail of 20s.
+        //
+        // So the arrow is given the button's own padding rather than a width of
+        // its own: `--btn` less `--icon` is air that was already inside the
+        // button, which leaves the icon at exactly `--icon` and follows
+        // §14.26's Icon size preference with no second rule to keep in step.
+        // Floored at 6, because a preference that sets the icon flush to the
+        // button has no padding to lend and an indicator thinner than that is
+        // the no-arrow state this card exists to fix.
+        return qMax(6, tk("btn", 28) - tk("icon", 20));
+    case PM_DockWidgetSeparatorExtent:
+        // The band between two Studio groups, and the same lesson as the bar
+        // above: `QMainWindow::separator` in app.qss paints a width but does
+        // not *reserve* one, because QMainWindowLayout lays the separator out
+        // from this metric and never asks the sheet. Measured — the sheet said
+        // 4 and then 11, and the gap on screen was 6 both times, which is
+        // QCommonStyle's own number. So the sheet's width was decorative from
+        // the day it was written, and JAN-361's 0.5 cm had to come from here.
+        return tk("region-studio-gap", 11);
     default:
         break;
     }

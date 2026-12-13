@@ -1,0 +1,5 @@
+/* What matugen writes directly into gtk.css, and what ~/.config/gtk-4.0/gtk.css
+   held on this machine. This fixture exists so JAN-469's @import and suffix work
+   cannot quietly break the spelling that already read correctly. */
+@define-color window_bg_color #131317;
+@define-color window_fg_color #e5e1e7;

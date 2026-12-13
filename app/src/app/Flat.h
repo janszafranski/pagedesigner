@@ -21,6 +21,53 @@
 // This half is deliberately free of widgets: it takes colours and palettes and
 // returns colours. That is what lets `tests/check-flat` measure the ladder
 // without building a window, and `DesktopTheme` is the half that does.
+// ------------------------------------------------- the one recorded exception
+//
+// "no border" above has exactly one: **a region is separated from the next by a
+// flat seam** — `--border-hard`, drawn at `--seam` between two chrome bars and
+// at `--region-seam` round the canvas and a floating panel. UI-SPEC §12.6 is
+// where it is argued and `app/app.qss` is where it is drawn.
+//
+// The band round a *docked* Studio group is the same joinery in a different
+// colour since JAN-361: `--surface-toolbar`, because Jan asked for the dock's
+// borders and the icon bars to be the one grey. It is still off the ladder's
+// job of telling two surfaces apart and still a band rather than a line; what
+// changed is which field it has to be seen against, and a group in the dock
+// has chrome either side of it where a float has the desk.
+//
+// It used to be a 1px `--border-subtle` hairline, which kept the exception
+// inside the ladder — the edge tokens stayed within a tone step of their
+// surface, and that was the point. JAN-461 is Jan rejecting it for the fourth
+// time, with the screenshot marked up: *flat black borders and not outlines*. A
+// tone step is two or three L*, and 1px of it across a whole dock panel
+// against a near-black desk is not an edge. So the seam is a band, drawn far
+// enough off the chrome to be seen rather than a rung off it.
+//
+// **It is a tone and not a literal, and that is the second half of JAN-461.**
+// The band was written as `#000000` in both themes, which is right on Jan's
+// near-black scheme and is the old-fashioned look on a light one: black
+// joinery on near-white chrome is an outlined window, which is exactly what the
+// flat look is not, and it is where the "black bits carried over from dark
+// mode" come from. `seamColour` takes the band off the live scheme instead —
+// `SeamMinDL` away from the chrome, in the direction away from the paper. On a
+// dark scheme there is no headroom that way and it clamps to `#000000`, which
+// is byte-for-byte the band Jan accepted; on a light one it lands on a mid
+// grey carrying the scheme's own hue.
+//
+// What bounds it is that a seam is **structural**. It separates two regions of
+// the window and nothing smaller: the bars, the Studio groups, the canvas
+// surround, and the things that float over them. No control has a border —
+// `--border`, `--border-subtle` and `--border-strong` are still inside the
+// ladder `tst_theme.cpp`'s `chromeHasNoGradient` measures, and since JAN-461's
+// third pass nothing in `app.qss` draws them as a line at rest — and nothing
+// has gained a gradient, a shadow or a bevel.
+//
+// It only works because of the other half of JAN-461: `SeamMinDL` below also
+// keeps the desk clear of the seam, so the band reads as joinery rather than as
+// more of the same hole. GRAPHICartist took the hairline version of this
+// exception first (JAN-270) and will want the seam too, so the two applications
+// do not disagree about what a panel looks like.
+
 namespace Flat {
 
 /** Three radii and no others. Flush for anything full-bleed — panels, docks,
@@ -38,6 +85,38 @@ constexpr double ToneStep = 0.06;
  *  where a step across a large flat field stops being visible. */
 constexpr double ToneMinDL = 2.0;
 
+/** The lowest CIE L* the ladder's base is allowed to sit at, and the one
+ *  absolute lightness in a look that is otherwise entirely relative (JAN-471,
+ *  ported here by JAN-511).
+ *
+ *  A relative ladder has nothing to be relative *to* at L* 0. The step is 6% of
+ *  the way from the surface to the text, so the room a step has is proportional
+ *  to the distance left, and sRGB is at its least linear right at black: off a
+ *  pure #000000 window — which a scheme carrying only `background` still
+ *  resolves to, and which Jan runs — the first rung is +4.32 dL*, the thinnest
+ *  first rung any reference palette gets. It clears ToneMinDL, so nothing here
+ *  is broken by the look's own floor; it is simply the whole of the chrome
+ *  crowded into the bottom L* 12 of the range, which is what Jan photographed
+ *  on the launcher and called a black band.
+ *
+ *  6.0 is the smaller of the two figures measured on JAN-471, and the smaller
+ *  was taken deliberately: it is under the L* 7.07 of the Zoom dark screenshot
+ *  the whole look was measured off, so the reference image's own tone does not
+ *  move and every earlier judgement against it stays comparable. What it moves
+ *  is only the schemes darker than that screenshot — this repository's mocha
+ *  fixture 3.64 -> 9.26, and pure black 0.00 -> 11.76. Every light scheme comes
+ *  out byte-identical, because none of them can enter the clamp. */
+constexpr double LadderMinLStar = 6.0;
+
+/** How many tone-steps the ladder's base may take to clear LadderMinLStar.
+ *
+ *  One is enough on every dark reference palette; pure black takes two, and a
+ *  low-contrast near-black scheme (grey text on black) takes three. Four is the
+ *  whole ladder and one more, as for the desk — and a scheme that cannot clear
+ *  L* 6 inside four steps is a scheme whose text is nearly the colour of its
+ *  window, where no amount of stepping buys a visible surface. */
+constexpr int LadderMaxLift = 4;
+
 /** Minimum CIE L* between the desk and the paper on it: the page edge.
  *
  *  Four times ToneMinDL, and argued rather than picked (JAN-217). The page edge
@@ -51,6 +130,42 @@ constexpr double DeskMinDL = 8.0;
  *  is a scheme whose text is nearly the colour of its paper. */
 constexpr int DeskMaxSteps = 4;
 
+/** How far a seam is drawn from a field it has to be seen against.
+ *
+ *  Three times DeskMinDL, and for the reason DeskMinDL is four times ToneMinDL
+ *  rather than being picked: a *line* needs far more separation than an edge
+ *  between two large fields. Two fields meeting give the eye a whole shared
+ *  boundary to compare across; a 4px band gives it 4px, with the same colour on
+ *  both sides of it.
+ *
+ *  This is the half of JAN-461 the token table cannot state, and it is spent
+ *  twice, because a seam has two fields to be seen against:
+ *
+ *   * **off the chrome.** `seamColour` walks this far off the window, away from
+ *     the paper. That is what makes the band a tone rather than a literal, and
+ *     it is why a light scheme no longer gets black joinery.
+ *   * **off the desk.** `deskColour`'s own rule is relative to the live scheme,
+ *     and on Jan's — a #0d0d0d window — it landed on #000000 and was right to
+ *     by JAN-217's reasoning: the desk is as far from the paper as the palette
+ *     allows. But a black seam on a black desk is nothing at all, so the desk
+ *     is lifted off the seam until the seam reads.
+ *
+ *  Only one of the two can be paid on any one scheme, and which one is decided
+ *  by where the headroom is. A dark scheme has none below its chrome, so the
+ *  band clamps to black and the desk gives way (Jan's lands on #3d3d3d). A
+ *  light scheme has the room below its chrome, so the band moves and its desk —
+ *  which is pinned near the paper by DeskMinDL — does not have to. */
+constexpr double SeamMinDL = 24.0;
+
+/** The floor that holds on *every* scheme: how far apart the desk and the seam
+ *  drawn across it end up, once SeamMinDL has been spent wherever the headroom
+ *  was. Half of it, and it is a floor rather than a target — the number that
+ *  says the band is still a band on a scheme that could not afford the full
+ *  step. Asserted by `tst_theme`'s `theDeskIsMeasuredAgainstThePage` on both
+ *  polarities, which is the check that would have caught the black-on-black
+ *  window JAN-461 opened on. */
+constexpr double SeamReadDL = 12.0;
+
 /** The document surface the desk is derived against. A page is white because
  *  paper is — the one colour here that is deliberately not a palette role.
  *
@@ -60,6 +175,25 @@ inline QColor paper()
 {
     return QColor(0xff, 0xff, 0xff);
 }
+
+/** The flat seam between two regions — `--border-hard` in the token table.
+ *
+ *  Joinery: the band is as far below the chrome as the palette will let it go,
+ *  up to SeamMinDL, in the direction *away from the paper* — the same direction
+ *  the desk takes, and for the same reason. It is the deepest thing in the
+ *  window, so it reads as a cut through the chrome rather than as a line drawn
+ *  on it.
+ *
+ *  That direction is what makes one rule serve both polarities. On a dark
+ *  scheme away-from-paper is down off a near-black window, there is no headroom
+ *  at all, and every step clamps: the band is `#000000`, which is the one Jan
+ *  accepted. On a light scheme away-from-paper is *toward* the ink, there is
+ *  most of the range to play with, and the band lands on a mid tone that
+ *  carries the scheme's own hue — which is JAN-461's second pass, where black
+ *  joinery on near-white chrome was "basically the old fashioned look".
+ *
+ *  @a paperColour overrides `paper()` for a document that is not a white page. */
+QColor seamColour(const QPalette &pal, const QColor &paperColour = paper());
 
 /** `RadiusPill` as Qt will actually draw it on a box @a px across.
  *
@@ -84,8 +218,35 @@ int pill(int px);
  *  measures with. */
 QColor step(const QColor &base, int n, const QColor &toward);
 
-/** `step` off @a pal's Window, toward its WindowText — the ladder's own rungs,
- *  which are 0, 1 and 2. */
+/** The tone the ladder's rungs are counted off: @a pal's Window, floored at the
+ *  dark end of the range (JAN-471, ported by JAN-511).
+ *
+ *  Every ladder surface in this look resolves its fill through `tone` or through
+ *  `DesktopTheme::overridesFor`'s rungs, which both count their steps from here.
+ *  So this is the one place the dark end of the range can be answered, and
+ *  answering it here is what makes the fix a *ladder* fix: the base moves and
+ *  the rungs move with it, keeping the 6% spacing they were designed with.
+ *  Lifting one surface instead — a header taken from `tone(level - 1)` to
+ *  `tone(level + 1)`, which is the shape JAN-471 started as — trebles that one
+ *  gap and makes that surface the odd one out, on the light schemes as much as
+ *  the dark.
+ *
+ *  A window already clear of LadderMinLStar is handed straight back, byte for
+ *  byte, which is every light scheme exactly.
+ *
+ *  The desk is **not** counted off this, and that is not an oversight: it is
+ *  derived from the document it holds rather than from the ladder
+ *  (`deskColour`), and the seam is derived off the chrome the band is cut into
+ *  (`seamColour`). Flooring the ladder widens the gap between the desk and the
+ *  panel beside it and closes none, and it leaves both of those byte-for-byte
+ *  where JAN-208, JAN-217 and JAN-461 settled them. */
+QColor ladderBase(const QPalette &pal);
+
+/** `step` off `ladderBase(pal)`, toward @a pal's WindowText — the ladder's own
+ *  rungs, which are 0, 1 and 2.
+ *
+ *  Off the floored base and not off the raw window since JAN-511, so that a
+ *  near-black scheme's chrome is a ladder rather than a black band. */
 QColor tone(const QPalette &pal, int n);
 
 /** CIE L* of a colour: 0 for black, 100 for white.
@@ -120,6 +281,16 @@ double dl(const QColor &a, const QColor &b);
  *     taken instead. A desk slightly lighter than a pure-black panel is not the
  *     relationship the screenshot has, but it is an edge, and the alternative
  *     is the one unbroken field JAN-208 was about.
+ *   * **And then lifted off the seam** (JAN-461). Whatever the three rules
+ *     above settle on, a desk within SeamMinDL of `seamColour` is walked toward
+ *     the paper until it clears — not in rungs and not capped at DeskMaxSteps,
+ *     because this is a floor the desk has to reach rather than a distance it
+ *     is allowed to travel. **Except at the page edge**: the lift stops before
+ *     it costs DeskMinDL, because a desk that cannot be told from the page it
+ *     holds is a worse window than one whose joinery is a little quiet. On a
+ *     light scheme that cap is what bites, and it costs nothing — the band has
+ *     already moved down off the chrome to meet it (SeamMinDL), which is the
+ *     half of the step a light scheme can afford.
  *
  *  @a paperColour overrides `paper()` for a document that is not a white page. */
 QColor deskColour(const QPalette &pal, const QColor &paperColour = paper());

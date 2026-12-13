@@ -589,7 +589,14 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
     {
         json::Value dock = json::Value::object();
         json::Value groups = json::Value::array();
-        // Group table: | Group | Default height | Tabs |
+        // Group table: | Group | Default height | Tabs | Side |
+        //
+        // The fourth column is JAN-509's, and it carries which dock area the
+        // group comes up in. Three groups sharing the right-hand column was
+        // implicit in the window's code until then, which is exactly how the
+        // left area ended up with nothing in it and no row of this table
+        // saying so. An empty cell reads as "right", so the column is a
+        // statement about group 4 and not a migration of the other three.
         for (const auto& row : ui.table("11.1", 0).rows) {
             const md::Table& t = ui.table("11.1", 0);
             const std::string name = stripEmphasis(t.cell(row, 0));
@@ -604,6 +611,8 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
                 tabbedPanels.insert(tab);
             }
             g.set("tabs", std::move(tabs));
+            const std::string side = stripEmphasis(t.cell(row, 3));
+            g.set("side", json::Value::string(side.empty() ? "right" : side));
             groups.push(std::move(g));
         }
         dock.set("groups", std::move(groups));

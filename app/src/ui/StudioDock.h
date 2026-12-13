@@ -1,0 +1,268 @@
+#pragma once
+
+#include <QObject>
+#include <QPoint>
+#include <QRect>
+#include <QString>
+#include <QStringList>
+#include <QWidget>
+
+class QDockWidget;
+class QFontMetrics;
+class QLabel;
+class QMainWindow;
+class QTabBar;
+class QToolButton;
+
+/** A panel torn off its group — §12.1's **Floating** state.
+ *
+ *  Frameless on purpose: the title bar with its Dock and Close buttons is the
+ *  specification's, not the window manager's, so moving it and resizing it from
+ *  any edge are ours to implement rather than the desktop's to provide. The
+ *  minimum is §12.1's "resizable to its own minimum", floored at 180×140.
+ *
+ *  **It is a child widget, not a window.** §12.1 said "a top-level window" and
+ *  that line is now amended, because on Wayland it cannot be honoured: a client
+ *  cannot position its own toplevels. Qt accepts `move()` and `setGeometry()` on
+ *  one, applies the size, silently drops the position and reports success — so
+ *  every frame of the title-bar drag below worked and nothing on screen moved.
+ *  Worse, a new toplevel with no compositor float rule is *tiled*: tearing a
+ *  panel off shoved the publication window aside and parked the panel beside
+ *  it, with a title bar that could not be dragged a pixel. Inside the window
+ *  `move()` is Qt's own arithmetic and owes the compositor nothing.
+ *  StudioDock's float host is where the parent comes from. Measured on Jan's
+ *  Hyprland; GRAPHICartist hit the same wall first (JAN-269).
+ *
+ *  §12.1's Rail state was the same decision taken earlier for
+ *  §12.1's Rail state, and this is its sibling.
+ *
+ *  The panel body is not rebuilt to float. The same widget is moved out of the
+ *  dock and back again, which is what keeps a floating Colour panel connected
+ *  to the selection — its wiring was done once, when it was built. */
+class FloatingPanel : public QWidget
+{
+    Q_OBJECT
+public:
+    /** @a name is the group's identity — §11.1's "Group 1", which the object
+     *  names below are keyed on. @a shown is what the title bar reads, which
+     *  for a torn-off group is the panels it is holding rather than the number
+     *  (JAN-453). They are separate arguments because one of them changes when
+     *  a panel is closed and the other must not. */
+    FloatingPanel(const QString &name, const QString &shown, QWidget *body, QWidget *parent);
+
+    /** The group this float came off, for addressing it — not its title. */
+    QString panelName() const { return m_name; }
+    QWidget *body() const { return m_body; }
+    /** The title bar, which is also the drag handle. */
+    QWidget *titleBar() const { return m_titleBar; }
+
+    /** Put it at @a want, in the host's coordinates, clamped so the title bar
+     *  stays catchable: never off the top or the left, and never further right
+     *  or further down than leaves it something to be grabbed by. A float you
+     *  cannot pick up again is a panel you have lost. */
+    void setFloatGeometry(const QRect &want);
+    /** The geometry it was *asked* for, which is what §12.5 remembers. A float
+     *  squeezed by a window that is briefly too small must not have the squeeze
+     *  saved as the place somebody put it. */
+    QRect floatGeometry() const { return m_wanted.isNull() ? geometry() : m_wanted; }
+    /** Apply floatGeometry() against the host's size as it is now. The host
+     *  resizing is what turns a float that was inside it into one that is not. */
+    void reclamp();
+
+    QToolButton *dockButton() const { return m_dock; }
+    QToolButton *closeButton() const { return m_close; }
+    /** The label carrying the header the group had when it was torn off. */
+    QLabel *titleLabel() const { return m_title; }
+
+Q_SIGNALS:
+    /** The Dock button, or the title bar dropped back over the Studio. */
+    void dockRequested();
+    void closeRequested();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+
+private:
+    /** Which edges of the panel @a p (local) is within the resize margin of.
+     *  Empty anywhere else, which is where a press starts nothing. */
+    Qt::Edges edgeAt(const QPoint &p) const;
+    void applyCursor(Qt::Edges edges);
+    /** @a want, moved — never resized — until it is somewhere the title bar can
+     *  be reached. */
+    QRect clampedToHost(const QRect &want) const;
+
+    QString m_name;
+    QWidget *m_body = nullptr;
+    QWidget *m_titleBar = nullptr;
+    QLabel *m_title = nullptr;
+    QToolButton *m_dock = nullptr;
+    QToolButton *m_close = nullptr;
+    Qt::Edges m_resizing;
+    bool m_moving = false;
+    QPoint m_grab;      // where the press was, in global coordinates
+    QRect m_startGeom;  // the geometry it was at when the press landed
+    QRect m_wanted;     // where it was put, before the host had its say
+};
+
+/** One Studio group's chrome: §12.3's collapse, §12.1's float and §12.2's side,
+ *  fitted to the `QDockWidget` the window already builds.
+ *
+ *  It replaces the dock's stock title bar, and that is the point of it four
+ *  times over:
+ *
+ *  - **The chevron.** §12.3 shrinks a group to its strip, and there was nothing
+ *    on screen that did it. The chevron lives on the title bar — the one part a
+ *    collapse does *not* hide — because a toggle that disappears at the moment
+ *    it would read "expand" is not a toggle (JAN-270).
+ *  - **The float button.** It hands the body to a `FloatingPanel` over the
+ *    page. `QDockWidget::DockWidgetFloatable` is off for the whole Studio: that
+ *    feature makes the dock a desktop window, and FloatingPanel's comment is
+ *    what happens next on Wayland (JAN-269).
+ *  - **The side button.** `setSide()` below — §12.2's move between the two
+ *    Studio columns, now that the drag that used to do it is gone (JAN-504).
+ *  - **The border.** Qt reserves no layout space for a stylesheet border on a
+ *    `QDockWidget`, so the hairline JAN-270 asks for is drawn on the body's
+ *    wrapper (`#dockGroup`) and the chrome heights here have to carry it.
+ *
+ *  **Nothing here is dragged any more.** The Studio's docks hold
+ *  `NoDockWidgetFeatures` since JAN-504, so a press on this bar does nothing at
+ *  all: Qt's title-bar drag, its ghost outline and its double-click-to-float
+ *  are all gated on `DockWidgetMovable`, which is off. Jan ended that line
+ *  himself — *"I am fed up with this. Forget it and stop the 'tear off'
+ *  feature... just leave it at the 'float' icon and implenent the \< icon to
+ *  move the block to the left tab"* — after three attempts at making the
+ *  torn-off window land somewhere his compositor would accept. The two buttons
+ *  are the whole of how a block moves now. */
+class StudioDock : public QObject
+{
+    Q_OBJECT
+public:
+    /** @a dock is the group, @a floatHost the widget a float is laid over and
+     *  clamped to — the canvas area. Takes over @a dock's title bar. */
+    StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent = nullptr);
+
+    QDockWidget *dockWidget() const { return m_dock; }
+    /** The group's identity — §11.1's "Group 1" — which is what the object
+     *  names, the saved layouts and `MainWindow::studioDock()` are keyed on. It
+     *  is **not** what the title bar reads: see `headerName()`. */
+    QString groupName() const { return m_name; }
+
+    /** What the title bar says this group is: the panels it holds right now,
+     *  named by its own tab strip. §11.1 numbers the groups so that §11.3 can
+     *  refer to them, and a number is the wrong thing to put on screen — "Group
+     *  1" tells you nothing that the three tabs under it do not say better
+     *  (JAN-453).
+     *
+     *  Taken from the tab strip rather than written down anywhere, so a group
+     *  that gains or loses a panel renames itself: close Preflight from
+     *  View ▸ Studio and the header stops claiming it. */
+    QString headerName() const;
+    /** The group's panels, in strip order — what `headerName()` is made of. */
+    QStringList panelNames() const;
+    /** The label the header name is written on. */
+    QLabel *titleLabel() const { return m_title; }
+
+    /** As many of @a names as fit @a room, joined, with `+n` for the rest.
+     *
+     *  Whole names only: a header elided mid-word reads as a bug, and a 272px
+     *  Studio cannot hold six panel names however they are cut (JAN-463 is the
+     *  same rule one level down). At least one name always comes back, even
+     *  when it overruns on its own — a nameless group is worse than a tight
+     *  one. Exposed for the test, which has no other way to pin the arithmetic
+     *  at a width it chooses. */
+    static QString fitted(const QStringList &names, int room, const QFontMetrics &metrics);
+
+    /** Recompute `headerName()` onto the label. Called when the strip changes
+     *  and when the bar is resized; cheap, and a no-op when nothing moved. */
+    void refreshHeaderName();
+
+    /** §12.3: shrink the group to its title bar, and back. The height it gives
+     *  up goes to whichever groups are still open, which is what the dock
+     *  layout does with it anyway once this group's maximum comes down. */
+    void setCollapsed(bool on);
+    bool isCollapsed() const { return m_collapsed; }
+    /** The height a collapsed group settles at: its title bar, plus the
+     *  hairline above and below the body it no longer shows. */
+    int collapsedHeight() const;
+
+    /** §12.1: take the group's body out of the dock and float it over the page,
+     *  and put it back. */
+    void setFloating(bool on);
+    bool isFloating() const { return m_float != nullptr; }
+    FloatingPanel *floatingPanel() const { return m_float; }
+
+    /** Which of the window's two Studio columns this group is in — §12.2's
+     *  side. `Qt::NoDockWidgetArea` while it is floating or before the window
+     *  has docked it. */
+    Qt::DockWidgetArea side() const;
+    /** Move the whole group — the section and every tab in it — to @a area.
+     *
+     *  This is JAN-504's `<` and `>`, and it is now the **only** way a block
+     *  changes column: the drag that used to do it went with
+     *  `DockWidgetMovable`. @a area must be one of the two the dock allows;
+     *  anything else, and a move to the side it is already on, is ignored.
+     *
+     *  A floating group is docked first. "Move this to the left" means the
+     *  block, and a float is not in a column to be moved between. */
+    void setSide(Qt::DockWidgetArea area);
+
+    /** The group's own buttons. The GUI test drives the real ones through
+     *  these — `findChildren` on a QDockWidget cannot tell the chevron from the
+     *  float button, and a test that clicks the wrong one proves nothing. */
+    QToolButton *collapseButton() const { return m_chevron; }
+    QToolButton *floatButton() const { return m_floatButton; }
+    /** The `<` / `>` button. It reads the side it would take you to, the way
+     *  the chevron reads the state it would take you to. */
+    QToolButton *sideButton() const { return m_sideButton; }
+    QWidget *titleBar() const { return m_titleBar; }
+
+Q_SIGNALS:
+    void collapsedChanged(bool collapsed);
+    void floatingChanged(bool floating);
+    void sideChanged(Qt::DockWidgetArea area);
+
+protected:
+    /** Watches the title bar for a resize: a wider bar fits one more panel name
+     *  in the header, a narrower one fits one fewer. */
+    bool eventFilter(QObject *watched, QEvent *e) override;
+
+private:
+    void applyChevron();
+    /** Point the side button at whichever column this group is *not* in, and
+     *  say so. Driven by `QDockWidget::dockLocationChanged`, so a side that
+     *  arrives from a restored layout rather than from the button still leaves
+     *  the glyph telling the truth. */
+    void applySideButton();
+    /** The window the dock is in — `addDockWidget()`'s owner. A `QDockWidget`
+     *  that has been added to one is a child of it. */
+    QMainWindow *window() const;
+    /** The group's own tab strip, which is the source of `headerName()`. */
+    QTabBar *strip() const;
+    /** The width the title label has to write in: the bar, less the margins,
+     *  the gaps and the four buttons that must never be squeezed out. */
+    int headerRoom() const;
+
+    QDockWidget *m_dock = nullptr;
+    QWidget *m_floatHost = nullptr;
+    QString m_name;
+    QWidget *m_titleBar = nullptr;
+    QLabel *m_title = nullptr;
+    QToolButton *m_sideButton = nullptr;
+    QToolButton *m_chevron = nullptr;
+    QToolButton *m_floatButton = nullptr;
+    FloatingPanel *m_float = nullptr;
+    bool m_collapsed = false;
+    // Whether the title bar has been given a width by the dock layout yet.
+    // `headerRoom()` says why a false here is not the same as 100px.
+    bool m_laidOut = false;
+    // The height range to give back on expand. A collapse fixes the dock's
+    // height rather than only capping it (setCollapsed says why), so both ends
+    // have to be put back.
+    int m_openMinimum = 0;
+    int m_openMaximum = 0;
+};

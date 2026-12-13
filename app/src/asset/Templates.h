@@ -134,4 +134,82 @@ bool isUserTemplate(const QString &id);
 /** The file a user template's id refers to. */
 QString userTemplatePath(const QString &id);
 
+// --- a folder of the user's own (the My Templates route) -----------------
+// The Python PAGEdesigner's Startup Assistant has a **My Templates** route
+// pointing at a folder the user chooses (`pagecreator.py:9830`), holding a
+// bought PagePlus library. This is that folder's model: the dialog asks what
+// is in it, and everything that can go wrong with a folder on a drive that is
+// not always plugged in is answered here rather than in the dialog.
+
+/** One template found in the user's own folder. */
+struct FolderTemplate
+{
+    /** Absolute path to the `.ppp` or `.pagc`. */
+    QString path;
+    /** What to call it: the file's base name, with the group it sits under
+     *  taken off the front of it — `Pack__Name` and `Pack/Pack_Name` both read
+     *  as `Name`, which are the two ways the bought libraries name files. */
+    QString name;
+    /** Where it sits, as a chain from the folder the user chose down to the
+     *  folder holding it — `{"Templates", "Greeting Cards", "Happy Birthday",
+     *  "0-10"}`.
+     *
+     *  A chain and not a single heading, because a single heading is not
+     *  enough for a real library. Measured on Jan's own 713: they sit in 98
+     *  folders across four depths, and three of those folders are called
+     *  `0-10`, `18-21` and `30-80` — 21 templates whose heading, under a
+     *  one-folder rule, would read as a bare number range telling him nothing.
+     *  The other 692 would lose the level that says *Business Packs* rather
+     *  than *Greeting Cards*, leaving 98 headings in one flat list. The chain
+     *  is what he filed them under, so the chain is what the route shows.
+     *
+     *  A `Pack__Name` file name contributes its leading segments to the chain
+     *  as well, so a library that ships flat and a library that ships in
+     *  folders come out the same shape. Never empty. */
+    QStringList groups;
+    /** A `.ppp` is imported; a `.pagc` is read as a publication. */
+    bool isPagePlus() const;
+    /** The chain on one line, for a search result and a tooltip — the places
+     *  with no tree to show the shape with. */
+    QString groupLabel() const;
+};
+
+/** What @a folder is. The four cases the route has to say something about. */
+enum class FolderState {
+    /** No folder has ever been chosen. */
+    Unset,
+    /** A folder is remembered but is not there — typically an external drive
+     *  that is not plugged in, which is why the path is kept rather than
+     *  cleared. */
+    Missing,
+    /** It is there and holds no template this application can read. */
+    Empty,
+    /** It is there and holds templates. */
+    Ready,
+};
+
+FolderState folderState(const QString &folder);
+
+/** Every template in @a folder and below it, by group and then name. Empty
+ *  for any state but `Ready`.
+ *
+ *  Bounded, in both directions: at most `maxFolderTemplates()` are returned,
+ *  and only so many files are looked at to find them. The folder a person
+ *  points at may be on a 5.5 TB drive, and a recursive walk of one of those is
+ *  not something a dialog can do while somebody waits. `*capped` says whether
+ *  either limit was reached, so the route can say so. */
+QVector<FolderTemplate> folderTemplates(const QString &folder, bool *capped = nullptr);
+int maxFolderTemplates();
+
+/** A preview for @a one, no larger than @a box, or a null image when there is
+ *  none to be had cheaply.
+ *
+ *  "Cheaply" is the whole rule. A `.pagc` is this application's own format and
+ *  page one renders in milliseconds. A `.ppp` is not: importing one to draw a
+ *  thumbnail is seconds of work per file, so a `.ppp` gets a preview only where
+ *  the library already ships one — beside the file, or in the parallel
+ *  `gallery/` tree Serif's packs actually use — and otherwise gets none, and
+ *  the route says why. */
+QImage folderTemplatePreview(const FolderTemplate &one, const QSize &box);
+
 } // namespace Asset

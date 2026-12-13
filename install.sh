@@ -10,6 +10,8 @@
 #   ./install.sh --check      report whether the install matches this checkout
 #                             AND whether it is where your session will find it,
 #                             in the mode that is installed (--replace or not)
+#   ./install.sh --force      install even when `main` holds commits this tree
+#                             does not — a one-off, and recorded as one
 #   ./install.sh --uninstall  remove everything this script installs
 #   ./install.sh --help       this text
 #
@@ -30,13 +32,28 @@
 #
 # Build first — this installs `build/app/pagedesigner`, it does not compile it:
 #
-#   cmake -S . -B build && cmake --build build && ctest --test-dir build
+#   cmake -S . -B build
+#   flock /var/tmp/paperclip-build.lock cmake --build build -j2
+#   ctest --test-dir build
+#
+# The flock and the -j2 are the machine limit, not a style: see README.md,
+# "Building and installing".
 #
 # The destinations are resolved from the desktop **SESSION's** environment,
 # never from this shell's, by the collection's own
 # `tools/xdg-session-paths.sh` — found rather than copied. `tools/session-paths.sh`
 # explains why that distinction is load-bearing, and JAN-78 is the five
 # installers it had already bitten.
+#
+# The branch. This replaces the whole application and not just the change the
+# branch you are on made to it, so installing from a tree that `main` has moved
+# past takes other people's landed work off the machine, silently — which is
+# what happened to four of the seven Python applications on 5 December, with
+# nine worktrees of this fleet live at the time (JAN-368). So the tree is
+# checked against `main` before anything is copied, the commit installed is
+# recorded beside the payload as `.installed-from`, and `--check` reads it
+# back. `tools/install-source-guard.sh` is all three, and the reasoning. The
+# `cmake --install` path has the same guard, through `app/CMakeLists.txt`.
 set -euo pipefail
 
 SRC="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,11 +77,15 @@ while [ "$#" -gt 0 ]; do
         --check) CHECK=1 ;;
         --where) WHERE=1 ;;
         --uninstall) UNINSTALL=1 ;;
+        # One escape, shared with the other two code bases and with the
+        # `cmake --install` path, which has no flags to pass: the flag sets the
+        # environment variable the guard actually reads.
+        --force) INSTALL_SOURCE_GUARD_FORCE=1 ;;
         --replace|--replace-pagecreator) REPLACE=1 ;;
         --restore|--restore-pagecreator) RESTORE=1 ;;
         --build-dir) [ "$#" -ge 2 ] || die "--build-dir needs a directory"; BUILD="$2"; shift ;;
         --build-dir=*) BUILD="${1#--build-dir=}" ;;
-        -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (try --help)" ;;
     esac
     shift
@@ -77,6 +98,27 @@ REFERENCE="${PAGEDESIGNER_REFERENCE_BUILD:-}"
 # shellcheck source=tools/session-paths.sh
 . "$SRC/tools/session-paths.sh"
 pd_resolve_session_paths "$SRC" || exit 1
+
+# Vendored rather than found, unlike the resolver above: the `cmake --install`
+# path runs it as a command out of this source tree, and a guard that could be
+# absent is not a guard. tools/test-install-guard.sh in the collection compares
+# the three copies byte for byte.
+# shellcheck source=tools/install-source-guard.sh
+. "$SRC/tools/install-source-guard.sh"
+
+# What this installer copies, which is what "is the tree clean" has to be asked
+# of — the whole repository is the wrong scope, and an edit to `README.md` or to
+# a test stamped `uncommitted changes` and had `--check` report that the
+# installed files "are not necessarily that commit's" about files that provably
+# were (JAN-488). The list is in packaging/installed-paths, shared with the
+# `cmake --install` path; its own header is the reasoning.
+#
+# Absent from a stripped source tree, in which case the guard asks the whole
+# tree, which is what it did before this was here.
+if [ -r "$SRC/packaging/installed-paths" ]; then
+    INSTALL_SOURCE_SCOPE="$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' \
+        "$SRC/packaging/installed-paths")"
+fi
 
 # QGuiApplication::setDesktopFileName() in app/src/main.cpp says
 # "pagedesigner", so that is the stem of the entry: a compositor matches the
@@ -162,6 +204,10 @@ if [ "$WHERE" = 1 ]; then
     echo
     printf '  %-14s %s\n' 'command'   "$BIN/$ID"
     printf '  %-14s %s\n' 'payload'   "$DATA"
+    # Which commit the payload came from, read back out of it — the one
+    # question about an install that the checkout you are standing in cannot
+    # answer (JAN-368).
+    install_source_report "$DATA"
     printf '  %-14s %s\n' 'menu'      "$DESKTOP"
     printf '  %-14s %s\n' 'label'     "$LABEL"
     printf '  %-14s %s\n' 'file types' "$MIME/packages/$ID.xml"
@@ -244,7 +290,7 @@ if [ "$CHECK" = 1 ]; then
     [ "$REPLACE" = 1 ] && MODE=(--replace)
 
     if [ ! -x "$EXE" ]; then
-        STALE+=("$EXE is not built — run: cmake --build $BUILD")
+        STALE+=("$EXE is not built — run: flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2")
     else
         if ! PAGEDESIGNER_REFERENCE_BUILD=1 \
              PAGEDESIGNER_BUILD_DIR="$BUILD" \
@@ -338,19 +384,33 @@ if [ "$CHECK" = 1 ]; then
             STALE+=("tools/vendor/xdg-session-paths.sh has drifted from $PD_RESOLVER — re-copy it")
     fi
 
+    # --- which commit --------------------------------------------------------
+    # A divergence here is the JAN-368 symptom by itself: this payload came
+    # from a branch that is not the one in front of you, so a change one of
+    # them made is not on the machine. The note is the other case — an install
+    # made before any of this existed — and is printed rather than counted,
+    # because a --check that cries wolf gets ignored along with its real
+    # findings.
+    install_source_check "$SRC" "$DATA" STALE
+    NOTE="$(install_source_check_note "$DATA")"
+
     if [ "${#STALE[@]}" -eq 0 ]; then
         printf '%s %s matches this checkout and is where your session looks:\n' "$LABEL" "$VERSION"
         xdg_session_paths_report
         printf '  %-14s %s\n' 'command'  "$BIN/$ID"
         printf '  %-14s %s\n' 'settings' "$(app_path_of settings)"
         printf '  %-14s %s\n' 'resolver' "$PD_RESOLVER ($PD_RESOLVER_SOURCE)"
+        install_source_report "$DATA"
+        [ -n "$NOTE" ] && printf '  %-14s %s\n' 'note' "$NOTE"
         exit 0
     fi
 
     printf '%s: %s problem(s)\n' "$LABEL" "${#STALE[@]}" >&2
     printf '  - %s\n' "${STALE[@]}" >&2
+    [ -n "$NOTE" ] && printf '  (%s)\n' "$NOTE" >&2
     echo >&2
     xdg_session_paths_report >&2
+    install_source_report "$DATA" >&2
     echo >&2
     # In the mode that is installed. Plain `install.sh` against a --replace
     # install would rename the entry to "(rebuild)" and give the name back to
@@ -361,8 +421,30 @@ fi
 
 # -------------------------------------------------------------------- install
 
+# Before anything is copied: is this tree one that carries `main`? Asked first
+# because it is the cheapest check and the most serious failure — an install
+# from a stale branch succeeds completely, and takes someone else's landed work
+# with it.
+#
+# Not in a reference build. --check runs this same script into a throwaway tree
+# from this same checkout, so the guard would reach the same verdict twice, and
+# a refusal would surface as "could not build a reference install" instead of
+# as the sentence the guard wrote. --check asks the ancestry question itself,
+# further up.
+# $DATA as well as the checkout. Shown the payload, the guard asks a second
+# question: does this tree carry the commit that is already installed there?
+# Topology against `main` cannot answer that one — two sibling branches each a
+# single commit ahead of `main` both pass it, and installing either removes the
+# other's work. Measured here on JAN-366: the installed build came from
+# `jan-369-sizing-readout`, and `jan-351-hairline-scrollbars` would have taken
+# the sizing readout off the machine with nothing said. That is JAN-412.
+if [ -z "$REFERENCE" ]; then
+    install_source_guard "$SRC" "$DATA"
+fi
+
 [ -x "$EXE" ] || die "$EXE is not built. Run:
-     cmake -S $SRC -B $BUILD && cmake --build $BUILD
+     cmake -S $SRC -B $BUILD
+     flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2
    or point this at the build tree you have:  --build-dir <dir>"
 
 if [ -z "$REFERENCE" ]; then
@@ -376,13 +458,27 @@ log "Installing the application"
 # One file is the whole program: the specification, the 398 icons, the design
 # tokens and the 64 typefaces are all compiled in, so nothing in the source
 # tree is read at run time and an installed build is identical to a built one.
-install -Dm755 "$EXE" "$BIN/$ID"
+#
+# Written beside the target and renamed over it, rather than written onto it.
+# `install` opens the destination for writing, and the kernel refuses that with
+# ETXTBSY while the file is being executed — so a plain `install -Dm755` here
+# fails whenever the application happens to be open, which is the ordinary case
+# and not an unlucky one: Jan reinstalls to look at a change, and he looks at it
+# in the window he already has up. A rename inside one directory is atomic and
+# only unlinks the old inode, which a running process keeps for as long as it
+# needs. Measured on JAN-361, where his own window was open at install time.
+install -Dm755 "$EXE" "$BIN/$ID.new-$$"
+mv -f "$BIN/$ID.new-$$" "$BIN/$ID"
 
 log "Installing the shared files"
 # The `.ppp` reader, which is a helper process rather than a second parser —
 # docs/FORMATS.md §4. PppImport::helperPath() looks beside the binary's data
 # first, which is here.
 install -Dm755 "$SRC/tools/ppp-read.py" "$DATA/ppp-read.py"
+# The `.ppack`/`.wpack` asset-pack reader, beside it and for the same reason
+# (JAN-532). Asset::Packs::helperPath() looks here second, after the binary's
+# own directory.
+install -Dm755 "$SRC/tools/ppack-read.py" "$DATA/ppack-read.py"
 # OFL-1.1 §2 wants the notice to travel with the faces, and the faces travel
 # inside the binary — so the notice has to be readable without opening it.
 install -Dm644 "$SRC/assets/fonts/README.txt" "$DATA/bundled-fonts.txt"
@@ -504,11 +600,18 @@ if [ -z "$REFERENCE" ] && command -v ldd >/dev/null; then
             warn "  Install jxrlib and rebuild to get them:"
             warn "    Arch/CachyOS:  sudo pacman -S --needed jxrlib"
             warn "    Debian/Ubuntu: sudo apt install libjxr-dev"
-            warn "    then:          cmake -S . -B build && cmake --build build" ;;
+            warn "    then:          cmake -S . -B build"
+            warn "                   flock /var/tmp/paperclip-build.lock cmake --build build -j2" ;;
     esac
 fi
 
 if [ -z "$REFERENCE" ]; then
+    # Last, and only on a run that got here: the commit these files came from,
+    # written into the payload so that "what is actually on this machine" is a
+    # question with an answer. A run that died above stamps nothing, which is
+    # the point of it being here rather than beside the guard.
+    install_source_record "$SRC" "$DATA"
+
     echo
     log "Done. Open \"$LABEL\" from your menu, or run: $ID"
     # `command -v pagedesigner` asks about *this* shell's PATH; what matters is

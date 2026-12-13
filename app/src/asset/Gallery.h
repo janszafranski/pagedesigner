@@ -30,6 +30,10 @@ enum class GalleryCategory {
 };
 
 QVector<GalleryCategory> galleryCategories();
+/** Whether @a category holds the user's own designs rather than generated
+ *  ones — "Add Your Own". `Assets.h`'s note applies: a count out of this one
+ *  is a fact about a machine and not about the repository. */
+bool isUserSupplied(GalleryCategory category);
 QString galleryCategoryName(GalleryCategory category);
 QString galleryCategoryToken(GalleryCategory category);
 
