@@ -227,6 +227,8 @@ set(APP_SOURCES
     src/ui/ContentPanels.h
     src/ui/Dialogs.cpp
     src/ui/Dialogs.h
+    src/ui/ElidingLabel.cpp
+    src/ui/ElidingLabel.h
     src/ui/Filters.cpp
     src/ui/Filters.h
     src/ui/ImagesPanel.cpp

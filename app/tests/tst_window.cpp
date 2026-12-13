@@ -26,6 +26,7 @@
 #include "content/Merge.h"
 #include "content/Table.h"
 #include "content/Toc.h"
+#include "ui/ElidingLabel.h"
 #include "ui/Filters.h"
 #include "ui/MainWindow.h"
 #include "ui/ModernStyle.h"
@@ -109,6 +110,7 @@
 #include <QSet>
 #include <QStackedWidget>
 #include <QTest>
+#include <QTextDocument>   // Qt::mightBeRichText
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QToolBar>
@@ -144,6 +146,7 @@ private Q_SLOTS:
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
     void noStudioPanelAsksForMoreWidthThanTheStudioHas();
+    void noStudioLabelLosesItsTailWithoutSayingSo();
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
     void theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn();
     void theChromeRoundTheWorkHasTheAirAskedFor();
@@ -1249,6 +1252,184 @@ void TestWindow::noStudioPanelAsksForMoreWidthThanTheStudioHas()
                                        "so their right-hand controls are clipped:\n  %2")
                             .arg(studioWidth)
                             .arg(tooWide.join(QStringLiteral("\n  ")))));
+}
+
+void TestWindow::noStudioLabelLosesItsTailWithoutSayingSo()
+{
+    // JAN-464, and the one Studio overflow the test above cannot see.
+    //
+    // `noStudioPanelAsksForMoreWidthThanTheStudioHas` measures what a page
+    // *asks* for, which catches every control that insists on more width than
+    // the Studio has. A label that has been capped below its text asks for the
+    // cap, so the page measures as fitting — and QLabel answers the shortfall
+    // by painting as much as there is room for and stopping mid-glyph. No
+    // ellipsis, no wrap, no scroll bar: the Paragraph panel's "Widow/orphan"
+    // row simply read "Widow/orpha", which looks like a field with that name
+    // rather than like something clipped. `TextPanel::row` caps every label at
+    // 76px so the controls line up, so the Studio is where this happens.
+    //
+    // Two things, then. A sweep of every label on every page at the width the
+    // Studio really gives it, which names anything that would be cut off. And
+    // then the label Jan reported, driven at a width its words do not fit —
+    // which cannot be left to the theme's font to arrange, or the case says
+    // nothing at all on a machine where 76px happens to hold the word.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QList<QDockWidget *> studio;
+    for (QDockWidget *d : w.findChildren<QDockWidget *>()) {
+        if (d->objectName().startsWith(QLatin1String("studio:")))
+            studio.append(d);
+    }
+    QVERIFY(!studio.isEmpty());
+
+    const int studioWidth = Tokens::px(QStringLiteral("region-studio"), 272);
+    QList<int> widths;
+    for (int i = 0; i < studio.size(); ++i)
+        widths.append(studioWidth);
+    w.resizeDocks(studio, widths, Qt::Horizontal);
+    QApplication::processEvents();
+
+    // Every label in the Studio, at the width the layout gives it. The ones
+    // that are over are reported either way: a label that elides is honest,
+    // but a label whose words do not fit the column is also a wording
+    // question, and that one is Jan's rather than this test's (JAN-464).
+    QStringList clipped;
+    QStringList over;
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        QVERIFY(tabs);
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(i));
+            QVERIFY(scroll);
+            QWidget *page = scroll->widget();
+            QVERIFY(page);
+
+            // A tab that has never been current has never been given the
+            // group's geometry, so its labels are still at their default width
+            // and measuring them says nothing. Show it first.
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+
+            for (QLabel *label : page->findChildren<QLabel *>()) {
+                // A label that wraps has somewhere for the rest of the words
+                // to go, and an empty one has no words to lose. A rich-text
+                // one is not measurable from here at all — `text()` is the
+                // markup, which is wider than what gets drawn — and the
+                // Studio's are the How To steps and the Preflight headings,
+                // both of which wrap or have a whole row to themselves.
+                const Qt::TextFormat format = label->textFormat();
+                const bool rich = format == Qt::RichText
+                    || (format == Qt::AutoText && Qt::mightBeRichText(label->text()));
+                if (label->text().isEmpty() || label->wordWrap() || rich)
+                    continue;
+
+                // A label the panel keeps hidden until it has something to say
+                // — the Colour panel's out-of-gamut warning is the one here —
+                // is outside its layout, so the width it is sitting at is
+                // whatever it last had rather than what it will be given. Show
+                // it for the measurement and put it back: hidden or not, the
+                // question is whether the words fit the panel when it appears.
+                const bool wasHidden = label->isHidden();
+                if (wasHidden) {
+                    label->show();
+                    QApplication::processEvents();
+                }
+                const int room = label->contentsRect().width();
+                const int words = label->fontMetrics().horizontalAdvance(label->text());
+                const QString tip = label->toolTip();
+                const QString shown = [label] {
+                    auto *e = dynamic_cast<ElidingLabel *>(label);
+                    return e ? e->displayedText() : label->text();
+                }();
+                if (wasHidden) {
+                    label->hide();
+                    QApplication::processEvents();
+                }
+                if (words <= room)
+                    continue;
+
+                const QString where = QStringLiteral("%1 ▸ %2 ▸ \"%3\" wants %4px of %5px")
+                                          .arg(d->objectName(), tabs->tabText(i), label->text())
+                                          .arg(words)
+                                          .arg(room);
+                // Everything below is the reading taken at the shown width;
+                // `label` may be hidden again by now.
+                if (!dynamic_cast<ElidingLabel *>(label)) {
+                    clipped.append(where + QStringLiteral(" and is a plain QLabel, so it clips"));
+                } else if (shown == label->text()) {
+                    clipped.append(where + QStringLiteral(" and did not elide"));
+                } else if (tip != label->text()) {
+                    clipped.append(where + QStringLiteral(" and elides without a tooltip, so the "
+                                                          "whole label is unreachable"));
+                } else {
+                    over.append(where + QStringLiteral(", elided to \"%1\"").arg(shown));
+                }
+            }
+        }
+    }
+
+    if (!over.isEmpty()) {
+        qInfo().noquote() << QStringLiteral("these Studio labels are wider than their column and "
+                                            "elide:\n  %1").arg(over.join(QStringLiteral("\n  ")));
+    }
+    QVERIFY2(clipped.isEmpty(),
+             qPrintable(QStringLiteral("these Studio labels lose their tail with nothing on "
+                                       "screen to say so:\n  %1")
+                            .arg(clipped.join(QStringLiteral("\n  ")))));
+
+    // And the label Jan reported, driven at a width its words do not fit
+    // whatever the theme's font turns out to be. This part resizes the label
+    // out from under its layout, so it comes last: everything above wants the
+    // geometry the Studio really gives.
+    ElidingLabel *widow = nullptr;
+    for (QLabel *label : w.findChildren<QLabel *>()) {
+        if (label->text() == QStringLiteral("Widow/orphan"))
+            widow = dynamic_cast<ElidingLabel *>(label);
+    }
+    QVERIFY2(widow, "the Paragraph panel's Widow/orphan row has no eliding label");
+
+    // On screen, on its own tab. The sweep above left each group showing its
+    // last tab, and a hidden widget is only *posted* its resize event — it
+    // arrives when it is next shown — so a label driven while its tab is away
+    // would be measured at its new width but have missed the event that
+    // refreshes the tooltip. That is not the state Jan sees the row in.
+    for (QDockWidget *d : studio) {
+        QTabWidget *tabs = groupTabs(d);
+        for (int i = 0; tabs && i < tabs->count(); ++i) {
+            if (tabs->widget(i)->isAncestorOf(widow))
+                tabs->setCurrentIndex(i);
+        }
+    }
+    QApplication::processEvents();
+    QVERIFY2(widow->isVisible(), "the Widow/orphan row is not on screen to be measured");
+
+    const int whole = widow->fontMetrics().horizontalAdvance(widow->text());
+    const int tall = qMax(1, widow->height());
+    // The row pins the column at both ends, and `resize` honours both, so the
+    // pins come out first: the width is what is being driven here.
+    widow->setMinimumWidth(0);
+    widow->setMaximumWidth(QWIDGETSIZE_MAX);
+
+    widow->resize(whole / 2, tall);
+    QVERIFY2(widow->isElided(), "half the width of the words is not enough to elide at");
+    QVERIFY2(widow->displayedText().endsWith(QStringLiteral("…")),
+             qPrintable(QStringLiteral("elided to '%1', which does not end in an ellipsis")
+                            .arg(widow->displayedText())));
+    QVERIFY2(widow->fontMetrics().horizontalAdvance(widow->displayedText())
+                 <= widow->contentsRect().width(),
+             "what it elided to still does not fit");
+    // and the whole label is still reachable rather than only hinted at.
+    QCOMPARE(widow->toolTip(), widow->text());
+
+    // Given room it is a QLabel again: the whole text, and no tooltip to
+    // repeat what is already on screen.
+    widow->resize(whole + 20, tall);
+    QVERIFY(!widow->isElided());
+    QCOMPARE(widow->displayedText(), widow->text());
+    QVERIFY(widow->toolTip().isEmpty());
 }
 
 void TestWindow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
