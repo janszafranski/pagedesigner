@@ -661,6 +661,14 @@ stacked Studio groups is the upper group's own `--region-seam` and the separator
 the dock layout drags, touching and in the same colour, so the band is
 `4 + 15 = 19px` — and 19px is 0.5 cm at 96 dpi (0.5 cm is 0.1969 in, 18.9 px).
 
+It reaches the layout through `PM_DockWidgetSeparatorExtent`, and Qt reads that
+metric **once for the whole dock layout** — so for as long as the hint bar was a
+dock, this number was also the empty band at the base of the window, measured
+`y 832-846, #1a1a1a` on Jan's session at `c62dd25` and asked to be removed three
+times. The hint bar is a toolbar now and a toolbar area has no separator, so the
+two no longer share a number and neither can be fixed at the other's expense
+(JAN-596, UI-SPEC §13.6).
+
 **The lower group's seam is not part of it**, and assuming it was is how this
 first came out at 15px against an ask for 19. A group's band is drawn round the
 `#dockGroup` wrapper and the wrapper sits *below* the group's title bar, so what

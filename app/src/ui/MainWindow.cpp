@@ -85,6 +85,34 @@ namespace {
 
 constexpr int kMaxRecent = 10;
 
+/** The row the hint bar rides in: a toolbar that keeps the margins it is given.
+ *
+ *  `QToolBarLayout` sets its own contents margins from `PM_ToolBarItemMargin`
+ *  plus `PM_ToolBarFrameWidth` and does it again on every `StyleChange`, so a
+ *  margin set once at build time survives until the first theme change and then
+ *  silently comes back. Measured on this bar: 26px of hint bar with the margins
+ *  off, 42px with them on, against §2.2's 26 — View ▸ Appearance would have put
+ *  16px back under Jan without anything in the window saying why.
+ *
+ *  Overriding the two metrics in `ModernStyle` does not reach it. With a
+ *  stylesheet applied, `QStyleSheetStyle` answers both itself and never asks the
+ *  base style — measured, the row stayed 42px — which is the same lesson
+ *  `app.qss` records at `QToolBar` from the other direction. So the margins come
+ *  off here, where the layout actually reads them. */
+class HintBarRow : public QToolBar
+{
+public:
+    using QToolBar::QToolBar;
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        QToolBar::changeEvent(event);
+        if (event->type() == QEvent::StyleChange && layout())
+            layout()->setContentsMargins(0, 0, 0, 0);
+    }
+};
+
 QString settingsRecentKey()
 {
     return QStringLiteral("recentFiles");
@@ -2836,14 +2864,45 @@ void MainWindow::buildStatusBar()
     m_hintBar->setObjectName(QStringLiteral("hintBar"));
     m_hintBar->setFixedHeight(Tokens::px(QStringLiteral("region-hint"), 22));
     m_hintBar->setContentsMargins(Tokens::px(QStringLiteral("space-3"), 6), 0, 0, 0);
-    // The hint bar sits under the status bar, which is where §2 puts it.
-    auto *hintDock = new QDockWidget(QStringLiteral("Hint Bar"), this);
-    hintDock->setObjectName(QStringLiteral("hintBarDock"));
-    hintDock->setTitleBarWidget(new QWidget(hintDock));
-    hintDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
-    hintDock->setAllowedAreas(Qt::BottomDockWidgetArea);
-    hintDock->setWidget(m_hintBar);
-    addDockWidget(Qt::BottomDockWidgetArea, hintDock);
+    // The hint bar sits along the base of the window, under the work and above
+    // the status bar.
+    //
+    // **A toolbar and not a dock, and that is the whole of JAN-596.** It was a
+    // `QDockWidget` in the bottom dock area, and `QDockAreaLayout` reserves a
+    // separator above every non-empty dock area whose thickness is one metric
+    // for the entire window: `PM_DockWidgetSeparatorExtent`, which
+    // `ModernStyle` answers with `--region-studio-gap` — **15px**, and 15
+    // because Jan asked on 11 December for 0.5 cm between two stacked Studio
+    // groups (tokens §5.3 has that arithmetic). So the air he wanted *between
+    // Studio groups* was also being spent *above the hint bar*, where it is an
+    // empty 15px band across the base of the window: measured at
+    // `y 832-846, x 34-1439, #1a1a1a` on his own session at `c62dd25`.
+    //
+    // It read as a black row rather than as a wider hint bar because the sheet's
+    // `QMainWindow::separator` rule never painted it — `QDockAreaLayout` only
+    // offers a separator for a *movable* dock, and this one is
+    // `NoDockWidgetFeatures` — so the space was reserved and the window's own
+    // `--surface-chrome` showed through it, a tone darker than both the panel
+    // row above and the hint bar below.
+    //
+    // That band is what Jan has asked to have removed three times: JAN-535 took
+    // out a 2px `--border-hard` seam (app.qss, above `QStatusBar`), PR #58 took
+    // out another 2px seam, and neither was this. A toolbar area carries no
+    // separator, so the row costs its own height and nothing more. It also
+    // spans the full width, which lines it up with the status bar under it
+    // instead of starting at the Tools rail's right edge.
+    //
+    // The metric itself is deliberately left alone: it is read once for the
+    // whole dock layout, so trimming it here would have narrowed the Studio
+    // gaps Jan asked for in the same edit.
+    m_hintBarRow = new HintBarRow(QStringLiteral("Hint Bar"), this);
+    m_hintBarRow->setObjectName(QStringLiteral("hintBarRow"));
+    m_hintBarRow->setMovable(false);
+    m_hintBarRow->setFloatable(false);
+    m_hintBarRow->addWidget(m_hintBar);
+    if (QLayout *rowLayout = m_hintBarRow->layout())
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+    addToolBar(Qt::BottomToolBarArea, m_hintBarRow);
 }
 
 QString MainWindow::hintText() const
@@ -3680,7 +3739,10 @@ void MainWindow::connectActions()
     wireToggle(QStringLiteral("view.toolbars.arrange"), m_arrangeBar, false);
     wireToggle(QStringLiteral("view.toolbars.publications"), m_publicationsBar, false);
     wireToggle(QStringLiteral("view.toolbars.tools"), m_toolsRail, true);
-    wireToggle(QStringLiteral("view.hint-bar"), m_hintBar, true);
+    // The row and not the label: hiding the label inside the row left the row
+    // behind, which is View ▸ Hint Bar turning the help off and keeping its
+    // 26px of empty chrome (JAN-596).
+    wireToggle(QStringLiteral("view.hint-bar"), m_hintBarRow, true);
     wireToggle(QStringLiteral("view.status-bar"), statusBar(), true);
 
     // View ▸ Studio is a **submenu** in §3, not a toggle: one checkable item
