@@ -155,6 +155,7 @@ private Q_SLOTS:
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
+    void thePanBarCarriesTheSameLiveNavigationAsTheZoomBar();
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
@@ -2154,6 +2155,128 @@ void TestWindow::theContextToolbarSwapsWithTheTool()
     railButton(&w, QStringLiteral("frame-text"))->click();
     QCOMPARE(bar->windowTitle(),
              UiSpec::contextToolbarFor(QStringLiteral("frame-text"))->title);
+}
+
+void TestWindow::thePanBarCarriesTheSameLiveNavigationAsTheZoomBar()
+{
+    // JAN-627, off JAN-617's per-control census. `wireContextControl` had an
+    // arm for `zoom` and none for `pan`, so all five of §9.6's controls were
+    // built, shown and then disabled by `refreshContextToolbar`'s
+    // `if (!wired)` — on the one tool a person picks *in order to* move around
+    // a large page, and with the same five live one tool along on §9.7's bar.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(5) > 0); // six pages, so Go to Page has somewhere to go
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    chooseTool(&w, QStringLiteral("pan"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("pan"))->title);
+
+    // §9.6's own list, read off the specification rather than assumed to be
+    // §9.7's: the two rows share four controls and differ in the fifth, which
+    // is why the fix is a widened condition *plus* one new control.
+    const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(QStringLiteral("pan"));
+    QVERIFY(spec);
+    QStringList labels;
+    for (const UiSpec::Control &c : spec->controls) {
+        if (!c.separator)
+            labels.append(c.label);
+    }
+    QCOMPARE(labels,
+             (QStringList{QStringLiteral("Zoom"), QStringLiteral("Fit Page"),
+                          QStringLiteral("Fit Page Width"), QStringLiteral("Fit Spread"),
+                          QStringLiteral("Go to Page")}));
+
+    // The census case for `pan` now expects `{}`. "Live" is §4's definition,
+    // not "enabled": a command button is live if it carries an action this
+    // build implements, and a control with no action behind it has to be
+    // wired in its own right, which shows as being enabled.
+    const auto inertControls = [&] {
+        QStringList dead;
+        for (const QString &label : labels) {
+            QWidget *widget =
+                bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+            if (!widget) {
+                dead.append(label + QStringLiteral(" (missing)"));
+                continue;
+            }
+            auto *button = qobject_cast<QToolButton *>(widget);
+            QAction *a = button ? button->defaultAction() : nullptr;
+            if (a && w.isImplemented(a->objectName()))
+                continue;
+            if (!widget->isEnabled())
+                dead.append(label);
+        }
+        return dead;
+    };
+    QVERIFY2(inertControls().isEmpty(), qPrintable(inertControls().join(QStringLiteral("; "))));
+
+    // And each of the five does the thing it names. The three fit commands
+    // are the View menu's own, so the bar and the menu cannot disagree.
+    for (const auto &pair : {std::pair{QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
+                             std::pair{QStringLiteral("Fit Page Width"),
+                                       QStringLiteral("view.fit-page-width")},
+                             std::pair{QStringLiteral("Fit Spread"),
+                                       QStringLiteral("view.fit-spread")}}) {
+        auto *button =
+            bar->findChild<QToolButton *>(QStringLiteral("context:%1").arg(pair.first));
+        QVERIFY2(button, qPrintable(pair.first));
+        QCOMPARE(button->defaultAction(), w.action(pair.second));
+    }
+
+    auto *zoom = bar->findChild<QComboBox *>(QStringLiteral("context:Zoom"));
+    QVERIFY(zoom);
+    zoom->setCurrentText(QStringLiteral("250%"));
+    Q_EMIT zoom->lineEdit()->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 250);
+
+    // Go to Page is one-based on the face and zero-based in the model, and it
+    // ranges over the pages that exist.
+    auto *page = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(page);
+    QCOMPARE(page->decimals(), 0);
+    QCOMPARE(qRound(page->minimum()), 1);
+    QCOMPARE(qRound(page->maximum()), p->pageCount());
+    QCOMPARE(qRound(page->value()), p->currentPageIndex() + 1);
+    // `editingFinished`, like every other spin box on these bars: a page turn
+    // rebuilds the bar, so committing on each keystroke would delete the spin
+    // box mid-number on any publication that reaches two digits.
+    page->setValue(4);
+    Q_EMIT page->editingFinished();
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+    // Turning the page rebuilds the bar, so the spin that is there afterwards
+    // is a new one and shows where the publication now is.
+    auto *turned = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(turned);
+    QCOMPARE(qRound(turned->value()), 4);
+
+    // And the half-typed number does not turn the page: "1" on the way to
+    // "12" leaves the publication where it is, so the spin box survives long
+    // enough to receive the second digit.
+    turned->setValue(1);
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+    QCOMPARE(bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page")), turned);
+
+    // The comparison the census made: the four shared controls are live on
+    // §9.7's bar too, which is what made the Pan row's five stand out.
+    chooseTool(&w, QStringLiteral("zoom"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("zoom"))->title);
+    for (const QString &label : {QStringLiteral("Zoom"), QStringLiteral("Fit Page"),
+                                 QStringLiteral("Fit Page Width"),
+                                 QStringLiteral("Fit Spread")}) {
+        QWidget *widget = bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(widget, qPrintable(label));
+    }
 }
 
 void TestWindow::theContextToolbarSwapsWithTheSelection()
