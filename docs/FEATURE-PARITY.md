@@ -41,9 +41,17 @@ autosave and crash recovery, workspace layouts, the guides, Check for Updates,
 the installer, keyboard parity and the 100-page performance line.
 
 **`P9` was the last planned phase, so section M at the foot of this document
-is the list of what was still owed** — and JAN-209 closed eleven of its twelve
-lines, leaving the one that is blocked on another board. The test that used to
-assert which commands were disabled now asserts that **none** is.
+is the list of what was still owed** — and all twelve of its lines have landed:
+eleven were JAN-209, and the twelfth needed an export command in GRAPHICartist
+before it could land here, which it has ([JAN-215](/JAN/issues/JAN-215) there,
+[JAN-207](/JAN/issues/JAN-207) here). The test that used to assert which
+commands were disabled now asserts that **none** is.
+
+*This paragraph said "leaving the one that is blocked on another board" until
+2026-12-14 (JAN-596), which was true when it was written and stopped being true
+when `.jai` placement landed. Section M itself was updated and this summary of
+it was not — so the document disagreed with itself, and the stale half was the
+half at the top that gets read first.*
 
 Every tick is held up by a test in `app/tests/` that drives the running window
 or the running model — `ctest` fails if one stops being true.
@@ -58,7 +66,7 @@ or the running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 21 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (403: 402 came with section **M**'s four Publications-toolbar icons, and `act-pick-from-screen` with the eyedropper of audit gap **G6**).
+> and `docs/ICONS.md` the icon set it names (410: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, and `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
@@ -125,7 +133,9 @@ landed with `P9`.
       and BookPlus take the File and Tools menus' own actions, and the
       publication list is put in step by Window ▸ Open Publications' own
       rebuild so the menu and the bar cannot fall out of step. Four new icons,
-      `pub-*` (`docs/ICONS.md`), taking the set to 402 — 403 since G6's eyedropper.
+      `pub-*` (`docs/ICONS.md`), taking the set to 402 — 403 since G6's
+      eyedropper, and 410 today, the last of them `pic-edit-in-paintcanvas`
+      for G8's round trip.
 - [x] **Context toolbar** below the standard toolbar that fully swaps contents per active tool and per selection type — this is the backbone of the whole UI
 - [x] Vertical **Tools** toolbar, left edge, with flyout groups
 - [x] Right-hand **Studio** dock: tabbed, collapsible, detachable, re-dockable, remembered per workspace layout
@@ -443,6 +453,22 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
 - [x] **Layers** per page: create, reorder, lock, hide, move objects between layers
 - [x] Guides: ruler guides, sticky guides (snapped objects follow the guide), dynamic guides
 - [x] Ruler guides viewable independently of margin, row/column and bleed guides (X9 new feature)
+- [ ] **Position a guide from the Transform panel** (X9 new feature: "for precision
+      placement, use the Transform tab to position guides")
+      <br>**The behaviour is built and has no test, so the box is open rather than
+      ticked.** `TransformPanel`'s guide field is wired — `app/src/ui/ObjectPanels.cpp`
+      reads `CanvasView::guideSelection()`, refreshes from the selected guide in the
+      publication's unit and scale, and on `editingFinished` moves *every* selected
+      guide inside one `UndoStack` entry. What drives none of it is `app/tests/`:
+      `tst_window`'s guide case covers the Guide tool's own operations (new, select,
+      drag, duplicate, space evenly) and never touches the panel's spin box, and the
+      X9 line above was written for the *visibility* half of X9's "easier ruler guide
+      control" bullet, so the positioning half was never given a line at all.
+      <br>Found by [JAN-596](/JAN/issues/JAN-596) auditing this document against X9's
+      own new-features list (guide p. 4-6) rather than against itself — this was the
+      only one of X9's sixteen with no line here, and the reason it had none is that
+      it was *done*, which is the one case a checklist cannot catch. The tick comes
+      with the test.
 - [x] Dot grid; snap to grid, guides, margins and objects
 - [x] **Page numbering**: fields, sections, restart numbering, formats; headers and footers
 - [x] Navigating pages: first/previous/next/last, go-to-page, page/spread view, facing pages

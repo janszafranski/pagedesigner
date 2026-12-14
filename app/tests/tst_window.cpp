@@ -156,6 +156,7 @@ private Q_SLOTS:
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
+    void thePanBarCarriesTheSameLiveNavigationAsTheZoomBar();
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
@@ -267,6 +268,7 @@ private Q_SLOTS:
     void aQrCodeDrawsItsOwnModulesOnThePage();
     void theImagesPanelAndItsReportSayWhatWillGoWrong();
     void theFourPictureDialogsAreOneUndoEntryEach();
+    void aPictureEditedElsewhereComesBackAsOneUndoEntry();
     void createWithAiPlacesAPictureByBothRoutes();
     void createWithAiWithNoNetworkSaysSoAndChangesNothing();
     void sectionGRendersItsOwnPage();
@@ -2154,6 +2156,128 @@ void TestWindow::theContextToolbarSwapsWithTheTool()
     railButton(&w, QStringLiteral("frame-text"))->click();
     QCOMPARE(bar->windowTitle(),
              UiSpec::contextToolbarFor(QStringLiteral("frame-text"))->title);
+}
+
+void TestWindow::thePanBarCarriesTheSameLiveNavigationAsTheZoomBar()
+{
+    // JAN-627, off JAN-617's per-control census. `wireContextControl` had an
+    // arm for `zoom` and none for `pan`, so all five of §9.6's controls were
+    // built, shown and then disabled by `refreshContextToolbar`'s
+    // `if (!wired)` — on the one tool a person picks *in order to* move around
+    // a large page, and with the same five live one tool along on §9.7's bar.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(5) > 0); // six pages, so Go to Page has somewhere to go
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    chooseTool(&w, QStringLiteral("pan"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("pan"))->title);
+
+    // §9.6's own list, read off the specification rather than assumed to be
+    // §9.7's: the two rows share four controls and differ in the fifth, which
+    // is why the fix is a widened condition *plus* one new control.
+    const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(QStringLiteral("pan"));
+    QVERIFY(spec);
+    QStringList labels;
+    for (const UiSpec::Control &c : spec->controls) {
+        if (!c.separator)
+            labels.append(c.label);
+    }
+    QCOMPARE(labels,
+             (QStringList{QStringLiteral("Zoom"), QStringLiteral("Fit Page"),
+                          QStringLiteral("Fit Page Width"), QStringLiteral("Fit Spread"),
+                          QStringLiteral("Go to Page")}));
+
+    // The census case for `pan` now expects `{}`. "Live" is §4's definition,
+    // not "enabled": a command button is live if it carries an action this
+    // build implements, and a control with no action behind it has to be
+    // wired in its own right, which shows as being enabled.
+    const auto inertControls = [&] {
+        QStringList dead;
+        for (const QString &label : labels) {
+            QWidget *widget =
+                bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+            if (!widget) {
+                dead.append(label + QStringLiteral(" (missing)"));
+                continue;
+            }
+            auto *button = qobject_cast<QToolButton *>(widget);
+            QAction *a = button ? button->defaultAction() : nullptr;
+            if (a && w.isImplemented(a->objectName()))
+                continue;
+            if (!widget->isEnabled())
+                dead.append(label);
+        }
+        return dead;
+    };
+    QVERIFY2(inertControls().isEmpty(), qPrintable(inertControls().join(QStringLiteral("; "))));
+
+    // And each of the five does the thing it names. The three fit commands
+    // are the View menu's own, so the bar and the menu cannot disagree.
+    for (const auto &pair : {std::pair{QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
+                             std::pair{QStringLiteral("Fit Page Width"),
+                                       QStringLiteral("view.fit-page-width")},
+                             std::pair{QStringLiteral("Fit Spread"),
+                                       QStringLiteral("view.fit-spread")}}) {
+        auto *button =
+            bar->findChild<QToolButton *>(QStringLiteral("context:%1").arg(pair.first));
+        QVERIFY2(button, qPrintable(pair.first));
+        QCOMPARE(button->defaultAction(), w.action(pair.second));
+    }
+
+    auto *zoom = bar->findChild<QComboBox *>(QStringLiteral("context:Zoom"));
+    QVERIFY(zoom);
+    zoom->setCurrentText(QStringLiteral("250%"));
+    Q_EMIT zoom->lineEdit()->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 250);
+
+    // Go to Page is one-based on the face and zero-based in the model, and it
+    // ranges over the pages that exist.
+    auto *page = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(page);
+    QCOMPARE(page->decimals(), 0);
+    QCOMPARE(qRound(page->minimum()), 1);
+    QCOMPARE(qRound(page->maximum()), p->pageCount());
+    QCOMPARE(qRound(page->value()), p->currentPageIndex() + 1);
+    // `editingFinished`, like every other spin box on these bars: a page turn
+    // rebuilds the bar, so committing on each keystroke would delete the spin
+    // box mid-number on any publication that reaches two digits.
+    page->setValue(4);
+    Q_EMIT page->editingFinished();
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+    // Turning the page rebuilds the bar, so the spin that is there afterwards
+    // is a new one and shows where the publication now is.
+    auto *turned = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(turned);
+    QCOMPARE(qRound(turned->value()), 4);
+
+    // And the half-typed number does not turn the page: "1" on the way to
+    // "12" leaves the publication where it is, so the spin box survives long
+    // enough to receive the second digit.
+    turned->setValue(1);
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+    QCOMPARE(bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page")), turned);
+
+    // The comparison the census made: the four shared controls are live on
+    // §9.7's bar too, which is what made the Pan row's five stand out.
+    chooseTool(&w, QStringLiteral("zoom"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("zoom"))->title);
+    for (const QString &label : {QStringLiteral("Zoom"), QStringLiteral("Fit Page"),
+                                 QStringLiteral("Fit Page Width"),
+                                 QStringLiteral("Fit Spread")}) {
+        QWidget *widget = bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(widget, qPrintable(label));
+    }
 }
 
 void TestWindow::theContextToolbarSwapsWithTheSelection()
@@ -8157,6 +8281,99 @@ void TestWindow::theFourPictureDialogsAreOneUndoEntryEach()
         QVERIFY(code->qr.code().isValid());
         QVERIFY(w.publication()->toJson() != before);
     }
+}
+
+void TestWindow::aPictureEditedElsewhereComesBackAsOneUndoEntry()
+{
+    // Edit in PAINTcanvas — audit gap G8 — driven at the operation rather than
+    // at the button, because the window's own route starts another application
+    // and a test suite must not. What is worth pinning is what happens to the
+    // document: one named undo entry, the pan and zoom kept, and an embedded
+    // picture that comes back embedded instead of leaving the publication
+    // linked to a file in a temporary folder.
+    const QString action = QStringLiteral("edit.edit-in-paintcanvas");
+    const QString linkedPath = testPicture(QStringLiteral("edit-linked.png"), 200, 200);
+    QVERIFY(!linkedPath.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // It is in the menu, it is wired, and it asks for a picture first — the
+    // same three things §9.17's other two Edit-in items are held to.
+    QVERIFY2(w.action(action), "Edit ▸ Edit in PAINTcanvas… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY(!w.action(action)->isEnabled());
+
+    const QString linked = scene.picture(linkedPath, QRectF(100, 100, 144, 144));
+    QVERIFY(!linked.isEmpty());
+    w.canvas()->setSelection({linked});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+
+    // A pan and a zoom, so that what the round trip must not throw away is on
+    // the object before it goes out.
+    {
+        PageObject edited = *w.publication()->object(linked);
+        edited.picture.zoom = 1.4;
+        edited.picture.pan = QPointF(6, -4);
+        w.publication()->updateObject(edited);
+    }
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    // The editor saves: a different picture, at the same path, at a new size.
+    QImage repainted(300, 300, QImage::Format_ARGB32);
+    repainted.fill(QColor(12, 34, 56));
+    QVERIFY(repainted.save(linkedPath));
+
+    QVERIFY(w.reimportEditedPicture(linked, linkedPath, false));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *after = w.publication()->object(linked);
+    QVERIFY(after);
+    QCOMPARE(after->picture.pixelWidth, 300);
+    QCOMPARE(after->picture.pixelHeight, 300);
+    QVERIFY(!after->picture.isEmbedded());
+    QCOMPARE(after->picture.zoom, 1.4);
+    QCOMPARE(after->picture.pan, QPointF(6, -4));
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+
+    // An embedded picture goes out to a file and comes back **embedded**: the
+    // publication keeps the bytes, and `source` is an asset key and not the
+    // courier's path.
+    const QString embeddedPath = testPicture(QStringLiteral("edit-embedded.png"), 160, 160);
+    QVERIFY(!embeddedPath.isEmpty());
+    const QString embedded =
+        w.publication()->placePicture(QRectF(320, 320, 120, 120), embeddedPath, true);
+    QVERIFY(!embedded.isEmpty());
+    QVERIFY(w.publication()->object(embedded)->picture.isEmbedded());
+    w.undoStack()->clear();
+
+    const QString courier = m_dir.filePath(QStringLiteral("edit-courier.png"));
+    QImage saved(220, 110, QImage::Format_ARGB32);
+    saved.fill(QColor(200, 30, 90));
+    QVERIFY(saved.save(courier));
+
+    QVERIFY(w.reimportEditedPicture(embedded, courier, true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *back = w.publication()->object(embedded);
+    QVERIFY(back);
+    QVERIFY2(back->picture.isEmbedded(), "an embedded picture must not come back linked");
+    QVERIFY2(back->source.startsWith(QStringLiteral("asset:")), qPrintable(back->source));
+    QCOMPARE(back->picture.pixelWidth, 220);
+    QCOMPARE(back->picture.pixelHeight, 110);
+
+    // And a file that is not there changes nothing and pushes nothing: an
+    // editor that was closed without saving is not an edit.
+    const QJsonObject unchanged = w.publication()->toJson();
+    QVERIFY(!w.reimportEditedPicture(embedded, m_dir.filePath(QStringLiteral("gone.png")),
+                                     true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QVERIFY(w.publication()->toJson() == unchanged);
 }
 
 namespace {

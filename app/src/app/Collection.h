@@ -82,6 +82,37 @@ QString commandPath(const QString &command);
 bool launch(const Sibling &sibling);
 /** What to tell someone whose sibling is not installed. */
 QString installHint(const Sibling &sibling);
+/** The sibling that installs as @a command, installed or not. */
+Sibling siblingFor(const QString &command);
+
+/** The editor **Edit in PAINTcanvas** hands a picture to (JAN-356). The
+ *  collection's own PAINTcanvas unless the `imagePainterCmd` preference names
+ *  something else — the Python app's key, read here under the same name, so a
+ *  person who had set it keeps it with nothing to migrate
+ *  (docs/PYTHON-GAP-AUDIT.md §3.1). */
+struct PictureEditor
+{
+    /** Where it is, or empty when nothing of that name is installed. */
+    QString executable;
+    /** What to call it in a hint: "PAINTcanvas" for the sibling, the
+     *  command's own file name for anything else. */
+    QString name;
+    /** True when this is the collection's own PAINTcanvas, which is what
+     *  makes "here is how to install it" the right answer to its absence
+     *  rather than "that command is not there". */
+    bool isSibling = true;
+
+    bool isInstalled() const { return !executable.isEmpty(); }
+};
+/** Resolve @a configured — the `imagePainterCmd` preference — to an editor.
+ *  A command that is set but not installed falls back to PAINTcanvas rather
+ *  than failing, which is what the Python app does (`pagecreator.py:12410`);
+ *  the `name` is then PAINTcanvas's, so a hint names what actually ran. */
+PictureEditor pictureEditor(const QString &configured);
+/** Start @a executable detached with @a path as its argument — the editor
+ *  opened *with the picture in it*, which is the whole of the round trip the
+ *  Launch Another just a… App menu does not do. */
+bool openInEditor(const QString &executable, const QString &path);
 
 } // namespace Collection
 } // namespace App

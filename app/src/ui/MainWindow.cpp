@@ -312,6 +312,10 @@ MainWindow::~MainWindow()
     // m_actions that no longer exists. So the connections go first.
     for (QObject *child : findChildren<QObject *>())
         child->disconnect(this);
+    // What Edit in PAINTcanvas wrote out goes with the window. The bytes are
+    // in the publication either way, so there is nothing here to keep.
+    if (!m_pictureEditDir.isEmpty())
+        QDir(m_pictureEditDir).removeRecursively();
 }
 
 // ------------------------------------------------------------------ actions
@@ -1823,12 +1827,19 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
-    // --- §9.7, the Zoom tool's bar ----------------------------------------
+    // --- §9.7, the Zoom tool's bar, and §9.6, the Pan tool's --------------
     // Every control here is the View menu's own command, so the bar and the
     // menu are one set of commands rather than two that can disagree. The
     // Multi-page View split button is the one with no single menu item behind
     // it: it drops down the five the menu has.
-    if (rowId == QLatin1String("zoom")) {
+    //
+    // The two rows are wired from one block because §9.6 is a subset of §9.7
+    // plus one control: Zoom, Fit Page, Fit Page Width and Fit Spread are the
+    // same four commands on both, and Go to Page is Pan's own (JAN-627 — the
+    // Pan row had no arm at all, so all five of its controls were built,
+    // shown and then disabled by `refreshContextToolbar`'s `if (!wired)`,
+    // which is the one tool a person picks *in order to* move around a page).
+    if (rowId == QLatin1String("zoom") || rowId == QLatin1String("pan")) {
         static const QHash<QString, QString> kZoomActions = {
             {QStringLiteral("Zoom Out"), QStringLiteral("view.zoom-out")},
             {QStringLiteral("Zoom In"), QStringLiteral("view.zoom-in")},
@@ -1855,6 +1866,32 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             };
             connect(c, &QComboBox::activated, this, take);
             connect(c->lineEdit(), &QLineEdit::returnPressed, this, take);
+            return true;
+        }
+        // §9.6's control 5, the one control the Zoom row does not also have.
+        // "1 … page count" in the specification, so it is one-based on the
+        // face and zero-based in the model.
+        if (label == QLatin1String("Go to Page")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setDecimals(0);
+            s->setRange(1, qMax(1, m_publication->pageCount()));
+            s->setValue(m_publication->currentPageIndex() + 1);
+            // `editingFinished` and not `valueChanged`, which is what every
+            // other spin box on these bars takes: typing "12" passes through
+            // 1 first, and turning the page on the 1 would rebuild the bar and
+            // delete the spin box the person is still typing the 2 into.
+            //
+            // Queued even so: turning the page emits `currentPageChanged`,
+            // which rebuilds the context bar — and the bar it clears is the
+            // one this spin box is still emitting from.
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s] {
+                const int want = int(s->value()) - 1;
+                QMetaObject::invokeMethod(
+                    this, [this, want] { m_publication->setCurrentPageIndex(want); },
+                    Qt::QueuedConnection);
+            });
             return true;
         }
         if (const QString id = kZoomActions.value(label); !id.isEmpty()) {
