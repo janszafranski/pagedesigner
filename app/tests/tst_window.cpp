@@ -224,6 +224,7 @@ private Q_SLOTS:
     void aFrameSaysWhenItsTextOverflows();
     void artisticTextScalesItsTypeWithItsBox();
     void artisticTextTakesAFillTransparencyAndEffects();
+    void aTextObjectOnAPathBringsUpThePathTextBar();
     void aHundredPageBookFlowsAndReopensIdentically();
 
     // --- P4: objects, curves, Smart Shapes and the warp (parity B and I) ---
@@ -5191,6 +5192,94 @@ void TestWindow::artisticTextTakesAFillTransparencyAndEffects()
     QCOMPARE(qRound(back->fill.colour().red() * 255), 0x14);
     QCOMPARE(qRound(back->fill.colour().green() * 255), 0x30);
     QCOMPARE(qRound(back->fill.colour().blue() * 255), 0xc8);
+}
+
+void TestWindow::aTextObjectOnAPathBringsUpThePathTextBar()
+{
+    // JAN-626. §9.10's row is in the specification, and `wireContextControl`
+    // has a branch for it — but nothing in `refreshContextToolbar` ever
+    // resolved to `path-text`, so the row was built never and its six
+    // controls had not been looked at once. The three path-text tools of its
+    // intro are not on the Tools rail, which leaves the intro's other half as
+    // the only thing that can bring it up: "a text object with a path
+    // applied", a selection state like §9.20's QR code or §9.30's connector.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const auto barTitle = [&w] {
+        const QToolBar *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+        return bar ? bar->windowTitle() : QString();
+    };
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(80, 80, 320, 90), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("ON A PATH"));
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // With no path on it, artistic text is §9.2's bar — which is what a text
+    // object on a path took as well, and the bug.
+    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
+
+    // Text ▸ Path Text ▸ Top Circle, the route a person actually has to a
+    // path, and the bar swaps as the path goes on.
+    QAction *topCircle = w.action(QStringLiteral("text.path-text.top-circle"));
+    QVERIFY(topCircle && topCircle->isEnabled());
+    topCircle->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.kind, Text::PathKind::TopCircle);
+    QCOMPARE(barTitle(), QStringLiteral("Path Text"));
+
+    // The census §9.10 could not have, read off the bar as it is built: all
+    // six of the row's controls are there, and each is either wired or
+    // honestly disabled. Path Fit and Path - None are the two the wiring
+    // claims; the other four are inert and are JAN-633's.
+    const QStringList wired{QStringLiteral("Path Fit"), QStringLiteral("Path - None")};
+    const QStringList inert{QStringLiteral("Path Position"), QStringLiteral("Path Side"),
+                            QStringLiteral("Flip Path"), QStringLiteral("Show Path")};
+    for (const QString &label : wired + inert) {
+        QWidget *control = w.findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(control, qPrintable(label));
+        QCOMPARE(control->isEnabled(), wired.contains(label));
+    }
+
+    // Path Fit is one of the two, and it really does write X9's intelligent
+    // text fitting onto the object.
+    auto *fit = w.findChild<QComboBox *>(QStringLiteral("context:Path Fit"));
+    QVERIFY(fit);
+    const int stretch = fit->findData(int(Text::PathFit::StretchToPath));
+    QVERIFY(stretch >= 0);
+    fit->setCurrentIndex(stretch);
+    Q_EMIT fit->activated(stretch);
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.fit, Text::PathFit::StretchToPath);
+
+    // §8's rule still wins over the row: a caret in the text is a
+    // sub-selection, so §9.12's bar replaces §9.10's while there is one.
+    w.canvas()->beginTextEdit(id);
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Text — caret or range in text"));
+    w.canvas()->endTextEdit();
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Path Text"));
+
+    // And Path - None, clicked on §9.10's own bar, takes the path off and
+    // keeps the text (`X5` p. 118) — which puts §9.2's bar back.
+    auto *none = qobject_cast<QToolButton *>(
+        w.findChild<QWidget *>(QStringLiteral("context:Path - None")));
+    QVERIFY(none);
+    none->click();
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.kind, Text::PathKind::None);
+    QCOMPARE(p->story(storyId)->paragraphs.at(0).text, QStringLiteral("ON A PATH"));
+    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
 }
 
 void TestWindow::aHundredPageBookFlowsAndReopensIdentically()
