@@ -5673,13 +5673,13 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // set the same pivot numerically are not.
         {QStringLiteral("rotate"),
          {QStringLiteral("Centre"), QStringLiteral("Centre X"), QStringLiteral("Centre Y")}},
-        // §9.6 is the whole row. Every control on it is one of §9.7's, which
-        // *is* wired — `wireContextControl` has a `zoom` block and no `pan`
-        // one, so the same five controls are live under one tool and dead
-        // under the other.
-        {QStringLiteral("pan"),
-         {QStringLiteral("Fit Page"), QStringLiteral("Fit Page Width"),
-          QStringLiteral("Fit Spread"), QStringLiteral("Go to Page"), QStringLiteral("Zoom")}},
+        // §9.6 was the whole row when this census was taken: every control on
+        // it is one of §9.7's, which *is* wired — `wireContextControl` had a
+        // `zoom` block and no `pan` one, so the same five controls were live
+        // under one tool and dead under the other. JAN-627 widened that
+        // condition to cover both rows and added Pan's own `Go to Page`, so
+        // the row is empty here now, which is what the census asked of it.
+        {QStringLiteral("pan"), {}},
         {QStringLiteral("zoom"), {}},
         {QStringLiteral("guide"),
          {QStringLiteral("Orientation"), QStringLiteral("Space Evenly")}},
