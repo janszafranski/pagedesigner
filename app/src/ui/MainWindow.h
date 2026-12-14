@@ -146,6 +146,24 @@ public:
     void toggleFormatPainter();
     bool isFormatPainterArmed() const { return m_painterArmed; }
 
+    /** §8-§10's rows that this window has built at least once, in spec order.
+     *  The census reads it to prove it reached every row rather than to prove
+     *  the rows it happened to reach are clean. */
+    QStringList contextRowsBuilt() const;
+    /** Controls that @a rowId specifies and that nothing wired — "specified but
+     *  inert", per row, as a list rather than a vibe.
+     *
+     *  Read off the bar itself: `wireContextControl` records every label it
+     *  claimed as the row was built, and this subtracts those from the row's
+     *  specification. A hand-kept list of wired labels could not tell a control
+     *  nobody connected from one whose label the wiring compares against a
+     *  literal that no longer matches it — and that second case is a control
+     *  that is shown, disabled, and blamed on a phase that already shipped.
+     *
+     *  Empty for a row this window has never built, which is why the census
+     *  checks `contextRowsBuilt()` first. */
+    QStringList contextInertLabels(const QString &rowId) const;
+
 protected:
     void closeEvent(QCloseEvent *event) override;
 
@@ -403,6 +421,10 @@ private:
      *  whether it got one. Everything else stays disabled with the phase that
      *  brings it, which is the rule the menus follow too. */
     bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** Record what building one control of @a rowId came to, for
+     *  `contextInertLabels()`. Called at the one place a context control is
+     *  built, so the census cannot drift from the window. */
+    void noteContextControl(const QString &rowId, const QString &label, bool wired);
     void refreshStatusBar();
     /** What this window is showing, with no application name on it: the file
      *  name, or the publication's name when it has never been saved, plus `*`
@@ -637,6 +659,14 @@ private:
      *  hands — once a person has said whether they want the row, it stays
      *  where they put it. */
     bool m_contextBarFollowsSelection = true;
+    /** The control census for §8-§10, by row id: every label the wiring claimed
+     *  as the row was built. Accumulated for the life of the window — a row is
+     *  rebuilt on every selection change, and what one build claims is what any
+     *  build of it claims, so the set only grows. */
+    QHash<QString, QSet<QString>> m_contextClaimed;
+    /** Rows built at least once, so the census can tell "clean" from "never
+     *  looked at". */
+    QSet<QString> m_contextBuilt;
     QToolBar *m_toolsRail = nullptr;
 
     QHash<QString, QToolButton *> m_toolButtons;
