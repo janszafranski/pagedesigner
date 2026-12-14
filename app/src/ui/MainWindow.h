@@ -643,6 +643,10 @@ private:
     QString m_tool = QStringLiteral("pointer");
 
     QLabel *m_hintBar = nullptr;
+    /** The row the hint bar is carried in. A toolbar and not a dock, because
+     *  the dock layout reserves `--region-studio-gap` above whatever is in the
+     *  bottom dock area — see `buildStatusBar()` for the measurement. */
+    QToolBar *m_hintBarRow = nullptr;
     QHash<QString, QWidget *> m_statusSegments;
     QLabel *m_statusTool = nullptr;
     QLabel *m_statusPointer = nullptr;

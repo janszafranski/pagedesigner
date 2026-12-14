@@ -460,8 +460,8 @@ void MainWindow::wireAssetPanels()
     // them at all. That is the simplification the move buys (JAN-509).
 }
 
-/** Put a Studio group back on the side §11.1 gives it if a restored layout did
- *  not place it at all.
+/** Put a Studio group — and since JAN-596 the hint bar's row — back where §11.1
+ *  gives it if a restored layout did not place it at all.
  *
  *  **JAN-509's migration, and it is not optional.** `QMainWindow::saveState()`
  *  writes a blob keyed on the dock widgets' object names, and `restoreState()`
@@ -490,6 +490,21 @@ void MainWindow::migrateDockAreas()
             continue;
         addDockWidget(Qt::DockWidgetArea(side.toInt()), dock);
         dock->show();
+    }
+
+    // The same migration for the hint bar, which JAN-596 moved out of the
+    // bottom dock area and into a toolbar so the dock layout would stop
+    // reserving a 15px band above it. `restoreState()` drops a *toolbar* the
+    // blob has never heard of exactly as it drops a dock, and every layout on
+    // Jan's disk was saved before this row existed — so restoring one would
+    // hand back a window with no hint bar at all and the View ▸ Hint Bar tick
+    // still on. `toolBarArea()` answering `NoToolBarArea` is the whole test,
+    // so a layout that *does* carry the row restores exactly as saved.
+    if (m_hintBarRow && !m_hintBarRow->isFloating()
+        && toolBarArea(m_hintBarRow) == Qt::NoToolBarArea) {
+        addToolBar(Qt::BottomToolBarArea, m_hintBarRow);
+        const QAction *a = m_actions.value(QStringLiteral("view.hint-bar"));
+        m_hintBarRow->setVisible(!a || a->isChecked());
     }
 }
 

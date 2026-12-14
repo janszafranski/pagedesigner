@@ -150,6 +150,7 @@ private Q_SLOTS:
     void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
     void theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn();
     void theChromeRoundTheWorkHasTheAirAskedFor();
+    void theBaseOfTheWindowHasNoEmptyBand();
     void aStudioGroupIsNamedAfterThePanelsItHolds();
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
@@ -1878,6 +1879,78 @@ void TestWindow::theChromeRoundTheWorkHasTheAirAskedFor()
     // in from the top-left of the canvas area, not against it.
     QVERIFY2(w.canvas()->mapTo(area, QPoint(0, 0)).x() >= cap,
              "the canvas is not held off the left edge of its area");
+}
+
+void TestWindow::theBaseOfTheWindowHasNoEmptyBand()
+{
+    // JAN-596, and the measurement that found it. Jan, three times over three
+    // cards: *"remove the black row across the base of the window, directly
+    // above text there"* — and twice what came off was a 2px seam while the
+    // row he could see stayed, because the row was never a seam.
+    //
+    // The hint bar used to ride in the bottom *dock* area, and `QDockAreaLayout`
+    // reserves a separator above every non-empty dock area out of a single
+    // metric for the whole window: `PM_DockWidgetSeparatorExtent`, which the
+    // case above holds at `--region-studio-gap` because that 15px is the 0.5 cm
+    // Jan asked for *between two Studio groups*. The same 15px was therefore
+    // being spent at the base of the window, where nothing is drawn in it — the
+    // sheet's `QMainWindow::separator` only paints for a movable dock, and that
+    // one was `NoDockWidgetFeatures` — so it rendered as the window's own
+    // `--surface-chrome`, a tone darker than the panels above it and the hint
+    // bar below it. Measured on Jan's session at `c62dd25`: `y 832-846`,
+    // `x 34-1439`, `#1a1a1a`, empty.
+    //
+    // So the row rides in a toolbar now, and a toolbar area carries no
+    // separator. This is the case that says the band has not come back; the
+    // Studio gap it used to share a number with is asserted directly above, so
+    // the two can no longer be fixed at each other's expense.
+    ModernStyle style;
+    MainWindow w;
+    w.setStyle(&style);
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *row = w.findChild<QToolBar *>(QStringLiteral("hintBarRow"));
+    QVERIFY2(row, "the hint bar has no row");
+    QCOMPARE(w.toolBarArea(row), Qt::BottomToolBarArea);
+
+    // Its own height and nothing more. A `QToolBarLayout` takes contents
+    // margins from the style and reapplies them on every style change, which
+    // measured as 42px of hint bar against §2.2's 26 — fat rather than black,
+    // and still not what the specification says.
+    QCOMPARE(row->height(), Tokens::px(QStringLiteral("region-hint"), 22));
+
+    // Nothing between the work and the hint bar, and nothing between the hint
+    // bar and the status bar. `bottom() + 1` on each, because two widgets that
+    // touch differ by exactly one pixel and any band at all shows up here as
+    // the number it is.
+    QWidget *centre = w.centralWidget();
+    QVERIFY(centre);
+    QCOMPARE(row->geometry().top(), centre->geometry().bottom() + 1);
+
+    QStatusBar *status = w.statusBar();
+    QVERIFY(status);
+    QCOMPARE(status->geometry().top(), row->geometry().bottom() + 1);
+
+    // View ▸ Hint Bar takes the row away and not just the words in it: hiding
+    // the label left 26px of empty chrome behind, which is the same fault one
+    // rung smaller.
+    QAction *toggle = w.action(QStringLiteral("view.hint-bar"));
+    QVERIFY(toggle);
+    QVERIFY(toggle->isChecked());
+    toggle->trigger();
+    QVERIFY(!row->isVisible());
+    // Waited for rather than read straight back: hiding a widget posts a
+    // layout request, so the central widget is still the size it was when the
+    // next statement runs and the gap the row left behind reads as 26px that
+    // is about to close.
+    QVERIFY2(QTest::qWaitFor([&] {
+                 return status->geometry().top() == centre->geometry().bottom() + 1;
+             }),
+             "hiding the hint bar left its row behind");
+    toggle->trigger();
+    QVERIFY(row->isVisible());
 }
 
 void TestWindow::aStudioGroupIsNamedAfterThePanelsItHolds()

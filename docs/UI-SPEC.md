@@ -2153,8 +2153,20 @@ that never collapse are the ones you navigate with.
 
 ### 13.6 Hint bar
 
-22px, one line, `--type-sm` in `--text-muted`, 8px left padding. The hint
-derives from, in order:
+22px, one line, `--type-sm` in `--text-muted`, 8px left padding.
+
+It rides in a **toolbar** in the bottom toolbar area, and not in the bottom
+dock area where it started. `QDockAreaLayout` reserves a separator above every
+non-empty dock area from one metric for the whole window —
+`PM_DockWidgetSeparatorExtent`, which `ModernStyle` answers with
+`--region-studio-gap` — so the 0.5 cm `docs/DESIGN-TOKENS.md` spends between two
+Studio groups was also being spent at the base of the window, as an empty 15px
+band nothing was drawn in. That band is what JAN-535, PR #58 and JAN-596 were each asked to
+remove, and it is why the row is not a dock (JAN-596). A toolbar area carries
+no separator, so the row costs `--region-hint` and nothing more, and it spans
+the full width rather than starting at the Tools rail's right edge.
+
+The hint derives from, in order:
 
 1. the control under the pointer, if any — its `hint` from
    `assets/icons/index.json`;
