@@ -747,7 +747,7 @@ by anyone noticing. The commit adds the pointed folder as a preference and a
 `{Open, New, Templates, Mine, Learn, News}`, `StartupAssistant.cpp:110`);
 "a fifth route" counted Python's four rather than this build's five.
 
-#### G8 · Edit in PAINTcanvas — the picture handed to another editor and taken back — **built, JAN-356**
+#### G8 · Edit in PAINTcanvas — the picture handed to another editor and taken back — **built, JAN-356; merged and installed 14 December, `b95e749`** (§8.3)
 
 **The eighth, and it is the one this document went to press without.** Found
 from the settings side in §3.1 as `imagePainterCmd` and named in §3's own
@@ -915,10 +915,10 @@ line against what is actually on his disk.
 | **the two JAN-83 leftovers** in Jan's `recentFiles` and `lastDirectory` | §3.2 — **built and merged**, JAN-279, in the same pass | yes, both dropped as unreachable paths |
 | **G3** a file link has to be typed | §4.4 — **built and merged**, JAN-280 (`72eee7c`): *Browse…* beside the Hyperlink dialog's Target for the `File` kind, with Python's own fifteen-suffix filter — and the path, not the file's bytes | yes |
 | **G4** no centimetres | §4.4 — **built and merged**, JAN-281 (`895dd46`): `Units::Unit::Centimetres`, and every units drop-down and spin box took it from the table unedited | yes |
-| **G5** Create an image with AI | §6.4 — **answered `build_pollinations` and built**, JAN-284, on `origin/jan-284-ai-pictures`. Where it lands and whether it is installed are Jan's open questions on JAN-252 | **no** |
+| **G5** Create an image with AI | §6.4 — **answered `build_pollinations`, built and merged**, JAN-284, merged to `main` as `15e8d79`. (This cell read *"on `origin/jan-284-ai-pictures`, where it lands is Jan's open question"* until 14 December, by which time it had been on `main` for days — see §8.3) | **no** |
 | **G6** no screen colour picker | §6.4 — **built and merged**, JAN-282 (`2c2e85b`): *Pick from Screen* in the Colour Selector and on the Colour panel, through the session's desktop portal on Wayland | **no** — it merged after the installed binary was built |
 | **G7** no My Templates folder Jan points at | §6.4 — **answered `add_it`, built and merged**, JAN-285 (`9a1af25`), landed on `main` by this merge | **no** — it merged after the installed binary was built |
-| **G8** Edit in PAINTcanvas — no picture handed to another editor and taken back | §6.4 — **built**, JAN-356/JAN-371 (`fe3478f`), and rebased onto `main` as JAN-565 after sitting 123 commits behind. **This line is the one this table went to press without**: §3.1 found it, §3's instruction 3 named it, and §8 did not carry it, which is why the closing sentence below used to count one affordance short. Unlike G5 and G7 it was **built before it was put to Jan**, which is the whole of why it did not land with its siblings — see §6.4 G8 | **no** |
+| **G8** Edit in PAINTcanvas — no picture handed to another editor and taken back | §6.4 — **built**, JAN-356/JAN-371 (`fe3478f`), and rebased onto `main` as JAN-565 after sitting 123 commits behind. **This line is the one this table went to press without**: §3.1 found it, §3's instruction 3 named it, and §8 did not carry it, which is why the closing sentence below used to count one affordance short. Unlike G5 and G7 it was **built before it was put to Jan**, which is the whole of why it did not land with its siblings — see §6.4 G8. **Merged to `main` as `b95e749` on 14 December** (PR #65), on Jan's instruction that both rebuilds carry everything the original Serif applications have; §8.3 measures it in the installed binary | **no** |
 
 So the installed build carries the gate and four of the eight G-lines, and
 four affordances — G5, G6, G7, G8 — exist in commits it was built before. That is
@@ -1082,3 +1082,47 @@ line, and reinstalling would have replaced a 15:01 binary with an older build.
 fixed in the same pass (JAN-314): the reference install is built in the mode
 that is installed. The `.ppp` association is still the retired app's, still for
 the reason §8.1 gives, and still its own card.
+
+### 8.3 All eight, in the build on his disk — 14 December, 14:07
+
+G8 was the last of the eight with no answer in this build. It merged as
+**`b95e749`** (PR #65, JAN-565, landing JAN-356/JAN-371) and the binary was
+reinstalled from it the same hour, so for the first time **every G-line is in
+the application Jan actually runs**. Jan's instruction on JAN-596 is what
+settled it: *"both apps should reflect everything, and more, that exists in the
+original serif apps"* — which is the question §3.1 had been calling *"a gap,
+needs a decision"* since 5 December, answered.
+
+`install.sh --check` → *matches this checkout and is where your session looks*,
+`installed from b95e7495b656`; `.installed-from` and `git rev-parse origin/main`
+are the same commit. Measured out of
+`/home/jan/.local/bin/pagedesigner`, 138,912,008 bytes, 2.612-03, 14:07:32 —
+**read in both encodings**, per the trap above:
+
+| | in the build installed at 14:07 | what was grepped |
+| --- | --- | --- |
+| **G1** Update Contents and Index | **yes** | `Update Contents and Index` ×3, UTF-16 |
+| **G2** a page cannot be renamed | **yes** | `Page name`, and `rename` ×6, UTF-16 |
+| **G3** a file link has to be typed | **yes** | `Browse` ×8 UTF-16 / ×4 ASCII |
+| **G4** no centimetres | **yes** | `Centimetres`, UTF-16 |
+| **G5** Create an image with AI | **yes** | `Create with AI` ×2 UTF-16, key `aiProvider` UTF-16 |
+| **G6** no screen colour picker | **yes** | `Pick from Screen` ×2, UTF-16 |
+| **G7** no My Templates folder | **yes** — the gap §8.2 recorded is closed | key **`templatesFolder`** UTF-16 ×1, `My Templates` ×3 UTF-16. §8.2 found the key absent; it is present now |
+| **G8** Edit in PAINTcanvas | **yes** | `Edit in PAINTcanvas` ×2 UTF-16, action id `edit.edit-in-paintcanvas`, icon `pic-edit-in-paintcanvas.svg`, key **`imagePainterCmd`** UTF-16 ×1 |
+
+**G8's own discriminator, the one §8.2 named, has flipped.** That row said the
+preference and not the label was the test — *"`imagePainterCmd` is absent from
+the binary in both encodings, while `PAINTcanvas` is present exactly once and as
+plain ASCII, which is the sibling table `Collection.cpp:29` builds the Launch
+Another just a… App menu from"*. Today `imagePainterCmd` is **present** in
+UTF-16 and `PAINTcanvas` appears **four** times in ASCII rather than once. The
+round trip brought the key, exactly as that row predicted it would.
+
+One correction this section exists to carry, because it is the same fault
+§8.2's own trap note is about and it was made again on 14 December. The two
+cells above it in §8 were read as current when both are explicitly *dated
+snapshots* — §8 of the 11:46 install, §8.2 of the 15:01 one — and G5's
+**work**-status cell had separately gone stale on `main`. A snapshot is
+corrected by taking a new one, not by editing the old, which is why this is
+§8.3 and why §8 and §8.2 are left as they were written. **Read the date on a
+measurement before reading the measurement.**
