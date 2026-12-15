@@ -1117,6 +1117,7 @@ Result Flow::run(const QVector<FrameBox> &frames)
                             const double grid = m_options.baselineStart;
                             const double steps = std::ceil((baseline - grid) / spacing - 1e-9);
                             baseline = grid + qMax(0.0, steps) * spacing;
+                            line.lockedToBaseline = true;
                         }
                         line.baseline = baseline;
                         line.top = baseline - line.ascent;
@@ -1319,11 +1320,24 @@ Result Flow::run(const QVector<FrameBox> &frames)
  *  short column hanging off the long one. The anchored objects on a moved line
  *  move with it; they are matched by object id, which is unique.
  *
- *  Lines locked to the baseline grid are moved too, which is the one place
- *  this disagrees with `X5`: there the grid wins and the alignment gives way.
- *  Settling that needs the grid to be a constraint on the shift rather than a
- *  thing done before it, which is more than this control is. */
-void alignVertically(Result &result, const QVector<FrameBox> &boxes)
+ *  Where a column holds lines locked to the baseline grid the grid wins and
+ *  the alignment gives way, as it does in `X5`: the shift is rounded *down* to
+ *  a whole number of grid steps, so a locked line lands on another grid slot
+ *  rather than between two. Centre and Bottom move the column by one such
+ *  whole-step amount; Justify shares whole steps out between the lines and
+ *  leaves the remainder at the foot. A column with less than one step of slack
+ *  therefore does not move at all — giving up the alignment is the cheaper
+ *  error, because a line off its slot is visible against every other column on
+ *  the spread while a column sitting a few points high is not.
+ *
+ *  "Locked" is per line and not merely "the publication has a grid": the
+ *  default page setup carries a baseline spacing, so keying off the spacing
+ *  alone would quantise ordinary unlocked text and stop Centre from actually
+ *  centring it. A column with no locked line in it is still shifted by the
+ *  exact real amount, which is also what a publication with no grid at all
+ *  (`baselineSpacing == 0`) gets. */
+void alignVertically(Result &result, const QVector<FrameBox> &boxes,
+                     const LayoutOptions &options)
 {
     for (const FrameBox &box : boxes) {
         if (box.verticalAlign == VerticalAlign::Top)
@@ -1339,11 +1353,13 @@ void alignVertically(Result &result, const QVector<FrameBox> &boxes)
         for (int index = 0; index < columns.size(); ++index) {
             QVector<Line *> lines;
             double bottom = 0;
+            bool locked = false;
             for (Line &line : frame->lines) {
                 if (line.column != index)
                     continue;
                 bottom = lines.isEmpty() ? line.top + line.height
                                          : qMax(bottom, line.top + line.height);
+                locked = locked || line.lockedToBaseline;
                 lines.append(&line);
             }
             if (lines.isEmpty())
@@ -1352,21 +1368,32 @@ void alignVertically(Result &result, const QVector<FrameBox> &boxes)
             if (room <= kSlack)
                 continue;
 
+            // The unit the shift has to be a multiple of, or zero where the
+            // column is free to move by any amount.
+            const double step = locked ? options.baselineSpacing : 0.0;
+            const auto wholeSteps = [step](double amount) {
+                if (step <= 0)
+                    return amount;
+                return std::floor(amount / step + 1e-9) * step;
+            };
+
             for (int i = 0; i < lines.size(); ++i) {
                 double shift = 0;
                 switch (box.verticalAlign) {
                 case VerticalAlign::Centre:
-                    shift = room / 2.0;
+                    shift = wholeSteps(room / 2.0);
                     break;
                 case VerticalAlign::Bottom:
-                    shift = room;
+                    shift = wholeSteps(room);
                     break;
                 case VerticalAlign::Justify:
                     // Shared out between the lines: the first stays put and
                     // the last lands on the column's bottom edge. One line on
-                    // its own has no gap to grow into.
+                    // its own has no gap to grow into. Taking whole steps of
+                    // each line's share in turn is what leaves the remainder
+                    // at the foot, and keeps the shifts in order.
                     if (lines.size() > 1)
-                        shift = room * i / double(lines.size() - 1);
+                        shift = wholeSteps(room * i / double(lines.size() - 1));
                     break;
                 case VerticalAlign::Top:
                     break;
@@ -1410,7 +1437,7 @@ Result layout(const Story &story, const QVector<FrameBox> &frames, const LayoutO
     if (!balance) {
         Flow flow(story, options);
         Result result = flow.run(boxes);
-        alignVertically(result, boxes);
+        alignVertically(result, boxes, options);
         return result;
     }
 
@@ -1431,7 +1458,7 @@ Result layout(const Story &story, const QVector<FrameBox> &frames, const LayoutO
     }
     Flow second(story, options);
     Result result = second.run(boxes);
-    alignVertically(result, boxes);
+    alignVertically(result, boxes, options);
     return result;
 }
 
