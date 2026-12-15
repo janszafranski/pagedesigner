@@ -119,6 +119,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -354,8 +355,40 @@ _GH_NO_IDENTITY = re.compile(
     re.IGNORECASE,
 )
 
+# Worth one more try rather than losing the row. `broker_transport_unavailable`
+# is the Paperclip launcher failing to fetch the token for a single invocation —
+# measured under this sweep's own concurrency — after which `gh` runs with no
+# credential and says so in the no-identity wording above. 5xx is GitHub itself.
+_GH_TRANSIENT = re.compile(
+    r"broker_transport_unavailable|\bHTTP 5\d\d\b", re.IGNORECASE
+)
+_GH_RETRY_PAUSE = 1.0
+
 _gh_usable = True
 _gh_lock = threading.Lock()
+
+
+def _gh_identity_is_dead() -> bool:
+    """Ask `gh` itself whether it still has an identity, cheapest way there is.
+
+    The stderr patterns above are a guess read off one failed request, and a
+    wrong guess is expensive: latching `_gh_usable` false downgrades the whole
+    sweep to a transport that cannot see pull requests, which turns `stranded`
+    rows into `undetermined` ones. A transient 401 — the launcher loses a race
+    fetching the token for one of several concurrent invocations — looks
+    exactly like a dead identity in that stderr and is not one. So confirm it
+    against `gh api user` before believing it.
+    """
+    try:
+        proc = subprocess.run(
+            ["gh", "api", "user"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return proc.returncode != 0
 
 
 def gh(path: str):
@@ -363,30 +396,43 @@ def gh(path: str):
 
     Raises NoGitHubIdentity once `gh` turns out to have no credentials, and
     remembers it: a board-wide sweep is hundreds of reads and there is no point
-    paying for the subprocess each time.
+    paying for the subprocess each time. That latch is confirmed against `gh`
+    itself before it is set, because believing it wrongly costs the sweep every
+    answer only the API can give. A transient failure is retried once.
     """
     global _gh_usable
     with _gh_lock:
         if not _gh_usable:
             raise NoGitHubIdentity("gh has no GitHub identity in this run")
-    proc = subprocess.run(
-        ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    if proc.returncode != 0:
+    for attempt in (1, 2):
+        proc = subprocess.run(
+            ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if proc.returncode == 0:
+            note_read("gh")
+            return json.loads(proc.stdout) if proc.stdout.strip() else None
         stderr = proc.stderr.strip()
         if _GH_ABSENT.search(stderr):
             note_read("gh")
             return None
+        retryable = bool(_GH_TRANSIENT.search(stderr))
         if _GH_NO_IDENTITY.search(stderr):
             with _gh_lock:
-                _gh_usable = False
-            raise NoGitHubIdentity(f"gh api {path} -> no GitHub identity")
-        raise AuditError(f"gh api {path} -> {stderr[:300]}")
-    note_read("gh")
-    return json.loads(proc.stdout) if proc.stdout.strip() else None
+                # Another thread may have settled this while we waited.
+                if _gh_usable:
+                    _gh_usable = not _gh_identity_is_dead()
+                if not _gh_usable:
+                    raise NoGitHubIdentity(f"gh api {path} -> no GitHub identity")
+            # The identity is alive, so this was something else wearing its
+            # stderr — the launcher losing the token for this one call. Worth
+            # retrying; never worth degrading the whole sweep over.
+            retryable = True
+        if not retryable or attempt == 2:
+            raise AuditError(f"gh api {path} -> {stderr[:300]}")
+        time.sleep(_GH_RETRY_PAUSE)
 
 
 # --- GitHub over the git protocol --------------------------------------------

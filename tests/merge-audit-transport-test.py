@@ -52,6 +52,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO = "janszafranski/graphicartist"
 URL = f"https://github.com/{REPO}.git"
@@ -715,6 +716,126 @@ def main(argv: list[str]) -> int:
         bool(ma._GH_NO_IDENTITY.search(stderr_404)),
         True,
     )
+
+    # -- a transient 401 is not a lost identity ----------------------------
+    # Measured 2026-12-15, in the first run on this card that actually had a
+    # credential: two board-wide sweeps minutes apart, same live token,
+    # reported 2 stranded cards and then 10. One `gh` call had failed with
+    # stderr matching the pattern above while `gh` was demonstrably still
+    # logged in — the launcher losing a race for the token on one of several
+    # concurrent invocations looks exactly like a dead identity. Latching
+    # `_gh_usable` on that single reading sent the remaining 21 rows down the
+    # git protocol, which cannot see pull requests, so eight genuinely stranded
+    # cards came back `undetermined`. The gate quietly under-reported the one
+    # thing it exists to find, which is this card's own bug wearing the other
+    # transport's clothes. So the latch has to be confirmed before it is
+    # believed.
+    flaky_401 = (
+        "Paperclip: GitHub access unavailable. Continuing without credentials.\n"
+        "gh: Bad credentials (HTTP 401)"
+    )
+
+    class FakeSubprocess:
+        """`subprocess` for the module under test, with `run` scripted.
+
+        Replaces the module global rather than the real module, so nothing
+        outside the audit under test is affected.
+        """
+
+        SubprocessError = subprocess.SubprocessError
+        TimeoutExpired = subprocess.TimeoutExpired
+
+        def __init__(self, identity_alive: bool, recover_on: int = 0) -> None:
+            self.identity_alive = identity_alive
+            self.recover_on = recover_on
+            self.calls: list[list[str]] = []
+            self.reads = 0
+
+        def run(self, args, **kwargs):
+            self.calls.append(list(args))
+            if list(args[:3]) == ["gh", "api", "user"]:
+                if self.identity_alive:
+                    return SimpleNamespace(
+                        returncode=0, stdout='{"login":"jan"}', stderr=""
+                    )
+                return SimpleNamespace(returncode=1, stdout="", stderr=flaky_401)
+            self.reads += 1
+            if self.reads == self.recover_on:
+                return SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr="")
+            return SimpleNamespace(returncode=1, stdout="", stderr=flaky_401)
+
+    def gh_under(identity_alive: bool, recover_on: int = 0):
+        """Call the real `gh()` against a scripted subprocess. Returns the raise."""
+        fresh_gh = load_audit(root)
+        fake = FakeSubprocess(identity_alive, recover_on)
+        fresh_gh.subprocess = fake
+        fresh_gh._GH_RETRY_PAUSE = 0
+        fresh_gh._gh_usable = True
+        try:
+            value = fresh_gh.gh("repos/x/y")
+            raised: Exception | None = None
+        except Exception as exc:  # noqa: BLE001 - the raise is the measurement
+            value, raised = None, exc
+        return fresh_gh, fake, raised, value
+
+    mod, fake, raised, _ = gh_under(identity_alive=True)
+    check(
+        "a 401 with a live identity is not reported as a lost identity",
+        isinstance(raised, mod.NoGitHubIdentity),
+        False,
+    )
+    check("...it is reported as a failed read", isinstance(raised, mod.AuditError), True)
+    check(
+        "...the identity was confirmed against gh itself",
+        ["gh", "api", "user"] in fake.calls,
+        True,
+    )
+    check(
+        "...so the gh transport stays usable for the rest of the sweep",
+        mod._gh_usable,
+        True,
+    )
+
+    # One retry, so a single tokenless invocation does not cost the row. The
+    # launcher's own wording for it is `broker_transport_unavailable`.
+    mod, fake, raised, value = gh_under(identity_alive=True, recover_on=2)
+    check("a transient tokenless read is retried", fake.reads, 2)
+    check("...and the second attempt answers", value, {"ok": True})
+    check("...so the row is not lost", raised, None)
+    check(
+        "the launcher's broker fault is recognised as transient",
+        bool(mod._GH_TRANSIENT.search("Paperclip: GitHub broker_transport_unavailable")),
+        True,
+    )
+    check(
+        "...as is a 503 from GitHub itself",
+        bool(mod._GH_TRANSIENT.search("gh: HTTP 503")),
+        True,
+    )
+    check(
+        "...but a 404 is not retried as though it were",
+        bool(mod._GH_TRANSIENT.search("gh: Not Found (HTTP 404)")),
+        False,
+    )
+
+    mod, fake, raised, _ = gh_under(identity_alive=False)
+    check(
+        "a 401 with a dead identity does raise NoGitHubIdentity",
+        isinstance(raised, mod.NoGitHubIdentity),
+        True,
+    )
+    check(
+        "...and latches, so the sweep stops paying for the subprocess",
+        mod._gh_usable,
+        False,
+    )
+    # Second call must not re-probe: the latch is the point.
+    before = len(fake.calls)
+    try:
+        mod.gh("repos/x/z")
+    except mod.NoGitHubIdentity:
+        pass
+    check("...without re-probing on every later read", len(fake.calls), before)
 
     # -- the launcher's banner is not mistaken for this command's error -----
     # Paperclip's git wrapper prints "Paperclip: GitHub access unavailable..."

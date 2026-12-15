@@ -578,6 +578,21 @@ that row says the repository could not be read anonymously and this run has no
 identity, never that the ref is gone. `ctest -R merge-audit-transport` stubs
 both transports and holds all of it without a network or a credential.
 
+Falling back is not free, so the audit will not do it on a guess. `gh` failing
+for want of a credential is remembered once and not re-paid for on every one of
+hundreds of reads — but that latch is **confirmed against `gh` itself** before it
+is believed, because a single invocation can fail that way while the run's
+identity is perfectly alive: under this sweep's own concurrency the Paperclip
+launcher intermittently loses the race to fetch the token and the call runs
+bare, printing exactly the wording a dead identity prints. Taking that one
+reading at face value downgrades every later row to a transport that cannot see
+pull requests, which silently turns `stranded` rows into `undetermined` ones —
+the gate under-reporting the one thing it exists to find. Measured on
+2026-12-15: two sweeps minutes apart on the same live token reported 2 stranded
+cards and then 10. A transient read — the launcher's
+`broker_transport_unavailable`, or a 5xx from GitHub — is retried once instead,
+and a board-wide sweep now returns the same verdicts run to run.
+
 What a caller actually acts on is the exit status, and that had the inverse of
 the same fault. `0` meant "nothing stranded", and `unknown` was not stranded —
 so the credential-less run that reported `undetermined` for every row **exited
