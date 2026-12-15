@@ -68,6 +68,16 @@ branch, a sha for a commit (JAN-625). A commit never takes a branch name for a
 ref however plainly one is recorded, because `commits/master` answers about the
 tip of master and would call an unpushed commit landed.
 
+A card takes the worst of its work products, so a record the card had already
+replaced could outvote one that landed: JAN-630 carried a merged pull request
+and a phantom branch with neither `url` nor `externalId`, and the phantom's
+`unresolved` made the whole card undetermined. A product marked
+`metadata.doNotLand` naming a `metadata.supersededBy` is `retired` and stops
+voting — but only after the audit has checked that replacement, on the same
+card, and found it landed. The retirement rests on the replacement's measured
+verdict and never on a `status` field, which is the thing this tool exists to
+disbelieve.
+
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 asks GitHub, so it never needs the project's own clone. It lives in this repo
 because this is where the agents work.
@@ -126,6 +136,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 GIT_WORK_PRODUCTS = ("pull_request", "branch", "commit")
 CLOSING_STATUSES = ("done",)
+
+# The verdict for a record the card replaced. Ranked below `landed` and in
+# neither the stranded nor the undetermined set, because such a row neither
+# condemns its card nor vouches for it — see `retire_superseded`.
+RETIRED = "retired"
 
 # compare/<base>...<head> says the head is reachable from the base.
 ANCESTOR_STATES = ("identical", "behind")
@@ -1322,15 +1337,52 @@ def run_audit(issues: list[dict], workers: int) -> list[dict]:
         jobs += [(issue, wp, fallback) for wp in git_wps]
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(lambda job: audit_work_product(*job), jobs))
+        rows = list(pool.map(lambda job: audit_work_product(*job), jobs))
+
+    retire_superseded(rows, {wp.get("id"): wp for wps in products for wp in wps})
+    return rows
+
+
+def retire_superseded(rows: list[dict], wps: dict[str, dict]) -> None:
+    """Stop a record the card itself retired from outvoting its replacement.
+
+    A work product marked `doNotLand` that names a `supersededBy` is a dead
+    branch the card already replaced. But a card takes the worst of its rows,
+    so one such phantom — no `url`, no `externalId`, nothing left to check —
+    read as undetermined over a sibling pull request that verifiably landed,
+    and the card came back unverified (JAN-630).
+
+    The replacement is not taken on trust: this only fires when `supersededBy`
+    names a work product that is a row on the *same card* and whose own
+    measured verdict is `landed`. Neither record's `status` is consulted —
+    `status: "merged"` lying is the fault this tool exists to catch — so what
+    retires a row is the sibling's verdict, never a claim about itself.
+    """
+    landed = {r["workProductId"]: r["issueId"] for r in rows if r["verdict"] == "landed"}
+    for row in rows:
+        if row["verdict"] == "landed":
+            continue
+        meta = _meta(wps.get(row["workProductId"]) or {})
+        superseder = meta.get("supersededBy")
+        if not meta.get("doNotLand") or landed.get(superseder) != row["issueId"]:
+            continue
+        was = row["detail"]
+        row["verdict"] = RETIRED
+        row["detail"] = (
+            f"the card retired this record (`doNotLand`) and named work product "
+            f"{superseder} as its replacement, which is landed"
+        )
+        if was:
+            row["detail"] += f" — before retirement this row read: {was}"
 
 
 # --- Reporting -------------------------------------------------------------
 
 BAD = ("stranded", "missing")
 ODD = ("unknown", "unresolved")
+# `RETIRED` is in neither set on purpose; it is defined at the top of the file.
 # Worst first: one bad work product makes the card bad.
-PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed")
+PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed", RETIRED)
 
 # Exit status. A caller gates card closure on these, so they have to separate
 # the two answers from the two ways of not having one (JAN-635).
@@ -1357,10 +1409,17 @@ def exit_code(rows: list[dict]) -> int:
     one unreadable one wants reopening either way, and `1` is the louder of the
     two. Empty scope is `0` — there was no git work product to contradict, and
     a gate run on a documentation-only card should not fail.
+
+    Retired rows do not vote, but they cannot carry a pass on their own either:
+    retirement is only legitimate because a landing sibling vouched for it, so
+    a set with nothing left but retired rows is a record contradicting itself.
     """
-    if any(r["verdict"] in BAD for r in rows):
+    voting = [r for r in rows if r["verdict"] != RETIRED]
+    if any(r["verdict"] in BAD for r in voting):
         return EXIT_STRANDED
-    if any(r["verdict"] in ODD for r in rows):
+    if any(r["verdict"] in ODD for r in voting):
+        return EXIT_UNDETERMINED
+    if rows and not voting:
         return EXIT_UNDETERMINED
     return EXIT_LANDED
 
@@ -1410,7 +1469,14 @@ def report(rows: list[dict], scope: str) -> str:
         by_issue.setdefault(row["issue"] or row["issueId"], []).append(row)
 
     bad = {k: v for k, v in by_issue.items() if issue_verdict(v) in BAD}
-    odd = {k: v for k, v in by_issue.items() if issue_verdict(v) in ODD}
+    # A card reading `retired` has nothing left but retired rows, which is the
+    # degenerate record `exit_code` also refuses to pass; count it undetermined.
+    odd = {
+        k: v
+        for k, v in by_issue.items()
+        if issue_verdict(v) in ODD or issue_verdict(v) == RETIRED
+    }
+    retired = [r for r in rows if r["verdict"] == RETIRED]
 
     out = [f"# merge-audit — {scope}", ""]
     out.append(
@@ -1494,6 +1560,30 @@ def report(rows: list[dict], scope: str) -> str:
             "`metadata.repository: \"owner/repo\"`.",
         ]
         out.append("")
+
+    if retired:
+        out += [
+            "## Retired — replaced by a sibling that landed",
+            "",
+            "| card | work product | why |",
+            "| --- | --- | --- |",
+        ]
+        for r in retired:
+            out.append(
+                f"| {r['issue'] or r['issueId']} | {r['type']} {r['ref'] or '-'} | "
+                f"{r['detail']} |"
+            )
+        out += [
+            "",
+            "These rows are not counted for or against their card. Each is a "
+            "record the card marked `doNotLand` and pointed at a replacement, "
+            "and the audit checked that replacement and found it landed — so "
+            "the dead record stops outvoting it (JAN-630). Nothing here rests "
+            "on a work product's own `status`, which this tool never trusts; "
+            "only the replacement's measured verdict retires a row. Such a "
+            "record still wants deleting from the card.",
+            "",
+        ]
 
     if not by_issue:
         out.append("No card in scope carries a git work product; nothing to check.")

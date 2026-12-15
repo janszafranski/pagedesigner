@@ -520,12 +520,26 @@ tools/merge-audit.py --since 2026-12-01 # only cards closed since a date
 It reads the board's closed cards and their `pull_request`, `branch` and
 `commit` work products, resolves each head commit, and asks GitHub whether it
 is an ancestor of that repository's default branch. Exit status is the answer:
-`0` nothing stranded, `1` something is, `2` the audit could not run. A merged
-pull request counts as landed even though a squash rewrites the commit, and a
-work product may record `metadata.landedAs: "<sha>"` for work re-landed by
-hand — a claim the audit verifies rather than believes. A work product's own
-`status` field is never trusted; `status: "merged"` on a head that is not an
-ancestor is the exact lie being looked for.
+`0` read, and landed; `1` something is stranded; `2` the audit could not run;
+`3` it ran and could not answer every row. Only `0` is a pass — `unknown` used
+to fall between the stranded set and the landed one and exit `0`, so a run that
+verified nothing read as "safe to close" (JAN-635). A merged pull request counts
+as landed even though a squash rewrites the commit, and a work product may record
+`metadata.landedAs: "<sha>"` for work re-landed by hand — a claim the audit
+verifies rather than believes. A work product's own `status` field is never
+trusted; `status: "merged"` on a head that is not an ancestor is the exact lie
+being looked for.
+
+A card takes the worst of its work products, which let a record the card had
+already replaced outvote one that landed: JAN-630 carried a merged pull request
+and a phantom branch with no `url` and no `externalId`, and read undetermined on
+the strength of the phantom. A work product marked `metadata.doNotLand` that
+names a `metadata.supersededBy` is therefore `retired` and stops voting — but
+only once the audit has checked the replacement it names and found *that*
+landed, on the same card. The retirement rests on the replacement's measured
+verdict, never on either record's `status`, and setting the dead one's status to
+`archived` correctly does not move the verdict. Retired rows are listed in the
+report rather than dropped, and count neither for nor against the card.
 
 An answer is only as good as the repository it was asked of. That comes from
 the work product's `url`, an `owner/repo#ref` `externalId`, its own

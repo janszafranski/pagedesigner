@@ -683,12 +683,13 @@ def main(argv: list[str]) -> int:
     # silently (JAN-590's `unreadable` is the next one due).
     source = (root / "tools" / "merge-audit.py").read_text()
     assigned = set(re.findall(r'row\["verdict"\] = "(\w+)"', source)) | {"unknown"}
+    assigned |= {ma.RETIRED}  # assigned via the constant, not a literal
     check(
         "the source assigns the verdicts this test knows about",
         sorted(assigned),
-        ["landed", "missing", "stranded", "unknown", "unresolved"],
+        ["landed", "missing", "retired", "stranded", "unknown", "unresolved"],
     )
-    unclassified = assigned - set(ma.BAD) - set(ma.ODD) - {"landed"}
+    unclassified = assigned - set(ma.BAD) - set(ma.ODD) - {"landed", ma.RETIRED}
     check("no verdict is left unclassified", sorted(unclassified), [])
     for verdict in sorted(assigned - {"landed"}):
         check(
@@ -696,6 +697,174 @@ def main(argv: list[str]) -> int:
             ma.exit_code(rows(verdict)) != 0,
             True,
         )
+
+    # -- a record the card retired stops outvoting its replacement ---------
+    # Measured on the live board 2026-12-15: JAN-630 was merged — `df8180d` an
+    # ancestor of `origin/main`, PR #72 merged — and the audit still called it
+    # undetermined. The card carries three git work products, and the third is
+    # a phantom branch the card itself marked `doNotLand` with `supersededBy`
+    # naming the branch that landed. It has no `url` and no `externalId`, so it
+    # reads `unresolved` — and because a card takes the worst of its rows, one
+    # dead record outvoted a pull request that verifiably landed.
+    #
+    # The fix must not become "trust `status`": a work product claiming
+    # `status: "merged"` while its head is nowhere on main is the fault this
+    # tool exists to catch, and setting the phantom's own status to `archived`
+    # correctly did not move the verdict. What retires a row is the *measured*
+    # verdict of the replacement it names, never a claim about itself.
+    def retire_case(
+        *,
+        superseder_verdict: str = "landed",
+        do_not_land: bool = True,
+        superseded_by: str | None = "wp-live",
+        same_card: bool = True,
+    ) -> list[dict]:
+        dead = {
+            "issue": "JAN-630",
+            "issueId": "uuid-630",
+            "workProductId": "wp-dead",
+            "type": "branch",
+            "ref": None,
+            "verdict": "unresolved",
+            "detail": "no checkable GitHub repo/ref",
+            "repo": REPO,
+            "repoSource": "a sibling work product",
+            "head": None,
+            "completedAt": None,
+            "claimedStatus": "archived",
+            "reads": [],
+        }
+        live = dict(
+            dead,
+            workProductId="wp-live",
+            ref="jan630-text-rows",
+            verdict=superseder_verdict,
+            detail="ancestor of main",
+            claimedStatus="merged",
+            issueId="uuid-630" if same_card else "uuid-999",
+            issue="JAN-630" if same_card else "JAN-999",
+        )
+        meta = {"verified": False, "phantomCommits": ["fc87c66", "e7ff000"]}
+        if do_not_land:
+            meta["doNotLand"] = True
+        if superseded_by:
+            meta["supersededBy"] = superseded_by
+        rows_ = [dead, live]
+        ma.retire_superseded(
+            rows_, {"wp-dead": {"id": "wp-dead", "metadata": meta}, "wp-live": {}}
+        )
+        return rows_
+
+    retired_rows = retire_case()
+    check(
+        "a doNotLand record whose replacement landed is retired",
+        retired_rows[0]["verdict"],
+        "retired",
+    )
+    check(
+        "...and the card it was dragging down now reads landed",
+        ma.issue_verdict(retired_rows),
+        "landed",
+    )
+    check("...and the card exits 0", ma.exit_code(retired_rows), 0)
+    contains(
+        "...and the row still says what it read before retirement",
+        retired_rows[0]["detail"],
+        "no checkable GitHub repo/ref",
+    )
+
+    # The replacement is checked, not taken on trust. Each of these is the same
+    # dead record with one condition removed, and each must keep voting.
+    check(
+        "a replacement that is itself stranded does not retire anything",
+        [r["verdict"] for r in retire_case(superseder_verdict="stranded")],
+        ["unresolved", "stranded"],
+    )
+    check(
+        "an unresolved replacement does not retire anything",
+        retire_case(superseder_verdict="unresolved")[0]["verdict"],
+        "unresolved",
+    )
+    check(
+        "supersededBy without doNotLand does not retire",
+        retire_case(do_not_land=False)[0]["verdict"],
+        "unresolved",
+    )
+    check(
+        "doNotLand without a named replacement does not retire",
+        retire_case(superseded_by=None)[0]["verdict"],
+        "unresolved",
+    )
+    check(
+        "a replacement that landed on a *different* card does not retire",
+        retire_case(same_card=False)[0]["verdict"],
+        "unresolved",
+    )
+    check(
+        "...so that card is still undetermined",
+        ma.exit_code(retire_case(same_card=False)),
+        3,
+    )
+    check(
+        "a replacement named by a work product that is not a row does not retire",
+        retire_case(superseded_by="wp-absent")[0]["verdict"],
+        "unresolved",
+    )
+
+    # Retirement is only legitimate because a landing sibling vouched for it,
+    # so a set with nothing but retired rows left has no such sibling and is a
+    # record contradicting itself. It must not inherit the empty-scope pass.
+    check("a retired row does not vote", ma.exit_code(rows("landed", "retired")), 0)
+    check("...but retired rows alone are not a pass", ma.exit_code(rows("retired")), 3)
+    check("...while genuinely empty scope still passes", ma.exit_code([]), 0)
+    check(
+        "a retired row never outranks a stranded sibling",
+        ma.exit_code(rows("retired", "stranded")),
+        1,
+    )
+
+    # The narrow rule above was chosen over the broader "a landed sibling
+    # outranks an incomplete record". That shape would have fixed JAN-630 too,
+    # and it is the one to refuse: a card with a landed pull request for one
+    # half and an unreadable record for the other would read `landed`, which is
+    # the vacuous pass this card was opened about. Only a record the card
+    # itself retired, naming a replacement that was measured, stops voting.
+    check(
+        "an incomplete record is NOT outranked by a landed sibling",
+        ma.issue_verdict(rows("landed", "unresolved")),
+        "unresolved",
+    )
+    check(
+        "...nor is an unreadable one",
+        ma.issue_verdict(rows("landed", "unknown")),
+        "unknown",
+    )
+    check(
+        "...and the report and the exit status agree about that",
+        (
+            ma.issue_verdict(rows("landed", "unresolved")) in ma.ODD,
+            ma.exit_code(rows("landed", "unresolved")),
+        ),
+        (True, 3),
+    )
+
+    # A retired row is visible, not silently dropped: a reader has to be able
+    # to see that the audit stopped asking about it, and why.
+    contains(
+        "the report shows retired rows in their own section",
+        ma.report(retire_case(), "JAN-630"),
+        "## Retired — replaced by a sibling that landed",
+    )
+    contains(
+        "...and says they are not counted either way",
+        ma.report(retire_case(), "JAN-630"),
+        "not counted for or against their card",
+    )
+    absent(
+        "...and does not list them as undetermined",
+        ma.report(retire_case(), "JAN-630"),
+        "## Undetermined",
+    )
 
     # -- gh's absent-ref wording wins over the launcher's banner -----------
     # The Paperclip launcher prints "GitHub access unavailable" on every
