@@ -476,13 +476,15 @@ Work goes on a branch named after its issue and lands on `main` by merge, and
 there is a hook in the repository that holds to it:
 
 ```sh
-tools/githooks/install.sh    # once per clone, and again after a hook changes
+tools/githooks/install.sh             # once per clone, and again after a hook changes
+tools/githooks/install.sh --status    # is what is installed what is in the tree?
 ```
 
 It installs `tools/githooks/pre-commit`, which refuses a direct commit onto
 `main`. Branch commits and merges are untouched — git runs `pre-merge-commit`
-for a merge, so landing a reviewed branch still works — and `git commit
---no-verify` is there when you mean it.
+for a merge, so landing a reviewed branch still works, and a merge that
+conflicts and is finished off with `git commit` is let through too — and `git
+commit --no-verify` is there when you mean it.
 
 It is worth one sentence on why that hook is *copied* into the repository's
 `hooks` directory rather than pointed at with `core.hooksPath`. A relative
@@ -494,6 +496,71 @@ ways on JAN-301.
 
 Six unreviewed commits reached a workspace's `main` in ninety minutes on
 5 December 2026, which is what the guard is for (JAN-290, JAN-301).
+
+### Saying which files you are writing
+
+The same hook carries a second, independent check, and the reason is the other
+half of the same problem. Eight worktrees here share one `.git`, and one of
+them — `_default` — is handed to whichever run has no branch of its own. Three
+separate runs have now been given it still carrying the previous run's
+uncommitted work; the third time, twelve modified files belonging to JAN-309.
+A run that then types `git add -A`, or `git commit -a`, commits all twelve
+under the wrong issue, and nobody is told.
+
+```sh
+tools/claim-paths.sh app/src/ui/MainWindowApp.cpp app/tests/tst_theme.cpp
+tools/claim-paths.sh --add docs/UI-SPEC.md
+tools/claim-paths.sh --list                      who holds what
+tools/claim-paths.sh --release                   when you are done
+```
+
+No lock fixes this. A lock works for a build because a build is an interval —
+take, build, release — but an edit is held across a whole session, and what
+goes wrong is not two writers at one instant, it is one writer staging
+another's unfinished work. Saying so out loud does fix it. A claim is a note in
+the shared `.git` directory naming the paths a run owns, which makes two things
+possible: a second claim on the same path is refused *at claim time*, before
+either side has done any damage, and `pre-commit` can refuse a commit that
+stages a path somebody else still holds.
+
+Claiming is voluntary; honouring a claim is not. Claim nothing and you are left
+alone, but you still cannot commit over somebody else's claim — so this is
+worth something from the first run that uses it and does not need everyone to
+adopt it at once, which is also what makes it safe to install over work already
+in flight. Claim something and `pre-commit` also holds you to your own list,
+which is what catches `git add -A` and `git commit -a` sweeping up whatever
+else is lying in the tree. A directory claim covers what is under it.
+
+The claim registry lives beside the repository's own `.git`, and the helper
+resolves it from *its own* location rather than from the working directory, so
+running another checkout's copy of the script cannot file a claim here. That
+mismatch is refused outright (JAN-611, JAN-623).
+
+```
+PAGEDESIGNER_CLAIM_TTL_HOURS=8      how long before a claim is assumed abandoned
+PAGEDESIGNER_SKIP_CLAIM_CHECK=1     commit anyway, and say why in the message
+```
+
+The override is for the claim check only; the main-guard above answers to
+`--no-verify` and nothing else. The two are complements and each is blind to
+what the other catches, which is why they share one hook rather than one
+replacing the other. Merges, rebases, cherry-picks and reverts are skipped by
+the claim check: they stage what the operation replays, which is nobody's
+`git add`.
+
+Both checks have a test suite, and it is not decoration — of the sixteen cases
+written for the sibling project, two found bugs that reading the code had not,
+including a bare `case` that made the guard refuse every commit it was asked
+about. Folding two guards into one hook is exactly where the next such mistake
+would hide:
+
+```sh
+tools/githooks/test-guard.sh         # the two guards, against a throwaway repository
+tools/tests/claim-paths.test.sh      # where the registry is allowed to live
+```
+
+None of this is as good as a checkout per run. It is what is available without
+one — see JAN-340, JAN-347 and JAN-348.
 
 ### Landing — the other half of committing
 
@@ -736,7 +803,8 @@ just-a-pagedesigner/
 ├── spec/                 ui-spec.json, tokens.json — generated     (P0)
 ├── tests/                tst_spec.cpp — the generators' own test   (P0)
 └── tools/
-    ├── githooks/         the commit guard, and its installer
+    ├── claim-paths.sh    say which files this run is writing
+    ├── githooks/         the commit guard, its installer, its tests
     ├── icongen/          the icon geometry table and its emitter   (P0)
     ├── merge-audit.py    did the closed work actually land?
     ├── ppp-read.py       the Serif reader, as a helper process     (P1)
