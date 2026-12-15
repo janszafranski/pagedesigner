@@ -44,6 +44,26 @@ enum class WrapMode {
 QString wrapModeToken(WrapMode mode);
 WrapMode wrapModeFromToken(const QString &token);
 
+/** Where the text sits in a column it does not fill (UI spec §9.11 control 6,
+ *  `X5` p. 169).
+ *
+ *  Applied after the flow rather than during it, and that is the whole reason
+ *  it can be a short pass: what fits in a frame is the same question whichever
+ *  end of the column the answer is then pushed to, so the break decisions, the
+ *  overflow point and the frame-to-frame chaining are all untouched. */
+enum class VerticalAlign {
+    /** The default, and the only one that needs no work. */
+    Top,
+    Centre,
+    Bottom,
+    /** The leftover room is shared out between the lines rather than put at
+     *  one end. A single line has no gap to grow, so it stays at the top. */
+    Justify,
+};
+
+QString verticalAlignToken(VerticalAlign align);
+VerticalAlign verticalAlignFromToken(const QString &token);
+
 /** Something text flows around: one object's wrap outline, already in the
  *  same coordinates as the frames. */
 struct Obstacle
@@ -74,6 +94,8 @@ struct FrameBox
     double columnGap = 12.0;
     /** Even the columns out so the last one is not nearly empty. */
     bool balanceColumns = false;
+    /** Where the lines sit in a column they do not fill. */
+    VerticalAlign verticalAlign = VerticalAlign::Top;
     /** Which page the frame is on. Carried through to the result so that a
      *  caller can say "the story runs from page 4 to page 11". */
     int page = 0;
