@@ -2,6 +2,7 @@
 
 #include "../text/FontCatalogue.h"
 
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QSet>
 
@@ -725,6 +726,45 @@ const Text::Result &Publication::layoutFor(const QString &storyId) const
 bool Publication::storyOverflows(const QString &storyId) const
 {
     return layoutFor(storyId).overflows;
+}
+
+Text::PathLayout Publication::pathTextLayout(const PageObject &object) const
+{
+    if (!object.path.isOn() || object.storyId.isEmpty())
+        return {};
+    const Text::Story *story = this->story(object.storyId);
+    if (!story || story->isEmpty())
+        return {};
+
+    const QSizeF size = object.box.normalized().size();
+    const QPainterPath path =
+        Text::pathFor(object.path.kind, QRectF(QPointF(0, 0), size), object.path.points);
+    if (path.isEmpty())
+        return {};
+
+    // Path text is one paragraph: a path has one direction and a second line
+    // would have nowhere to go.
+    const Text::Paragraph &paragraph = story->paragraphs.first();
+    QString text;
+    QVector<double> widths;
+    QVector<Text::ResolvedChar> formats;
+    int at = 0;
+    for (const Text::Run &run : paragraph.runs) {
+        const Text::ResolvedChar resolved = m_textStyles.resolve(*story, paragraph, run.format);
+        const QFontMetricsF metrics(resolved.font(1.0));
+        for (int i = 0; i < run.length && at + i < paragraph.text.size(); ++i) {
+            const QString glyph = resolved.applyCase(paragraph.text.mid(at + i, 1));
+            text += glyph;
+            widths.append(metrics.horizontalAdvance(glyph));
+            formats.append(resolved);
+        }
+        at += run.length;
+    }
+    if (text.isEmpty())
+        return {};
+
+    return Text::layoutOnPath(path, text, widths, formats,
+                              Text::alignFromQt(object.style.align), object.path.fit);
 }
 
 // ------------------------------------------------------- AutoFlow and fit ---

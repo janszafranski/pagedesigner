@@ -1,3 +1,4 @@
+#include "doc/Publication.h"
 #include "text/FindReplace.h"
 #include "text/FontCatalogue.h"
 #include "text/Hyphenator.h"
@@ -8,6 +9,7 @@
 #include "text/Story.h"
 #include "text/TextFormat.h"
 #include "text/TextLayout.h"
+#include "text/TextOutline.h"
 #include "text/TextStyles.h"
 
 #include <QElapsedTimer>
@@ -101,6 +103,13 @@ private Q_SLOTS:
     void placeholderTextFillsAFrameAndVariesPerObject();
     void textOnAPathPlacesEveryCharacter();
     void fitToPathScalesTheTypeToTheCurve();
+
+    // --- the glyph outline, and Convert to Curves on text ---
+    void theGlyphOutlineIsTheLettersAndTheirCounters();
+    void convertToCurvesOutlinesTheWordsAndTakesTheStoryWithThem();
+    void convertToCurvesFollowsThePathTheTextIsSetOn();
+    void convertToCurvesRefusesRatherThanLoseOrDoubleTheWords();
+
     void fontSubstitutionNamesSomethingInstalled();
     void spellCheckSaysWhenItHasNoDictionary();
     void theWordCountCountsWords();
@@ -1535,6 +1544,197 @@ void TestText::fitToPathScalesTheTypeToTheCurve()
     QCOMPARE(stretched.scale, 1.0);
     QVERIFY(stretched.extraSpacing > 0);
     QVERIFY(qAbs(stretched.usedLength - 240.0) < 0.01);
+}
+
+// ------------------------------------------------ the glyph outline (§9.9) ---
+// Convert to Curves on text is the one conversion that has to *make* an
+// outline rather than find one, so these drive the real font: what they assert
+// is what any reasonable typeface has to be true of — a letter has ink in it, a
+// closed letter has a hole, and the outline sits where the laid-out word did —
+// and not a node count that would change with the font the box has installed.
+
+void TestText::theGlyphOutlineIsTheLettersAndTheirCounters()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("o"));
+    CharFormat big;
+    big.size = 96.0;
+    story.applyCharFormat(Range(story.begin(), story.end()), big);
+    story.addFrame(QStringLiteral("f1"));
+
+    const Result flow = layout(story, {box(QStringLiteral("f1"), 10, 20, 300, 160)}, plain());
+    QCOMPARE(flow.lineCount, 1);
+    const Line &line = flow.frames.first().lines.first();
+    const QPainterPath glyphs = glyphOutline(flow);
+    QVERIFY(!glyphs.isEmpty());
+
+    // The letter is ink where the line said the word was: inside the line's own
+    // box, with its baseline where the line's baseline is. A quarter of a point
+    // of slack, not none — the outline is the font's own curve and its extremes
+    // are not on a round number.
+    const QRectF ink = glyphs.boundingRect();
+    QVERIFY2(line.rect().adjusted(-0.25, -0.25, 0.25, 0.25).contains(ink),
+             qPrintable(QStringLiteral("outline %1,%2 %3×%4 is not inside line %5,%6 %7×%8")
+                            .arg(ink.x()).arg(ink.y()).arg(ink.width()).arg(ink.height())
+                            .arg(line.rect().x()).arg(line.rect().y())
+                            .arg(line.rect().width()).arg(line.rect().height())));
+    QVERIFY(qAbs(ink.bottom() - line.baseline) < 2.0);
+    // An `o` is as wide as it is told to be, give or take the side bearings,
+    // and never wider than the advance the layout measured.
+    QVERIFY(ink.width() > 20.0);
+    QVERIFY(ink.width() <= line.items.first().width + 0.25);
+
+    // And it is a letter rather than a blob: the counter is a hole, which is
+    // what the winding fill rule is set for.
+    QCOMPARE(glyphs.fillRule(), Qt::WindingFill);
+    QVERIFY(glyphs.contains(QPointF(ink.left() + 2, ink.center().y())));
+    QVERIFY2(!glyphs.contains(ink.center()),
+             "the middle of an `o` is a hole, not ink");
+
+    // A space has no outline, so a line of them has none either — nothing to
+    // convert, rather than an empty rectangle where the words were.
+    Story spaces = Story::fromPlainText(QStringLiteral("s2"), QStringLiteral("   "));
+    spaces.addFrame(QStringLiteral("f1"));
+    const Result blank = layout(spaces, {box(QStringLiteral("f1"), 0, 0, 300, 60)}, plain());
+    QVERIFY(glyphOutline(blank).isEmpty());
+}
+
+void TestText::convertToCurvesOutlinesTheWordsAndTakesTheStoryWithThem()
+{
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id =
+        p->addTextFrame(QRectF(40, 60, 240, 90), Doc::ObjectType::ArtisticText);
+    const QString storyId = p->storyIdForFrame(id);
+    QVERIFY(!storyId.isEmpty());
+
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), QStringLiteral("Bob"));
+    CharFormat red;
+    red.size = 48.0;
+    red.colour = Ink::Colour::rgb8(200, 30, 30);
+    words.applyCharFormat(Range(words.begin(), words.end()), red);
+    p->setStory(words);
+
+    // Where the ink is before the conversion, in page coordinates, so that
+    // "the words did not move" is an assertion and not a hope.
+    const QRectF before = glyphOutline(p->layoutFor(storyId), id).boundingRect();
+    QVERIFY(!before.isNull());
+
+    QVERIFY(p->convertTextToCurves(id));
+    const Doc::PageObject *o = p->object(id);
+    QVERIFY(o);
+    QCOMPARE(o->type, Doc::ObjectType::Curves);
+    QVERIFY(o->storyId.isEmpty());
+    QVERIFY(o->curve.nodeCount() > 12); // three letters' worth of nodes, at least
+    QCOMPARE(o->curve.fillRule, Qt::WindingFill);
+    // The letters are what was kept, so the curve is filled in their colour and
+    // not in the frame's background.
+    QCOMPARE(o->fill.type, Ink::FillType::Solid);
+    QCOMPARE(o->fill.colour(), Ink::Colour::rgb8(200, 30, 30));
+
+    const QRectF after = o->outline().boundingRect();
+    QVERIFY2(qAbs(after.x() - before.x()) < 0.6 && qAbs(after.y() - before.y()) < 0.6
+                 && qAbs(after.width() - before.width()) < 0.6
+                 && qAbs(after.height() - before.height()) < 0.6,
+             qPrintable(QStringLiteral("was %1,%2 %3×%4, now %5,%6 %7×%8")
+                            .arg(before.x()).arg(before.y())
+                            .arg(before.width()).arg(before.height())
+                            .arg(after.x()).arg(after.y())
+                            .arg(after.width()).arg(after.height())));
+    // The counters came through as subpaths of their own, which is what makes
+    // the curve a word rather than three blobs: `Bob` is three closed letters
+    // with four holes between them in any ordinary face — `B` has two bowls —
+    // and six is the floor that does not depend on which face that is.
+    QVERIFY2(o->curve.subpaths.size() >= 6,
+             qPrintable(QStringLiteral("only %1 subpaths").arg(o->curve.subpaths.size())));
+    for (const Doc::Subpath &s : o->curve.subpaths)
+        QVERIFY(s.closed);
+
+    // The story went with the words: nothing is left holding a piece of
+    // writing no frame shows.
+    QVERIFY(!p->story(storyId));
+    QVERIFY(!p->storyIds().contains(storyId));
+
+    // Converting twice is not a thing, and neither is converting an empty
+    // frame — there is no outline of no words.
+    QVERIFY(!p->convertTextToCurves(id));
+    const QString empty = p->addTextFrame(QRectF(0, 200, 120, 40));
+    QString why;
+    QVERIFY(!p->convertTextToCurves(empty, &why));
+    QVERIFY(why.contains(QStringLiteral("no text")));
+    // Nor is it the shape conversion wearing a different hat: that one still
+    // refuses text on purpose, which is what JAN-663 is about.
+    QVERIFY(!p->convertToCurves(empty));
+}
+
+void TestText::convertToCurvesRefusesRatherThanLoseOrDoubleTheWords()
+{
+    // More words than the frame shows. The overflow has no outline, and a
+    // conversion that threw it away would be the overflow indicator switched
+    // off — so it is a refusal with a sentence attached.
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString small = p->addTextFrame(QRectF(10, 10, 60, 20));
+    Story tooMuch = *p->storyForFrame(small);
+    tooMuch.insert(tooMuch.begin(), Placeholder::text(2, 4, 0));
+    p->setStory(tooMuch);
+    QVERIFY(p->storyOverflows(p->storyIdForFrame(small)));
+
+    QString why;
+    QVERIFY(!p->convertTextToCurves(small, &why));
+    QVERIFY2(why.contains(QStringLiteral("more text")), qPrintable(why));
+    QCOMPARE(p->object(small)->type, Doc::ObjectType::TextFrame);
+    // Nothing was touched on the way to saying no.
+    QVERIFY(p->story(p->storyIdForFrame(small)));
+
+    // One frame of a chain. Both frames show one piece of writing, and this
+    // operation has one object to put the result in: outlining this frame's
+    // share would leave its words on the page twice, as curves here and as
+    // text reflowed into the frame that is left.
+    const QString first = p->addTextFrame(QRectF(10, 60, 200, 40));
+    const QString second = p->addTextFrame(QRectF(10, 120, 200, 40));
+    QVERIFY(p->linkFrames(first, second));
+    Story chained = *p->storyForFrame(first);
+    chained.insert(chained.begin(), Placeholder::text(3, 5, 1));
+    p->setStory(chained);
+    QCOMPARE(p->storyForFrame(first)->frames.size(), 2);
+
+    why.clear();
+    QVERIFY(!p->convertTextToCurves(first, &why));
+    QVERIFY2(why.contains(QStringLiteral("linked")), qPrintable(why));
+    QCOMPARE(p->object(first)->type, Doc::ObjectType::TextFrame);
+    QCOMPARE(p->storyForFrame(first)->frames.size(), 2);
+}
+
+void TestText::convertToCurvesFollowsThePathTheTextIsSetOn()
+{
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id =
+        p->addTextFrame(QRectF(0, 0, 200, 200), Doc::ObjectType::ArtisticText);
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), QStringLiteral("CURVED"));
+    p->setStory(words);
+
+    Doc::PageObject arched = *p->object(id);
+    arched.path.kind = PathKind::TopCircle;
+    // Fitted to the path, so the six letters run the whole way over the top of
+    // the circle rather than clustering at its left-hand end.
+    arched.path.fit = PathFit::FitToPath;
+    p->updateObject(arched);
+    const PathLayout laid = p->pathTextLayout(*p->object(id));
+    QCOMPARE(laid.glyphs.size(), 6);
+
+    QVERIFY(p->convertTextToCurves(id));
+    const Doc::PageObject *o = p->object(id);
+    QCOMPARE(o->type, Doc::ObjectType::Curves);
+    QVERIFY(!o->path.isOn());
+
+    // Round the top of a circle the letters are turned, so the outline fills
+    // the box in both directions instead of being one 12pt line of type. That
+    // is the difference between converting the text *on its path* and
+    // converting the flow underneath it, which is what the object would look
+    // like if this had gone through Text::layout() by mistake.
+    const QRectF ink = o->outline().boundingRect();
+    QVERIFY2(ink.width() > 150.0 && ink.height() > 60.0,
+             qPrintable(QStringLiteral("outline is %1×%2").arg(ink.width()).arg(ink.height())));
 }
 
 void TestText::fontSubstitutionNamesSomethingInstalled()
