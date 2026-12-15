@@ -33,12 +33,22 @@ The audit must distinguish:
   * a repository that could not be read anonymously, which says so and never
     says the ref is gone.
 
+And the exit status, which is the half a caller actually acts on. The same
+no-identity run that reported `unknown` for every row *exited 0*, because
+`unknown` was in neither the stranded set nor the landed one — so a gate reading
+0 as "safe to close" closed every card it checked without checking any of them.
+Anything unanswered now exits 3: non-zero, and distinct from 1, because
+"nobody knows yet" and "reopen this card" are different instructions. Pinned
+here verdict by verdict, including an invariant read out of the source so a
+verdict added later cannot fall through into 0 the same way.
+
 Run as:  python3 tests/merge-audit-transport-test.py <repository root>
 """
 
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -589,6 +599,103 @@ def main(argv: list[str]) -> int:
         "Read over the git protocol throughout",
     )
 
+    # -- the exit status, where not knowing is never a pass ----------------
+    # The inverse of this card's own bug, measured on main while closing
+    # JAN-618: a credential-less run reported `unknown` for every row and still
+    # exited 0, because `unknown` was in neither the stranded set nor the landed
+    # one. A gate that reads 0 as "safe to close" then closed every card it
+    # checked without having checked any of them. An audit that passes
+    # vacuously is not an audit.
+    def rows(*verdicts: str) -> list[dict]:
+        """Verdict rows with just enough shape for the report to render."""
+        return [
+            {
+                "issue": f"JAN-{600 + n}",
+                "issueId": f"uuid-{n}",
+                "verdict": verdict,
+                "repo": REPO,
+                "repoSource": "metadata.repository",
+                "type": "branch",
+                "ref": "some-branch",
+                "head": None,
+                "completedAt": None,
+                "claimedStatus": None,
+                "detail": "",
+                "reads": ["git"],
+            }
+            for n, verdict in enumerate(verdicts)
+        ]
+
+    check("every row landed exits 0", ma.exit_code(rows("landed", "landed")), 0)
+    check("one stranded row exits 1", ma.exit_code(rows("landed", "stranded")), 1)
+    check("a missing ref exits 1", ma.exit_code(rows("missing")), 1)
+    check(
+        "a run that answered nothing does NOT exit 0",
+        ma.exit_code(rows("unknown", "unknown")) != 0,
+        True,
+    )
+    check("...it exits 3", ma.exit_code(rows("unknown", "unknown")), 3)
+    check("an unresolved record exits 3", ma.exit_code(rows("landed", "unresolved")), 3)
+    # Stranded outranks undetermined. The card wants reopening either way, and
+    # 1 is the louder of the two.
+    check(
+        "stranded outranks undetermined",
+        ma.exit_code(rows("unknown", "stranded")),
+        1,
+    )
+    check("2 still means the audit could not run at all", ma.EXIT_CANNOT_RUN, 2)
+
+    # Empty scope is a pass: a documentation-only card has no git work product
+    # to contradict. But the report must not describe that as a check.
+    check("no git work product in scope exits 0", ma.exit_code([]), 0)
+    contains(
+        "...and the report says there was nothing to check",
+        ma.report([], "JAN-1"),
+        "nothing to check",
+    )
+    absent(
+        "...rather than claiming every card is an ancestor",
+        ma.report([], "JAN-1"),
+        "Every card checked is an ancestor",
+    )
+
+    # The status is in the report too: a 3 that reads like a 1 sends someone to
+    # reopen a card nobody has looked at, which is this card's original bug.
+    contains(
+        "the report states the status it is about to exit with",
+        ma.report(rows("unknown"), "JAN-600"),
+        "Exit 3",
+    )
+    contains(
+        "...and says a 3 is not a pass",
+        ma.report(rows("unknown"), "JAN-600"),
+        "this is not a pass",
+    )
+    contains("a clean report says Exit 0", ma.report(rows("landed"), "JAN-600"), "Exit 0")
+    contains(
+        "a stranded report says Exit 1", ma.report(rows("stranded"), "JAN-600"), "Exit 1"
+    )
+
+    # Every verdict the audit can assign is classified as landed, bad or odd.
+    # The original bug was a verdict that fell through all of them into 0, so
+    # read the verdicts out of the source: a new one must not repeat it
+    # silently (JAN-590's `unreadable` is the next one due).
+    source = (root / "tools" / "merge-audit.py").read_text()
+    assigned = set(re.findall(r'row\["verdict"\] = "(\w+)"', source)) | {"unknown"}
+    check(
+        "the source assigns the verdicts this test knows about",
+        sorted(assigned),
+        ["landed", "missing", "stranded", "unknown", "unresolved"],
+    )
+    unclassified = assigned - set(ma.BAD) - set(ma.ODD) - {"landed"}
+    check("no verdict is left unclassified", sorted(unclassified), [])
+    for verdict in sorted(assigned - {"landed"}):
+        check(
+            f"a row that is only {verdict!r} does not exit 0",
+            ma.exit_code(rows(verdict)) != 0,
+            True,
+        )
+
     # -- gh's absent-ref wording wins over the launcher's banner -----------
     # The Paperclip launcher prints "GitHub access unavailable" on every
     # invocation, including a plain 404, so a 404 must not be mistaken for a
@@ -641,11 +748,12 @@ def main(argv: list[str]) -> int:
         for failure in failures:
             print(f"  FAIL: {failure}", file=sys.stderr)
         print(
-            "\nmerge-audit.py cannot answer without a GitHub identity, or answers "
-            "with more confidence than the git protocol supports. A run with no "
-            "credentials must still return real landed/stranded/missing verdicts "
-            "for public repositories, and must say 'could not be read "
-            "anonymously' rather than implying a ref is gone (JAN-635).",
+            "\nmerge-audit.py cannot answer without a GitHub identity, answers "
+            "with more confidence than the git protocol supports, or reports not "
+            "knowing as a pass. A run with no credentials must still return real "
+            "landed/stranded/missing verdicts for public repositories, must say "
+            "'could not be read anonymously' rather than implying a ref is gone, "
+            "and must never exit 0 on a row it did not read (JAN-635).",
             file=sys.stderr,
         )
         return 1

@@ -578,9 +578,21 @@ that row says the repository could not be read anonymously and this run has no
 identity, never that the ref is gone. `ctest -R merge-audit-transport` stubs
 both transports and holds all of it without a network or a credential.
 
+What a caller actually acts on is the exit status, and that had the inverse of
+the same fault. `0` meant "nothing stranded", and `unknown` was not stranded —
+so the credential-less run that reported `undetermined` for every row **exited
+0**, and a gate reading `0` as "safe to close" closed every card it checked
+without having checked any of them. An audit that passes vacuously is not an
+audit. `0` now means *read, and landed*; anything unanswered is `3`, which is
+non-zero and deliberately not `1`, because "nobody knows yet, re-run this with
+credentials" and "reopen this card" are different instructions and conflating
+them is how JAN-635 started. `2` still means the audit could not run at all. The
+report prints the status it is about to exit with, so a reader does not have to
+infer it from prose (JAN-635).
+
 **The rule it exists to enforce:** a card whose work sits in an unmerged branch
 or an open pull request is `in_review`, not `done`. The pull request *is* the
-review. `done` means a person can run it.
+review. `done` means a person can run it — verified, not assumed.
 
 ## Why a rebuild and not a patch
 

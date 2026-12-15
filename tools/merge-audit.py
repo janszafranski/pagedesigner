@@ -19,9 +19,19 @@ Two modes:
 
 Exit status is the answer, so this works as a guard:
 
-    0   nothing stranded in scope
+    0   every git work product in scope was read and is landed
     1   at least one card is stranded or its ref has gone missing
     2   the audit itself could not run
+    3   the audit ran, and at least one row could not be answered
+
+`0` means *verified landed*, never *not verified*. Before JAN-635 a run with no
+GitHub identity reported `unknown` for every row and still exited `0`, because
+`unknown` was in neither the stranded set nor the missing one — so a gate that
+reads `0` as "safe to close" closed every card it checked without checking any
+of them. An audit that passes vacuously is not an audit. Anything unanswered is
+now `3`, which is non-zero and distinct from `1`: `1` says work is stranded and
+wants the card reopened, `3` says nobody knows yet and wants a credentialed
+re-run.
 
 What counts as landed, in order:
 
@@ -1276,6 +1286,38 @@ ODD = ("unknown", "unresolved")
 # Worst first: one bad work product makes the card bad.
 PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed")
 
+# Exit status. A caller gates card closure on these, so they have to separate
+# the two answers from the two ways of not having one (JAN-635).
+EXIT_LANDED = 0
+EXIT_STRANDED = 1
+EXIT_CANNOT_RUN = 2
+EXIT_UNDETERMINED = 3
+
+EXIT_MEANING = {
+    EXIT_LANDED: "every git work product in scope was read and is landed",
+    EXIT_STRANDED: "work is stranded; the card wants reopening",
+    EXIT_CANNOT_RUN: "the audit could not run",
+    EXIT_UNDETERMINED: (
+        "the audit ran but could not answer every row; this is not a pass, "
+        "and not a claim that anything is lost"
+    ),
+}
+
+
+def exit_code(rows: list[dict]) -> int:
+    """The answer as a status, where not knowing is never `0`.
+
+    Stranded outranks undetermined: a card with one stranded work product and
+    one unreadable one wants reopening either way, and `1` is the louder of the
+    two. Empty scope is `0` — there was no git work product to contradict, and
+    a gate run on a documentation-only card should not fail.
+    """
+    if any(r["verdict"] in BAD for r in rows):
+        return EXIT_STRANDED
+    if any(r["verdict"] in ODD for r in rows):
+        return EXIT_UNDETERMINED
+    return EXIT_LANDED
+
 
 def issue_verdict(rows: list[dict]) -> str:
     """One card is stranded if any of its git work products is."""
@@ -1407,9 +1449,17 @@ def report(rows: list[dict], scope: str) -> str:
         ]
         out.append("")
 
-    if not bad and not odd:
+    if not by_issue:
+        out.append("No card in scope carries a git work product; nothing to check.")
+        out.append("")
+    elif not bad and not odd:
         out.append("Every card checked is an ancestor of its default branch.")
         out.append("")
+
+    # Said last, because the caller acts on the status and not on the prose.
+    code = exit_code(rows)
+    out.append(f"Exit {code} — {EXIT_MEANING[code]}")
+    out.append("")
     return "\n".join(out)
 
 
@@ -1423,7 +1473,9 @@ def _sort_key(identifier: str):
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Audit closed cards for work that was never merged."
+        description="Audit closed cards for work that was never merged.",
+        epilog="exit 0 read and landed, 1 stranded, 2 could not run, "
+        "3 ran but could not answer every row. Only 0 means verified.",
     )
     parser.add_argument(
         "--issue",
@@ -1452,7 +1504,7 @@ def main(argv: list[str]) -> int:
         issues = fetch_issues()
     except AuditError as exc:
         print(f"merge-audit: {exc}", file=sys.stderr)
-        return 2
+        return EXIT_CANNOT_RUN
 
     board = len(issues)
 
@@ -1469,7 +1521,7 @@ def main(argv: list[str]) -> int:
                 f"(searched {board} cards)",
                 file=sys.stderr,
             )
-            return 2
+            return EXIT_CANNOT_RUN
         scope = ", ".join(sorted(i["identifier"] for i in issues))
     else:
         statuses = (
@@ -1487,7 +1539,7 @@ def main(argv: list[str]) -> int:
         rows = run_audit(issues, max(1, args.workers))
     except AuditError as exc:
         print(f"merge-audit: {exc}", file=sys.stderr)
-        return 2
+        return EXIT_CANNOT_RUN
 
     if args.json:
         json.dump(rows, sys.stdout, indent=1)
@@ -1495,7 +1547,7 @@ def main(argv: list[str]) -> int:
     else:
         print(report(rows, scope))
 
-    return 1 if any(r["verdict"] in BAD for r in rows) else 0
+    return exit_code(rows)
 
 
 if __name__ == "__main__":
