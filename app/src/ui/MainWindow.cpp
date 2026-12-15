@@ -85,6 +85,38 @@ namespace {
 
 constexpr int kMaxRecent = 10;
 
+/** §9.11 control 6's four values, in the order the specification lists them —
+ *  which is also the order the one button cycles through. */
+QString verticalAlignName(Text::VerticalAlign align)
+{
+    switch (align) {
+    case Text::VerticalAlign::Centre:
+        return QStringLiteral("Centre");
+    case Text::VerticalAlign::Bottom:
+        return QStringLiteral("Bottom");
+    case Text::VerticalAlign::Justify:
+        return QStringLiteral("Justify");
+    case Text::VerticalAlign::Top:
+        break;
+    }
+    return QStringLiteral("Top");
+}
+
+Text::VerticalAlign nextVerticalAlign(Text::VerticalAlign align)
+{
+    switch (align) {
+    case Text::VerticalAlign::Top:
+        return Text::VerticalAlign::Centre;
+    case Text::VerticalAlign::Centre:
+        return Text::VerticalAlign::Bottom;
+    case Text::VerticalAlign::Bottom:
+        return Text::VerticalAlign::Justify;
+    case Text::VerticalAlign::Justify:
+        break;
+    }
+    return Text::VerticalAlign::Top;
+}
+
 /** The row the hint bar rides in: a toolbar that keeps the margins it is given.
  *
  *  `QToolBarLayout` sets its own contents margins from `PM_ToolBarItemMargin`
@@ -1303,6 +1335,73 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_undo->breakMerge();
             });
             return true;
+        }
+        // §9.11 control 6. The vocabulary gives a `radio` one button, so the
+        // four values cycle on click — the same honest single-button reading
+        // §9.12's Align and §9.16's Picture Alignment already take.
+        if (label == QLatin1String("Vertical Alignment")) {
+            QToolButton *b = asButton();
+            if (!b || !frame)
+                return false;
+            b->setCheckable(false);
+            b->setToolTip(QStringLiteral("Vertical Alignment: %1")
+                              .arg(verticalAlignName(frame->style.verticalAlign)));
+            connect(b, &QToolButton::clicked, this, [this] {
+                const QStringList targets = textFrameTargets();
+                if (targets.isEmpty())
+                    return;
+                const Doc::PageObject *first = m_publication->object(targets.first());
+                if (!first)
+                    return;
+                const Text::VerticalAlign next = nextVerticalAlign(first->style.verticalAlign);
+                m_undo->begin();
+                for (const QString &id : targets) {
+                    const Doc::PageObject *object = m_publication->object(id);
+                    if (!object)
+                        continue;
+                    Doc::PageObject edited = *object;
+                    edited.style.verticalAlign = next;
+                    m_publication->updateObject(edited);
+                }
+                m_undo->commit(QStringLiteral("Vertical Alignment"));
+                m_undo->breakMerge();
+                refreshContextToolbar();
+            });
+            return true;
+        }
+        // §9.11 control 7. The frame's own rotation, through the same
+        // `rotateObjects` the §9.2 bar's Rotation spin uses, so the two cannot
+        // disagree about what the number means.
+        if (label == QLatin1String("Rotation")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s || !frame)
+                return false;
+            s->setRange(-360, 360);
+            s->setSuffix(QStringLiteral("°"));
+            s->setValue(frame->rotation);
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s] {
+                const QStringList targets = textFrameTargets();
+                if (targets.isEmpty())
+                    return;
+                const Doc::PageObject *first = m_publication->object(targets.first());
+                if (!first)
+                    return;
+                const double by = s->value() - first->rotation;
+                if (qFuzzyIsNull(by))
+                    return;
+                m_undo->begin();
+                m_publication->rotateObjects(targets, by);
+                m_undo->commit(QStringLiteral("Rotate Frame"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        // §9.11 control 15. The Table menu's own command, so the bar and the
+        // menu are one path to one conversion rather than two.
+        if (label == QLatin1String("Convert to Table")) {
+            if (!frame)
+                return false;
+            return button([this] { convertTextToTable(); });
         }
         if (label == QLatin1String("Link Frames"))
             return button([this] { linkSelectedFrames(); });
@@ -4787,6 +4886,7 @@ void MainWindow::applyFormatPainter(const QString &objectId, const QPointF &page
             edited.style.inset = m_painterObject.style.inset;
             edited.style.columns = m_painterObject.style.columns;
             edited.style.columnGap = m_painterObject.style.columnGap;
+            edited.style.verticalAlign = m_painterObject.style.verticalAlign;
             edited.balanceColumns = m_painterObject.balanceColumns;
         }
         m_publication->updateObject(edited);
