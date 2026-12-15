@@ -3,10 +3,12 @@
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/Hyperlink.h"
+#include "../doc/ObjectStyle.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
 #include "Dialogs.h"
 #include "ObjectPanels.h"
+#include "TextDialogs.h"
 
 #include <QAction>
 #include <QClipboard>
@@ -1046,6 +1048,78 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
         }
         if (label == QLatin1String("Transform"))
             return button([this] { showPanel(m_panels.value(QStringLiteral("transform"))); });
+        if (label == QLatin1String("Text Wrap")) {
+            // §14.9's dialog, which §9.12's Text bar already opens. The object
+            // that text flows *round* is not itself text, so the generic
+            // object run is the row a person reaches it from, and it was the
+            // one route into the dialog that had not been connected.
+            return button([this] {
+                TextDialogs::textWrap(this, m_publication, m_undo, objectTargets());
+            });
+        }
+        if (label == QLatin1String("Object Style")) {
+            QListWidget *list = asList();
+            if (!list || !first)
+                return false;
+            // The Styles panel's presets, which is what the specification says
+            // this gallery holds — so it lists exactly what §11.3 lists: the
+            // publication's own styles, and the shipped ones it has not
+            // redefined. Applying is the panel's own operation.
+            list->setViewMode(QListView::ListMode);
+            list->setFlow(QListView::LeftToRight);
+            list->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+            QVector<Doc::ObjectStyle> styles = m_publication->objectStyles();
+            for (const Doc::ObjectStyle &preset : Doc::presetObjectStyles()) {
+                bool known = false;
+                for (const Doc::ObjectStyle &mine : styles)
+                    known = known || mine.name == preset.name;
+                if (!known)
+                    styles.append(preset);
+            }
+            for (const Doc::ObjectStyle &style : styles) {
+                auto *item = new QListWidgetItem(style.name, list);
+                item->setToolTip(QStringLiteral("%1 — %2").arg(style.category, style.name));
+                item->setData(Qt::UserRole, style.name);
+            }
+            // The style the selection already carries, so the gallery shows
+            // what the object is rather than nothing.
+            for (int i = 0; i < list->count(); ++i) {
+                if (list->item(i)->data(Qt::UserRole).toString() == first->objectStyle) {
+                    list->setCurrentRow(i);
+                    break;
+                }
+            }
+            // One click applies, which is the Styles panel's own rule (`X5`
+            // p. 215) and the reason this is a gallery rather than a button.
+            const auto apply = [this](QListWidgetItem *item) {
+                if (!item)
+                    return;
+                const QString name = item->data(Qt::UserRole).toString();
+                const QStringList targets = objectTargets();
+                if (name.isEmpty() || targets.isEmpty())
+                    return;
+                m_undo->begin();
+                // A preset is adopted into the publication the first time it
+                // is used, so that it survives a save — the same step §11.3's
+                // panel takes, because applyObjectStyle() only knows the
+                // publication's own styles.
+                if (!m_publication->objectStyle(name)) {
+                    for (const Doc::ObjectStyle &style : Doc::presetObjectStyles()) {
+                        if (style.name == name)
+                            m_publication->setObjectStyle(style);
+                    }
+                }
+                if (m_publication->applyObjectStyle(targets, name) > 0) {
+                    m_undo->commit(QStringLiteral("Apply Object Style"));
+                    m_undo->breakMerge();
+                } else {
+                    m_undo->abandon();
+                }
+            };
+            connect(list, &QListWidget::itemClicked, this, apply);
+            connect(list, &QListWidget::itemActivated, this, apply);
+            return true;
+        }
         if (label == QLatin1String("Convert To")) {
             return button([this] {
                 const QStringList targets = objectTargets();
@@ -1119,6 +1193,99 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             c->setCurrentIndex(c->findData(m_canvas->constrainAngle()));
             connect(c, &QComboBox::activated, this, [this, c](int index) {
                 m_canvas->setConstrainAngle(c->itemData(index).toDouble());
+            });
+            return true;
+        }
+        // §9.5's pivot. The drag on the page was already built — §13.4's
+        // crosshair, `Drag::Pivot` — and these three are the same centre set
+        // by typing. One pivot, two ways in: `CanvasView::rotationCentre()`
+        // is what both the drag and the bar read and write, so a centre put
+        // here is the centre the next drag turns about.
+        if (label == QLatin1String("Centre")) {
+            QComboBox *c = asCombo();
+            const QRectF bounds = m_canvas->selectionBounds();
+            if (!c || !first || bounds.isNull())
+                return false;
+            // The nine places on the selection's bounding box, as fractions of
+            // it, and Custom for a centre that is on none of them.
+            static const struct {
+                const char *name;
+                double x;
+                double y;
+            } kPlaces[] = {
+                {"Centre", 0.5, 0.5},      {"Top Left", 0.0, 0.0},
+                {"Top", 0.5, 0.0},         {"Top Right", 1.0, 0.0},
+                {"Left", 0.0, 0.5},        {"Right", 1.0, 0.5},
+                {"Bottom Left", 0.0, 1.0}, {"Bottom", 0.5, 1.0},
+                {"Bottom Right", 1.0, 1.0},
+            };
+            const auto placeAt = [bounds](double x, double y) {
+                return QPointF(bounds.left() + x * bounds.width(),
+                               bounds.top() + y * bounds.height());
+            };
+            for (const auto &place : kPlaces) {
+                c->addItem(QLatin1String(place.name),
+                           QPointF(place.x, place.y));
+            }
+            c->addItem(QStringLiteral("Custom"), QVariant());
+            // Which one it is on now. A dragged pivot is Custom unless the
+            // drag happened to land on one of the nine.
+            const QPointF at = m_canvas->rotationCentre();
+            int current = c->count() - 1;
+            for (int i = 0; i < c->count() - 1; ++i) {
+                const QPointF place = c->itemData(i).toPointF();
+                const QPointF named = placeAt(place.x(), place.y());
+                if (QLineF(named, at).length() < 0.01) {
+                    current = i;
+                    break;
+                }
+            }
+            c->setCurrentIndex(current);
+            connect(c, &QComboBox::activated, this, [this, c, unit](int index) {
+                const QVariant data = c->itemData(index);
+                if (!data.isValid())
+                    return; // Custom: whatever the drag left, left alone
+                const QRectF now = m_canvas->selectionBounds();
+                if (now.isNull())
+                    return;
+                const QPointF place = data.toPointF();
+                const QPointF at(now.left() + place.x() * now.width(),
+                                 now.top() + place.y() * now.height());
+                // Choosing Centre puts the pivot back to *following* the
+                // selection rather than pinning it where the centre is today.
+                m_canvas->setRotationCentre(at, index != 0);
+                // Centre X and Centre Y are the same pivot, so they are put in
+                // step here. Not by rebuilding the bar: that would delete this
+                // combo while it is still inside its own `activated`.
+                const auto show = [this, unit](const char *name, double points) {
+                    auto *spin = m_contextBar
+                        ? m_contextBar->findChild<QDoubleSpinBox *>(
+                              QStringLiteral("context:%1").arg(QLatin1String(name)))
+                        : nullptr;
+                    if (spin)
+                        spin->setValue(
+                            Units::fromPoints(points, unit, m_publication->scale()));
+                };
+                show("Centre X", at.x());
+                show("Centre Y", at.y());
+            });
+            return true;
+        }
+        if (label == QLatin1String("Centre X") || label == QLatin1String("Centre Y")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s || !first)
+                return false;
+            const bool horizontal = label == QLatin1String("Centre X");
+            const QPointF at = m_canvas->rotationCentre();
+            s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+            s->setDecimals(Units::decimals(unit));
+            s->setValue(
+                Units::fromPoints(horizontal ? at.x() : at.y(), unit, m_publication->scale()));
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, horizontal, unit] {
+                const QPointF was = m_canvas->rotationCentre();
+                const double want = Units::pointsFrom(s->value(), unit, m_publication->scale());
+                m_canvas->setRotationCentre(horizontal ? QPointF(want, was.y())
+                                                       : QPointF(was.x(), want));
             });
             return true;
         }
@@ -1426,6 +1593,29 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
                 m_canvas->setWarpNodesSmooth(index == 1);
                 refreshContextToolbar();
             });
+        }
+        // The same gap as §9.5's pivot, the other way round: dragging a mesh
+        // node works and the readout beside it never wrote back. Both halves
+        // go through CanvasView::warpNodePosition() / moveWarpNode(), which is
+        // the drag's own operation — so typing 120 moves the node the hand
+        // last touched to exactly where dragging it there would have put it.
+        if (label == QLatin1String("Node X") || label == QLatin1String("Node Y")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s || target.isEmpty())
+                return false;
+            const bool horizontal = label == QLatin1String("Node X");
+            const QPointF at = m_canvas->warpNodePosition();
+            s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+            s->setDecimals(Units::decimals(unit));
+            s->setValue(
+                Units::fromPoints(horizontal ? at.x() : at.y(), unit, m_publication->scale()));
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, horizontal, unit] {
+                const QPointF was = m_canvas->warpNodePosition();
+                const double want = Units::pointsFrom(s->value(), unit, m_publication->scale());
+                m_canvas->moveWarpNode(horizontal ? QPointF(want, was.y())
+                                                  : QPointF(was.x(), want));
+            });
+            return true;
         }
         if (label == QLatin1String("Reset Mesh"))
             return button([this] { m_canvas->resetWarpMesh(); });

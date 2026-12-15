@@ -622,6 +622,70 @@ bool CanvasView::removeWarp()
     m_undo->commit(QStringLiteral("Remove Warp"));
     m_undo->breakMerge();
     m_dragMeshNode = -1;
+    m_warpNode = -1;
+    viewport()->update();
+    return true;
+}
+
+void CanvasView::setWarpNode(int node)
+{
+    if (m_warpNode == node)
+        return;
+    m_warpNode = node;
+    viewport()->update();
+    // A sub-selection, so the bar that is about it is rebuilt — the same
+    // report setNodeSelection() and setPointSelection() make.
+    Q_EMIT selectionChanged();
+}
+
+/** The mesh the bar is reading: the target's own, or the regular grid a press
+ *  on it would make. One place, because the readout and the write-back have to
+ *  agree about which grid they are talking about. */
+static Mesh warpGrid(const PageObject &object)
+{
+    return object.mesh.isSet() ? object.mesh
+                               : Mesh::regular(object.box.normalized().size(), 2, 2);
+}
+
+QPointF CanvasView::warpNodePosition() const
+{
+    const QString target = warpTarget();
+    if (target.isEmpty())
+        return {};
+    const PageObject *o = m_publication->object(target);
+    if (!o)
+        return {};
+    const Mesh grid = warpGrid(*o);
+    const int node = qMax(0, m_warpNode);
+    if (node >= grid.points.size())
+        return {};
+    return grid.points.at(node) + o->box.normalized().topLeft();
+}
+
+bool CanvasView::moveWarpNode(const QPointF &pagePoint)
+{
+    const QString target = warpTarget();
+    if (target.isEmpty() || !m_publication || !m_undo)
+        return false;
+    // Locked objects do not get here: overlayObject() already refuses them,
+    // which is what makes warpTarget() empty for one.
+    const PageObject *o = m_publication->object(target);
+    if (!o)
+        return false;
+    Mesh mesh = warpGrid(*o);
+    const int node = qMax(0, m_warpNode);
+    if (node >= mesh.points.size())
+        return false;
+    mesh.points[node] = pagePoint - o->box.normalized().topLeft();
+    // The drag's own two lines: a moved node is what makes a mesh custom.
+    mesh.preset = QStringLiteral("custom");
+    m_undo->begin();
+    if (!m_publication->setMesh(target, mesh)) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(QStringLiteral("Warp Object"));
+    m_undo->breakMerge();
     viewport()->update();
     return true;
 }
@@ -848,6 +912,8 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
         if (node >= 0) {
             m_drag = Drag::MeshNode;
             m_dragMeshNode = node;
+            // The bar's Node X and Node Y are about the node under the hand.
+            setWarpNode(node);
             return true;
         }
         const QString hit = objectAt(page);
@@ -857,6 +923,8 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
     }
 
     if (m_tool == QLatin1String("rotate")) {
+        // The pivot the bar set with Centre, Centre X or Centre Y is the pivot
+        // the drag turns about, so there is one centre and two ways to put it.
         if (m_selection.isEmpty()) {
             const QString hit = objectAt(page);
             if (hit.isEmpty()) {
@@ -899,6 +967,21 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
     }
 
     return false;
+}
+
+QPointF CanvasView::rotationCentre() const
+{
+    if (m_pivotSet)
+        return m_pivot;
+    const QRectF bounds = selectionBounds();
+    return bounds.isNull() ? QPointF() : bounds.center();
+}
+
+void CanvasView::setRotationCentre(const QPointF &pagePoint, bool moved)
+{
+    m_pivot = pagePoint;
+    m_pivotSet = moved;
+    viewport()->update();
 }
 
 bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)

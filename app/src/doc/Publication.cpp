@@ -1674,6 +1674,41 @@ void Publication::moveGuide(const QString &id, double position)
     }
 }
 
+bool Publication::setGuideOrientation(const QString &id, Qt::Orientation orientation)
+{
+    if (m_guidesLocked)
+        return false;
+    QVector<Guide> *list = nullptr;
+    QVector<PageObject> *objects = nullptr;
+    if (Master *m = editableMaster()) {
+        list = &m->guides;
+        objects = &m->objects;
+    } else if (Page *p = editablePage()) {
+        list = &p->guides;
+        objects = &p->objects;
+    }
+    if (!list)
+        return false;
+    for (Guide &g : *list) {
+        if (g.id != id)
+            continue;
+        if (g.orientation == orientation)
+            return false;
+        // The position comes across unchanged: a horizontal guide 100pt down
+        // becomes a vertical one 100pt across, which is the only reading of
+        // turning a guide that keeps the number the Position field shows.
+        // What it *cannot* keep is the objects stuck to it — they were snapped
+        // to a line running the other way — so the guide lets go of them.
+        g.orientation = orientation;
+        for (PageObject &o : *objects)
+            o.stuckTo.removeAll(id);
+        touch();
+        Q_EMIT guidesChanged();
+        return true;
+    }
+    return false;
+}
+
 void Publication::setGuideSticky(const QString &id, bool sticky)
 {
     QVector<Guide> *list = nullptr;

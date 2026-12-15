@@ -40,6 +40,7 @@
 #include "ui/ScreenColour.h"
 #include "pic/ImageStore.h"
 #include "pic/QrCode.h"
+#include "pic/Texture.h"
 #include "ui/TextDialogs.h"
 #include "ui/TextEditor.h"
 #include "ui/AppDialogs.h"
@@ -158,6 +159,7 @@ private Q_SLOTS:
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
+    void theThirteenContextControlsTheCensusFoundInertNowDoTheirWork();
     void everyNamedIconExists();
     void theStylesheetResolvesEveryToken();
     void everyColourTokenLoads();
@@ -6030,6 +6032,267 @@ void TestWindow::theContextToolbarSwapsToTheObjectBars()
     w.canvas()->setNodeSelection({0});
     w.canvas()->setTool(QStringLiteral("pointer"));
     QVERIFY(!w.canvas()->nodeEditTarget().isEmpty());
+}
+
+void TestWindow::theThirteenContextControlsTheCensusFoundInertNowDoTheirWork()
+{
+    // JAN-631, out of JAN-617's per-control census of §8-§10. Thirteen of the
+    // sixteen controls that census found inert in seven rows; the other three
+    // are in the issue, and two of them are guards that are *correct* — Space
+    // Evenly needs three guides and Delete Master needs a second master, so
+    // they read inert only because of the state the census visited them in.
+    //
+    // Enabled is the census's own measure: `refreshContextToolbar` disables
+    // anything `wireContextControl` did not claim, so a control that is
+    // enabled is a control something wired. This case asserts that *and* what
+    // each one then does, because "enabled" alone would pass for a control
+    // connected to an empty lambda.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    CanvasView *canvas = w.canvas();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    const auto spin = [bar](const char *name) {
+        auto *s = bar->findChild<QDoubleSpinBox *>(
+            QStringLiteral("context:%1").arg(QLatin1String(name)));
+        return s && s->isEnabled() ? s : nullptr;
+    };
+    const auto combo = [bar](const char *name) {
+        auto *c = bar->findChild<QComboBox *>(
+            QStringLiteral("context:%1").arg(QLatin1String(name)));
+        return c && c->isEnabled() ? c : nullptr;
+    };
+    const auto list = [bar](const char *name) {
+        auto *l = bar->findChild<QListWidget *>(
+            QStringLiteral("context:%1").arg(QLatin1String(name)));
+        return l && l->isEnabled() ? l : nullptr;
+    };
+    const auto toolButton = [bar](const char *name) {
+        auto *b = bar->findChild<QToolButton *>(
+            QStringLiteral("context:%1").arg(QLatin1String(name)));
+        return b && b->isEnabled() ? b : nullptr;
+    };
+
+    // The coordinate boxes on these rows read and write in **ruler units**,
+    // which is millimetres by default, so a test that typed 60 and expected
+    // 60 points would be testing its own arithmetic. These two convert, and
+    // `near` allows for the field's own rounding to the unit's decimals.
+    const Units::Unit unit = p->unit();
+    const auto shown = [&](double points) {
+        return Units::fromPoints(points, unit, p->scale());
+    };
+    const auto near = [](double a, double b) { return qAbs(a - b) < 0.5; };
+    const auto nearPoint = [&near](const QPointF &a, const QPointF &b) {
+        return near(a.x(), b.x()) && near(a.y(), b.y());
+    };
+
+    const QString box = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 40));
+
+    // --- §9.5: the pivot, set by typing rather than by dragging -------------
+    // The drag was already built. These three are the same centre, so the
+    // check is that the number typed here is the number the drag would read.
+    canvas->setSelection({box});
+    chooseTool(&w, QStringLiteral("rotate"));
+    QCOMPARE(bar->windowTitle(), QStringLiteral("Rotate"));
+
+    QDoubleSpinBox *centreX = spin("Centre X");
+    QDoubleSpinBox *centreY = spin("Centre Y");
+    QComboBox *centre = combo("Centre");
+    QVERIFY2(centreX && centreY && centre, "§9.5's three pivot controls are not all live");
+
+    // Unset, the centre is the selection's own — 140, 120 for a 100,100 80x40
+    // — and the two boxes read it rather than showing nothing.
+    QCOMPARE(canvas->rotationCentre(), QPointF(140, 120));
+    QVERIFY(!canvas->isRotationCentreMoved());
+    QCOMPARE(centre->currentText(), QStringLiteral("Centre"));
+    QVERIFY2(near(centreX->value(), shown(140)) && near(centreY->value(), shown(120)),
+             qPrintable(QStringLiteral("the boxes read %1, %2 for a centre at 140, 120")
+                            .arg(centreX->value())
+                            .arg(centreY->value())));
+
+    centreX->setValue(shown(60));
+    centreX->editingFinished();
+    centreY->setValue(shown(200));
+    centreY->editingFinished();
+    QVERIFY2(nearPoint(canvas->rotationCentre(), QPointF(60, 200)),
+             qPrintable(QStringLiteral("typed centre landed at %1, %2")
+                            .arg(canvas->rotationCentre().x())
+                            .arg(canvas->rotationCentre().y())));
+    QVERIFY(canvas->isRotationCentreMoved());
+
+    // And the drag on the page turns about the pivot the boxes just set,
+    // which is the point of wiring them to the same centre rather than to a
+    // second one. A turn about (60, 200) is not a turn about the object's own
+    // centre, so the object has to have *moved* as well as turned.
+    const QRectF before = p->object(box)->box.normalized();
+    const int entriesBeforeDrag = w.undoStack()->count();
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(before.center() + QPointF(60, 0)).toPoint());
+    QTest::mouseMove(canvas->viewport(),
+                     canvas->toViewport(before.center() + QPointF(0, 60)).toPoint());
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        canvas->toViewport(before.center() + QPointF(0, 60)).toPoint());
+    QApplication::processEvents();
+    const QRectF after = p->object(box)->box.normalized();
+    QVERIFY2(!qFuzzyCompare(before.center().x(), after.center().x())
+                 || !qFuzzyCompare(before.center().y(), after.center().y()),
+             "the drag turned about the object's own centre, not the typed one");
+    QVERIFY2(!qFuzzyIsNull(p->object(box)->rotation), "the drag did not turn it at all");
+    // The drag back out, and only the drag: undoing past it would take the
+    // object with it and leave the bar showing §9.1 instead of §9.5.
+    while (w.undoStack()->count() > entriesBeforeDrag && w.undoStack()->canUndo())
+        w.undoStack()->undo();
+    QCOMPARE(p->object(box)->box.normalized(), before);
+    // Undo puts the page back and lets the selection go with it, so the bar is
+    // asked for the object again before the drop-down is read.
+    canvas->setSelection({box});
+    QApplication::processEvents();
+
+    // The drop-down puts it on a named place of the bounding box, and Centre
+    // puts it back to following the selection rather than pinning it.
+    centre = combo("Centre");
+    QVERIFY2(centre, qPrintable(QStringLiteral("after the drag the bar is '%1' with %2 selected")
+                                   .arg(bar->windowTitle())
+                                   .arg(canvas->selection().size())));
+    centre->setCurrentIndex(centre->findText(QStringLiteral("Top Left")));
+    Q_EMIT centre->activated(centre->currentIndex());
+    QCOMPARE(canvas->rotationCentre(), QPointF(100, 100));
+    centre->setCurrentIndex(centre->findText(QStringLiteral("Centre")));
+    Q_EMIT centre->activated(centre->currentIndex());
+    QVERIFY(!canvas->isRotationCentreMoved());
+    QCOMPARE(canvas->rotationCentre(), QPointF(140, 120));
+
+    // --- §9.29: the warp node, likewise -----------------------------------
+    canvas->setSelection({box});
+    chooseTool(&w, QStringLiteral("mesh-warp"));
+    QCOMPARE(bar->windowTitle(), QStringLiteral("Mesh Warp"));
+    QDoubleSpinBox *nodeX = spin("Node X");
+    QDoubleSpinBox *nodeY = spin("Node Y");
+    QVERIFY2(nodeX && nodeY, "§9.29's Node X and Node Y are not live");
+
+    // Live before there is a mesh, reading where a regular 2 x 2 grid would
+    // put the first node — which is the object's top-left corner.
+    QVERIFY(!p->object(box)->mesh.isSet());
+    QCOMPARE(canvas->warpNodePosition(), QPointF(100, 100));
+    QVERIFY(near(nodeX->value(), shown(100)));
+    nodeX->setValue(shown(70));
+    nodeX->editingFinished();
+    // Writing makes the mesh the drag's own press would have made, then moves
+    // the node — so a typed warp is a warp.
+    QVERIFY2(p->object(box)->mesh.isSet(), "typing a node coordinate made no mesh");
+    QCOMPARE(p->object(box)->mesh.preset, QStringLiteral("custom"));
+    QVERIFY(near(canvas->warpNodePosition().x(), 70));
+    nodeY = spin("Node Y");
+    QVERIFY(nodeY);
+    nodeY->setValue(shown(130));
+    nodeY->editingFinished();
+    QVERIFY2(nearPoint(canvas->warpNodePosition(), QPointF(70, 130)),
+             qPrintable(QStringLiteral("typed node landed at %1, %2")
+                            .arg(canvas->warpNodePosition().x())
+                            .arg(canvas->warpNodePosition().y())));
+
+    // And it is the node the hand last touched, not always the first: the
+    // press remembers it where `m_dragMeshNode` did not.
+    const QPointF movedNodeZero = p->object(box)->mesh.points.at(0);
+    // A 2 x 2 mesh is two *cells* each way, so 3 x 3 = 9 control points row by
+    // row, and the last of them is the box's bottom-right corner: 180, 140 for
+    // a 100,100 80x40 box.
+    QCOMPARE(p->object(box)->mesh.pointCount(), 9);
+    canvas->setWarpNode(8);
+    QCOMPARE(canvas->warpNode(), 8);
+    QApplication::processEvents();
+    nodeX = spin("Node X");
+    nodeY = spin("Node Y");
+    QVERIFY(nodeX && nodeY);
+    QVERIFY2(near(nodeX->value(), shown(180)) && near(nodeY->value(), shown(140)),
+             qPrintable(QStringLiteral("node 8 reads %1, %2")
+                            .arg(nodeX->value())
+                            .arg(nodeY->value())));
+    nodeX->setValue(shown(150));
+    nodeX->editingFinished();
+    QVERIFY(near(canvas->warpNodePosition().x(), 150));
+    // And moving node 8 left node 0 exactly where the earlier edit put it —
+    // these are per-node coordinates, not one pair for the whole mesh.
+    QCOMPARE(p->object(box)->mesh.points.at(0), movedNodeZero);
+
+    // --- §9.31: three fields in front of four points they could not reach ---
+    canvas->setSelection({box});
+    chooseTool(&w, QStringLiteral("connection-point"));
+    QCOMPARE(bar->windowTitle(), QStringLiteral("Connection Point"));
+    QCOMPARE(canvas->pointIndex(), -1); // nothing clicked: the state the census saw
+    QDoubleSpinBox *pointX = spin("Point X");
+    QDoubleSpinBox *pointY = spin("Point Y");
+    QComboBox *direction = combo("Direction");
+    QVERIFY2(pointX && pointY && direction,
+             "§9.31's three fields are still dead with no point clicked");
+
+    const int points = p->connectionPointsOf(box).size();
+    QVERIFY2(points > 0, "a shape has no connection points to edit");
+    pointX->setValue(25);
+    pointX->editingFinished();
+    QCOMPARE(p->connectionPointsOf(box).size(), points); // edited, not added
+    QVERIFY(qAbs(p->connectionPointsOf(box).at(0).x - 0.25) < 0.001);
+    direction = combo("Direction");
+    QVERIFY(direction);
+    direction->setCurrentIndex(int(Content::PointDirection::Up));
+    Q_EMIT direction->activated(direction->currentIndex());
+    QCOMPARE(p->connectionPointsOf(box).at(0).direction, Content::PointDirection::Up);
+
+    // --- §9.8: Orientation turns the guides that are selected --------------
+    canvas->setSelection({});
+    chooseTool(&w, QStringLiteral("guide"));
+    const QString guide = p->addGuide(Qt::Horizontal, 150);
+    canvas->setGuideSelection({guide});
+    QCOMPARE(bar->windowTitle(), QStringLiteral("Guide"));
+    QToolButton *orientation = toolButton("Orientation");
+    QVERIFY2(orientation, "§9.8's Orientation is not live with a guide selected");
+    QVERIFY(!orientation->isChecked()); // horizontal
+    orientation->setChecked(true);
+    QCOMPARE(p->guide(guide)->orientation, Qt::Vertical);
+    // The position comes across, so the Position field beside it still reads
+    // the same number.
+    QCOMPARE(p->guide(guide)->position, 150.0);
+    canvas->setGuideSelection({});
+
+    // --- §9.2: Object Style and Text Wrap ----------------------------------
+    chooseTool(&w, QStringLiteral("pointer"));
+    canvas->setSelection({box});
+    QCOMPARE(bar->windowTitle(), QStringLiteral("Pointer — one object selected"));
+    QVERIFY2(toolButton("Text Wrap"), "§9.2's Text Wrap does not reach §14.9");
+    QListWidget *styles = list("Object Style");
+    QVERIFY2(styles, "§9.2's Object Style gallery is not live");
+    QVERIFY2(styles->count() > 0, "the Object Style gallery is empty");
+    // It lists the Styles panel's presets, and clicking one applies it.
+    const QString style = styles->item(0)->data(Qt::UserRole).toString();
+    QVERIFY(!style.isEmpty());
+    Q_EMIT styles->itemClicked(styles->item(0));
+    QCOMPARE(p->object(box)->objectStyle, style);
+
+    // --- §9.16: Photo Border and Save as Frame Shape -----------------------
+    const QString frame = scene.pictureFrame(QRectF(300, 300, 160, 120));
+    canvas->setSelection({frame});
+    QCOMPARE(bar->windowTitle(), QStringLiteral("Picture Frame"));
+    QListWidget *borders = list("Photo Border");
+    QVERIFY2(borders, "§9.16's Photo Border gallery is not live");
+    // None, then the installed photo-based borders — `Pic::borderTextures()`,
+    // which the Line panel already picks from.
+    QCOMPARE(borders->count(), Pic::borderTextures().size() + 1);
+    QCOMPARE(borders->item(0)->text(), QStringLiteral("None"));
+    QVERIFY(p->object(frame)->border.isNone());
+    borders->setCurrentRow(1);
+    QVERIFY2(p->object(frame)->border.isSet(),
+             "picking a border left the frame with none");
+    QCOMPARE(p->object(frame)->border.name, borders->item(1)->data(Qt::UserRole).toString());
+    // A border being given a design is given a colour, or it would draw
+    // nothing — the same rule the Line panel applies.
+    QVERIFY(p->object(frame)->border.colour.isSet());
+    // Save as Frame Shape asks for a name, so this is as far as a test goes
+    // without driving a modal: that the row claims it rather than disabling it.
+    QVERIFY2(toolButton("Save as Frame Shape"), "§9.16's Save as Frame Shape is not live");
 }
 
 void TestWindow::theClipboardCutsCopiesAndPastesObjects()
