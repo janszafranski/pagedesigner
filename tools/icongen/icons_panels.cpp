@@ -1,4 +1,4 @@
-// Studio tab strip: one icon per panel (§11.1, §11.4). 21 of them.
+// Studio tab strip: one icon per panel (§11.1, §11.4). 22 of them.
 //
 // A tab icon has to read at 16px beside its label and also alone, because the
 // strip drops to icon-only below 240px (§11.2). Each one depicts the panel's
@@ -85,6 +85,11 @@ void addPanels(Table& t)
     I(t, "panel-images", "Images", "Every picture in the publication, linked or embedded.",
       {r("b", 1.6, 3.5, 9.5, 8, 0.5), p("bf", "M2.6 10.5 5 7.4l1.8 2.2 1.3-1.5 1.6 2.4z"),
        r("af", 11.1, 6, 3.3, 7, 0.5)});
+
+    I(t, "panel-story", "Story", "The whole story as flowing text, whatever frames show it.",
+      {r("b", 2.5, 1.6, 11, 12.8, 0.5), l("b", 4.6, 4.6, 11.4, 4.6),
+       l("b", 4.6, 7, 11.4, 7), l("b", 4.6, 9.4, 11.4, 9.4),
+       l("a", 4.6, 11.8, 8.6, 11.8, STROKE(1.6))});
 
     I(t, "panel-assets", "Assets", "Pictures, graphics, backgrounds, frames and styles by pack.",
       {r("b", 1.6, 4.5, 12.8, 9.5, 0.5), p("b", "M1.6 4.5V2.5h5l1.2 2"),

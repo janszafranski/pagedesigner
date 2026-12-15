@@ -71,7 +71,7 @@ CanvasView::CanvasView(QWidget *parent)
 {
     setFocusPolicy(Qt::StrongFocus);
     viewport()->setMouseTracking(true);
-    m_text = new TextEditor(this);
+    m_text = new TextEditor(this, this);
     connect(m_text, &TextEditor::changed, this, &CanvasView::textEditingChanged);
     setMinimumSize(Tokens::px(QStringLiteral("region-canvas-min-w"), 320),
                    Tokens::px(QStringLiteral("region-canvas-min-h"), 240));
@@ -2435,6 +2435,65 @@ void CanvasView::leaveEvent(QEvent *event)
 }
 
 // ------------------------------------------------------------ text editing
+
+// ------------------------------------------- the page, as the caret sees it ---
+// `TextEditorHost`. The five answers that are about the page specifically; the
+// Story Editor's galley answers the same five about one tall column, and that
+// difference is the whole of UI spec §14.5.
+
+const Text::Result *CanvasView::storyFlow(const QString &storyId) const
+{
+    if (!m_publication || storyId.isEmpty())
+        return nullptr;
+    return &m_publication->layoutFor(storyId);
+}
+
+QString CanvasView::storyFrameAt(const QString &storyId, const QPointF &pagePoint) const
+{
+    const Text::Story *story = m_publication ? m_publication->story(storyId) : nullptr;
+    if (!story)
+        return {};
+    for (const QString &frameId : story->frames) {
+        const PageObject *frame = m_publication->object(frameId);
+        if (frame && frame->box.normalized().contains(pagePoint))
+            return frameId;
+    }
+    return {};
+}
+
+void CanvasView::revealStoryCaret(const QString &storyId, const Text::Caret &caret)
+{
+    if (!m_publication || storyId.isEmpty())
+        return;
+    const Text::Result &laid = m_publication->layoutFor(storyId);
+    QString frameId;
+    const QRectF rect = Text::caretRect(laid, caret, &frameId);
+    if (rect.isEmpty() || frameId.isEmpty())
+        return;
+
+    // The caret may have walked into a frame on another page. Following it is
+    // the whole value of a story that spans pages, so the canvas goes there.
+    const Doc::Publication::FrameSite site = m_publication->frameSite(frameId);
+    if (site.found && site.page >= 0 && site.page != m_publication->currentPageIndex())
+        m_publication->setCurrentPageIndex(site.page);
+
+    const QPointF at = toViewport(rect.center());
+    const QRect view = viewport()->rect().adjusted(24, 24, -24, -24);
+    if (!view.contains(at.toPoint()))
+        centreOn(rect.center());
+}
+
+void CanvasView::repaintStory()
+{
+    viewport()->update();
+}
+
+int CanvasView::storyPageStep() const
+{
+    // A screenful, counted in lines, which is what a page key means in a
+    // document whose pages are not the same thing as the viewport.
+    return qMax(1, int(viewport()->height() / qMax(1.0, scale()) / 14.0));
+}
 
 void CanvasView::beginTextEdit(const QString &id)
 {

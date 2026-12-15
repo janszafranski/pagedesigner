@@ -33,6 +33,7 @@
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
+#include "StoryEditor.h"
 #include "StudioDock.h"
 
 #include <QAction>
@@ -1383,7 +1384,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Spell Check"))
             return button([this] { TextDialogs::spellCheck(this, m_canvas); });
         if (label == QLatin1String("Edit Story"))
-            return button([this] { TextDialogs::editStory(this, m_canvas); });
+            return button([this] { editStory(); });
         if (label == QLatin1String("Text Wrap")) {
             return button([this] {
                 TextDialogs::textWrap(this, m_publication, m_undo, m_canvas->selection());
@@ -2708,6 +2709,11 @@ void MainWindow::buildBottomDock()
             } else if (name == QLatin1String("Charts")) {
                 m_chartsPanel = new ChartsPanel(tabs);
                 built = m_chartsPanel;
+            } else if (name == QLatin1String("Story")) {
+                m_storyPanel = new StoryPanel(tabs);
+                connect(m_storyPanel, &StoryPanel::openRequested, this,
+                        [this](const QString &, const Text::Caret &) { editStory(); });
+                built = m_storyPanel;
             }
             if (!built) {
                 // A panel no phase has built yet: the specified controls,
@@ -4368,6 +4374,50 @@ int MainWindow::fillWithPlaceholderText()
     return filled;
 }
 
+StoryEditorWindow *MainWindow::storyEditorWindow() const
+{
+    // Out of line, and it has to be: `QPointer<T>::operator T*` instantiates a
+    // `static_cast` that needs the whole type, and the other five translation
+    // units that include this header have no reason to see StoryEditor.h.
+    return m_storyEditor;
+}
+
+StoryEditorWindow *MainWindow::editStory()
+{
+    if (!m_publication || !m_canvas)
+        return nullptr;
+
+    // Which story, in the order a person means it: the caret says which story,
+    // a selected frame only says which frame. Same precedence §8 gives the
+    // context toolbars, and the same precedence the Story panel reads.
+    QString storyId;
+    Text::Caret at;
+    if (TextEditor *text = m_canvas->textEditor(); text && text->isActive()) {
+        storyId = text->storyId();
+        at = text->caret();
+    } else {
+        for (const QString &id : m_canvas->selection()) {
+            const Doc::PageObject *object = m_publication->object(id);
+            if (object && !object->storyId.isEmpty() && m_publication->story(object->storyId)) {
+                storyId = object->storyId;
+                break;
+            }
+        }
+    }
+    if (storyId.isEmpty()) {
+        showHint(QStringLiteral("Select a text frame, or put the caret in some text, then "
+                                "Edit Story."));
+        return nullptr;
+    }
+
+    if (!m_storyEditor) {
+        m_storyEditor = new StoryEditorWindow(this);
+        m_storyEditor->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_storyEditor->open(m_publication, m_undo, storyId, at);
+    return m_storyEditor;
+}
+
 int MainWindow::linkSelectedFrames()
 {
     if (!m_publication || !m_undo || !m_canvas)
@@ -4836,7 +4886,7 @@ void MainWindow::connectTextActions()
     wire(QStringLiteral("text.word-count"), [this] { TextDialogs::wordCount(this, m_canvas); });
     wire(QStringLiteral("text.fill-with-placeholder-text"),
          [this] { fillWithPlaceholderText(); });
-    wire(QStringLiteral("text.edit-story"), [this] { TextDialogs::editStory(this, m_canvas); });
+    wire(QStringLiteral("text.edit-story"), [this] { editStory(); });
 
     // Spell as You Type is a toggle, and it is the Text menu's rather than
     // the View menu's: it changes what is checked, not what is drawn.
@@ -4967,7 +5017,7 @@ void MainWindow::connectTextActions()
         // search state that could disagree with the first.
         TextDialogs::findAndReplace(this, m_canvas);
     });
-    wire(QStringLiteral("edit.edit-story"), [this] { TextDialogs::editStory(this, m_canvas); });
+    wire(QStringLiteral("edit.edit-story"), [this] { editStory(); });
 
     // The clipboard, with a caret in text, is the text's clipboard.
     for (const QString &id : {QStringLiteral("edit.cut"), QStringLiteral("edit.copy"),
@@ -5191,7 +5241,7 @@ void MainWindow::refreshTextActions()
         "format.align-left", "format.align-centre", "format.align-right", "format.justify",
         "format.case.sentence", "format.case.lower", "format.case.upper", "format.case.title",
         "format.case.toggle", "format.case.small-caps", "text.lock-to-baseline",
-        "text.hyphenation", "text.edit-story", "edit.edit-story",
+        "text.hyphenation",
         "insert.special-character.em-dash", "insert.special-character.en-dash",
         "insert.special-character.non-breaking-space",
         "insert.special-character.non-breaking-hyphen",
@@ -5211,6 +5261,13 @@ void MainWindow::refreshTextActions()
         "text.path-text.none", "text.path-text.straight", "text.path-text.top-circle",
         "text.path-text.bottom-circle", "text.path-text.freehand", "text.path-text.curved",
         "text.unlink-frame", "text.fill-with-placeholder-text", "insert.placeholder-text",
+        // §14.5 is "opened from §9.11, Edit ▸ Edit Story", and §9.11 is a
+        // *selection* row — its Edit Story control is `selectionOnly`. So a
+        // selected text frame is enough, and requiring a caret (which these two
+        // did until JAN-683) made the menu disagree with the specification and
+        // with the button beside it. `textFrameTargets()` reads the caret first
+        // and falls back to the selection, which is the same order again.
+        "text.edit-story", "edit.edit-story",
     };
     for (const char *id : needFrame)
         if (QAction *a = m_actions.value(QString::fromLatin1(id)))
@@ -5372,6 +5429,8 @@ void MainWindow::adopt(Doc::Publication *publication)
         m_chartsPanel->setCanvas(m_canvas);
         m_chartsPanel->setPublication(m_publication, m_undo);
     }
+    if (m_storyPanel)
+        m_storyPanel->follow(m_canvas);
     for (TextPanel *panel : {static_cast<TextPanel *>(m_characterPanel),
                              static_cast<TextPanel *>(m_paragraphPanel),
                              static_cast<TextPanel *>(m_textStylesPanel),

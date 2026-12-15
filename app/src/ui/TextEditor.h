@@ -10,9 +10,49 @@
 
 #include <functional>
 
+namespace Doc {
+class UndoStack;
+}
+
 class CanvasView;
 class QKeyEvent;
 class QPainter;
+
+/** The surface a caret is editing on, as the caret needs to see it.
+ *
+ *  Added for UI spec §14.5. The Story Editor edits the same stories the page
+ *  does — same caret, same undo entries, same AutoCorrect, same styles — and
+ *  differs in exactly one thing: the **flow** the caret walks. On the page
+ *  that is the publication's chain of frames; in the Story Editor it is one
+ *  synthetic column the height of the whole story, which is what §14.5's
+ *  *"independent of the frames showing it"* means when written down.
+ *
+ *  Everything else in `TextEditor` is a statement about positions in a story,
+ *  and a story position does not know what is showing it. So the two surfaces
+ *  answer these seven questions differently and share the other nine hundred
+ *  lines, rather than the Story Editor growing a second caret that would then
+ *  have to be kept in step with this one. */
+class TextEditorHost
+{
+public:
+    virtual ~TextEditorHost() = default;
+
+    virtual Doc::Publication *publication() const = 0;
+    virtual Doc::UndoStack *undoStack() const = 0;
+    /** The flow @a storyId is laid out into on this surface, or null when
+     *  there is none to walk. */
+    virtual const Text::Result *storyFlow(const QString &storyId) const = 0;
+    /** The frame of @a storyId under @a point, in this surface's own
+     *  coordinates, or empty when the point is outside the text. */
+    virtual QString storyFrameAt(const QString &storyId, const QPointF &point) const = 0;
+    /** Bring @a caret into view — which on the page means going to the frame's
+     *  page first. */
+    virtual void revealStoryCaret(const QString &storyId, const Text::Caret &caret) = 0;
+    virtual void repaintStory() = 0;
+    /** How many lines Page Up and Page Down move: a screenful of this
+     *  surface. */
+    virtual int storyPageStep() const = 0;
+};
 
 /** Editing text on the page: the caret, the selection, and every operation
  *  that changes a story (parity E, "Editing on the page: caret, selection,
@@ -37,12 +77,20 @@ class TextEditor : public QObject
     Q_OBJECT
 
 public:
-    explicit TextEditor(CanvasView *canvas);
+    explicit TextEditor(TextEditorHost *host, QObject *parent = nullptr);
 
     /** Start editing the story @a frameId shows, with the caret at its end.
      *  Returns false for an object that holds no story a person may type in —
      *  a page-number field, a locked frame. */
     bool begin(const QString &frameId);
+    /** Start editing @a storyId itself, with the caret at @a at.
+     *
+     *  The frame-less way in, for §14.5: the Story Editor is handed a story
+     *  and has no opinion about which frames are showing it — that is the row
+     *  the whole window exists for. @a frameId is remembered only so that the
+     *  context toolbar has something to name. */
+    bool beginStory(const QString &storyId, const Text::Caret &at = {},
+                    const QString &frameId = {});
     /** Finish, sealing the undo entry. */
     void end();
     bool isActive() const { return !m_storyId.isEmpty(); }
@@ -132,6 +180,11 @@ public:
     void paintBehind(QPainter &p, const Render::Options &options, int pageIndex) const;
     void paintOver(QPainter &p, const Render::Options &options, int pageIndex) const;
 
+    /** The flow the caret is walking — the host's, so the Story Editor's
+     *  galley and the page's frame chain read the same way. Public because
+     *  the Story Editor paints it. */
+    const Text::Result *result() const;
+
 Q_SIGNALS:
     /** The caret or the selection moved, or the text changed. The window's
      *  panels and context toolbar follow this. */
@@ -140,7 +193,6 @@ Q_SIGNALS:
 private:
     Doc::Publication *publication() const;
     const Text::Story *story() const;
-    const Text::Result *result() const;
     /** Run @a edit on a copy of the story and push it, as one undo entry
      *  merged under @a mergeKey. */
     void edit(const std::function<Text::Caret(Text::Story &)> &edit, const QString &what,
@@ -152,7 +204,7 @@ private:
      *  auto-flowing frames, anchored objects. */
     void afterChange();
 
-    CanvasView *m_canvas = nullptr;
+    TextEditorHost *m_host = nullptr;
     QString m_frameId;
     QString m_storyId;
     Text::Caret m_caret;

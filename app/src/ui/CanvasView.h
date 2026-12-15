@@ -5,6 +5,7 @@
 // QPointer<Doc::UndoStack> needs the whole type, not a forward declaration.
 #include "../doc/UndoStack.h"
 #include "../text/SpellChecker.h"
+#include "TextEditor.h"
 
 #include <QAbstractScrollArea>
 #include <QHash>
@@ -16,7 +17,6 @@
 #include <memory>
 #include <optional>
 
-class TextEditor;
 
 /** The canvas: the page, the pasteboard around it, and everything on them.
  *
@@ -31,7 +31,7 @@ class TextEditor;
  *  Placement is a page and that offset; `toViewport()` and `toScene()` are the
  *  only two places that know about the zoom.
  */
-class CanvasView : public QAbstractScrollArea
+class CanvasView : public QAbstractScrollArea, public TextEditorHost
 {
     Q_OBJECT
 
@@ -39,8 +39,10 @@ public:
     explicit CanvasView(QWidget *parent = nullptr);
 
     void setPublication(Doc::Publication *publication, Doc::UndoStack *undo);
-    Doc::Publication *publication() const { return m_publication; }
-    Doc::UndoStack *undoStack() const { return m_undo; }
+    // The first two answers `TextEditorHost` wants; see the block beside
+    // `textEditor()` for the other five.
+    Doc::Publication *publication() const override { return m_publication; }
+    Doc::UndoStack *undoStack() const override { return m_undo; }
 
     // --- tools -----------------------------------------------------------
     /** The active tool, by its id in the Tools rail: "pointer", "pan",
@@ -508,6 +510,16 @@ public:
      *  them. The window's panels, menus and context toolbar drive the text
      *  through this. Never null. */
     TextEditor *textEditor() const { return m_text; }
+
+    // --- TextEditorHost: the page, as the caret sees it --------------------
+    // `publication()` and `undoStack()` above answer two of the seven; these
+    // are the five that are about the page specifically, and the Story
+    // Editor's galley answers the same five about one tall column.
+    const Text::Result *storyFlow(const QString &storyId) const override;
+    QString storyFrameAt(const QString &storyId, const QPointF &pagePoint) const override;
+    void revealStoryCaret(const QString &storyId, const Text::Caret &caret) override;
+    void repaintStory() override;
+    int storyPageStep() const override;
 
     /** Text ▸ Edit Wrap Outline: put handles on @a id's wrap outline so its
      *  nodes can be dragged. The wrap outline is not the object's shape and

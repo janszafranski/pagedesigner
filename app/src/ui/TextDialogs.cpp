@@ -26,7 +26,6 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -1046,81 +1045,6 @@ void wordCount(QWidget *parent, CanvasView *canvas)
     box.setWindowTitle(QStringLiteral("Word Count"));
     box.setText(body);
     box.exec();
-}
-
-bool editStory(QWidget *parent, CanvasView *canvas)
-{
-    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
-    TextEditor *text = canvas ? canvas->textEditor() : nullptr;
-    if (!publication || !text || !text->isActive()) {
-        QMessageBox::information(parent, QStringLiteral("Edit Story"),
-                                 QStringLiteral("Put the caret in some text first."));
-        return false;
-    }
-    const Text::Story *story = publication->story(text->storyId());
-    if (!story)
-        return false;
-
-    QDialog *dialog = makeDialog(parent, QStringLiteral("Edit Story"),
-                                 QStringLiteral("dialog:edit-story"));
-    auto *layout = new QVBoxLayout(dialog);
-    auto *edit = new QPlainTextEdit(story->plainText(), dialog);
-    edit->setObjectName(QStringLiteral("story:text"));
-    layout->addWidget(edit, 1);
-    auto *note = new QLabel(
-        QStringLiteral("This is the story as plain text. Rewriting it here keeps the "
-                       "paragraph styles of the paragraphs that are still there and gives "
-                       "any new ones the style of the one before."),
-        dialog);
-    note->setWordWrap(true);
-    layout->addWidget(note);
-    layout->addWidget(buttons(dialog));
-    dialog->resize(560, 560);
-
-    const bool accepted = dialog->exec() == QDialog::Accepted;
-    const QString written = edit->toPlainText();
-    dialog->deleteLater();
-    if (!accepted || written == story->plainText())
-        return false;
-
-    // Rebuilt paragraph by paragraph rather than replaced wholesale, so the
-    // styles and the local formatting of the paragraphs that did not change
-    // survive being edited through a plain-text box.
-    Text::Story updated = *story;
-    const QStringList lines = written.split(QLatin1Char('\n'));
-    QVector<Text::Paragraph> rebuilt;
-    for (int i = 0; i < lines.size(); ++i) {
-        Text::Paragraph paragraph;
-        if (i < story->paragraphCount()) {
-            paragraph = story->paragraphs.at(i);
-            if (paragraph.text != lines.at(i)) {
-                paragraph.text = lines.at(i);
-                paragraph.flatten();
-            }
-        } else {
-            if (!rebuilt.isEmpty()) {
-                paragraph.format = rebuilt.last().format;
-                paragraph.style = rebuilt.last().style;
-            }
-            paragraph.text = lines.at(i);
-        }
-        paragraph.normalise();
-        rebuilt.append(paragraph);
-    }
-    updated.paragraphs = rebuilt;
-    if (updated.paragraphs.isEmpty())
-        updated.paragraphs.append(Text::Paragraph());
-
-    Doc::UndoStack *undo = canvas->undoStack();
-    if (undo)
-        undo->begin();
-    publication->setStory(updated);
-    publication->applyAutofit(updated.id);
-    if (undo) {
-        undo->commit(QStringLiteral("Edit Story"));
-        undo->breakMerge();
-    }
-    return true;
 }
 
 bool anchorProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,

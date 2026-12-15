@@ -280,6 +280,12 @@ void addActions(Table& t)
        p("b", "M8 4.4c1.6-1.8 4.1-2 6.4-1.4V12.4c-2.3-.6-4.8-.4-6.4 1.4"),
        l("a", 8, 4.4, 8, 13.8)});
 
+    A(t, "act-open-in-story-editor", "Open in Story Editor",
+      "The whole story as flowing text, in §14.5's own window.",
+      {r("b", 1.6, 2.5, 8.5, 11, 0.5), l("b", 3.6, 5.4, 8.1, 5.4),
+       l("b", 3.6, 8, 8.1, 8), l("b", 3.6, 10.6, 6.4, 10.6),
+       p("a", "M10.6 8h3.8M12.4 6.2 14.4 8l-2 1.8")});
+
     A(t, "act-resource-manager", "Resource Manager",
       "The pictures and fonts this publication uses.",
       {r("b", 1.6, 2.5, 12.8, 11, 0.5), l("b", 1.6, 5.5, 14.4, 5.5),
