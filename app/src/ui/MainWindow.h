@@ -42,6 +42,8 @@ class PagesPanel;
 class PreflightPanel;
 class ParagraphPanel;
 class TextStylesPanel;
+class StoryEditorWindow;
+class StoryPanel;
 class TransformPanel;
 class Ruler;
 class RulerCorner;
@@ -140,6 +142,20 @@ public:
      *  Update command `X5` p. 165 describes as running the wizard again.
      *  Returns how many were rebuilt. Public because the test drives it. */
     int updateGeneratedText();
+
+    /** Edit ▸ Edit Story, Text ▸ Edit Story and §9.11's own button: UI spec
+     *  §14.5's Story Editor, on the story under the caret or in the selected
+     *  text frame.
+     *
+     *  One window, re-pointed at whichever story is asked for, rather than one
+     *  per story: a person editing a chapter wants the chapter, and a second
+     *  window onto a second story is a thing to arrange rather than a thing to
+     *  use. Returns null when nothing selected holds a story. Public because
+     *  the test drives it. */
+    StoryEditorWindow *editStory();
+    /** The window, or null when it has never been opened — the test's way of
+     *  asking whether Edit Story did anything without making one. */
+    StoryEditorWindow *storyEditorWindow() const;
 
     /** Arm the Format Painter with the formatting of the selection, or apply
      *  it when it is already armed. X9's painter carries object formatting
@@ -804,6 +820,17 @@ private:
     SchemesPanel *m_schemesPanel = nullptr;
     ChartDataPanel *m_chartDataPanel = nullptr;
     ChartsPanel *m_chartsPanel = nullptr;
+    /** §11.3's Story panel — the bottom dock's live galley onto whatever story
+     *  the caret is in. The same widget §14.5's window holds, because a
+     *  preview that laid the text out its own way would be a third answer to
+     *  "where does this line break". */
+    StoryPanel *m_storyPanel = nullptr;
+    /** §14.5's window, made on the first Edit Story and kept. A `QPointer`
+     *  because it is a top-level window the person may close, and a closed
+     *  one is deleted on close rather than hidden — a hidden window that is
+     *  still showing a story of a publication that has since been closed is
+     *  exactly the dangling the `QPointer` makes visible. */
+    QPointer<StoryEditorWindow> m_storyEditor;
 
     // --- section K's surfaces (`P9`) --------------------------------------
     AssetsPanel *m_assetsPanel = nullptr;

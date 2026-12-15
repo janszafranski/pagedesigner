@@ -14,7 +14,10 @@ class UndoStack;
 // The modal windows that belong to the text: §14.8's Text Frame Properties,
 // §14.9's Text Wrap, and the Character, Paragraph, Bullets and Numbering,
 // Tabs, Baseline Grid, Hyphenation, Spell Check, Find and Replace, Word Count
-// and Edit Story dialogs the Format and Text menus open.
+// dialogs the Format and Text menus open. Edit Story is no longer one of
+// them: it was a plain-text box, UI spec §14.5 specifies a window showing
+// the story as *flowing* text, and the two cannot be the same widget. It is
+// `StoryEditor.h` now, and `MainWindow::editStory()` is the way in.
 //
 // They sit beside Dialogs:: rather than inside it because they are about a
 // different subject, and each one needs the canvas — the caret is where the
@@ -66,10 +69,6 @@ bool findAndReplace(QWidget *parent, CanvasView *canvas);
 
 /** Text ▸ Word Count… */
 void wordCount(QWidget *parent, CanvasView *canvas);
-
-/** Text ▸ Edit Story… — the whole story as plain text in one box, for the
- *  times when editing it on the page is the slow way round. */
-bool editStory(QWidget *parent, CanvasView *canvas);
 
 /** Text ▸ Anchor Properties… */
 bool anchorProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,

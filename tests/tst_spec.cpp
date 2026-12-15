@@ -206,7 +206,7 @@ void TestSpec::everyToolsRailSlotHasAKeyAndAnIcon()
 void TestSpec::everyPanelHasATabIconAndControls()
 {
     const QJsonArray panels = spec_["dock"].toObject()["panels"].toArray();
-    QCOMPARE(panels.size(), 21);
+    QCOMPARE(panels.size(), 22);
     for (const QJsonValue& v : panels) {
         const QJsonObject p = v.toObject();
         QVERIFY2(iconNames_.contains(p["tabIcon"].toString()),

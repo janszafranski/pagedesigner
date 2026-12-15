@@ -269,6 +269,8 @@ set(APP_SOURCES
     src/ui/TextPanels.h
     src/ui/TextEditor.cpp
     src/ui/TextEditor.h
+    src/ui/StoryEditor.cpp
+    src/ui/StoryEditor.h
     src/ui/PictureDialogs.cpp
     src/ui/PictureDialogs.h
     src/ui/Render.cpp

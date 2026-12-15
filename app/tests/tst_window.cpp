@@ -16,6 +16,7 @@
 #include "ui/PanelCensus.h"
 #include "ui/PreflightPanel.h"
 #include "ui/PrintPreview.h"
+#include "ui/StoryEditor.h"
 #include "ui/StudioDock.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
@@ -219,6 +220,8 @@ private Q_SLOTS:
     void textFlowsThroughLinkedFramesAcrossPages();
     void typingInOneFrameReflowsTheNext();
     void theCaretWalksFromOneFrameToTheNext();
+    void theStoryEditorShowsOneStoryWhateverFramesShowIt();
+    void theStoryPanelIsTheBottomDocksWritePlusRow();
     void theStylePanelsFollowTheCaretAndWriteBack();
     void theFormatMenuFormatsTheCaret();
     void listsNumberThemselvesThroughTheMenu();
@@ -786,9 +789,9 @@ void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
 void TestWindow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 {
     // JAN-632, the half of JAN-617 the context rows left behind. Not "is the
-    // panel real" — `parityAsOwnNotesAreStillTrue` settles that for all 21,
+    // panel real" — `parityAsOwnNotesAreStillTrue` settles that for all 22,
     // and it is the coarser grain JAN-617 complained about — but "is each of
-    // the 208 controls *inside* them attached to anything".
+    // the 211 controls *inside* them attached to anything".
     //
     // A control is claimed only by `PanelCensus::wire`, which makes the
     // connection itself, so what is read here is the wiring and not a list
@@ -829,6 +832,12 @@ void TestWindow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // control is, so the lock cannot ride in on the four fields beside it.
         {QStringLiteral("transform"), {}},
         {QStringLiteral("align"), {}},
+        // JAN-683. The first panel to arrive already walked — its three
+        // controls were wired through `PanelCensus::wire` as they were built,
+        // which is what the census was always for and is cheaper than coming
+        // back for it. The 208 becomes 211 below for the same reason: this is
+        // a panel being counted for the first time, not three controls dying.
+        {QStringLiteral("story"), {}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -854,7 +863,7 @@ void TestWindow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     }
 
     // Everything else: wholly unwalked, and said so rather than counted as
-    // 208 inert controls, which would be a different and untrue claim.
+    // 211 inert controls, which would be a different and untrue claim.
     QStringList started;
     int remaining = 0;
     for (const UiSpec::Panel &panel : UiSpec::panels()) {
@@ -874,16 +883,21 @@ void TestWindow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
                             .arg(started.join(QStringLiteral("; ")))));
 
     // The headline, which has to be edited by hand as each panel lands — that
-    // is the point of writing it down. 58 of 208 walked, 57 of them live and
+    // is the point of writing it down. 61 of 211 walked, 60 of them live and
     // one inert: the Images panel's Filter, named in `walked` above.
     //
-    // `specified` and not `claimed` is what the 208 is reconciled against,
+    // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
+    // controls. Growth of the specified total is the one kind that is not a
+    // regression, and it has to be named or the next reader reads 208 becoming
+    // 211 as three controls appearing from nowhere.
+    //
+    // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
     // the same number. Reconciling the claims would have let an inert control
     // go missing from the arithmetic instead of showing up in it.
-    QCOMPARE(claimed, 57);
-    QCOMPARE(specified, 58);
-    QCOMPARE(specified + remaining, 208);
+    QCOMPARE(claimed, 60);
+    QCOMPARE(specified, 61);
+    QCOMPARE(specified + remaining, 211);
 }
 
 void TestWindow::parityAsOwnNotesAreStillTrue()
@@ -894,7 +908,7 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
     //
     // They wanted both. This is the audit, written as a test so the notes
     // cannot go stale again: every control the Standard and Attributes
-    // toolbars specify does something, every one of the 21 Studio panels is a
+    // toolbars specify does something, every one of the 22 Studio panels is a
     // real panel, every one of §13's eleven status segments is built and
     // live, and the tool feedback covers its fourth quarter.
     MainWindow w;
@@ -988,8 +1002,8 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
     QApplication::processEvents();
     QVERIFY(w.hintText().contains(QStringLiteral("not in this publication")));
 
-    // --- the Studio line: all 21 panels are real -------------------------
-    QCOMPARE(UiSpec::panels().size(), 21);
+    // --- the Studio line: all 22 panels are real -------------------------
+    QCOMPARE(UiSpec::panels().size(), 22);
     for (const UiSpec::Panel &panel : UiSpec::panels()) {
         QWidget *real = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(panel.id));
         QVERIFY2(real, qPrintable(panel.id));
@@ -1023,7 +1037,7 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
         if (item->objectName() == QStringLiteral("studio-panel:layers"))
             layersItem = item;
     }
-    QCOMPARE(panelItems, 21);
+    QCOMPARE(panelItems, 22);
     QVERIFY(layersItem && layersItem->isChecked());
 
     // Unticking it takes the panel's tab away; ticking it puts it back where
@@ -5004,6 +5018,154 @@ void TestWindow::typingInOneFrameReflowsTheNext()
     QCOMPARE(w.publication()->story(storyId)->paragraphCount(), 1);
 }
 
+void TestWindow::theStoryEditorShowsOneStoryWhateverFramesShowIt()
+{
+    // JAN-683, UI spec §14.5. The specification's own sentence is "the whole
+    // story as flowing text, independent of the frames showing it", and this
+    // case is that sentence turned into assertions: one column here where the
+    // page has three frames on two pages, every paragraph in it, and an edit
+    // made in the middle of it coming out of the *third* frame on the page.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(1) > 0);
+    p->setCurrentPageIndex(0);
+    const QString first = p->addTextFrame(QRectF(40, 40, 220, 70));
+    const QString second = p->addTextFrame(QRectF(300, 40, 220, 70));
+    // Taken while page 1 is still current: `Publication::object()` searches the
+    // *current* page, and the third frame is deliberately on the second one.
+    const QString storyId = p->object(first)->storyId;
+    p->setCurrentPageIndex(1);
+    const QString third = p->addTextFrame(QRectF(40, 40, 220, 400));
+    QVERIFY(p->linkFrames(first, second));
+    QVERIFY(p->linkFrames(second, third));
+    {
+        // Long enough to reach the third frame: two 220×70 frames hold about
+        // ten lines between them, and the point of the case is a story that
+        // genuinely spans pages.
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(4, 6, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        p->setStory(story);
+    }
+    QCOMPARE(p->story(storyId)->frameCount(), 3);
+    QVERIFY(p->story(storyId)->paragraphCount() >= 4);
+
+    // The route a person has: select the frame, Edit ▸ Edit Story. Back on
+    // page 1, because that is where the frame being selected is.
+    p->setCurrentPageIndex(0);
+    QApplication::processEvents();
+    w.canvas()->setSelection({first});
+    QApplication::processEvents();
+    QAction *open = w.action(QStringLiteral("edit.edit-story"));
+    QVERIFY(open);
+    open->trigger();
+    QApplication::processEvents();
+
+    StoryEditorWindow *editor = w.storyEditorWindow();
+    QVERIFY2(editor, "Edit ▸ Edit Story must open §14.5's window");
+    QCOMPARE(editor->windowTitle(), QStringLiteral("Story Editor"));
+    QVERIFY(editor->isVisible());
+    StoryGalley *galley = editor->galley();
+    QVERIFY(galley);
+    QCOMPARE(galley->storyId(), storyId);
+
+    // --- independent of the frames showing it ----------------------------
+    // Three frames on the page; one column in here, and every paragraph of the
+    // story is in that one column. Those two statements together are the row.
+    QCOMPARE(p->layoutFor(storyId).frames.size(), 3);
+    QCOMPARE(galley->flow().frames.size(), 1);
+    const Text::FrameResult *column = galley->flow().frame(StoryGalley::columnId());
+    QVERIFY(column);
+    QCOMPARE(column->from, p->story(storyId)->begin());
+    QCOMPARE(column->to, p->story(storyId)->end());
+    QVERIFY2(!galley->flow().overflows,
+             "the galley is a column the height of the story, so it cannot overflow");
+
+    // The page's own flow still ends in the third frame, which is the half of
+    // "independent" that is easy to break: a galley that quietly re-laid the
+    // publication would show up here.
+    const Text::FrameResult *onPage = p->layoutFor(storyId).frame(third);
+    QVERIFY(onPage);
+    QVERIFY2(!onPage->lines.isEmpty(), "the story should reach the third frame on the page");
+    const Text::Caret startedAt = onPage->from;
+
+    // --- the round trip is not a step ------------------------------------
+    // Type into the *first* paragraph in the galley. Nothing is written back
+    // on close because nothing was held back: the keystroke goes into the
+    // publication's story, and the page's third frame reflows for it.
+    galley->textEditor()->setCaret(Text::Caret{0, 0});
+    QTest::keyClicks(galley, QStringLiteral("Preface. "));
+    QApplication::processEvents();
+
+    QVERIFY2(p->story(storyId)->paragraphs.at(0).text.startsWith(QStringLiteral("Preface. ")),
+             "typing in the galley must write through to the publication's story");
+    const Text::FrameResult *after = p->layoutFor(storyId).frame(third);
+    QVERIFY(after);
+    QVERIFY2(after->from != startedAt,
+             "nine characters in the first paragraph must reflow the third frame");
+
+    // And it is one undo entry's worth of ordinary history, not a dialog's
+    // commit: Undo puts the text back and leaves the window open.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(!p->story(storyId)->paragraphs.at(0).text.startsWith(QStringLiteral("Preface. ")));
+    QVERIFY(editor->isVisible());
+}
+
+void TestWindow::theStoryPanelIsTheBottomDocksWritePlusRow()
+{
+    // JAN-683. §2.2's token note has said since `P1` that the bottom dock
+    // "hosts Chart Data and the WritePlus preview", and until §14.5 landed
+    // there was nothing for the second half of that to mean. The panel is the
+    // *same* galley as the window — asserted here by driving it, because a
+    // second galley that laid the text out its own way would pass a test that
+    // only checked the tab exists.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *panel = w.findChild<StoryPanel *>();
+    QVERIFY2(panel, "§11.1's Publication group must carry a Story tab");
+    QVERIFY(panel->galley());
+    // Nothing selected and no caret: nothing to show, and it says so by being
+    // empty rather than by holding the last story it saw.
+    QVERIFY(panel->galley()->storyId().isEmpty());
+
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(40, 40, 300, 160));
+    const QString storyId = p->object(frame)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("A sentence to glance at."));
+        p->setStory(story);
+    }
+
+    // A selected text frame says which frame; a caret says which story. The
+    // panel reads them in that order, the same way §8 orders the context rows.
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(panel->galley()->storyId(), storyId);
+
+    // The three controls §11.3 specifies are the three the census counted — and
+    // Open in Story Editor really does open §14.5 on the same story.
+    QCOMPARE(PanelCensus::unclaimedLabels(&w, QStringLiteral("story")), QStringList());
+    auto *openButton = w.findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("story"), QStringLiteral("Open in Story Editor")));
+    QVERIFY(openButton);
+    QVERIFY(openButton->isEnabled());
+    openButton->click();
+    QApplication::processEvents();
+    QVERIFY(w.storyEditorWindow());
+    QCOMPARE(w.storyEditorWindow()->galley()->storyId(), storyId);
+}
+
 void TestWindow::theCaretWalksFromOneFrameToTheNext()
 {
     MainWindow w;
@@ -5927,7 +6089,7 @@ struct Scene
 void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
 {
     // JAN-617. `parityAsOwnNotesAreStillTrue` above proves §4 and §5 and that
-    // all 21 Studio panels are real panels. Neither statement reaches §8-§10 —
+    // all 22 Studio panels are real panels. Neither statement reaches §8-§10 —
     // the 35 tool and selection states of the context toolbar, 430 controls
     // (`counts.contextControls` in the specification, which is the 495 entries
     // of §9 less its 65 separators) — and that is the window's primary control

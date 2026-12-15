@@ -208,7 +208,7 @@
       "size": "148 h",
       "resizable": "96 – 50% of canvas",
       "collapsible": "yes → 12 grip",
-      "notes": "hosts Chart Data and the WritePlus preview"
+      "notes": "hosts Chart Data, Charts, Images and Story — Story is the WritePlus row, the same galley §14.5 holds (JAN-683)"
     },
     {
       "region": "Status bar",
@@ -10794,7 +10794,8 @@
         "tabs": [
           "Chart Data",
           "Charts",
-          "Images"
+          "Images",
+          "Story"
         ],
         "default": "collapsed"
       }
@@ -12455,6 +12456,37 @@
         ]
       },
       {
+        "name": "Story",
+        "id": "story",
+        "placement": "bottom dock",
+        "tabIcon": "panel-story",
+        "controls": [
+          {
+            "label": "Story",
+            "type": "compound",
+            "count": 1,
+            "values": "the story as one flowing column, with the caret, the selection and typing in it; laid out by the same `Text::layout()` the page uses, so the two cannot disagree about where a word breaks",
+            "icons": []
+          },
+          {
+            "label": "Open in Story Editor",
+            "type": "btn",
+            "count": 1,
+            "values": "§14.5, on the same story and the same caret",
+            "icons": [
+              "act-open-in-story-editor"
+            ]
+          },
+          {
+            "label": "Zoom",
+            "type": "drop",
+            "count": 1,
+            "values": "75%, 100%, 125%, 150%, 200%",
+            "icons": []
+          }
+        ]
+      },
+      {
         "name": "Assets",
         "id": "assets",
         "placement": "group 4, 420px",
@@ -12648,8 +12680,8 @@
     ]
   },
   "panelCounts": {
-    "panels": 21,
-    "panelControls": 208
+    "panels": 22,
+    "panelControls": 211
   },
   "statusBar": [
     {
@@ -12908,9 +12940,9 @@
     {
       "section": "14.5",
       "window": "Story Editor",
-      "openedFrom": "§9.11, Edit ▸ Edit Story",
+      "openedFrom": "§9.11, Edit ▸ Edit Story `[Ctrl+Shift+W]`, the Story panel",
       "phase": "P3",
-      "shape": "the whole story as flowing text, independent of the frames showing it"
+      "shape": "the whole story as flowing text, independent of the frames showing it: one synthetic column the height of the story in place of the publication’s frame chain, laid out by the same `Text::layout()` the page calls. A paragraph style box, bold / italic / underline, a zoom and a readout of how many words, paragraphs, frames and pages the story runs to. Edits are the publication’s own — there is nothing to write back, because every keystroke goes through the same `TextEditor` and the linked frames reflow live (JAN-683)"
     },
     {
       "section": "14.6",
@@ -13170,6 +13202,6 @@
     "contextToolbars": 35,
     "contextControls": 430,
     "toolsRailSlots": 19,
-    "iconsNamed": 402
+    "iconsNamed": 404
   }
 }

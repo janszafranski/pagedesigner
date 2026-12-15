@@ -310,6 +310,7 @@
   <file>panel-chart-data.svg</file>
   <file>panel-charts.svg</file>
   <file>panel-images.svg</file>
+  <file>panel-story.svg</file>
   <file>panel-assets.svg</file>
   <file>panel-gallery.svg</file>
   <file>panel-how-to.svg</file>
@@ -369,6 +370,7 @@
   <file>act-send-left.svg</file>
   <file>act-send-right.svg</file>
   <file>act-open-user-guide.svg</file>
+  <file>act-open-in-story-editor.svg</file>
   <file>act-resource-manager.svg</file>
   <file>act-anchor-properties.svg</file>
   <file>act-merge-fields.svg</file>

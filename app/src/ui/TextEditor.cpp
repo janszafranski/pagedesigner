@@ -3,7 +3,6 @@
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
 #include "../text/SpellChecker.h"
-#include "CanvasView.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -48,23 +47,23 @@ int wordEnd(const QString &text, int offset)
 
 } // namespace
 
-TextEditor::TextEditor(CanvasView *canvas)
-    : QObject(canvas)
-    , m_canvas(canvas)
+TextEditor::TextEditor(TextEditorHost *host, QObject *parent)
+    : QObject(parent)
+    , m_host(host)
 {
     // The caret blinks at the platform's own rate so it looks like every other
     // caret on the desktop.
     m_blink.setInterval(QApplication::cursorFlashTime() / 2);
     connect(&m_blink, &QTimer::timeout, this, [this] {
         m_blinkOn = !m_blinkOn;
-        if (m_canvas)
-            m_canvas->viewport()->update();
+        if (m_host)
+            m_host->repaintStory();
     });
 }
 
 Doc::Publication *TextEditor::publication() const
 {
-    return m_canvas ? m_canvas->publication() : nullptr;
+    return m_host ? m_host->publication() : nullptr;
 }
 
 const Text::Story *TextEditor::story() const
@@ -75,10 +74,9 @@ const Text::Story *TextEditor::story() const
 
 const Text::Result *TextEditor::result() const
 {
-    Doc::Publication *doc = publication();
-    if (!doc || m_storyId.isEmpty())
+    if (!m_host || m_storyId.isEmpty())
         return nullptr;
-    return &doc->layoutFor(m_storyId);
+    return m_host->storyFlow(m_storyId);
 }
 
 bool TextEditor::begin(const QString &frameId)
@@ -113,6 +111,26 @@ bool TextEditor::begin(const QString &frameId)
     return true;
 }
 
+bool TextEditor::beginStory(const QString &storyId, const Text::Caret &at, const QString &frameId)
+{
+    Doc::Publication *doc = publication();
+    const Text::Story *target = doc ? doc->story(storyId) : nullptr;
+    if (!target)
+        return false;
+    if (m_storyId != storyId)
+        end();
+
+    m_frameId = frameId;
+    m_storyId = storyId;
+    m_caret = target->clamp(at);
+    m_anchor = m_caret;
+    m_hasPending = false;
+    m_blinkOn = true;
+    m_blink.start();
+    Q_EMIT changed();
+    return true;
+}
+
 void TextEditor::end()
 {
     if (m_storyId.isEmpty())
@@ -121,8 +139,8 @@ void TextEditor::end()
     m_frameId.clear();
     m_hasPending = false;
     m_blink.stop();
-    if (m_canvas && m_canvas->undoStack())
-        m_canvas->undoStack()->breakMerge();
+    if (m_host && m_host->undoStack())
+        m_host->undoStack()->breakMerge();
     Q_EMIT changed();
 }
 
@@ -149,8 +167,8 @@ void TextEditor::setCaret(const Text::Caret &caret, bool extend)
     m_blinkOn = true;
     m_blink.start();
     revealCaret();
-    if (m_canvas)
-        m_canvas->viewport()->update();
+    if (m_host)
+        m_host->repaintStory();
     Q_EMIT changed();
 }
 
@@ -162,23 +180,14 @@ void TextEditor::setSelection(const Text::Range &range)
     m_anchor = story->clamp(range.from);
     m_caret = story->clamp(range.to);
     m_hasPending = false;
-    if (m_canvas)
-        m_canvas->viewport()->update();
+    if (m_host)
+        m_host->repaintStory();
     Q_EMIT changed();
 }
 
 QString TextEditor::frameAt(const QPointF &pagePoint) const
 {
-    Doc::Publication *doc = publication();
-    const Text::Story *story = this->story();
-    if (!doc || !story)
-        return {};
-    for (const QString &frameId : story->frames) {
-        const PageObject *frame = doc->object(frameId);
-        if (frame && frame->box.normalized().contains(pagePoint))
-            return frameId;
-    }
-    return {};
+    return m_host ? m_host->storyFrameAt(m_storyId, pagePoint) : QString();
 }
 
 bool TextEditor::clickAt(const QPointF &pagePoint, bool extend)
@@ -308,7 +317,7 @@ void TextEditor::edit(const std::function<Text::Caret(Text::Story &)> &body, con
     const Text::Story *current = story();
     if (!doc || !current)
         return;
-    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+    Doc::UndoStack *undo = m_host ? m_host->undoStack() : nullptr;
 
     Text::Story copy = *current;
     const Text::Caret after = body(copy);
@@ -326,8 +335,8 @@ void TextEditor::edit(const std::function<Text::Caret(Text::Story &)> &body, con
     m_blinkOn = true;
     m_blink.start();
     revealCaret();
-    if (m_canvas)
-        m_canvas->viewport()->update();
+    if (m_host)
+        m_host->repaintStory();
     Q_EMIT changed();
 }
 
@@ -494,7 +503,7 @@ bool TextEditor::defineStyleFromSelection(const QString &name, Text::StyleKind k
     style.character = shownCharFormat();
     style.character.charStyle.reset();
 
-    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+    Doc::UndoStack *undo = m_host ? m_host->undoStack() : nullptr;
     if (undo)
         undo->begin();
     Text::StyleSheet sheet = doc->textStyles();
@@ -563,7 +572,7 @@ bool TextEditor::updateStyleFromSelection(const QString &name)
     if (style.kind == Text::StyleKind::Paragraph)
         style.paragraph = shownParaFormat();
 
-    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+    Doc::UndoStack *undo = m_host ? m_host->undoStack() : nullptr;
     if (undo)
         undo->begin();
     Text::StyleSheet sheet = doc->textStyles();
@@ -793,8 +802,7 @@ bool TextEditor::keyPress(QKeyEvent *event)
             return true;
         // A screenful, counted in lines, which is what a page key means in a
         // document whose pages are not the same thing as the viewport.
-        const int lines = qMax(1, int(m_canvas->viewport()->height() / qMax(1.0, m_canvas->scale())
-                                      / 14.0));
+        const int lines = m_host ? qMax(1, m_host->storyPageStep()) : 1;
         setCaret(Text::caretLineStep(*laid, m_caret,
                                      event->key() == Qt::Key_PageDown ? lines : -lines),
                  shift);
@@ -956,28 +964,17 @@ bool TextEditor::keyPress(QKeyEvent *event)
 
 void TextEditor::revealCaret()
 {
-    Doc::Publication *doc = publication();
-    if (!doc || !m_canvas)
+    if (!m_host)
         return;
+    // Which frame the caret has walked into is a question about the flow, so
+    // it is answered here. *Going* there is a question about the surface —
+    // the page scrolls and changes page, the Story Editor's galley only
+    // scrolls — so that is the host's.
     const Text::Result *laid = result();
-    if (!laid)
-        return;
     QString frameId;
-    const QRectF rect = Text::caretRect(*laid, m_caret, &frameId);
-    if (rect.isEmpty() || frameId.isEmpty())
-        return;
-
-    // The caret may have walked into a frame on another page. Following it is
-    // the whole value of a story that spans pages, so the canvas goes there.
-    const Doc::Publication::FrameSite site = doc->frameSite(frameId);
-    if (site.found && site.page >= 0 && site.page != doc->currentPageIndex())
-        doc->setCurrentPageIndex(site.page);
-    m_frameId = frameId;
-
-    const QPointF at = m_canvas->toViewport(rect.center());
-    const QRect view = m_canvas->viewport()->rect().adjusted(24, 24, -24, -24);
-    if (!view.contains(at.toPoint()))
-        m_canvas->centreOn(rect.center());
+    if (laid && !Text::caretRect(*laid, m_caret, &frameId).isEmpty() && !frameId.isEmpty())
+        m_frameId = frameId;
+    m_host->revealStoryCaret(m_storyId, m_caret);
 }
 
 void TextEditor::paintBehind(QPainter &p, const Render::Options &options, int pageIndex) const

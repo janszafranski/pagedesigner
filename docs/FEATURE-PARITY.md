@@ -64,9 +64,9 @@ or the running model — `ctest` fails if one stops being true.
 > region metrics (§2), the menu bar item for item (§3), the Standard,
 > Attributes and Arrange toolbars (§4–§6), the Tools rail and its flyouts
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
-> the 21 Studio panels and the docking rules (§11–§12), and the status and
+> the 22 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (410: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, and `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**).
+> and `docs/ICONS.md` the icon set it names (412: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**, and `panel-story` with `act-open-in-story-editor` for §14.5's Story Editor and its panel, JAN-683).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
@@ -76,7 +76,7 @@ or the running model — `ctest` fails if one stops being true.
 `tst_window::parityAsOwnNotesAreStillTrue` is the audit, written as a test so
 they cannot go stale again. It asserts that every control the Standard,
 Attributes, Arrange and Publications toolbars specify has something behind it
-and carries no "— P6" tooltip; that every one of the 21 Studio panels is a
+and carries no "— P6" tooltip; that every one of the 22 Studio panels is a
 real panel and not the specification built and disabled; that every one of
 §13's eleven segments is built and live; and that the tool feedback covers all
 four of its quarters.
@@ -144,7 +144,7 @@ landed with `P9`.
       rather than in the dock, because three browsers each wanting 320-420px
       would make a 272px dock too wide for the canvas; and the layout is
       remembered, per the saved workspace layouts above.
-      <br>Section **M** audited it and ticked it: **all 21 panels are real
+      <br>Section **M** audited it and ticked it: **all 22 panels are real
       panels**, which the audit asserts by class rather than by whether a
       control happens to be enabled. It also built **View ▸ Studio**, which
       §3 specifies as a submenu and §11.2 relies on — one checkable item per
@@ -238,7 +238,7 @@ landed with `P9`.
 ### Studio panels
 
 Each has its entry in `docs/UI-SPEC.md` §11.3 and still needs its own test.
-The spec documents 21 panels; the eight below are the ones with a parity line
+The spec documents 22 panels; the nine below are the ones with a parity line
 of their own.
 
 | Panel | Phase | What it is for |
@@ -257,6 +257,7 @@ of their own.
 | Images | P5 | every picture in the publication: relink, embed, extract, report |
 | Gallery | P9 | ready-made logos, flashes, picture frames — a tab of group 4 |
 | How To | P9 | task-oriented help feed, with a Do It that runs the command — a tab of group 4 |
+| Story | P3 | the bottom dock's WritePlus row: the story under the caret as one flowing column, and the way to §14.5 (JAN-683) |
 
 ## B. Tools toolbar — complete tool list
 
@@ -510,6 +511,39 @@ pages, saves, reopens, and compares every line's start and baseline.
       Effects, and reopens the saved file with both still on it.
 - [x] **Text on a path**, with intelligent text fitting
 - [x] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
+- [x] **The Story Editor** (WritePlus) — §14.5: the whole story as flowing text,
+      independent of the frames showing it
+      <br>JAN-683, off the Serif forum register's top row. A story split across
+      five linked frames on four pages is one piece of writing, and §14.5 had
+      been a **specified row with nothing behind it** since `P3`: what Edit
+      Story opened was a `QPlainTextEdit` holding `Story::plainText()`, which
+      is not flowing text, shows no style, and — because writing a change back
+      `flatten()`ed the runs of every paragraph the person had touched — threw
+      away the local character formatting of the paragraph around a corrected
+      word. Lossy, and the opposite of the row.
+      <br>What it is now costs one new idea and no second text engine.
+      `Text::layout()` is a pure function of (story, frame rectangles,
+      options), so "independent of the frames showing it" is the **same call
+      with one synthetic column** the height of the whole story in place of the
+      publication's chain — same line breaking, same hyphenation, same styles,
+      same fonts, measured at the same fixed oversample. The caret is the page's
+      own: `TextEditorHost` is the seam, seven questions wide, and the galley
+      and the canvas answer it differently and share everything else, so typing,
+      selection, AutoCorrect, the clipboard, the styles and the undo merging are
+      one implementation rather than two that drift.
+      <br>Nothing is written back on close, because nothing was held back:
+      every keystroke goes through `Doc::Publication::setStory()`, the canvas
+      repaints on `changed()`, and the linked frames reflow live. The bottom
+      dock's **Story** panel is the same galley — §2.2's token note has said
+      since `P1` that the dock hosts "the WritePlus preview" and this is it,
+      the same widget and not a second one, because a preview that broke its
+      lines somewhere else would be a third answer to where a word breaks.
+      <br>`tst_window::theStoryEditorShowsOneStoryWhateverFramesShowIt` opens it
+      on a story flowing through three linked frames across two pages, asserts
+      the galley holds **one** column where the page holds three frames and
+      that every paragraph is in it, types into the middle of it, and checks
+      the **third frame's** text changed on the page — which is the round trip
+      and the reflow in one assertion.
 - [x] Text properties: font, size, weight, colour, case, tracking, **GPOS kerning** (X9 new feature), baseline shift, scale
 - [x] **OpenType features** — Format ▸ OpenType Features, §9.12's control 27
       <br>Section **M**. A `features` field on `Text::CharFormat`, applied in
@@ -1030,7 +1064,7 @@ owed" is a test rather than a claim.
 
 And `tst_window::parityAsOwnNotesAreStillTrue` is the audit section A's notes
 asked for, written as a test so they cannot go stale again: every toolbar
-control has something behind it and carries no phase tooltip, all 21 Studio
+control has something behind it and carries no phase tooltip, all 22 Studio
 panels are real panels, all eleven status segments are live, and the tool
 feedback covers its four quarters. It found eight faults; section **A** lists
 them and they are fixed.
