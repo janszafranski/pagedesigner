@@ -21,8 +21,12 @@ add_test(NAME resolver-not-forked
 # `metadata.repository` (JAN-609, JAN-618). The ref had the same hole one field
 # over (JAN-625), including the case that must not be "fixed": a `commit`
 # resolved against `metadata.branch` would report the tip of that branch as
-# landed work. Resolution cases only — no network, no credentials, under a
-# second — because both are chosen before any request goes out.
+# landed work. And none of it matters on a card the sweep never fetched: the
+# issue list route pages at 500 without saying so, the board passed 500, and
+# 97 git work products went unaudited and produced no rows at all, which reads
+# as a clean report (JAN-664). Resolution and paging cases only — no network,
+# no credentials, under a second — because all of it is decided before, or in
+# place of, any request going out.
 find_package(Python3 3.9 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME merge-audit-repo
