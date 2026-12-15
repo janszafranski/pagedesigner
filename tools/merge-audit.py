@@ -62,6 +62,12 @@ Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
 because this is where the agents work.
 
+Board-wide means every card, which is not what one request to the issue list
+returns: that route pages at 500 without saying so, and the audit read the
+first page only until JAN-664. A card missing from the sweep produces no row,
+which reads as a clean report rather than as a gap — so `fetch_issues` pages to
+an empty page and raises rather than return a prefix.
+
 Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID, and
 an authenticated `gh` on PATH.
 """
@@ -115,11 +121,92 @@ def api_get(path: str):
         raise AuditError(f"GET {path} -> {exc}") from exc
 
 
+# The board's issue list is paged whether or not you ask it to be: with no
+# `limit` the route answers 500 and says nothing about the rest, and the board
+# has more than that. 200 is well under that default, so a page that comes back
+# full is a page `limit` was honoured on.
+ISSUE_PAGE_SIZE = 200
+# 100 pages is 20000 cards. Reaching it means the loop is not advancing, and an
+# audit that cannot say it saw the whole board must stop rather than report.
+MAX_ISSUE_PAGES = 100
+
+
 def fetch_issues() -> list[dict]:
+    """Every issue on the board, paged — or an AuditError, never a prefix.
+
+    `/companies/<id>/issues?view=compact` looks unpaginated and is not: it has
+    an undocumented default page size of 500 (`limit` and `offset` work and are
+    in no spec; `page` is accepted and ignored). The board passed 500 and the
+    audit went on reading one request's worth, so 97 git work products across
+    57 cards were never looked at — and because a card absent from the sweep
+    produces no row at all, the report read clean (JAN-664).
+
+    The ordering is by recency rather than by identifier, so which cards fell
+    off the end moved between runs: a card dropped out of the audit by being
+    quiet, which is the property the audit exists to detect.
+
+    So page, and stop only on a page the server has *proven* empty. A short page
+    is the expected signal that the next one will be empty, not the terminator
+    itself — a server-side cap below `ISSUE_PAGE_SIZE` looks exactly like a
+    short final page, which is this same bug one layer down. Everything that
+    would make the sweep a prefix instead raises:
+
+      * a page longer than the `limit` asked for — `limit` was ignored, so
+        there is no boundary left to reason about;
+      * a page identical to the one before it — `offset` was ignored;
+      * `MAX_ISSUE_PAGES` without an empty page.
+
+    Exit 2 and a loud message, because a truncated sweep is indistinguishable
+    from a clean board in the report and the whole tool gates card closure.
+
+    One race survives by construction and is worth naming: the ordering is
+    mutable, so a card updated mid-sweep can move from an unread page to an
+    already-read one and be missed. Rows are deduplicated by id, which covers
+    the other direction. `--issue` is the gate that does not depend on this.
+    """
     company = os.environ.get("PAPERCLIP_COMPANY_ID")
     if not company:
         raise AuditError("PAPERCLIP_COMPANY_ID is not set")
-    return api_get(f"/companies/{company}/issues?view=compact")
+
+    issues: list[dict] = []
+    seen: set[str] = set()
+    previous: tuple | None = None
+    offset = 0
+    for _ in range(MAX_ISSUE_PAGES):
+        page = api_get(
+            f"/companies/{company}/issues?view=compact"
+            f"&limit={ISSUE_PAGE_SIZE}&offset={offset}"
+        )
+        if not isinstance(page, list):
+            raise AuditError(
+                f"issues?offset={offset} answered {type(page).__name__}, not a list"
+            )
+        if len(page) > ISSUE_PAGE_SIZE:
+            raise AuditError(
+                f"issues?limit={ISSUE_PAGE_SIZE} answered {len(page)} issues — the "
+                "server ignored `limit`, so this sweep cannot show it saw the "
+                "whole board"
+            )
+        if not page:
+            return issues
+        identity = tuple(issue.get("id") for issue in page)
+        if identity == previous:
+            raise AuditError(
+                f"issues?offset={offset} answered the same page as "
+                f"offset={offset - len(page)} — the server ignored `offset`, so "
+                "this sweep cannot show it saw the whole board"
+            )
+        previous = identity
+        for issue in page:
+            if issue.get("id") not in seen:
+                seen.add(issue.get("id"))
+                issues.append(issue)
+        offset += len(page)
+
+    raise AuditError(
+        f"stopped after {MAX_ISSUE_PAGES} pages ({len(issues)} issues) without "
+        "reaching an empty page; refusing to report on part of the board"
+    )
 
 
 def fetch_work_products(issue_id: str) -> list[dict]:
@@ -769,12 +856,21 @@ def main(argv: list[str]) -> int:
         print(f"merge-audit: {exc}", file=sys.stderr)
         return 2
 
+    board = len(issues)
+
     if args.issue:
         wanted = {w.strip() for w in args.issue}
         issues = [i for i in issues if i["identifier"] in wanted or i["id"] in wanted]
         missing = wanted - {i["identifier"] for i in issues} - {i["id"] for i in issues}
         if missing:
-            print(f"merge-audit: no such issue: {', '.join(sorted(missing))}", file=sys.stderr)
+            # Say how many cards were searched. "no such issue" over a sweep
+            # that silently stopped at 500 is how JAN-664 was found, and the
+            # count is what distinguishes a missing card from a missing page.
+            print(
+                f"merge-audit: no such issue: {', '.join(sorted(missing))} "
+                f"(searched {board} cards)",
+                file=sys.stderr,
+            )
             return 2
         scope = ", ".join(sorted(i["identifier"] for i in issues))
     else:
@@ -785,7 +881,7 @@ def main(argv: list[str]) -> int:
             issues = [i for i in issues if i["status"] in statuses]
         if args.since:
             issues = [i for i in issues if (i.get("completedAt") or "") >= args.since]
-        scope = f"{len(issues)} {args.status} card(s)"
+        scope = f"{len(issues)} {args.status} card(s) of {board} on the board"
         if args.since:
             scope += f" closed since {args.since}"
 
