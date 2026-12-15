@@ -1877,7 +1877,9 @@ Ink::Stroke CanvasView::defaultToolLine() const
     }
     // A Smart Shape's outline is half a point and a drawn curve's is one; that
     // difference is older than this helper and is kept rather than levelled,
-    // because levelling it would change what every existing gesture draws.
+    // because levelling it would change what every existing gesture draws. It
+    // is kept for as long as nobody sets a width and no longer: `toolLine()`
+    // overlays the pending width on this one, and only the pending width.
     const double width = m_tool == QLatin1String("smart-shapes") ? 0.5 : 1.0;
     return Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), width);
 }
@@ -1891,7 +1893,28 @@ Ink::Fill CanvasView::defaultToolFill() const
 
 Ink::Stroke CanvasView::toolLine() const
 {
-    return m_toolLine ? *m_toolLine : defaultToolLine();
+    // Field by field, not all or nothing (JAN-654). The pending line supplies
+    // the fields a drawing bar has actually set and the tool's own default
+    // supplies the rest, which is the only arrangement that keeps both halves
+    // of what the group is for: a colour picked once is what every drawing tool
+    // then uses, and a connector nobody has set an ending on still comes out
+    // with §9.30's arrowhead.
+    Ink::Stroke line = defaultToolLine();
+    if (m_toolLineSet.colour)
+        line.fill = m_toolLine.fill;
+    if (m_toolLineSet.width) {
+        line.width = m_toolLine.width;
+        line.hairline = m_toolLine.hairline;
+    }
+    if (m_toolLineSet.style)
+        line.style = m_toolLine.style;
+    if (m_toolLineSet.startEnding)
+        line.startEnding = m_toolLine.startEnding;
+    if (m_toolLineSet.endEnding)
+        line.endEnding = m_toolLine.endEnding;
+    if (m_toolLineSet.endingScale)
+        line.endingScale = m_toolLine.endingScale;
+    return line;
 }
 
 Ink::Fill CanvasView::toolFill() const
@@ -1899,8 +1922,24 @@ Ink::Fill CanvasView::toolFill() const
     return m_toolFill ? *m_toolFill : defaultToolFill();
 }
 
-void CanvasView::setToolLine(const Ink::Stroke &line)
+void CanvasView::setToolLine(const Ink::Stroke &line, LineField field)
 {
+    // Two things mark a field. The control names the one it owns, so choosing
+    // the value a field already showed still counts as having set it. The
+    // comparison beside it catches the fields a control repairs on its way past
+    // — Line Colour switching a line that was off back on, Line Width giving a
+    // line with no colour one — so no repair can be written in here and then
+    // not read back out.
+    const Ink::Stroke was = toolLine();
+    m_toolLineSet.colour |= field == LineField::Colour || line.fill != was.fill;
+    m_toolLineSet.width |= field == LineField::Width || line.width != was.width
+                           || line.hairline != was.hairline;
+    m_toolLineSet.style |= field == LineField::Style || line.style != was.style;
+    m_toolLineSet.startEnding |=
+        field == LineField::StartEnding || line.startEnding != was.startEnding;
+    m_toolLineSet.endEnding |= field == LineField::EndEnding || line.endEnding != was.endEnding;
+    m_toolLineSet.endingScale |=
+        field == LineField::EndingScale || line.endingScale != was.endingScale;
     m_toolLine = line;
 }
 
