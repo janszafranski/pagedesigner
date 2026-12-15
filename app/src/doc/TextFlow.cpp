@@ -610,6 +610,7 @@ QVector<Text::FrameBox> Publication::frameBoxesFor(const QString &storyId) const
         box.columns = qMax(1, frame->style.columns);
         box.columnGap = frame->style.columnGap;
         box.balanceColumns = frame->balanceColumns;
+        box.verticalAlign = frame->style.verticalAlign;
         box.page = page;
 
         // What the text has to keep out of the way of on this page: every

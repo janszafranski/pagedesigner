@@ -97,6 +97,8 @@ struct TextStyle
     double inset = 2.0; // points of air between the frame edge and the text
     int columns = 1;
     double columnGap = 12.0;
+    /** Where the text sits in a column it does not fill (§9.11 control 6). */
+    Text::VerticalAlign verticalAlign = Text::VerticalAlign::Top;
 
     bool operator==(const TextStyle &o) const;
     bool operator!=(const TextStyle &o) const { return !(*this == o); }

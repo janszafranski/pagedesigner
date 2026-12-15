@@ -41,9 +41,32 @@ A work product's own `status` field is never trusted. `status: "merged"` on a
 head that is not an ancestor is exactly the lie this audit is looking for, and
 it is reported as such.
 
+Which repository to ask, in order: the work product's `url`, an
+`owner/repo#ref` or `owner/repo@ref` `externalId`, a `metadata.url`,
+`metadata.repository`, a sibling work product naming one of those, and only
+then the checkout of the project the card is filed in. That last one is a guess
+and the rest are records, because a card filed in one project can carry a
+branch in another repository (JAN-609) — and asking the wrong remote can only
+answer "the ref has gone missing", which reads as stranded work rather than as
+a misdirected question (JAN-618). Any verdict but `landed` says which of those
+the repository came from.
+
+Which ref to ask about is ranked the same way, and ends in metadata rather than
+in a guess: `url`, `externalId`, `metadata.url`, and then the field metadata
+uses for this kind of product — `number` for a pull request, `branch` for a
+branch, a sha for a commit (JAN-625). A commit never takes a branch name for a
+ref however plainly one is recorded, because `commits/master` answers about the
+tip of master and would call an unpushed commit landed.
+
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
 because this is where the agents work.
+
+Board-wide means every card, which is not what one request to the issue list
+returns: that route pages at 500 without saying so, and the audit read the
+first page only until JAN-664. A card missing from the sweep produces no row,
+which reads as a clean report rather than as a gap — so `fetch_issues` pages to
+an empty page and raises rather than return a prefix.
 
 Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID, and
 an authenticated `gh` on PATH.
@@ -98,11 +121,92 @@ def api_get(path: str):
         raise AuditError(f"GET {path} -> {exc}") from exc
 
 
+# The board's issue list is paged whether or not you ask it to be: with no
+# `limit` the route answers 500 and says nothing about the rest, and the board
+# has more than that. 200 is well under that default, so a page that comes back
+# full is a page `limit` was honoured on.
+ISSUE_PAGE_SIZE = 200
+# 100 pages is 20000 cards. Reaching it means the loop is not advancing, and an
+# audit that cannot say it saw the whole board must stop rather than report.
+MAX_ISSUE_PAGES = 100
+
+
 def fetch_issues() -> list[dict]:
+    """Every issue on the board, paged — or an AuditError, never a prefix.
+
+    `/companies/<id>/issues?view=compact` looks unpaginated and is not: it has
+    an undocumented default page size of 500 (`limit` and `offset` work and are
+    in no spec; `page` is accepted and ignored). The board passed 500 and the
+    audit went on reading one request's worth, so 97 git work products across
+    57 cards were never looked at — and because a card absent from the sweep
+    produces no row at all, the report read clean (JAN-664).
+
+    The ordering is by recency rather than by identifier, so which cards fell
+    off the end moved between runs: a card dropped out of the audit by being
+    quiet, which is the property the audit exists to detect.
+
+    So page, and stop only on a page the server has *proven* empty. A short page
+    is the expected signal that the next one will be empty, not the terminator
+    itself — a server-side cap below `ISSUE_PAGE_SIZE` looks exactly like a
+    short final page, which is this same bug one layer down. Everything that
+    would make the sweep a prefix instead raises:
+
+      * a page longer than the `limit` asked for — `limit` was ignored, so
+        there is no boundary left to reason about;
+      * a page identical to the one before it — `offset` was ignored;
+      * `MAX_ISSUE_PAGES` without an empty page.
+
+    Exit 2 and a loud message, because a truncated sweep is indistinguishable
+    from a clean board in the report and the whole tool gates card closure.
+
+    One race survives by construction and is worth naming: the ordering is
+    mutable, so a card updated mid-sweep can move from an unread page to an
+    already-read one and be missed. Rows are deduplicated by id, which covers
+    the other direction. `--issue` is the gate that does not depend on this.
+    """
     company = os.environ.get("PAPERCLIP_COMPANY_ID")
     if not company:
         raise AuditError("PAPERCLIP_COMPANY_ID is not set")
-    return api_get(f"/companies/{company}/issues?view=compact")
+
+    issues: list[dict] = []
+    seen: set[str] = set()
+    previous: tuple | None = None
+    offset = 0
+    for _ in range(MAX_ISSUE_PAGES):
+        page = api_get(
+            f"/companies/{company}/issues?view=compact"
+            f"&limit={ISSUE_PAGE_SIZE}&offset={offset}"
+        )
+        if not isinstance(page, list):
+            raise AuditError(
+                f"issues?offset={offset} answered {type(page).__name__}, not a list"
+            )
+        if len(page) > ISSUE_PAGE_SIZE:
+            raise AuditError(
+                f"issues?limit={ISSUE_PAGE_SIZE} answered {len(page)} issues — the "
+                "server ignored `limit`, so this sweep cannot show it saw the "
+                "whole board"
+            )
+        if not page:
+            return issues
+        identity = tuple(issue.get("id") for issue in page)
+        if identity == previous:
+            raise AuditError(
+                f"issues?offset={offset} answered the same page as "
+                f"offset={offset - len(page)} — the server ignored `offset`, so "
+                "this sweep cannot show it saw the whole board"
+            )
+        previous = identity
+        for issue in page:
+            if issue.get("id") not in seen:
+                seen.add(issue.get("id"))
+                issues.append(issue)
+        offset += len(page)
+
+    raise AuditError(
+        f"stopped after {MAX_ISSUE_PAGES} pages ({len(issues)} issues) without "
+        "reaching an empty page; refusing to report on part of the board"
+    )
 
 
 def fetch_work_products(issue_id: str) -> list[dict]:
@@ -197,9 +301,37 @@ def merged_pr_for_branch(repo: str, branch: str) -> dict | None:
 # --- Work-product parsing --------------------------------------------------
 
 _REF_URL = re.compile(
-    r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?/(?:pull|tree|commit)/(?P<ref>[^/?#]+)"
+    r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?"
+    r"/(?P<kind>pull|tree|commit)/(?P<ref>[^?#]+)"
 )
+# Which path a url has to have to be *this* product's own ref.
+_URL_KIND = {"pull_request": "pull", "branch": "tree", "commit": "commit"}
 _REPO_URL = re.compile(r"github\.com[:/](?P<repo>[^/]+/[^/?#]+?)(?:\.git)?(?:/|$|\?|#)")
+# A bare `owner/repo`, as `metadata.repository` records it.
+_REPO_NAME = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+?)(?:\.git)?")
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+
+# Where each kind of work product records its own ref, when `url` and
+# `externalId` record none. These are field names counted off the board, not
+# guesses: 381 git work products spell the same idea a dozen ways, because each
+# was written by whichever agent happened to create it.
+#
+# The split by kind is the point. `_resolve` asks GitHub a different question
+# per kind — `pulls/<ref>`, `branches/<ref>`, `commits/<ref>` — so a `commit`
+# must never take its ref from `metadata.branch`, which 52 commit products
+# carry: `commits/master` resolves to the *tip of master*, which is an ancestor
+# of the default branch by construction. That would not read the record, it
+# would fabricate a `landed` verdict for an unpushed commit, which is the exact
+# failure this audit exists to catch. So a commit takes a sha or nothing.
+_METADATA_REF_FIELDS = {
+    "pull_request": ("number", "prNumber", "pullRequestNumber"),
+    "branch": ("branch", "branchName"),
+    "commit": ("sha", "commitSha", "commit", "headCommit", "shortSha"),
+}
+
+# A `branch` whose branch is gone can still be checked by the head commit it
+# recorded, under any of these names.
+_METADATA_HEAD_FIELDS = ("headCommit", "headSha", "commit", "sha", "localTip")
 
 
 def repo_from_url(url: str | None) -> str | None:
@@ -207,44 +339,164 @@ def repo_from_url(url: str | None) -> str | None:
     return match.group("repo") if match else None
 
 
-def parse_ref(wp: dict, fallback_repo: str | None) -> tuple[str | None, str | None]:
-    """(repo, ref) for a git work product.
+def _url_ref(match: re.Match) -> str:
+    """The ref out of a `/pull/`, `/tree/` or `/commit/` url path.
+
+    A branch name may contain slashes, so a `tree/` ref runs to the end of the
+    path rather than to the next `/`. Stopping at the first slash truncated six
+    of JAN-231's branches — `fix/flyout-session-switch` to `fix`,
+    `backup/split-pre-rebase-3cdae63` to `backup`, `integration/jan-61` to
+    `integration` — and the audit then asked GitHub about branches by those
+    names, got 404 for every one, and reported all six as "not on the remote
+    and no head commit recorded". All six were on the remote, and all six were
+    unmerged: a truncated ref does not read as an error, it reads as a card
+    with nothing left to check.
+
+    A pull number and a commit sha never contain a slash, so for those the
+    first path segment is the ref and anything after it is `/files`, `/commits`
+    or a diff anchor.
+    """
+    kind, ref = match.group("kind"), match.group("ref").strip("/")
+    return ref if kind == "tree" else ref.split("/", 1)[0]
+
+
+def _meta(wp: dict) -> dict:
+    meta = wp.get("metadata")
+    return meta if isinstance(meta, dict) else {}
+
+
+def metadata_repo(wp: dict) -> str | None:
+    """The repository the work product records for itself, or None.
+
+    A `branch` or `commit` product written by the agents carries
+    `metadata.repository`, usually as a bare `owner/repo` and sometimes as a
+    clone URL. This is the branch's own record of where it lives, so it beats
+    anything inferred from the card it is attached to.
+    """
+    value = _meta(wp).get("repository")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    from_url = repo_from_url(value)
+    if from_url:
+        return from_url
+    match = _REPO_NAME.fullmatch(value)
+    return match.group("repo") if match else None
+
+
+def metadata_head(wp: dict) -> str | None:
+    """The head commit the work product records, under any of its spellings."""
+    meta = _meta(wp)
+    for field in _METADATA_HEAD_FIELDS:
+        value = meta.get(field)
+        if isinstance(value, str) and _SHA.fullmatch(value.strip()):
+            return value.strip()
+    return None
+
+
+def metadata_ref(wp: dict) -> tuple[str | None, str | None]:
+    """(repo, ref) read out of the work product's own metadata, or (None, None).
+
+    Only reached when `url` and `externalId` name no ref at all. Two shapes:
+    `metadata.url`, which names repository and ref together and is preferred
+    for exactly that reason — splitting a ref off one record and a repository
+    off another is how you end up asking a coherent-looking question about two
+    different things; and otherwise the per-kind field in
+    `_METADATA_REF_FIELDS`.
+
+    A metadata url counts only when its path is this product's own kind. Two
+    `branch` products record a `metadata.pullRequestUrl` (JAN-424, JAN-618) and
+    one records a `/compare/` url, and a `.../pull/68` read as a branch ref asks
+    `branches/68` — a question about nothing, answered "the ref has gone
+    missing". Related is not the same as own.
+    """
+    meta = _meta(wp)
+    match = _REF_URL.search(str(meta.get("url") or ""))
+    if match and match.group("kind") == _URL_KIND.get(wp.get("type")):
+        return match.group("repo"), _url_ref(match)
+
+    for field in _METADATA_REF_FIELDS.get(wp.get("type"), ()):
+        value = meta.get(field)
+        if isinstance(value, int):  # `number: 37` on a pull_request
+            value = str(value)
+        if isinstance(value, str) and value.strip():
+            return None, value.strip().removeprefix("refs/heads/")
+    return None, None
+
+
+def parse_ref(
+    wp: dict, fallback_repo: str | None, fallback_source: str = "issue project"
+) -> tuple[str | None, str | None, str]:
+    """(repo, ref, where the repo came from) for a git work product.
 
     Work products are inconsistent about where the repository is recorded: a
-    full URL, an `owner/repo#ref` externalId, a bare repo URL plus a bare ref,
-    or a bare ref and nothing else. Take whichever is there, and fall back to
-    the issue's own repository for the bare case.
+    full URL, an `owner/repo#ref` externalId, a `metadata.repository`, a bare
+    repo URL plus a bare ref, or a bare ref and nothing else. Take whichever is
+    there, and fall back to the issue's own repository for the bare case.
+
+    The order is how much each record is worth. A URL or an `owner/repo#ref`
+    externalId is written against something outside this board. So is
+    `metadata.repository` — the branch saying where it lives. The issue's
+    project is the only pure assumption, and a wrong one often enough to
+    matter: a card filed in one project can carry a branch in another
+    repository, and then the audit asks a remote the branch was never on and
+    answers "the ref has gone missing" (JAN-609, JAN-618). So the third return
+    value says whether the repository was recorded or guessed, and a non-landed
+    row says so out loud.
+
+    The *ref* is ranked the same way and for the same reason (JAN-625). When
+    `externalId` is null — 7 products on 6 cards — the ref is in metadata only,
+    one field away from the repository JAN-618 taught this function to read,
+    and a row that reads `no checkable GitHub repo/ref` over a recorded branch
+    name is a gap in the audit and not in the record.
     """
     url = wp.get("url") or ""
     match = _REF_URL.search(url)
     if match:
-        return match.group("repo"), match.group("ref")
+        return match.group("repo"), _url_ref(match), "the work product URL"
 
+    # `owner/repo#ref` and `owner/repo@ref` are two spellings of one idea: 17
+    # branch and commit products on the board use `@`, 15 of them alongside a
+    # url that already resolves. Honouring only `#` left the other two taking
+    # the whole `owner/repo@ref` string as the ref (JAN-232, JAN-625). The
+    # `/` in the owner half is what distinguishes both from `branch@sha`, which
+    # two products use and which names no repository.
     external = (wp.get("externalId") or "").strip()
-    if "#" in external:
-        repo, _, ref = external.partition("#")
-        if "/" in repo and ref:
-            return repo, ref
+    for separator in "#@":
+        if separator in external:
+            repo, _, ref = external.partition(separator)
+            if "/" in repo and ref:
+                return repo, ref, "the work product externalId"
 
     if url and "github.com" not in url:
-        return None, None  # a local or non-GitHub remote; not checkable here
+        return None, None, "nothing"  # a local or non-GitHub remote; not checkable
     ref = external.removeprefix("refs/heads/") or None
-    return repo_from_url(url) or fallback_repo, ref
+
+    meta_repo, meta_ref = (None, None) if ref else metadata_ref(wp)
+    ref = ref or meta_ref
+
+    for repo, source in (
+        (repo_from_url(url), "the work product URL"),
+        (meta_repo, "the metadata URL"),
+        (metadata_repo(wp), "metadata.repository"),
+        (fallback_repo, fallback_source),
+    ):
+        if repo:
+            return repo, ref, source
+    return None, ref, "nothing"
 
 
 def landed_as(wp: dict) -> str | None:
-    meta = wp.get("metadata")
-    if isinstance(meta, dict):
-        value = meta.get("landedAs")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
+    value = _meta(wp).get("landedAs")
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 # --- The audit -------------------------------------------------------------
 
 
-def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict:
+def audit_work_product(
+    issue: dict, wp: dict, fallback: tuple[str | None, str]
+) -> dict:
     """One work product -> one verdict row."""
     row = {
         "issue": issue.get("identifier"),
@@ -257,27 +509,50 @@ def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict
         "claimedStatus": wp.get("status"),
         "url": wp.get("url"),
         "repo": None,
+        "repoSource": None,
         "ref": None,
         "head": None,
         "verdict": "unknown",
         "detail": "",
     }
 
-    repo, ref = parse_ref(wp, fallback_repo)
-    row["repo"], row["ref"] = repo, ref
+    repo, ref, repo_source = parse_ref(wp, *fallback)
+    row["repo"], row["ref"], row["repoSource"] = repo, ref, repo_source
     if not repo or not ref:
         row["verdict"] = "unresolved"
         row["detail"] = (
             f"no checkable GitHub repo/ref: url={wp.get('url')!r} "
-            f"externalId={wp.get('externalId')!r}"
+            f"externalId={wp.get('externalId')!r} "
+            f"metadata.repository={metadata_repo(wp)!r}"
         )
-        return row
+        if not ref and wp.get("type") == "commit" and _meta(wp).get("branch"):
+            # Say why the one field that is there was refused, or the next
+            # person will "correct" the record by copying it into the ref.
+            row["detail"] += (
+                f" — metadata.branch={_meta(wp)['branch']!r} is a branch name, not "
+                "this commit's sha, and resolving a commit against a branch tip "
+                "would report whatever is on that branch today as landed; record "
+                "`metadata.sha`"
+            )
+    else:
+        try:
+            _resolve(row, wp, repo, ref)
+        except AuditError as exc:
+            row["verdict"] = "unknown"
+            row["detail"] = str(exc)
 
-    try:
-        _resolve(row, wp, repo, ref)
-    except AuditError as exc:
-        row["verdict"] = "unknown"
-        row["detail"] = str(exc)
+    # Every verdict here is about one repository, and the row names it — but
+    # until JAN-618 nothing said whether that repository was read off the
+    # record or assumed from the project the card is filed in. A wrong guess
+    # reads as lost work rather than as a misdirected question, so when the
+    # answer is anything but `landed` the row says where the repository came
+    # from.
+    if row["verdict"] != "landed" and repo_source == "issue project":
+        row["detail"] += (
+            f" — note: {repo} is not recorded on this work product, it is the "
+            "checkout of the project the card is filed in; a branch in another "
+            "repository should record `metadata.repository`"
+        )
     return row
 
 
@@ -316,9 +591,8 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                 row["verdict"] = "landed"
                 row["detail"] = f"branch gone, merged as PR #{pr['number']}"
                 return
-            meta = wp.get("metadata") if isinstance(wp.get("metadata"), dict) else {}
-            for head in (meta.get("headCommit"), ref):
-                if not head or not re.fullmatch(r"[0-9a-f]{7,40}", head):
+            for head in (metadata_head(wp), ref):
+                if not head or not _SHA.fullmatch(head):
                     continue
                 if gh(f"repos/{repo}/commits/{head}") is None:
                     continue
@@ -332,11 +606,17 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                         + default_branch(repo)
                     )
                 return
-            # No branch and no head commit: there is no ref to check. Either it
-            # merged and was deleted, or the record was never usable.
+            # No branch and no head commit GitHub knows: there is nothing left
+            # to check. Either it merged and was deleted, or the record was
+            # never usable — and those read differently, so say which.
+            recorded = metadata_head(wp)
             row["verdict"] = "unresolved"
-            row["detail"] = (
-                f"branch {ref} is not on the remote and no head commit is recorded"
+            row["detail"] = f"branch {ref} is not on the remote and "
+            row["detail"] += (
+                f"its recorded head {recorded[:9]} is not on the remote either "
+                "— never pushed"
+                if recorded
+                else "no head commit is recorded"
             )
             return
         row["head"] = branch["commit"]["sha"]
@@ -403,29 +683,42 @@ def _ancestor_or_landed_as(row: dict, wp: dict, repo: str, sha: str) -> bool:
     return False
 
 
-def issue_repo(issue: dict, wps: list[dict]) -> str | None:
-    """The repository a card's bare refs belong to.
+def issue_repo(issue: dict, wps: list[dict]) -> tuple[str | None, str]:
+    """The repository a card's bare refs belong to, and where that came from.
 
     A sibling work product that names the repository outright is the best
-    evidence; the card's project checkout is the fallback.
+    evidence — in its url, in an `owner/repo#ref` externalId, or in its own
+    `metadata.repository`, all of which are records rather than inferences
+    (JAN-618). The card's project checkout is the fallback, and only ever an
+    assumption: the project a card is filed in is where the agents' tooling
+    lives, not necessarily where the branch is.
     """
     named = {
         repo
         for wp in wps
-        for repo in [repo_from_url(wp.get("url")) or _repo_from_external(wp)]
+        for repo in [
+            repo_from_url(wp.get("url"))
+            or _repo_from_external(wp)
+            or metadata_repo(wp)
+        ]
         if repo
     }
     if len(named) == 1:
-        return named.pop()
+        return named.pop(), "a sibling work product"
     if issue.get("projectId"):
-        return project_repo(issue["projectId"])
-    return None
+        repo = project_repo(issue["projectId"])
+        if repo:
+            return repo, "issue project"
+    return None, "nothing"
 
 
 def _repo_from_external(wp: dict) -> str | None:
-    external = (wp.get("externalId") or "")
-    repo, _, ref = external.partition("#")
-    return repo if ref and "/" in repo else None
+    external = wp.get("externalId") or ""
+    for separator in "#@":
+        repo, _, ref = external.partition(separator)
+        if ref and "/" in repo:
+            return repo
+    return None
 
 
 def run_audit(issues: list[dict], workers: int) -> list[dict]:
@@ -480,8 +773,8 @@ def report(rows: list[dict], scope: str) -> str:
         out += [
             "## Stranded — `done`, but nobody can run it",
             "",
-            "| card | closed | work product | head | says | the check |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| card | closed | repository | work product | head | says | the check |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         for key in sorted(bad, key=_sort_key):
             for r in bad[key]:
@@ -489,6 +782,7 @@ def report(rows: list[dict], scope: str) -> str:
                     continue
                 out.append(
                     f"| {key} | {(r['completedAt'] or '-')[:10]} | "
+                    f"{r['repo'] or '-'} | "
                     f"{r['type']} {r['ref'] or ''} | "
                     f"`{(r['head'] or '-')[:9]}` | {r['claimedStatus'] or '-'} | "
                     f"**{r['verdict']}** — {r['detail']} |"
@@ -505,14 +799,15 @@ def report(rows: list[dict], scope: str) -> str:
         out += [
             "## Undetermined — no checkable ref recorded",
             "",
-            "| card | work product | why |",
-            "| --- | --- | --- |",
+            "| card | repository | from | work product | why |",
+            "| --- | --- | --- | --- | --- |",
         ]
         for key in sorted(odd, key=_sort_key):
             for r in odd[key]:
                 if r["verdict"] in ODD:
                     out.append(
-                        f"| {key} | {r['type']} {r['ref'] or '-'} | {r['detail']} |"
+                        f"| {key} | {r['repo'] or '-'} | {r['repoSource'] or '-'} | "
+                        f"{r['type']} {r['ref'] or '-'} | {r['detail']} |"
                     )
         out += [
             "",
@@ -521,7 +816,17 @@ def report(rows: list[dict], scope: str) -> str:
             "A git work product should carry its `url` — `.../pull/N`, "
             "`.../tree/<branch>` or `.../commit/<sha>` — and a `branch` should "
             "record `metadata.headCommit`, so the question stays answerable "
-            "after the branch is deleted.",
+            "after the branch is deleted. A `commit` must record its sha: its "
+            "`metadata.branch` is not a substitute, because resolving a commit "
+            "against a branch tip reports whatever is on that branch today "
+            "(JAN-625).",
+            "",
+            "Read the `from` column before concluding anything was lost. "
+            "`issue project` means no work product named a repository and the "
+            "audit asked the remote of the project the card is filed in — which "
+            "is the wrong remote for a card whose branch lives elsewhere "
+            "(JAN-618). Such a work product should record "
+            "`metadata.repository: \"owner/repo\"`.",
         ]
         out.append("")
 
@@ -572,12 +877,21 @@ def main(argv: list[str]) -> int:
         print(f"merge-audit: {exc}", file=sys.stderr)
         return 2
 
+    board = len(issues)
+
     if args.issue:
         wanted = {w.strip() for w in args.issue}
         issues = [i for i in issues if i["identifier"] in wanted or i["id"] in wanted]
         missing = wanted - {i["identifier"] for i in issues} - {i["id"] for i in issues}
         if missing:
-            print(f"merge-audit: no such issue: {', '.join(sorted(missing))}", file=sys.stderr)
+            # Say how many cards were searched. "no such issue" over a sweep
+            # that silently stopped at 500 is how JAN-664 was found, and the
+            # count is what distinguishes a missing card from a missing page.
+            print(
+                f"merge-audit: no such issue: {', '.join(sorted(missing))} "
+                f"(searched {board} cards)",
+                file=sys.stderr,
+            )
             return 2
         scope = ", ".join(sorted(i["identifier"] for i in issues))
     else:
@@ -588,7 +902,7 @@ def main(argv: list[str]) -> int:
             issues = [i for i in issues if i["status"] in statuses]
         if args.since:
             issues = [i for i in issues if (i.get("completedAt") or "") >= args.since]
-        scope = f"{len(issues)} {args.status} card(s)"
+        scope = f"{len(issues)} {args.status} card(s) of {board} on the board"
         if args.since:
             scope += f" closed since {args.since}"
 
