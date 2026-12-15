@@ -59,7 +59,7 @@ ref however plainly one is recorded, because `commits/master` answers about the
 tip of master and would call an unpushed commit landed.
 
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
-talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
+asks GitHub, so it never needs the project's own clone. It lives in this repo
 because this is where the agents work.
 
 Board-wide means every card, which is not what one request to the issue list
@@ -68,18 +68,47 @@ first page only until JAN-664. A card missing from the sweep produces no row,
 which reads as a clean report rather than as a gap — so `fetch_issues` pages to
 an empty page and raises rather than return a prefix.
 
-Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID, and
-an authenticated `gh` on PATH.
+Two transports, in this order:
+
+  * `gh api`, while `gh` has an identity. It answers everything, pull-request
+    state included.
+  * the **git protocol** — anonymous `ls-remote` and a blobless fetch over
+    `https://github.com/<owner>/<repo>.git` — once `gh` has none. A run with no
+    managed GitHub identity used to report `undetermined` for every card, and
+    undetermined reads as stranded work; it cost a wrong question to Jan about
+    JAN-609, whose branch had been merged two weeks earlier (JAN-635). Plain
+    git needs no token and is not on the REST API's 60-request anonymous hourly
+    quota (JAN-604), so it keeps answering when nothing else does.
+
+What the git transport can and cannot prove matters, and the report says which
+one answered. It settles ref existence, tip shas and ancestry exactly — that is
+`landed`, `stranded` and `missing`. It cannot see pull requests at all, so a
+branch that still exists with a head that is not an ancestor stays
+*undetermined*: a squash or rebase merge rewrites the commit, and ruling that
+out needs the API. Asserting `stranded` there would be the same overreach this
+tool was opened against.
+
+Only public repositories can be read this way. A private one answers an
+anonymous probe by asking for a username, so such a row says the repository
+could not be read anonymously and this run has no GitHub identity — never that
+the ref is gone.
+
+Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID. A `gh`
+on PATH is used while it has an identity and not needed when it does not.
 """
 
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -93,6 +122,39 @@ ANCESTOR_STATES = ("identical", "behind")
 
 class AuditError(RuntimeError):
     pass
+
+
+class NoGitHubIdentity(AuditError):
+    """`gh` has no credentials.
+
+    Not a failure to read — these repositories are public — so it is the cue to
+    ask the next transport, not the cue to give up.
+    """
+
+
+class NotReadableAnonymously(AuditError):
+    """The git protocol could not read this repository without credentials.
+
+    GitHub answers an anonymous probe of a private *or* a nonexistent
+    repository the same way — by asking for a username — so this says only what
+    is known: the repository could not be read, and there is no identity to read
+    it with. It must never be reported as a missing ref.
+    """
+
+    def __init__(self, repo: str, detail: str = "") -> None:
+        super().__init__(
+            f"{repo} could not be read anonymously and this run has no GitHub "
+            "identity, so whether the ref exists is unknown — the repository is "
+            "private, or it is gone" + (f" ({detail})" if detail else "")
+        )
+
+
+class NeedsTheAPI(AuditError):
+    """This question can only be answered over the API, which is unavailable.
+
+    Pull-request state is the whole of it: the git protocol cannot see pull
+    requests, so it cannot rule out a squash or rebase merge.
+    """
 
 
 # --- Paperclip -------------------------------------------------------------
@@ -242,11 +304,61 @@ def project_repo(project_id: str) -> str | None:
     return _project_repos[project_id]
 
 
-# --- GitHub ----------------------------------------------------------------
+# --- Which transport answered ------------------------------------------------
+
+# Per row, so a verdict can say where it came from; globally, so the report can
+# say so once at the top. A row is audited on one pool thread, so thread-local
+# is the row.
+_row_reads = threading.local()
+TRANSPORTS_USED: set[str] = set()
+_reads_lock = threading.Lock()
+
+
+def note_read(transport: str) -> None:
+    reads = getattr(_row_reads, "reads", None)
+    if reads is None:
+        reads = _row_reads.reads = set()
+    reads.add(transport)
+    with _reads_lock:
+        TRANSPORTS_USED.add(transport)
+
+
+def take_row_reads() -> list[str]:
+    reads = getattr(_row_reads, "reads", None)
+    _row_reads.reads = set()
+    return sorted(reads or ())
+
+
+# --- GitHub over `gh api` ----------------------------------------------------
+
+# `gh: Not Found (HTTP 404)` for a missing ref, `HTTP 422` for a sha GitHub has
+# never seen. Anchored on gh's own status wording rather than a bare "404",
+# because the path is echoed back in the error and a sha can contain "404".
+_GH_ABSENT = re.compile(r"\bHTTP (?:404|422)\b|gh: Not Found")
+# gh has no credentials at all. Checked after _GH_ABSENT: the Paperclip launcher
+# prints its "GitHub access unavailable" banner on every invocation, so this
+# pattern matches the stderr of a plain 404 too.
+_GH_NO_IDENTITY = re.compile(
+    r"gh auth login|GH_TOKEN|GitHub access unavailable|No managed GitHub identity"
+    r"|authentication token|\bHTTP 401\b",
+    re.IGNORECASE,
+)
+
+_gh_usable = True
+_gh_lock = threading.Lock()
 
 
 def gh(path: str):
-    """`gh api <path>`. Returns None for 404, raises for anything else."""
+    """`gh api <path>`. None for a missing ref, raises for anything else.
+
+    Raises NoGitHubIdentity once `gh` turns out to have no credentials, and
+    remembers it: a board-wide sweep is hundreds of reads and there is no point
+    paying for the subprocess each time.
+    """
+    global _gh_usable
+    with _gh_lock:
+        if not _gh_usable:
+            raise NoGitHubIdentity("gh has no GitHub identity in this run")
     proc = subprocess.run(
         ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
         capture_output=True,
@@ -255,22 +367,319 @@ def gh(path: str):
     )
     if proc.returncode != 0:
         stderr = proc.stderr.strip()
-        # 404 for a missing ref, 422 for a sha GitHub has never seen.
-        if "404" in stderr or "Not Found" in stderr or "HTTP 422" in stderr:
+        if _GH_ABSENT.search(stderr):
+            note_read("gh")
             return None
+        if _GH_NO_IDENTITY.search(stderr):
+            with _gh_lock:
+                _gh_usable = False
+            raise NoGitHubIdentity(f"gh api {path} -> no GitHub identity")
         raise AuditError(f"gh api {path} -> {stderr[:300]}")
+    note_read("gh")
     return json.loads(proc.stdout) if proc.stdout.strip() else None
 
+
+# --- GitHub over the git protocol --------------------------------------------
+
+# Anonymous smart-HTTP. Not the REST API, so not on its 60-request anonymous
+# hourly quota (JAN-604) — the reason this transport exists.
+#
+# GIT_TERMINAL_PROMPT=0 is not a nicety: GitHub answers an anonymous request for
+# a private or nonexistent repository with a 401, and git then asks for a
+# username on the terminal. Without this the audit hangs for ever on the first
+# private repo it meets.
+GIT_ENV = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_ASKPASS": "",
+    "SSH_ASKPASS": "",
+    # A blobless mirror is a partial clone, so an ordinary local object lookup
+    # will reach out to the remote to fill a gap. Presence checks here are
+    # meant to be local and conclusive.
+    "GIT_NO_LAZY_FETCH": "1",
+}
+
+_GIT_NEEDS_AUTH = re.compile(
+    r"could not read Username|Authentication failed|terminal prompts disabled"
+    r"|Repository not found|HTTP Basic|403 Forbidden",
+    re.IGNORECASE,
+)
+_SYMREF_LINE = re.compile(r"^ref:\s+refs/heads/(?P<branch>\S+)\tHEAD$")
+_REF_LINE = re.compile(r"^(?P<sha>[0-9a-f]{40})\trefs/heads/(?P<branch>.+)$")
+
+
+# An `owner/repo` and nothing else. Some work products record a local checkout
+# path in the slot a repository belongs in (`/home/jan/src/graphicartist#<branch>`
+# as an externalId, JAN-592), and that must not be pasted into a github.com URL
+# and asked about as though it were a repository.
+_VALID_REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
+_FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def clone_url(repo: str) -> str:
+    if not _VALID_REPO.match(repo or ""):
+        raise AuditError(
+            f"{repo!r} is not an owner/repo, so there is no github.com "
+            "repository to read; the work product records a path or a name "
+            "that is not a GitHub repository"
+        )
+    return f"https://github.com/{repo}.git"
+
+
+def git(args: list[str], timeout: int = 180) -> subprocess.CompletedProcess:
+    proc = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env={**os.environ, **GIT_ENV},
+    )
+    # The Paperclip launcher prints its own banner on every git invocation. It
+    # is not this command's error and would otherwise be the whole of a reported
+    # detail.
+    proc.stderr = "\n".join(
+        line
+        for line in (proc.stderr or "").splitlines()
+        if not line.startswith("Paperclip: GitHub access")
+    ).strip()
+    return proc
+
+
+_scratch: list[str] = []
+
+
+def _scratch_root() -> str:
+    if not _scratch:
+        path = tempfile.mkdtemp(prefix="merge-audit-")
+        atexit.register(shutil.rmtree, path, True)
+        _scratch.append(path)
+    return _scratch[0]
+
+
+_mirrors: dict[str, str] = {}
+_mirror_lock = threading.Lock()
+
+
+def mirror(repo: str) -> str:
+    """A bare, blobless local copy of `repo`, created once per run.
+
+    `--filter=blob:none` is what makes this cheap enough to be the default
+    answer rather than a last resort: the full commit graph, which is all
+    ancestry needs, without a single file's contents. This repository's 260
+    commits arrive in well under a second.
+    """
+    with _mirror_lock:
+        path = _mirrors.get(repo)
+        if path is None:
+            path = os.path.join(_scratch_root(), repo.replace("/", "__") + ".git")
+            proc = git(["init", "--quiet", "--bare", path])
+            if proc.returncode != 0:
+                raise AuditError(f"git init {path} -> {proc.stderr.strip()[:200]}")
+            git(["-C", path, "remote", "add", "origin", clone_url(repo)])
+            _mirrors[repo] = path
+        return path
+
+
+_remotes: dict[str, dict] = {}
+_remote_locks: dict[str, threading.Lock] = {}
+_remotes_lock = threading.Lock()
+
+
+def _lock_for(repo: str) -> threading.Lock:
+    with _remotes_lock:
+        return _remote_locks.setdefault(repo, threading.Lock())
+
+
+def git_remote(repo: str) -> dict:
+    """`{"default": <branch>, "heads": {branch: sha}}`, read anonymously.
+
+    One `ls-remote --symref` answers three things at once — whether the
+    repository is readable at all, what its default branch is, and every branch
+    with its tip — so a whole repository costs one network call where the API
+    costs one per ref.
+    """
+    lock = _lock_for(repo)
+    with lock:
+        if repo in _remotes:
+            note_read("git")
+            return _remotes[repo]
+        proc = git(["ls-remote", "--symref", clone_url(repo)])
+        if proc.returncode != 0:
+            stderr = proc.stderr.strip()
+            if _GIT_NEEDS_AUTH.search(stderr):
+                raise NotReadableAnonymously(repo)
+            raise AuditError(f"git ls-remote {repo} -> {stderr[:300]}")
+
+        heads: dict[str, str] = {}
+        default = None
+        for line in proc.stdout.splitlines():
+            symref = _SYMREF_LINE.match(line)
+            if symref:
+                default = symref.group("branch")
+                continue
+            ref = _REF_LINE.match(line)
+            if ref:
+                heads[ref.group("branch")] = ref.group("sha")
+        if default is None:
+            # An empty repository has no HEAD to resolve and nothing to be an
+            # ancestor of.
+            raise NotReadableAnonymously(repo, "the remote advertised no HEAD")
+        _remotes[repo] = {"default": default, "heads": heads}
+        note_read("git")
+        return _remotes[repo]
+
+
+def git_pull_head(repo: str, number: str) -> str | None:
+    """The head sha of PR `number`, or None when the remote has no such PR.
+
+    GitHub publishes `refs/pull/<N>/head` to anonymous clients. The PR's
+    *state* stays invisible, but its head commit does not — and the head is
+    what merged-ness is actually decided on.
+    """
+    proc = git(["ls-remote", clone_url(repo), f"refs/pull/{number}/head"])
+    if proc.returncode != 0:
+        stderr = proc.stderr.strip()
+        if _GIT_NEEDS_AUTH.search(stderr):
+            raise NotReadableAnonymously(repo)
+        raise AuditError(f"git ls-remote {repo} pull/{number} -> {stderr[:300]}")
+    note_read("git")
+    for line in proc.stdout.splitlines():
+        sha, _, name = line.partition("\t")
+        if name.strip() == f"refs/pull/{number}/head":
+            return sha.strip()
+    return None  # the remote answered, and it has no such pull request
+
+
+_fetched_bases: set[str] = set()
+
+
+def _fetch_default_branch(repo: str) -> str:
+    """Bring the default branch's commit graph local. Returns its ref name."""
+    base = git_remote(repo)["default"]
+    with _lock_for(repo):
+        if repo not in _fetched_bases:
+            proc = git(
+                [
+                    "-C",
+                    mirror(repo),
+                    "fetch",
+                    "--quiet",
+                    "--filter=blob:none",
+                    "--no-tags",
+                    "origin",
+                    f"+refs/heads/{base}:refs/heads/{base}",
+                ]
+            )
+            if proc.returncode != 0:
+                raise AuditError(
+                    f"git fetch {repo} {base} -> {proc.stderr.strip()[:300]}"
+                )
+            _fetched_bases.add(repo)
+            note_read("git")
+    return base
+
+
+def _have_locally(repo: str, sha: str) -> bool:
+    return git(["-C", mirror(repo), "cat-file", "-e", f"{sha}^{{commit}}"]).returncode == 0
+
+
+def _git_commit_on_remote(repo: str, sha: str) -> bool:
+    """Does the remote have this commit?
+
+    `uploadpack.allowAnySHA1InWant` is on for github.com, so a commit can be
+    asked for by sha even when it is on no branch — which is how "pushed but
+    unmerged" is told apart from "never pushed at all".
+
+    Only by its *whole* sha, though. An abbreviation cannot be asked for over
+    the wire at all, so for one of those the question becomes whether it
+    resolves inside the history already fetched. Resolving means the remote has
+    it; failing to resolve means only that it is not on the default branch, and
+    saying more than that is what NeedsTheAPI is raised for.
+    """
+    if _have_locally(repo, sha):
+        return True
+
+    if not _FULL_SHA.match(sha):
+        # Bring the default branch's graph local, then let git resolve the
+        # abbreviation against it.
+        _fetch_default_branch(repo)
+        if _have_locally(repo, sha):
+            return True
+        raise NeedsTheAPI(
+            f"the record holds an abbreviated commit {sha}, which GitHub will "
+            "not serve by itself — a commit can only be asked for by its full "
+            "40-character sha — and it is not in the default branch's history, "
+            "so whether the remote has it at all cannot be read over the git "
+            "protocol; the work product should record the full sha"
+        )
+
+    with _lock_for(repo):
+        if _have_locally(repo, sha):
+            return True
+        proc = git(
+            [
+                "-C",
+                mirror(repo),
+                "fetch",
+                "--quiet",
+                "--filter=blob:none",
+                "--no-tags",
+                "origin",
+                sha,
+            ]
+        )
+        note_read("git")
+        if proc.returncode == 0:
+            return True
+        stderr = proc.stderr.strip()
+        if "not our ref" in stderr or _GH_ABSENT.search(stderr):
+            return False
+        if _GIT_NEEDS_AUTH.search(stderr):
+            raise NotReadableAnonymously(repo)
+        # An unknown sha is refused the same way whatever the reason; only a
+        # transport failure gets here.
+        if "upload-pack" in stderr or "did not send all necessary objects" in stderr:
+            return False
+        raise AuditError(f"git fetch {repo} {sha[:12]} -> {stderr[:300]}")
+
+
+def _git_is_ancestor(repo: str, sha: str) -> bool:
+    base = _fetch_default_branch(repo)
+    if not _have_locally(repo, sha):
+        if not _FULL_SHA.match(sha):
+            # An abbreviation that does not resolve inside the default branch's
+            # history is not an ancestor of it. That is the whole question here,
+            # so unlike the missing-or-stranded one it needs no API.
+            return False
+        if not _git_commit_on_remote(repo, sha):
+            # The remote has never seen it, so it is on no branch of the
+            # remote, the default branch included.
+            return False
+    proc = git(
+        ["-C", mirror(repo), "merge-base", "--is-ancestor", sha, f"refs/heads/{base}"]
+    )
+    if proc.returncode in (0, 1):
+        note_read("git")
+        return proc.returncode == 0
+    raise AuditError(
+        f"git merge-base --is-ancestor {sha[:12]} {base} in {repo} -> "
+        f"{proc.stderr.strip()[:300]}"
+    )
+
+
+# --- The questions, over whichever transport can answer them ------------------
 
 _default_branches: dict[str, str] = {}
 
 
 def default_branch(repo: str) -> str:
     if repo not in _default_branches:
-        info = gh(f"repos/{repo}")
-        if info is None:
-            raise AuditError(f"repository {repo} not found")
-        _default_branches[repo] = info["default_branch"]
+        try:
+            info = gh(f"repos/{repo}")
+            if info is None:
+                raise AuditError(f"repository {repo} not found")
+            _default_branches[repo] = info["default_branch"]
+        except NoGitHubIdentity:
+            _default_branches[repo] = git_remote(repo)["default"]
     return _default_branches[repo]
 
 
@@ -278,20 +687,67 @@ _ancestor_cache: dict[tuple[str, str], bool] = {}
 
 
 def is_ancestor(repo: str, sha: str) -> bool:
-    """The check. True when sha is reachable from the repository's default branch."""
+    """The check. True when sha is reachable from the repository's default branch.
+
+    A cache hit notes no transport of its own, and needs none: reaching this
+    question at all means the row has already read the remote's refs through
+    `git_remote` or `gh`, so it is marked either way.
+    """
     key = (repo, sha)
     if key not in _ancestor_cache:
-        base = default_branch(repo)
-        cmp = gh(f"repos/{repo}/compare/{base}...{sha}")
-        if cmp is None:
-            raise AuditError(f"{repo}: cannot compare {base}...{sha}")
-        _ancestor_cache[key] = cmp["status"] in ANCESTOR_STATES
+        try:
+            base = default_branch(repo)
+            cmp = gh(f"repos/{repo}/compare/{base}...{sha}")
+            if cmp is None:
+                raise AuditError(f"{repo}: cannot compare {base}...{sha}")
+            _ancestor_cache[key] = cmp["status"] in ANCESTOR_STATES
+        except NoGitHubIdentity:
+            _ancestor_cache[key] = _git_is_ancestor(repo, sha)
     return _ancestor_cache[key]
 
 
+def branch_head(repo: str, branch: str) -> str | None:
+    """The branch's tip sha, or None when the remote does not have the branch."""
+    try:
+        info = gh(f"repos/{repo}/branches/{branch}")
+        return info["commit"]["sha"] if info else None
+    except NoGitHubIdentity:
+        return git_remote(repo)["heads"].get(branch)
+
+
+def commit_on_remote(repo: str, sha: str) -> str | None:
+    """The commit's full sha if the remote has it, else None.
+
+    Returns the resolved sha rather than a flag because a work product may
+    record an abbreviated one, and the row should name the whole thing.
+    """
+    try:
+        info = gh(f"repos/{repo}/commits/{sha}")
+        return info["sha"] if info else None
+    except NoGitHubIdentity:
+        if not _git_commit_on_remote(repo, sha):
+            return None
+        proc = git(["-C", mirror(repo), "rev-parse", f"{sha}^{{commit}}"])
+        return proc.stdout.strip() if proc.returncode == 0 else sha
+
+
 def merged_pr_for_branch(repo: str, branch: str) -> dict | None:
+    """The merged PR for a branch, if there is one.
+
+    Raises NeedsTheAPI without an identity: the git protocol cannot see pull
+    requests, and `None` here means "no merged PR exists", which would be a
+    claim rather than a reading.
+    """
     owner = repo.split("/")[0]
-    prs = gh(f"repos/{repo}/pulls?state=all&head={owner}:{branch}&per_page=100") or []
+    try:
+        prs = (
+            gh(f"repos/{repo}/pulls?state=all&head={owner}:{branch}&per_page=100") or []
+        )
+    except NoGitHubIdentity:
+        raise NeedsTheAPI(
+            "a squash or rebase merge cannot be ruled out: pull requests are "
+            "invisible to the git protocol and this run has no GitHub identity"
+        ) from None
     for pr in prs:
         if pr.get("merged_at"):
             return pr
@@ -514,8 +970,10 @@ def audit_work_product(
         "head": None,
         "verdict": "unknown",
         "detail": "",
+        "reads": [],
     }
 
+    take_row_reads()  # whatever the pool thread read for the previous row
     repo, ref, repo_source = parse_ref(wp, *fallback)
     row["repo"], row["ref"], row["repoSource"] = repo, ref, repo_source
     if not repo or not ref:
@@ -541,6 +999,8 @@ def audit_work_product(
             row["verdict"] = "unknown"
             row["detail"] = str(exc)
 
+    row["reads"] = take_row_reads()
+
     # Every verdict here is about one repository, and the row names it — but
     # until JAN-618 nothing said whether that repository was read off the
     # record or assumed from the project the card is filed in. A wrong guess
@@ -560,7 +1020,11 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
     kind = wp.get("type")
 
     if kind == "pull_request":
-        pr = gh(f"repos/{repo}/pulls/{ref}")
+        try:
+            pr = gh(f"repos/{repo}/pulls/{ref}")
+        except NoGitHubIdentity:
+            _resolve_pr_without_the_api(row, wp, repo, ref)
+            return
         if pr is None:
             row["verdict"] = "unresolved"
             row["detail"] = f"no PR #{ref} in {repo}"
@@ -583,26 +1047,30 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
         return
 
     if kind == "branch":
-        branch = gh(f"repos/{repo}/branches/{ref}")
-        if branch is None:
+        head = branch_head(repo, ref)
+        if head is None:
             # The branch is gone, or the externalId was a commit all along.
-            pr = merged_pr_for_branch(repo, ref)
+            try:
+                pr = merged_pr_for_branch(repo, ref)
+            except NeedsTheAPI:
+                pr = None  # settled below by the recorded head, or reported as such
             if pr is not None:
                 row["verdict"] = "landed"
                 row["detail"] = f"branch gone, merged as PR #{pr['number']}"
                 return
-            for head in (metadata_head(wp), ref):
-                if not head or not _SHA.fullmatch(head):
+            for candidate in (metadata_head(wp), ref):
+                if not candidate or not _SHA.fullmatch(candidate):
                     continue
-                if gh(f"repos/{repo}/commits/{head}") is None:
+                resolved = commit_on_remote(repo, candidate)
+                if resolved is None:
                     continue
-                row["head"] = head
-                if _ancestor_or_landed_as(row, wp, repo, head):
+                row["head"] = resolved
+                if _ancestor_or_landed_as(row, wp, repo, resolved):
                     row["detail"] = f"branch gone, but {row['detail']}"
                 else:
                     row["verdict"] = "stranded"
                     row["detail"] = (
-                        f"branch gone and {head[:9]} is not an ancestor of "
+                        f"branch gone and {resolved[:9]} is not an ancestor of "
                         + default_branch(repo)
                     )
                 return
@@ -619,10 +1087,25 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                 else "no head commit is recorded"
             )
             return
-        row["head"] = branch["commit"]["sha"]
-        if _ancestor_or_landed_as(row, wp, repo, row["head"]):
+        row["head"] = head
+        if _ancestor_or_landed_as(row, wp, repo, head):
             return
-        pr = merged_pr_for_branch(repo, ref)
+        try:
+            pr = merged_pr_for_branch(repo, ref)
+        except NeedsTheAPI as exc:
+            # The branch is on the remote and its head is not an ancestor. Over
+            # the API that is `stranded`, because a merged PR would have been
+            # found. Over the git protocol alone it is not: a squash or rebase
+            # merge rewrites the commit, leaving exactly this shape. Calling it
+            # stranded here would be inventing the half of the answer this
+            # transport cannot see — the overreach JAN-635 was opened about.
+            row["verdict"] = "unknown"
+            row["detail"] = (
+                f"branch head {head[:9]} is not an ancestor of "
+                f"{default_branch(repo)}, and {exc}; a verified "
+                "`metadata.landedAs` or a credentialed re-run would settle it"
+            )
+            return
         if pr is not None:
             row["verdict"] = "landed"
             row["detail"] = f"squash/rebase merged as PR #{pr['number']}"
@@ -632,8 +1115,19 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
         return
 
     if kind == "commit":
-        commit = gh(f"repos/{repo}/commits/{ref}")
-        if commit is None:
+        if not re.fullmatch(r"[0-9a-f]{7,40}", ref):
+            # A `commit` product whose ref is not a sha at all — a pull-request
+            # URL recorded under the wrong type is the usual cause (JAN-567).
+            # Asking the remote for it would answer "never pushed", which would
+            # be a statement about the record dressed up as one about the work.
+            row["verdict"] = "unresolved"
+            row["detail"] = (
+                f"the work product is typed `commit` but its ref {ref!r} is not "
+                f"a commit sha: url={wp.get('url')!r}"
+            )
+            return
+        head = commit_on_remote(repo, ref)
+        if head is None:
             # A commit that is not on this remote is the case `landedAs` is
             # most needed for, not least: the work was committed where there
             # was no remote to push to and re-landed by hand, so its own sha
@@ -655,8 +1149,8 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
             if claim:
                 row["detail"] += f"; metadata.landedAs {claim[:12]} is not an ancestor either"
             return
-        row["head"] = commit["sha"]
-        if _ancestor_or_landed_as(row, wp, repo, row["head"]):
+        row["head"] = head
+        if _ancestor_or_landed_as(row, wp, repo, head):
             return
         row["verdict"] = "stranded"
         row["detail"] = "commit is not an ancestor of " + default_branch(repo)
@@ -664,6 +1158,44 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
 
     row["verdict"] = "unresolved"
     row["detail"] = f"unhandled work-product type {kind!r}"
+
+
+def _resolve_pr_without_the_api(row: dict, wp: dict, repo: str, ref: str) -> None:
+    """A `pull_request` work product with no identity to read the PR with.
+
+    `refs/pull/<N>/head` is anonymous, so the head commit is still readable and
+    the real question — is it an ancestor — can still be asked. What is lost is
+    the PR's own `merged` flag, which is the only thing that can distinguish a
+    squash or rebase merge from work that never landed.
+    """
+    if not re.fullmatch(r"\d+", ref or ""):
+        row["verdict"] = "unresolved"
+        row["detail"] = (
+            f"pull request {ref!r} is not a number, and without a GitHub "
+            "identity there is no API to resolve it against"
+        )
+        return
+
+    head = git_pull_head(repo, ref)
+    if head is None:
+        row["verdict"] = "unresolved"
+        row["detail"] = (
+            f"the remote has no refs/pull/{ref}/head, so {repo} has no PR "
+            f"#{ref} — read over the git protocol, no API"
+        )
+        return
+
+    row["head"] = head
+    row["ref"] = f"#{ref}"
+    if _ancestor_or_landed_as(row, wp, repo, head):
+        return
+    row["verdict"] = "unknown"
+    row["detail"] = (
+        f"PR #{ref} head {head[:9]} is not an ancestor of {default_branch(repo)}, "
+        "and its merged state is invisible to the git protocol, which is the "
+        "only transport this run has; a squash or rebase merge would look "
+        "exactly like this, so it is not called stranded"
+    )
 
 
 def _ancestor_or_landed_as(row: dict, wp: dict, repo: str, sha: str) -> bool:
@@ -753,6 +1285,37 @@ def issue_verdict(rows: list[dict]) -> str:
     return "unknown"
 
 
+def transport_banner() -> str:
+    """Said once, at the top: which transports this run's verdicts came from.
+
+    A verdict read without the API is still a verdict, but a reader should be
+    able to see which one it was (JAN-635).
+    """
+    if "git" not in TRANSPORTS_USED:
+        return ""
+    if "gh" in TRANSPORTS_USED:
+        return (
+            "Some verdicts were read over the **git protocol**: `gh` lost its "
+            "identity part-way through this run, so the audit fell back to "
+            "anonymous `ls-remote` and a blobless fetch. Rows marked *(git)* "
+            "below."
+        )
+    return (
+        "**Read over the git protocol throughout.** `gh` has no identity in this "
+        "run, so every verdict came from anonymous `ls-remote` and a blobless "
+        "fetch of `https://github.com/<owner>/<repo>.git` — which settles ref "
+        "existence and ancestry exactly, and needs no token. What it cannot see "
+        "is pull requests, so a branch whose head is not an ancestor is reported "
+        "undetermined rather than stranded: a squash or rebase merge looks the "
+        "same from here. Private repositories cannot be read this way at all."
+    )
+
+
+def evidence(row: dict) -> str:
+    reads = row.get("reads") or ()
+    return " *(git)*" if "git" in reads else ""
+
+
 def report(rows: list[dict], scope: str) -> str:
     by_issue: dict[str, list[dict]] = {}
     for row in rows:
@@ -768,6 +1331,9 @@ def report(rows: list[dict], scope: str) -> str:
         f"**{len(bad)} stranded**, {len(odd)} undetermined."
     )
     out.append("")
+    banner = transport_banner()
+    if banner:
+        out += [banner, ""]
 
     if bad:
         out += [
@@ -785,7 +1351,7 @@ def report(rows: list[dict], scope: str) -> str:
                     f"{r['repo'] or '-'} | "
                     f"{r['type']} {r['ref'] or ''} | "
                     f"`{(r['head'] or '-')[:9]}` | {r['claimedStatus'] or '-'} | "
-                    f"**{r['verdict']}** — {r['detail']} |"
+                    f"**{r['verdict']}**{evidence(r)} — {r['detail']} |"
                 )
         out.append("")
         out.append(
@@ -797,7 +1363,7 @@ def report(rows: list[dict], scope: str) -> str:
 
     if odd:
         out += [
-            "## Undetermined — no checkable ref recorded",
+            "## Undetermined — the question could not be answered",
             "",
             "| card | repository | from | work product | why |",
             "| --- | --- | --- | --- | --- |",
@@ -807,19 +1373,30 @@ def report(rows: list[dict], scope: str) -> str:
                 if r["verdict"] in ODD:
                     out.append(
                         f"| {key} | {r['repo'] or '-'} | {r['repoSource'] or '-'} | "
-                        f"{r['type']} {r['ref'] or '-'} | {r['detail']} |"
+                        f"{r['type']} {r['ref'] or '-'}{evidence(r)} | {r['detail']} |"
                     )
         out += [
             "",
-            "These are gaps in the record rather than verdicts: there is no ref "
-            "left to check, or nothing says which repository the ref belongs to. "
-            "A git work product should carry its `url` — `.../pull/N`, "
+            "**None of these says the work is lost.** Read the `why` column for "
+            "which kind of gap it is. Some are gaps in the record: there is no "
+            "ref left to check, or nothing says which repository the ref belongs "
+            "to. A git work product should carry its `url` — `.../pull/N`, "
             "`.../tree/<branch>` or `.../commit/<sha>` — and a `branch` should "
             "record `metadata.headCommit`, so the question stays answerable "
             "after the branch is deleted. A `commit` must record its sha: its "
             "`metadata.branch` is not a substitute, because resolving a commit "
             "against a branch tip reports whatever is on that branch today "
             "(JAN-625).",
+            "",
+            "Others are gaps in *access*, and read differently. "
+            "\"could not be read anonymously\" means the repository answered the "
+            "audit's credential-less probe by asking for a username — it is "
+            "private, or it does not exist — and this run has no GitHub identity "
+            "to try instead; nothing is known about the ref either way. "
+            "\"invisible to the git protocol\" means the head was read and is not "
+            "an ancestor, but pull requests cannot be seen without the API, and "
+            "a squash or rebase merge is indistinguishable from this. Both want "
+            "a credentialed re-run, not a reopened card (JAN-635).",
             "",
             "Read the `from` column before concluding anything was lost. "
             "`issue project` means no work product named a repository and the "

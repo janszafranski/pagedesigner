@@ -555,6 +555,29 @@ default branch by construction, and would report an unpushed commit as landed.
 That is the one way this tool could be worse than not running it, so it is a
 test case rather than a comment.
 
+It also has to be able to ask at all. It reached GitHub only through `gh api`,
+so in a run with no managed GitHub identity every call failed and every row came
+back `undetermined` — which reads as stranded work. It read that way to an agent
+on 2026-12-14, which told Jan that JAN-609 was `done` on a branch that had never
+been pushed and asked him to reopen it; the branch had been pushed and merged
+two weeks earlier (JAN-635). So there is a second transport underneath: the
+**git protocol**, anonymous `ls-remote` plus a blobless fetch of
+`https://github.com/<owner>/<repo>.git`. It needs no token and is not on the
+REST API's 60-request anonymous hourly quota (JAN-604), so it keeps answering
+when nothing else does, and it settles ref existence, tip shas and ancestry
+exactly.
+
+Which transport answered is on the report, because a verdict reached without the
+API is still a verdict and a reader should be able to see which one it was. Two
+limits are stated rather than papered over. Pull requests are invisible to the
+git protocol, so a branch that is still on the remote with a head that is not an
+ancestor stays *undetermined* — a squash or rebase merge leaves exactly that
+shape, and only the API can tell them apart. And only public repositories can be
+read anonymously; a private one answers the probe by asking for a username, so
+that row says the repository could not be read anonymously and this run has no
+identity, never that the ref is gone. `ctest -R merge-audit-transport` stubs
+both transports and holds all of it without a network or a credential.
+
 **The rule it exists to enforce:** a card whose work sits in an unmerged branch
 or an open pull request is `in_review`, not `done`. The pull request *is* the
 review. `done` means a person can run it.
