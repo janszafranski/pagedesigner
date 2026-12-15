@@ -181,6 +181,11 @@ struct Line
      *  leave the *last* line ragged. */
     bool firstOfParagraph = false;
     bool lastOfParagraph = false;
+    /** This line's baseline was snapped to the publication's baseline grid —
+     *  its paragraph asked to be locked *and* there was a grid to lock it to.
+     *  Vertical alignment reads it to tell a column that has to stay in
+     *  register from one that is free to move by any amount at all. */
+    bool lockedToBaseline = false;
 
     /** The box the line occupies, for hit testing and for an overflow check. */
     QRectF rect() const { return QRectF(x, top, width, height); }
