@@ -5074,6 +5074,10 @@ void TestWindow::theStoryEditorShowsOneStoryWhateverFramesShowIt()
     StoryGalley *galley = editor->galley();
     QVERIFY(galley);
     QCOMPARE(galley->storyId(), storyId);
+    // §11.3 names the default and `StoryGalley::defaultZoom` gives both reasons
+    // for it, one of them JAN-703. A default that drifted from the document
+    // would make that note a lie, so it is asserted rather than assumed.
+    QCOMPARE(galley->zoom(), StoryGalley::defaultZoom);
 
     // --- independent of the frames showing it ----------------------------
     // Three frames on the page; one column in here, and every paragraph of the
@@ -5110,7 +5114,27 @@ void TestWindow::theStoryEditorShowsOneStoryWhateverFramesShowIt()
     QVERIFY2(after->from != startedAt,
              "nine characters in the first paragraph must reflow the third frame");
 
-    // And it is one undo entry's worth of ordinary history, not a dialog's
+    // --- and it is actually drawn ----------------------------------------
+    // The flow being right is not the same statement as the galley painting
+    // it: `Render::paintLine()` is reached from here with a different origin
+    // and a different scale from the canvas's, and a galley that laid the
+    // story out perfectly and drew nothing would pass every assertion above.
+    QApplication::processEvents();
+    const QImage shot = galley->viewport()->grab().toImage();
+    QSet<QRgb> colours;
+    for (int y = 0; y < shot.height(); y += 2)
+        for (int x = 0; x < shot.width(); x += 2)
+            colours.insert(shot.pixel(x, y));
+    QVERIFY2(colours.size() > 3,
+             "the galley painted no text: one colour is an empty widget");
+    // Saved beside booklet-view.png, for the same reason: a number that says
+    // ink was drawn is not a picture of what was drawn, and §14.5 is a window
+    // a person is supposed to look at.
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/story-editor.png");
+    QVERIFY2(editor->grab().save(out), qPrintable(out));
+    qInfo("the Story Editor was rendered to %s", qPrintable(out));
+
+    // It is one undo entry's worth of ordinary history, not a dialog's
     // commit: Undo puts the text back and leaves the window open.
     w.action(QStringLiteral("edit.undo"))->trigger();
     QApplication::processEvents();

@@ -69,9 +69,27 @@ public:
     Doc::UndoStack *undoStack() const override { return m_undo; }
     TextEditor *textEditor() const { return m_text; }
 
-    /** The galley's zoom. 1.0 shows the text at the size it is set in, which is
-     *  what a story editor is for; a reader setting 11pt body text wants it
-     *  legible on screen and not at the publication's scale. */
+    /** The zoom a galley opens at: **150%, not 100%**, for two reasons.
+     *
+     *  The first is what a story editor is for. WritePlus is where a chapter is
+     *  read and rewritten, not where its setting is judged — the page is for that,
+     *  and the galley's line breaks are its own anyway. 11pt body text at 100% on a
+     *  screen is small for reading prose, and every word processor that has ever
+     *  had a draft view has shown it larger than the page does.
+     *
+     *  The second is measured and is a fault, so it is written down rather than
+     *  quietly designed around: **story text drawn at around 100% loses the spaces
+     *  between long words** (JAN-703). Layout measures at sixteen device units to
+     *  the point and divides back down, the rasteriser rounds each glyph's advance
+     *  to a whole pixel, and over an eleven-letter word that accumulates to about
+     *  the width of the space after it. It is a `Render::paintLine()` property, not
+     *  this window's, and it is on the canvas at 100% too; this default keeps the
+     *  Story Editor out of the band where it bites while JAN-703 fixes it. The
+     *  100% entry in the zoom box still goes there, so the fault stays one click
+     *  away and nothing here hides it. */
+    static constexpr double defaultZoom = 1.5;
+
+    /** The galley's zoom. 1.0 is the text at the size it is set in. */
     double zoom() const { return m_zoom; }
     void setZoom(double zoom);
 
@@ -120,7 +138,7 @@ private:
     QString m_storyId;
     TextEditor *m_text = nullptr;
     Text::Result m_result;
-    double m_zoom = 1.0;
+    double m_zoom = defaultZoom;
 };
 
 /** §14.5's window. Non-modal, because a story editor you cannot leave open

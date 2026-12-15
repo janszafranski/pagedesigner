@@ -12481,7 +12481,7 @@
             "label": "Zoom",
             "type": "drop",
             "count": 1,
-            "values": "75%, 100%, 125%, 150%, 200%",
+            "values": "75%, 100%, 125%, **150%** (default), 200% — 150% because a story editor is for reading prose rather than judging the setting, and because story text drawn near 100% loses the spaces between long words (JAN-703)",
             "icons": []
           }
         ]

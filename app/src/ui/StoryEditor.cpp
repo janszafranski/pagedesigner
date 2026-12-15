@@ -376,7 +376,8 @@ StoryEditorWindow::StoryEditorWindow(QWidget *parent)
     m_zoom->setObjectName(QStringLiteral("story:Zoom"));
     for (const int percent : {75, 100, 125, 150, 200})
         m_zoom->addItem(QStringLiteral("%1%").arg(percent), percent);
-    m_zoom->setCurrentIndex(1);
+    m_zoom->setCurrentIndex(
+        m_zoom->findData(int(qRound(StoryGalley::defaultZoom * 100))));
     bar->addWidget(m_zoom);
 
     layout->addLayout(bar);
@@ -510,7 +511,8 @@ StoryPanel::StoryPanel(QWidget *parent)
     m_zoom = new QComboBox(this);
     for (const int percent : {75, 100, 125, 150, 200})
         m_zoom->addItem(QStringLiteral("%1%").arg(percent), percent);
-    m_zoom->setCurrentIndex(1);
+    m_zoom->setCurrentIndex(
+        m_zoom->findData(int(qRound(StoryGalley::defaultZoom * 100))));
     bar->addWidget(m_zoom);
     layout->addLayout(bar);
 

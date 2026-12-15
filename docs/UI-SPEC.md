@@ -1780,7 +1780,7 @@ with Open in Story Editor as the way to the window where a chapter is written.
 | --- | --- | --- |
 | Story | `compound` | the story as one flowing column, with the caret, the selection and typing in it; laid out by the same `Text::layout()` the page uses, so the two cannot disagree about where a word breaks |
 | Open in Story Editor | `btn` | §14.5, on the same story and the same caret |
-| Zoom | `drop` | 75%, 100%, 125%, 150%, 200% |
+| Zoom | `drop` | 75%, 100%, 125%, **150%** (default), 200% — 150% because a story editor is for reading prose rather than judging the setting, and because story text drawn near 100% loses the spaces between long words (JAN-703) |
 
 #### Assets — group 4, 420px
 
