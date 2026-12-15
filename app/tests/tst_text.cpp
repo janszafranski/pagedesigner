@@ -18,6 +18,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
+
 using namespace Text;
 
 /** The text module: the story, the styles, the hyphenator and the flow.
@@ -68,6 +70,8 @@ private Q_SLOTS:
     void columnsFillLeftToRight();
     void verticalAlignmentPushesTheLinesDownTheColumn();
     void verticalAlignmentIsPerColumn();
+    void verticalAlignmentGivesWayToTheBaselineGrid();
+    void verticalAlignmentIgnoresAGridNoLineIsLockedTo();
     void alignmentPlacesTheLine();
     void justifiedLinesFillTheColumnButTheLastDoesNot();
     void hyphenationChangesWhereLinesBreak();
@@ -729,6 +733,143 @@ void TestText::verticalAlignmentIsPerColumn()
         // Each column's own last line is on the frame's foot, whichever
         // column it is and however many lines it holds.
         QVERIFY(qAbs(after.last().top + after.last().height - 300.0) < 0.01);
+    }
+}
+
+void TestText::verticalAlignmentGivesWayToTheBaselineGrid()
+{
+    // JAN-656. With the lines locked to the grid, the alignment may only take
+    // up slack in whole grid steps, so no line leaves its slot.
+    const double spacing = 14.0;
+    const double start = 30.0;
+    Story story = bodyStory(1);
+    ParaFormat lock;
+    lock.lockToBaseline = true;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), lock);
+
+    LayoutOptions options = plain();
+    options.baselineSpacing = spacing;
+    options.baselineStart = start;
+
+    const auto onGrid = [&](const Result &result) {
+        for (const Line *line : result.allLines()) {
+            const double steps = (line->baseline - start) / spacing;
+            if (qAbs(steps - qRound(steps)) > 1e-6)
+                return false;
+        }
+        return true;
+    };
+
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 400)};
+    const Result top = layout(story, frames, options);
+    QVERIFY(!top.overflows);
+    const int lineCount = top.frames.at(0).lines.size();
+    QVERIFY(lineCount >= 2);
+    QVERIFY(onGrid(top));
+    const double room = 400.0 - top.frames.at(0).usedBottom;
+    QVERIFY(room > spacing); // there is at least one whole step to give
+
+    // Centre and Bottom move the column by a whole number of steps — the
+    // rounded-down share of the room, not the exact share.
+    const auto wholeSteps = [&](double amount) {
+        return std::floor(amount / spacing + 1e-9) * spacing;
+    };
+    const struct {
+        VerticalAlign align;
+        double ideal;
+    } cases[] = {{VerticalAlign::Centre, room / 2.0}, {VerticalAlign::Bottom, room}};
+    for (const auto &one : cases) {
+        QVector<FrameBox> moved = frames;
+        moved[0].verticalAlign = one.align;
+        const Result result = layout(story, moved, options);
+        QCOMPARE(result.frames.at(0).lines.size(), lineCount);
+        QVERIFY2(onGrid(result), "a line left its grid slot");
+        const double expected = wholeSteps(one.ideal);
+        QVERIFY(expected > 0.0);
+        for (int i = 0; i < lineCount; ++i) {
+            const double shift = result.frames.at(0).lines.at(i).top
+                - top.frames.at(0).lines.at(i).top;
+            QVERIFY(qAbs(shift - expected) < 1e-6);
+        }
+        // Rounding down and never up: the text stays inside the column.
+        QVERIFY(result.frames.at(0).usedBottom <= 400.0 + 0.01);
+    }
+
+    // Justify shares whole steps out between the lines and leaves the
+    // remainder at the foot, so the shifts stay in order and on the grid.
+    QVector<FrameBox> spread = frames;
+    spread[0].verticalAlign = VerticalAlign::Justify;
+    const Result even = layout(story, spread, options);
+    QCOMPARE(even.frames.at(0).lines.size(), lineCount);
+    QVERIFY2(onGrid(even), "a justified line left its grid slot");
+    double previous = -1.0;
+    for (int i = 0; i < lineCount; ++i) {
+        const double shift =
+            even.frames.at(0).lines.at(i).top - top.frames.at(0).lines.at(i).top;
+        QVERIFY(qAbs(shift - wholeSteps(room * i / double(lineCount - 1))) < 1e-6);
+        QVERIFY(shift >= previous - 1e-9); // never moves a line back up
+        previous = shift;
+    }
+    QVERIFY(even.frames.at(0).usedBottom <= 400.0 + 0.01);
+
+    // A column with less than one whole step of slack does not move at all:
+    // the frame foot sits half a step under the last line, which is too close
+    // for another line to have fitted, so the same lines are set either way.
+    const double height = top.frames.at(0).usedBottom + spacing / 2.0;
+    QVector<FrameBox> tight = {box(QStringLiteral("f1"), 0, 0, 300, height)};
+    const Result tightTop = layout(story, tight, options);
+    QCOMPARE(tightTop.frames.at(0).lines.size(), lineCount);
+    for (VerticalAlign align :
+         {VerticalAlign::Centre, VerticalAlign::Bottom, VerticalAlign::Justify}) {
+        tight[0].verticalAlign = align;
+        const Result result = layout(story, tight, options);
+        QCOMPARE(result.frames.at(0).lines.size(), lineCount);
+        for (int i = 0; i < lineCount; ++i)
+            QVERIFY(qAbs(result.frames.at(0).lines.at(i).top
+                         - tightTop.frames.at(0).lines.at(i).top)
+                    < 1e-6);
+    }
+
+    // The overflow invariant still holds with the grid in force: what fits is
+    // settled before the alignment runs, whatever the alignment then does.
+    const Story longer = bodyStory(12);
+    Story lockedLonger = longer;
+    lockedLonger.applyParaFormat(Range(Caret{0, 0}, lockedLonger.end()), lock);
+    QVector<FrameBox> small = {box(QStringLiteral("f1"), 0, 0, 300, 80)};
+    const Result smallTop = layout(lockedLonger, small, options);
+    QVERIFY(smallTop.overflows);
+    for (VerticalAlign align :
+         {VerticalAlign::Centre, VerticalAlign::Bottom, VerticalAlign::Justify}) {
+        small[0].verticalAlign = align;
+        const Result other = layout(lockedLonger, small, options);
+        QVERIFY(other.overflows);
+        QCOMPARE(other.frames.at(0).lines.size(), smallTop.frames.at(0).lines.size());
+        QVERIFY(other.overflow == smallTop.overflow);
+    }
+}
+
+void TestText::verticalAlignmentIgnoresAGridNoLineIsLockedTo()
+{
+    // JAN-656. A publication carries a baseline spacing by default, so the
+    // grid only constrains the shift where a line is actually locked to it.
+    // Unlocked text is centred by the exact amount, grid or no grid.
+    const Story story = bodyStory(1);
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 400)};
+    const Result top = layout(story, frames, plain());
+    QVERIFY(!top.overflows);
+    const double room = 400.0 - top.frames.at(0).usedBottom;
+    QVERIFY(room > 1.0);
+
+    LayoutOptions gridded = plain();
+    gridded.baselineSpacing = 14.0;
+    gridded.baselineStart = 30.0;
+    frames[0].verticalAlign = VerticalAlign::Centre;
+    const Result middle = layout(story, frames, gridded);
+    QCOMPARE(middle.frames.at(0).lines.size(), top.frames.at(0).lines.size());
+    for (int i = 0; i < middle.frames.at(0).lines.size(); ++i) {
+        const double shift =
+            middle.frames.at(0).lines.at(i).top - top.frames.at(0).lines.at(i).top;
+        QVERIFY(qAbs(shift - room / 2.0) < 0.01);
     }
 }
 

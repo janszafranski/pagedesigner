@@ -443,6 +443,26 @@ private:
      *  `contextInertLabels()`. Called at the one place a context control is
      *  built, so the census cannot drift from the window. */
     void noteContextControl(const QString &rowId, const QString &label, bool wired);
+    /** §1's `gallery`, for the rows whose gallery is a list of named entries:
+     *  lay @a widget out as a strip that fits the 32px context bar, fill it
+     *  with @a entries — `{shown name, id}` — pick @a current out, and call
+     *  @a chose with the id of whatever is clicked. False when @a widget is
+     *  not the list `widgetForControl` builds for a `gallery`, which is what
+     *  every other arm's cast means too.
+     *
+     *  One arm rather than one per row (JAN-628): six gallery controls across
+     *  four rows were asking for a combo or for nothing at all, and six copies
+     *  of this is how that happened. The galleries that show *artwork* rather
+     *  than names — §9.16's Frame Shape, §9.24's Shape, §9.29's Preset Warp,
+     *  §9.21/§9.22's Bitmap, §9.34's Profile — build their own items and are
+     *  not this.
+     *
+     *  @a current reads the entry the model holds, and is read again at each click
+     *  rather than captured once — see the note on the double-click in the
+     *  definition. */
+    bool wireGallery(QWidget *widget, const QVector<QPair<QString, QString>> &entries,
+                     const std::function<QString()> &current,
+                     const std::function<void(const QString &)> &chose);
     void refreshStatusBar();
     /** What this window is showing, with no application name on it: the file
      *  name, or the publication's name when it has never been saved, plus `*`
