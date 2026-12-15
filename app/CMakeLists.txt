@@ -205,6 +205,8 @@ set(APP_SOURCES
     src/text/TextFormat.h
     src/text/TextLayout.cpp
     src/text/TextLayout.h
+    src/text/TextOutline.cpp
+    src/text/TextOutline.h
     src/text/TextStyles.cpp
     src/text/TextStyles.h
     src/ui/CanvasColour.cpp

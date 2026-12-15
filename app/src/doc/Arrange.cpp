@@ -1,5 +1,7 @@
 #include "Publication.h"
 
+#include "../text/TextOutline.h"
+
 #include <QJsonArray>
 #include <QSet>
 #include <QtMath>
@@ -32,6 +34,25 @@ QStringList inPaintOrder(const QVector<PageObject> &objects, const QStringList &
             out.append(o.id);
     }
     return out;
+}
+
+/** The colour of the first characters @a lines actually put ink down with, or
+ *  @a fallback when they are all spaces. What a curve made out of the words
+ *  is filled in: a curve has one fill, so the text's first colour is the one
+ *  answer available, and it is the right one for the overwhelmingly common
+ *  case of a heading set in a single colour. */
+Ink::Colour firstInk(const QVector<Text::Line> &lines, const Ink::Colour &fallback)
+{
+    for (const Text::Line &line : lines) {
+        if (!line.marker.isEmpty())
+            return line.markerFormat.colour;
+        for (const Text::Item &item : line.items) {
+            if (item.isSpace || item.isTab || item.text.isEmpty())
+                continue;
+            return item.format.colour;
+        }
+    }
+    return fallback;
 }
 
 } // namespace
@@ -853,8 +874,9 @@ bool Publication::convertToCurves(const QString &id)
     const PageObject *current = object(id);
     if (!current)
         return false;
-    // Text has a story, not an outline — converting it to curves would throw
-    // the words away. Section E's own operations are where text goes.
+    // Text has a story, not an outline — converting *this* way would throw the
+    // words away and leave a rectangle. convertTextToCurves() below is the
+    // operation for text, and it outlines the letters instead.
     if (isTextual(current->type) || current->type == ObjectType::Picture
         || current->type == ObjectType::Pdf)
         return false;
@@ -876,6 +898,105 @@ bool Publication::convertToCurves(const QString &id)
     const QPointF shift = next.curve.normalise();
     next.box = QRectF(b.topLeft() - shift, next.curve.bounds().size());
     updateObject(next);
+    return true;
+}
+
+bool Publication::convertTextToCurves(const QString &id, QString *reason)
+{
+    const auto refuse = [reason](const QString &why) {
+        if (reason)
+            *reason = why;
+        return false;
+    };
+
+    const PageObject *current = object(id);
+    if (!current || !isTextual(current->type))
+        return refuse(QStringLiteral("Only text can be converted to curves this way."));
+
+    const QRectF b = current->box.normalized();
+    const QString storyId = current->storyId;
+
+    // The glyphs first, and everything that reads the document before anything
+    // that writes to it: `layoutFor()` hands back a reference into the layout
+    // cache, and the first `touch()` of a mutation empties that cache.
+    QPainterPath glyphs;
+    Ink::Colour ink = current->style.colour;
+    if (current->path.isOn()) {
+        // Text on a path is already laid out in the object's own coordinates,
+        // which is where a curve's nodes live.
+        const Text::PathLayout laid = pathTextLayout(*current);
+        if (laid.glyphs.isEmpty())
+            return refuse(QStringLiteral("There is no text here to outline."));
+        if (laid.overflows)
+            return refuse(QStringLiteral(
+                "The text is longer than its path. Shorten it, or fit it to the path, "
+                "before converting — the part that runs off the end has no outline and "
+                "would be lost."));
+        glyphs = Text::glyphOutline(laid);
+        ink = laid.glyphs.first().format.colour;
+    } else {
+        const Text::Story *writing = story(storyId);
+        // A chain is several windows on to one piece of writing, and this
+        // operation has only one object to put the result in. Outlining one
+        // frame's share would leave those words on the page twice — as curves
+        // here, and as text reflowed into the frames that are left — and
+        // taking them out of the story instead would edit writing the other
+        // frames are showing. Neither is what the button means, so it says so
+        // rather than choosing.
+        if (writing && writing->frames.size() > 1)
+            return refuse(QStringLiteral(
+                "This frame is linked to others, and they share one story. Unlink it "
+                "first; converting one frame of a chain would leave its words on the "
+                "page twice."));
+        const Text::Result &flow = layoutFor(storyId);
+        // The overflow indicator exists because text nobody can see is the
+        // most expensive mistake in a publication (`X5` p. 170). A conversion
+        // that silently threw the overflow away would be that mistake with the
+        // indicator switched off, so it is a refusal and not a loss.
+        if (flow.overflows)
+            return refuse(QStringLiteral(
+                "There is more text than this frame shows. The words below the fold "
+                "have no outline and would be lost — make the frame bigger, or shrink "
+                "the text to fit, and convert then."));
+        glyphs = Text::glyphOutline(flow, id).translated(-b.topLeft());
+        if (glyphs.isEmpty())
+            return refuse(QStringLiteral("There is no text here to outline."));
+        if (const Text::FrameResult *mine = flow.frame(id))
+            ink = firstInk(mine->lines, ink);
+    }
+
+    PageObject next = *current;
+    next.type = ObjectType::Curves;
+    next.curve = Curve::fromPath(glyphs);
+    // The letters are what is kept, so the curve takes the text's colour. The
+    // frame's own background fill and border were drawn behind and around the
+    // words rather than being part of them, and a curve has one fill.
+    next.fill = Ink::Fill::solid(ink);
+    next.line = Ink::Stroke();
+    next.storyId.clear();
+    next.text.clear();
+    next.field = Field::None;
+    next.path = PathSettings();
+    next.balanceColumns = false;
+    // A warp never reached the text — the renderer warps pictures and shapes
+    // and draws a story straight — so baking it in is not what the person saw.
+    // Leaving it set would warp the curve that replaces the words.
+    next.mesh = Mesh();
+    next.clip = Curve();
+    next.shapeId.clear();
+    next.shapeParameters.clear();
+    next.cornerRadius = 0;
+    const QPointF shift = next.curve.normalise();
+    next.box = QRectF(b.topLeft() - shift, next.curve.bounds().size());
+
+    beginBulk();
+    updateObject(next);
+    // The story goes with the words. It showed in this frame and no other —
+    // the chain case was refused above — so once the frame is a curve there is
+    // nothing left showing it, and a story no frame shows is a piece of
+    // writing nobody can reach.
+    removeStory(storyId);
+    endBulk();
     return true;
 }
 
