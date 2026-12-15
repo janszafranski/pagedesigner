@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""merge-audit-repo-test.py — which remote does the audit ask?
+"""merge-audit-repo-test.py — which remote does the audit ask, and about what?
 
     ctest -R merge-audit-repo
 
@@ -15,6 +15,16 @@ agents' tooling lives while its branch is in another repository, and then the
 audit can only answer "the ref has gone missing". That reads as stranded work
 rather than as a misdirected question, which is the one confusion this tool
 exists to remove (JAN-618).
+
+The ref it asks about had the same hole one field over, and it was still open
+the next day: with `externalId` null, `parse_ref` read no ref at all, and seven
+products on six cards whose branch or sha is recorded in `metadata` read as
+"no checkable GitHub repo/ref" — a gap in the audit reported as a gap in the
+record (JAN-625). The ref cases below are that fix, and the sharp edge in it:
+52 `commit` products carry `metadata.branch`, and resolving a commit against a
+branch name asks GitHub about the *tip of that branch*, which is an ancestor of
+the default branch by construction. Reading that field for a commit would not
+recover a verdict, it would manufacture `landed` for an unpushed commit.
 
 So these are resolution cases only. They call `parse_ref` and `issue_repo`
 directly with work products shaped like the board's own, and touch neither
@@ -173,6 +183,242 @@ def main(argv: list[str]) -> int:
         (None, "nothing"),
     )
 
+    # --- the ref, same question one field over (JAN-625) -------------------
+
+    # The six cards from the JAN-625 shape, as the board holds them. Each has a
+    # null externalId and no url, so before this fix every one read "no
+    # checkable GitHub repo/ref" with the answer sitting in metadata.
+    JACOA = "janszafranski/just-a-collection-of-apps"
+    for name, wp, want in (
+        (
+            "JAN-596 branch: metadata.branch is the ref",
+            {
+                "type": "branch",
+                "url": None,
+                "externalId": None,
+                "metadata": {
+                    "branch": "jan591-fixture-git",
+                    "commit": "a7d846a",
+                    "pushed": False,
+                    "repository": JACOA,
+                },
+            },
+            (JACOA, "jan591-fixture-git", "metadata.repository"),
+        ),
+        (
+            "JAN-409 branch: metadata.branch with a headCommit beside it",
+            {
+                "type": "branch",
+                "url": None,
+                "externalId": None,
+                "metadata": {
+                    "branch": "jan409-move-readout",
+                    "headCommit": "630ba63",
+                    "repository": JACOA,
+                },
+            },
+            (JACOA, "jan409-move-readout", "metadata.repository"),
+        ),
+        (
+            "JAN-461 pull_request: metadata.url names repo and ref together",
+            {
+                "type": "pull_request",
+                "url": None,
+                "externalId": None,
+                "metadata": {
+                    "url": f"https://github.com/{PROJECT_REPO}/pull/37",
+                    "branch": "jan456-scale-and-type",
+                    "number": 37,
+                    "repository": PROJECT_REPO,
+                },
+            },
+            (PROJECT_REPO, "37", "the metadata URL"),
+        ),
+        (
+            "JAN-82 commit: metadata.sha is the ref",
+            {
+                "type": "commit",
+                "url": None,
+                "externalId": None,
+                "metadata": {
+                    "sha": "b69808efb877146b3a77b3a7b480c52309c34ca5",
+                    "branch": "master",
+                    "shortSha": "b69808e",
+                    "repository": "janszafranski/desktop-manager",
+                },
+            },
+            (
+                "janszafranski/desktop-manager",
+                "b69808efb877146b3a77b3a7b480c52309c34ca5",
+                "metadata.repository",
+            ),
+        ),
+        (
+            "JAN-399 commit: metadata.commitSha is the ref",
+            {
+                "type": "commit",
+                "url": None,
+                "externalId": None,
+                "metadata": {
+                    "commitSha": "a6366718154931ae41179d735e48eb1f8b9e88aa",
+                    "branch": "main",
+                    "repository": BRANCH_REPO,
+                },
+            },
+            (
+                BRANCH_REPO,
+                "a6366718154931ae41179d735e48eb1f8b9e88aa",
+                "metadata.repository",
+            ),
+        ),
+    ):
+        check(name, ma.parse_ref(wp, PROJECT_REPO), want)
+
+    # The one that must *not* be recovered. A commit product carrying only a
+    # branch name has no ref: `commits/master` would answer about the tip of
+    # master, so a never-pushed commit would come back `landed`. Staying
+    # `unresolved` is the correct answer, and the row has to say why the field
+    # that is plainly there was refused.
+    branch_only_commit = {
+        "type": "commit",
+        "url": None,
+        "externalId": None,
+        "metadata": {"branch": "master", "pushed": False, "repository": PROJECT_REPO},
+    }
+    check(
+        "a commit does not take a branch name for a ref",
+        ma.parse_ref(branch_only_commit, PROJECT_REPO),
+        (PROJECT_REPO, None, "metadata.repository"),
+    )
+    refused = ma.audit_work_product(
+        {"identifier": "JAN-000", "id": "x", "status": "done"},
+        branch_only_commit,
+        (PROJECT_REPO, "metadata.repository"),
+    )
+    check("...and is unresolved, not landed", refused["verdict"], "unresolved")
+    check(
+        "...and says why the branch name was refused",
+        "is a branch name, not this commit's sha" in refused["detail"],
+        True,
+    )
+    # A branch, by contrast, is exactly what a branch product's ref should be.
+    check(
+        "a branch does take metadata.branch",
+        ma.parse_ref(
+            {"type": "branch", "externalId": None, "metadata": {"branch": "master"}},
+            PROJECT_REPO,
+        ),
+        (PROJECT_REPO, "master", "issue project"),
+    )
+
+    # A metadata url is only this product's ref when its path is this
+    # product's kind. Two branch products record a `metadata.pullRequestUrl`
+    # and one a `/compare/` url; `.../pull/68` taken as a branch ref asks
+    # `branches/68`, which is a question about nothing.
+    check(
+        "a branch ignores a pull url in metadata and falls back to the branch",
+        ma.parse_ref(
+            {
+                "type": "branch",
+                "url": None,
+                "externalId": None,
+                "metadata": {
+                    "branch": "jan618-audit-repository",
+                    "pullRequestUrl": f"https://github.com/{PROJECT_REPO}/pull/68",
+                    "url": f"https://github.com/{PROJECT_REPO}/pull/68",
+                    "repository": PROJECT_REPO,
+                },
+            },
+            None,
+        ),
+        (PROJECT_REPO, "jan618-audit-repository", "metadata.repository"),
+    )
+    check(
+        "a commit ignores a tree url in metadata",
+        ma.metadata_ref(
+            {
+                "type": "commit",
+                "metadata": {"url": f"https://github.com/{PROJECT_REPO}/tree/main"},
+            }
+        ),
+        (None, None),
+    )
+
+    # Ranked below url and externalId, both of which keep winning.
+    recorded_everywhere = {
+        "type": "branch",
+        "url": f"https://github.com/{PROJECT_REPO}/tree/from-url",
+        "externalId": f"{BRANCH_REPO}#from-external",
+        "metadata": {"branch": "from-metadata", "repository": BRANCH_REPO},
+    }
+    check(
+        "a ref URL still outranks metadata.branch",
+        ma.parse_ref(recorded_everywhere, None),
+        (PROJECT_REPO, "from-url", "the work product URL"),
+    )
+    check(
+        "an externalId still outranks metadata.branch",
+        ma.parse_ref(dict(recorded_everywhere, url=None), None),
+        (BRANCH_REPO, "from-external", "the work product externalId"),
+    )
+    check(
+        "a bare externalId ref still outranks metadata.branch",
+        ma.parse_ref(
+            dict(recorded_everywhere, url=None, externalId="refs/heads/from-external"),
+            None,
+        ),
+        (BRANCH_REPO, "from-external", "metadata.repository"),
+    )
+
+    # `owner/repo@ref` is the same idea as `owner/repo#ref`, spelled with the
+    # other separator by 17 products. Honouring only `#` left the two with no
+    # resolvable url taking the whole string as the ref: JAN-232's branch
+    # product asked `branches/janszafranski/webcreator-deploy@main`.
+    check(
+        "owner/repo@ref is honoured like owner/repo#ref",
+        ma.parse_ref(
+            {
+                "type": "branch",
+                "url": f"https://github.com/{BRANCH_REPO}",  # bare repo, no ref
+                "externalId": f"{BRANCH_REPO}@main",
+            },
+            PROJECT_REPO,
+        ),
+        (BRANCH_REPO, "main", "the work product externalId"),
+    )
+    check(
+        "...and names the repository for a sibling scan too",
+        ma.issue_repo({}, [{"type": "branch", "externalId": f"{BRANCH_REPO}@main"}]),
+        (BRANCH_REPO, "a sibling work product"),
+    )
+    # But `branch@sha` is not `owner/repo@ref`, and two products use it. The
+    # owner half has no `/`, which is what tells them apart; read as a
+    # repository it would send the audit to a remote that does not exist.
+    check(
+        "branch@sha is not owner/repo@ref",
+        ma.parse_ref(
+            {"type": "branch", "url": None, "externalId": "jan205-flat-design@fdd7e95"},
+            PROJECT_REPO,
+        ),
+        (PROJECT_REPO, "jan205-flat-design@fdd7e95", "issue project"),
+    )
+
+    # metadata_head reads the head commit under every spelling the board uses,
+    # so a deleted branch stays checkable; a branch name in the same field does
+    # not become one.
+    for field in ("headCommit", "headSha", "commit", "sha"):
+        check(
+            f"metadata.{field} is a head commit",
+            ma.metadata_head({"metadata": {field: "630ba63"}}),
+            "630ba63",
+        )
+    check(
+        "a branch name is not a head commit",
+        ma.metadata_head({"metadata": {"commit": "jan409-move-readout"}}),
+        None,
+    )
+    check("no metadata, no head commit", ma.metadata_head({"type": "branch"}), None)
+
     # The whole point: the row a person reads says the repository was guessed.
     guessed = ma.audit_work_product(
         {"identifier": "JAN-000", "id": "x", "status": "done"},
@@ -192,10 +438,14 @@ def main(argv: list[str]) -> int:
         for failure in failures:
             print(f"  FAIL: {failure}", file=sys.stderr)
         print(
-            "\nmerge-audit.py resolves a work product's repository in the wrong "
-            "order, or not from metadata.repository at all. A card filed in one "
+            "\nmerge-audit.py resolves a work product's repository or ref in the "
+            "wrong order, or not from metadata at all. A card filed in one "
             "project with a branch in another repository will be audited against "
-            "the wrong remote and read as stranded (JAN-618).",
+            "the wrong remote and read as stranded (JAN-618); one whose ref is "
+            "recorded only in metadata will read as having no ref at all "
+            "(JAN-625). If a `commit` case failed by resolving to a branch name, "
+            "that is worse than either: the audit would report the tip of that "
+            "branch as the card's own work and call it landed.",
             file=sys.stderr,
         )
         return 1
