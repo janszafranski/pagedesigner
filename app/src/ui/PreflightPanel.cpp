@@ -3,6 +3,7 @@
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "PanelCensus.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -21,11 +22,17 @@
 
 namespace {
 
-QToolButton *button(QWidget *parent, const QString &name, const QString &text,
-                    const QString &icon, const QString &tip)
+/** §11.3's name for this panel, which is also the key its controls are
+ *  censused under (JAN-632). */
+const QLatin1String kPanel("preflight");
+
+// No name is set here: the four buttons are named by `PanelCensus::wire` at
+// the foot of build(), from §11.3's own label, so a control cannot carry a
+// census name without carrying the connection that earned it (JAN-632).
+QToolButton *button(QWidget *parent, const QString &text, const QString &icon,
+                    const QString &tip)
 {
     auto *b = new QToolButton(parent);
-    b->setObjectName(name);
     b->setText(text);
     b->setToolTip(tip);
     b->setIcon(Icons::icon(icon));
@@ -73,21 +80,19 @@ void PreflightPanel::build()
 
     auto *top = new QHBoxLayout;
     m_severity = new QComboBox(this);
-    m_severity->setObjectName(QStringLiteral("preflightSeverity"));
     m_severity->addItem(QStringLiteral("Errors"), int(Out::Severity::Error));
     m_severity->addItem(QStringLiteral("Warnings"), int(Out::Severity::Warning));
     m_severity->addItem(QStringLiteral("All"), -1);
     m_severity->setCurrentIndex(2);
     m_severity->setToolTip(QStringLiteral("Which severities to list"));
     top->addWidget(m_severity, 1);
-    auto *checkNow = button(this, QStringLiteral("preflightCheckNow"),
-                            QStringLiteral("Check Now"), QStringLiteral("act-check-now"),
+    auto *checkNow = button(this, QStringLiteral("Check Now"),
+                            QStringLiteral("act-check-now"),
                             QStringLiteral("Run the checks again"));
     top->addWidget(checkNow);
     layout->addLayout(top);
 
     m_tree = new QTreeWidget(this);
-    m_tree->setObjectName(QStringLiteral("preflightPanelTree"));
     m_tree->setColumnCount(2);
     m_tree->setHeaderLabels({QStringLiteral("Issue"), QStringLiteral("Page")});
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -101,17 +106,17 @@ void PreflightPanel::build()
     m_summary->setStyleSheet(QStringLiteral("color: palette(placeholder-text)"));
     layout->addWidget(m_summary);
 
-    m_goTo = button(this, QStringLiteral("preflightGoToObject"),
-                    QStringLiteral("Go to Object"), QStringLiteral("act-go-to-object"),
+    m_goTo = button(this, QStringLiteral("Go to Object"),
+                    QStringLiteral("act-go-to-object"),
                     QStringLiteral("Turn to the page and select the object"));
-    m_fix = button(this, QStringLiteral("preflightFix"), QStringLiteral("Fix"),
-                   QStringLiteral("act-fix"),
+    // "Help" on the face and "Help on This Issue" in the census: the label is
+    // §11.3's and names the control, the text is what fits the 256px panel the
+    // comment below is about. The two differ only here and only for that.
+    m_fix = button(this, QStringLiteral("Fix"), QStringLiteral("act-fix"),
                    QStringLiteral("Only for the kinds with one obvious fix"));
-    m_help = button(this, QStringLiteral("preflightHelp"), QStringLiteral("Help"),
-                    QStringLiteral("act-help"),
+    m_help = button(this, QStringLiteral("Help"), QStringLiteral("act-help"),
                     QStringLiteral("What this check looks for, and what to do"));
-    auto *checks = button(this, QStringLiteral("preflightChecks"),
-                          QStringLiteral("Checks"), QStringLiteral("act-checks"),
+    auto *checks = button(this, QStringLiteral("Checks"), QStringLiteral("act-checks"),
                           QStringLiteral("Which checks run, and against which profile"));
 
     // Two by two rather than four across, which is what the width is for
@@ -141,27 +146,38 @@ void PreflightPanel::build()
             if (!issue->objectId.isEmpty() && issue->page >= 0)
                 Q_EMIT goToObject(issue->objectId, issue->page);
     };
-    connect(m_tree, &QTreeWidget::itemActivated, this, [activate] { activate(); });
-    connect(m_goTo, &QToolButton::clicked, this, [activate] { activate(); });
-    connect(m_tree, &QTreeWidget::currentItemChanged, this,
-            [this] { refreshButtons(); });
-    connect(checkNow, &QToolButton::clicked, this, &PreflightPanel::refresh);
-    connect(m_severity, &QComboBox::currentIndexChanged, this, [this] { fill(); });
-    connect(m_fix, &QToolButton::clicked, this, &PreflightPanel::applyFix);
-    connect(m_help, &QToolButton::clicked, this, [this] {
-        const Out::Issue *issue = currentIssue();
-        if (!issue)
-            return;
-        const Out::Check *check = Out::check(issue->code);
-        QMessageBox::information(
-            this, QStringLiteral("Preflight"),
-            QStringLiteral("<b>%1</b><p>%2</p><p>%3</p>")
-                .arg(issue->message,
-                     issue->detail.isEmpty() ? QStringLiteral("—") : issue->detail,
-                     check ? QStringLiteral("This check looks for: %1.").arg(check->what)
-                           : QString()));
-    });
-    connect(checks, &QToolButton::clicked, this, &PreflightPanel::chooseChecks);
+    // The list is two connections and one control — an issue is opened by
+    // double-click and picking one re-reads what the four buttons may do — so
+    // it is wired twice and censused once, as the Layers tree is.
+    PanelCensus::wire(m_tree, kPanel, QStringLiteral("Issues"),
+                      &QTreeWidget::itemActivated, this, [activate] { activate(); });
+    PanelCensus::wire(m_tree, kPanel, QStringLiteral("Issues"),
+                      &QTreeWidget::currentItemChanged, this, [this] { refreshButtons(); });
+    PanelCensus::wire(m_goTo, kPanel, QStringLiteral("Go to Object"),
+                      &QToolButton::clicked, this, [activate] { activate(); });
+    PanelCensus::wire(checkNow, kPanel, QStringLiteral("Check Now"), &QToolButton::clicked,
+                      this, &PreflightPanel::refresh);
+    PanelCensus::wire(m_severity, kPanel, QStringLiteral("Severity Filter"),
+                      &QComboBox::currentIndexChanged, this, [this] { fill(); });
+    PanelCensus::wire(m_fix, kPanel, QStringLiteral("Fix"), &QToolButton::clicked, this,
+                      &PreflightPanel::applyFix);
+    PanelCensus::wire(
+        m_help, kPanel, QStringLiteral("Help on This Issue"), &QToolButton::clicked, this,
+        [this] {
+            const Out::Issue *issue = currentIssue();
+            if (!issue)
+                return;
+            const Out::Check *check = Out::check(issue->code);
+            QMessageBox::information(
+                this, QStringLiteral("Preflight"),
+                QStringLiteral("<b>%1</b><p>%2</p><p>%3</p>")
+                    .arg(issue->message,
+                         issue->detail.isEmpty() ? QStringLiteral("—") : issue->detail,
+                         check ? QStringLiteral("This check looks for: %1.").arg(check->what)
+                               : QString()));
+        });
+    PanelCensus::wire(checks, kPanel, QStringLiteral("Checks"), &QToolButton::clicked, this,
+                      &PreflightPanel::chooseChecks);
 
     refreshButtons();
 }

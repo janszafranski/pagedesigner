@@ -13,6 +13,7 @@
 #include "ui/MergeDialogs.h"
 #include "ui/OutputDialogs.h"
 #include "ui/ObjectPanels.h"
+#include "ui/PanelCensus.h"
 #include "ui/PreflightPanel.h"
 #include "ui/PrintPreview.h"
 #include "ui/StudioDock.h"
@@ -141,6 +142,7 @@ private Q_SLOTS:
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
     void thePublicationsToolbarSwitchesBetweenOpenPublications();
+    void theStudioPanelCensusIsHonestAboutWhatItHasReached();
     void parityAsOwnNotesAreStillTrue();
     void theInertContextControlsAreTheOnesWeSaidTheyAre();
     void theToolsRailIsTheSpecifiedRail();
@@ -778,6 +780,109 @@ void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
     other->close();
     delete other;
     QApplication::processEvents();
+}
+
+void TestWindow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
+{
+    // JAN-632, the half of JAN-617 the context rows left behind. Not "is the
+    // panel real" — `parityAsOwnNotesAreStillTrue` settles that for all 21,
+    // and it is the coarser grain JAN-617 complained about — but "is each of
+    // the 208 controls *inside* them attached to anything".
+    //
+    // A control is claimed only by `PanelCensus::wire`, which makes the
+    // connection itself, so what is read here is the wiring and not a list
+    // somebody kept beside it. What this case adds is that the answer cannot
+    // drift quietly in either direction:
+    //
+    //   - a panel the census has walked has its remaining labels written out
+    //     in full, so one going inert fails here rather than in the field;
+    //   - a panel it has *not* walked has to be wholly unclaimed, so there is
+    //     no middle state where half a panel was converted and the headline
+    //     number reads like progress.
+    //
+    // "Unclaimed" and "inert" are the same statement only for a walked panel.
+    // For the rest it means the census has not got there, which is why the
+    // two are counted apart and why the second list is not a defect list.
+    MainWindow w;
+    w.resize(1366, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The panels walked so far, and what each one still has nothing behind.
+    // An empty list is a finished panel; a label in one of these lists is a
+    // card, in JAN-617 §3's sense of "what it finds becomes its own cards".
+    const QVector<QPair<QString, QStringList>> walked = {
+        {QStringLiteral("pages"), {}},
+        {QStringLiteral("layers"), {}},
+        {QStringLiteral("preflight"), {}},
+        // The census's first finding. §11.3 specifies a Filter for the Images
+        // panel and `ImagesPanel` builds one, but nothing drives it: `refresh()`
+        // reads the box and refresh is only reached from the publication
+        // changing, so typing in it does nothing. Present and inert, which is
+        // the question JAN-617 said presence could not answer. JAN-658 has it.
+        {QStringLiteral("images"), {QStringLiteral("Filter")}},
+        // The first two panels with controls the specification counts as one
+        // and the panel builds as several — Position and Size is four fields
+        // and the aspect lock, Reference Point is nine buttons, and each of
+        // Align's four runs is three. Every part has to be claimed before the
+        // control is, so the lock cannot ride in on the four fields beside it.
+        {QStringLiteral("transform"), {}},
+        {QStringLiteral("align"), {}},
+    };
+
+    // What `PanelCensus` relies on to tell a compound's parts from a control of
+    // its own: a part is the label, a colon and the part's name, so no label
+    // may contain a colon itself. Asserted rather than assumed, because it is
+    // the specification that would break it and not this code.
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        for (const UiSpec::Control &c : panel.controls) {
+            QVERIFY2(!c.label.contains(QLatin1Char(':')),
+                     qPrintable(QStringLiteral("%1 ▸ %2").arg(panel.id, c.label)));
+        }
+    }
+
+    int claimed = 0;
+    int specified = 0;
+    QStringList walkedIds;
+    for (const auto &panel : walked) {
+        walkedIds.append(panel.first);
+        QCOMPARE(PanelCensus::unclaimedLabels(&w, panel.first), panel.second);
+        const QPair<int, int> count = PanelCensus::claimed(&w, panel.first);
+        claimed += count.first;
+        specified += count.second;
+    }
+
+    // Everything else: wholly unwalked, and said so rather than counted as
+    // 208 inert controls, which would be a different and untrue claim.
+    QStringList started;
+    int remaining = 0;
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        if (walkedIds.contains(panel.id))
+            continue;
+        const QPair<int, int> count = PanelCensus::claimed(&w, panel.id);
+        remaining += count.second;
+        if (count.first != 0) {
+            started.append(QStringLiteral("%1 (%2 of %3)")
+                               .arg(panel.id)
+                               .arg(count.first)
+                               .arg(count.second));
+        }
+    }
+    QVERIFY2(started.isEmpty(),
+             qPrintable(QStringLiteral("part-walked, so neither list is true of them: %1")
+                            .arg(started.join(QStringLiteral("; ")))));
+
+    // The headline, which has to be edited by hand as each panel lands — that
+    // is the point of writing it down. 58 of 208 walked, 57 of them live and
+    // one inert: the Images panel's Filter, named in `walked` above.
+    //
+    // `specified` and not `claimed` is what the 208 is reconciled against,
+    // because the moment the census found something those two stopped being
+    // the same number. Reconciling the claims would have let an inert control
+    // go missing from the arithmetic instead of showing up in it.
+    QCOMPARE(claimed, 57);
+    QCOMPARE(specified, 58);
+    QCOMPARE(specified + remaining, 208);
 }
 
 void TestWindow::parityAsOwnNotesAreStillTrue()
@@ -3490,8 +3595,10 @@ void TestWindow::thePublicationScaleIsSetInSetupAndReadEverywhere()
     auto *transform = w.findChild<TransformPanel *>();
     QVERIFY(transform);
     transform->refresh();
-    auto *width = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
-    auto *x = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
+    auto *width = w.findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:Width"));
+    auto *x =
+        w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Position and Size:X"));
     QVERIFY(width && x);
     QCOMPARE(qRound(width->value()), 2500);
     QCOMPARE(qRound(x->value()), 1000);
@@ -3685,8 +3792,8 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     // built and disabled, and it has the strips and the buttons §11.3 names.
     auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:pages"));
     QVERIFY(panel);
-    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
-    auto *masters = w.findChild<QListWidget *>(QStringLiteral("panel:pages:masters"));
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:Pages"));
+    auto *masters = w.findChild<QListWidget *>(QStringLiteral("panel:pages:Masters"));
     QVERIFY(pages);
     QVERIFY(masters);
     QCOMPARE(pages->count(), 1);
@@ -3695,7 +3802,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     QVERIFY(!pages->item(0)->icon().isNull());
 
     // New Page, through the panel's own button.
-    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:New Page"));
     QVERIFY(newPage);
     newPage->click();
     newPage->click();
@@ -3706,7 +3813,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     // Duplicate takes the objects with it.
     w.publication()->setCurrentPageIndex(0);
     addRect(w.publication(), QRectF(20, 20, 60, 30));
-    auto *duplicate = w.findChild<QToolButton *>(QStringLiteral("panel:pages:duplicate"));
+    auto *duplicate = w.findChild<QToolButton *>(QStringLiteral("panel:pages:Duplicate"));
     QVERIFY(duplicate);
     duplicate->click();
     QApplication::processEvents();
@@ -3721,7 +3828,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
 
     // Move Down reorders, and the current page follows the page.
     const QString wasCurrent = w.publication()->page(2).id;
-    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:pages:moveDown"));
+    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:pages:Move Down"));
     QVERIFY(moveDown);
     moveDown->click();
     QApplication::processEvents();
@@ -3730,7 +3837,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
 
     // Assign Master applies to every page the strip has selected — X9's bulk
     // assignment, driven exactly as a person would drive it.
-    auto *newMaster = w.findChild<QToolButton *>(QStringLiteral("panel:pages:newMaster"));
+    auto *newMaster = w.findChild<QToolButton *>(QStringLiteral("panel:pages:New Master Page"));
     QVERIFY(newMaster);
     newMaster->click();
     QApplication::processEvents();
@@ -3742,7 +3849,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     pages->clearSelection();
     for (int i = 0; i < pages->count(); ++i)
         pages->item(i)->setSelected(true);
-    auto *assign = w.findChild<QComboBox *>(QStringLiteral("panel:pages:assignMaster"));
+    auto *assign = w.findChild<QComboBox *>(QStringLiteral("panel:pages:Assign Master"));
     QVERIFY(assign);
     const int at = assign->findData(second);
     QVERIFY(at >= 0);
@@ -3771,9 +3878,9 @@ void TestWindow::aPageIsRenamedFromThePagesPanel()
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:Pages"));
     QVERIFY(pages);
-    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:New Page"));
     QVERIFY(newPage);
     newPage->click();
     QApplication::processEvents();
@@ -3870,7 +3977,7 @@ void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:tree"));
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
     QVERIFY(tree);
     QCOMPARE(tree->topLevelItemCount(), 1);
     QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Layer 1"));
@@ -3879,7 +3986,7 @@ void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
 
     const QString back = addRect(w.publication(), QRectF(20, 20, 60, 30));
 
-    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:new"));
+    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"));
     QVERIFY(newLayer);
     newLayer->click();
     QApplication::processEvents();
@@ -3916,7 +4023,7 @@ void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
 
     // Move Down turns the paint order over.
     tree->setCurrentItem(tree->topLevelItem(0));
-    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:layers:moveDown"));
+    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:layers:Move Down"));
     QVERIFY(moveDown);
     moveDown->click();
     QApplication::processEvents();
@@ -6663,11 +6770,13 @@ void TestWindow::theTransformPanelMovesAndSizesTheSelection()
 
     auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
     QVERIFY(panel);
-    auto *x = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
-    auto *width = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
+    auto *x = panel->findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:X"));
+    auto *width = panel->findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:Width"));
     auto *rotation =
-        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:rotation"));
-    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:transform:apply"));
+        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Rotation"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:transform:Apply"));
     QVERIFY(x && width && rotation && apply);
 
     // The panel reads the selection in the publication's own unit.
@@ -6711,9 +6820,10 @@ void TestWindow::theAlignPanelAlignsTheSelection()
 
     auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:align"));
     QVERIFY(panel);
-    auto *left = panel->findChild<QToolButton *>(QStringLiteral("panel:align:h-0"));
-    auto *relative = panel->findChild<QComboBox *>(QStringLiteral("panel:align:relative-to"));
-    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:align:apply"));
+    auto *left =
+        panel->findChild<QToolButton *>(QStringLiteral("panel:align:Horizontal:Left Edges"));
+    auto *relative = panel->findChild<QComboBox *>(QStringLiteral("panel:align:Relative To"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:align:Apply"));
     QVERIFY(left && relative && apply);
 
     left->setChecked(true);
@@ -6730,10 +6840,11 @@ void TestWindow::theAlignPanelAlignsTheSelection()
             < 0.5);
 
     // Spacing sets an explicit gap rather than evening out what there is.
-    auto *spacing = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:align:spacing"));
+    auto *spacing = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:align:Spacing"));
     QVERIFY(spacing);
     spacing->setValue(Units::fromPoints(20, w.publication()->unit()));
-    auto *across = panel->findChild<QPushButton *>(QStringLiteral("panel:align:space-across"));
+    auto *across =
+        panel->findChild<QPushButton *>(QStringLiteral("panel:align:Space Evenly Across"));
     QVERIFY(across);
     across->click();
     const double gap =
@@ -8459,13 +8570,23 @@ void TestWindow::theImagesPanelAndItsReportSayWhatWillGoWrong()
     QApplication::processEvents();
     QCOMPARE(panel->shownCount(), 4);
 
-    // The Show segment narrows it, which is the point of having one.
-    auto *linked = panel->findChild<QToolButton *>(QStringLiteral("imagesShowLinked"));
+    // The Show segment narrows it, which is the point of having one. The three
+    // segments are one specified control and so carry one census name
+    // (JAN-632); a segment is picked by its face, as a person picks it.
+    const auto showSegment = [panel](const QString &text) -> QToolButton * {
+        const auto segments =
+            panel->findChildren<QToolButton *>(QStringLiteral("panel:images:Show"));
+        for (QToolButton *segment : segments)
+            if (segment->text() == text)
+                return segment;
+        return nullptr;
+    };
+    auto *linked = showSegment(QStringLiteral("Linked"));
     QVERIFY(linked);
     linked->click();
     QApplication::processEvents();
     QCOMPARE(panel->shownCount(), 2); // the embedded one and the empty frame drop out
-    auto *all = panel->findChild<QToolButton *>(QStringLiteral("imagesShowAll"));
+    auto *all = showSegment(QStringLiteral("All"));
     QVERIFY(all);
     all->click();
     QApplication::processEvents();
@@ -11508,14 +11629,15 @@ void TestWindow::thePreflightPanelFiltersFixesAndGoesToTheObject()
     tree->setCurrentItem(row);
 
     // Go to Object turns the page and selects it.
-    auto *goTo = panel->findChild<QToolButton *>(QStringLiteral("preflightGoToObject"));
+    auto *goTo =
+        panel->findChild<QToolButton *>(QStringLiteral("panel:preflight:Go to Object"));
     QVERIFY(goTo && goTo->isEnabled());
     goTo->click();
     QCOMPARE(w.canvas()->selection(), QStringList{ruleId});
 
     // Fix is enabled for this one, says what it will do, and does it as one
     // undo entry.
-    auto *fix = panel->findChild<QToolButton *>(QStringLiteral("preflightFix"));
+    auto *fix = panel->findChild<QToolButton *>(QStringLiteral("panel:preflight:Fix"));
     QVERIFY(fix);
     QVERIFY2(fix->isEnabled(), qPrintable(fix->toolTip()));
     QCOMPARE(fix->toolTip(), PreflightPanel::fixDescription(QStringLiteral("geometry.hairline")));
@@ -11550,7 +11672,8 @@ void TestWindow::thePreflightPanelFiltersFixesAndGoesToTheObject()
     p->removeObject(strayId);
 
     // The severity filter is the specified Errors / Warnings / All.
-    auto *severity = panel->findChild<QComboBox *>(QStringLiteral("preflightSeverity"));
+    auto *severity =
+        panel->findChild<QComboBox *>(QStringLiteral("panel:preflight:Severity Filter"));
     QVERIFY(severity);
     QCOMPARE(severity->count(), 3);
     severity->setCurrentIndex(0); // Errors
