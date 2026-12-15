@@ -574,23 +574,39 @@ so in a run with no managed GitHub identity every call failed and every row came
 back `undetermined` — which reads as stranded work. It read that way to an agent
 on 2026-12-14, which told Jan that JAN-609 was `done` on a branch that had never
 been pushed and asked him to reopen it; the branch had been pushed and merged
-two weeks earlier (JAN-635). So there is a second transport underneath: the
-**git protocol**, anonymous `ls-remote` plus a blobless fetch of
-`https://github.com/<owner>/<repo>.git`. It needs no token and is not on the
-REST API's 60-request anonymous hourly quota (JAN-604), so it keeps answering
-when nothing else does, and it settles ref existence, tip shas and ancestry
-exactly.
+two weeks earlier (JAN-635). So there are two transports underneath it, and they
+are not interchangeable.
+
+**Anonymous `api.github.com`** comes first, because these repositories are
+public and the REST API answers a credential-less GET perfectly well — it is the
+authenticated read without the credential, pull requests included. That last
+part is the whole reason it exists: a branch merged and then deleted is the
+*normal* end state of merged work, and it leaves no ref and no ancestry to read,
+so only the PR says it landed. JAN-552 came back `undetermined` for work that
+had merged two days earlier as PR #20, with the branch deleted on merge — two
+independent reasons to find nothing and no way to tell either from a real
+verdict (JAN-590). Its limit is 60 requests an hour, which is a single-card gate
+run many times over and a board-wide sweep not once.
+
+**The git protocol** comes last and has the opposite trade: anonymous
+`ls-remote` plus a blobless fetch of `https://github.com/<owner>/<repo>.git`
+needs no token and is on no quota at all (JAN-604), so it keeps answering when
+nothing else does, and it settles ref existence, tip shas and ancestry exactly —
+but it cannot see a pull request.
 
 Which transport answered is on the report, because a verdict reached without the
 API is still a verdict and a reader should be able to see which one it was. Two
 limits are stated rather than papered over. Pull requests are invisible to the
 git protocol, so a branch that is still on the remote with a head that is not an
 ancestor stays *undetermined* — a squash or rebase merge leaves exactly that
-shape, and only the API can tell them apart. And only public repositories can be
-read anonymously; a private one answers the probe by asking for a username, so
-that row says the repository could not be read anonymously and this run has no
-identity, never that the ref is gone. `ctest -R merge-audit-transport` stubs
-both transports and holds all of it without a network or a credential.
+shape, and only the API can tell them apart; reaching that row at all means the
+anonymous quota was spent too, since an anonymous read does see pull requests.
+And only public repositories can be read without an identity by either
+transport; a private one answers the git probe by asking for a username, so that
+row says the repository could not be read anonymously and this run has no
+identity, never that the ref is gone. `ctest -R merge-audit-transport` and
+`ctest -R merge-audit-anon` stub all three transports and hold this without a
+network or a credential.
 
 Falling back is not free, so the audit will not do it on a guess. `gh` failing
 for want of a credential is remembered once and not re-paid for on every one of

@@ -88,30 +88,41 @@ first page only until JAN-664. A card missing from the sweep produces no row,
 which reads as a clean report rather than as a gap — so `fetch_issues` pages to
 an empty page and raises rather than return a prefix.
 
-Two transports, in this order:
+Three transports, in this order, because they fail for different reasons and
+can answer different questions:
 
   * `gh api`, while `gh` has an identity. It answers everything, pull-request
-    state included.
+    state included, and it is the only one with a usable rate limit.
+  * **anonymous `api.github.com`** once `gh` has none. These repositories are
+    public, so the REST API answers a credential-less GET perfectly well — and
+    it is the only transport without an identity that can see a *pull request*.
+    That is what settles the normal end state of merged work: a branch merged
+    and then deleted leaves no ref and no ancestry to read, and only the PR
+    says it landed (JAN-590). Its anonymous quota is 60 requests an hour, which
+    is a single-card gate run many times over and a board-wide sweep not once.
   * the **git protocol** — anonymous `ls-remote` and a blobless fetch over
-    `https://github.com/<owner>/<repo>.git` — once `gh` has none. A run with no
+    `https://github.com/<owner>/<repo>.git` — once the REST API is unavailable
+    too, which for an anonymous sweep means the quota (JAN-604). A run with no
     managed GitHub identity used to report `undetermined` for every card, and
     undetermined reads as stranded work; it cost a wrong question to Jan about
     JAN-609, whose branch had been merged two weeks earlier (JAN-635). Plain
-    git needs no token and is not on the REST API's 60-request anonymous hourly
-    quota (JAN-604), so it keeps answering when nothing else does.
+    git needs no token and is on no quota at all, so it keeps answering when
+    nothing else does.
 
-What the git transport can and cannot prove matters, and the report says which
-one answered. It settles ref existence, tip shas and ancestry exactly — that is
-`landed`, `stranded` and `missing`. It cannot see pull requests at all, so a
-branch that still exists with a head that is not an ancestor stays
+What each transport can and cannot prove matters, and the report says which one
+answered. The git protocol settles ref existence, tip shas and ancestry exactly
+— that is `landed`, `stranded` and `missing`. It cannot see pull requests at
+all, so a branch that still exists with a head that is not an ancestor stays
 *undetermined*: a squash or rebase merge rewrites the commit, and ruling that
 out needs the API. Asserting `stranded` there would be the same overreach this
-tool was opened against.
+tool was opened against. An anonymous REST read has no such blind spot — it is
+the authenticated read without the identity — so a row it answered is as good
+as a `gh` one, and is marked *(anon)* only so the provenance is visible.
 
-Only public repositories can be read this way. A private one answers an
-anonymous probe by asking for a username, so such a row says the repository
-could not be read anonymously and this run has no GitHub identity — never that
-the ref is gone.
+Only public repositories can be read without an identity, by either anonymous
+transport. A private one answers an anonymous git probe by asking for a
+username, so such a row says the repository could not be read anonymously and
+this run has no GitHub identity — never that the ref is gone.
 
 Environment: PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID. A `gh`
 on PATH is used while it has an identity and not needed when it does not.
@@ -145,17 +156,31 @@ RETIRED = "retired"
 # compare/<base>...<head> says the head is reachable from the base.
 ANCESTOR_STATES = ("identical", "behind")
 
+GITHUB_API = "https://api.github.com"
+
 
 class AuditError(RuntimeError):
     pass
 
 
-class NoGitHubIdentity(AuditError):
-    """`gh` has no credentials.
+class NoRestAPI(AuditError):
+    """The REST API is not available to this run, by any credential.
 
-    Not a failure to read — these repositories are public — so it is the cue to
-    ask the next transport, not the cue to give up.
+    Raised once `gh` has no identity *and* the anonymous fallback cannot be
+    used either — the hourly quota is spent, or the network is not there. Not a
+    failure to read a particular ref, so it is the cue to ask the git protocol,
+    not the cue to give up.
+
+    Named `NoGitHubIdentity` until JAN-590 added the anonymous transport, when
+    "`gh` has no credentials" stopped being the only way to get here; the alias
+    below keeps the old name working.
     """
+
+
+# Every `except` in this file wants "the API could not be asked", which is what
+# the class above now means. Kept as an alias rather than renamed at each site
+# so the diff against JAN-635 stays readable.
+NoGitHubIdentity = NoRestAPI
 
 
 class NotReadableAnonymously(AuditError):
@@ -407,25 +432,51 @@ def _gh_identity_is_dead() -> bool:
 
 
 def gh(path: str):
+    """One REST read. None when GitHub says the thing is not there.
+
+    `gh api` while it has an identity, anonymous `api.github.com` once it does
+    not. Raises NoRestAPI only when neither can be asked, which is the cue for
+    the git protocol — never a verdict, since reporting "nothing there" for a
+    read that did not happen is the fault this tool exists to prevent.
+    """
+    try:
+        return _gh_cli(path)
+    except NoRestAPI:
+        return _anon_api(path)
+
+
+def _gh_cli(path: str):
     """`gh api <path>`. None for a missing ref, raises for anything else.
 
-    Raises NoGitHubIdentity once `gh` turns out to have no credentials, and
-    remembers it: a board-wide sweep is hundreds of reads and there is no point
-    paying for the subprocess each time. That latch is confirmed against `gh`
-    itself before it is set, because believing it wrongly costs the sweep every
-    answer only the API can give. A transient failure is retried once.
+    Raises NoRestAPI once `gh` turns out to have no credentials, and remembers
+    it: a board-wide sweep is hundreds of reads and there is no point paying for
+    the subprocess each time. That latch is confirmed against `gh` itself before
+    it is set, because believing it wrongly costs the sweep every answer only an
+    authenticated read can give. A transient failure is retried once.
     """
     global _gh_usable
     with _gh_lock:
         if not _gh_usable:
             raise NoGitHubIdentity("gh has no GitHub identity in this run")
     for attempt in (1, 2):
-        proc = subprocess.run(
-            ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        try:
+            proc = subprocess.run(
+                ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except FileNotFoundError:
+            # No `gh` on PATH at all. A supported configuration now that there
+            # is an anonymous transport behind it, so latch and hand over
+            # rather than die on the first read.
+            with _gh_lock:
+                _gh_usable = False
+            raise NoGitHubIdentity("no `gh` on PATH") from None
+        except subprocess.SubprocessError as exc:
+            # A hung `gh` is one failed read, not a verdict and not a reason to
+            # lose the rest of the sweep.
+            raise NoGitHubIdentity(f"gh api {path} -> {exc}") from exc
         if proc.returncode == 0:
             note_read("gh")
             return json.loads(proc.stdout) if proc.stdout.strip() else None
@@ -448,6 +499,62 @@ def gh(path: str):
         if not retryable or attempt == 2:
             raise AuditError(f"gh api {path} -> {stderr[:300]}")
         time.sleep(_GH_RETRY_PAUSE)
+
+
+# --- GitHub over anonymous api.github.com ------------------------------------
+
+# Latched for the same reason as `_gh_usable`: once the hourly quota is spent it
+# stays spent for up to an hour, and a board-wide sweep should pay one round
+# trip to find that out, not one per row.
+_anon_usable = True
+_anon_lock = threading.Lock()
+
+
+def _anon_api(path: str):
+    """Unauthenticated `api.github.com`. Enough for a public repository.
+
+    The only transport without an identity that can see a pull request, which
+    is why it sits ahead of the git protocol: a merged-and-deleted branch has
+    no ref and no ancestry left to read, and only its PR says it landed.
+
+    Raises NoRestAPI when the quota is spent or the network is not there, so
+    the git protocol gets its turn. A 404 is still a verdict — GitHub answered.
+    """
+    global _anon_usable
+    with _anon_lock:
+        if not _anon_usable:
+            raise NoGitHubIdentity(
+                "the anonymous api.github.com quota is spent for this run"
+            )
+    req = urllib.request.Request(
+        f"{GITHUB_API}/{path.lstrip('/')}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "merge-audit",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 422):
+            note_read("anon")
+            return None
+        if exc.code in (403, 429):
+            # Rate limited, not answered. Reporting this as a missing ref is
+            # exactly how an outage becomes a green audit (JAN-590).
+            with _anon_lock:
+                _anon_usable = False
+            raise NoGitHubIdentity(
+                f"anonymous GET {path} -> HTTP {exc.code}: rate limited. "
+                "Unauthenticated api.github.com allows 60 requests an hour; "
+                "a board-wide sweep needs an authenticated `gh` (JAN-604)"
+            ) from exc
+        raise AuditError(f"anonymous GET {path} -> HTTP {exc.code}") from exc
+    except OSError as exc:
+        raise NoGitHubIdentity(f"anonymous GET {path} -> {exc}") from exc
+    note_read("anon")
+    return json.loads(body) if body.strip() else None
 
 
 # --- GitHub over the git protocol --------------------------------------------
@@ -1126,8 +1233,20 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
             except NeedsTheAPI:
                 pr = None  # settled below by the recorded head, or reported as such
             if pr is not None:
+                # Cite shas, not just the PR number: a reader checking this
+                # row should not have to make another API call to find out
+                # what landed. The branch head is what the work product
+                # recorded; the merge commit is what is on the default branch,
+                # and they are different commits — conflating them has already
+                # cost one wrong sha on JAN-590.
                 row["verdict"] = "landed"
-                row["detail"] = f"branch gone, merged as PR #{pr['number']}"
+                row["head"] = (pr.get("head") or {}).get("sha") or row["head"]
+                merge_sha = pr.get("merge_commit_sha") or ""
+                row["detail"] = (
+                    f"branch gone, merged as PR #{pr['number']}"
+                    + (f" at {merge_sha[:12]}" if merge_sha else "")
+                    + (f", {(pr.get('merged_at') or '')[:10]}" if pr.get("merged_at") else "")
+                )
                 return
             for candidate in (metadata_head(wp), ref):
                 if not candidate or not _SHA.fullmatch(candidate):
@@ -1432,35 +1551,56 @@ def issue_verdict(rows: list[dict]) -> str:
     return "unknown"
 
 
+_ANON_NOTE = (
+    "anonymous `api.github.com` — the authenticated read without the "
+    "credential. It answers everything `gh` would for a public repository, "
+    "pull requests included, so a row it answered is as sound as an "
+    "authenticated one; its only limit is 60 requests an hour. Rows marked "
+    "*(anon)*."
+)
+
+_GIT_NOTE = (
+    "the **git protocol** — anonymous `ls-remote` and a blobless fetch of "
+    "`https://github.com/<owner>/<repo>.git`, which settles ref existence and "
+    "ancestry exactly and is on no quota. What it cannot see is pull requests, "
+    "so a branch whose head is not an ancestor is reported undetermined rather "
+    "than stranded: a squash or rebase merge looks the same from here. Private "
+    "repositories cannot be read this way at all. Rows marked *(git)*."
+)
+
+
 def transport_banner() -> str:
     """Said once, at the top: which transports this run's verdicts came from.
 
-    A verdict read without the API is still a verdict, but a reader should be
-    able to see which one it was (JAN-635).
+    A verdict read without an identity is still a verdict, but a reader should
+    be able to see which one it was (JAN-635, JAN-590) — and the two anonymous
+    transports are not equally capable, so it names them separately.
     """
-    if "git" not in TRANSPORTS_USED:
+    notes = [
+        note
+        for transport, note in (("anon", _ANON_NOTE), ("git", _GIT_NOTE))
+        if transport in TRANSPORTS_USED
+    ]
+    if not notes:
         return ""
     if "gh" in TRANSPORTS_USED:
-        return (
-            "Some verdicts were read over the **git protocol**: `gh` lost its "
-            "identity part-way through this run, so the audit fell back to "
-            "anonymous `ls-remote` and a blobless fetch. Rows marked *(git)* "
-            "below."
+        lead = (
+            "Some verdicts were read without an identity: `gh` lost its "
+            "credential part-way through this run, so the audit fell back to "
         )
-    return (
-        "**Read over the git protocol throughout.** `gh` has no identity in this "
-        "run, so every verdict came from anonymous `ls-remote` and a blobless "
-        "fetch of `https://github.com/<owner>/<repo>.git` — which settles ref "
-        "existence and ancestry exactly, and needs no token. What it cannot see "
-        "is pull requests, so a branch whose head is not an ancestor is reported "
-        "undetermined rather than stranded: a squash or rebase merge looks the "
-        "same from here. Private repositories cannot be read this way at all."
-    )
+    else:
+        lead = (
+            "**Read without an identity throughout.** `gh` has no credential in "
+            "this run, so every verdict came from "
+        )
+    return lead + "; ".join(notes)
 
 
 def evidence(row: dict) -> str:
+    """Which transport answered this row, when it was not the authenticated one."""
     reads = row.get("reads") or ()
-    return " *(git)*" if "git" in reads else ""
+    marks = [f" *({t})*" for t in ("anon", "git") if t in reads]
+    return "".join(marks)
 
 
 def report(rows: list[dict], scope: str) -> str:
@@ -1549,8 +1689,10 @@ def report(rows: list[dict], scope: str) -> str:
             "to try instead; nothing is known about the ref either way. "
             "\"invisible to the git protocol\" means the head was read and is not "
             "an ancestor, but pull requests cannot be seen without the API, and "
-            "a squash or rebase merge is indistinguishable from this. Both want "
-            "a credentialed re-run, not a reopened card (JAN-635).",
+            "a squash or rebase merge is indistinguishable from this. Reaching "
+            "that row at all means the anonymous REST quota was spent too, "
+            "since an anonymous read does see pull requests (JAN-590). Both "
+            "want a credentialed re-run, not a reopened card (JAN-635).",
             "",
             "Read the `from` column before concluding anything was lost. "
             "`issue project` means no work product named a repository and the "

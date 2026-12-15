@@ -570,7 +570,12 @@ def main(argv: list[str]) -> int:
     contains(
         "the banner says the git protocol answered",
         ma.transport_banner(),
-        "Read over the git protocol throughout",
+        "the **git protocol**",
+    )
+    contains(
+        "...and that nothing was read with a credential",
+        ma.transport_banner(),
+        "Read without an identity throughout",
     )
     contains(
         "...and warns that private repositories cannot be read",
@@ -597,7 +602,12 @@ def main(argv: list[str]) -> int:
     contains(
         "the report carries the banner",
         ma.report([row], "JAN-609"),
-        "Read over the git protocol throughout",
+        "Read without an identity throughout",
+    )
+    absent(
+        "...and does not claim an anonymous REST read it never made",
+        ma.report([row], "JAN-609"),
+        "*(anon)*",
     )
 
     # -- the exit status, where not knowing is never a pass ----------------
@@ -934,14 +944,21 @@ def main(argv: list[str]) -> int:
             return SimpleNamespace(returncode=1, stdout="", stderr=flaky_401)
 
     def gh_under(identity_alive: bool, recover_on: int = 0):
-        """Call the real `gh()` against a scripted subprocess. Returns the raise."""
+        """Call the real `_gh_cli()` against a scripted subprocess.
+
+        `_gh_cli` and not `gh`: since JAN-590 `gh()` is the two-transport
+        ladder, and catches this layer's NoRestAPI to ask anonymous
+        api.github.com. What is under test here is the `gh` CLI layer — its
+        latch, its retry and its confirmation probe — so it is called directly.
+        The composition is measured separately below.
+        """
         fresh_gh = load_audit(root)
         fake = FakeSubprocess(identity_alive, recover_on)
         fresh_gh.subprocess = fake
         fresh_gh._GH_RETRY_PAUSE = 0
         fresh_gh._gh_usable = True
         try:
-            value = fresh_gh.gh("repos/x/y")
+            value = fresh_gh._gh_cli("repos/x/y")
             raised: Exception | None = None
         except Exception as exc:  # noqa: BLE001 - the raise is the measurement
             value, raised = None, exc
@@ -1001,7 +1018,7 @@ def main(argv: list[str]) -> int:
     # Second call must not re-probe: the latch is the point.
     before = len(fake.calls)
     try:
-        mod.gh("repos/x/z")
+        mod._gh_cli("repos/x/z")
     except mod.NoGitHubIdentity:
         pass
     check("...without re-probing on every later read", len(fake.calls), before)
