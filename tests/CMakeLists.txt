@@ -44,8 +44,20 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-transport-test.py
                      ${CMAKE_SOURCE_DIR})
+    # The transport between those two. The git protocol needs no token, but it
+    # cannot see a pull request — and a branch merged and then deleted leaves
+    # nothing else to read, so JAN-552 came back `undetermined` for work that
+    # had merged two days earlier as PR #20. Anonymous `api.github.com` can see
+    # it, so it goes between `gh` and git (JAN-590). What is pinned here is the
+    # seam a failed read has to not cross: a 404 is an answer and stays a
+    # verdict, an exhausted quota is not one and hands over to the git protocol.
+    add_test(NAME merge-audit-anon
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-anon-test.py
+                     ${CMAKE_SOURCE_DIR})
 else()
-    message(STATUS "Python3 not found: skipping merge-audit-repo, merge-audit-transport")
+    message(STATUS
+            "Python3 not found: skipping merge-audit-repo, merge-audit-transport, merge-audit-anon")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete
