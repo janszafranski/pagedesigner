@@ -42,13 +42,21 @@ head that is not an ancestor is exactly the lie this audit is looking for, and
 it is reported as such.
 
 Which repository to ask, in order: the work product's `url`, an
-`owner/repo#ref` `externalId`, `metadata.repository`, a sibling work product
-naming one of those, and only then the checkout of the project the card is
-filed in. That last one is a guess and the first four are records, because a
-card filed in one project can carry a branch in another repository (JAN-609) —
-and asking the wrong remote can only answer "the ref has gone missing", which
-reads as stranded work rather than as a misdirected question (JAN-618). Any
-verdict but `landed` says which of those the repository came from.
+`owner/repo#ref` or `owner/repo@ref` `externalId`, a `metadata.url`,
+`metadata.repository`, a sibling work product naming one of those, and only
+then the checkout of the project the card is filed in. That last one is a guess
+and the rest are records, because a card filed in one project can carry a
+branch in another repository (JAN-609) — and asking the wrong remote can only
+answer "the ref has gone missing", which reads as stranded work rather than as
+a misdirected question (JAN-618). Any verdict but `landed` says which of those
+the repository came from.
+
+Which ref to ask about is ranked the same way, and ends in metadata rather than
+in a guess: `url`, `externalId`, `metadata.url`, and then the field metadata
+uses for this kind of product — `number` for a pull request, `branch` for a
+branch, a sha for a commit (JAN-625). A commit never takes a branch name for a
+ref however plainly one is recorded, because `commits/master` answers about the
+tip of master and would call an unpushed commit landed.
 
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
@@ -206,16 +214,47 @@ def merged_pr_for_branch(repo: str, branch: str) -> dict | None:
 # --- Work-product parsing --------------------------------------------------
 
 _REF_URL = re.compile(
-    r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?/(?:pull|tree|commit)/(?P<ref>[^/?#]+)"
+    r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?"
+    r"/(?P<kind>pull|tree|commit)/(?P<ref>[^/?#]+)"
 )
+# Which path a url has to have to be *this* product's own ref.
+_URL_KIND = {"pull_request": "pull", "branch": "tree", "commit": "commit"}
 _REPO_URL = re.compile(r"github\.com[:/](?P<repo>[^/]+/[^/?#]+?)(?:\.git)?(?:/|$|\?|#)")
 # A bare `owner/repo`, as `metadata.repository` records it.
 _REPO_NAME = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+?)(?:\.git)?")
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+
+# Where each kind of work product records its own ref, when `url` and
+# `externalId` record none. These are field names counted off the board, not
+# guesses: 381 git work products spell the same idea a dozen ways, because each
+# was written by whichever agent happened to create it.
+#
+# The split by kind is the point. `_resolve` asks GitHub a different question
+# per kind — `pulls/<ref>`, `branches/<ref>`, `commits/<ref>` — so a `commit`
+# must never take its ref from `metadata.branch`, which 52 commit products
+# carry: `commits/master` resolves to the *tip of master*, which is an ancestor
+# of the default branch by construction. That would not read the record, it
+# would fabricate a `landed` verdict for an unpushed commit, which is the exact
+# failure this audit exists to catch. So a commit takes a sha or nothing.
+_METADATA_REF_FIELDS = {
+    "pull_request": ("number", "prNumber", "pullRequestNumber"),
+    "branch": ("branch", "branchName"),
+    "commit": ("sha", "commitSha", "commit", "headCommit", "shortSha"),
+}
+
+# A `branch` whose branch is gone can still be checked by the head commit it
+# recorded, under any of these names.
+_METADATA_HEAD_FIELDS = ("headCommit", "headSha", "commit", "sha", "localTip")
 
 
 def repo_from_url(url: str | None) -> str | None:
     match = _REPO_URL.search(url or "")
     return match.group("repo") if match else None
+
+
+def _meta(wp: dict) -> dict:
+    meta = wp.get("metadata")
+    return meta if isinstance(meta, dict) else {}
 
 
 def metadata_repo(wp: dict) -> str | None:
@@ -226,10 +265,7 @@ def metadata_repo(wp: dict) -> str | None:
     clone URL. This is the branch's own record of where it lives, so it beats
     anything inferred from the card it is attached to.
     """
-    meta = wp.get("metadata")
-    if not isinstance(meta, dict):
-        return None
-    value = meta.get("repository")
+    value = _meta(wp).get("repository")
     if not isinstance(value, str) or not value.strip():
         return None
     value = value.strip()
@@ -238,6 +274,46 @@ def metadata_repo(wp: dict) -> str | None:
         return from_url
     match = _REPO_NAME.fullmatch(value)
     return match.group("repo") if match else None
+
+
+def metadata_head(wp: dict) -> str | None:
+    """The head commit the work product records, under any of its spellings."""
+    meta = _meta(wp)
+    for field in _METADATA_HEAD_FIELDS:
+        value = meta.get(field)
+        if isinstance(value, str) and _SHA.fullmatch(value.strip()):
+            return value.strip()
+    return None
+
+
+def metadata_ref(wp: dict) -> tuple[str | None, str | None]:
+    """(repo, ref) read out of the work product's own metadata, or (None, None).
+
+    Only reached when `url` and `externalId` name no ref at all. Two shapes:
+    `metadata.url`, which names repository and ref together and is preferred
+    for exactly that reason — splitting a ref off one record and a repository
+    off another is how you end up asking a coherent-looking question about two
+    different things; and otherwise the per-kind field in
+    `_METADATA_REF_FIELDS`.
+
+    A metadata url counts only when its path is this product's own kind. Two
+    `branch` products record a `metadata.pullRequestUrl` (JAN-424, JAN-618) and
+    one records a `/compare/` url, and a `.../pull/68` read as a branch ref asks
+    `branches/68` — a question about nothing, answered "the ref has gone
+    missing". Related is not the same as own.
+    """
+    meta = _meta(wp)
+    match = _REF_URL.search(str(meta.get("url") or ""))
+    if match and match.group("kind") == _URL_KIND.get(wp.get("type")):
+        return match.group("repo"), match.group("ref")
+
+    for field in _METADATA_REF_FIELDS.get(wp.get("type"), ()):
+        value = meta.get(field)
+        if isinstance(value, int):  # `number: 37` on a pull_request
+            value = str(value)
+        if isinstance(value, str) and value.strip():
+            return None, value.strip().removeprefix("refs/heads/")
+    return None, None
 
 
 def parse_ref(
@@ -259,38 +335,52 @@ def parse_ref(
     answers "the ref has gone missing" (JAN-609, JAN-618). So the third return
     value says whether the repository was recorded or guessed, and a non-landed
     row says so out loud.
+
+    The *ref* is ranked the same way and for the same reason (JAN-625). When
+    `externalId` is null — 7 products on 6 cards — the ref is in metadata only,
+    one field away from the repository JAN-618 taught this function to read,
+    and a row that reads `no checkable GitHub repo/ref` over a recorded branch
+    name is a gap in the audit and not in the record.
     """
     url = wp.get("url") or ""
     match = _REF_URL.search(url)
     if match:
         return match.group("repo"), match.group("ref"), "the work product URL"
 
+    # `owner/repo#ref` and `owner/repo@ref` are two spellings of one idea: 17
+    # branch and commit products on the board use `@`, 15 of them alongside a
+    # url that already resolves. Honouring only `#` left the other two taking
+    # the whole `owner/repo@ref` string as the ref (JAN-232, JAN-625). The
+    # `/` in the owner half is what distinguishes both from `branch@sha`, which
+    # two products use and which names no repository.
     external = (wp.get("externalId") or "").strip()
-    if "#" in external:
-        repo, _, ref = external.partition("#")
-        if "/" in repo and ref:
-            return repo, ref, "the work product externalId"
+    for separator in "#@":
+        if separator in external:
+            repo, _, ref = external.partition(separator)
+            if "/" in repo and ref:
+                return repo, ref, "the work product externalId"
 
     if url and "github.com" not in url:
         return None, None, "nothing"  # a local or non-GitHub remote; not checkable
     ref = external.removeprefix("refs/heads/") or None
 
-    repo = repo_from_url(url)
-    if repo:
-        return repo, ref, "the work product URL"
-    repo = metadata_repo(wp)
-    if repo:
-        return repo, ref, "metadata.repository"
-    return fallback_repo, ref, fallback_source if fallback_repo else "nothing"
+    meta_repo, meta_ref = (None, None) if ref else metadata_ref(wp)
+    ref = ref or meta_ref
+
+    for repo, source in (
+        (repo_from_url(url), "the work product URL"),
+        (meta_repo, "the metadata URL"),
+        (metadata_repo(wp), "metadata.repository"),
+        (fallback_repo, fallback_source),
+    ):
+        if repo:
+            return repo, ref, source
+    return None, ref, "nothing"
 
 
 def landed_as(wp: dict) -> str | None:
-    meta = wp.get("metadata")
-    if isinstance(meta, dict):
-        value = meta.get("landedAs")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
+    value = _meta(wp).get("landedAs")
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 # --- The audit -------------------------------------------------------------
@@ -327,6 +417,15 @@ def audit_work_product(
             f"externalId={wp.get('externalId')!r} "
             f"metadata.repository={metadata_repo(wp)!r}"
         )
+        if not ref and wp.get("type") == "commit" and _meta(wp).get("branch"):
+            # Say why the one field that is there was refused, or the next
+            # person will "correct" the record by copying it into the ref.
+            row["detail"] += (
+                f" — metadata.branch={_meta(wp)['branch']!r} is a branch name, not "
+                "this commit's sha, and resolving a commit against a branch tip "
+                "would report whatever is on that branch today as landed; record "
+                "`metadata.sha`"
+            )
     else:
         try:
             _resolve(row, wp, repo, ref)
@@ -384,9 +483,8 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                 row["verdict"] = "landed"
                 row["detail"] = f"branch gone, merged as PR #{pr['number']}"
                 return
-            meta = wp.get("metadata") if isinstance(wp.get("metadata"), dict) else {}
-            for head in (meta.get("headCommit"), ref):
-                if not head or not re.fullmatch(r"[0-9a-f]{7,40}", head):
+            for head in (metadata_head(wp), ref):
+                if not head or not _SHA.fullmatch(head):
                     continue
                 if gh(f"repos/{repo}/commits/{head}") is None:
                     continue
@@ -400,11 +498,17 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
                         + default_branch(repo)
                     )
                 return
-            # No branch and no head commit: there is no ref to check. Either it
-            # merged and was deleted, or the record was never usable.
+            # No branch and no head commit GitHub knows: there is nothing left
+            # to check. Either it merged and was deleted, or the record was
+            # never usable — and those read differently, so say which.
+            recorded = metadata_head(wp)
             row["verdict"] = "unresolved"
-            row["detail"] = (
-                f"branch {ref} is not on the remote and no head commit is recorded"
+            row["detail"] = f"branch {ref} is not on the remote and "
+            row["detail"] += (
+                f"its recorded head {recorded[:9]} is not on the remote either "
+                "— never pushed"
+                if recorded
+                else "no head commit is recorded"
             )
             return
         row["head"] = branch["commit"]["sha"]
@@ -501,9 +605,12 @@ def issue_repo(issue: dict, wps: list[dict]) -> tuple[str | None, str]:
 
 
 def _repo_from_external(wp: dict) -> str | None:
-    external = (wp.get("externalId") or "")
-    repo, _, ref = external.partition("#")
-    return repo if ref and "/" in repo else None
+    external = wp.get("externalId") or ""
+    for separator in "#@":
+        repo, _, ref = external.partition(separator)
+        if ref and "/" in repo:
+            return repo
+    return None
 
 
 def run_audit(issues: list[dict], workers: int) -> list[dict]:
@@ -601,7 +708,10 @@ def report(rows: list[dict], scope: str) -> str:
             "A git work product should carry its `url` — `.../pull/N`, "
             "`.../tree/<branch>` or `.../commit/<sha>` — and a `branch` should "
             "record `metadata.headCommit`, so the question stays answerable "
-            "after the branch is deleted.",
+            "after the branch is deleted. A `commit` must record its sha: its "
+            "`metadata.branch` is not a substitute, because resolving a commit "
+            "against a branch tip reports whatever is on that branch today "
+            "(JAN-625).",
             "",
             "Read the `from` column before concluding anything was lost. "
             "`issue project` means no work product named a repository and the "
