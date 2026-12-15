@@ -5731,8 +5731,10 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
 {
     // JAN-617. `parityAsOwnNotesAreStillTrue` above proves §4 and §5 and that
     // all 21 Studio panels are real panels. Neither statement reaches §8-§10 —
-    // the 35 tool and selection states of the context toolbar, 494 controls —
-    // and that is the window's primary control surface (§2).
+    // the 35 tool and selection states of the context toolbar, 430 controls
+    // (`counts.contextControls` in the specification, which is the 495 entries
+    // of §9 less its 65 separators) — and that is the window's primary control
+    // surface (§2).
     //
     // GRAPHICartist has had this instrument since its own §C and it found nine
     // inert panel controls in its window. The grain is what matters: a control
@@ -5904,18 +5906,23 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 79 of §9's 494 controls, in 20 of its 35 rows. Fourteen rows are clean.
+    // 70 of §9's 430 controls, in 17 of its 35 rows. Eighteen rows are clean.
     // These are not a backlog this case invented: each is a control the window
     // builds, shows, and then disables because nothing claimed it. The large
     // repeating group — Line Colour, Line Style, Line Width, Fill, Line Ends on
     // the four drawing rows — is one gap five times over, not five gaps.
+    //
+    // Nine names came off this map when JAN-628 landed (PR #85), which is the
+    // point of taking the census this way round: every one of them was a
+    // control whose behaviour was already written and whose lookup asked for a
+    // widget the builder had not made. The map tightens as they land rather
+    // than being re-baselined, so a control that goes dead again shows up here
+    // as growth.
     const QMap<QString, QStringList> expected = {
-        // §9.1. Publication Scale is a combo and Colour Scheme a gallery; both
-        // exist as dialogs on the File and Format menus and neither is reached
-        // from this row.
-        {QStringLiteral("pages-nothing-selected"),
-         {QStringLiteral("Colour Scheme"), QStringLiteral("Preflight Check"),
-          QStringLiteral("Publication Scale"), QStringLiteral("Set User Details")}},
+        // §9.1. Preflight Check alone now: Colour Scheme, Publication Scale and
+        // Set User Details were wired by JAN-628. Preflight Check still exists
+        // only as a dialog on the File menu and is not reached from this row.
+        {QStringLiteral("pages-nothing-selected"), {QStringLiteral("Preflight Check")}},
         {QStringLiteral("pointer-one-object-selected"),
          {QStringLiteral("Object Style"), QStringLiteral("Text Wrap")}},
         {QStringLiteral("pointer-several-objects-selected"), {}},
@@ -5944,21 +5951,29 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
           QStringLiteral("Gutter"), QStringLiteral("Next Frame"),
           QStringLiteral("Previous Frame"), QStringLiteral("Rotation"),
           QStringLiteral("Vertical Alignment")}},
-        // 36 of 37 live. Highlight is a `swatch` and the row has no swatch
-        // handling, which is the whole of the gap.
-        {QStringLiteral("text-caret-or-range-in-text"), {QStringLiteral("Highlight")}},
-        // The specification says Rows and Columns are `spin`; the wiring asks
-        // `asCombo()` and returns false when it is not a combo, so the window
-        // builds a spin box and then disables it. Table Format is a `gallery`,
-        // which the row handles as a combo or a button and so as neither.
-        // 29 of 32 live — this is a control-type mismatch, not a missing
-        // feature, and it is precisely what reading the claim off the bar
-        // catches and a hand-kept list cannot.
-        {QStringLiteral("table"),
-         {QStringLiteral("Columns"), QStringLiteral("Rows"), QStringLiteral("Table Format")}},
-        {QStringLiteral("chart"),
-         {QStringLiteral("Chart Style"), QStringLiteral("Chart Type")}},
-        {QStringLiteral("calendar"), {QStringLiteral("Calendar Format")}},
+        // 37 of 37 live. Highlight was the one gap — a `swatch` on a row with no
+        // swatch handling — and JAN-628 gave the row its swatch arm.
+        {QStringLiteral("text-caret-or-range-in-text"), {}},
+        // 32 of 32 live. This row was the sharpest case this census found: the
+        // three dead controls were the three whose widget type the wiring
+        // guessed wrong. Rows and Columns are `spin` in the specification and
+        // were asked for with `asCombo()`, so the window built a spin box and
+        // then disabled a handler that was already written; Table Format is a
+        // `gallery`, handled as a combo or a button and so as neither. All
+        // three were a control-type mismatch rather than a missing feature,
+        // which is exactly what reading the claim off the bar catches and a
+        // hand-kept list cannot (JAN-628).
+        {QStringLiteral("table"), {}},
+        // Chart Type was a `gallery` asked for as a combo and is now live.
+        // Chart Style stays, and stays for a different reason from everything
+        // else on this map: it is the one control of JAN-628's ten that really
+        // is a missing feature. `Content::Chart::styleName` is stored and
+        // round-trips, but nothing ships §9.14's preset names and nothing in
+        // `Render.cpp` reads the field, so a gallery there would set a name and
+        // change nothing on the page — which would read as live to this census
+        // while doing less than the disabled control does.
+        {QStringLiteral("chart"), {QStringLiteral("Chart Style")}},
+        {QStringLiteral("calendar"), {}},
         {QStringLiteral("picture-frame"),
          {QStringLiteral("Photo Border"), QStringLiteral("Save as Frame Shape")}},
         {QStringLiteral("picture"), {}},
