@@ -171,6 +171,60 @@ def main(argv: list[str]) -> int:
         (None, None, "nothing"),
     )
 
+    # A branch name with a slash in it is a branch name, not a branch name and
+    # a path. JAN-231 recorded six of them and the audit truncated every one at
+    # the first `/`, asked GitHub about `fix`, `backup`, `integration`,
+    # `feature` and `snapshot`, got 404 for each, and reported all six as
+    # "not on the remote and no head commit is recorded". All six were on the
+    # remote and all six were unmerged, so the truncation did not surface as an
+    # error — it emptied the card of anything left to check (JAN-666).
+    for branch in (
+        "fix/flyout-session-switch",
+        "fix/drop-retry-all-errors",
+        "integration/jan-61",
+        "feature/kde-plasma-support",
+        "backup/split-pre-rebase-3cdae63",
+        "snapshot/worktree-2026-12-03",
+        "a/b/c/deeply-nested",
+    ):
+        check(
+            f"a tree URL keeps the whole branch {branch!r}",
+            ma.parse_ref(
+                {
+                    "type": "branch",
+                    "url": f"https://github.com/{BRANCH_REPO}/tree/{branch}",
+                },
+                PROJECT_REPO,
+            ),
+            (BRANCH_REPO, branch, "the work product URL"),
+        )
+    check(
+        "a trailing slash is not part of the branch",
+        ma.parse_ref(
+            {"type": "branch", "url": f"https://github.com/{BRANCH_REPO}/tree/fix/a-b/"},
+            None,
+        ),
+        (BRANCH_REPO, "fix/a-b", "the work product URL"),
+    )
+
+    # A pull number and a sha never contain a slash, so for those the extra
+    # path segments GitHub appends to a deep link are not part of the ref:
+    # `pulls/68/files` is a question about nothing.
+    for kind, path, want in (
+        ("pull_request", "pull/68/files", "68"),
+        ("pull_request", "pull/68/commits/abc1234", "68"),
+        ("pull_request", "pull/68", "68"),
+        ("commit", "commit/613fa12abc/tools/merge-audit.py", "613fa12abc"),
+        ("commit", "commit/613fa12abc", "613fa12abc"),
+    ):
+        check(
+            f"a {kind} URL ref stops at the first segment: {path}",
+            ma.parse_ref(
+                {"type": kind, "url": f"https://github.com/{BRANCH_REPO}/{path}"}, None
+            ),
+            (BRANCH_REPO, want, "the work product URL"),
+        )
+
     # issue_repo's sibling scan reads metadata too, so a card whose *other*
     # work products name the repository answers for the bare one as well.
     siblings = [
