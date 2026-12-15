@@ -769,7 +769,9 @@ void MainWindow::refreshContextToolbar()
                 }
                 QWidget *w = widgetForControl(c, m_contextBar);
                 w->setObjectName(QStringLiteral("context:%1").arg(c.label));
-                if (!wireContextControl(row->id, c.label, w))
+                const bool wired = wireContextControl(row->id, c.label, w);
+                noteContextControl(row->id, c.label, wired);
+                if (!wired)
                     w->setEnabled(false);
                 m_contextBar->addWidget(w);
             }
@@ -869,7 +871,9 @@ void MainWindow::refreshContextToolbar()
         w->setObjectName(QStringLiteral("context:%1").arg(c.label));
         // Wired per phase, as each section is built: a control with nothing
         // behind it is shown and disabled rather than present and inert.
-        if (!wireContextControl(row->id, c.label, w))
+        const bool wired = wireContextControl(row->id, c.label, w);
+        noteContextControl(row->id, c.label, wired);
+        if (!wired)
             w->setEnabled(false);
         m_contextBar->addWidget(w);
     }
@@ -880,6 +884,37 @@ void MainWindow::refreshContextToolbar()
     // exists rather than as each is built.
     if (row->id == QLatin1String("hyperlink"))
         refreshHyperlinkBar();
+}
+
+void MainWindow::noteContextControl(const QString &rowId, const QString &label, bool wired)
+{
+    m_contextBuilt.insert(rowId);
+    if (wired)
+        m_contextClaimed[rowId].insert(label);
+}
+
+QStringList MainWindow::contextRowsBuilt() const
+{
+    QStringList out;
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars()) {
+        if (m_contextBuilt.contains(row.id))
+            out << row.id;
+    }
+    return out;
+}
+
+QStringList MainWindow::contextInertLabels(const QString &rowId) const
+{
+    const UiSpec::ContextToolbar *row = UiSpec::contextToolbarFor(rowId);
+    if (!row)
+        return {};
+    const QSet<QString> claimed = m_contextClaimed.value(rowId);
+    QStringList out;
+    for (const UiSpec::Control &c : row->controls) {
+        if (!c.separator && !claimed.contains(c.label) && !out.contains(c.label))
+            out << c.label;
+    }
+    return out;
 }
 
 bool MainWindow::wireGallery(QWidget *widget, const QVector<QPair<QString, QString>> &entries,

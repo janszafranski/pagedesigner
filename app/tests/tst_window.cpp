@@ -144,6 +144,7 @@ private Q_SLOTS:
     void thePublicationsToolbarSwitchesBetweenOpenPublications();
     void theStudioPanelCensusIsHonestAboutWhatItHasReached();
     void parityAsOwnNotesAreStillTrue();
+    void theInertContextControlsAreTheOnesWeSaidTheyAre();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
@@ -5921,6 +5922,368 @@ struct Scene
 };
 
 } // namespace
+
+void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
+{
+    // JAN-617. `parityAsOwnNotesAreStillTrue` above proves §4 and §5 and that
+    // all 21 Studio panels are real panels. Neither statement reaches §8-§10 —
+    // the 35 tool and selection states of the context toolbar, 430 controls
+    // (`counts.contextControls` in the specification, which is the 495 entries
+    // of §9 less its 65 separators) — and that is the window's primary control
+    // surface (§2).
+    //
+    // GRAPHICartist has had this instrument since its own §C and it found nine
+    // inert panel controls in its window. The grain is what matters: a control
+    // is counted wired only because `wireContextControl` *claimed* it as the
+    // row was built, which is read off the bar rather than kept by hand. A
+    // hand-kept list could not tell a control nobody connected from one whose
+    // label no longer matches the literal the wiring compares it against — and
+    // that second control is shown, disabled, and blamed on a phase that has
+    // already shipped.
+    //
+    // The expected lists below are allowed to be non-empty. What they may not
+    // do is grow silently.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    CanvasView *canvas = w.canvas();
+
+    // Each row is visited in the state that makes it real: the table row wires
+    // nothing without a table to point at, the guide row nothing without a
+    // guide, and a census taken from the wrong state would call a live control
+    // inert. Claims accumulate for the life of the window, so a row visited in
+    // several states counts the union — which is the honest answer to "could
+    // anything ever wire this control".
+    const auto visit = [&](const QString &rowId) {
+        QApplication::processEvents();
+        QVERIFY2(w.contextRowsBuilt().contains(rowId),
+                 qPrintable(QStringLiteral("never built the %1 row").arg(rowId)));
+    };
+
+    // --- §9.1: the publication's own bar, nothing selected ----------------
+    canvas->clearSelection();
+    visit(QStringLiteral("pages-nothing-selected"));
+
+    // --- §9.2, §9.3, §9.33: the Pointer's three selection states ----------
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(220, 100, 80, 80));
+    canvas->setSelection({a});
+    visit(QStringLiteral("pointer-one-object-selected"));
+    canvas->setSelection({a, b});
+    visit(QStringLiteral("pointer-several-objects-selected"));
+    w.action(QStringLiteral("arrange.group"))->trigger();
+    canvas->setSelection({a, b});
+    visit(QStringLiteral("group"));
+    w.action(QStringLiteral("arrange.ungroup"))->trigger();
+
+    // --- §9.34: Instant 3D, which replaces the bar while it is on ----------
+    canvas->setSelection({a});
+    auto *instant = w.findChild<QToolButton *>(QStringLiteral("attributesToolbar:Instant 3D"));
+    QVERIFY(instant);
+    instant->click();
+    visit(QStringLiteral("instant-3d"));
+    instant->click();
+
+    // --- §9.25: the Curve bar — a node sub-selection under the Pointer -----
+    const QString curve = scene.curve(QRectF(300, 300, 100, 100));
+    canvas->setSelection({curve});
+    canvas->setNodeSelection({0});
+    canvas->setTool(QStringLiteral("pointer"));
+    visit(QStringLiteral("curve-a-node-or-segment-selected"));
+    canvas->setNodeSelection({});
+
+    // --- §9.12: a caret in a story beats whatever the tool would show ------
+    const QString frame = p->addTextFrame(QRectF(60, 420, 300, 90));
+    {
+        Text::Story story = *p->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("Census."));
+        p->setStory(story);
+    }
+    canvas->setSelection({frame});
+    canvas->beginTextEdit(frame);
+    QVERIFY(canvas->isEditingText());
+    visit(QStringLiteral("text-caret-or-range-in-text"));
+    canvas->endTextEdit();
+
+    // --- §9.10: the Path Text bar ------------------------------------------
+    // This row was the one §9 state no census had reached, because until
+    // JAN-626 nothing in `refreshContextToolbar` resolved to it. It now does,
+    // for "a text object with a path applied", so the row is reachable and is
+    // counted here like any other rather than carried as an exemption. The
+    // path goes on through the menu action a person actually has.
+    const QString onPath = p->addTextFrame(QRectF(620, 420, 320, 90), ObjectType::ArtisticText);
+    {
+        Text::Story story = *p->story(p->object(onPath)->storyId);
+        story.insert(story.begin(), QStringLiteral("On a path."));
+        p->setStory(story);
+    }
+    canvas->setSelection({onPath});
+    QAction *topCircle = w.action(QStringLiteral("text.path-text.top-circle"));
+    QVERIFY(topCircle && topCircle->isEnabled());
+    topCircle->trigger();
+    visit(QStringLiteral("path-text"));
+
+    // --- §9.13, §9.14, §9.15, §9.30: the content objects -------------------
+    // Each is its own bar for a selection of that type, and §9.13 is also the
+    // bar for a cell selection within a table — visited both ways, because the
+    // cell selection wires controls the whole-table selection does not.
+    const QString table = p->addTable(QRectF(60, 560, 300, 120), 3, 3);
+    canvas->setSelection({table});
+    visit(QStringLiteral("table"));
+    canvas->setCellSelection(0, 0);
+    QVERIFY(canvas->hasCellSelection());
+    visit(QStringLiteral("table"));
+    canvas->clearCellSelection();
+
+    const QString chart = p->addChart(QRectF(400, 100, 200, 150));
+    canvas->setSelection({chart});
+    visit(QStringLiteral("chart"));
+
+    const QString calendar = p->addCalendar(QRectF(400, 300, 200, 150));
+    canvas->setSelection({calendar});
+    visit(QStringLiteral("calendar"));
+
+    Content::Connector joined;
+    joined.startObject = a;
+    joined.endObject = b;
+    const QString connector = p->addConnector(joined);
+    canvas->setSelection({connector});
+    visit(QStringLiteral("connector"));
+
+    // --- §9.16, §9.17, §9.20: the picture family and the QR code -----------
+    const QString empty = scene.pictureFrame(QRectF(620, 100, 160, 120));
+    canvas->setSelection({empty});
+    visit(QStringLiteral("picture-frame"));
+
+    const QString png = m_dir.filePath(QStringLiteral("census.png"));
+    {
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        QVERIFY(image.save(png));
+    }
+    const QString photo = scene.picture(png, QRectF(620, 260, 160, 120));
+    QVERIFY(!photo.isEmpty());
+    canvas->setSelection({photo});
+    visit(QStringLiteral("picture"));
+
+    const QString qr = scene.qrCode(QRectF(620, 420, 120, 120),
+                                    QStringLiteral("https://example.invalid/"));
+    canvas->setSelection({qr});
+    visit(QStringLiteral("qr-code"));
+
+    // --- §9.8: the Guide tool, with a guide selected -----------------------
+    const QString guide = p->addGuide(Qt::Vertical, 120);
+    canvas->setSelection({});
+    w.setTool(QStringLiteral("guide"));
+    canvas->setGuideSelection({guide});
+    visit(QStringLiteral("guide"));
+    canvas->setGuideSelection({});
+
+    // --- §9.18, §9.19: the two crops, which want a picture to crop ---------
+    canvas->setSelection({photo});
+    for (const QString &tool : {QStringLiteral("square-crop"), QStringLiteral("irregular-crop")}) {
+        w.setTool(tool);
+        visit(tool);
+    }
+
+    // --- §9.26-§9.29: the four attribute tools, on an object ---------------
+    canvas->setSelection({a});
+    for (const QString &tool : {QStringLiteral("fill"), QStringLiteral("transparency"),
+                                QStringLiteral("shadow"), QStringLiteral("mesh-warp")}) {
+        w.setTool(tool);
+        visit(tool);
+    }
+
+    // --- the remaining tool rows, each its own bar -------------------------
+    for (const QString &tool : {QStringLiteral("lasso"), QStringLiteral("rotate"),
+                                QStringLiteral("pan"), QStringLiteral("zoom"),
+                                QStringLiteral("artistic-text"), QStringLiteral("frame-text"),
+                                QStringLiteral("pencil"), QStringLiteral("pen"),
+                                QStringLiteral("straight-line"),
+                                QStringLiteral("smart-shapes"),
+                                QStringLiteral("connection-point"),
+                                QStringLiteral("hyperlink")}) {
+        w.setTool(tool);
+        visit(tool);
+    }
+
+    // --- §9.35: the master page's own nothing-selected bar -----------------
+    w.setTool(QStringLiteral("pointer"));
+    canvas->clearSelection();
+    const QString master = p->masters().first().id;
+    w.editMaster(master);
+    visit(QStringLiteral("master-page-nothing-selected-editing-a-master"));
+    w.editMaster(QString());
+
+    // --- the census -------------------------------------------------------
+    // One entry per row, and the map is checked against the specification so a
+    // new row in §9 cannot be added without a line here: a row with no entry is
+    // a row nobody is counting.
+    // 74 of §9's 430 controls, in 18 of its 35 rows. Seventeen rows are clean.
+    // These are not a backlog this case invented: each is a control the window
+    // builds, shows, and then disables because nothing claimed it. The large
+    // repeating group — Line Colour, Line Style, Line Width, Fill, Line Ends on
+    // the four drawing rows — is one gap five times over, not five gaps.
+    //
+    // Nine names came off this map when JAN-628 landed (PR #85), which is the
+    // point of taking the census this way round: every one of them was a
+    // control whose behaviour was already written and whose lookup asked for a
+    // widget the builder had not made. The map tightens as they land rather
+    // than being re-baselined, so a control that goes dead again shows up here
+    // as growth.
+    //
+    // Which means the one kind of growth that is *not* a regression has to be
+    // named, or the next reader reads 70 becoming 74 as four controls dying.
+    // It is a row being counted for the first time: §9.10 was unreachable and
+    // exempt until JAN-626, and folding it in brought its four inert controls
+    // onto a map they had never been eligible for. 70 - 0 + 4 = 74, and every
+    // row of §9 is now counted, so this is the last time that can happen.
+    const QMap<QString, QStringList> expected = {
+        // §9.1. Preflight Check alone now: Colour Scheme, Publication Scale and
+        // Set User Details were wired by JAN-628. Preflight Check still exists
+        // only as a dialog on the File menu and is not reached from this row.
+        {QStringLiteral("pages-nothing-selected"), {QStringLiteral("Preflight Check")}},
+        {QStringLiteral("pointer-one-object-selected"),
+         {QStringLiteral("Object Style"), QStringLiteral("Text Wrap")}},
+        {QStringLiteral("pointer-several-objects-selected"), {}},
+        {QStringLiteral("lasso"), {}},
+        // §9.5's pivot: the drag on the page is built, the three controls that
+        // set the same pivot numerically are not.
+        {QStringLiteral("rotate"),
+         {QStringLiteral("Centre"), QStringLiteral("Centre X"), QStringLiteral("Centre Y")}},
+        // §9.6 is the whole row. Every control on it is one of §9.7's, which
+        // *is* wired — `wireContextControl` has a `zoom` block and no `pan`
+        // one, so the same five controls are live under one tool and dead
+        // under the other.
+        {QStringLiteral("pan"),
+         {QStringLiteral("Fit Page"), QStringLiteral("Fit Page Width"),
+          QStringLiteral("Fit Spread"), QStringLiteral("Go to Page"), QStringLiteral("Zoom")}},
+        {QStringLiteral("zoom"), {}},
+        {QStringLiteral("guide"),
+         {QStringLiteral("Orientation"), QStringLiteral("Space Evenly")}},
+        {QStringLiteral("artistic-text"),
+         {QStringLiteral("Align"), QStringLiteral("Convert to Curves"), QStringLiteral("Fill"),
+          QStringLiteral("Font"), QStringLiteral("Instant 3D"), QStringLiteral("Line Colour"),
+          QStringLiteral("Size"), QStringLiteral("Style"), QStringLiteral("Tracking")}},
+        {QStringLiteral("frame-text"),
+         {QStringLiteral("Balance Columns"), QStringLiteral("Columns"),
+          QStringLiteral("Convert to Table"), QStringLiteral("Frame Inset"),
+          QStringLiteral("Gutter"), QStringLiteral("Next Frame"),
+          QStringLiteral("Previous Frame"), QStringLiteral("Rotation"),
+          QStringLiteral("Vertical Alignment")}},
+        // 37 of 37 live. Highlight was the one gap — a `swatch` on a row with no
+        // swatch handling — and JAN-628 gave the row its swatch arm.
+        {QStringLiteral("text-caret-or-range-in-text"), {}},
+        // 32 of 32 live. This row was the sharpest case this census found: the
+        // three dead controls were the three whose widget type the wiring
+        // guessed wrong. Rows and Columns are `spin` in the specification and
+        // were asked for with `asCombo()`, so the window built a spin box and
+        // then disabled a handler that was already written; Table Format is a
+        // `gallery`, handled as a combo or a button and so as neither. All
+        // three were a control-type mismatch rather than a missing feature,
+        // which is exactly what reading the claim off the bar catches and a
+        // hand-kept list cannot (JAN-628).
+        {QStringLiteral("table"), {}},
+        // Chart Type was a `gallery` asked for as a combo and is now live.
+        // Chart Style stays, and stays for a different reason from everything
+        // else on this map: it is the one control of JAN-628's ten that really
+        // is a missing feature. `Content::Chart::styleName` is stored and
+        // round-trips, but nothing ships §9.14's preset names and nothing in
+        // `Render.cpp` reads the field, so a gallery there would set a name and
+        // change nothing on the page — which would read as live to this census
+        // while doing less than the disabled control does.
+        {QStringLiteral("chart"), {QStringLiteral("Chart Style")}},
+        {QStringLiteral("calendar"), {}},
+        {QStringLiteral("picture-frame"),
+         {QStringLiteral("Photo Border"), QStringLiteral("Save as Frame Shape")}},
+        {QStringLiteral("picture"), {}},
+        {QStringLiteral("square-crop"), {}},
+        {QStringLiteral("irregular-crop"), {}},
+        {QStringLiteral("qr-code"), {}},
+        // §9.21-§9.24: the same five line and fill controls, inert on all four
+        // drawing rows. The tools draw; what they draw with cannot be set from
+        // the bar.
+        {QStringLiteral("pencil"),
+         {QStringLiteral("Fill"), QStringLiteral("Line Colour"), QStringLiteral("Line Ends"),
+          QStringLiteral("Line Style"), QStringLiteral("Line Width")}},
+        {QStringLiteral("pen"),
+         {QStringLiteral("Fill"), QStringLiteral("Line Colour"), QStringLiteral("Line Ends"),
+          QStringLiteral("Line Style"), QStringLiteral("Line Width")}},
+        {QStringLiteral("straight-line"),
+         {QStringLiteral("Angle"), QStringLiteral("Length"), QStringLiteral("Line Colour"),
+          QStringLiteral("Line End Scale"), QStringLiteral("Line Ends"),
+          QStringLiteral("Line Style"), QStringLiteral("Line Width")}},
+        {QStringLiteral("smart-shapes"),
+         {QStringLiteral("Corner"), QStringLiteral("Fill"), QStringLiteral("Join"),
+          QStringLiteral("Line Colour"), QStringLiteral("Line Style"),
+          QStringLiteral("Line Width"), QStringLiteral("Save as Shape"),
+          QStringLiteral("Shape Parameter 2")}},
+        {QStringLiteral("curve-a-node-or-segment-selected"), {}},
+        {QStringLiteral("fill"), {}},
+        {QStringLiteral("transparency"), {}},
+        {QStringLiteral("shadow"), {}},
+        {QStringLiteral("mesh-warp"), {QStringLiteral("Node X"), QStringLiteral("Node Y")}},
+        {QStringLiteral("connector"),
+         {QStringLiteral("End End"), QStringLiteral("Line Colour"), QStringLiteral("Line Style"),
+          QStringLiteral("Line Width"), QStringLiteral("Start End")}},
+        {QStringLiteral("connection-point"),
+         {QStringLiteral("Direction"), QStringLiteral("Point X"), QStringLiteral("Point Y")}},
+        {QStringLiteral("hyperlink"), {}},
+        {QStringLiteral("group"), {}},
+        {QStringLiteral("instant-3d"), {}},
+        {QStringLiteral("master-page-nothing-selected-editing-a-master"),
+         {QStringLiteral("Delete Master")}},
+        // §9.10. Until JAN-626 this was the one row the window built never —
+        // its six controls had not been looked at once — so the census carried
+        // it as an exemption with no reading. The row is reachable now, this
+        // case drives it above, and four of its six are inert: Path Fit writes
+        // `path.fit` and Path - None is `text.path-text.none`, and the rest
+        // need a field `Doc::PathSettings` has not got (JAN-633).
+        {QStringLiteral("path-text"),
+         {QStringLiteral("Flip Path"), QStringLiteral("Path Position"),
+          QStringLiteral("Path Side"), QStringLiteral("Show Path")}},
+    };
+
+    QStringList unmapped;
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars()) {
+        if (!expected.contains(row.id))
+            unmapped << row.id;
+    }
+    QVERIFY2(unmapped.isEmpty(),
+             qPrintable(QStringLiteral("§9 rows with no census entry: %1")
+                            .arg(unmapped.join(QStringLiteral(", ")))));
+    QCOMPARE(expected.size(), UiSpec::contextToolbars().size());
+
+    // All 35 rows were reached above — §9.10 was the last exemption and went
+    // when JAN-626 made it reachable. Asserted as a set so that a row this
+    // case stops reaching reads as "no longer counted" rather than as a clean
+    // census.
+    QStringList built = w.contextRowsBuilt();
+    built.sort();
+    QStringList wanted;
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars())
+        wanted << row.id;
+    wanted.sort();
+    QVERIFY2(built == wanted,
+             qPrintable(QStringLiteral("rows built [%1], expected [%2]")
+                            .arg(built.join(QStringLiteral(", ")),
+                                 wanted.join(QStringLiteral(", ")))));
+
+    QStringList wrong;
+    for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+        QStringList inert = w.contextInertLabels(it.key());
+        inert.sort();
+        QStringList want = it.value();
+        want.sort();
+        if (inert != want) {
+            wrong << QStringLiteral("%1: inert is [%2], expected [%3]")
+                             .arg(it.key(), inert.join(QStringLiteral(", ")),
+                                  want.join(QStringLiteral(", ")));
+        }
+    }
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("\n"))));
+}
 
 void TestWindow::thePencilDrawsACurveItFits()
 {
