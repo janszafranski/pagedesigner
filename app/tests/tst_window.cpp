@@ -6121,11 +6121,16 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 74 of §9's 430 controls, in 18 of its 35 rows. Seventeen rows are clean.
+    // 50 of §9's 430 controls, in 15 of its 35 rows. Twenty rows are clean.
     // These are not a backlog this case invented: each is a control the window
-    // builds, shows, and then disables because nothing claimed it. The large
-    // repeating group — Line Colour, Line Style, Line Width, Fill, Line Ends on
-    // the four drawing rows — is one gap five times over, not five gaps.
+    // builds, shows, and then disables because nothing claimed it.
+    //
+    // The largest single entry in this census is gone as of JAN-629: Line
+    // Colour, Line Style, Line Width, Fill and Line Ends, inert on all five
+    // drawing rows, were one gap five times over rather than five gaps, and
+    // closing it once took 24 names off this map. What is left on those rows is
+    // the row geometry JAN-629 deliberately did not touch — Angle and Length on
+    // §9.23, Corner, Join, Save as Shape and Shape Parameter 2 on §9.24.
     //
     // Nine names came off this map when JAN-628 landed (PR #85), which is the
     // point of taking the census this way round: every one of them was a
