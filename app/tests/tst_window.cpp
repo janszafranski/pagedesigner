@@ -173,7 +173,7 @@ private Q_SLOTS:
     void aPublicationOpensWithTheWholePageInTheWindow();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
-    void theWheelZoomsWithControlAndScrollsWithout();
+    void theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross();
     void panningMovesTheView();
     void aRightDragPansAndARightPressAloneDoesNot();
     void aRightPressUnderTheThresholdNeverPans();
@@ -2973,33 +2973,108 @@ void TestWindow::theZoomToolMarqueeZoomsToTheMarquee()
              qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(w.canvas()->zoom())));
 }
 
-void TestWindow::theWheelZoomsWithControlAndScrollsWithout()
+void TestWindow::theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross()
 {
     MainWindow w;
     w.resize(1200, 800);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     w.action(QStringLiteral("view.actual-size"))->trigger();
-    const double zoom = w.canvas()->zoom();
-    const int scrolled = w.canvas()->verticalScrollBar()->value();
+    CanvasView *canvas = w.canvas();
 
-    const QPoint at(w.canvas()->viewport()->width() / 2,
-                    w.canvas()->viewport()->height() / 2);
-    QWheelEvent zoomIn(QPointF(at), w.canvas()->viewport()->mapToGlobal(at), QPoint(),
-                       QPoint(0, 120), Qt::NoButton, Qt::ControlModifier,
-                       Qt::NoScrollPhase, false);
-    QApplication::sendEvent(w.canvas()->viewport(), &zoomIn);
-    QVERIFY2(w.canvas()->zoom() > zoom,
-             "Ctrl and the wheel is zoom");
+    const QPoint at(canvas->viewport()->width() / 2, canvas->viewport()->height() / 2);
+    const auto wheel = [&](int dy, Qt::KeyboardModifiers mods) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(),
+                          QPoint(0, dy), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
+    // A device that reports distance instead of rotation: the angle is empty
+    // and the whole movement is in pixelDelta.
+    const auto pixelWheel = [&](int dy) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(0, dy),
+                          QPoint(), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
 
-    const double afterZoom = w.canvas()->zoom();
-    QWheelEvent plain(QPointF(at), w.canvas()->viewport()->mapToGlobal(at), QPoint(),
-                      QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
-                      false);
-    QApplication::sendEvent(w.canvas()->viewport(), &plain);
-    QCOMPARE(w.canvas()->zoom(), afterZoom); // a plain wheel is not zoom
-    QVERIFY(w.canvas()->verticalScrollBar()->value() != scrolled
-            || w.canvas()->verticalScrollBar()->maximum() == 0);
+    // The plain wheel is the zoom — JAN-336, and GRAPHICartist's mapping.
+    const double hundred = canvas->zoom();
+    wheel(120, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "a plain wheel up is zoom in");
+    wheel(-120, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+
+    // A touchpad's small deltas bank up rather than taking a stop each: eight
+    // units is not a notch, and fifteen of them are.
+    for (int i = 0; i < 14; ++i)
+        wheel(8, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+    wheel(8, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "120 units banked is one stop");
+
+    // And the hi-res wheel's own shape: eight events of fifteen are worth
+    // exactly the one event of 120 above, no more and no less. A single clean
+    // 120 would pass whatever happened to the sub-notch path, which is why
+    // Jan's wheel reached him broken.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::NoModifier);
+    const double oneNotch = canvas->zoom();
+    canvas->setZoom(1.0);
+    for (int i = 0; i < 8; ++i)
+        wheel(15, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+
+    // A smooth-scrolling device puts the movement in pixelDelta and leaves the
+    // angle empty. Reading the angle alone handed that to the scroll area, so
+    // the wheel scrolled when it was asked to zoom — the fault that reads as
+    // nothing happening at all.
+    canvas->setZoom(1.0);
+    pixelWheel(50);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    for (int i = 0; i < 10; ++i)
+        pixelWheel(-5);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Ctrl+wheel zooms as well — JAN-336's second answer, and GRAPHICartist's
+    // JAN-360. It used to scroll down, which is the one of the three bindings
+    // no other application has. The assertion that says it is not a scroll any
+    // more is that the zoom moves, and the one that says Ctrl is a plain
+    // no-op modifier rather than a precision step of its own is that it lands
+    // on exactly the stop the bare wheel landed on.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    wheel(-120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Shift scrolls across, and still wins when both are held: scrolling
+    // across is the gesture with nowhere else to live. It needs something to
+    // scroll, so the zoom goes up first.
+    canvas->setZoom(4.0);
+    const int down = canvas->verticalScrollBar()->value();
+    const int across = canvas->horizontalScrollBar()->value();
+    QVERIFY(canvas->verticalScrollBar()->maximum() > 0);
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+
+    wheel(-120, Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across,
+             "Shift and the wheel scrolls across");
+    QCOMPARE(canvas->verticalScrollBar()->value(), down);
+
+    const int across2 = canvas->horizontalScrollBar()->value();
+    wheel(-120, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across2,
+             "Ctrl+Shift and the wheel still scrolls across");
+
+    // Scrolling down keeps a home without the wheel: `updateScrollBars()` puts
+    // a bar down the side as soon as the page is taller than the viewport, and
+    // the keyboard falls through to the scroll area, which is what makes
+    // giving Ctrl to the zoom cost nothing.
+    const int down2 = canvas->verticalScrollBar()->value();
+    QTest::keyClick(canvas, Qt::Key_PageDown);
+    QVERIFY2(canvas->verticalScrollBar()->value() > down2,
+             "PageDown no longer scrolls down");
 }
 
 void TestWindow::panningMovesTheView()

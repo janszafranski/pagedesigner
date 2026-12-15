@@ -23,7 +23,8 @@ using Doc::Snap::Source;
 
 namespace {
 
-/** The zoom stops Ctrl+plus and the status bar's slider step through. */
+/** The zoom stops Ctrl+plus, the wheel and the status bar's slider step
+ *  through. */
 const double kZoomStops[] = {0.05,  0.1,  0.125, 0.25, 0.333, 0.5,  0.667,
                              0.75,  1.0,  1.25,  1.5,  2.0,   3.0,  4.0,
                              6.0,   8.0,  12.0,  16.0, 24.0,  32.0};
@@ -2245,18 +2246,73 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void CanvasView::wheelEvent(QWheelEvent *event)
 {
-    // Ctrl+wheel zooms about the pointer; a plain wheel scrolls, which is the
-    // behaviour every application on the desktop has.
-    if (event->modifiers() & Qt::ControlModifier) {
-        const int steps = event->angleDelta().y();
-        if (steps > 0)
-            zoomIn(event->position().toPoint());
-        else if (steps < 0)
-            zoomOut(event->position().toPoint());
+    // The plain wheel is the zoom, about the pointer, and so is Ctrl+wheel;
+    // Shift scrolls across. The plain half is the other way round from most of
+    // the desktop, and it is GRAPHICartist's mapping — `app/src/CanvasView.cpp`
+    // ▸ `wheelEvent` there. Jan asked for it on JAN-252 and JAN-336 settled it:
+    // the two applications ship in one collection, so the wheel gets one
+    // answer and not two. Laying a page out, the zoom is the gesture of the
+    // hour and the scroll bars are right there for the other one.
+    //
+    // Ctrl+wheel zooming is the second answer on JAN-336. It cost nothing to
+    // give back: Ctrl+wheel is zoom in every browser and in Inkscape, GIMP and
+    // VS Code, so fighting that habit would be a small irritation on every
+    // document, and GRAPHICartist took the same decision on JAN-360. It makes
+    // Ctrl a modifier that does nothing surprising, which is worth more than
+    // one that does something unique. The vertical scroll it displaces is not
+    // homeless — `updateScrollBars()` puts a bar down the side exactly when
+    // the page is taller than the viewport, which is exactly when there is
+    // something to scroll down to, and PageUp/PageDown fall through to the
+    // base class — whereas scrolling across has nowhere else to live, so Shift
+    // still wins when both are held.
+    //
+    // A notch is 120 of QWheelEvent's units, and a device that reports smooth
+    // scrolling rather than rotation sends an angle of nothing at all and puts
+    // the whole movement in pixelDelta. Handing that case to the base class —
+    // which is what reading angleDelta alone amounts to — means such a wheel
+    // scrolls when Jan asked it to zoom. 50px is one notch's worth of
+    // distance: Qt's own three-lines-per-notch default on a 16px line, and the
+    // same figure GRAPHICartist uses, so a touchpad covers the same ground in
+    // both applications.
+    const int angle = event->angleDelta().y();
+    const int pixels = event->pixelDelta().y();
+    const int dy = angle != 0 ? angle : qRound(pixels * (120.0 / 50.0));
+    if (dy == 0) {
+        QAbstractScrollArea::wheelEvent(event);
+        return;
+    }
+
+    // Scrolling is a distance, so it spends the pixels where there are pixels
+    // and falls back to the angle where there are not.
+    if (event->modifiers() & Qt::ShiftModifier) {
+        const int by = pixels != 0 ? pixels : angle;
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - by);
         event->accept();
         return;
     }
-    QAbstractScrollArea::wheelEvent(event);
+
+    // Spend whole notches only. The zoom table is coarse — 100% is two stops
+    // from 50% — so a touchpad's stream of eight-unit deltas has to bank up to
+    // a notch rather than take a stop each. A change of direction forfeits
+    // what is banked, so a flick back the other way answers at once.
+    //
+    // This is the one place the two applications differ on purpose:
+    // GRAPHICartist scales continuously, `zoomBy(pow(1.15, dy / 120))`, which
+    // it can because its zoom is a number. Ours is a table of named stops that
+    // the zoom box and the View menu both show, so it has to land on one.
+    if ((dy > 0) != (m_wheelBank > 0))
+        m_wheelBank = 0;
+    m_wheelBank += dy;
+    const QPoint at = event->position().toPoint();
+    while (m_wheelBank >= 120) {
+        m_wheelBank -= 120;
+        zoomIn(at);
+    }
+    while (m_wheelBank <= -120) {
+        m_wheelBank += 120;
+        zoomOut(at);
+    }
+    event->accept();
 }
 
 bool CanvasView::event(QEvent *event)
