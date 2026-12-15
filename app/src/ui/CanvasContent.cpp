@@ -557,6 +557,16 @@ bool CanvasView::contentRelease(QMouseEvent *event, const QPointF &page)
 
     m_undo->begin();
     const QString id = m_publication->addConnector(connector);
+    // §9.30's zone B, if the bar has been used: `addConnector` gives the
+    // object the section's default line, and the pending one replaces it
+    // inside the same undo entry, so drawing a connector is one step whether
+    // or not a line colour was picked first.
+    if (const PageObject *made = m_publication->object(id)) {
+        PageObject edited = *made;
+        edited.line = toolLine();
+        if (edited.line != made->line)
+            m_publication->updateObject(edited);
+    }
     m_undo->commit(QStringLiteral("Draw Connector"));
     m_undo->breakMerge();
     setSelection({id});

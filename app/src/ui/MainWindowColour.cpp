@@ -13,6 +13,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
@@ -488,6 +489,232 @@ bool MainWindow::applyEffectChange(const QString &name,
     return true;
 }
 
+bool MainWindow::applyFillChange(const QString &name,
+                                 const std::function<void(Ink::Fill &)> &change)
+{
+    const QStringList ids = colourTargets();
+    if (ids.isEmpty() || !m_publication || !m_undo)
+        return false;
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o || o->locked)
+            continue;
+        PageObject edited = *o;
+        change(edited.fill);
+        if (edited.fill == o->fill)
+            continue;
+        m_publication->updateObject(edited);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(name);
+    m_undo->breakMerge();
+    return true;
+}
+
+// ------------------------- the stroke and fill group on the drawing bars (JAN-629)
+
+bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &label,
+                                          QWidget *widget)
+{
+    if (!m_publication || !m_undo || !m_canvas)
+        return false;
+    // The five rows that draw. Listed here rather than at the call sites so
+    // that the group is one thing with one membership: §9.21 Pencil, §9.22
+    // Pen, §9.23 Straight Line, §9.24 Smart Shapes, §9.30 Connector.
+    if (rowId != QLatin1String("pencil") && rowId != QLatin1String("pen")
+        && rowId != QLatin1String("straight-line")
+        && rowId != QLatin1String("smart-shapes")
+        && rowId != QLatin1String("connector"))
+        return false;
+
+    auto *button = qobject_cast<QToolButton *>(widget);
+    auto *combo = qobject_cast<QComboBox *>(widget);
+    auto *spin = qobject_cast<QDoubleSpinBox *>(widget);
+
+    /** What the control shows: the selection's, when there is one, and
+     *  otherwise what the tool would draw with — which is the same thing the
+     *  moment after a gesture, because drawing selects what it drew. */
+    const auto shownLine = [this]() -> Ink::Stroke {
+        const QStringList ids = colourTargets();
+        const PageObject *one = ids.isEmpty() ? nullptr : m_publication->object(ids.first());
+        return one ? one->line : m_canvas->toolLine();
+    };
+    const auto shownFill = [this]() -> Ink::Fill {
+        const QStringList ids = colourTargets();
+        const PageObject *one = ids.isEmpty() ? nullptr : m_publication->object(ids.first());
+        return one ? one->fill : m_canvas->toolFill();
+    };
+
+    /** Both halves of what these controls are for: the selection changes, if
+     *  there is one, *and* the tool is left drawing the same way. Without the
+     *  second half the bar would only be able to recolour what had just been
+     *  drawn; without the first it could not touch the thing in front of the
+     *  person. §9.21–§9.24 and §9.30 all want both. */
+    const auto editLine = [this](const QString &name,
+                                 const std::function<void(Ink::Stroke &)> &change) {
+        Ink::Stroke pending = m_canvas->toolLine();
+        change(pending);
+        m_canvas->setToolLine(pending);
+        applyLineChange(name, change);
+    };
+    const auto editFill = [this](const QString &name,
+                                 const std::function<void(Ink::Fill &)> &change) {
+        Ink::Fill pending = m_canvas->toolFill();
+        change(pending);
+        m_canvas->setToolFill(pending);
+        applyFillChange(name, change);
+    };
+
+    /** The arrowhead set, shared by Line Ends, Start End and End End. */
+    const auto endingBox = [&](Ink::Ending current, bool start) {
+        if (!combo)
+            return false;
+        for (Ink::Ending ending : Ink::allEndings())
+            combo->addItem(Ink::endingName(ending), int(ending));
+        combo->setCurrentIndex(combo->findData(int(current)));
+        connect(combo, &QComboBox::activated, this, [this, combo, start, editLine] {
+            const auto chosen = Ink::Ending(combo->currentData().toInt());
+            editLine(start ? QStringLiteral("Start End") : QStringLiteral("Line Ends"),
+                     [chosen, start](Ink::Stroke &stroke) {
+                         if (start)
+                             stroke.startEnding = chosen;
+                         else
+                             stroke.endEnding = chosen;
+                     });
+        });
+        return true;
+    };
+
+    if (label == QLatin1String("Line Colour")) {
+        if (!button)
+            return false;
+        connect(button, &QToolButton::clicked, this, [this, shownLine, editLine] {
+            bool ok = false;
+            const Ink::Colour chosen =
+                ColourDialogs::selectColour(this, shownLine().colour(), m_publication,
+                                            QStringLiteral("Line Colour"), &ok);
+            if (!ok)
+                return;
+            editLine(QStringLiteral("Line Colour"), [chosen](Ink::Stroke &stroke) {
+                stroke.setColour(chosen);
+                // A colour on a line that is switched off would draw nothing,
+                // so picking one turns it back on — the same courtesy the
+                // Attributes toolbar's Line Width and Line Style do each other.
+                if (stroke.style == Ink::LineStyle::None)
+                    stroke.style = Ink::LineStyle::Single;
+            });
+        });
+        return true;
+    }
+
+    if (label == QLatin1String("Line Width")) {
+        if (!combo)
+            return false;
+        combo->setEditable(true);
+        combo->addItem(QStringLiteral("Hairline"));
+        for (double w : {0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0})
+            combo->addItem(QStringLiteral("%1 pt").arg(w));
+        const Ink::Stroke line = shownLine();
+        combo->setCurrentText(line.hairline ? QStringLiteral("Hairline")
+                                            : QStringLiteral("%1 pt").arg(line.width));
+        // A picked item and a finished edit, not every keystroke: "3" on the
+        // way to "3.5" must not commit, for the same reason the spin boxes on
+        // these bars commit on `editingFinished`.
+        const auto commit = [this, combo, editLine] {
+            const QString text = combo->currentText().trimmed();
+            const bool hairline =
+                text.compare(QLatin1String("Hairline"), Qt::CaseInsensitive) == 0;
+            bool ok = hairline;
+            const double points =
+                hairline ? 0.0 : text.split(QLatin1Char(' ')).first().toDouble(&ok);
+            if (!ok || (!hairline && points <= 0))
+                return;
+            editLine(QStringLiteral("Line Width"), [hairline, points](Ink::Stroke &stroke) {
+                stroke.hairline = hairline;
+                if (!hairline)
+                    stroke.width = points;
+                if (stroke.fill.isNone())
+                    stroke.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
+            });
+        };
+        connect(combo, &QComboBox::activated, this, commit);
+        connect(combo->lineEdit(), &QLineEdit::editingFinished, this, commit);
+        return true;
+    }
+
+    if (label == QLatin1String("Line Style")) {
+        if (!combo)
+            return false;
+        for (Ink::LineStyle s : {Ink::LineStyle::None, Ink::LineStyle::Single,
+                                 Ink::LineStyle::Calligraphic, Ink::LineStyle::Dash,
+                                 Ink::LineStyle::DashLong, Ink::LineStyle::DashDot,
+                                 Ink::LineStyle::DashDotDot, Ink::LineStyle::DashFine,
+                                 Ink::LineStyle::Double, Ink::LineStyle::DoubleThickThin,
+                                 Ink::LineStyle::DoubleThinThick})
+            combo->addItem(Ink::lineStyleName(s), int(s));
+        combo->setCurrentIndex(combo->findData(int(shownLine().style)));
+        connect(combo, &QComboBox::activated, this, [this, combo, editLine] {
+            const auto chosen = Ink::LineStyle(combo->currentData().toInt());
+            editLine(QStringLiteral("Line Style"), [chosen](Ink::Stroke &stroke) {
+                stroke.style = chosen;
+                if (chosen != Ink::LineStyle::None && stroke.fill.isNone())
+                    stroke.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
+            });
+        });
+        return true;
+    }
+
+    // §9.21–§9.24 have one ending control and call it Line Ends; §9.30 has one
+    // for each end. Both are the same two fields.
+    if (label == QLatin1String("Line Ends") || label == QLatin1String("End End"))
+        return endingBox(shownLine().endEnding, false);
+    if (label == QLatin1String("Start End"))
+        return endingBox(shownLine().startEnding, true);
+
+    if (label == QLatin1String("Line End Scale")) {
+        if (!spin)
+            return false;
+        spin->setRange(10, 400); // §9.23's own range
+        spin->setDecimals(0);
+        spin->setSuffix(QStringLiteral("%"));
+        spin->setValue(shownLine().endingScale);
+        connect(spin, &QDoubleSpinBox::editingFinished, this, [spin, editLine] {
+            const double scale = spin->value();
+            editLine(QStringLiteral("Line End Scale"),
+                     [scale](Ink::Stroke &stroke) { stroke.endingScale = scale; });
+        });
+        return true;
+    }
+
+    if (label == QLatin1String("Fill")) {
+        if (!button)
+            return false;
+        connect(button, &QToolButton::clicked, this, [this, shownFill, editFill] {
+            bool ok = false;
+            const Ink::Colour chosen =
+                ColourDialogs::selectColour(this, shownFill().colour(), m_publication,
+                                            QStringLiteral("Fill"), &ok);
+            if (!ok)
+                return;
+            editFill(QStringLiteral("Fill"), [chosen](Ink::Fill &fill) {
+                if (fill.isNone())
+                    fill = Ink::Fill::solid(chosen);
+                else
+                    fill.setColour(chosen);
+            });
+        });
+        return true;
+    }
+
+    return false;
+}
+
 // ------------------------------------- the context toolbars §9.26 to §9.34
 
 bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
@@ -526,28 +753,7 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
     /** Change the selection's fill as one undo entry. */
     const auto editFill = [this](const QString &name,
                                  const std::function<void(Ink::Fill &)> &change) {
-        const QStringList targets = colourTargets();
-        if (targets.isEmpty())
-            return;
-        m_undo->begin();
-        int changed = 0;
-        for (const QString &id : targets) {
-            const PageObject *o = m_publication->object(id);
-            if (!o || o->locked)
-                continue;
-            PageObject edited = *o;
-            change(edited.fill);
-            if (edited.fill == o->fill)
-                continue;
-            m_publication->updateObject(edited);
-            ++changed;
-        }
-        if (changed == 0)
-            m_undo->abandon();
-        else {
-            m_undo->commit(name);
-            m_undo->breakMerge();
-        }
+        applyFillChange(name, change);
     };
     const auto editTransparency =
         [this](const QString &name, const std::function<void(Ink::Transparency &)> &change) {

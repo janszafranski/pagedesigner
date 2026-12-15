@@ -335,6 +335,8 @@ private:
     /** Change every selected object's line, or its effects, as one undo
      *  entry. The two shapes every control on those bars needs. */
     bool applyLineChange(const QString &name, const std::function<void(Ink::Stroke &)> &change);
+    /** As `applyLineChange`, for the selection's fill. */
+    bool applyFillChange(const QString &name, const std::function<void(Ink::Fill &)> &change);
     bool applyEffectChange(const QString &name,
                            const std::function<void(Doc::Effects &)> &change);
 
@@ -421,6 +423,32 @@ private:
      *  whether it got one. Everything else stays disabled with the phase that
      *  brings it, which is the rule the menus follow too. */
     bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** The stroke and fill group — Line Colour, Line Width, Line Style, the
+     *  line endings and their scale, and Fill — shared by every context row
+     *  that draws: §9.21's Pencil, §9.22's Pen, §9.23's Straight Line,
+     *  §9.24's Smart Shapes and §9.30's Connector (JAN-629). One helper rather
+     *  than five copies, because the five rows want the same thing of it:
+     *  change what is selected, if anything is, and in either case change what
+     *  the tool draws with next.
+     *
+     *  Returns false for a label it does not own, so an arm can offer it every
+     *  control and keep its own. */
+    bool wireStrokeAndFillControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** §1's `gallery`, for the rows whose gallery is a list of named entries:
+     *  lay @a widget out as a strip that fits the 32px context bar, fill it
+     *  with @a entries — `{shown name, id}` — pick @a current out, and call
+     *  @a chose with the id of whatever is clicked. False when @a widget is
+     *  not the list `widgetForControl` builds for a `gallery`, which is what
+     *  every other arm's cast means too.
+     *
+     *  One arm rather than one per row (JAN-628): six gallery controls across
+     *  four rows were asking for a combo or for nothing at all, and six copies
+     *  of this is how that happened. The galleries that show *artwork* rather
+     *  than names — §9.16's Frame Shape, §9.24's Shape, §9.29's Preset Warp,
+     *  §9.21/§9.22's Bitmap, §9.34's Profile — build their own items and are
+     *  not this. */
+    bool wireGallery(QWidget *widget, const QVector<QPair<QString, QString>> &entries,
+                     const QString &current, const std::function<void(const QString &)> &chose);
     void refreshStatusBar();
     /** What this window is showing, with no application name on it: the file
      *  name, or the publication's name when it has never been saved, plus `*`

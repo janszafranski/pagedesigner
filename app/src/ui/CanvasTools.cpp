@@ -1176,7 +1176,7 @@ bool CanvasView::toolRelease(QMouseEvent *event, const QPointF &page)
 
         PageObject o;
         o.type = ObjectType::Curves;
-        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 1.0);
+        o.line = toolLine();
         o.curve = line ? Curve::line(m_stroke.first(), m_stroke.last())
                        : Curve::fitFreehand(m_stroke, m_pencilSmoothness);
         const QRectF bounds = o.curve.bounds();
@@ -1184,7 +1184,7 @@ bool CanvasView::toolRelease(QMouseEvent *event, const QPointF &page)
         o.box = QRectF(bounds.topLeft(), bounds.size());
         // A closed freehand stroke is a shape, so it takes a fill.
         if (!o.curve.subpaths.isEmpty() && o.curve.subpaths.first().closed)
-            o.fill = Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
+            o.fill = toolFill();
 
         m_undo->begin();
         const QString id = m_publication->addObject(o);
@@ -1263,9 +1263,9 @@ void CanvasView::finishCurve(bool keep)
 
     PageObject o;
     o.type = ObjectType::Curves;
-    o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 1.0);
+    o.line = toolLine();
     if (!curve.subpaths.isEmpty() && curve.subpaths.first().closed)
-        o.fill = Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
+        o.fill = toolFill();
     const QRectF bounds = curve.bounds();
     curve.normalise();
     o.curve = curve;

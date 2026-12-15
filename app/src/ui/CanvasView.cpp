@@ -1836,7 +1836,7 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.style.inset = 0.0;
     } else if (m_tool == QLatin1String("straight-line")) {
         o.type = ObjectType::Line;
-        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 1.0);
+        o.line = toolLine();
     } else if (m_tool == QLatin1String("picture-frame")
                || m_tool == QLatin1String("picture")) {
         o.type = ObjectType::Picture;
@@ -1857,10 +1857,56 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.type = ObjectType::SmartShape;
         o.shapeId = m_shapeId;
         o.shapeParameters = Doc::Shapes::defaults(m_shapeId);
-        o.fill = Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
-        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 0.5);
+        o.fill = toolFill();
+        o.line = toolLine();
     }
     return o;
+}
+
+// ------------------------------- what the drawing tools draw with (§9.21–§9.24,
+// §9.30's zone B)
+
+Ink::Stroke CanvasView::defaultToolLine() const
+{
+    if (m_tool == QLatin1String("connector") || m_tool == QLatin1String("elbow-connector")) {
+        // §9.30's own default, and the same one `Publication::addConnector`
+        // gives a connector nobody has set a line on.
+        Ink::Stroke line = Ink::Stroke::solid(Ink::Colour::defaultInk(), 1.0);
+        line.endEnding = Ink::Ending::Arrow;
+        return line;
+    }
+    // A Smart Shape's outline is half a point and a drawn curve's is one; that
+    // difference is older than this helper and is kept rather than levelled,
+    // because levelling it would change what every existing gesture draws.
+    const double width = m_tool == QLatin1String("smart-shapes") ? 0.5 : 1.0;
+    return Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), width);
+}
+
+Ink::Fill CanvasView::defaultToolFill() const
+{
+    if (m_tool == QLatin1String("connector") || m_tool == QLatin1String("elbow-connector"))
+        return Ink::Fill::none();
+    return Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
+}
+
+Ink::Stroke CanvasView::toolLine() const
+{
+    return m_toolLine ? *m_toolLine : defaultToolLine();
+}
+
+Ink::Fill CanvasView::toolFill() const
+{
+    return m_toolFill ? *m_toolFill : defaultToolFill();
+}
+
+void CanvasView::setToolLine(const Ink::Stroke &line)
+{
+    m_toolLine = line;
+}
+
+void CanvasView::setToolFill(const Ink::Fill &fill)
+{
+    m_toolFill = fill;
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
