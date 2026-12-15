@@ -517,8 +517,9 @@ def _anon_api(path: str):
     is why it sits ahead of the git protocol: a merged-and-deleted branch has
     no ref and no ancestry left to read, and only its PR says it landed.
 
-    Raises NoRestAPI when the quota is spent or the network is not there, so
-    the git protocol gets its turn. A 404 is still a verdict — GitHub answered.
+    Raises NoRestAPI for anything that is not GitHub answering — a spent quota,
+    a 5xx, no network — so the git protocol gets its turn. A 404 or a 422 is an
+    answer and stays a verdict: GitHub was asked and said the thing is not there.
     """
     global _anon_usable
     with _anon_lock:
@@ -550,7 +551,18 @@ def _anon_api(path: str):
                 "Unauthenticated api.github.com allows 60 requests an hour; "
                 "a board-wide sweep needs an authenticated `gh` (JAN-604)"
             ) from exc
-        raise AuditError(f"anonymous GET {path} -> HTTP {exc.code}") from exc
+        # Any other status is this transport failing, not GitHub answering, so
+        # it hands over to the git protocol like the quota does rather than
+        # ending the row. A 5xx is the case that matters: api.github.com being
+        # down says nothing about whether the ref exists, and git — which is a
+        # different service on no quota — was answering throughout. Ending the
+        # row here would record `unknown` for a question the next rung could
+        # have settled, which is this card's own fault one transport along
+        # (JAN-604). No latch: a 5xx is not sticky the way a spent quota is.
+        raise NoRestAPI(
+            f"anonymous GET {path} -> HTTP {exc.code}, so the REST API did not "
+            "answer this read"
+        ) from exc
     except OSError as exc:
         raise NoGitHubIdentity(f"anonymous GET {path} -> {exc}") from exc
     note_read("anon")
