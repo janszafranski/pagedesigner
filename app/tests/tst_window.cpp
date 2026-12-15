@@ -5899,6 +5899,24 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     visit(QStringLiteral("text-caret-or-range-in-text"));
     canvas->endTextEdit();
 
+    // --- §9.10: the Path Text bar ------------------------------------------
+    // This row was the one §9 state no census had reached, because until
+    // JAN-626 nothing in `refreshContextToolbar` resolved to it. It now does,
+    // for "a text object with a path applied", so the row is reachable and is
+    // counted here like any other rather than carried as an exemption. The
+    // path goes on through the menu action a person actually has.
+    const QString onPath = p->addTextFrame(QRectF(620, 420, 320, 90), ObjectType::ArtisticText);
+    {
+        Text::Story story = *p->story(p->object(onPath)->storyId);
+        story.insert(story.begin(), QStringLiteral("On a path."));
+        p->setStory(story);
+    }
+    canvas->setSelection({onPath});
+    QAction *topCircle = w.action(QStringLiteral("text.path-text.top-circle"));
+    QVERIFY(topCircle && topCircle->isEnabled());
+    topCircle->trigger();
+    visit(QStringLiteral("path-text"));
+
     // --- §9.13, §9.14, §9.15, §9.30: the content objects -------------------
     // Each is its own bar for a selection of that type, and §9.13 is also the
     // bar for a cell selection within a table — visited both ways, because the
@@ -5995,7 +6013,7 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 70 of §9's 430 controls, in 17 of its 35 rows. Eighteen rows are clean.
+    // 74 of §9's 430 controls, in 18 of its 35 rows. Seventeen rows are clean.
     // These are not a backlog this case invented: each is a control the window
     // builds, shows, and then disables because nothing claimed it. The large
     // repeating group — Line Colour, Line Style, Line Width, Fill, Line Ends on
@@ -6007,6 +6025,13 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // widget the builder had not made. The map tightens as they land rather
     // than being re-baselined, so a control that goes dead again shows up here
     // as growth.
+    //
+    // Which means the one kind of growth that is *not* a regression has to be
+    // named, or the next reader reads 70 becoming 74 as four controls dying.
+    // It is a row being counted for the first time: §9.10 was unreachable and
+    // exempt until JAN-626, and folding it in brought its four inert controls
+    // onto a map they had never been eligible for. 70 - 0 + 4 = 74, and every
+    // row of §9 is now counted, so this is the last time that can happen.
     const QMap<QString, QStringList> expected = {
         // §9.1. Preflight Check alone now: Colour Scheme, Publication Scale and
         // Set User Details were wired by JAN-628. Preflight Check still exists
@@ -6102,12 +6127,15 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         {QStringLiteral("instant-3d"), {}},
         {QStringLiteral("master-page-nothing-selected-editing-a-master"),
          {QStringLiteral("Delete Master")}},
-        // §9.10, the Path Text bar, is the one row this window never builds:
-        // nothing in `refreshContextToolbar` ever resolves to it, so its six
-        // controls have not been looked at once. That is a finding of this
-        // census and not a hole in it, and it is carried here as a row with no
-        // census rather than quietly left out of the map.
-        {QStringLiteral("path-text"), {}},
+        // §9.10. Until JAN-626 this was the one row the window built never —
+        // its six controls had not been looked at once — so the census carried
+        // it as an exemption with no reading. The row is reachable now, this
+        // case drives it above, and four of its six are inert: Path Fit writes
+        // `path.fit` and Path - None is `text.path-text.none`, and the rest
+        // need a field `Doc::PathSettings` has not got (JAN-633).
+        {QStringLiteral("path-text"),
+         {QStringLiteral("Flip Path"), QStringLiteral("Path Position"),
+          QStringLiteral("Path Side"), QStringLiteral("Show Path")}},
     };
 
     QStringList unmapped;
@@ -6120,16 +6148,15 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
                             .arg(unmapped.join(QStringLiteral(", ")))));
     QCOMPARE(expected.size(), UiSpec::contextToolbars().size());
 
-    // Every row but §9.10 was reached above. Asserted as a set so that a row
-    // this case stops reaching reads as "no longer counted" rather than as a
-    // clean census.
+    // All 35 rows were reached above — §9.10 was the last exemption and went
+    // when JAN-626 made it reachable. Asserted as a set so that a row this
+    // case stops reaching reads as "no longer counted" rather than as a clean
+    // census.
     QStringList built = w.contextRowsBuilt();
     built.sort();
     QStringList wanted;
-    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars()) {
-        if (row.id != QLatin1String("path-text"))
-            wanted << row.id;
-    }
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars())
+        wanted << row.id;
     wanted.sort();
     QVERIFY2(built == wanted,
              qPrintable(QStringLiteral("rows built [%1], expected [%2]")
@@ -6138,8 +6165,6 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
 
     QStringList wrong;
     for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
-        if (it.key() == QLatin1String("path-text"))
-            continue;
         QStringList inert = w.contextInertLabels(it.key());
         inert.sort();
         QStringList want = it.value();
