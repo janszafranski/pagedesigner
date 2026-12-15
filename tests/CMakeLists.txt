@@ -69,10 +69,23 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-ladder-test.py
                      ${CMAKE_SOURCE_DIR})
+    # What retires a row, and — the half that matters — what must never retire
+    # one. The audit does not read a work product's own `status`, so archiving
+    # a superseded branch left JAN-590 red on its own gate with nothing in the
+    # report saying which half of the chain was missing (JAN-673). Making the
+    # audit skip archived rows would fix that and ruin the tool: archive,
+    # re-run, close is exactly how the 22 unlanded `done` cards of JAN-559
+    # would be tidied away instead of landed. So most of these cases assert
+    # that a set-aside row *keeps* counting, and that only a replacement the
+    # audit measured as landed retires anything. Hand-built rows, no network.
+    add_test(NAME merge-audit-retire
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-retire-test.py
+                     ${CMAKE_SOURCE_DIR})
 else()
     message(STATUS
             "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
-            "merge-audit-anon, merge-audit-ladder")
+            "merge-audit-anon, merge-audit-ladder, merge-audit-retire")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete
