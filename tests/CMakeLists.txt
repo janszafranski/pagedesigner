@@ -55,9 +55,24 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-anon-test.py
                      ${CMAKE_SOURCE_DIR})
+    # The three of them as one ladder, which is the state the cards were
+    # actually filed about and the one neither suite above reproduces: each of
+    # those stubs the rung above it out, so neither has all three transports
+    # present with the top two dead. Measured 2026-12-14 — no managed identity
+    # and the anonymous quota at 0/60 — the gate exited 2 on every card while
+    # `git ls-remote` was answering throughout (JAN-604). Pinned here: real
+    # verdicts off the bottom rung, the REST rung still tried first because it
+    # is the only credential-less one that can see a pull request, any REST
+    # failure handing over instead of ending the row, the spent quota learned
+    # once a run, and provenance that credits only the transport that answered.
+    add_test(NAME merge-audit-ladder
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-ladder-test.py
+                     ${CMAKE_SOURCE_DIR})
 else()
     message(STATUS
-            "Python3 not found: skipping merge-audit-repo, merge-audit-transport, merge-audit-anon")
+            "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
+            "merge-audit-anon, merge-audit-ladder")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete

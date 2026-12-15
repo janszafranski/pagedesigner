@@ -299,6 +299,12 @@ def main(argv: list[str]) -> int:
         raised = exc
     check("a 429 is a failed read", isinstance(raised, fresh.NoRestAPI), True)
 
+    # A 5xx is api.github.com being down, which says nothing about the ref — so
+    # it is a failed read that hands over to the git protocol, exactly as the
+    # quota does. It used to raise a plain AuditError, which ended the row:
+    # `unknown` recorded for a question the next rung could have settled
+    # (JAN-604). It must not latch, though — a 5xx is not sticky the way a spent
+    # quota is.
     fresh = load_audit(root)
     anon_only(fresh, {f"repos/{REPO}/branches/x": 500})
     raised = None
@@ -307,7 +313,9 @@ def main(argv: list[str]) -> int:
     except Exception as exc:  # noqa: BLE001
         raised = exc
     check("a 500 is a failed read", isinstance(raised, fresh.AuditError), True)
-    check("...and not reported as a missing ref", isinstance(raised, fresh.NoRestAPI), False)
+    check("...and hands over to the git protocol", isinstance(raised, fresh.NoRestAPI), True)
+    check("...naming the status, so the row can say what failed", "HTTP 500" in str(raised), True)
+    check("...and does not latch the transport off", fresh._anon_usable, True)
 
     # -- the ladder: gh first, anon next, git last --------------------------
     fresh = load_audit(root)
