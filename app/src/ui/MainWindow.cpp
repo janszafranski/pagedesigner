@@ -838,6 +838,15 @@ void MainWindow::refreshContextToolbar()
                      && (one->type == Doc::ObjectType::Picture
                          || one->type == Doc::ObjectType::Pdf))
                 id = QStringLiteral("picture");
+            // §9.10, the other half of its own intro: the row is for "the
+            // three path-text tools *and* for a text object with a path
+            // applied". The three tools are not on the rail, so the applied
+            // path is the only thing that can bring the row up — and the path
+            // is the object's own property, which makes this a selection
+            // state like the six above it. With a caret in the text §9.12's
+            // bar wins, which the isEditingText() test has already settled.
+            else if (one && Doc::isTextual(one->type) && one->path.isOn())
+                id = QStringLiteral("path-text");
             else
                 id = QStringLiteral("pointer-one-object-selected");
         } else {
@@ -4766,6 +4775,13 @@ void MainWindow::connectTextActions()
             m_undo->commit(QStringLiteral("Text on a Path"));
             m_undo->breakMerge();
             refreshTextActions();
+            // Applying or removing the path is what moves the selection
+            // between §9.2's row and §9.10's, so the bar has to be rebuilt —
+            // queued, because §9.10's own Path - None is one of the things
+            // that gets here and clearing the bar deletes the button that is
+            // still inside its own clicked().
+            QMetaObject::invokeMethod(
+                this, [this] { refreshContextToolbar(); }, Qt::QueuedConnection);
         });
     }
 
