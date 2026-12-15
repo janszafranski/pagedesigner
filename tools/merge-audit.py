@@ -78,6 +78,15 @@ card, and found it landed. The retirement rests on the replacement's measured
 verdict and never on a `status` field, which is the thing this tool exists to
 disbelieve.
 
+`status: "archived"` is such a field, so archiving a branch record does not by
+itself retire it — and a card that archived a superseded branch without
+recording the chain therefore stayed red for ever, with nothing in the report
+saying which half was missing (JAN-673). A set-aside row that was not retired
+now says so: whether `doNotLand` is absent, whether it names no replacement,
+or whether the replacement it names has not landed. The last of those is the
+gaming this tool is against — archiving a record is exactly how a stranded
+card could be made to look clean — so it stays counted, and the note says why.
+
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 asks GitHub, so it never needs the project's own clone. It lives in this repo
 because this is where the agents work.
@@ -1490,12 +1499,16 @@ def retire_superseded(rows: list[dict], wps: dict[str, dict]) -> None:
     retires a row is the sibling's verdict, never a claim about itself.
     """
     landed = {r["workProductId"]: r["issueId"] for r in rows if r["verdict"] == "landed"}
+    siblings = {(r["issueId"], r["workProductId"]): r for r in rows}
     for row in rows:
         if row["verdict"] == "landed":
             continue
-        meta = _meta(wps.get(row["workProductId"]) or {})
+        wp = wps.get(row["workProductId"]) or {}
+        meta = _meta(wp)
         superseder = meta.get("supersededBy")
         if not meta.get("doNotLand") or landed.get(superseder) != row["issueId"]:
+            if set_aside(wp):
+                row["detail"] += retirement_shortfall(row, meta, siblings)
             continue
         was = row["detail"]
         row["verdict"] = RETIRED
@@ -1505,6 +1518,70 @@ def retire_superseded(rows: list[dict], wps: dict[str, dict]) -> None:
         )
         if was:
             row["detail"] += f" — before retirement this row read: {was}"
+
+
+# The card's own word that it has put a record aside. Never a verdict and
+# never an input to one — `status: "merged"` lying on an unmerged head is the
+# fault this tool exists to catch, and `archived` is the same kind of claim.
+# It selects which *explanation* to print beside a verdict already measured.
+SET_ASIDE_STATUSES = ("archived",)
+
+
+def set_aside(wp: dict) -> bool:
+    """Has the card said, by any of its spellings, that it abandoned this?"""
+    meta = _meta(wp)
+    return (
+        wp.get("status") in SET_ASIDE_STATUSES
+        or bool(meta.get("doNotLand"))
+        or bool(meta.get("notForMerge"))
+    )
+
+
+def retirement_shortfall(row: dict, meta: dict, siblings: dict) -> str:
+    """Why a record the card abandoned is still voting, and what would retire it.
+
+    Retirement rests on a replacement the audit has *checked* and never on a
+    status, so a card can archive a branch and still find the audit reading it
+    (JAN-630). Without this note the row prints `archived` in the `says` column
+    beside a `stranded` verdict and no account of the difference, so the card
+    reads as permanently red and the remedy — record the chain — is invisible
+    (JAN-673).
+
+    The last case is the one that must keep failing. Archiving a record is also
+    how a genuinely stranded card could be made to look clean, so a replacement
+    that has not landed does not retire anything; it only earns a row saying
+    what is still missing.
+    """
+    superseder = meta.get("supersededBy")
+    if not meta.get("doNotLand"):
+        return (
+            " — note: the card has this record set aside but it carries no "
+            "`metadata.doNotLand`, so the audit still counts it. A branch the "
+            "card has replaced should record `doNotLand: true` and "
+            '`supersededBy: "<work product id>"` naming the replacement, which '
+            "the audit retires this row against once it has found it landed"
+        )
+    if not superseder:
+        return (
+            " — note: this record is marked `doNotLand` but names no "
+            "`metadata.supersededBy`, so there is no replacement to check. A "
+            "retirement with nothing to point at is a record vouching for "
+            "itself, which is the one thing this tool disbelieves"
+        )
+    replacement = siblings.get((row["issueId"], superseder))
+    if replacement is None:
+        return (
+            f" — note: `metadata.supersededBy` names {superseder}, which is "
+            "not a git work product on this card, so there is nothing for the "
+            "audit to check; the replacement has to be recorded on the same "
+            "card for the chain to be followable"
+        )
+    return (
+        f" — note: `metadata.supersededBy` names {superseder}, whose own "
+        f"measured verdict is `{replacement['verdict']}` and not `landed`, so "
+        "the retirement is not earned yet and this row still counts. "
+        "Archiving a record cannot by itself clear a card"
+    )
 
 
 # --- Reporting -------------------------------------------------------------
