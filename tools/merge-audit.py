@@ -940,6 +940,8 @@ _REF_URL = re.compile(
 )
 # Which path a url has to have to be *this* product's own ref.
 _URL_KIND = {"pull_request": "pull", "branch": "tree", "commit": "commit"}
+# The same correspondence read the other way: the kind a url path names.
+_KIND_FROM_URL = {path: kind for kind, path in _URL_KIND.items()}
 _REPO_URL = re.compile(r"github\.com[:/](?P<repo>[^/]+/[^/?#]+?)(?:\.git)?(?:/|$|\?|#)")
 # A bare `owner/repo`, as `metadata.repository` records it.
 _REPO_NAME = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+?)(?:\.git)?")
@@ -1120,6 +1122,28 @@ def parse_ref(
     return None, ref, "nothing"
 
 
+def url_kind(wp: dict) -> str | None:
+    """The kind of ref the work product's own URL names, if it names one.
+
+    Records disagree with themselves. JAN-567 carries a `commit` product whose
+    url is `.../pull/18`; the board also holds `branch` products whose url is a
+    pull request. The url is the better evidence of the two — it was written by
+    whatever opened the pull request, where `type` is a field somebody chose off
+    a list — so this is the same reasoning as never trusting `status`.
+
+    It matters because `parse_ref` has already taken the *ref* out of that url.
+    A `branch` product whose url is `.../pull/68` therefore arrives at `_resolve`
+    with ref `68` and kind `branch`, and asks `branches/68`: a question about
+    nothing, answered "the ref has gone missing". That is a statement about the
+    record dressed up as one about the work. Since JAN-635 it is at least a loud
+    one — `unresolved` is in `ODD` and exits 3 — but an unanswerable row over
+    work that did land is the false alarm JAN-635 was itself opened about, and
+    here the answer was readable the whole time (JAN-602).
+    """
+    match = _REF_URL.search(wp.get("url") or "")
+    return _KIND_FROM_URL.get(match.group("kind")) if match else None
+
+
 def landed_as(wp: dict) -> str | None:
     value = _meta(wp).get("landedAs")
     return value.strip() if isinstance(value, str) and value.strip() else None
@@ -1195,7 +1219,14 @@ def audit_work_product(
 
 
 def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
-    kind = wp.get("type")
+    # Which question to ask is read off the url before it is read off `type`,
+    # because the ref in hand was read off the url too (see `url_kind`). The
+    # disagreement goes in the row rather than being resolved silently: a
+    # mislabelled record is worth correcting on the board, and nothing else in
+    # the report would show it (JAN-602).
+    kind = url_kind(wp) or wp.get("type")
+    if kind != wp.get("type"):
+        row["type"] = f"{wp.get('type')} (url says {kind})"
 
     if kind == "pull_request":
         try:
@@ -1306,10 +1337,12 @@ def _resolve(row: dict, wp: dict, repo: str, ref: str) -> None:
 
     if kind == "commit":
         if not re.fullmatch(r"[0-9a-f]{7,40}", ref):
-            # A `commit` product whose ref is not a sha at all — a pull-request
-            # URL recorded under the wrong type is the usual cause (JAN-567).
-            # Asking the remote for it would answer "never pushed", which would
-            # be a statement about the record dressed up as one about the work.
+            # A `commit` product whose ref is not a sha at all — a branch name
+            # in `externalId` is the usual cause. (A pull-request *url* under
+            # this type was the other one, JAN-567, and no longer arrives here:
+            # `url_kind` sends it to the `pull_request` arm.) Asking the remote
+            # for it would answer "never pushed", which would be a statement
+            # about the record dressed up as one about the work.
             row["verdict"] = "unresolved"
             row["detail"] = (
                 f"the work product is typed `commit` but its ref {ref!r} is not "

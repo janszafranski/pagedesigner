@@ -33,11 +33,24 @@ were never fetched — and an unfetched card produces no row, so the report read
 clean rather than short. The sweep cases cover the paging loop, the empty page
 it takes as proof, and the routes that would truncate anyway (JAN-664).
 
-So these are resolution and sweep cases only. They call `parse_ref` and
-`issue_repo` directly with work products shaped like the board's own, and drive
-`fetch_issues` against stub pagers in place of `api_get`, so they touch neither
-GitHub nor Paperclip: which remote is asked, about what, and on whose behalf is
-all decided before any network call. The end-to-end check against the live
+And one hole in *which question* the ref is put to. `_resolve` asks a different
+thing per kind — `pulls/<ref>`, `branches/<ref>`, `commits/<ref>` — and it read
+the kind off `type` while reading the ref off `url`. Records disagree: a
+`branch` product whose url is `.../pull/68` arrived with ref `68` and asked
+`branches/68`, and a `commit` product whose url is `.../pull/18` asked
+`commits/18` (JAN-567). Nothing is named either of those, so the row came back
+`unresolved` and the card read as unanswerable — over work that had merged, and
+whose merge the very next question would have found. JAN-635 made that loud
+(`unresolved` exits 3), which turns it from a card closed on no evidence into a
+gate that will not pass one; neither is the answer, and the answer was there.
+The url outranks `type`, and the row says when the two disagree (JAN-602).
+
+So these are resolution and sweep cases only. They call `parse_ref`, `url_kind`
+and `issue_repo` directly with work products shaped like the board's own, drive
+`fetch_issues` against stub pagers in place of `api_get`, and drive `_resolve`
+with every GitHub transport replaced — so they touch neither GitHub nor
+Paperclip: which remote is asked, about what, in which form, and on whose behalf
+is all decided before any network call. The end-to-end check against the live
 board is `tools/merge-audit.py --issue JAN-609`, which needs credentials this
 suite does not have.
 
@@ -617,6 +630,167 @@ def main(argv: list[str]) -> int:
         True,
     )
 
+    # --- which question the record says to ask (JAN-602) -------------------
+    #
+    # `_resolve` asks a different question per kind, and it read the kind off
+    # `type` while reading the *ref* off `url`. A `branch` product whose url is
+    # `.../pull/68` therefore arrived with ref `68` and asked `branches/68` —
+    # nothing is named that, so the row came back `unresolved` over work whose
+    # verdict was readable all along. The url is the better of the two records,
+    # so it outranks `type`, and the disagreement goes in the row because
+    # nothing else in the report would show it.
+
+    def resolve_with_stubs(wp, pr=None, branch_heads=None, ancestors=()):
+        """audit_work_product with every GitHub transport replaced.
+
+        Returns (row, REST paths asked, branch names asked for). No network and
+        no credentials: what is under test is which question goes out.
+        """
+        asked: list[str] = []
+        branches_asked: list[str] = []
+
+        def fake_gh(path: str):
+            asked.append(path)
+            return pr if "/pulls/" in path else None
+
+        def fake_branch_head(repo: str, ref: str):
+            branches_asked.append(ref)
+            return (branch_heads or {}).get(ref)
+
+        stubs = {
+            "gh": fake_gh,
+            "branch_head": fake_branch_head,
+            "commit_on_remote": lambda repo, sha: (branch_heads or {}).get(sha),
+            "merged_pr_for_branch": lambda repo, ref: None,
+            "is_ancestor": lambda repo, sha: sha in ancestors,
+            "default_branch": lambda repo: "main",
+        }
+        saved = {name: getattr(ma, name) for name in stubs}
+        for name, stub in stubs.items():
+            setattr(ma, name, stub)
+        try:
+            row = ma.audit_work_product(
+                {"identifier": "JAN-602", "id": "x", "status": "done"},
+                wp,
+                (PROJECT_REPO, "issue project"),
+            )
+        finally:
+            for name, value in saved.items():
+                setattr(ma, name, value)
+        return row, asked, branches_asked
+
+    MERGED = {
+        "number": 68,
+        "merged": True,
+        "merged_at": "2026-12-11T10:00:00Z",
+        "state": "closed",
+        "head": {"sha": "284478dabc", "ref": "jan590-merge-audit-unreadable"},
+    }
+
+    # The shape itself: typed `branch`, url says pull request. Before this it
+    # asked about a branch called `68`.
+    mistyped_branch = {
+        "type": "branch",
+        "url": f"https://github.com/{PROJECT_REPO}/pull/68",
+        "externalId": None,
+        "metadata": {"branch": "jan590-merge-audit-unreadable"},
+    }
+    row, asked, branches_asked = resolve_with_stubs(mistyped_branch, pr=MERGED)
+    check("a branch whose url is a PR is asked of pulls/", asked, [f"repos/{PROJECT_REPO}/pulls/68"])
+    check("...and never of branches/68", branches_asked, [])
+    check("...so it resolves instead of going unresolved", row["verdict"], "landed")
+    check("...and the row says the record disagrees", row["type"], "branch (url says pull_request)")
+
+    # And the reverse: typed `pull_request`, url says branch. `branches/<ref>`
+    # is the right question here and `pulls/jan602-x` is a question about
+    # nothing, so the same rule has to run in the other direction.
+    mistyped_pr = {
+        "type": "pull_request",
+        "url": f"https://github.com/{PROJECT_REPO}/tree/jan602-url-kind",
+        "externalId": None,
+        "metadata": {},
+    }
+    row, asked, branches_asked = resolve_with_stubs(
+        mistyped_pr,
+        branch_heads={"jan602-url-kind": "613fa12abc"},
+        ancestors=("613fa12abc",),
+    )
+    check("a PR whose url is a branch is asked of the branch", branches_asked, ["jan602-url-kind"])
+    check("...and not of the REST pulls/ route", asked, [])
+    check("...so it resolves too", row["verdict"], "landed")
+    check("...and the row says so", row["type"], "pull_request (url says branch)")
+
+    # JAN-567's own shape, the one url_kind was written for: typed `commit`,
+    # url `.../pull/18`. The pre-existing guard would have called the ref "not a
+    # commit sha", which is true and useless — the ref is a PR number because
+    # the url is a PR.
+    row, asked, _ = resolve_with_stubs(
+        {
+            "type": "commit",
+            "url": f"https://github.com/{PROJECT_REPO}/pull/18",
+            "externalId": None,
+            "metadata": {},
+        },
+        pr=dict(MERGED, number=18),
+    )
+    check("a commit whose url is a PR is asked of pulls/", asked, [f"repos/{PROJECT_REPO}/pulls/18"])
+    check("...not refused for having a non-sha ref", row["verdict"], "landed")
+    check("...and the row says so", row["type"], "commit (url says pull_request)")
+
+    # A record that agrees with itself is not annotated — the column is for the
+    # disagreement, so it has to stay empty when there is none.
+    for kind, path in (("pull_request", "pull/68"), ("branch", "tree/jan602-x"), ("commit", "commit/613fa12abc")):
+        row, _, _ = resolve_with_stubs(
+            {"type": kind, "url": f"https://github.com/{PROJECT_REPO}/{path}", "externalId": None},
+            pr=MERGED,
+            branch_heads={"jan602-x": "613fa12abc", "613fa12abc": "613fa12abc"},
+            ancestors=("613fa12abc",),
+        )
+        check(f"a {kind} url agreeing with type is not annotated", row["type"], kind)
+
+    # A url that names no ref at all cannot outrank anything, so `type` still
+    # decides — this is the ordinary case and most of the board.
+    row, asked, branches_asked = resolve_with_stubs(
+        {
+            "type": "branch",
+            "url": f"https://github.com/{PROJECT_REPO}",
+            "externalId": "jan602-url-kind",
+        },
+        branch_heads={"jan602-url-kind": "613fa12abc"},
+        ancestors=("613fa12abc",),
+    )
+    check("a bare repo url leaves the typed kind alone", row["type"], "branch")
+    check("...and still asks about the branch", branches_asked, ["jan602-url-kind"])
+
+    # url_kind itself, over the url shapes the board actually holds. `/compare/`
+    # and `/releases/` name a kind this audit does not check, and reading one as
+    # a ref would be the same mistake with a different path.
+    for url, want in (
+        (f"https://github.com/{PROJECT_REPO}/pull/68", "pull_request"),
+        (f"https://github.com/{PROJECT_REPO}/pull/68/files", "pull_request"),
+        (f"https://github.com/{PROJECT_REPO}/tree/fix/flyout-session-switch", "branch"),
+        (f"https://github.com/{PROJECT_REPO}/commit/613fa12abc", "commit"),
+        (f"https://github.com/{PROJECT_REPO}.git/pull/68", "pull_request"),
+        (f"https://github.com/{PROJECT_REPO}", None),           # no ref named
+        (f"https://github.com/{PROJECT_REPO}/compare/a...b", None),
+        ("https://git.example.com/x/y/pull/68", None),          # not GitHub
+        ("", None),
+        (None, None),
+    ):
+        check(f"url_kind({url!r})", ma.url_kind({"type": "branch", "url": url}), want)
+
+    # The disagreement has to reach the page a person reads, not just the dict.
+    # An unresolved row is where it matters most: that verdict is the one a
+    # mislabelled record produces, and it is reported without being acted on.
+    unreadable = dict(mistyped_branch, url=f"https://github.com/{PROJECT_REPO}/pull/999")
+    row, _, _ = resolve_with_stubs(unreadable)  # fake_gh answers None: no such PR
+    check("a PR the remote does not have stays unresolved", row["verdict"], "unresolved")
+    check(
+        "...and the printed report shows the disagreement",
+        "branch (url says pull_request)" in ma.report([row], "JAN-602"),
+        True,
+    )
+
     # The whole point: the row a person reads says the repository was guessed.
     guessed = ma.audit_work_product(
         {"identifier": "JAN-000", "id": "x", "status": "done"},
@@ -643,10 +817,15 @@ def main(argv: list[str]) -> int:
             "recorded only in metadata will read as having no ref at all "
             "(JAN-625). If a `commit` case failed by resolving to a branch name, "
             "that is worse than either: the audit would report the tip of that "
-            "branch as the card's own work and call it landed. If a sweep case "
-            "failed, worse still: the audit is reading a prefix of the board and "
-            "the cards past it produce no rows, so an under-covered sweep is "
-            "indistinguishable in the report from a clean one (JAN-664).",
+            "branch as the card's own work and call it landed. If a `url_kind` "
+            "case failed, the ref is being put to the wrong question — a pull "
+            "number asked about as a branch resolves to nothing, so a card "
+            "whose verdict was readable reads as unanswerable instead "
+            "(JAN-567, JAN-602). If a sweep "
+            "case failed, worse still: the audit is reading a prefix of the "
+            "board and the cards past it produce no rows, so an under-covered "
+            "sweep is indistinguishable in the report from a clean one "
+            "(JAN-664).",
             file=sys.stderr,
         )
         return 1
