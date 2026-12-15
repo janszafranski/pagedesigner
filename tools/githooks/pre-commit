@@ -1,45 +1,262 @@
-#!/bin/sh
-# pre-commit — refuse a direct commit onto main.
+#!/usr/bin/env bash
+# just a... PAGEdesigner — the commit guard. Two checks in one hook.
 #
-# Six commits reached the project workspace's local `main` in ninety minutes on
-# 2026-12-05 — JAN-279, JAN-280, JAN-281, JAN-282 and two instalments of
-# JAN-260's audit — none of them reviewed, and that `main` ended two commits
-# behind `origin/main`. Work goes on a branch named after its issue and lands
-# through a pull request; that is JAN-268's rule and this is the guard for it
-# (JAN-290 wrote the guard, JAN-301 moved it into the repository).
+# There is one `pre-commit` per repository, so both guards live here. They are
+# complements, not alternatives, and each is blind to what the other catches:
+#
+#   A. The main-guard (JAN-290, JAN-301). A direct commit onto `main` is
+#      refused. Six unreviewed commits reached a workspace's local `main` in
+#      ninety minutes on 2026-12-05 — JAN-279, JAN-280, JAN-281, JAN-282 and
+#      two instalments of JAN-260's audit — and that `main` ended two commits
+#      behind `origin/main`. Work goes on a branch named after its issue and
+#      lands through a pull request; that is JAN-268's rule.
+#
+#   B. The claim checks (JAN-340, JAN-348). A commit that stages a path
+#      another live run has claimed is refused, and a run that has claimed
+#      anything is held to its own list. The claims are written by
+#      `tools/claim-paths.sh`, which is where the long explanation lives. In
+#      short: runs here share one checkout, three of them have been handed it
+#      carrying another task's uncommitted work, and `git add -A` in that tree
+#      sweeps the lot into a commit about something else under the wrong issue.
+#
+# A is the cheaper check and the more serious failure, so it runs first. Both
+# run on every commit and share one `exit` at the bottom, because a commit can
+# be wrong in both ways at once and you would rather be told both times than
+# fix one and be refused again.
 #
 # **This file is the guard. The copy in `.git/hooks` is the installation.**
 # Git will not run a hook out of the working tree, so `tools/githooks/install.sh`
 # copies this file into the repository's shared `hooks` directory. Edit it here
 # and re-run the installer; do not edit the copy, which no one reviews and which
-# the next clone will not have.
+# the next clone will not have. `tools/githooks/install.sh --status` says
+# whether what is installed matches what is in the tree.
 #
 # The copy deliberately is *not* a `core.hooksPath` pointer at this directory.
 # A relative `core.hooksPath` resolves against each worktree's own checked-out
 # tree, so the guard would exist only on the branches that happen to contain
 # this file — and would be absent exactly where it is needed, on a worktree
-# sitting on `main`. A copy in the shared `hooks` directory applies to every
-# worktree whatever each one has checked out.
+# sitting on `main`, or on the shared tree whose branch predates the hook. A
+# copy in the shared `hooks` directory applies to every worktree whatever each
+# one has checked out.
 #
 # Merges are not affected: git runs `pre-merge-commit`, not `pre-commit`, for a
 # merge, so landing a reviewed branch into `main` still works.
 #
-# To commit to main anyway:   git commit --no-verify
-# To switch the guard off:    rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"
-# To put it back:             tools/githooks/install.sh
+# bash, not sh, unlike the installer beside it. The claim checks need arrays
+# and `mapfile -d ''` to handle a staged path containing a newline, which is
+# the one path that would otherwise slip through unexamined.
+#
+#   git commit --no-verify                           skip both checks
+#   PAGEDESIGNER_SKIP_CLAIM_CHECK=1 git commit ...   skip B, keep A
+#   To switch the guard off:  rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"
+#   To put it back:           tools/githooks/install.sh
+set -euo pipefail
 
-branch=$(git symbolic-ref --quiet --short HEAD) || exit 0  # detached HEAD: allow
+# --- A. a direct commit onto main ------------------------------------------
 
-[ "$branch" = "main" ] || exit 0
+main_guard() {
+    local branch
+    branch="$(git symbolic-ref --quiet --short HEAD)" || return 0  # detached: allow
 
-printf '\n  Refusing a direct commit onto main.\n\n' >&2
-printf '  Put this on a branch named after its issue instead:\n\n' >&2
-printf '      git switch -c jan-NNN-short-description\n      git commit\n\n' >&2
-printf '  then open a pull request. Landing happens by merge, which this\n' >&2
-printf '  hook does not block.\n\n' >&2
-printf '  If you meant it:  git commit --no-verify\n' >&2
-printf '  The guard is tools/githooks/pre-commit (JAN-290, JAN-301); remove\n' >&2
-printf '  this installation with\n' >&2
-printf '      rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"\n\n' >&2
+    [ "$branch" = "main" ] || return 0
 
-exit 1
+    # A *clean* merge never reaches this hook — git runs `pre-merge-commit` for
+    # that — so JAN-301 could say "merges are not affected" and be right about
+    # every merge it tried. A merge that conflicts is different: you resolve it
+    # and finish with `git commit`, which does run `pre-commit`, with
+    # MERGE_HEAD still on disk. Refusing that would block the one landing path
+    # the guard is telling you to use, with `--no-verify` as the only way out.
+    # So: a commit that concludes a merge onto main is a merge, not a direct
+    # commit. Cherry-pick and revert are not exempt — those put a new commit on
+    # main by another name, which is the thing being refused.
+    if [ -e "$(git rev-parse --path-format=absolute --git-dir)/MERGE_HEAD" ]; then
+        return 0
+    fi
+
+    printf '\n  Refusing a direct commit onto main.\n\n' >&2
+    printf '  Put this on a branch named after its issue instead:\n\n' >&2
+    printf '      git switch -c jan-NNN-short-description\n      git commit\n\n' >&2
+    printf '  then open a pull request. Landing happens by merge, which this\n' >&2
+    printf '  hook does not block.\n\n' >&2
+    printf '  If you meant it:  git commit --no-verify\n' >&2
+    printf '  The guard is tools/githooks/pre-commit (JAN-290, JAN-301); remove\n' >&2
+    printf '  this installation with\n' >&2
+    printf '      rm "$(git rev-parse --git-common-dir)/hooks/pre-commit"\n\n' >&2
+    return 1
+}
+
+# --- B. staging across a claim ---------------------------------------------
+
+# A claim on a directory covers what is under it. The explicit `*) return 1` is
+# load-bearing: a `case` that matches nothing succeeds, and without it this
+# answers yes to every pair and refuses every commit.
+covers() {
+    local claimed="$1" staged="$2"
+    [ "$claimed" = "$staged" ] && return 0
+    case "$staged" in
+        "$claimed"/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+claim_paths_of() {
+    grep -v '^#' -- "$1" 2>/dev/null | grep -v '^[[:space:]]*$' || true
+}
+
+describe_claim() {
+    local file="$1" agent issue started
+    agent="$(sed -n 's/^# agent=//p' -- "$file" | head -1)"
+    issue="$(sed -n 's/^# issue=//p' -- "$file" | head -1)"
+    started="$(sed -n 's/^# started=//p' -- "$file" | head -1)"
+    printf 'run %s' "$(basename "$file" .claim)"
+    [ -n "$agent" ] && printf ', agent %s' "$agent"
+    [ -n "$issue" ] && printf ', issue %s' "$issue"
+    [ -n "$started" ] && printf ', since %s' "$started"
+    printf '\n'
+}
+
+claim_guard() {
+    if [ "${PAGEDESIGNER_SKIP_CLAIM_CHECK:-0}" = 1 ]; then
+        return 0
+    fi
+
+    # A merge, rebase, cherry-pick or revert stages whatever the operation
+    # replays, which is nobody's `git add` and not what this guard is about.
+    # Checking those would refuse a merge for touching a file somebody happens
+    # to be editing, and a rebase of n commits n times over. The per-worktree
+    # .git directory, not the common one: these are states of this checkout.
+    local git_dir state
+    git_dir="$(git rev-parse --path-format=absolute --git-dir)"
+    for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+        if [ -e "$git_dir/$state" ]; then
+            return 0
+        fi
+    done
+
+    local common_dir claims_dir
+    common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+    claims_dir="$common_dir/paperclip-claims"
+    if [ ! -d "$claims_dir" ]; then
+        return 0
+    fi
+
+    # What to tell the reader to run. `tools/claim-paths.sh` is the answer in a
+    # checkout whose branch has it; the installed copy beside the registry is
+    # the answer in one whose branch does not, and that is the shared tree more
+    # often than not. Advice that names a file the reader does not have is
+    # worse than no advice, because it reads as the guard being broken.
+    local claim_cmd="tools/claim-paths.sh"
+    [ -x "$(git rev-parse --show-toplevel)/$claim_cmd" ] \
+        || claim_cmd="$common_dir/paperclip-claim-paths.sh"
+
+    local stale_after="${PAGEDESIGNER_CLAIM_TTL_HOURS:-8}"
+
+    local run_id="${PAPERCLIP_RUN_ID:-local-$(id -un)}"
+    run_id="${run_id//[^A-Za-z0-9._-]/_}"
+    local own_claim="$claims_dir/$run_id.claim"
+
+    local -a staged
+    mapfile -d '' -t staged < <(git diff --cached --name-only -z)
+    if [ "${#staged[@]}" -eq 0 ]; then
+        return 0
+    fi
+
+    # --- B1. staged under somebody else's live claim ----------------------
+
+    local taken=0 file claimed path
+    while IFS= read -r file; do
+        while IFS= read -r claimed; do
+            for path in "${staged[@]}"; do
+                if covers "$claimed" "$path"; then
+                    if [ "$taken" -eq 0 ]; then
+                        printf 'pre-commit: refusing — this commit stages work another run owns.\n\n' >&2
+                    fi
+                    printf '    %-44s %s\n' "$path" "$(describe_claim "$file")" >&2
+                    taken=$((taken + 1))
+                fi
+            done
+        done < <(claim_paths_of "$file")
+    done < <(find "$claims_dir" -maxdepth 1 -name '*.claim' ! -name "$run_id.claim" \
+                -mmin "-$((stale_after * 60))" -print 2>/dev/null | sort)
+
+    if [ "$taken" -gt 0 ]; then
+        cat >&2 <<'EOF'
+
+Staging a whole file takes whatever is in it, including the part somebody else
+has not finished. Committing it would attribute their work to this task and
+neither of you would see it.
+
+    git restore --staged <path>        leave their file out of this commit
+    git add -p <path>                  or take only your own hunks
+EOF
+        printf '    %s --list\n\n' "$claim_cmd" >&2
+        cat >&2 <<'EOF'
+That last one says who holds what, and since when. If that run has finished and
+its claim is only lying about, see PAGEDESIGNER_CLAIM_TTL_HOURS. If you are
+certain, override with PAGEDESIGNER_SKIP_CLAIM_CHECK=1 — and say why in the
+commit message.
+EOF
+        return 1
+    fi
+
+    # --- B2. staged outside this run's own claim --------------------------
+
+    if [ ! -f "$own_claim" ]; then
+        return 0
+    fi
+
+    local -a mine
+    mapfile -t mine < <(claim_paths_of "$own_claim")
+    if [ "${#mine[@]}" -eq 0 ]; then
+        return 0
+    fi
+
+    local stray=0
+    for path in "${staged[@]}"; do
+        for claimed in "${mine[@]}"; do
+            if covers "$claimed" "$path"; then
+                continue 2
+            fi
+        done
+        if [ "$stray" -eq 0 ]; then
+            printf 'pre-commit: refusing — this commit stages paths this run did not claim.\n\n' >&2
+        fi
+        printf '    %s\n' "$path" >&2
+        stray=$((stray + 1))
+    done
+
+    if [ "$stray" -gt 0 ]; then
+        cat >&2 <<'EOF'
+
+This run said which files it was writing, and these are not among them. Usually
+that means `git add` took more than was meant — `git add -A` and `git commit -a`
+in a shared checkout sweep up whatever anyone else has left in the tree.
+
+    git restore --staged <path>        drop it from the commit
+EOF
+        printf '    %s --add <path>\n' "$claim_cmd" >&2
+        printf '    %s --list\n\n' "$claim_cmd" >&2
+        cat >&2 <<'EOF'
+The second claims the path, if it really is yours. The third says what this run
+claimed.
+EOF
+        return 1
+    fi
+
+    return 0
+}
+
+# --- both, then one verdict -------------------------------------------------
+#
+# `if ! f` and not `f || refused=1`: a failing command in a condition is exempt
+# from `set -e`, and this way the exemption is visible rather than incidental.
+
+refused=0
+if ! main_guard; then
+    refused=1
+fi
+if ! claim_guard; then
+    refused=1
+fi
+
+exit "$refused"
