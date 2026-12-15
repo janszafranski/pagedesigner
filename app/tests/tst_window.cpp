@@ -236,6 +236,7 @@ private Q_SLOTS:
     void thePencilDrawsACurveItFits();
     void thePenPlacesNodesAndClosesTheCurve();
     void theStraightLineToolConstrainsItsAngle();
+    void everyDrawingBarSetsTheLineAndFillItDrawsWith();
     void nodesDragOnTheCanvas();
     void theCurveBarEditsTheNodes();
     void aSmartShapeSliderHandleChangesTheShape();
@@ -6120,11 +6121,16 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 74 of §9's 430 controls, in 18 of its 35 rows. Seventeen rows are clean.
+    // 50 of §9's 430 controls, in 15 of its 35 rows. Twenty rows are clean.
     // These are not a backlog this case invented: each is a control the window
-    // builds, shows, and then disables because nothing claimed it. The large
-    // repeating group — Line Colour, Line Style, Line Width, Fill, Line Ends on
-    // the four drawing rows — is one gap five times over, not five gaps.
+    // builds, shows, and then disables because nothing claimed it.
+    //
+    // The largest single entry in this census is gone as of JAN-629: Line
+    // Colour, Line Style, Line Width, Fill and Line Ends, inert on all five
+    // drawing rows, were one gap five times over rather than five gaps, and
+    // closing it once took 24 names off this map. What is left on those rows is
+    // the row geometry JAN-629 deliberately did not touch — Angle and Length on
+    // §9.23, Corner, Join, Save as Shape and Shape Parameter 2 on §9.24.
     //
     // Nine names came off this map when JAN-628 landed (PR #85), which is the
     // point of taking the census this way round: every one of them was a
@@ -6201,32 +6207,25 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         {QStringLiteral("square-crop"), {}},
         {QStringLiteral("irregular-crop"), {}},
         {QStringLiteral("qr-code"), {}},
-        // §9.21-§9.24: the same five line and fill controls, inert on all four
-        // drawing rows. The tools draw; what they draw with cannot be set from
-        // the bar.
-        {QStringLiteral("pencil"),
-         {QStringLiteral("Fill"), QStringLiteral("Line Colour"), QStringLiteral("Line Ends"),
-          QStringLiteral("Line Style"), QStringLiteral("Line Width")}},
-        {QStringLiteral("pen"),
-         {QStringLiteral("Fill"), QStringLiteral("Line Colour"), QStringLiteral("Line Ends"),
-          QStringLiteral("Line Style"), QStringLiteral("Line Width")}},
+        // §9.21-§9.24: the line and fill group is live on all four drawing
+        // rows since JAN-629 — `wireStrokeAndFillControl` answers for Fill,
+        // Line Colour, Line Ends, Line End Scale, Line Style and Line Width
+        // wherever they appear. What is left on these rows is row geometry,
+        // which JAN-629 deliberately did not touch.
+        {QStringLiteral("pencil"), {}},
+        {QStringLiteral("pen"), {}},
         {QStringLiteral("straight-line"),
-         {QStringLiteral("Angle"), QStringLiteral("Length"), QStringLiteral("Line Colour"),
-          QStringLiteral("Line End Scale"), QStringLiteral("Line Ends"),
-          QStringLiteral("Line Style"), QStringLiteral("Line Width")}},
+         {QStringLiteral("Angle"), QStringLiteral("Length")}},
         {QStringLiteral("smart-shapes"),
-         {QStringLiteral("Corner"), QStringLiteral("Fill"), QStringLiteral("Join"),
-          QStringLiteral("Line Colour"), QStringLiteral("Line Style"),
-          QStringLiteral("Line Width"), QStringLiteral("Save as Shape"),
-          QStringLiteral("Shape Parameter 2")}},
+         {QStringLiteral("Corner"), QStringLiteral("Join"),
+          QStringLiteral("Save as Shape"), QStringLiteral("Shape Parameter 2")}},
         {QStringLiteral("curve-a-node-or-segment-selected"), {}},
         {QStringLiteral("fill"), {}},
         {QStringLiteral("transparency"), {}},
         {QStringLiteral("shadow"), {}},
         {QStringLiteral("mesh-warp"), {QStringLiteral("Node X"), QStringLiteral("Node Y")}},
-        {QStringLiteral("connector"),
-         {QStringLiteral("End End"), QStringLiteral("Line Colour"), QStringLiteral("Line Style"),
-          QStringLiteral("Line Width"), QStringLiteral("Start End")}},
+        // §9.30's zone B goes the same way as the drawing rows (JAN-629).
+        {QStringLiteral("connector"), {}},
         {QStringLiteral("connection-point"),
          {QStringLiteral("Direction"), QStringLiteral("Point X"), QStringLiteral("Point Y")}},
         {QStringLiteral("hyperlink"), {}},
@@ -6403,6 +6402,167 @@ void TestWindow::theStraightLineToolConstrainsItsAngle()
     chooseTool(&w, QStringLiteral("straight-line"));
     dragOnCanvas(w.canvas(), QPointF(100, 500), QPointF(300, 510), Qt::ShiftModifier);
     QVERIFY(w.publication()->objects().last().box.height() > 5);
+}
+
+void TestWindow::everyDrawingBarSetsTheLineAndFillItDrawsWith()
+{
+    // JAN-629, off JAN-617's per-control census. Five rows draw — §9.21
+    // Pencil, §9.22 Pen, §9.23 Straight Line, §9.24 Smart Shapes and §9.30
+    // Connector — and on every one of them the stroke and fill group was
+    // built, shown, and then disabled by `refreshContextToolbar`'s
+    // `if (!wired)`. The tools drew; what they drew with was greyed out. It
+    // was one gap five times over, so this is one test over the five rows.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    // The group's membership, which each section shows the part of that suits
+    // it: §9.23 has the end scale, §9.30 has an ending control for each end
+    // and no fill, and the other three have one ending control and a fill. So
+    // the expectation is read off the specification per row rather than
+    // assumed to be the same eight everywhere.
+    const QStringList group = {
+        QStringLiteral("Line Colour"), QStringLiteral("Line Width"),
+        QStringLiteral("Line Style"),  QStringLiteral("Line Ends"),
+        QStringLiteral("Line End Scale"), QStringLiteral("Start End"),
+        QStringLiteral("End End"),     QStringLiteral("Fill")};
+
+    const QStringList rows = {QStringLiteral("pencil"), QStringLiteral("pen"),
+                              QStringLiteral("straight-line"),
+                              QStringLiteral("smart-shapes"),
+                              QStringLiteral("connector")};
+    for (const QString &rowId : rows) {
+        chooseTool(&w, rowId);
+        QApplication::processEvents();
+        QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(rowId)->title);
+
+        const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(rowId);
+        QVERIFY2(spec, qPrintable(rowId));
+        QStringList expected;
+        for (const UiSpec::Control &c : spec->controls) {
+            if (!c.separator && group.contains(c.label))
+                expected.append(c.label);
+        }
+        // Every one of these rows has some of the group; a row that had none
+        // would mean the specification moved and this test went quiet.
+        QVERIFY2(!expected.isEmpty(), qPrintable(rowId));
+
+        QStringList dead;
+        for (const QString &label : expected) {
+            QWidget *widget =
+                bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+            if (!widget)
+                dead.append(label + QStringLiteral(" (missing)"));
+            else if (!widget->isEnabled())
+                dead.append(label);
+        }
+        QVERIFY2(dead.isEmpty(),
+                 qPrintable(QStringLiteral("%1: %2").arg(rowId, dead.join(QStringLiteral("; ")))));
+    }
+
+    // --- and each one does the thing it names ---------------------------
+    // First with nothing selected, which is the case the card is about: pick
+    // the tool, set the line, *then* draw.
+    chooseTool(&w, QStringLiteral("straight-line"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+
+    auto *width = bar->findChild<QComboBox *>(QStringLiteral("context:Line Width"));
+    QVERIFY(width);
+    width->setCurrentText(QStringLiteral("3 pt"));
+    Q_EMIT width->lineEdit()->editingFinished();
+
+    auto *style = bar->findChild<QComboBox *>(QStringLiteral("context:Line Style"));
+    QVERIFY(style);
+    const int dash = style->findData(int(Ink::LineStyle::Dash));
+    QVERIFY(dash >= 0);
+    style->setCurrentIndex(dash);
+    Q_EMIT style->activated(dash);
+
+    auto *ends = bar->findChild<QComboBox *>(QStringLiteral("context:Line Ends"));
+    QVERIFY(ends);
+    const int arrow = ends->findData(int(Ink::Ending::Arrow));
+    QVERIFY(arrow >= 0);
+    ends->setCurrentIndex(arrow);
+    Q_EMIT ends->activated(arrow);
+
+    auto *scale = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Line End Scale"));
+    QVERIFY(scale);
+    QCOMPARE(qRound(scale->minimum()), 10);
+    QCOMPARE(qRound(scale->maximum()), 400);
+    scale->setValue(250);
+    Q_EMIT scale->editingFinished();
+
+    // Nothing was selected, so nothing was edited and there is nothing to
+    // undo — the four went into what the tool draws with.
+    QCOMPARE(w.undoStack()->count(), 0);
+    const Ink::Stroke pending = w.canvas()->toolLine();
+    QCOMPARE(pending.width, 3.0);
+    QCOMPARE(pending.style, Ink::LineStyle::Dash);
+    QCOMPARE(pending.endEnding, Ink::Ending::Arrow);
+    QCOMPARE(pending.endingScale, 250.0);
+
+    const int before = w.publication()->objects().size();
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(300, 170));
+    QCOMPARE(w.publication()->objects().size(), before + 1);
+    const PageObject drawn = w.publication()->objects().last();
+    QCOMPARE(drawn.line.width, 3.0);
+    QCOMPARE(drawn.line.style, Ink::LineStyle::Dash);
+    QCOMPARE(drawn.line.endEnding, Ink::Ending::Arrow);
+    QCOMPARE(drawn.line.endingScale, 250.0);
+
+    // And then with a selection. A finished gesture puts the Pointer back, so
+    // the way to be on a drawing bar with something selected is to select it
+    // and then pick the tool — which is also how a person reaches for the Pen
+    // meaning to restyle what is already there. The control then shows what
+    // the selection has rather than what the tool holds, and changing it is
+    // one undo entry.
+    const QString shape = scene.shape(QStringLiteral("rectangle"), QRectF(400, 300, 160, 120));
+    w.canvas()->setSelection({shape});
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("smart-shapes"))->title);
+
+    const int entries = w.undoStack()->count();
+    auto *again = bar->findChild<QComboBox *>(QStringLiteral("context:Line Width"));
+    QVERIFY(again);
+    QCOMPARE(again->currentText(),
+             QStringLiteral("%1 pt").arg(w.publication()->object(shape)->line.width));
+    again->setCurrentText(QStringLiteral("6 pt"));
+    Q_EMIT again->lineEdit()->editingFinished();
+    QCOMPARE(w.publication()->object(shape)->line.width, 6.0);
+    QCOMPARE(w.undoStack()->count(), entries + 1);
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->object(shape)->line.width != 6.0);
+
+    // §9.30's row is the same group against the same pending line, which is
+    // the whole point of there being one helper: a connector drawn after the
+    // bar has been used comes out the way the bar was set.
+    chooseTool(&w, QStringLiteral("connector"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    auto *startEnd = bar->findChild<QComboBox *>(QStringLiteral("context:Start End"));
+    QVERIFY(startEnd);
+    const int quill = startEnd->findData(int(Ink::Ending::Quill));
+    QVERIFY(quill >= 0);
+    startEnd->setCurrentIndex(quill);
+    Q_EMIT startEnd->activated(quill);
+    QCOMPARE(w.canvas()->toolLine().startEnding, Ink::Ending::Quill);
+
+    const int wasThere = w.publication()->objects().size();
+    dragOnCanvas(w.canvas(), QPointF(120, 600), QPointF(400, 650));
+    QCOMPARE(w.publication()->objects().size(), wasThere + 1);
+    const PageObject connector = w.publication()->objects().last();
+    QCOMPARE(connector.type, ObjectType::Connector);
+    QCOMPARE(connector.line.startEnding, Ink::Ending::Quill);
+    QCOMPARE(connector.line.style, Ink::LineStyle::Dash);
+    // Drawing it is still one undo entry, not a draw plus a recolour.
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Draw Connector"));
 }
 
 void TestWindow::nodesDragOnTheCanvas()

@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class TextEditor;
 
@@ -71,6 +72,19 @@ public:
      *  by the Straight Line tool and the Rotate tool (§9.23, §9.5). */
     void setConstrainAngle(double degrees);
     double constrainAngle() const { return m_constrain; }
+
+    /** The line and the fill the drawing tools give the next thing they draw —
+     *  the stroke and fill group on §9.21–§9.24's and §9.30's bars.
+     *
+     *  Unset until one of those bars sets it, and then these answer the tool's
+     *  own default instead, so a tool nobody has told otherwise draws exactly
+     *  what it always drew. Setting one is what makes "pick the Pen, set the
+     *  line colour, draw" work: the bar writes the pending attributes here and
+     *  the creation gesture reads them back. */
+    Ink::Stroke toolLine() const;
+    Ink::Fill toolFill() const;
+    void setToolLine(const Ink::Stroke &line);
+    void setToolFill(const Ink::Fill &fill);
 
     /** True while the Pen is part way through a curve. Enter keeps it, Escape
      *  throws it away, and so does changing tool. */
@@ -809,6 +823,15 @@ private:
     QString m_penSegment = QStringLiteral("bezier");
     double m_pencilSmoothness = 0.5;
     double m_constrain = 15.0;
+
+    /** What the stroke and fill group on the drawing bars has been set to, if
+     *  anything — empty means "whatever the tool draws with by default", which
+     *  is why these are optional rather than seeded at construction: the
+     *  defaults differ per tool and are `defaultToolLine()`'s business. */
+    std::optional<Ink::Stroke> m_toolLine;
+    std::optional<Ink::Fill> m_toolFill;
+    Ink::Stroke defaultToolLine() const;
+    Ink::Fill defaultToolFill() const;
 
     /** The freehand stroke being drawn, in page points. */
     QVector<QPointF> m_stroke;
