@@ -699,6 +699,10 @@ private:
     /** The view has been asked for its default but has not had a viewport worth
      *  measuring yet, so resizeEvent() re-fits until a person picks a zoom. */
     bool m_defaultZoomPending = false;
+    /** Wheel notches banked but not yet spent on a zoom stop. A mouse sends
+     *  120 at a time and a touchpad a handful, and without this the touchpad
+     *  would cross the whole stop table in one flick. */
+    int m_wheelBank = 0;
     QPointF m_rulerOrigin;
     ViewMode m_viewMode = ViewMode::Page;
     mutable bool m_layoutDirty = true;
