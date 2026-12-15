@@ -66,6 +66,8 @@ private Q_SLOTS:
     void textFlowsThroughAChainOfFrames();
     void aStoryThatDoesNotFitSaysSo();
     void columnsFillLeftToRight();
+    void verticalAlignmentPushesTheLinesDownTheColumn();
+    void verticalAlignmentIsPerColumn();
     void alignmentPlacesTheLine();
     void justifiedLinesFillTheColumnButTheLastDoesNot();
     void hyphenationChangesWhereLinesBreak();
@@ -622,6 +624,112 @@ void TestText::columnsFillLeftToRight()
         QVERIFY(line.x + line.width <= own.right() + 0.01);
     }
     QCOMPARE(column, 2);
+}
+
+void TestText::verticalAlignmentPushesTheLinesDownTheColumn()
+{
+    // JAN-630, §9.11 control 6. A short story in a tall frame, so there is
+    // room under the text for the alignment to move it into.
+    const Story story = bodyStory(1);
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 400)};
+    const Result top = layout(story, frames, plain());
+    QVERIFY(!top.overflows);
+    const int lineCount = top.frames.at(0).lines.size();
+    QVERIFY(lineCount >= 2);
+    const double usedTop = top.frames.at(0).lines.first().top;
+    const double usedBottom = top.frames.at(0).usedBottom;
+    const double room = 400.0 - usedBottom;
+    QVERIFY(room > 1.0);
+
+    // Centre puts half the leftover above the text and half below, and moves
+    // every line by the same amount — the set text is not re-broken.
+    QVector<FrameBox> centred = frames;
+    centred[0].verticalAlign = VerticalAlign::Centre;
+    const Result middle = layout(story, centred, plain());
+    QCOMPARE(middle.frames.at(0).lines.size(), lineCount);
+    QVERIFY(qAbs(middle.frames.at(0).lines.first().top - (usedTop + room / 2.0)) < 0.01);
+    for (int i = 0; i < lineCount; ++i) {
+        const double moved = middle.frames.at(0).lines.at(i).top
+            - top.frames.at(0).lines.at(i).top;
+        QVERIFY(qAbs(moved - room / 2.0) < 0.01);
+        // The baseline travels with the line, or the glyphs would stay put.
+        QVERIFY(qAbs(middle.frames.at(0).lines.at(i).baseline
+                     - top.frames.at(0).lines.at(i).baseline - room / 2.0)
+                < 0.01);
+    }
+
+    // Bottom lands the last line on the column's bottom edge.
+    QVector<FrameBox> bottom = frames;
+    bottom[0].verticalAlign = VerticalAlign::Bottom;
+    const Result low = layout(story, bottom, plain());
+    QCOMPARE(low.frames.at(0).lines.size(), lineCount);
+    QVERIFY(qAbs(low.frames.at(0).usedBottom - 400.0) < 0.01);
+    QVERIFY(qAbs(low.frames.at(0).lines.first().top - (usedTop + room)) < 0.01);
+
+    // Justify leaves the first line where it was and shares the room out
+    // between the lines, so the gaps grow and the last line reaches the foot.
+    QVector<FrameBox> spread = frames;
+    spread[0].verticalAlign = VerticalAlign::Justify;
+    const Result even = layout(story, spread, plain());
+    QCOMPARE(even.frames.at(0).lines.size(), lineCount);
+    QVERIFY(qAbs(even.frames.at(0).lines.first().top - usedTop) < 0.01);
+    QVERIFY(qAbs(even.frames.at(0).usedBottom - 400.0) < 0.01);
+    const double step = room / double(lineCount - 1);
+    for (int i = 0; i < lineCount; ++i) {
+        const double moved = even.frames.at(0).lines.at(i).top
+            - top.frames.at(0).lines.at(i).top;
+        QVERIFY(qAbs(moved - step * i) < 0.01);
+    }
+
+    // What fits is not the alignment's business: a frame the story overflows
+    // has no leftover room, so all four settings break it in the same place.
+    const Story longer = bodyStory(12);
+    QVector<FrameBox> tight = {box(QStringLiteral("f1"), 0, 0, 300, 80)};
+    const Result tightTop = layout(longer, tight, plain());
+    QVERIFY(tightTop.overflows);
+    for (VerticalAlign align : {VerticalAlign::Centre, VerticalAlign::Bottom,
+                                VerticalAlign::Justify}) {
+        tight[0].verticalAlign = align;
+        const Result other = layout(longer, tight, plain());
+        QVERIFY(other.overflows);
+        QCOMPARE(other.frames.at(0).lines.size(), tightTop.frames.at(0).lines.size());
+        QVERIFY(other.overflow == tightTop.overflow);
+    }
+}
+
+void TestText::verticalAlignmentIsPerColumn()
+{
+    // Two columns, and the second holds fewer lines than the first because the
+    // story runs out in it. Centring the frame as a whole would hang the short
+    // column off the long one; each column is centred in its own right.
+    const Story story = bodyStory(2);
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 400, 300, 2)};
+    frames[0].columnGap = 20;
+    const Result top = layout(story, frames, plain());
+    QVERIFY(!top.overflows);
+
+    const auto linesIn = [](const Result &result, int column) {
+        QVector<Line> out;
+        for (const Line &line : result.frames.at(0).lines)
+            if (line.column == column)
+                out.append(line);
+        return out;
+    };
+    QVERIFY(!linesIn(top, 0).isEmpty());
+    QVERIFY(!linesIn(top, 1).isEmpty());
+    // The first column is the full one; the second is where the room is.
+    QVERIFY(linesIn(top, 1).size() < linesIn(top, 0).size());
+
+    frames[0].verticalAlign = VerticalAlign::Bottom;
+    const Result low = layout(story, frames, plain());
+    for (int column = 0; column < 2; ++column) {
+        const QVector<Line> before = linesIn(top, column);
+        const QVector<Line> after = linesIn(low, column);
+        QCOMPARE(after.size(), before.size());
+        // Each column's own last line is on the frame's foot, whichever
+        // column it is and however many lines it holds.
+        QVERIFY(qAbs(after.last().top + after.last().height - 300.0) < 0.01);
+    }
 }
 
 void TestText::alignmentPlacesTheLine()

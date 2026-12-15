@@ -43,6 +43,32 @@ WrapMode wrapModeFromToken(const QString &token)
     return WrapMode::None;
 }
 
+QString verticalAlignToken(VerticalAlign align)
+{
+    switch (align) {
+    case VerticalAlign::Centre:
+        return QStringLiteral("centre");
+    case VerticalAlign::Bottom:
+        return QStringLiteral("bottom");
+    case VerticalAlign::Justify:
+        return QStringLiteral("justify");
+    case VerticalAlign::Top:
+        break;
+    }
+    return QStringLiteral("top");
+}
+
+VerticalAlign verticalAlignFromToken(const QString &token)
+{
+    if (token == QLatin1String("centre"))
+        return VerticalAlign::Centre;
+    if (token == QLatin1String("bottom"))
+        return VerticalAlign::Bottom;
+    if (token == QLatin1String("justify"))
+        return VerticalAlign::Justify;
+    return VerticalAlign::Top;
+}
+
 QRectF Obstacle::bounds() const
 {
     return outline.boundingRect().adjusted(-insetLeft, -insetTop, insetRight, insetBottom);
@@ -1285,6 +1311,88 @@ Result Flow::run(const QVector<FrameBox> &frames)
     return result;
 }
 
+/** §9.11 control 6, applied to the finished flow: push each column's lines
+ *  down into the room they did not use.
+ *
+ *  Per column rather than per frame, because a two-column frame set to Centre
+ *  centres each column in its own right — centring the pair would leave the
+ *  short column hanging off the long one. The anchored objects on a moved line
+ *  move with it; they are matched by object id, which is unique.
+ *
+ *  Lines locked to the baseline grid are moved too, which is the one place
+ *  this disagrees with `X5`: there the grid wins and the alignment gives way.
+ *  Settling that needs the grid to be a constraint on the shift rather than a
+ *  thing done before it, which is more than this control is. */
+void alignVertically(Result &result, const QVector<FrameBox> &boxes)
+{
+    for (const FrameBox &box : boxes) {
+        if (box.verticalAlign == VerticalAlign::Top)
+            continue;
+        FrameResult *frame = nullptr;
+        for (FrameResult &candidate : result.frames)
+            if (candidate.frameId == box.id)
+                frame = &candidate;
+        if (!frame || frame->lines.isEmpty())
+            continue;
+
+        const QVector<QRectF> columns = box.columnRects();
+        for (int index = 0; index < columns.size(); ++index) {
+            QVector<Line *> lines;
+            double bottom = 0;
+            for (Line &line : frame->lines) {
+                if (line.column != index)
+                    continue;
+                bottom = lines.isEmpty() ? line.top + line.height
+                                         : qMax(bottom, line.top + line.height);
+                lines.append(&line);
+            }
+            if (lines.isEmpty())
+                continue;
+            const double room = columns.at(index).bottom() - bottom;
+            if (room <= kSlack)
+                continue;
+
+            for (int i = 0; i < lines.size(); ++i) {
+                double shift = 0;
+                switch (box.verticalAlign) {
+                case VerticalAlign::Centre:
+                    shift = room / 2.0;
+                    break;
+                case VerticalAlign::Bottom:
+                    shift = room;
+                    break;
+                case VerticalAlign::Justify:
+                    // Shared out between the lines: the first stays put and
+                    // the last lands on the column's bottom edge. One line on
+                    // its own has no gap to grow into.
+                    if (lines.size() > 1)
+                        shift = room * i / double(lines.size() - 1);
+                    break;
+                case VerticalAlign::Top:
+                    break;
+                }
+                if (qFuzzyIsNull(shift))
+                    continue;
+                Line *line = lines.at(i);
+                line->top += shift;
+                line->baseline += shift;
+                for (const Item &item : line->items) {
+                    if (item.anchoredObject.isEmpty())
+                        continue;
+                    for (AnchorPlacement &anchor : result.anchors) {
+                        if (anchor.frameId != box.id
+                            || anchor.objectId != item.anchoredObject)
+                            continue;
+                        anchor.baseline.ry() += shift;
+                        anchor.lineRect.translate(0, shift);
+                    }
+                }
+                frame->usedBottom = qMax(frame->usedBottom, line->top + line->height);
+            }
+        }
+    }
+}
+
 } // namespace
 
 Result layout(const Story &story, const QVector<FrameBox> &frames, const LayoutOptions &options)
@@ -1301,7 +1409,9 @@ Result layout(const Story &story, const QVector<FrameBox> &frames, const LayoutO
             balance = true;
     if (!balance) {
         Flow flow(story, options);
-        return flow.run(boxes);
+        Result result = flow.run(boxes);
+        alignVertically(result, boxes);
+        return result;
     }
 
     Flow first(story, options);
@@ -1320,7 +1430,9 @@ Result layout(const Story &story, const QVector<FrameBox> &frames, const LayoutO
         box.columnLineLimit = (frame->lines.size() + box.columns - 1) / box.columns;
     }
     Flow second(story, options);
-    return second.run(boxes);
+    Result result = second.run(boxes);
+    alignVertically(result, boxes);
+    return result;
 }
 
 double fitScale(const Story &story, const QVector<FrameBox> &frames,
