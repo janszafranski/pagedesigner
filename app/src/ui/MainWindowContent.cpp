@@ -1388,6 +1388,11 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
 
     // --- §9.30 Connector ---
     if (rowId == QLatin1String("connector")) {
+        // Before the `if (!connector)` guard below: zone B is about what the
+        // tool draws with as much as about the connector in front of the
+        // person, so it is live with nothing selected too.
+        if (wireStrokeAndFillControl(rowId, label, widget))
+            return true;
         const QString id = m_canvas->connectorTarget();
         const Content::Connector *connector = m_publication->connectorOf(id);
         if (label == QLatin1String("Show Connection Points")) {

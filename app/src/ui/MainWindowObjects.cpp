@@ -1166,6 +1166,10 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
     // --- §9.21–§9.23: the three drawing tools ----------------------------
     if (rowId == QLatin1String("pencil") || rowId == QLatin1String("pen")
         || rowId == QLatin1String("straight-line")) {
+        // The stroke and fill group first: it is the same five controls here,
+        // on §9.24 and on §9.30, and it answers for none of this row's own.
+        if (wireStrokeAndFillControl(rowId, label, widget))
+            return true;
         if (label == QLatin1String("Smoothness")) {
             QDoubleSpinBox *s = asSpin();
             if (!s)
@@ -1215,6 +1219,8 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
 
     // --- §9.24: the Smart Shapes bar -------------------------------------
     if (rowId == QLatin1String("smart-shapes")) {
+        if (wireStrokeAndFillControl(rowId, label, widget))
+            return true;
         if (label == QLatin1String("Shape")) {
             QListWidget *list = asList();
             if (!list)
