@@ -157,6 +157,7 @@ private Q_SLOTS:
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
     void theFrameTextBarsFramePropertiesActOnTheSelectedFrame();
+    void theArtisticTextBarFormatsTheWholeSelectedObject();
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
@@ -2280,6 +2281,200 @@ void TestWindow::theFrameTextBarsFramePropertiesActOnTheSelectedFrame()
     QApplication::processEvents();
     QCOMPARE(p->nextFrame(frame), second);
     QVERIFY(widgetFor(QStringLiteral("Next Frame"))->isEnabled());
+}
+
+void TestWindow::theArtisticTextBarFormatsTheWholeSelectedObject()
+{
+    // JAN-644, the other half of JAN-617's text finding. §9.9's nine inert
+    // controls were not unwired: six are character formatting off the block
+    // this row shares with §9.11 and §9.12, and every arm in it started from
+    // `TextEditor::isActive()`. There is no caret until someone has clicked
+    // into the story, so on the one row a person is on *before* they have
+    // typed anything, Font, Size, Style, Align and the two swatches all
+    // refused. X9's answer is that they apply to the whole object: you pick
+    // the object, you pick 36 pt, all of it goes to 36 pt. This test is that
+    // sentence.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    const QString art = p->addTextFrame(QRectF(60, 60, 320, 90), ObjectType::ArtisticText);
+    QVERIFY(!art.isEmpty());
+    const QString storyId = p->object(art)->storyId;
+    QVERIFY(!storyId.isEmpty());
+    {
+        // Two paragraphs, so "the whole object" is a claim with something to
+        // prove: a format that only reached the first would pass a one
+        // paragraph story.
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("HEADLINE\nand its second line"));
+        p->setStory(story);
+    }
+    QCOMPARE(p->story(storyId)->paragraphCount(), 2);
+
+    chooseTool(&w, QStringLiteral("artistic-text"));
+    w.canvas()->setSelection({art});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("artistic-text"))->title);
+    // There is no caret: this is the state the whole card is about.
+    QVERIFY(!w.canvas()->textEditor()->isActive());
+
+    const auto widgetFor = [&](const QString &label) {
+        return bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+    };
+
+    // Eight of the nine the census named, live with an object to act on and no
+    // caret in it.
+    for (const QString &label :
+         {QStringLiteral("Style"), QStringLiteral("Font"), QStringLiteral("Size"),
+          QStringLiteral("Fill"), QStringLiteral("Line Colour"), QStringLiteral("Align"),
+          QStringLiteral("Tracking"), QStringLiteral("Instant 3D")}) {
+        QWidget *widget = widgetFor(label);
+        QVERIFY2(widget, qPrintable(label));
+        QVERIFY2(widget->isEnabled(), qPrintable(label));
+    }
+    // The ninth stays inert, and this is the assertion that says why: not a
+    // control nobody reached, but a conversion the build refuses for every
+    // textual type because outlining glyphs is not in it. Present, disabled,
+    // and honest about which phase owns it — the rule this window follows.
+    QVERIFY(!p->convertToCurves(art));
+    QWidget *curves = widgetFor(QStringLiteral("Convert to Curves"));
+    QVERIFY(curves);
+    QVERIFY2(!curves->isEnabled(), "Convert to Curves must not look available for text");
+
+    // --- Instant 3D: the Attributes toolbar's own toggle ------------------
+    // Before the formatting below, because `toggleInstant3D` reads
+    // `colourTargets()` — the canvas selection — and this is the one control
+    // on the row that acts on the object rather than on its story.
+    QCOMPARE(w.canvas()->selection(), QStringList{art});
+    QVERIFY(!p->object(art)->effects.threeD.instant);
+    auto *instant = qobject_cast<QToolButton *>(widgetFor(QStringLiteral("Instant 3D")));
+    QVERIFY(instant);
+    instant->click();
+    QApplication::processEvents();
+    QVERIFY2(p->object(art)->effects.threeD.instant, "Instant 3D did not reach the object");
+    // Off again, so the formatting below runs on a plain object.
+    qobject_cast<QToolButton *>(widgetFor(QStringLiteral("Instant 3D")))->click();
+    QApplication::processEvents();
+    QVERIFY(!p->object(art)->effects.threeD.instant);
+
+    /** Every run of every paragraph, which is what "the whole object" means. */
+    const auto everyRun = [&](const std::function<bool(const Text::Run &)> &test) {
+        const Text::Story *story = p->story(storyId);
+        if (!story || story->paragraphs.isEmpty())
+            return false;
+        for (const Text::Paragraph &paragraph : story->paragraphs) {
+            if (paragraph.runs.isEmpty())
+                return false;
+            for (const Text::Run &run : paragraph.runs)
+                if (!test(run))
+                    return false;
+        }
+        return true;
+    };
+
+    // --- Size: the control the card names, on both paragraphs -------------
+    auto *size = qobject_cast<QComboBox *>(widgetFor(QStringLiteral("Size")));
+    QVERIFY(size);
+    size->setCurrentText(QStringLiteral("36"));
+    Q_EMIT size->lineEdit()->returnPressed();
+    QApplication::processEvents();
+    QVERIFY2(everyRun([](const Text::Run &run) {
+                 return run.format.size && qFuzzyCompare(*run.format.size, 36.0);
+             }),
+             "Size did not reach every run of the object");
+
+    // --- Font, the same way ------------------------------------------------
+    auto *font = qobject_cast<QComboBox *>(widgetFor(QStringLiteral("Font")));
+    QVERIFY(font);
+    QVERIFY(font->count() > 0);
+    const QString family = font->itemText(font->count() - 1);
+    font->setCurrentIndex(font->count() - 1);
+    Q_EMIT font->activated(font->count() - 1);
+    QApplication::processEvents();
+    QVERIFY2(everyRun([&family](const Text::Run &run) {
+                 return run.format.family && *run.format.family == family;
+             }),
+             "Font did not reach every run of the object");
+
+    // --- Tracking: a spin box, so `valueChanged` -------------------------
+    auto *tracking = qobject_cast<QDoubleSpinBox *>(widgetFor(QStringLiteral("Tracking")));
+    QVERIFY(tracking);
+    tracking->setValue(40);
+    QApplication::processEvents();
+    QVERIFY2(everyRun([](const Text::Run &run) {
+                 return run.format.tracking && qFuzzyCompare(*run.format.tracking, 40.0);
+             }),
+             "Tracking did not reach every run of the object");
+
+    // --- Align: a paragraph property, so both paragraphs ------------------
+    auto *align = qobject_cast<QToolButton *>(widgetFor(QStringLiteral("Align")));
+    QVERIFY(align);
+    align->click();
+    QApplication::processEvents();
+    for (const Text::Paragraph &paragraph : p->story(storyId)->paragraphs)
+        QCOMPARE(paragraph.format.align.value_or(Text::Align::Left), Text::Align::Centre);
+
+    // --- Style: the paragraph style, over the whole story -----------------
+    auto *style = qobject_cast<QComboBox *>(widgetFor(QStringLiteral("Style")));
+    QVERIFY(style);
+    const int heading = style->findText(QStringLiteral("Heading 1"));
+    if (heading >= 0) {
+        style->setCurrentIndex(heading);
+        Q_EMIT style->activated(heading);
+        QApplication::processEvents();
+        for (const Text::Paragraph &paragraph : p->story(storyId)->paragraphs)
+            QCOMPARE(paragraph.style, QStringLiteral("Heading 1"));
+    }
+
+    // --- one undo entry per control, not one per run ----------------------
+    // The whole-story path goes through `UndoStack::begin()`/`commit()` once,
+    // which is what makes a size change undoable as a size change.
+    const int entries = w.undoStack()->count();
+    QVERIFY2(entries >= 4, "each control pushed its own undo entry");
+    w.undoStack()->undo();
+    QApplication::processEvents();
+    QCOMPARE(w.undoStack()->count(), entries);
+
+    // --- an undo empties the selection, and this row is not the place to fix
+    // it ---------------------------------------------------------------------
+    // Found while writing this case, and it is not JAN-644's: `UndoStack::undo`
+    // goes through `Publication::loadJson`, which takes the objects out before
+    // it puts them back, and `CanvasView`'s `changed` handler prunes the
+    // selection to the objects that exist at the moment it runs — so the
+    // selection is emptied and never restored. The object itself survives.
+    // Every selection-driven control on every bar therefore goes inert after an
+    // undo until the person clicks the object again. Asserted here rather than
+    // worked around silently, so that whoever fixes it has a test that fails
+    // the moment they do.
+    QVERIFY(p->object(art));
+    QVERIFY2(w.canvas()->selection().isEmpty(),
+             "undo no longer empties the selection — fix this assertion and "
+             "the comment above it");
+
+    // Re-selected, the row works exactly as it did before.
+    w.canvas()->setSelection({art});
+    QApplication::processEvents();
+    auto *instantAgain = qobject_cast<QToolButton *>(widgetFor(QStringLiteral("Instant 3D")));
+    QVERIFY(instantAgain);
+    instantAgain->click();
+    QApplication::processEvents();
+    QVERIFY2(p->object(art)->effects.threeD.instant, "Instant 3D stopped working after an undo");
+
+    // --- and with nothing selected the row is still built, and inert -------
+    // The honest half: these controls format a selected object, so with no
+    // object and no caret there is nothing for them to do and they say so by
+    // being disabled rather than by doing nothing when clicked.
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QWidget *fontAgain = bar->findChild<QWidget *>(QStringLiteral("context:Font"));
+    QVERIFY(fontAgain);
+    QVERIFY2(!fontAgain->isEnabled(), "Font must not look available with nothing to format");
 }
 
 void TestWindow::theContextToolbarSwapsWithTheSelection()
@@ -5462,6 +5657,21 @@ struct Scene
         settings.content.fields.insert(QStringLiteral("Address"), address);
         return w->publication()->addQrCode(box, settings);
     }
+    /** An artistic-text object with a word in it — the state §9.9's bar is
+     *  about. An empty one is not: a story with no characters has nothing for
+     *  a whole-object format to apply to. */
+    QString artisticText(const QRectF &box, const QString &words)
+    {
+        Publication *p = w->publication();
+        const QString id = p->addTextFrame(box, ObjectType::ArtisticText);
+        const Doc::PageObject *object = p->object(id);
+        if (!object || object->storyId.isEmpty())
+            return {};
+        Text::Story story = *p->story(object->storyId);
+        story.insert(story.begin(), words);
+        p->setStory(story);
+        return id;
+    }
     QString curve(const QRectF &box)
     {
         PageObject o;
@@ -5630,10 +5840,26 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         visit(tool);
     }
 
+    // --- §9.9: the Artistic Text bar, with artistic text selected ----------
+    // The state that makes this row real. Visiting it with nothing textual
+    // selected would call every control on it inert and be right about
+    // nothing: §9.9 is the row a person is on with an artistic-text object in
+    // front of them and no caret in it yet (JAN-644).
+    const QString art = scene.artisticText(QRectF(100, 560, 300, 90),
+                                           QStringLiteral("HEADLINE"));
+    QVERIFY(!art.isEmpty());
+    w.setTool(QStringLiteral("artistic-text"));
+    canvas->setSelection({art});
+    visit(QStringLiteral("artistic-text"));
+    // Back to the shape the rows below are measured against: §9.5's Angle and
+    // the two Shears want *an* object, and leaving this row's artistic text
+    // selected — or leaving nothing selected — would call them inert.
+    canvas->setSelection({a});
+
     // --- the remaining tool rows, each its own bar -------------------------
     for (const QString &tool : {QStringLiteral("lasso"), QStringLiteral("rotate"),
                                 QStringLiteral("pan"), QStringLiteral("zoom"),
-                                QStringLiteral("artistic-text"), QStringLiteral("frame-text"),
+                                QStringLiteral("frame-text"),
                                 QStringLiteral("pencil"), QStringLiteral("pen"),
                                 QStringLiteral("straight-line"),
                                 QStringLiteral("smart-shapes"),
@@ -5655,7 +5881,10 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 79 of §9's 494 controls, in 20 of its 35 rows. Fourteen rows are clean.
+    // 47 of §9's 494 controls, in 17 of its 35 rows. Eighteen rows are clean.
+    // It was 79 in 20 rows when this case was written: JAN-629 made the line
+    // and fill group live on all five drawing rows (−24, four rows) and
+    // JAN-644 made eight of §9.9's nine live (−8).
     // These are not a backlog this case invented: each is a control the window
     // builds, shows, and then disables because nothing claimed it. The large
     // repeating group — Line Colour, Line Style, Line Width, Fill, Line Ends on
@@ -5685,10 +5914,21 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         {QStringLiteral("zoom"), {}},
         {QStringLiteral("guide"),
          {QStringLiteral("Orientation"), QStringLiteral("Space Evenly")}},
-        {QStringLiteral("artistic-text"),
-         {QStringLiteral("Align"), QStringLiteral("Convert to Curves"), QStringLiteral("Fill"),
-          QStringLiteral("Font"), QStringLiteral("Instant 3D"), QStringLiteral("Line Colour"),
-          QStringLiteral("Size"), QStringLiteral("Style"), QStringLiteral("Tracking")}},
+        // §9.9: eight of the nine are live since JAN-644. They were never
+        // unwired — six are character formatting off the block this row shares
+        // with §9.11 and §9.12, and every arm in it started from the caret,
+        // which does not exist until someone has clicked into the story. They
+        // are live now because `applyTextCharFormat` formats the whole of the
+        // selected object's story when there is no caret, which is X9's own
+        // reading of this row.
+        //
+        // Convert to Curves is the one that stays, and it is the opposite kind
+        // of gap: not a control nobody reached but a feature the build does
+        // not have. `Publication::convertToCurves` refuses every textual type
+        // by design, because outlining glyphs is not something this phase can
+        // do, and §9.2's Convert To already says so to the person. A button
+        // pointed at the Arrange command would be live and silently useless.
+        {QStringLiteral("artistic-text"), {QStringLiteral("Convert to Curves")}},
         {QStringLiteral("frame-text"),
          {QStringLiteral("Balance Columns"), QStringLiteral("Columns"),
           QStringLiteral("Convert to Table"), QStringLiteral("Frame Inset"),

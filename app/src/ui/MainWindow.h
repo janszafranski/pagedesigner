@@ -390,6 +390,38 @@ private:
     /** The text frames the text commands act on: the frame being edited, or
      *  the selected text frames. */
     QStringList textFrameTargets() const;
+
+    // --- §9.9: formatting with no caret in the text -----------------------
+    /** The stories the three text bars act on: the one being edited, or every
+     *  selected textual object's. Distinct from `textFrameTargets()`, which
+     *  answers in frames — two frames of one chain are one story, and a
+     *  whole-object format has to apply once rather than twice. */
+    QStringList textStoryTargets() const;
+    /** Apply @a format and name the undo entry @a what. With a caret, this is
+     *  `TextEditor::applyCharFormat` and nothing else — the selection, or the
+     *  formatting armed for the next character typed. With no caret and a
+     *  textual object selected it applies to **the whole story**, which is
+     *  `X9`'s reading of §9.9: you pick the object, you pick 36 pt, all of it
+     *  goes to 36 pt. Returns false when there is nothing to format.
+     *
+     *  `TextEditor` cannot answer this on its own — `applyCharFormat` starts
+     *  from the caret's selection and there is no caret — but it stays the
+     *  path whenever there *is* one, so the caret case keeps exactly one code
+     *  path for its undo entry and its style resolution. */
+    bool applyTextCharFormat(const Text::CharFormat &format, const QString &what);
+    bool applyTextParaFormat(const Text::ParaFormat &format, const QString &what);
+    /** Set the paragraph style the same way: over the selection, or over the
+     *  whole of every selected object's story. */
+    bool setTextParagraphStyle(const QString &style);
+    /** Is there anything for the three text bars to format — a caret, or a
+     *  selected textual object? What their arms ask instead of `caret`. */
+    bool canFormatText() const;
+    /** What those bars *show*, read from the same place they write to: the
+     *  caret's resolved formatting, or the first paragraph of the selected
+     *  object's story, which is what the Character panel shows for it. */
+    Text::ResolvedChar shownTextChar() const;
+    Text::ResolvedPara shownTextPara() const;
+    QString shownTextStyle() const;
     /** Fill Format ▸ OpenType Features with the features the font under the
      *  caret — or on the selected text object — actually offers, each ticked
      *  for whether this run asks for it. Rebuilt every time the submenu opens,
