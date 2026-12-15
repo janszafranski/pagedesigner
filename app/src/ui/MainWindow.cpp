@@ -1857,6 +1857,19 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                     this, [this, want] { m_publication->setCurrentPageIndex(want); },
                     Qt::QueuedConnection);
             });
+            // Adding or removing pages emits `structureChanged` and *not*
+            // `currentPageChanged`, so it does not rebuild this bar: without
+            // this the maximum stays at the count the row was built with, and
+            // a page inserted while Pan is the tool cannot be reached at all.
+            // `refreshStatusBar` re-ranges the status bar's own page spin on
+            // the same signal — this is that, for the same control on the bar.
+            // Scoped to `s` so it goes when the rebuilt bar takes the spin
+            // box with it.
+            connect(m_publication, &Doc::Publication::structureChanged, s, [this, s] {
+                const QSignalBlocker block(s);
+                s->setRange(1, qMax(1, m_publication->pageCount()));
+                s->setValue(m_publication->currentPageIndex() + 1);
+            });
             return true;
         }
         if (const QString id = kZoomActions.value(label); !id.isEmpty()) {

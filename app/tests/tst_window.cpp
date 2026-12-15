@@ -2266,6 +2266,24 @@ void TestWindow::thePanBarCarriesTheSameLiveNavigationAsTheZoomBar()
     QCOMPARE(p->currentPageIndex(), 3);
     QCOMPARE(bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page")), turned);
 
+    // Pages added while Pan is the tool are reachable. Adding a page emits
+    // `structureChanged` and not `currentPageChanged`, so this bar is *not*
+    // rebuilt and the spin box has to re-range itself — otherwise its maximum
+    // stays at the count the row was built with and the new pages cannot be
+    // typed at all. The status bar's own page spin does this on the same
+    // signal; so does this one.
+    const int was = p->pageCount();
+    QVERIFY(p->addPages(3) > 0);
+    QApplication::processEvents();
+    auto *grown = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(grown);
+    QCOMPARE(qRound(grown->maximum()), was + 3);
+    // And the last of them can actually be turned to.
+    grown->setValue(was + 3);
+    Q_EMIT grown->editingFinished();
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), was + 2);
+
     // The comparison the census made: the four shared controls are live on
     // §9.7's bar too, which is what made the Pan row's five stand out.
     chooseTool(&w, QStringLiteral("zoom"));
