@@ -5,6 +5,7 @@
 #include "../doc/UndoStack.h"
 #include "../pic/ImageStore.h"
 #include "CanvasView.h"
+#include "PanelCensus.h"
 
 #include <QFileDialog>
 #include <QFileInfo>
@@ -23,6 +24,10 @@
 using Use = Doc::Publication::PictureUse;
 
 namespace {
+
+/** §11.3's name for this panel, which is also the key its controls are
+ *  censused under (JAN-632). */
+const QLatin1String kPanel("images");
 
 QColor token(const char *name, const QColor &fallback)
 {
@@ -67,22 +72,36 @@ void ImagesPanel::build()
 
     auto *top = new QHBoxLayout;
     m_filter = new QLineEdit(this);
+    // Deliberately *not* wired, and deliberately not named for the census
+    // either. §11.3 specifies a Filter for this panel and this is it, but
+    // nothing drives it: `refresh()` reads `m_filter->text()` and refresh is
+    // only ever reached from the publication changing, so typing in the box
+    // does nothing at all until something else happens to the document. The
+    // census reports `images` as 7 of 8 with "Filter" outstanding for exactly
+    // that reason — this is the first inert panel control JAN-632 has found,
+    // and it is JAN-658's to fix, not this card's to quietly paper over. The
+    // existing panel test gets its filtering by calling refresh() by hand
+    // afterwards, which is how this survived.
     m_filter->setObjectName(QStringLiteral("imagesFilter"));
     m_filter->setPlaceholderText(QStringLiteral("Filter"));
     top->addWidget(m_filter, 1);
 
+    // One specified control made of three exclusive buttons, so all three
+    // carry the one name §11.3 gives it and all three are wired here, in the
+    // shared helper, rather than beside each call. A person picks a segment by
+    // its face, which is how the test reaches them too.
     const auto segment = [this, top](const QString &label, bool checked) {
         auto *button = new QToolButton(this);
-        button->setObjectName(QStringLiteral("imagesShow%1").arg(label));
         button->setText(label);
         button->setCheckable(true);
         button->setChecked(checked);
         button->setAutoExclusive(true);
         top->addWidget(button);
-        connect(button, &QToolButton::toggled, this, [this](bool on) {
-            if (on)
-                refresh();
-        });
+        PanelCensus::wire(button, kPanel, QStringLiteral("Show"), &QToolButton::toggled, this,
+                          [this](bool on) {
+                              if (on)
+                                  refresh();
+                          });
         return button;
     };
     m_showAll = segment(QStringLiteral("All"), true);
@@ -91,21 +110,27 @@ void ImagesPanel::build()
     layout->addLayout(top);
 
     m_grid = new QListWidget(this);
-    m_grid->setObjectName(QStringLiteral("imagesGrid"));
     m_grid->setViewMode(QListView::IconMode);
     // 72px cells, as §11.3 specifies.
     m_grid->setIconSize(QSize(72, 72));
     m_grid->setResizeMode(QListView::Adjust);
     m_grid->setSpacing(4);
     m_grid->setMinimumHeight(96);
+    // The read claim, and the one place in the census so far that has needed
+    // one. Picking a picture is not meant to do anything by itself — §11.3
+    // gives this panel a separate "Go to Picture" precisely so that it does
+    // not — but the current cell is what all four action buttons act on, so
+    // the panel takes the value when one of them is pressed. There is no
+    // connection to make and the control is not inert.
+    PanelCensus::claimRead(m_grid, kPanel, QStringLiteral("Pictures"),
+                           QStringLiteral("its current cell is what Go to Picture, Relink, "
+                                          "Embed and Extract act on"));
     layout->addWidget(m_grid, 1);
 
     auto *bottom = new QHBoxLayout;
     const auto action = [this, bottom](const QString &label, const QString &icon,
-                                       void (ImagesPanel::*slot)()) {
+                                       auto &&handler) {
         auto *button = new QToolButton(this);
-        button->setObjectName(QStringLiteral("imagesAction%1")
-                                  .arg(QString(label).remove(QLatin1Char(' '))));
         button->setToolTip(label);
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
@@ -113,14 +138,12 @@ void ImagesPanel::build()
         else
             button->setIcon(loaded);
         bottom->addWidget(button);
-        if (slot)
-            connect(button, &QToolButton::clicked, this, slot);
+        PanelCensus::wire(button, kPanel, label, &QToolButton::clicked, this,
+                          std::forward<decltype(handler)>(handler));
         return button;
     };
 
-    QToolButton *goTo = action(QStringLiteral("Go to Picture"),
-                               QStringLiteral("act-go-to-object"), nullptr);
-    connect(goTo, &QToolButton::clicked, this, [this] {
+    action(QStringLiteral("Go to Picture"), QStringLiteral("act-go-to-object"), [this] {
         const Use use = currentUse();
         if (!use.objectId.isEmpty())
             Q_EMIT goToObject(use.objectId, use.page);
@@ -130,9 +153,7 @@ void ImagesPanel::build()
     action(QStringLiteral("Extract"), QStringLiteral("act-extract"),
            &ImagesPanel::extractCurrent);
 
-    QToolButton *reportButton = action(QStringLiteral("Report"), QStringLiteral("act-report"),
-                                       nullptr);
-    connect(reportButton, &QToolButton::clicked, this, [this] {
+    action(QStringLiteral("Report"), QStringLiteral("act-report"), [this] {
         // Parity G's "embedded/linked report". A dialog rather than a panel
         // section because it is something a person reads once before sending
         // a job to the printer, not something they keep open.

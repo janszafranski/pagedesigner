@@ -253,6 +253,8 @@ set(APP_SOURCES
     src/ui/OutputDialogs.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
+    src/ui/PanelCensus.cpp
+    src/ui/PanelCensus.h
     src/ui/Paint.cpp
     src/ui/PreflightPanel.cpp
     src/ui/PreflightPanel.h
