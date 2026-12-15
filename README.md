@@ -476,13 +476,15 @@ Work goes on a branch named after its issue and lands on `main` by merge, and
 there is a hook in the repository that holds to it:
 
 ```sh
-tools/githooks/install.sh    # once per clone, and again after a hook changes
+tools/githooks/install.sh             # once per clone, and again after a hook changes
+tools/githooks/install.sh --status    # is what is installed what is in the tree?
 ```
 
 It installs `tools/githooks/pre-commit`, which refuses a direct commit onto
 `main`. Branch commits and merges are untouched — git runs `pre-merge-commit`
-for a merge, so landing a reviewed branch still works — and `git commit
---no-verify` is there when you mean it.
+for a merge, so landing a reviewed branch still works, and a merge that
+conflicts and is finished off with `git commit` is let through too — and `git
+commit --no-verify` is there when you mean it.
 
 It is worth one sentence on why that hook is *copied* into the repository's
 `hooks` directory rather than pointed at with `core.hooksPath`. A relative
@@ -494,6 +496,71 @@ ways on JAN-301.
 
 Six unreviewed commits reached a workspace's `main` in ninety minutes on
 5 December 2026, which is what the guard is for (JAN-290, JAN-301).
+
+### Saying which files you are writing
+
+The same hook carries a second, independent check, and the reason is the other
+half of the same problem. Eight worktrees here share one `.git`, and one of
+them — `_default` — is handed to whichever run has no branch of its own. Three
+separate runs have now been given it still carrying the previous run's
+uncommitted work; the third time, twelve modified files belonging to JAN-309.
+A run that then types `git add -A`, or `git commit -a`, commits all twelve
+under the wrong issue, and nobody is told.
+
+```sh
+tools/claim-paths.sh app/src/ui/MainWindowApp.cpp app/tests/tst_theme.cpp
+tools/claim-paths.sh --add docs/UI-SPEC.md
+tools/claim-paths.sh --list                      who holds what
+tools/claim-paths.sh --release                   when you are done
+```
+
+No lock fixes this. A lock works for a build because a build is an interval —
+take, build, release — but an edit is held across a whole session, and what
+goes wrong is not two writers at one instant, it is one writer staging
+another's unfinished work. Saying so out loud does fix it. A claim is a note in
+the shared `.git` directory naming the paths a run owns, which makes two things
+possible: a second claim on the same path is refused *at claim time*, before
+either side has done any damage, and `pre-commit` can refuse a commit that
+stages a path somebody else still holds.
+
+Claiming is voluntary; honouring a claim is not. Claim nothing and you are left
+alone, but you still cannot commit over somebody else's claim — so this is
+worth something from the first run that uses it and does not need everyone to
+adopt it at once, which is also what makes it safe to install over work already
+in flight. Claim something and `pre-commit` also holds you to your own list,
+which is what catches `git add -A` and `git commit -a` sweeping up whatever
+else is lying in the tree. A directory claim covers what is under it.
+
+The claim registry lives beside the repository's own `.git`, and the helper
+resolves it from *its own* location rather than from the working directory, so
+running another checkout's copy of the script cannot file a claim here. That
+mismatch is refused outright (JAN-611, JAN-623).
+
+```
+PAGEDESIGNER_CLAIM_TTL_HOURS=8      how long before a claim is assumed abandoned
+PAGEDESIGNER_SKIP_CLAIM_CHECK=1     commit anyway, and say why in the message
+```
+
+The override is for the claim check only; the main-guard above answers to
+`--no-verify` and nothing else. The two are complements and each is blind to
+what the other catches, which is why they share one hook rather than one
+replacing the other. Merges, rebases, cherry-picks and reverts are skipped by
+the claim check: they stage what the operation replays, which is nobody's
+`git add`.
+
+Both checks have a test suite, and it is not decoration — of the sixteen cases
+written for the sibling project, two found bugs that reading the code had not,
+including a bare `case` that made the guard refuse every commit it was asked
+about. Folding two guards into one hook is exactly where the next such mistake
+would hide:
+
+```sh
+tools/githooks/test-guard.sh         # the two guards, against a throwaway repository
+tools/tests/claim-paths.test.sh      # where the registry is allowed to live
+```
+
+None of this is as good as a checkout per run. It is what is available without
+one — see JAN-340, JAN-347 and JAN-348.
 
 ### Landing — the other half of committing
 
@@ -520,12 +587,26 @@ tools/merge-audit.py --since 2026-12-01 # only cards closed since a date
 It reads the board's closed cards and their `pull_request`, `branch` and
 `commit` work products, resolves each head commit, and asks GitHub whether it
 is an ancestor of that repository's default branch. Exit status is the answer:
-`0` nothing stranded, `1` something is, `2` the audit could not run. A merged
-pull request counts as landed even though a squash rewrites the commit, and a
-work product may record `metadata.landedAs: "<sha>"` for work re-landed by
-hand — a claim the audit verifies rather than believes. A work product's own
-`status` field is never trusted; `status: "merged"` on a head that is not an
-ancestor is the exact lie being looked for.
+`0` read, and landed; `1` something is stranded; `2` the audit could not run;
+`3` it ran and could not answer every row. Only `0` is a pass — `unknown` used
+to fall between the stranded set and the landed one and exit `0`, so a run that
+verified nothing read as "safe to close" (JAN-635). A merged pull request counts
+as landed even though a squash rewrites the commit, and a work product may record
+`metadata.landedAs: "<sha>"` for work re-landed by hand — a claim the audit
+verifies rather than believes. A work product's own `status` field is never
+trusted; `status: "merged"` on a head that is not an ancestor is the exact lie
+being looked for.
+
+A card takes the worst of its work products, which let a record the card had
+already replaced outvote one that landed: JAN-630 carried a merged pull request
+and a phantom branch with no `url` and no `externalId`, and read undetermined on
+the strength of the phantom. A work product marked `metadata.doNotLand` that
+names a `metadata.supersededBy` is therefore `retired` and stops voting — but
+only once the audit has checked the replacement it names and found *that*
+landed, on the same card. The retirement rests on the replacement's measured
+verdict, never on either record's `status`, and setting the dead one's status to
+`archived` correctly does not move the verdict. Retired rows are listed in the
+report rather than dropped, and count neither for nor against the card.
 
 An answer is only as good as the repository it was asked of. That comes from
 the work product's `url`, an `owner/repo#ref` `externalId`, its own
@@ -555,9 +636,75 @@ default branch by construction, and would report an unpushed commit as landed.
 That is the one way this tool could be worse than not running it, so it is a
 test case rather than a comment.
 
+It also has to be able to ask at all. It reached GitHub only through `gh api`,
+so in a run with no managed GitHub identity every call failed and every row came
+back `undetermined` — which reads as stranded work. It read that way to an agent
+on 2026-12-14, which told Jan that JAN-609 was `done` on a branch that had never
+been pushed and asked him to reopen it; the branch had been pushed and merged
+two weeks earlier (JAN-635). So there are two transports underneath it, and they
+are not interchangeable.
+
+**Anonymous `api.github.com`** comes first, because these repositories are
+public and the REST API answers a credential-less GET perfectly well — it is the
+authenticated read without the credential, pull requests included. That last
+part is the whole reason it exists: a branch merged and then deleted is the
+*normal* end state of merged work, and it leaves no ref and no ancestry to read,
+so only the PR says it landed. JAN-552 came back `undetermined` for work that
+had merged two days earlier as PR #20, with the branch deleted on merge — two
+independent reasons to find nothing and no way to tell either from a real
+verdict (JAN-590). Its limit is 60 requests an hour, which is a single-card gate
+run many times over and a board-wide sweep not once.
+
+**The git protocol** comes last and has the opposite trade: anonymous
+`ls-remote` plus a blobless fetch of `https://github.com/<owner>/<repo>.git`
+needs no token and is on no quota at all (JAN-604), so it keeps answering when
+nothing else does, and it settles ref existence, tip shas and ancestry exactly —
+but it cannot see a pull request.
+
+Which transport answered is on the report, because a verdict reached without the
+API is still a verdict and a reader should be able to see which one it was. Two
+limits are stated rather than papered over. Pull requests are invisible to the
+git protocol, so a branch that is still on the remote with a head that is not an
+ancestor stays *undetermined* — a squash or rebase merge leaves exactly that
+shape, and only the API can tell them apart; reaching that row at all means the
+anonymous quota was spent too, since an anonymous read does see pull requests.
+And only public repositories can be read without an identity by either
+transport; a private one answers the git probe by asking for a username, so that
+row says the repository could not be read anonymously and this run has no
+identity, never that the ref is gone. `ctest -R merge-audit-transport` and
+`ctest -R merge-audit-anon` stub all three transports and hold this without a
+network or a credential.
+
+Falling back is not free, so the audit will not do it on a guess. `gh` failing
+for want of a credential is remembered once and not re-paid for on every one of
+hundreds of reads — but that latch is **confirmed against `gh` itself** before it
+is believed, because a single invocation can fail that way while the run's
+identity is perfectly alive: under this sweep's own concurrency the Paperclip
+launcher intermittently loses the race to fetch the token and the call runs
+bare, printing exactly the wording a dead identity prints. Taking that one
+reading at face value downgrades every later row to a transport that cannot see
+pull requests, which silently turns `stranded` rows into `undetermined` ones —
+the gate under-reporting the one thing it exists to find. Measured on
+2026-12-15: two sweeps minutes apart on the same live token reported 2 stranded
+cards and then 10. A transient read — the launcher's
+`broker_transport_unavailable`, or a 5xx from GitHub — is retried once instead,
+and a board-wide sweep now returns the same verdicts run to run.
+
+What a caller actually acts on is the exit status, and that had the inverse of
+the same fault. `0` meant "nothing stranded", and `unknown` was not stranded —
+so the credential-less run that reported `undetermined` for every row **exited
+0**, and a gate reading `0` as "safe to close" closed every card it checked
+without having checked any of them. An audit that passes vacuously is not an
+audit. `0` now means *read, and landed*; anything unanswered is `3`, which is
+non-zero and deliberately not `1`, because "nobody knows yet, re-run this with
+credentials" and "reopen this card" are different instructions and conflating
+them is how JAN-635 started. `2` still means the audit could not run at all. The
+report prints the status it is about to exit with, so a reader does not have to
+infer it from prose (JAN-635).
+
 **The rule it exists to enforce:** a card whose work sits in an unmerged branch
 or an open pull request is `in_review`, not `done`. The pull request *is* the
-review. `done` means a person can run it.
+review. `done` means a person can run it — verified, not assumed.
 
 ## Why a rebuild and not a patch
 
@@ -656,7 +803,8 @@ just-a-pagedesigner/
 ├── spec/                 ui-spec.json, tokens.json — generated     (P0)
 ├── tests/                tst_spec.cpp — the generators' own test   (P0)
 └── tools/
-    ├── githooks/         the commit guard, and its installer
+    ├── claim-paths.sh    say which files this run is writing
+    ├── githooks/         the commit guard, its installer, its tests
     ├── icongen/          the icon geometry table and its emitter   (P0)
     ├── merge-audit.py    did the closed work actually land?
     ├── ppp-read.py       the Serif reader, as a helper process     (P1)

@@ -7,6 +7,7 @@
 #include "CanvasView.h"
 #include "Dialogs.h"
 #include "ObjectPanels.h"
+#include "PanelCensus.h"
 
 #include <QAction>
 #include <QClipboard>
@@ -1038,8 +1039,8 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             connect(c, &QComboBox::activated, this, [this](int index) {
                 if (!m_alignPanel)
                     return;
-                if (auto *panelCombo = m_alignPanel->findChild<QComboBox *>(
-                        QStringLiteral("panel:align:relative-to")))
+                if (auto *panelCombo = m_alignPanel->findChild<QComboBox *>(PanelCensus::name(
+                        QStringLiteral("align"), QStringLiteral("Relative To"))))
                     panelCombo->setCurrentIndex(index);
             });
             return true;

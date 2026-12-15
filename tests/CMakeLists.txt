@@ -33,8 +33,59 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-repo-test.py
                      ${CMAKE_SOURCE_DIR})
+    # Whether the audit can answer at all without a GitHub identity. It could
+    # not: every `gh` call failed and every row came back `undetermined`, which
+    # reads as stranded work and cost a wrong question to Jan about JAN-609 —
+    # a card whose branch had been merged two weeks earlier (JAN-635). Both
+    # transports are stubbed here, so this exercises the anonymous git-protocol
+    # fallback without a network or a credential, which is the state it exists
+    # for.
+    add_test(NAME merge-audit-transport
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-transport-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # The transport between those two. The git protocol needs no token, but it
+    # cannot see a pull request — and a branch merged and then deleted leaves
+    # nothing else to read, so JAN-552 came back `undetermined` for work that
+    # had merged two days earlier as PR #20. Anonymous `api.github.com` can see
+    # it, so it goes between `gh` and git (JAN-590). What is pinned here is the
+    # seam a failed read has to not cross: a 404 is an answer and stays a
+    # verdict, an exhausted quota is not one and hands over to the git protocol.
+    add_test(NAME merge-audit-anon
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-anon-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # The three of them as one ladder, which is the state the cards were
+    # actually filed about and the one neither suite above reproduces: each of
+    # those stubs the rung above it out, so neither has all three transports
+    # present with the top two dead. Measured 2026-12-14 — no managed identity
+    # and the anonymous quota at 0/60 — the gate exited 2 on every card while
+    # `git ls-remote` was answering throughout (JAN-604). Pinned here: real
+    # verdicts off the bottom rung, the REST rung still tried first because it
+    # is the only credential-less one that can see a pull request, any REST
+    # failure handing over instead of ending the row, the spent quota learned
+    # once a run, and provenance that credits only the transport that answered.
+    add_test(NAME merge-audit-ladder
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-ladder-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # What retires a row, and — the half that matters — what must never retire
+    # one. The audit does not read a work product's own `status`, so archiving
+    # a superseded branch left JAN-590 red on its own gate with nothing in the
+    # report saying which half of the chain was missing (JAN-673). Making the
+    # audit skip archived rows would fix that and ruin the tool: archive,
+    # re-run, close is exactly how the 22 unlanded `done` cards of JAN-559
+    # would be tidied away instead of landed. So most of these cases assert
+    # that a set-aside row *keeps* counting, and that only a replacement the
+    # audit measured as landed retires anything. Hand-built rows, no network.
+    add_test(NAME merge-audit-retire
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-retire-test.py
+                     ${CMAKE_SOURCE_DIR})
 else()
-    message(STATUS "Python3 not found: skipping merge-audit-repo")
+    message(STATUS
+            "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
+            "merge-audit-anon, merge-audit-ladder, merge-audit-retire")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete
