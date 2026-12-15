@@ -346,7 +346,7 @@ bool TextStyle::operator==(const TextStyle &o) const
         && italic == o.italic && underline == o.underline
         && qFuzzyCompare(lineHeight, o.lineHeight) && colour == o.colour && align == o.align
         && qFuzzyCompare(inset, o.inset) && columns == o.columns
-        && qFuzzyCompare(columnGap, o.columnGap);
+        && qFuzzyCompare(columnGap, o.columnGap) && verticalAlign == o.verticalAlign;
 }
 
 // ---------------------------------------------------------------- PageObject
@@ -679,6 +679,10 @@ QJsonObject PageObject::toJson() const
             s[QStringLiteral("columns")] = style.columns;
             s[QStringLiteral("columnGap")] = style.columnGap;
         }
+        // Written only when it is not the default, so a file written before
+        // this control existed reads back byte for byte.
+        if (style.verticalAlign != Text::VerticalAlign::Top)
+            s[QStringLiteral("verticalAlign")] = Text::verticalAlignToken(style.verticalAlign);
         o[QStringLiteral("style")] = s;
     }
 
@@ -814,6 +818,8 @@ PageObject PageObject::fromJson(const QJsonObject &o)
         st.inset = s.value(QStringLiteral("inset")).toDouble(st.inset);
         st.columns = qMax(1, s.value(QStringLiteral("columns")).toInt(1));
         st.columnGap = s.value(QStringLiteral("columnGap")).toDouble(st.columnGap);
+        st.verticalAlign =
+            Text::verticalAlignFromToken(s.value(QStringLiteral("verticalAlign")).toString());
         obj.style = st;
     }
 
