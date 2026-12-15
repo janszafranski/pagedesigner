@@ -13,6 +13,24 @@ add_test(NAME resolver-not-forked
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/resolver-drift-test.sh
                  ${CMAKE_SOURCE_DIR})
 
+# Which remote the merge audit asks. `merge-audit.py` is board tooling rather
+# than application code, but the question it answers is only as good as the
+# repository it asks it of, and on 2026-12-14 it asked the wrong one: a card
+# filed in this project whose branch lived in GRAPHICartist was audited against
+# pagedesigner, because nothing read the work product's own
+# `metadata.repository` (JAN-609, JAN-618). Resolution cases only — no network,
+# no credentials, under a second — because the remote is chosen before any
+# request goes out.
+find_package(Python3 3.9 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME merge-audit-repo
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-repo-test.py
+                     ${CMAKE_SOURCE_DIR})
+else()
+    message(STATUS "Python3 not found: skipping merge-audit-repo")
+endif()
+
 # P0's own behavioural test: the generated JSON has to be loadable and complete
 # as the application will load it, with Qt's own parser rather than ours. The
 # running window arrives in P1; until then this is what "it works" means.

@@ -41,6 +41,15 @@ A work product's own `status` field is never trusted. `status: "merged"` on a
 head that is not an ancestor is exactly the lie this audit is looking for, and
 it is reported as such.
 
+Which repository to ask, in order: the work product's `url`, an
+`owner/repo#ref` `externalId`, `metadata.repository`, a sibling work product
+naming one of those, and only then the checkout of the project the card is
+filed in. That last one is a guess and the first four are records, because a
+card filed in one project can carry a branch in another repository (JAN-609) —
+and asking the wrong remote can only answer "the ref has gone missing", which
+reads as stranded work rather than as a misdirected question (JAN-618). Any
+verdict but `landed` says which of those the repository came from.
+
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 talks to GitHub over `gh`, so it never needs a clone. It lives in this repo
 because this is where the agents work.
@@ -200,6 +209,8 @@ _REF_URL = re.compile(
     r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?/(?:pull|tree|commit)/(?P<ref>[^/?#]+)"
 )
 _REPO_URL = re.compile(r"github\.com[:/](?P<repo>[^/]+/[^/?#]+?)(?:\.git)?(?:/|$|\?|#)")
+# A bare `owner/repo`, as `metadata.repository` records it.
+_REPO_NAME = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+?)(?:\.git)?")
 
 
 def repo_from_url(url: str | None) -> str | None:
@@ -207,29 +218,70 @@ def repo_from_url(url: str | None) -> str | None:
     return match.group("repo") if match else None
 
 
-def parse_ref(wp: dict, fallback_repo: str | None) -> tuple[str | None, str | None]:
-    """(repo, ref) for a git work product.
+def metadata_repo(wp: dict) -> str | None:
+    """The repository the work product records for itself, or None.
+
+    A `branch` or `commit` product written by the agents carries
+    `metadata.repository`, usually as a bare `owner/repo` and sometimes as a
+    clone URL. This is the branch's own record of where it lives, so it beats
+    anything inferred from the card it is attached to.
+    """
+    meta = wp.get("metadata")
+    if not isinstance(meta, dict):
+        return None
+    value = meta.get("repository")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    from_url = repo_from_url(value)
+    if from_url:
+        return from_url
+    match = _REPO_NAME.fullmatch(value)
+    return match.group("repo") if match else None
+
+
+def parse_ref(
+    wp: dict, fallback_repo: str | None, fallback_source: str = "issue project"
+) -> tuple[str | None, str | None, str]:
+    """(repo, ref, where the repo came from) for a git work product.
 
     Work products are inconsistent about where the repository is recorded: a
-    full URL, an `owner/repo#ref` externalId, a bare repo URL plus a bare ref,
-    or a bare ref and nothing else. Take whichever is there, and fall back to
-    the issue's own repository for the bare case.
+    full URL, an `owner/repo#ref` externalId, a `metadata.repository`, a bare
+    repo URL plus a bare ref, or a bare ref and nothing else. Take whichever is
+    there, and fall back to the issue's own repository for the bare case.
+
+    The order is how much each record is worth. A URL or an `owner/repo#ref`
+    externalId is written against something outside this board. So is
+    `metadata.repository` — the branch saying where it lives. The issue's
+    project is the only pure assumption, and a wrong one often enough to
+    matter: a card filed in one project can carry a branch in another
+    repository, and then the audit asks a remote the branch was never on and
+    answers "the ref has gone missing" (JAN-609, JAN-618). So the third return
+    value says whether the repository was recorded or guessed, and a non-landed
+    row says so out loud.
     """
     url = wp.get("url") or ""
     match = _REF_URL.search(url)
     if match:
-        return match.group("repo"), match.group("ref")
+        return match.group("repo"), match.group("ref"), "the work product URL"
 
     external = (wp.get("externalId") or "").strip()
     if "#" in external:
         repo, _, ref = external.partition("#")
         if "/" in repo and ref:
-            return repo, ref
+            return repo, ref, "the work product externalId"
 
     if url and "github.com" not in url:
-        return None, None  # a local or non-GitHub remote; not checkable here
+        return None, None, "nothing"  # a local or non-GitHub remote; not checkable
     ref = external.removeprefix("refs/heads/") or None
-    return repo_from_url(url) or fallback_repo, ref
+
+    repo = repo_from_url(url)
+    if repo:
+        return repo, ref, "the work product URL"
+    repo = metadata_repo(wp)
+    if repo:
+        return repo, ref, "metadata.repository"
+    return fallback_repo, ref, fallback_source if fallback_repo else "nothing"
 
 
 def landed_as(wp: dict) -> str | None:
@@ -244,7 +296,9 @@ def landed_as(wp: dict) -> str | None:
 # --- The audit -------------------------------------------------------------
 
 
-def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict:
+def audit_work_product(
+    issue: dict, wp: dict, fallback: tuple[str | None, str]
+) -> dict:
     """One work product -> one verdict row."""
     row = {
         "issue": issue.get("identifier"),
@@ -257,27 +311,41 @@ def audit_work_product(issue: dict, wp: dict, fallback_repo: str | None) -> dict
         "claimedStatus": wp.get("status"),
         "url": wp.get("url"),
         "repo": None,
+        "repoSource": None,
         "ref": None,
         "head": None,
         "verdict": "unknown",
         "detail": "",
     }
 
-    repo, ref = parse_ref(wp, fallback_repo)
-    row["repo"], row["ref"] = repo, ref
+    repo, ref, repo_source = parse_ref(wp, *fallback)
+    row["repo"], row["ref"], row["repoSource"] = repo, ref, repo_source
     if not repo or not ref:
         row["verdict"] = "unresolved"
         row["detail"] = (
             f"no checkable GitHub repo/ref: url={wp.get('url')!r} "
-            f"externalId={wp.get('externalId')!r}"
+            f"externalId={wp.get('externalId')!r} "
+            f"metadata.repository={metadata_repo(wp)!r}"
         )
-        return row
+    else:
+        try:
+            _resolve(row, wp, repo, ref)
+        except AuditError as exc:
+            row["verdict"] = "unknown"
+            row["detail"] = str(exc)
 
-    try:
-        _resolve(row, wp, repo, ref)
-    except AuditError as exc:
-        row["verdict"] = "unknown"
-        row["detail"] = str(exc)
+    # Every verdict here is about one repository, and the row names it — but
+    # until JAN-618 nothing said whether that repository was read off the
+    # record or assumed from the project the card is filed in. A wrong guess
+    # reads as lost work rather than as a misdirected question, so when the
+    # answer is anything but `landed` the row says where the repository came
+    # from.
+    if row["verdict"] != "landed" and repo_source == "issue project":
+        row["detail"] += (
+            f" — note: {repo} is not recorded on this work product, it is the "
+            "checkout of the project the card is filed in; a branch in another "
+            "repository should record `metadata.repository`"
+        )
     return row
 
 
@@ -403,23 +471,33 @@ def _ancestor_or_landed_as(row: dict, wp: dict, repo: str, sha: str) -> bool:
     return False
 
 
-def issue_repo(issue: dict, wps: list[dict]) -> str | None:
-    """The repository a card's bare refs belong to.
+def issue_repo(issue: dict, wps: list[dict]) -> tuple[str | None, str]:
+    """The repository a card's bare refs belong to, and where that came from.
 
     A sibling work product that names the repository outright is the best
-    evidence; the card's project checkout is the fallback.
+    evidence — in its url, in an `owner/repo#ref` externalId, or in its own
+    `metadata.repository`, all of which are records rather than inferences
+    (JAN-618). The card's project checkout is the fallback, and only ever an
+    assumption: the project a card is filed in is where the agents' tooling
+    lives, not necessarily where the branch is.
     """
     named = {
         repo
         for wp in wps
-        for repo in [repo_from_url(wp.get("url")) or _repo_from_external(wp)]
+        for repo in [
+            repo_from_url(wp.get("url"))
+            or _repo_from_external(wp)
+            or metadata_repo(wp)
+        ]
         if repo
     }
     if len(named) == 1:
-        return named.pop()
+        return named.pop(), "a sibling work product"
     if issue.get("projectId"):
-        return project_repo(issue["projectId"])
-    return None
+        repo = project_repo(issue["projectId"])
+        if repo:
+            return repo, "issue project"
+    return None, "nothing"
 
 
 def _repo_from_external(wp: dict) -> str | None:
@@ -480,8 +558,8 @@ def report(rows: list[dict], scope: str) -> str:
         out += [
             "## Stranded — `done`, but nobody can run it",
             "",
-            "| card | closed | work product | head | says | the check |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| card | closed | repository | work product | head | says | the check |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         for key in sorted(bad, key=_sort_key):
             for r in bad[key]:
@@ -489,6 +567,7 @@ def report(rows: list[dict], scope: str) -> str:
                     continue
                 out.append(
                     f"| {key} | {(r['completedAt'] or '-')[:10]} | "
+                    f"{r['repo'] or '-'} | "
                     f"{r['type']} {r['ref'] or ''} | "
                     f"`{(r['head'] or '-')[:9]}` | {r['claimedStatus'] or '-'} | "
                     f"**{r['verdict']}** — {r['detail']} |"
@@ -505,14 +584,15 @@ def report(rows: list[dict], scope: str) -> str:
         out += [
             "## Undetermined — no checkable ref recorded",
             "",
-            "| card | work product | why |",
-            "| --- | --- | --- |",
+            "| card | repository | from | work product | why |",
+            "| --- | --- | --- | --- | --- |",
         ]
         for key in sorted(odd, key=_sort_key):
             for r in odd[key]:
                 if r["verdict"] in ODD:
                     out.append(
-                        f"| {key} | {r['type']} {r['ref'] or '-'} | {r['detail']} |"
+                        f"| {key} | {r['repo'] or '-'} | {r['repoSource'] or '-'} | "
+                        f"{r['type']} {r['ref'] or '-'} | {r['detail']} |"
                     )
         out += [
             "",
@@ -522,6 +602,13 @@ def report(rows: list[dict], scope: str) -> str:
             "`.../tree/<branch>` or `.../commit/<sha>` — and a `branch` should "
             "record `metadata.headCommit`, so the question stays answerable "
             "after the branch is deleted.",
+            "",
+            "Read the `from` column before concluding anything was lost. "
+            "`issue project` means no work product named a repository and the "
+            "audit asked the remote of the project the card is filed in — which "
+            "is the wrong remote for a card whose branch lives elsewhere "
+            "(JAN-618). Such a work product should record "
+            "`metadata.repository: \"owner/repo\"`.",
         ]
         out.append("")
 

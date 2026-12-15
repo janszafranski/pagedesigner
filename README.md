@@ -527,6 +527,19 @@ hand — a claim the audit verifies rather than believes. A work product's own
 `status` field is never trusted; `status: "merged"` on a head that is not an
 ancestor is the exact lie being looked for.
 
+An answer is only as good as the repository it was asked of. That comes from
+the work product's `url`, an `owner/repo#ref` `externalId`, its own
+`metadata.repository`, or a sibling work product naming one of those — and only
+as a last resort from the checkout of the project the card is filed in, which
+is the one pure guess of the five. A card can be filed in this project because
+this is where the agents' tooling lives while its branch is in another
+repository, and then the wrong remote can only answer "the ref has gone
+missing", which reads as stranded work rather than as a misdirected question.
+Eight work products across seven cards were being asked of the wrong remote, or
+of none, until `metadata.repository` was read (JAN-609, JAN-618). Any verdict
+but `landed` now names where the repository came from, and
+`ctest -R merge-audit-repo` holds the order.
+
 **The rule it exists to enforce:** a card whose work sits in an unmerged branch
 or an open pull request is `in_review`, not `done`. The pull request *is* the
 review. `done` means a person can run it.
