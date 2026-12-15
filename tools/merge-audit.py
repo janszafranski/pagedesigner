@@ -302,7 +302,7 @@ def merged_pr_for_branch(repo: str, branch: str) -> dict | None:
 
 _REF_URL = re.compile(
     r"github\.com/(?P<repo>[^/]+/[^/]+?)(?:\.git)?"
-    r"/(?P<kind>pull|tree|commit)/(?P<ref>[^/?#]+)"
+    r"/(?P<kind>pull|tree|commit)/(?P<ref>[^?#]+)"
 )
 # Which path a url has to have to be *this* product's own ref.
 _URL_KIND = {"pull_request": "pull", "branch": "tree", "commit": "commit"}
@@ -337,6 +337,27 @@ _METADATA_HEAD_FIELDS = ("headCommit", "headSha", "commit", "sha", "localTip")
 def repo_from_url(url: str | None) -> str | None:
     match = _REPO_URL.search(url or "")
     return match.group("repo") if match else None
+
+
+def _url_ref(match: re.Match) -> str:
+    """The ref out of a `/pull/`, `/tree/` or `/commit/` url path.
+
+    A branch name may contain slashes, so a `tree/` ref runs to the end of the
+    path rather than to the next `/`. Stopping at the first slash truncated six
+    of JAN-231's branches — `fix/flyout-session-switch` to `fix`,
+    `backup/split-pre-rebase-3cdae63` to `backup`, `integration/jan-61` to
+    `integration` — and the audit then asked GitHub about branches by those
+    names, got 404 for every one, and reported all six as "not on the remote
+    and no head commit recorded". All six were on the remote, and all six were
+    unmerged: a truncated ref does not read as an error, it reads as a card
+    with nothing left to check.
+
+    A pull number and a commit sha never contain a slash, so for those the
+    first path segment is the ref and anything after it is `/files`, `/commits`
+    or a diff anchor.
+    """
+    kind, ref = match.group("kind"), match.group("ref").strip("/")
+    return ref if kind == "tree" else ref.split("/", 1)[0]
 
 
 def _meta(wp: dict) -> dict:
@@ -392,7 +413,7 @@ def metadata_ref(wp: dict) -> tuple[str | None, str | None]:
     meta = _meta(wp)
     match = _REF_URL.search(str(meta.get("url") or ""))
     if match and match.group("kind") == _URL_KIND.get(wp.get("type")):
-        return match.group("repo"), match.group("ref")
+        return match.group("repo"), _url_ref(match)
 
     for field in _METADATA_REF_FIELDS.get(wp.get("type"), ()):
         value = meta.get(field)
@@ -432,7 +453,7 @@ def parse_ref(
     url = wp.get("url") or ""
     match = _REF_URL.search(url)
     if match:
-        return match.group("repo"), match.group("ref"), "the work product URL"
+        return match.group("repo"), _url_ref(match), "the work product URL"
 
     # `owner/repo#ref` and `owner/repo@ref` are two spellings of one idea: 17
     # branch and commit products on the board use `@`, 15 of them alongside a
