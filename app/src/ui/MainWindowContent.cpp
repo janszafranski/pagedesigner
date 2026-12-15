@@ -849,61 +849,69 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             return false;
         const bool cell = m_canvas->hasCellSelection();
 
+        // §9.13 control 1. A `gallery` in the specification and a `gallery` in
+        // the window, which it was not: this asked for a combo and fell back
+        // to a button, and `widgetForControl` builds neither (JAN-628).
         if (label == QLatin1String("Table Format")) {
-            QComboBox *c = asCombo();
-            if (!c)
-                return button([this] { chooseTableFormat(); });
+            QVector<QPair<QString, QString>> entries;
             for (const Content::TableFormat &format : m_publication->tableFormats())
-                c->addItem(format.name, format.name);
-            c->setCurrentIndex(qMax(0, c->findData(table->formatName)));
-            connect(c, &QComboBox::activated, this, [this, c] {
-                const QString name = c->currentData().toString();
-                const QString target = tableTarget();
-                if (name.isEmpty() || target.isEmpty())
-                    return;
-                m_undo->begin();
-                if (!m_publication->applyTableFormat(target, name))
-                    m_undo->abandon();
-                else
-                    m_undo->commit(QStringLiteral("Table Format"));
-                m_undo->breakMerge();
-            });
-            return true;
+                entries.append({format.name, format.name});
+            return wireGallery(widget, entries,
+                               [this] {
+                                   const Content::Table *one =
+                                       m_publication->tableOf(tableTarget());
+                                   return one ? one->formatName : QString();
+                               },
+                               [this](const QString &name) {
+                                   const QString target = tableTarget();
+                                   if (name.isEmpty() || target.isEmpty())
+                                       return;
+                                   m_undo->begin();
+                                   if (!m_publication->applyTableFormat(target, name))
+                                       m_undo->abandon();
+                                   else
+                                       m_undo->commit(QStringLiteral("Table Format"));
+                                   m_undo->breakMerge();
+                               });
         }
         if (label == QLatin1String("Save Format"))
             return sameAsMenu(QStringLiteral("table.save-format"))
                 || button([this] { saveTableFormat(); });
+        // §9.13 controls 3 and 4 are `spin` in the specification and were
+        // asked for as combos, so both died on the cast (JAN-628). The spin
+        // box is what the specification says and what Row Height and Column
+        // Width beside them already take.
+        //
+        // `editingFinished` and not `valueChanged`: typing "12" into a spin
+        // box starting at 3 passes through 1 and then 12, and a table that
+        // resized at every keystroke would throw the rows away at the 1.
+        const auto countSpin = [&](int most, int now,
+                                   void (*resize)(Content::Table &, int),
+                                   const QString &name) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setDecimals(0);
+            s->setRange(1, most);
+            s->setValue(now);
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, resize, name] {
+                const int want = int(s->value());
+                m_canvas->editTable([want, resize](Content::Table &t) { resize(t, want); },
+                                    name);
+            });
+            return true;
+        };
         if (label == QLatin1String("Rows")) {
-            QComboBox *c = asCombo();
-            if (c) {
-                for (int i = 1; i <= 999; ++i)
-                    c->addItem(QString::number(i), i);
-                c->setCurrentIndex(table->rows() - 1);
-                connect(c, &QComboBox::activated, this, [this, c] {
-                    const int want = c->currentData().toInt();
-                    m_canvas->editTable(
-                        [want](Content::Table &t) { t.resize(want, t.columns()); },
-                        QStringLiteral("Rows"));
-                });
-                return true;
-            }
-            return false;
+            return countSpin(
+                999, table->rows(),
+                [](Content::Table &t, int want) { t.resize(want, t.columns()); },
+                QStringLiteral("Rows"));
         }
         if (label == QLatin1String("Columns")) {
-            QComboBox *c = asCombo();
-            if (c) {
-                for (int i = 1; i <= 99; ++i)
-                    c->addItem(QString::number(i), i);
-                c->setCurrentIndex(table->columns() - 1);
-                connect(c, &QComboBox::activated, this, [this, c] {
-                    const int want = c->currentData().toInt();
-                    m_canvas->editTable(
-                        [want](Content::Table &t) { t.resize(t.rows(), want); },
-                        QStringLiteral("Columns"));
-                });
-                return true;
-            }
-            return false;
+            return countSpin(
+                99, table->columns(),
+                [](Content::Table &t, int want) { t.resize(t.rows(), want); },
+                QStringLiteral("Columns"));
         }
         if (label == QLatin1String("Row Height")) {
             QDoubleSpinBox *s = asSpin();
@@ -1110,20 +1118,36 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             m_undo->breakMerge();
         };
 
+        // §9.14 control 1: a `gallery` of the twelve types, asked for as a
+        // combo and so never reached (JAN-628). Swapping the type keeps the
+        // data, which is what `setChart` does and what `X9` p. 72 says.
         if (label == QLatin1String("Chart Type")) {
-            QComboBox *c = asCombo();
-            if (!c)
-                return false;
-            for (int i = 0; i <= int(Content::ChartType::Mixed); ++i)
-                c->addItem(Content::chartTypeName(Content::ChartType(i)), i);
-            c->setCurrentIndex(int(chart->type));
-            connect(c, &QComboBox::activated, this, [edit, c] {
-                const auto type = Content::ChartType(c->currentData().toInt());
-                edit([type](Content::Chart &chart) { chart.type = type; },
-                     QStringLiteral("Chart Type"));
-            });
-            return true;
+            QVector<QPair<QString, QString>> entries;
+            for (int i = 0; i <= int(Content::ChartType::Mixed); ++i) {
+                const auto type = Content::ChartType(i);
+                entries.append({Content::chartTypeName(type), Content::chartTypeToken(type)});
+            }
+            return wireGallery(widget, entries,
+                               [this, id] {
+                                   const Content::Chart *one = m_publication->chartOf(id);
+                                   return one ? Content::chartTypeToken(one->type) : QString();
+                               },
+                               [edit](const QString &token) {
+                                   bool ok = false;
+                                   const auto type = Content::chartTypeFromToken(token, &ok);
+                                   if (!ok)
+                                       return;
+                                   edit([type](Content::Chart &chart) { chart.type = type; },
+                                        QStringLiteral("Chart Type"));
+                               });
         }
+        // §9.14 control 2, Chart Style, is deliberately not wired. It is the
+        // one of JAN-628's ten that is a missing feature and not a lookup that
+        // asked for the wrong widget: `Content::Chart::styleName` is stored
+        // and round-trips, but nothing ships a set of chart presets and
+        // nothing in Render draws from the field, so a gallery here would set
+        // a name and change nothing on the page. Left disabled, which is what
+        // this bar does with every control a phase has not brought yet.
         if (label == QLatin1String("Data Range")) {
             auto *line = qobject_cast<QLineEdit *>(widget);
             if (!line)
@@ -1262,19 +1286,23 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             });
             return true;
         }
+        // §9.15 control 3: a `gallery` of the calendar AutoFormats, asked for
+        // as a combo and so never reached (JAN-628).
         if (label == QLatin1String("Calendar Format")) {
-            QComboBox *c = asCombo();
-            if (!c)
-                return false;
+            QVector<QPair<QString, QString>> entries;
             for (const Content::TableFormat &format : Content::presetCalendarFormats())
-                c->addItem(format.name, format.name);
-            c->setCurrentIndex(qMax(0, c->findData(settings->formatName)));
-            connect(c, &QComboBox::activated, this, [edit, c] {
-                const QString name = c->currentData().toString();
-                edit([&name](Content::CalendarSettings &one) { one.formatName = name; },
-                     QStringLiteral("Calendar Format"));
-            });
-            return true;
+                entries.append({format.name, format.name});
+            return wireGallery(widget, entries,
+                               [this, id] {
+                                   const Content::CalendarSettings *one =
+                                       m_publication->calendarOf(id);
+                                   return one ? one->formatName : QString();
+                               },
+                               [edit](const QString &name) {
+                                   edit([&name](Content::CalendarSettings &one) {
+                                       one.formatName = name;
+                                   }, QStringLiteral("Calendar Format"));
+                               });
         }
         if (label == QLatin1String("Week Starts")) {
             QComboBox *c = asCombo();
