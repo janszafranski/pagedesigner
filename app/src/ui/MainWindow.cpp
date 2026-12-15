@@ -1098,23 +1098,22 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
     const auto charToggle = [&](std::optional<bool> Text::CharFormat::*field, bool current,
                                 const QString &what) {
         QToolButton *b = asButton();
-        // The caret, not the editor. `textEditor()` is built with the canvas and
-        // is never null — `isActive()` is the thing that varies — so claiming on
+        // Not `text->isActive()`. `textEditor()` is built with the canvas and
+        // is never null — the caret is the thing that varies — and claiming on
         // the editor claimed Bold, Italic and Underline on §9.9, the row a
-        // person is on *before* they have clicked into the story, and the
-        // handler below then refused every click of them. A claim has to say
-        // the control can act, not that an arm answered (JAN-662).
-        if (!b || !text || !text->isActive())
+        // person is on *before* they have clicked into the story, while the
+        // handler refused every click of them. A claim has to say the control
+        // can act (JAN-662). Since JAN-644 it can act with no caret too, so the
+        // claim is `canFormatText()`, which is exactly what
+        // `applyTextCharFormat` below will accept.
+        if (!b || !canFormatText())
             return false;
         b->setCheckable(true);
         b->setChecked(current);
         connect(b, &QToolButton::toggled, this, [this, field, what](bool on) {
-            TextEditor *t = m_canvas->textEditor();
-            if (!t || !t->isActive())
-                return;
             Text::CharFormat format;
             (format.*field) = on;
-            t->applyCharFormat(format, what);
+            applyTextCharFormat(format, what);
         });
         return true;
     };
@@ -1122,71 +1121,148 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
     if (rowId == QLatin1String("text-caret-or-range-in-text")
         || rowId == QLatin1String("frame-text") || rowId == QLatin1String("artistic-text")) {
         const bool caret = text && text->isActive();
-        const Text::ResolvedChar character = caret ? text->resolvedCharFormat()
-                                                   : Text::ResolvedChar();
-        const Text::ResolvedPara paragraph = caret ? text->resolvedParaFormat()
-                                                   : Text::ResolvedPara();
+        // JAN-644. §9.12 always has a caret in it; §9.9 is the row a person is
+        // on *before* they have typed anything, and `X9` formats the whole of
+        // the selected object there. So the character arms below ask whether
+        // there is anything to format rather than whether there is a caret,
+        // and write through `applyTextCharFormat`, which is
+        // `TextEditor::applyCharFormat` whenever there *is* a caret.
+        const bool formattable = canFormatText();
+        const Text::ResolvedChar character = shownTextChar();
+        const Text::ResolvedPara paragraph = shownTextPara();
+
+        // --- §9.9's three controls that are not character formatting ------
+        // Two of the three are a command the window already has and all that
+        // was missing was §9.9 reaching it. The third is not, and the comment
+        // below is the whole of why. These come before the character arms
+        // because §9.9's Line Colour is the object's stroke and §9.12's Fill
+        // is character colour, and one `label` would otherwise answer both.
+        if (rowId == QLatin1String("artistic-text")) {
+            // §9.9 control 12, Convert to Curves, is deliberately **not** wired
+            // here, and JAN-644 was wrong to class it with the two below as a
+            // command the window already has. `Publication::convertToCurves`
+            // refuses every textual type on purpose — "Text has a story, not
+            // an outline — converting it to curves would throw the words
+            // away" (Arrange.cpp) — and §9.2's own Convert To says as much to
+            // the person: "a picture, a table or a text frame is P5 or P7".
+            // Turning artistic text into curves means outlining the glyphs,
+            // which this build cannot do. Pointing the button at the Arrange
+            // command would make it live and silently useless, which is the
+            // one thing this window does not do with a control. It stays
+            // inert, named in the census, until the glyph-outline path exists.
+
+            // §9.9 control 14 — `sel`. The Attributes toolbar's own toggle,
+            // which reads the selection rather than the last thing clicked.
+            if (label == QLatin1String("Instant 3D")) {
+                QToolButton *b = asButton();
+                if (!b || frames.isEmpty())
+                    return false;
+                b->setCheckable(true);
+                b->setChecked(isInstant3DOn());
+                connect(b, &QToolButton::clicked, this, [this] { toggleInstant3D(); });
+                return true;
+            }
+            // §9.9 control 8. Artistic text is artwork, so its *line* is the
+            // object's stroke — the outline round the glyphs — where control
+            // 7's Fill is "the text's fill, not the object's" and so is
+            // character colour. The two swatches on this row are deliberately
+            // not the same kind of thing, and that is the specification's
+            // note, not an inconsistency here.
+            if (label == QLatin1String("Line Colour")) {
+                QToolButton *b = asButton();
+                if (!b || frames.isEmpty())
+                    return false;
+                connect(b, &QToolButton::clicked, this, [this] {
+                    const Doc::PageObject *one =
+                        m_publication->object(textFrameTargets().value(0));
+                    if (!one)
+                        return;
+                    bool ok = false;
+                    const Ink::Colour chosen =
+                        ColourDialogs::selectColour(this, one->line.colour(), m_publication,
+                                                    QStringLiteral("Line Colour"), &ok);
+                    if (!ok)
+                        return;
+                    applyLineChange(QStringLiteral("Line Colour"),
+                                    [chosen](Ink::Stroke &stroke) {
+                                        stroke.setColour(chosen);
+                                        // A colour on a line that is switched
+                                        // off would draw nothing, so picking
+                                        // one turns it back on — the courtesy
+                                        // §9.21-§9.24's own Line Colour does.
+                                        if (stroke.style == Ink::LineStyle::None)
+                                            stroke.style = Ink::LineStyle::Single;
+                                    });
+                });
+                return true;
+            }
+        }
 
         if (label == QLatin1String("Style")) {
             QComboBox *c = asCombo();
-            if (!c || !caret)
+            if (!c || !formattable)
                 return false;
             c->setEditable(true);
             for (const Text::Style &style : m_publication->textStyles().styles())
                 c->addItem(style.name, int(style.kind));
             c->addItem(QStringLiteral("Clear Formatting"), -1);
             c->addItem(QStringLiteral("Reapply Style"), -2);
-            c->setCurrentText(text->shownParagraphStyle());
+            c->setCurrentText(shownTextStyle());
             // Typing a name that is not a style and pressing Enter defines one
             // from the selection (`X5` p. 136), which is the fastest way there
             // is to make a style and the reason this control is editable.
             connect(c, &QComboBox::activated, this, [this, c](int index) {
                 TextEditor *t = m_canvas->textEditor();
-                if (!t || !t->isActive())
-                    return;
                 const int kind = c->itemData(index).toInt();
-                if (kind == -1)
-                    t->clearFormatting();
-                else if (kind == -2)
-                    t->reapplyStyle();
-                else if (kind == int(Text::StyleKind::Character))
-                    t->setCharacterStyle(c->itemText(index));
-                else
-                    t->setParagraphStyle(c->itemText(index));
+                // Clear Formatting, Reapply Style and a character style are
+                // all about a run of text, so they still want the caret;
+                // a paragraph style is about the paragraph, and with no caret
+                // that is every paragraph of the selected object.
+                if (kind == -1 || kind == -2 || kind == int(Text::StyleKind::Character)) {
+                    if (!t || !t->isActive())
+                        return;
+                    if (kind == -1)
+                        t->clearFormatting();
+                    else if (kind == -2)
+                        t->reapplyStyle();
+                    else
+                        t->setCharacterStyle(c->itemText(index));
+                    return;
+                }
+                setTextParagraphStyle(c->itemText(index));
             });
             connect(c->lineEdit(), &QLineEdit::returnPressed, this, [this, c] {
                 TextEditor *t = m_canvas->textEditor();
                 const QString name = c->currentText().trimmed();
-                if (!t || !t->isActive() || name.isEmpty())
+                if (name.isEmpty())
                     return;
                 if (m_publication->textStyles().contains(name))
-                    t->setParagraphStyle(name);
-                else
+                    setTextParagraphStyle(name);
+                else if (t && t->isActive())
                     t->defineStyleFromSelection(name, Text::StyleKind::Paragraph);
+                else
+                    return;
                 refreshContextToolbar();
             });
             return true;
         }
         if (label == QLatin1String("Font")) {
             QComboBox *c = asCombo();
-            if (!c || !caret)
+            if (!c || !formattable)
                 return false;
             c->setEditable(true);
             c->addItems(Text::FontCatalogue::installed());
             c->setCurrentText(character.family);
             connect(c, &QComboBox::activated, this, [this, c](int index) {
-                TextEditor *t = m_canvas->textEditor();
-                if (!t || !t->isActive())
-                    return;
                 Text::CharFormat format;
                 format.family = c->itemText(index);
-                t->applyCharFormat(format, QStringLiteral("Font"));
+                applyTextCharFormat(format, QStringLiteral("Font"));
             });
             return true;
         }
         if (label == QLatin1String("Size")) {
             QComboBox *c = asCombo();
-            if (!c || !caret)
+            if (!c || !formattable)
                 return false;
             c->setEditable(true);
             for (double size : {6.0, 7.0, 8.0, 9.0, 10.0, 10.5, 11.0, 12.0, 14.0, 16.0, 18.0,
@@ -1194,15 +1270,12 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 c->addItem(QString::number(size, 'g', 4), size);
             c->setCurrentText(QString::number(character.size, 'g', 4));
             const auto applySize = [this, c] {
-                TextEditor *t = m_canvas->textEditor();
-                if (!t || !t->isActive())
-                    return;
                 const double size = c->currentText().toDouble();
                 if (size <= 0)
                     return;
                 Text::CharFormat format;
                 format.size = size;
-                t->applyCharFormat(format, QStringLiteral("Size"));
+                applyTextCharFormat(format, QStringLiteral("Size"));
             };
             connect(c, &QComboBox::activated, this, applySize);
             connect(c->lineEdit(), &QLineEdit::returnPressed, this, applySize);
@@ -1222,21 +1295,17 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                               QStringLiteral("Strikethrough"));
         if (label == QLatin1String("Text Colour") || label == QLatin1String("Fill")) {
             QToolButton *b = asButton();
-            if (!b || !caret)
+            if (!b || !formattable)
                 return false;
             connect(b, &QToolButton::clicked, this, [this] {
-                TextEditor *t = m_canvas->textEditor();
-                if (!t || !t->isActive())
-                    return;
                 const QColor chosen = QColorDialog::getColor(
-                    Ink::display(t->resolvedCharFormat().colour,
-                                 m_publication->inkContext()),
+                    Ink::display(shownTextChar().colour, m_publication->inkContext()),
                     this, QStringLiteral("Text Colour"));
                 if (!chosen.isValid())
                     return;
                 Text::CharFormat format;
                 format.colour = Ink::Colour::fromQColor(chosen);
-                t->applyCharFormat(format, QStringLiteral("Text Colour"));
+                applyTextCharFormat(format, QStringLiteral("Text Colour"));
             });
             return true;
         }
@@ -1276,24 +1345,21 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         }
         if (label == QLatin1String("Align")) {
             QToolButton *b = asButton();
-            if (!b || !caret)
+            if (!b || !formattable)
                 return false;
             // The radio run collapses to one button that steps through the
             // four alignments until the run control arrives with its phase.
             connect(b, &QToolButton::clicked, this, [this] {
-                TextEditor *t = m_canvas->textEditor();
-                if (!t || !t->isActive())
-                    return;
                 static const Text::Align order[] = {Text::Align::Left, Text::Align::Centre,
                                                     Text::Align::Right, Text::Align::Justify};
-                const Text::Align now = t->resolvedParaFormat().align;
+                const Text::Align now = shownTextPara().align;
                 int next = 0;
                 for (int i = 0; i < 4; ++i)
                     if (order[i] == now)
                         next = (i + 1) % 4;
                 Text::ParaFormat format;
                 format.align = order[next];
-                t->applyParaFormat(format, QStringLiteral("Alignment"));
+                applyTextParaFormat(format, QStringLiteral("Alignment"));
             });
             return true;
         }
@@ -1302,7 +1368,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             || label == QLatin1String("Kerning") || label == QLatin1String("Baseline Shift")
             || label == QLatin1String("Horizontal Scale")) {
             QDoubleSpinBox *s = asSpin();
-            if (!s || !caret)
+            if (!s || !formattable)
                 return false;
             const QString which = label;
             if (which == QLatin1String("Line Spacing"))
@@ -1320,22 +1386,19 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             else
                 s->setValue(character.horizontalScale);
             connect(s, &QDoubleSpinBox::valueChanged, this, [this, which](double value) {
-                TextEditor *t = m_canvas->textEditor();
-                if (!t || !t->isActive())
-                    return;
                 if (which == QLatin1String("Line Spacing")) {
                     Text::ParaFormat format;
                     format.lineSpacingMode = Text::LineSpacing::Multiple;
                     format.lineSpacing = value / 100.0;
-                    t->applyParaFormat(format, which);
+                    applyTextParaFormat(format, which);
                 } else if (which == QLatin1String("Space Before")) {
                     Text::ParaFormat format;
                     format.spaceBefore = value;
-                    t->applyParaFormat(format, which);
+                    applyTextParaFormat(format, which);
                 } else if (which == QLatin1String("Space After")) {
                     Text::ParaFormat format;
                     format.spaceAfter = value;
-                    t->applyParaFormat(format, which);
+                    applyTextParaFormat(format, which);
                 } else {
                     Text::CharFormat format;
                     if (which == QLatin1String("Tracking"))
@@ -1346,7 +1409,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                         format.baselineShift = value;
                     else
                         format.horizontalScale = value;
-                    t->applyCharFormat(format, which);
+                    applyTextCharFormat(format, which);
                 }
             });
             return true;
@@ -1370,7 +1433,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             // Disabled when there is nothing to offer, which is what the
             // specification asks of it.
             bool any = false;
-            if (caret && Text::featuresAvailable())
+            if (formattable && Text::featuresAvailable())
                 any = !Text::featuresOffered(character.font()).isEmpty();
             b->setEnabled(any);
             if (!any) {
@@ -4421,6 +4484,230 @@ QStringList MainWindow::textFrameTargets() const
             out << id;
     }
     return out;
+}
+
+// ---------------------------------- §9.9: formatting with no caret in it ---
+//
+// JAN-644. §9.9's Style, Font, Size, Fill, Align and Tracking all came off the
+// block §9.9, §9.11 and §9.12 share, and every arm in it started from
+// `text->isActive()` — there is no caret until someone has clicked into the
+// story, so on the one row a person is on *before* they have typed anything
+// the six character controls refused. The missing piece was never the wiring.
+// It was an answer to "what does Font mean with an artistic-text object
+// selected and no caret in it", and `X9`'s answer is that it applies to the
+// whole object. That is a formatting path the build did not have:
+// `TextEditor::applyCharFormat` starts from the caret's selection.
+
+QStringList MainWindow::textStoryTargets() const
+{
+    QStringList out;
+    if (!m_publication)
+        return out;
+    // One entry per story, not per frame: two frames of one chain hold one
+    // story, and a whole-object format has to apply to it once.
+    for (const QString &frameId : textFrameTargets()) {
+        const Doc::PageObject *object = m_publication->object(frameId);
+        if (!object || object->storyId.isEmpty())
+            continue;
+        if (!out.contains(object->storyId))
+            out << object->storyId;
+    }
+    return out;
+}
+
+bool MainWindow::canFormatText() const
+{
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive())
+            return true;
+    }
+    if (!m_publication)
+        return false;
+    // A story, and something in it. The three apply paths below all skip an
+    // empty story, so answering on the target alone would claim a control that
+    // then refuses — the grain JAN-662 settled.
+    for (const QString &storyId : textStoryTargets()) {
+        const Text::Story *story = m_publication->story(storyId);
+        if (story && !story->isEmpty())
+            return true;
+    }
+    return false;
+}
+
+namespace {
+
+/** The whole of @a story, which is what §9.9 formats. */
+Text::Range wholeOf(const Text::Story &story)
+{
+    return Text::Range(story.begin(), story.end());
+}
+
+} // namespace
+
+bool MainWindow::applyTextCharFormat(const Text::CharFormat &format, const QString &what)
+{
+    if (format.isEmpty())
+        return false;
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive()) {
+            text->applyCharFormat(format, what);
+            return true;
+        }
+    }
+    const QStringList stories = textStoryTargets();
+    if (stories.isEmpty() || !m_publication || !m_undo)
+        return false;
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &storyId : stories) {
+        const Text::Story *current = m_publication->story(storyId);
+        if (!current || current->isEmpty())
+            continue;
+        Text::Story copy = *current;
+        copy.applyCharFormat(wholeOf(copy), format);
+        m_publication->setStory(copy);
+        // The same two things `TextEditor::edit` does after a story changes,
+        // and for the same reason: both are part of this edit, so both belong
+        // inside its undo entry.
+        m_publication->applyAutofit(storyId);
+        m_publication->placeAnchoredObjects(storyId);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(what);
+    m_undo->breakMerge();
+    refreshContextToolbar();
+    return true;
+}
+
+bool MainWindow::applyTextParaFormat(const Text::ParaFormat &format, const QString &what)
+{
+    if (format.isEmpty())
+        return false;
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive()) {
+            text->applyParaFormat(format, what);
+            return true;
+        }
+    }
+    const QStringList stories = textStoryTargets();
+    if (stories.isEmpty() || !m_publication || !m_undo)
+        return false;
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &storyId : stories) {
+        const Text::Story *current = m_publication->story(storyId);
+        if (!current || current->isEmpty())
+            continue;
+        Text::Story copy = *current;
+        copy.applyParaFormat(wholeOf(copy), format);
+        m_publication->setStory(copy);
+        m_publication->applyAutofit(storyId);
+        m_publication->placeAnchoredObjects(storyId);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(what);
+    m_undo->breakMerge();
+    refreshContextToolbar();
+    return true;
+}
+
+bool MainWindow::setTextParagraphStyle(const QString &style)
+{
+    if (style.isEmpty())
+        return false;
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive()) {
+            text->setParagraphStyle(style);
+            return true;
+        }
+    }
+    const QStringList stories = textStoryTargets();
+    if (stories.isEmpty() || !m_publication || !m_undo)
+        return false;
+    m_undo->begin();
+    int changed = 0;
+    for (const QString &storyId : stories) {
+        const Text::Story *current = m_publication->story(storyId);
+        if (!current || current->isEmpty())
+            continue;
+        Text::Story copy = *current;
+        copy.setParagraphStyle(wholeOf(copy), style);
+        m_publication->setStory(copy);
+        m_publication->applyAutofit(storyId);
+        m_publication->placeAnchoredObjects(storyId);
+        ++changed;
+    }
+    if (changed == 0) {
+        m_undo->abandon();
+        return false;
+    }
+    m_undo->commit(QStringLiteral("Paragraph Style"));
+    m_undo->breakMerge();
+    refreshContextToolbar();
+    return true;
+}
+
+Text::ResolvedChar MainWindow::shownTextChar() const
+{
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive())
+            return text->resolvedCharFormat();
+    }
+    if (!m_publication)
+        return {};
+    const QStringList stories = textStoryTargets();
+    if (stories.isEmpty())
+        return {};
+    const Text::Story *story = m_publication->story(stories.first());
+    if (!story || story->paragraphs.isEmpty())
+        return {};
+    // The first paragraph's formatting, which is what the Character panel
+    // shows for a selected object and so the one answer the window gives twice.
+    return m_publication->textStyles().resolve(*story, story->paragraphs.first(),
+                                               story->charFormatOf(wholeOf(*story)));
+}
+
+Text::ResolvedPara MainWindow::shownTextPara() const
+{
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive())
+            return text->resolvedParaFormat();
+    }
+    if (!m_publication)
+        return {};
+    const QStringList stories = textStoryTargets();
+    if (stories.isEmpty())
+        return {};
+    const Text::Story *story = m_publication->story(stories.first());
+    if (!story || story->paragraphs.isEmpty())
+        return {};
+    return m_publication->textStyles().resolve(*story, story->paragraphs.first());
+}
+
+QString MainWindow::shownTextStyle() const
+{
+    if (TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr) {
+        if (text->isActive())
+            return text->shownParagraphStyle();
+    }
+    if (!m_publication)
+        return {};
+    const QStringList stories = textStoryTargets();
+    if (stories.isEmpty())
+        return {};
+    const Text::Story *story = m_publication->story(stories.first());
+    if (!story)
+        return {};
+    const QString named = story->styleOf(wholeOf(*story));
+    return named.isEmpty() ? story->baseStyle : named;
 }
 
 // ------------------------------------------------------ OpenType features ---

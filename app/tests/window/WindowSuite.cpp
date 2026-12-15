@@ -119,7 +119,7 @@ int run(int argc, char *argv[])
     // `-functions` is QTestLib's own listing of the cases, and its handler
     // exits(0) as soon as it has printed -- so with a test object per row only
     // the first group would ever be heard from, and the suite would understate
-    // itself by 183 cases. It is answered here instead, in the order the groups
+    // itself by 187 cases. It is answered here instead, in the order the groups
     // run in.
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "-functions") != 0)
@@ -133,7 +133,7 @@ int run(int argc, char *argv[])
 
     // What was asked for, told apart from the options it was asked with. A
     // test-case name that no row group has is the error this suite exists to
-    // make loud -- it is said once, here, rather than by each of the 108 groups
+    // make loud -- it is said once, here, rather than by each of the 111 groups
     // in turn.
     QByteArrayList options;
     QByteArrayList selectors;
