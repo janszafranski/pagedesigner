@@ -156,6 +156,7 @@ private Q_SLOTS:
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
+    void theFrameTextBarsFramePropertiesActOnTheSelectedFrame();
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
@@ -267,6 +268,7 @@ private Q_SLOTS:
     void aQrCodeDrawsItsOwnModulesOnThePage();
     void theImagesPanelAndItsReportSayWhatWillGoWrong();
     void theFourPictureDialogsAreOneUndoEntryEach();
+    void aPictureEditedElsewhereComesBackAsOneUndoEntry();
     void createWithAiPlacesAPictureByBothRoutes();
     void createWithAiWithNoNetworkSaysSoAndChangesNothing();
     void sectionGRendersItsOwnPage();
@@ -2154,6 +2156,130 @@ void TestWindow::theContextToolbarSwapsWithTheTool()
     railButton(&w, QStringLiteral("frame-text"))->click();
     QCOMPARE(bar->windowTitle(),
              UiSpec::contextToolbarFor(QStringLiteral("frame-text"))->title);
+}
+
+void TestWindow::theFrameTextBarsFramePropertiesActOnTheSelectedFrame()
+{
+    // JAN-630, off JAN-617's per-control census. The census read §9.11's nine
+    // frame properties as inert, and the issue's reading was that they are
+    // "plainly just not wired". Six of the nine *are* wired — they take
+    // `textFrameTargets()`, which is empty when the census measures with the
+    // tool picked and nothing selected, so they are disabled for want of a
+    // target rather than for want of code. This test holds both halves of
+    // that: the six do their work once there is a frame, and the three that
+    // genuinely had no arm — Vertical Alignment, Rotation and Convert to
+    // Table — now have one.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    const QString frame = p->addTextFrame(QRectF(60, 60, 300, 200));
+    QVERIFY(!frame.isEmpty());
+
+    // §9.11 is the tool's row: it stays up with a frame selected, because the
+    // per-selection rows are the Pointer's. So "the frame-text tool with a
+    // frame selected" is a state this bar is really shown in.
+    chooseTool(&w, QStringLiteral("frame-text"));
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("frame-text"))->title);
+
+    const auto widgetFor = [&](const QString &label) {
+        return bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+    };
+
+    // The nine the census named, all live with a frame to act on. Next and
+    // Previous Frame are left out here and checked below: they are live only
+    // when the chain actually has a frame to step to, which is their own
+    // condition rather than this one.
+    for (const QString &label :
+         {QStringLiteral("Columns"), QStringLiteral("Gutter"),
+          QStringLiteral("Frame Inset"), QStringLiteral("Balance Columns"),
+          QStringLiteral("Vertical Alignment"), QStringLiteral("Rotation"),
+          QStringLiteral("Convert to Table")}) {
+        QWidget *widget = widgetFor(label);
+        QVERIFY2(widget, qPrintable(label));
+        QVERIFY2(widget->isEnabled(), qPrintable(label));
+    }
+
+    // --- the three that had no arm at all --------------------------------
+
+    // Rotation: the frame's own, through the same `rotateObjects` §9.2's spin
+    // uses. `editingFinished`, like every other spin box on these bars.
+    auto *rotation = qobject_cast<QDoubleSpinBox *>(widgetFor(QStringLiteral("Rotation")));
+    QVERIFY(rotation);
+    QVERIFY(rotation->isEnabled());
+    QCOMPARE(qRound(rotation->value()), 0);
+    rotation->setValue(30);
+    Q_EMIT rotation->editingFinished();
+    QApplication::processEvents();
+    QCOMPARE(qRound(p->object(frame)->rotation), 30);
+
+    // Vertical Alignment: a `radio` of four, so one button that cycles, the
+    // way §9.12's Align does. Top is where a new frame starts.
+    QCOMPARE(p->object(frame)->style.verticalAlign, Text::VerticalAlign::Top);
+    for (Text::VerticalAlign expected : {Text::VerticalAlign::Centre, Text::VerticalAlign::Bottom,
+                                         Text::VerticalAlign::Justify, Text::VerticalAlign::Top}) {
+        auto *valign = qobject_cast<QToolButton *>(widgetFor(QStringLiteral("Vertical Alignment")));
+        QVERIFY2(valign && valign->isEnabled(), "the cycle rebuilds the bar it is on");
+        valign->click();
+        QApplication::processEvents();
+        QCOMPARE(p->object(frame)->style.verticalAlign, expected);
+    }
+    // And each step is one undo step, not four — the loop above went all the
+    // way round, so undoing the last one lands on Justify.
+    w.undoStack()->undo();
+    QCOMPARE(p->object(frame)->style.verticalAlign, Text::VerticalAlign::Justify);
+    // Undo restores the selection it was made with, so the row is still the
+    // selected frame's and the controls below have a target.
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+
+    // --- the six that were wired all along -------------------------------
+    auto *columns = qobject_cast<QDoubleSpinBox *>(widgetFor(QStringLiteral("Columns")));
+    QVERIFY(columns);
+    QCOMPARE(columns->decimals(), 0);
+    columns->setValue(3);
+    QApplication::processEvents();
+    QCOMPARE(p->object(frame)->style.columns, 3);
+
+    auto *gutter = qobject_cast<QDoubleSpinBox *>(widgetFor(QStringLiteral("Gutter")));
+    QVERIFY(gutter);
+    gutter->setValue(18);
+    QApplication::processEvents();
+    QCOMPARE(qRound(p->object(frame)->style.columnGap), 18);
+
+    auto *inset = qobject_cast<QDoubleSpinBox *>(widgetFor(QStringLiteral("Frame Inset")));
+    QVERIFY(inset);
+    inset->setValue(6);
+    QApplication::processEvents();
+    QCOMPARE(qRound(p->object(frame)->style.inset), 6);
+
+    auto *balance = qobject_cast<QToolButton *>(widgetFor(QStringLiteral("Balance Columns")));
+    QVERIFY(balance);
+    QVERIFY(balance->isCheckable());
+    QVERIFY(!p->object(frame)->balanceColumns);
+    balance->click();
+    QApplication::processEvents();
+    QVERIFY(p->object(frame)->balanceColumns);
+
+    // Next and Previous Frame: dead with nothing to step to, live once the
+    // frame is in a chain, which is the condition they are written with.
+    QVERIFY(!widgetFor(QStringLiteral("Next Frame"))->isEnabled());
+    const QString second = p->addTextFrame(QRectF(400, 60, 300, 200));
+    QVERIFY(!second.isEmpty());
+    w.canvas()->setSelection({frame, second});
+    QApplication::processEvents();
+    if (QAction *link = w.action(QStringLiteral("text.link-frames")))
+        link->trigger();
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(p->nextFrame(frame), second);
+    QVERIFY(widgetFor(QStringLiteral("Next Frame"))->isEnabled());
 }
 
 void TestWindow::theContextToolbarSwapsWithTheSelection()
@@ -8157,6 +8283,99 @@ void TestWindow::theFourPictureDialogsAreOneUndoEntryEach()
         QVERIFY(code->qr.code().isValid());
         QVERIFY(w.publication()->toJson() != before);
     }
+}
+
+void TestWindow::aPictureEditedElsewhereComesBackAsOneUndoEntry()
+{
+    // Edit in PAINTcanvas — audit gap G8 — driven at the operation rather than
+    // at the button, because the window's own route starts another application
+    // and a test suite must not. What is worth pinning is what happens to the
+    // document: one named undo entry, the pan and zoom kept, and an embedded
+    // picture that comes back embedded instead of leaving the publication
+    // linked to a file in a temporary folder.
+    const QString action = QStringLiteral("edit.edit-in-paintcanvas");
+    const QString linkedPath = testPicture(QStringLiteral("edit-linked.png"), 200, 200);
+    QVERIFY(!linkedPath.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // It is in the menu, it is wired, and it asks for a picture first — the
+    // same three things §9.17's other two Edit-in items are held to.
+    QVERIFY2(w.action(action), "Edit ▸ Edit in PAINTcanvas… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY(!w.action(action)->isEnabled());
+
+    const QString linked = scene.picture(linkedPath, QRectF(100, 100, 144, 144));
+    QVERIFY(!linked.isEmpty());
+    w.canvas()->setSelection({linked});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+
+    // A pan and a zoom, so that what the round trip must not throw away is on
+    // the object before it goes out.
+    {
+        PageObject edited = *w.publication()->object(linked);
+        edited.picture.zoom = 1.4;
+        edited.picture.pan = QPointF(6, -4);
+        w.publication()->updateObject(edited);
+    }
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    // The editor saves: a different picture, at the same path, at a new size.
+    QImage repainted(300, 300, QImage::Format_ARGB32);
+    repainted.fill(QColor(12, 34, 56));
+    QVERIFY(repainted.save(linkedPath));
+
+    QVERIFY(w.reimportEditedPicture(linked, linkedPath, false));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *after = w.publication()->object(linked);
+    QVERIFY(after);
+    QCOMPARE(after->picture.pixelWidth, 300);
+    QCOMPARE(after->picture.pixelHeight, 300);
+    QVERIFY(!after->picture.isEmbedded());
+    QCOMPARE(after->picture.zoom, 1.4);
+    QCOMPARE(after->picture.pan, QPointF(6, -4));
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+
+    // An embedded picture goes out to a file and comes back **embedded**: the
+    // publication keeps the bytes, and `source` is an asset key and not the
+    // courier's path.
+    const QString embeddedPath = testPicture(QStringLiteral("edit-embedded.png"), 160, 160);
+    QVERIFY(!embeddedPath.isEmpty());
+    const QString embedded =
+        w.publication()->placePicture(QRectF(320, 320, 120, 120), embeddedPath, true);
+    QVERIFY(!embedded.isEmpty());
+    QVERIFY(w.publication()->object(embedded)->picture.isEmbedded());
+    w.undoStack()->clear();
+
+    const QString courier = m_dir.filePath(QStringLiteral("edit-courier.png"));
+    QImage saved(220, 110, QImage::Format_ARGB32);
+    saved.fill(QColor(200, 30, 90));
+    QVERIFY(saved.save(courier));
+
+    QVERIFY(w.reimportEditedPicture(embedded, courier, true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *back = w.publication()->object(embedded);
+    QVERIFY(back);
+    QVERIFY2(back->picture.isEmbedded(), "an embedded picture must not come back linked");
+    QVERIFY2(back->source.startsWith(QStringLiteral("asset:")), qPrintable(back->source));
+    QCOMPARE(back->picture.pixelWidth, 220);
+    QCOMPARE(back->picture.pixelHeight, 110);
+
+    // And a file that is not there changes nothing and pushes nothing: an
+    // editor that was closed without saving is not an edit.
+    const QJsonObject unchanged = w.publication()->toJson();
+    QVERIFY(!w.reimportEditedPicture(embedded, m_dir.filePath(QStringLiteral("gone.png")),
+                                     true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QVERIFY(w.publication()->toJson() == unchanged);
 }
 
 namespace {

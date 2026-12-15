@@ -415,7 +415,7 @@ generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
-| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 409 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 410 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
 | the specification, `app/src/asset/`, `app/src/app/` | `guidegen` | `docs/guide/` — the User Guide and the Quick Start, HTML and PDF |
@@ -527,6 +527,34 @@ hand — a claim the audit verifies rather than believes. A work product's own
 `status` field is never trusted; `status: "merged"` on a head that is not an
 ancestor is the exact lie being looked for.
 
+An answer is only as good as the repository it was asked of. That comes from
+the work product's `url`, an `owner/repo#ref` `externalId`, its own
+`metadata.repository`, or a sibling work product naming one of those — and only
+as a last resort from the checkout of the project the card is filed in, which
+is the one pure guess of the five. A card can be filed in this project because
+this is where the agents' tooling lives while its branch is in another
+repository, and then the wrong remote can only answer "the ref has gone
+missing", which reads as stranded work rather than as a misdirected question.
+Eight work products across seven cards were being asked of the wrong remote, or
+of none, until `metadata.repository` was read (JAN-609, JAN-618). Any verdict
+but `landed` now names where the repository came from, and
+`ctest -R merge-audit-repo` holds the order.
+
+The ref it asks about is ranked the same way and had the same hole one field
+over: with `externalId` null the audit read no ref at all, and seven products on
+six cards whose branch or sha is recorded only in `metadata` reported "no
+checkable GitHub repo/ref" — a gap in the audit printed as a gap in the record.
+A ref now comes from `url`, from an `owner/repo#ref` or `owner/repo@ref`
+`externalId`, from a `metadata.url`, and then from the field metadata uses for
+that kind of product: `number` for a pull request, `branch` for a branch, a sha
+for a commit. Six of the seven became verified verdicts, all `landed`
+(JAN-625). A **`commit` never takes a branch name for a ref**, however plainly
+one is recorded — 52 of them record `metadata.branch` — because
+`commits/master` answers about the tip of master, which is an ancestor of the
+default branch by construction, and would report an unpushed commit as landed.
+That is the one way this tool could be worse than not running it, so it is a
+test case rather than a comment.
+
 **The rule it exists to enforce:** a card whose work sits in an unmerged branch
 or an open pull request is `in_review`, not `done`. The pull request *is* the
 review. `done` means a person can run it.
@@ -619,7 +647,7 @@ just-a-pagedesigner/
 │                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
-│   └── icons/            409 generated SVGs, sprite, index, .qrc   (P0)
+│   └── icons/            410 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)
