@@ -1,0 +1,62 @@
+# Building just a... PAGEdesigner on this machine
+
+This tree is built on **one desktop that a person also uses**: 8 cores, 15.9 GB
+RAM, shared with the browser, the Paperclip server and an embedded Postgres.
+It is **memory-bound, not CPU-bound** — one `cc1plus` translation unit in this
+project was measured at **998 MB**, so `-j8` is up to 8 GB for a single build.
+The box does not refuse that; it goes to swap, and then it *fabricates evidence*
+(a 2.7 s `tst_theme` case has timed out at 312 s and read as a theme regression).
+
+So the commands in `CMakeLists.txt` — `cmake --build build`, `ctest --test-dir
+build` — are correct about *what* to run and must not be run bare. Route them
+through the machine-wide guard:
+
+```bash
+SKILLDIR=/home/jan/.paperclip/instances/default/skills/e09016e9-2b96-4f9b-896a-4228c50f893c/machine-capacity-and-measurement-trust
+
+cmake -S . -B build                                            # configure: no compiling, fine bare
+bash "$SKILLDIR/guarded-build.sh" build                        # the app, assets/icons/ and spec/*.json
+bash "$SKILLDIR/guarded-build.sh" --cmd ctest --test-dir build
+```
+
+`bash <path>`, not the path alone: the files are mode `0644`, so executing them
+directly is exit **126**. And put **only the path** in the variable — the common
+agent shell is zsh, which does not word-split an unquoted expansion, so
+`GUARD="bash $SKILLDIR/guarded-build.sh"; $GUARD …` is parsed as a single
+command *name* and dies at exit **127 before the guard is ever reached**.
+
+## The rules the guard enforces, and why they are not negotiable
+
+1. **One compile at a time, machine-wide.** The guard holds a single `flock` on
+   `/var/tmp/paperclip-build.lock` for the whole build.
+2. **`-j2`.** The guard exports `CMAKE_BUILD_PARALLEL_LEVEL=2` and
+   `MAKEFLAGS=-j2` and hands `ninja` a one-token GNU make jobserver, because
+   `ninja` reads neither variable and otherwise runs `nproc + 2` = 10 jobs here.
+   **Do not set these by hand — the guard supplies them.** `-j8`, bare `-j`,
+   bare `--parallel` and `-j$(nproc)` are *refused* with exit **64**.
+3. **It waits for the box to be fit before taking the lock**, so a queued build
+   is the design and not a hang. `bash "$SKILLDIR/box-fit.sh" --builders` says
+   who is compiling and who holds the lock.
+
+## Three things that look like compliance and are not
+
+- **`flock app/build.lock …` is not a lock.** The path is inside the worktree,
+  so every worktree gets its own inode and every run takes its own lock —
+  measured at four concurrent `cmake --build` and eight `cc1plus`. The lock has
+  to live outside every worktree, hence `/var/tmp`.
+- **`docker run` does not take the lock either**, for the same reason: the lock
+  is a host path and the container has its own filesystem. Use
+  `guarded-build.sh --docker`, which locks on the host and passes
+  `--cpuset-cpus=0,1` in.
+- **`pgrep -c cc1plus` is a check, not a reservation.** Two runs checking in the
+  same second both see 0 and both start. Take the lock.
+
+## If the guard appears to be missing
+
+An exit **127** naming `guarded-build.sh` or `box-fit.sh` is almost always the
+command-in-a-variable trap above, not an absent guard. Re-run as
+`bash "$SKILLDIR/<file>"`; `ls "$SKILLDIR"` settles it in one call.
+**Never answer a 127 by falling back to a bare `cmake --build`** — that is the
+precise bypass this file exists to prevent, and because it never enters the
+guard it leaves no trace for the next measurement to find. If the guard is
+genuinely gone, stop and say so rather than building around it.

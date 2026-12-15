@@ -88,6 +88,18 @@ struct Preferences
      *  line of the JAN-279 table that answers itself. */
     QString myTemplatesFolder;
 
+    /** The command **Edit in PAINTcanvas** hands a picture to. Empty means
+     *  the collection's own PAINTcanvas, which is what empty means in the
+     *  Python app too.
+     *
+     *  Read and written as `imagePainterCmd`, the Python app's own key
+     *  (`pagecreator.py:18129`, read `12478`) — *not* renamed, unlike the
+     *  five keys `Migrate::fromPython()` carries across. Both applications
+     *  are `QSettings("justapagecreator", "PAGEdesigner")` and so share one
+     *  file, which means reading the same name **is** the migration: there is
+     *  nothing to copy (docs/PYTHON-GAP-AUDIT.md §3.1, JAN-356). */
+    QString pictureEditorCommand;
+
     // --- Saving ----------------------------------------------------------
     bool autosave = true;
     /** Minutes between autosaves. §14.26's "autosave interval". */
