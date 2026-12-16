@@ -33,6 +33,7 @@
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
+#include "StoryEditor.h"
 #include "StudioDock.h"
 
 #include <QAction>
@@ -769,7 +770,9 @@ void MainWindow::refreshContextToolbar()
                 }
                 QWidget *w = widgetForControl(c, m_contextBar);
                 w->setObjectName(QStringLiteral("context:%1").arg(c.label));
-                if (!wireContextControl(row->id, c.label, w))
+                const bool wired = wireContextControl(row->id, c.label, w);
+                noteContextControl(row->id, c.label, wired);
+                if (!wired)
                     w->setEnabled(false);
                 m_contextBar->addWidget(w);
             }
@@ -838,6 +841,15 @@ void MainWindow::refreshContextToolbar()
                      && (one->type == Doc::ObjectType::Picture
                          || one->type == Doc::ObjectType::Pdf))
                 id = QStringLiteral("picture");
+            // §9.10, the other half of its own intro: the row is for "the
+            // three path-text tools *and* for a text object with a path
+            // applied". The three tools are not on the rail, so the applied
+            // path is the only thing that can bring the row up — and the path
+            // is the object's own property, which makes this a selection
+            // state like the six above it. With a caret in the text §9.12's
+            // bar wins, which the isEditingText() test has already settled.
+            else if (one && Doc::isTextual(one->type) && one->path.isOn())
+                id = QStringLiteral("path-text");
             else
                 id = QStringLiteral("pointer-one-object-selected");
         } else {
@@ -860,7 +872,9 @@ void MainWindow::refreshContextToolbar()
         w->setObjectName(QStringLiteral("context:%1").arg(c.label));
         // Wired per phase, as each section is built: a control with nothing
         // behind it is shown and disabled rather than present and inert.
-        if (!wireContextControl(row->id, c.label, w))
+        const bool wired = wireContextControl(row->id, c.label, w);
+        noteContextControl(row->id, c.label, wired);
+        if (!wired)
             w->setEnabled(false);
         m_contextBar->addWidget(w);
     }
@@ -871,6 +885,85 @@ void MainWindow::refreshContextToolbar()
     // exists rather than as each is built.
     if (row->id == QLatin1String("hyperlink"))
         refreshHyperlinkBar();
+}
+
+void MainWindow::noteContextControl(const QString &rowId, const QString &label, bool wired)
+{
+    m_contextBuilt.insert(rowId);
+    if (wired)
+        m_contextClaimed[rowId].insert(label);
+}
+
+QStringList MainWindow::contextRowsBuilt() const
+{
+    QStringList out;
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars()) {
+        if (m_contextBuilt.contains(row.id))
+            out << row.id;
+    }
+    return out;
+}
+
+QStringList MainWindow::contextInertLabels(const QString &rowId) const
+{
+    const UiSpec::ContextToolbar *row = UiSpec::contextToolbarFor(rowId);
+    if (!row)
+        return {};
+    const QSet<QString> claimed = m_contextClaimed.value(rowId);
+    QStringList out;
+    for (const UiSpec::Control &c : row->controls) {
+        if (!c.separator && !claimed.contains(c.label) && !out.contains(c.label))
+            out << c.label;
+    }
+    return out;
+}
+
+bool MainWindow::wireGallery(QWidget *widget, const QVector<QPair<QString, QString>> &entries,
+                             const std::function<QString()> &current,
+                             const std::function<void(const QString &)> &chose)
+{
+    auto *list = qobject_cast<QListWidget *>(widget);
+    if (!list || entries.isEmpty())
+        return false;
+    // A strip rather than the 80-tall column `widgetForControl` leaves a
+    // gallery at: the context bar is 32px (§2's region height), so a gallery
+    // that keeps the default flow is one the person can see one row of.
+    list->setViewMode(QListView::ListMode);
+    list->setFlow(QListView::LeftToRight);
+    list->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    const QString selected = current();
+    for (const QPair<QString, QString> &entry : entries) {
+        auto *item = new QListWidgetItem(entry.first, list);
+        item->setData(Qt::UserRole, entry.second);
+        if (entry.second == selected)
+            list->setCurrentItem(item);
+    }
+    // Clicked as well as activated: a gallery is picked from with one click,
+    // and `itemActivated` alone is a double-click on this style.
+    //
+    // Both of them fire for one double-click, though, so an entry that the
+    // model already holds is dropped — otherwise one double-click on a gallery
+    // entry is two identical undo entries for a single gesture. That also
+    // makes picking the entry already picked do nothing, the way Publication
+    // Scale's arm returns early when the scale has not moved.
+    //
+    // Read back through @a current at each click rather than remembered from
+    // the last one: nothing rebuilds the context bar on undo —
+    // `UndoStack::stateChanged` reaches `refreshEditActions` and no further —
+    // so a gallery that remembered what it last applied would refuse to apply
+    // it again after the person undid it, which is the same silently dead
+    // control this issue is about.
+    const auto take = [current, chose](QListWidgetItem *item) {
+        const QString id = item->data(Qt::UserRole).toString();
+        if (id == current())
+            return;
+        chose(id);
+    };
+    connect(list, &QListWidget::itemClicked, this, take);
+    connect(list, &QListWidget::itemActivated, this, take);
+    return true;
 }
 
 bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
@@ -1051,6 +1144,40 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 Text::CharFormat format;
                 format.colour = Ink::Colour::fromQColor(chosen);
                 t->applyCharFormat(format, QStringLiteral("Text Colour"));
+            });
+            return true;
+        }
+        // §9.12 control 10, the second of the row's two swatches (JAN-628).
+        // `Text::CharFormat::highlight` is carried through the styles, the
+        // colour census and Render.cpp's fill behind the run already; what was
+        // missing was any way to set it, because the row had no swatch arm.
+        if (label == QLatin1String("Highlight")) {
+            QToolButton *b = asButton();
+            if (!b || !caret)
+                return false;
+            // A swatch shows the colour it holds, so the button is painted
+            // with the highlight the caret is in rather than left blank.
+            if (character.highlight.isSet()) {
+                const int side = Tokens::px(QStringLiteral("icon"), 16);
+                QPixmap sample(side, side);
+                sample.fill(Ink::display(character.highlight, m_publication->inkContext()));
+                b->setIcon(QIcon(sample));
+                b->setIconSize(QSize(side, side));
+            }
+            connect(b, &QToolButton::clicked, this, [this] {
+                TextEditor *t = m_canvas->textEditor();
+                if (!t || !t->isActive())
+                    return;
+                const Ink::Colour was = t->resolvedCharFormat().highlight;
+                const QColor chosen = QColorDialog::getColor(
+                    was.isSet() ? Ink::display(was, m_publication->inkContext()) : Qt::yellow,
+                    this, QStringLiteral("Highlight"));
+                if (!chosen.isValid())
+                    return;
+                Text::CharFormat format;
+                format.highlight = Ink::Colour::fromQColor(chosen);
+                t->applyCharFormat(format, QStringLiteral("Highlight"));
+                refreshContextToolbar();
             });
             return true;
         }
@@ -1257,7 +1384,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Spell Check"))
             return button([this] { TextDialogs::spellCheck(this, m_canvas); });
         if (label == QLatin1String("Edit Story"))
-            return button([this] { TextDialogs::editStory(this, m_canvas); });
+            return button([this] { editStory(); });
         if (label == QLatin1String("Text Wrap")) {
             return button([this] {
                 TextDialogs::textWrap(this, m_publication, m_undo, m_canvas->selection());
@@ -1507,6 +1634,75 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             return optionToggle(QStringLiteral("snapping"));
         if (label == QLatin1String("Master Pages")) {
             return button([this] { showPanel(m_panels.value(QStringLiteral("pages"))); });
+        }
+        // §9.1 control 14 (JAN-628): the publication half of §14.12 is the
+        // Publication Setup dialog's, so this is the application half on its
+        // own, which is what Insert ▸ User Detail reads.
+        if (label == QLatin1String("Set User Details"))
+            return button([this] { AppDialogs::userDetails(this); });
+        // §9.1 control 6 (JAN-628). The model keeps a ratio — 1.0 full size,
+        // 0.02 a 1:50 plan — and the control names it the way a drawing names
+        // it, so the list is the seven §9.1 gives plus whatever the
+        // publication is already at.
+        if (label == QLatin1String("Publication Scale")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            c->setEditable(true);
+            for (int denominator : {1, 2, 5, 10, 20, 50, 100})
+                c->addItem(QStringLiteral("1:%1").arg(denominator), 1.0 / denominator);
+            const double scale = m_publication->scale();
+            const int at = c->findData(scale);
+            if (at >= 0)
+                c->setCurrentIndex(at);
+            else
+                c->setCurrentText(QStringLiteral("1:%1").arg(1.0 / scale, 0, 'g', 4));
+            const auto take = [this, c] {
+                // Typed or picked, the text is what is read: "1:50", "50" and
+                // "0.02" all name the same scale, because a person reaching
+                // for this control has a ratio in mind and not a multiplier.
+                const QString typed = c->currentText().trimmed();
+                const int colon = typed.indexOf(QLatin1Char(':'));
+                bool ok = false;
+                const double denominator =
+                    (colon >= 0 ? typed.mid(colon + 1) : typed).trimmed().toDouble(&ok);
+                if (!ok || denominator <= 0)
+                    return;
+                const double scale = denominator <= 1.0 ? denominator : 1.0 / denominator;
+                if (qFuzzyCompare(scale, m_publication->scale()))
+                    return;
+                m_undo->begin();
+                m_publication->setScale(scale);
+                m_undo->commit(QStringLiteral("Publication Scale"));
+                m_undo->breakMerge();
+                refreshStatusBar();
+            };
+            connect(c, &QComboBox::activated, this, take);
+            connect(c->lineEdit(), &QLineEdit::editingFinished, this, take);
+            return true;
+        }
+        // §9.1 control 15 (JAN-628): the installed schemes, with the
+        // publication's own picked out. Applying one both sets the scheme —
+        // which repaints every object holding a scheme number — and matches
+        // the colours a publication built from scratch is already using, which
+        // is the half of `X9` p. 100 that makes the control worth having on a
+        // publication that came from no template.
+        if (label == QLatin1String("Colour Scheme")) {
+            QVector<QPair<QString, QString>> entries;
+            for (const Ink::Scheme &scheme : Ink::presetSchemes())
+                entries.append({scheme.name, scheme.id});
+            return wireGallery(widget, entries,
+                               [this] { return m_publication->scheme().id; },
+                               [this](const QString &id) {
+                                   const Ink::Scheme scheme = Ink::presetScheme(id);
+                                   if (scheme.isEmpty())
+                                       return;
+                                   m_undo->begin();
+                                   m_publication->applySchemeToExistingColours(scheme);
+                                   m_publication->setScheme(scheme);
+                                   m_undo->commit(QStringLiteral("Colour Scheme"));
+                                   m_undo->breakMerge();
+                               });
         }
         if (label == QLatin1String("Paper Size")) {
             QComboBox *c = asCombo();
@@ -1923,12 +2119,22 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
-    // --- §9.7, the Zoom tool's bar ----------------------------------------
+    // --- §9.6's Pan bar and §9.7's Zoom bar -------------------------------
     // Every control here is the View menu's own command, so the bar and the
     // menu are one set of commands rather than two that can disagree. The
     // Multi-page View split button is the one with no single menu item behind
     // it: it drops down the five the menu has.
-    if (rowId == QLatin1String("zoom")) {
+    //
+    // Both rows are wired from one block because four of §9.6's five controls
+    // *are* §9.7's — Zoom, Fit Page, Fit Page Width and Fit Spread — and until
+    // JAN-627 this condition named `zoom` alone, so the same four were live
+    // under the Zoom tool and dead under Pan. Pan then fell through to
+    // `wireContentControl` and `wireObjectControl`, neither of which claims a
+    // navigation control, and `refreshContextToolbar` disabled all five: a
+    // person who picked the tool for moving around a large page got a row of
+    // greyed navigation controls. Go to Page is the one control that is Pan's
+    // own.
+    if (rowId == QLatin1String("pan") || rowId == QLatin1String("zoom")) {
         static const QHash<QString, QString> kZoomActions = {
             {QStringLiteral("Zoom Out"), QStringLiteral("view.zoom-out")},
             {QStringLiteral("Zoom In"), QStringLiteral("view.zoom-in")},
@@ -1955,6 +2161,32 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             };
             connect(c, &QComboBox::activated, this, take);
             connect(c->lineEdit(), &QLineEdit::returnPressed, this, take);
+            return true;
+        }
+        // §9.6 row 5, "1 … page count", default 1. The status bar's own page
+        // field is the same command (`setCurrentPageIndex`), and this one is
+        // built from the publication each time the bar is because
+        // `currentPageChanged` already rebuilds the context toolbar — so there
+        // is nothing to keep in step, only something to read.
+        //
+        // That rebuild is also why the page change is queued. Setting the index
+        // emits `currentPageChanged`, which calls `refreshContextToolbar`,
+        // which calls `m_contextBar->clear()` — and that deletes this very spin
+        // box while it is still inside its own `valueChanged`. Same hazard and
+        // same answer as Path ▸ None above.
+        if (label == QLatin1String("Go to Page")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setDecimals(0);
+            s->setRange(1, qMax(1, m_publication->pageCount()));
+            s->setValue(m_publication->currentPageIndex() + 1);
+            connect(s, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+                const int index = int(qRound(value)) - 1;
+                QMetaObject::invokeMethod(
+                    this, [this, index] { m_publication->setCurrentPageIndex(index); },
+                    Qt::QueuedConnection);
+            });
             return true;
         }
         if (const QString id = kZoomActions.value(label); !id.isEmpty()) {
@@ -2545,6 +2777,11 @@ void MainWindow::buildBottomDock()
             } else if (name == QLatin1String("Charts")) {
                 m_chartsPanel = new ChartsPanel(tabs);
                 built = m_chartsPanel;
+            } else if (name == QLatin1String("Story")) {
+                m_storyPanel = new StoryPanel(tabs);
+                connect(m_storyPanel, &StoryPanel::openRequested, this,
+                        [this](const QString &, const Text::Caret &) { editStory(); });
+                built = m_storyPanel;
             }
             if (!built) {
                 // A panel no phase has built yet: the specified controls,
@@ -4205,6 +4442,50 @@ int MainWindow::fillWithPlaceholderText()
     return filled;
 }
 
+StoryEditorWindow *MainWindow::storyEditorWindow() const
+{
+    // Out of line, and it has to be: `QPointer<T>::operator T*` instantiates a
+    // `static_cast` that needs the whole type, and the other five translation
+    // units that include this header have no reason to see StoryEditor.h.
+    return m_storyEditor;
+}
+
+StoryEditorWindow *MainWindow::editStory()
+{
+    if (!m_publication || !m_canvas)
+        return nullptr;
+
+    // Which story, in the order a person means it: the caret says which story,
+    // a selected frame only says which frame. Same precedence §8 gives the
+    // context toolbars, and the same precedence the Story panel reads.
+    QString storyId;
+    Text::Caret at;
+    if (TextEditor *text = m_canvas->textEditor(); text && text->isActive()) {
+        storyId = text->storyId();
+        at = text->caret();
+    } else {
+        for (const QString &id : m_canvas->selection()) {
+            const Doc::PageObject *object = m_publication->object(id);
+            if (object && !object->storyId.isEmpty() && m_publication->story(object->storyId)) {
+                storyId = object->storyId;
+                break;
+            }
+        }
+    }
+    if (storyId.isEmpty()) {
+        showHint(QStringLiteral("Select a text frame, or put the caret in some text, then "
+                                "Edit Story."));
+        return nullptr;
+    }
+
+    if (!m_storyEditor) {
+        m_storyEditor = new StoryEditorWindow(this);
+        m_storyEditor->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_storyEditor->open(m_publication, m_undo, storyId, at);
+    return m_storyEditor;
+}
+
 int MainWindow::linkSelectedFrames()
 {
     if (!m_publication || !m_undo || !m_canvas)
@@ -4647,6 +4928,13 @@ void MainWindow::connectTextActions()
             m_undo->commit(QStringLiteral("Text on a Path"));
             m_undo->breakMerge();
             refreshTextActions();
+            // Applying or removing the path is what moves the selection
+            // between §9.2's row and §9.10's, so the bar has to be rebuilt —
+            // queued, because §9.10's own Path - None is one of the things
+            // that gets here and clearing the bar deletes the button that is
+            // still inside its own clicked().
+            QMetaObject::invokeMethod(
+                this, [this] { refreshContextToolbar(); }, Qt::QueuedConnection);
         });
     }
 
@@ -4666,7 +4954,7 @@ void MainWindow::connectTextActions()
     wire(QStringLiteral("text.word-count"), [this] { TextDialogs::wordCount(this, m_canvas); });
     wire(QStringLiteral("text.fill-with-placeholder-text"),
          [this] { fillWithPlaceholderText(); });
-    wire(QStringLiteral("text.edit-story"), [this] { TextDialogs::editStory(this, m_canvas); });
+    wire(QStringLiteral("text.edit-story"), [this] { editStory(); });
 
     // Spell as You Type is a toggle, and it is the Text menu's rather than
     // the View menu's: it changes what is checked, not what is drawn.
@@ -4797,7 +5085,7 @@ void MainWindow::connectTextActions()
         // search state that could disagree with the first.
         TextDialogs::findAndReplace(this, m_canvas);
     });
-    wire(QStringLiteral("edit.edit-story"), [this] { TextDialogs::editStory(this, m_canvas); });
+    wire(QStringLiteral("edit.edit-story"), [this] { editStory(); });
 
     // The clipboard, with a caret in text, is the text's clipboard.
     for (const QString &id : {QStringLiteral("edit.cut"), QStringLiteral("edit.copy"),
@@ -5021,7 +5309,7 @@ void MainWindow::refreshTextActions()
         "format.align-left", "format.align-centre", "format.align-right", "format.justify",
         "format.case.sentence", "format.case.lower", "format.case.upper", "format.case.title",
         "format.case.toggle", "format.case.small-caps", "text.lock-to-baseline",
-        "text.hyphenation", "text.edit-story", "edit.edit-story",
+        "text.hyphenation",
         "insert.special-character.em-dash", "insert.special-character.en-dash",
         "insert.special-character.non-breaking-space",
         "insert.special-character.non-breaking-hyphen",
@@ -5041,6 +5329,13 @@ void MainWindow::refreshTextActions()
         "text.path-text.none", "text.path-text.straight", "text.path-text.top-circle",
         "text.path-text.bottom-circle", "text.path-text.freehand", "text.path-text.curved",
         "text.unlink-frame", "text.fill-with-placeholder-text", "insert.placeholder-text",
+        // §14.5 is "opened from §9.11, Edit ▸ Edit Story", and §9.11 is a
+        // *selection* row — its Edit Story control is `selectionOnly`. So a
+        // selected text frame is enough, and requiring a caret (which these two
+        // did until JAN-683) made the menu disagree with the specification and
+        // with the button beside it. `textFrameTargets()` reads the caret first
+        // and falls back to the selection, which is the same order again.
+        "text.edit-story", "edit.edit-story",
     };
     for (const char *id : needFrame)
         if (QAction *a = m_actions.value(QString::fromLatin1(id)))
@@ -5202,6 +5497,8 @@ void MainWindow::adopt(Doc::Publication *publication)
         m_chartsPanel->setCanvas(m_canvas);
         m_chartsPanel->setPublication(m_publication, m_undo);
     }
+    if (m_storyPanel)
+        m_storyPanel->follow(m_canvas);
     for (TextPanel *panel : {static_cast<TextPanel *>(m_characterPanel),
                              static_cast<TextPanel *>(m_paragraphPanel),
                              static_cast<TextPanel *>(m_textStylesPanel),

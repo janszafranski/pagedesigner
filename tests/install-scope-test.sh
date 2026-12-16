@@ -57,7 +57,27 @@ printf 'a\n' > copied/deep/two
 printf 'a\n' > not-copied/three
 printf 'a\n' > root-file
 git add -A
-git -c user.email=t@example.invalid -c user.name=t commit -qm 'one'
+# Committed with the real git binary rather than whatever `git` resolves to.
+#
+# On an agent run a GitHub credential shim sits first on PATH. It *deletes*
+# GIT_AUTHOR_*/GIT_COMMITTER_*/GIT_CONFIG_* from its child's environment and
+# then sets the four ident variables to the empty string, refilling them only
+# when the identity broker answers `available`. So when it answers `unavailable`
+# there is no way to get an ident through it: not `-c user.name`, which an empty
+# env ident outranks, and not GIT_AUTHOR_NAME in this script, which is deleted
+# before git sees it. This case therefore failed with `fatal: empty ident name
+# (for <>) not allowed` on every agent run, whatever the guard under test did
+# (JAN-430, JAN-514).
+#
+# Going straight to the binary is right here rather than a dodge: the shim is
+# there to steer credentials for operations that talk to GitHub, and this
+# fixture is hermetic — a scratch repository created four lines up, with no
+# remote, no network, and an unroutable `.invalid` author. There is nothing for
+# it to steer.
+GIT_REAL=$(PATH=/usr/bin:/bin command -v git)
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    "$GIT_REAL" commit -qm 'one'
 
 SCOPE='copied
 root-file'

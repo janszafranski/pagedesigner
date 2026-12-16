@@ -23,7 +23,8 @@ using Doc::Snap::Source;
 
 namespace {
 
-/** The zoom stops Ctrl+plus and the status bar's slider step through. */
+/** The zoom stops Ctrl+plus, the wheel and the status bar's slider step
+ *  through. */
 const double kZoomStops[] = {0.05,  0.1,  0.125, 0.25, 0.333, 0.5,  0.667,
                              0.75,  1.0,  1.25,  1.5,  2.0,   3.0,  4.0,
                              6.0,   8.0,  12.0,  16.0, 24.0,  32.0};
@@ -71,7 +72,7 @@ CanvasView::CanvasView(QWidget *parent)
 {
     setFocusPolicy(Qt::StrongFocus);
     viewport()->setMouseTracking(true);
-    m_text = new TextEditor(this);
+    m_text = new TextEditor(this, this);
     connect(m_text, &TextEditor::changed, this, &CanvasView::textEditingChanged);
     setMinimumSize(Tokens::px(QStringLiteral("region-canvas-min-w"), 320),
                    Tokens::px(QStringLiteral("region-canvas-min-h"), 240));
@@ -1837,7 +1838,7 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.style.inset = 0.0;
     } else if (m_tool == QLatin1String("straight-line")) {
         o.type = ObjectType::Line;
-        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 1.0);
+        o.line = toolLine();
     } else if (m_tool == QLatin1String("picture-frame")
                || m_tool == QLatin1String("picture")) {
         o.type = ObjectType::Picture;
@@ -1858,10 +1859,95 @@ PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
         o.type = ObjectType::SmartShape;
         o.shapeId = m_shapeId;
         o.shapeParameters = Doc::Shapes::defaults(m_shapeId);
-        o.fill = Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
-        o.line = Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), 0.5);
+        o.fill = toolFill();
+        o.line = toolLine();
     }
     return o;
+}
+
+// ------------------------------- what the drawing tools draw with (§9.21–§9.24,
+// §9.30's zone B)
+
+Ink::Stroke CanvasView::defaultToolLine() const
+{
+    if (m_tool == QLatin1String("connector") || m_tool == QLatin1String("elbow-connector")) {
+        // §9.30's own default, and the same one `Publication::addConnector`
+        // gives a connector nobody has set a line on.
+        Ink::Stroke line = Ink::Stroke::solid(Ink::Colour::defaultInk(), 1.0);
+        line.endEnding = Ink::Ending::Arrow;
+        return line;
+    }
+    // A Smart Shape's outline is half a point and a drawn curve's is one; that
+    // difference is older than this helper and is kept rather than levelled,
+    // because levelling it would change what every existing gesture draws. It
+    // is kept for as long as nobody sets a width and no longer: `toolLine()`
+    // overlays the pending width on this one, and only the pending width.
+    const double width = m_tool == QLatin1String("smart-shapes") ? 0.5 : 1.0;
+    return Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), width);
+}
+
+Ink::Fill CanvasView::defaultToolFill() const
+{
+    if (m_tool == QLatin1String("connector") || m_tool == QLatin1String("elbow-connector"))
+        return Ink::Fill::none();
+    return Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
+}
+
+Ink::Stroke CanvasView::toolLine() const
+{
+    // Field by field, not all or nothing (JAN-654). The pending line supplies
+    // the fields a drawing bar has actually set and the tool's own default
+    // supplies the rest, which is the only arrangement that keeps both halves
+    // of what the group is for: a colour picked once is what every drawing tool
+    // then uses, and a connector nobody has set an ending on still comes out
+    // with §9.30's arrowhead.
+    Ink::Stroke line = defaultToolLine();
+    if (m_toolLineSet.colour)
+        line.fill = m_toolLine.fill;
+    if (m_toolLineSet.width) {
+        line.width = m_toolLine.width;
+        line.hairline = m_toolLine.hairline;
+    }
+    if (m_toolLineSet.style)
+        line.style = m_toolLine.style;
+    if (m_toolLineSet.startEnding)
+        line.startEnding = m_toolLine.startEnding;
+    if (m_toolLineSet.endEnding)
+        line.endEnding = m_toolLine.endEnding;
+    if (m_toolLineSet.endingScale)
+        line.endingScale = m_toolLine.endingScale;
+    return line;
+}
+
+Ink::Fill CanvasView::toolFill() const
+{
+    return m_toolFill ? *m_toolFill : defaultToolFill();
+}
+
+void CanvasView::setToolLine(const Ink::Stroke &line, LineField field)
+{
+    // Two things mark a field. The control names the one it owns, so choosing
+    // the value a field already showed still counts as having set it. The
+    // comparison beside it catches the fields a control repairs on its way past
+    // — Line Colour switching a line that was off back on, Line Width giving a
+    // line with no colour one — so no repair can be written in here and then
+    // not read back out.
+    const Ink::Stroke was = toolLine();
+    m_toolLineSet.colour |= field == LineField::Colour || line.fill != was.fill;
+    m_toolLineSet.width |= field == LineField::Width || line.width != was.width
+                           || line.hairline != was.hairline;
+    m_toolLineSet.style |= field == LineField::Style || line.style != was.style;
+    m_toolLineSet.startEnding |=
+        field == LineField::StartEnding || line.startEnding != was.startEnding;
+    m_toolLineSet.endEnding |= field == LineField::EndEnding || line.endEnding != was.endEnding;
+    m_toolLineSet.endingScale |=
+        field == LineField::EndingScale || line.endingScale != was.endingScale;
+    m_toolLine = line;
+}
+
+void CanvasView::setToolFill(const Ink::Fill &fill)
+{
+    m_toolFill = fill;
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
@@ -2200,18 +2286,73 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void CanvasView::wheelEvent(QWheelEvent *event)
 {
-    // Ctrl+wheel zooms about the pointer; a plain wheel scrolls, which is the
-    // behaviour every application on the desktop has.
-    if (event->modifiers() & Qt::ControlModifier) {
-        const int steps = event->angleDelta().y();
-        if (steps > 0)
-            zoomIn(event->position().toPoint());
-        else if (steps < 0)
-            zoomOut(event->position().toPoint());
+    // The plain wheel is the zoom, about the pointer, and so is Ctrl+wheel;
+    // Shift scrolls across. The plain half is the other way round from most of
+    // the desktop, and it is GRAPHICartist's mapping — `app/src/CanvasView.cpp`
+    // ▸ `wheelEvent` there. Jan asked for it on JAN-252 and JAN-336 settled it:
+    // the two applications ship in one collection, so the wheel gets one
+    // answer and not two. Laying a page out, the zoom is the gesture of the
+    // hour and the scroll bars are right there for the other one.
+    //
+    // Ctrl+wheel zooming is the second answer on JAN-336. It cost nothing to
+    // give back: Ctrl+wheel is zoom in every browser and in Inkscape, GIMP and
+    // VS Code, so fighting that habit would be a small irritation on every
+    // document, and GRAPHICartist took the same decision on JAN-360. It makes
+    // Ctrl a modifier that does nothing surprising, which is worth more than
+    // one that does something unique. The vertical scroll it displaces is not
+    // homeless — `updateScrollBars()` puts a bar down the side exactly when
+    // the page is taller than the viewport, which is exactly when there is
+    // something to scroll down to, and PageUp/PageDown fall through to the
+    // base class — whereas scrolling across has nowhere else to live, so Shift
+    // still wins when both are held.
+    //
+    // A notch is 120 of QWheelEvent's units, and a device that reports smooth
+    // scrolling rather than rotation sends an angle of nothing at all and puts
+    // the whole movement in pixelDelta. Handing that case to the base class —
+    // which is what reading angleDelta alone amounts to — means such a wheel
+    // scrolls when Jan asked it to zoom. 50px is one notch's worth of
+    // distance: Qt's own three-lines-per-notch default on a 16px line, and the
+    // same figure GRAPHICartist uses, so a touchpad covers the same ground in
+    // both applications.
+    const int angle = event->angleDelta().y();
+    const int pixels = event->pixelDelta().y();
+    const int dy = angle != 0 ? angle : qRound(pixels * (120.0 / 50.0));
+    if (dy == 0) {
+        QAbstractScrollArea::wheelEvent(event);
+        return;
+    }
+
+    // Scrolling is a distance, so it spends the pixels where there are pixels
+    // and falls back to the angle where there are not.
+    if (event->modifiers() & Qt::ShiftModifier) {
+        const int by = pixels != 0 ? pixels : angle;
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - by);
         event->accept();
         return;
     }
-    QAbstractScrollArea::wheelEvent(event);
+
+    // Spend whole notches only. The zoom table is coarse — 100% is two stops
+    // from 50% — so a touchpad's stream of eight-unit deltas has to bank up to
+    // a notch rather than take a stop each. A change of direction forfeits
+    // what is banked, so a flick back the other way answers at once.
+    //
+    // This is the one place the two applications differ on purpose:
+    // GRAPHICartist scales continuously, `zoomBy(pow(1.15, dy / 120))`, which
+    // it can because its zoom is a number. Ours is a table of named stops that
+    // the zoom box and the View menu both show, so it has to land on one.
+    if ((dy > 0) != (m_wheelBank > 0))
+        m_wheelBank = 0;
+    m_wheelBank += dy;
+    const QPoint at = event->position().toPoint();
+    while (m_wheelBank >= 120) {
+        m_wheelBank -= 120;
+        zoomIn(at);
+    }
+    while (m_wheelBank <= -120) {
+        m_wheelBank += 120;
+        zoomOut(at);
+    }
+    event->accept();
 }
 
 bool CanvasView::event(QEvent *event)
@@ -2390,6 +2531,65 @@ void CanvasView::leaveEvent(QEvent *event)
 }
 
 // ------------------------------------------------------------ text editing
+
+// ------------------------------------------- the page, as the caret sees it ---
+// `TextEditorHost`. The five answers that are about the page specifically; the
+// Story Editor's galley answers the same five about one tall column, and that
+// difference is the whole of UI spec §14.5.
+
+const Text::Result *CanvasView::storyFlow(const QString &storyId) const
+{
+    if (!m_publication || storyId.isEmpty())
+        return nullptr;
+    return &m_publication->layoutFor(storyId);
+}
+
+QString CanvasView::storyFrameAt(const QString &storyId, const QPointF &pagePoint) const
+{
+    const Text::Story *story = m_publication ? m_publication->story(storyId) : nullptr;
+    if (!story)
+        return {};
+    for (const QString &frameId : story->frames) {
+        const PageObject *frame = m_publication->object(frameId);
+        if (frame && frame->box.normalized().contains(pagePoint))
+            return frameId;
+    }
+    return {};
+}
+
+void CanvasView::revealStoryCaret(const QString &storyId, const Text::Caret &caret)
+{
+    if (!m_publication || storyId.isEmpty())
+        return;
+    const Text::Result &laid = m_publication->layoutFor(storyId);
+    QString frameId;
+    const QRectF rect = Text::caretRect(laid, caret, &frameId);
+    if (rect.isEmpty() || frameId.isEmpty())
+        return;
+
+    // The caret may have walked into a frame on another page. Following it is
+    // the whole value of a story that spans pages, so the canvas goes there.
+    const Doc::Publication::FrameSite site = m_publication->frameSite(frameId);
+    if (site.found && site.page >= 0 && site.page != m_publication->currentPageIndex())
+        m_publication->setCurrentPageIndex(site.page);
+
+    const QPointF at = toViewport(rect.center());
+    const QRect view = viewport()->rect().adjusted(24, 24, -24, -24);
+    if (!view.contains(at.toPoint()))
+        centreOn(rect.center());
+}
+
+void CanvasView::repaintStory()
+{
+    viewport()->update();
+}
+
+int CanvasView::storyPageStep() const
+{
+    // A screenful, counted in lines, which is what a page key means in a
+    // document whose pages are not the same thing as the viewport.
+    return qMax(1, int(viewport()->height() / qMax(1.0, scale()) / 14.0));
+}
 
 void CanvasView::beginTextEdit(const QString &id)
 {

@@ -171,7 +171,7 @@ tool rail v.ruler                                                 Studio dock
 | Vertical ruler | 20 w | — | yes (Ctrl+R) | |
 | Canvas | flex | — | — | min 320×240 before the dock is forced to collapse |
 | Studio dock | 320 w | 260–480 | yes → 26 rail | right edge; 272 until JAN-461, where four 14px tab labels stopped fitting |
-| Bottom dock | 148 h | 96 – 50% of canvas | yes → 12 grip | hosts Chart Data and the WritePlus preview |
+| Bottom dock | 148 h | 96 – 50% of canvas | yes → 12 grip | hosts Chart Data, Charts, Images and Story — Story is the WritePlus row, the same galley §14.5 holds (JAN-683) |
 | Status bar | 28 h | — | no | |
 | Hint bar | 26 h | — | yes (Tools ▸ Options) | |
 
@@ -1422,7 +1422,7 @@ The **bottom dock** is 148px tall across the canvas width, collapsed to its
 
 | Mode | Tabs | Default |
 | --- | --- | --- |
-| **Publication** | Chart Data · Charts · Images | collapsed |
+| **Publication** | Chart Data · Charts · Images · Story | collapsed |
 
 Three of the panels are browsers rather than property sheets, and each wants
 more than the 320px the right-hand column has. They are group 4's tabs, and
@@ -1434,7 +1434,7 @@ the widest of them is what sets that column's width:
 | **Gallery** | a tab of group 4, down the left edge | 420px |
 | **How To** | a tab of group 4, down the left edge | 320px |
 
-21 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
+22 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
 
 ### 11.2 Tab strip
 
@@ -1768,6 +1768,20 @@ Three buttons that swap the panel body, exactly as the guide describes
 | Extract | `btn` | |
 | Report | `btn` | the embedded/linked report (parity §G) |
 
+#### Story — bottom dock
+
+The WritePlus row. The **same galley** §14.5's window holds, following whatever
+story the caret is in — a caret in a frame says which story, a selected text
+frame only says which frame, so the caret wins the same way §8 has it. 148px is
+three or four lines of body text: a row to write a sentence in and glance at,
+with Open in Story Editor as the way to the window where a chapter is written.
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Story | `compound` | the story as one flowing column, with the caret, the selection and typing in it; laid out by the same `Text::layout()` the page uses, so the two cannot disagree about where a word breaks |
+| Open in Story Editor | `btn` | §14.5, on the same story and the same caret |
+| Zoom | `drop` | 75%, 100%, 125%, **150%** (default), 200% — 150% because a story editor is for reading prose rather than judging the setting, and because story text drawn near 100% loses the spaces between long words (JAN-703) |
+
 #### Assets — group 4, 420px
 
 The Asset Browser (x9. 36).
@@ -1808,7 +1822,7 @@ The Asset Browser (x9. 36).
 
 ### 11.4 Panel control icons
 
-A panel's tab icon is `panel-` plus the slug of its name — 21 of them. A panel
+A panel's tab icon is `panel-` plus the slug of its name — 22 of them. A panel
 `btn` or `tgl` takes `act-` plus the slug of its label, so the label and the
 icon id cannot drift apart. A panel `radio` takes one icon per value, named in
 its Values cell.
@@ -2219,6 +2233,48 @@ The hint bar is the cheapest parity surface in the application and the easiest
 to leave empty. Every control in §4 to §11 has a string, and
 `tools/specgen --check` fails the build if one is missing.
 
+### 13.7 The mouse wheel
+
+| Gesture | What it does |
+| --- | --- |
+| Wheel | Zoom in and out, about the pointer |
+| `Ctrl`+wheel | Zoom in and out, about the pointer — the same step |
+| `Shift`+wheel | Scroll across |
+
+Scrolling down is the scroll bar — which §13.2's rule puts down the side exactly
+when the page is taller than the window, so it is there whenever there is
+anything to scroll to — and `PageUp`/`PageDown`. It is the one gesture the wheel
+does not have, and the only one with somewhere else to go.
+
+The plain wheel is deliberately **not** the desktop's usual wheel-scrolls
+arrangement, and it is deliberately the same as GRAPHICartist's, which chose it
+first. Two reasons, in order:
+
+1. **One collection, one wheel.** The two applications ship together and a
+    person moving between them is holding one mouse. A gesture that means zoom
+    in one window and scroll in the other is worse than either choice.
+2. **The zoom is the gesture of the hour.** Laying out a page is a sequence of
+    "closer — now the whole page — now closer again", where scrolling is what
+    the scroll bars and the Pan tool are for. PagePlus X5 put the wheel on
+    scroll (`docs/reference/pageplus-x5-user-guide.txt` line 1570) and Jan
+    overruled it for this collection on JAN-252; JAN-336 is where it changed.
+
+`Ctrl`+wheel keeps the meaning it has everywhere else — every browser, Inkscape,
+GIMP, VS Code — rather than the vertical scroll it was first given here.
+Fighting that habit is a small irritation on every document, and a modifier that
+does nothing surprising is worth more than one that does something unique.
+GRAPHICartist took the same decision on JAN-360, so the two still agree. When
+`Ctrl` and `Shift` are both held, `Shift` wins.
+
+A wheel notch is one step of the Zoom combo's own table, not a continuous
+factor, so the percentage a wheel lands on is one the Zoom combo could also
+have been set to. Deltas smaller than a notch are banked until they make one,
+which is what keeps a touchpad from crossing the whole table in a flick. A
+device that reports distance rather than rotation — a touchpad, a hi-res wheel —
+sends an empty `angleDelta` and puts the movement in `pixelDelta`; 50px counts
+as one notch, which is Qt's three-lines-per-notch default on a 16px line and the
+figure GRAPHICartist uses.
+
 ---
 
 ## 14. Modal studios and dialogs
@@ -2236,7 +2292,7 @@ phase.
 | 14.2 | Publication Setup | Standard toolbar, §9.1 | P1 | three menu options, Paper, Margins and Intent: size, orientation, booklet type, facing pages, dual masters, bleed, **publication scale**, margin / row / column guides, and the publication's destination and primary colour mode with the way through to §14.40 (`x9` p. 8) |
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
-| 14.5 | Story Editor | §9.11, Edit ▸ Edit Story | P3 | the whole story as flowing text, independent of the frames showing it |
+| 14.5 | Story Editor | §9.11, Edit ▸ Edit Story `[Ctrl+Shift+W]`, the Story panel | P3 | the whole story as flowing text, independent of the frames showing it: one synthetic column the height of the story in place of the publication’s frame chain, laid out by the same `Text::layout()` the page calls. A paragraph style box, bold / italic / underline, a zoom and a readout of how many words, paragraphs, frames and pages the story runs to. Edits are the publication’s own — there is nothing to write back, because every keystroke goes through the same `TextEditor` and the linked frames reflow live (JAN-683) |
 | 14.6 | Filter Effects | Attributes toolbar, Format menu | P6 | the 2D and 3D effect stack: shadow, glow, bevel, emboss, blur, reflection, outline, feather, 3D lighting and surface |
 | 14.7 | Picture Frame Properties | §9.16 | P5 | scaling, horizontal and vertical alignment within the frame |
 | 14.8 | Text Frame Properties | §9.11 | P3 | General, Columns and Autofit menu options |

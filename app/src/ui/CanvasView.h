@@ -5,6 +5,7 @@
 // QPointer<Doc::UndoStack> needs the whole type, not a forward declaration.
 #include "../doc/UndoStack.h"
 #include "../text/SpellChecker.h"
+#include "TextEditor.h"
 
 #include <QAbstractScrollArea>
 #include <QHash>
@@ -14,8 +15,8 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
-class TextEditor;
 
 /** The canvas: the page, the pasteboard around it, and everything on them.
  *
@@ -30,7 +31,7 @@ class TextEditor;
  *  Placement is a page and that offset; `toViewport()` and `toScene()` are the
  *  only two places that know about the zoom.
  */
-class CanvasView : public QAbstractScrollArea
+class CanvasView : public QAbstractScrollArea, public TextEditorHost
 {
     Q_OBJECT
 
@@ -38,8 +39,10 @@ public:
     explicit CanvasView(QWidget *parent = nullptr);
 
     void setPublication(Doc::Publication *publication, Doc::UndoStack *undo);
-    Doc::Publication *publication() const { return m_publication; }
-    Doc::UndoStack *undoStack() const { return m_undo; }
+    // The first two answers `TextEditorHost` wants; see the block beside
+    // `textEditor()` for the other five.
+    Doc::Publication *publication() const override { return m_publication; }
+    Doc::UndoStack *undoStack() const override { return m_undo; }
 
     // --- tools -----------------------------------------------------------
     /** The active tool, by its id in the Tools rail: "pointer", "pan",
@@ -85,6 +88,28 @@ public:
      *  following the selection, which is what the drop-down's "Centre" means
      *  and is not the same as setting it to the centre once. */
     void setRotationCentre(const QPointF &pagePoint, bool moved = true);
+
+    /** The line and the fill the drawing tools give the next thing they draw —
+     *  the stroke and fill group on §9.21–§9.24's and §9.30's bars.
+     *
+     *  Setting one is what makes "pick the Pen, set the line colour, draw"
+     *  work: the bar writes the pending attribute here and the creation gesture
+     *  reads it back. The line is kept **field by field** (JAN-654), so a
+     *  colour picked on one drawing bar is the colour every drawing tool then
+     *  uses, while a field nobody has touched is still the tool's own — §9.30's
+     *  connector keeps its arrowhead and §9.24's Smart Shape its half-point
+     *  outline however many times the other rows are used. */
+    Ink::Stroke toolLine() const;
+    Ink::Fill toolFill() const;
+    /** One field of the pending line: the controls of the stroke group, one
+     *  each. Width covers `hairline` as well, because one combo sets both, and
+     *  Colour covers the whole of the line's fill, because a line takes a
+     *  gradient and not only a colour. */
+    enum class LineField { Colour, Width, Style, StartEnding, EndEnding, EndingScale };
+    /** Record @a line as the pending line, marking @a field — the control's own
+     *  — as one the person has set. */
+    void setToolLine(const Ink::Stroke &line, LineField field);
+    void setToolFill(const Ink::Fill &fill);
 
     /** True while the Pen is part way through a curve. Enter keeps it, Escape
      *  throws it away, and so does changing tool. */
@@ -529,6 +554,16 @@ public:
      *  through this. Never null. */
     TextEditor *textEditor() const { return m_text; }
 
+    // --- TextEditorHost: the page, as the caret sees it --------------------
+    // `publication()` and `undoStack()` above answer two of the seven; these
+    // are the five that are about the page specifically, and the Story
+    // Editor's galley answers the same five about one tall column.
+    const Text::Result *storyFlow(const QString &storyId) const override;
+    QString storyFrameAt(const QString &storyId, const QPointF &pagePoint) const override;
+    void revealStoryCaret(const QString &storyId, const Text::Caret &caret) override;
+    void repaintStory() override;
+    int storyPageStep() const override;
+
     /** Text ▸ Edit Wrap Outline: put handles on @a id's wrap outline so its
      *  nodes can be dragged. The wrap outline is not the object's shape and
      *  not its crop — that separation is what makes this a mode of its own
@@ -719,6 +754,10 @@ private:
     /** The view has been asked for its default but has not had a viewport worth
      *  measuring yet, so resizeEvent() re-fits until a person picks a zoom. */
     bool m_defaultZoomPending = false;
+    /** Wheel notches banked but not yet spent on a zoom stop. A mouse sends
+     *  120 at a time and a touchpad a handful, and without this the touchpad
+     *  would cross the whole stop table in one flick. */
+    int m_wheelBank = 0;
     QPointF m_rulerOrigin;
     ViewMode m_viewMode = ViewMode::Page;
     mutable bool m_layoutDirty = true;
@@ -843,6 +882,27 @@ private:
     QString m_penSegment = QStringLiteral("bezier");
     double m_pencilSmoothness = 0.5;
     double m_constrain = 15.0;
+
+    /** Which fields of the pending line a drawing bar has set. A field that is
+     *  false is one `toolLine()` takes from `defaultToolLine()` instead, so the
+     *  value `m_toolLine` happens to carry for it is never read. */
+    struct PendingLineFields
+    {
+        bool colour = false;
+        bool width = false;
+        bool style = false;
+        bool startEnding = false;
+        bool endEnding = false;
+        bool endingScale = false;
+    };
+    /** What the stroke and fill group on the drawing bars has been set to, and
+     *  which of it. The fill is one control and so all or nothing — an unset
+     *  optional is the whole of its mask — where the line has six. */
+    Ink::Stroke m_toolLine;
+    PendingLineFields m_toolLineSet;
+    std::optional<Ink::Fill> m_toolFill;
+    Ink::Stroke defaultToolLine() const;
+    Ink::Fill defaultToolFill() const;
 
     /** The freehand stroke being drawn, in page points. */
     QVector<QPointF> m_stroke;

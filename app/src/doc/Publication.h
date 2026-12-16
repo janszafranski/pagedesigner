@@ -941,6 +941,13 @@ public:
     const Text::Result &layoutFor(const QString &storyId) const;
     /** True when @a storyId has more text than its frames hold. */
     bool storyOverflows(const QString &storyId) const;
+    /** @a object's story set along its path (`X5` p. 114), character by
+     *  character. Here rather than in the renderer because it is a
+     *  measurement of the document and not a drawing of it: the canvas, the
+     *  thumbnail and Convert to Curves all have to agree about where the
+     *  letters sit, and only one of them is a painter. Empty for an object
+     *  with no path or no words. */
+    Text::PathLayout pathTextLayout(const PageObject &object) const;
     /** Where a frame is: which page (or master), and its box. A story's
      *  frames can be on any page, which is the only reason this is needed. */
     struct FrameSite
@@ -1106,8 +1113,29 @@ public:
     // --- curves ----------------------------------------------------------
     /** Turn @a id into an ObjectType::Curves object with the same outline.
      *  Returns false for something that has no outline to convert — a text
-     *  frame's story, for one. */
+     *  frame's story, for one, which is what convertTextToCurves() is for. */
     bool convertToCurves(const QString &id);
+    /** Turn the *words* of text object @a id into one curve: the outline of
+     *  the glyphs the flow laid out, as `Text::glyphOutline()` asks the font
+     *  for them (UI spec §9.9 control 12, §9.11, `X5` p. 117).
+     *
+     *  This is a different operation from convertToCurves() and not a special
+     *  case of it. Everything else converts the shape it already has; text has
+     *  a story rather than an outline, so this is the only conversion that
+     *  *makes* one — and it is one way, because the story is what carries the
+     *  words and a curve cannot hold them. The story goes when the frame does.
+     *
+     *  The curve is filled in the colour of the first characters, because a
+     *  curve has one fill and the letters are the thing being kept; the
+     *  frame's own background fill and border are not, for the same reason.
+     *
+     *  Refuses, rather than losing or duplicating words, when there is no way
+     *  to convert all of them: an object that is not textual, one with nothing
+     *  typed in it, one whose text overflows what it shows, and one frame of a
+     *  linked chain. @a reason, when given, is filled in with a sentence a bar
+     *  or a dialog can show — "it did nothing" is the failure UI spec §9.9's
+     *  row is a census of. */
+    bool convertTextToCurves(const QString &id, QString *reason = nullptr);
     /** Make @a ids into one curve of several subpaths, even-odd filled — so
      *  two overlapping discs become a ring. Returns the surviving object's
      *  id. */

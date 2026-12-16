@@ -21,7 +21,12 @@ add_test(NAME resolver-not-forked
 # `metadata.repository` (JAN-609, JAN-618). The ref had the same hole one field
 # over (JAN-625), including the case that must not be "fixed": a `commit`
 # resolved against `metadata.branch` would report the tip of that branch as
-# landed work. And none of it matters on a card the sweep never fetched: the
+# landed work. The kind of question it asks had it too: the ref came off the
+# work product's `url` while the kind came off its `type`, so a product typed
+# `branch` whose url is `.../pull/68` asked about a branch named `68` and came
+# back `unresolved` — a card reported as unanswerable over work the next
+# question would have found merged (JAN-567, JAN-602). And none of it matters on
+# a card the sweep never fetched: the
 # issue list route pages at 500 without saying so, the board passed 500, and
 # 97 git work products went unaudited and produced no rows at all, which reads
 # as a clean report (JAN-664). Resolution and paging cases only — no network,
@@ -33,8 +38,77 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-repo-test.py
                      ${CMAKE_SOURCE_DIR})
+    # Whether the audit can answer at all without a GitHub identity. It could
+    # not: every `gh` call failed and every row came back `undetermined`, which
+    # reads as stranded work and cost a wrong question to Jan about JAN-609 —
+    # a card whose branch had been merged two weeks earlier (JAN-635). Both
+    # transports are stubbed here, so this exercises the anonymous git-protocol
+    # fallback without a network or a credential, which is the state it exists
+    # for.
+    add_test(NAME merge-audit-transport
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-transport-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # The transport between those two. The git protocol needs no token, but it
+    # cannot see a pull request — and a branch merged and then deleted leaves
+    # nothing else to read, so JAN-552 came back `undetermined` for work that
+    # had merged two days earlier as PR #20. Anonymous `api.github.com` can see
+    # it, so it goes between `gh` and git (JAN-590). What is pinned here is the
+    # seam a failed read has to not cross: a 404 is an answer and stays a
+    # verdict, an exhausted quota is not one and hands over to the git protocol.
+    add_test(NAME merge-audit-anon
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-anon-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # The three of them as one ladder, which is the state the cards were
+    # actually filed about and the one neither suite above reproduces: each of
+    # those stubs the rung above it out, so neither has all three transports
+    # present with the top two dead. Measured 2026-12-14 — no managed identity
+    # and the anonymous quota at 0/60 — the gate exited 2 on every card while
+    # `git ls-remote` was answering throughout (JAN-604). Pinned here: real
+    # verdicts off the bottom rung, the REST rung still tried first because it
+    # is the only credential-less one that can see a pull request, any REST
+    # failure handing over instead of ending the row, the spent quota learned
+    # once a run, and provenance that credits only the transport that answered.
+    add_test(NAME merge-audit-ladder
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-ladder-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # What retires a row, and — the half that matters — what must never retire
+    # one. The audit does not read a work product's own `status`, so archiving
+    # a superseded branch left JAN-590 red on its own gate with nothing in the
+    # report saying which half of the chain was missing (JAN-673). Making the
+    # audit skip archived rows would fix that and ruin the tool: archive,
+    # re-run, close is exactly how the 22 unlanded `done` cards of JAN-559
+    # would be tidied away instead of landed. So most of these cases assert
+    # that a set-aside row *keeps* counting, and that only a replacement the
+    # audit measured as landed retires anything. Hand-built rows, no network.
+    add_test(NAME merge-audit-retire
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-retire-test.py
+                     ${CMAKE_SOURCE_DIR})
+    # The other end of the same contract. Every case above makes the audit
+    # better at reading a record; none of them helps a record that was written
+    # without the one field that makes it readable. A sweep of the 449 git work
+    # products on `done` cards found 48 rows across 39 cards that recorded a sha
+    # or a branch and no repository anywhere — `url` null on 45,
+    # `metadata.repository` absent on 47 — so all five of `parse_ref`'s routes
+    # came back empty and the cards could never pass their own gate (JAN-682).
+    # `tools/record-git-work-product.py` writes the record off the checkout the
+    # work is in, where the repository is a fact rather than something to
+    # remember, and refuses to write at all when that checkout has no GitHub
+    # remote. These are round trips: what the writer writes goes straight into
+    # the audit's `parse_ref`, so the two cannot come apart silently. Real git in
+    # a temporary directory, no network, no credentials.
+    add_test(NAME record-git-work-product
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/record-git-work-product-test.py
+                     ${CMAKE_SOURCE_DIR})
 else()
-    message(STATUS "Python3 not found: skipping merge-audit-repo")
+    message(STATUS
+            "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
+            "merge-audit-anon, merge-audit-ladder, merge-audit-retire, "
+            "record-git-work-product")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete

@@ -42,6 +42,8 @@ class PagesPanel;
 class PreflightPanel;
 class ParagraphPanel;
 class TextStylesPanel;
+class StoryEditorWindow;
+class StoryPanel;
 class TransformPanel;
 class Ruler;
 class RulerCorner;
@@ -141,11 +143,43 @@ public:
      *  Returns how many were rebuilt. Public because the test drives it. */
     int updateGeneratedText();
 
+    /** Edit ▸ Edit Story, Text ▸ Edit Story and §9.11's own button: UI spec
+     *  §14.5's Story Editor, on the story under the caret or in the selected
+     *  text frame.
+     *
+     *  One window, re-pointed at whichever story is asked for, rather than one
+     *  per story: a person editing a chapter wants the chapter, and a second
+     *  window onto a second story is a thing to arrange rather than a thing to
+     *  use. Returns null when nothing selected holds a story. Public because
+     *  the test drives it. */
+    StoryEditorWindow *editStory();
+    /** The window, or null when it has never been opened — the test's way of
+     *  asking whether Edit Story did anything without making one. */
+    StoryEditorWindow *storyEditorWindow() const;
+
     /** Arm the Format Painter with the formatting of the selection, or apply
      *  it when it is already armed. X9's painter carries object formatting
      *  *and* text formatting and stays armed until dismissed (`X9` p. 66). */
     void toggleFormatPainter();
     bool isFormatPainterArmed() const { return m_painterArmed; }
+
+    /** §8-§10's rows that this window has built at least once, in spec order.
+     *  The census reads it to prove it reached every row rather than to prove
+     *  the rows it happened to reach are clean. */
+    QStringList contextRowsBuilt() const;
+    /** Controls that @a rowId specifies and that nothing wired — "specified but
+     *  inert", per row, as a list rather than a vibe.
+     *
+     *  Read off the bar itself: `wireContextControl` records every label it
+     *  claimed as the row was built, and this subtracts those from the row's
+     *  specification. A hand-kept list of wired labels could not tell a control
+     *  nobody connected from one whose label the wiring compares against a
+     *  literal that no longer matches it — and that second case is a control
+     *  that is shown, disabled, and blamed on a phase that already shipped.
+     *
+     *  Empty for a row this window has never built, which is why the census
+     *  checks `contextRowsBuilt()` first. */
+    QStringList contextInertLabels(const QString &rowId) const;
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -335,6 +369,8 @@ private:
     /** Change every selected object's line, or its effects, as one undo
      *  entry. The two shapes every control on those bars needs. */
     bool applyLineChange(const QString &name, const std::function<void(Ink::Stroke &)> &change);
+    /** As `applyLineChange`, for the selection's fill. */
+    bool applyFillChange(const QString &name, const std::function<void(Ink::Fill &)> &change);
     bool applyEffectChange(const QString &name,
                            const std::function<void(Doc::Effects &)> &change);
 
@@ -421,6 +457,41 @@ private:
      *  whether it got one. Everything else stays disabled with the phase that
      *  brings it, which is the rule the menus follow too. */
     bool wireContextControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** The stroke and fill group — Line Colour, Line Width, Line Style, the
+     *  line endings and their scale, and Fill — shared by every context row
+     *  that draws: §9.21's Pencil, §9.22's Pen, §9.23's Straight Line,
+     *  §9.24's Smart Shapes and §9.30's Connector (JAN-629). One helper rather
+     *  than five copies, because the five rows want the same thing of it:
+     *  change what is selected, if anything is, and in either case change what
+     *  the tool draws with next.
+     *
+     *  Returns false for a label it does not own, so an arm can offer it every
+     *  control and keep its own. */
+    bool wireStrokeAndFillControl(const QString &rowId, const QString &label, QWidget *widget);
+    /** Record what building one control of @a rowId came to, for
+     *  `contextInertLabels()`. Called at the one place a context control is
+     *  built, so the census cannot drift from the window. */
+    void noteContextControl(const QString &rowId, const QString &label, bool wired);
+    /** §1's `gallery`, for the rows whose gallery is a list of named entries:
+     *  lay @a widget out as a strip that fits the 32px context bar, fill it
+     *  with @a entries — `{shown name, id}` — pick @a current out, and call
+     *  @a chose with the id of whatever is clicked. False when @a widget is
+     *  not the list `widgetForControl` builds for a `gallery`, which is what
+     *  every other arm's cast means too.
+     *
+     *  One arm rather than one per row (JAN-628): six gallery controls across
+     *  four rows were asking for a combo or for nothing at all, and six copies
+     *  of this is how that happened. The galleries that show *artwork* rather
+     *  than names — §9.16's Frame Shape, §9.24's Shape, §9.29's Preset Warp,
+     *  §9.21/§9.22's Bitmap, §9.34's Profile — build their own items and are
+     *  not this.
+     *
+     *  @a current reads the entry the model holds, and is read again at each click
+     *  rather than captured once — see the note on the double-click in the
+     *  definition. */
+    bool wireGallery(QWidget *widget, const QVector<QPair<QString, QString>> &entries,
+                     const std::function<QString()> &current,
+                     const std::function<void(const QString &)> &chose);
     void refreshStatusBar();
     /** What this window is showing, with no application name on it: the file
      *  name, or the publication's name when it has never been saved, plus `*`
@@ -666,6 +737,14 @@ private:
      *  hands — once a person has said whether they want the row, it stays
      *  where they put it. */
     bool m_contextBarFollowsSelection = true;
+    /** The control census for §8-§10, by row id: every label the wiring claimed
+     *  as the row was built. Accumulated for the life of the window — a row is
+     *  rebuilt on every selection change, and what one build claims is what any
+     *  build of it claims, so the set only grows. */
+    QHash<QString, QSet<QString>> m_contextClaimed;
+    /** Rows built at least once, so the census can tell "clean" from "never
+     *  looked at". */
+    QSet<QString> m_contextBuilt;
     QToolBar *m_toolsRail = nullptr;
 
     QHash<QString, QToolButton *> m_toolButtons;
@@ -741,6 +820,17 @@ private:
     SchemesPanel *m_schemesPanel = nullptr;
     ChartDataPanel *m_chartDataPanel = nullptr;
     ChartsPanel *m_chartsPanel = nullptr;
+    /** §11.3's Story panel — the bottom dock's live galley onto whatever story
+     *  the caret is in. The same widget §14.5's window holds, because a
+     *  preview that laid the text out its own way would be a third answer to
+     *  "where does this line break". */
+    StoryPanel *m_storyPanel = nullptr;
+    /** §14.5's window, made on the first Edit Story and kept. A `QPointer`
+     *  because it is a top-level window the person may close, and a closed
+     *  one is deleted on close rather than hidden — a hidden window that is
+     *  still showing a story of a publication that has since been closed is
+     *  exactly the dangling the `QPointer` makes visible. */
+    QPointer<StoryEditorWindow> m_storyEditor;
 
     // --- section K's surfaces (`P9`) --------------------------------------
     AssetsPanel *m_assetsPanel = nullptr;

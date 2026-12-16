@@ -235,43 +235,15 @@ void paintStory(QPainter &p, const Doc::Publication *publication, const PageObje
 void paintPathText(QPainter &p, const Doc::Publication *publication, const PageObject &object,
                    const Options &options)
 {
-    if (!publication || object.storyId.isEmpty())
+    if (!publication)
         return;
-    const Text::Story *story = publication->story(object.storyId);
-    if (!story || story->isEmpty())
+    // Where the letters sit is the model's answer, not the painter's: the
+    // canvas, the thumbnail and Convert to Curves all have to agree about it.
+    const Text::PathLayout laid = publication->pathTextLayout(object);
+    if (laid.glyphs.isEmpty())
         return;
 
     const QRectF box = object.box.normalized();
-    const QPainterPath path = Text::pathFor(object.path.kind, QRectF(QPointF(0, 0), box.size()),
-                                            object.path.points);
-    if (path.isEmpty())
-        return;
-
-    // Path text is one paragraph: a path has one direction and a second line
-    // would have nowhere to go.
-    const Text::Paragraph &paragraph = story->paragraphs.first();
-    const Text::StyleSheet &styles = publication->textStyles();
-    QString text;
-    QVector<double> widths;
-    QVector<Text::ResolvedChar> formats;
-    int at = 0;
-    for (const Text::Run &run : paragraph.runs) {
-        Text::ResolvedChar resolved = styles.resolve(*story, paragraph, run.format);
-        const QFontMetricsF metrics(resolved.font(1.0));
-        for (int i = 0; i < run.length && at + i < paragraph.text.size(); ++i) {
-            const QString glyph = resolved.applyCase(paragraph.text.mid(at + i, 1));
-            text += glyph;
-            widths.append(metrics.horizontalAdvance(glyph));
-            formats.append(resolved);
-        }
-        at += run.length;
-    }
-    if (text.isEmpty())
-        return;
-
-    const Text::PathLayout laid = Text::layoutOnPath(
-        path, text, widths, formats, Text::alignFromQt(object.style.align), object.path.fit);
-
     for (const Text::PlacedGlyph &glyph : laid.glyphs) {
         p.save();
         const QPointF at = options.map(box.topLeft() + glyph.position);

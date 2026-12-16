@@ -3,6 +3,7 @@
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "PanelCensus.h"
 #include "Render.h"
 
 #include <QAction>
@@ -28,6 +29,10 @@ struct SizeRow
 
 const SizeRow kSizes[] = {{"Small", 44}, {"Medium", 64}, {"Large", 96}};
 
+/** §11.3's name for this panel, which is also the key its controls are
+ *  censused under (JAN-632). */
+const QLatin1String kPanel("pages");
+
 } // namespace
 
 PagesPanel::PagesPanel(QWidget *parent)
@@ -44,9 +49,9 @@ void PagesPanel::build()
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
 
-    const auto strip = [this](const QString &name, int height) {
+    // Named by the census where each strip is connected, below.
+    const auto strip = [this](int height) {
         auto *list = new QListWidget(this);
-        list->setObjectName(QStringLiteral("panel:pages:%1").arg(name));
         list->setViewMode(QListView::IconMode);
         list->setFlow(QListView::LeftToRight);
         list->setWrapping(true);
@@ -60,12 +65,12 @@ void PagesPanel::build()
 
     auto *mastersLabel = new QLabel(QStringLiteral("Masters"), this);
     mastersLabel->setObjectName(QStringLiteral("panel:pages:mastersLabel"));
-    m_masters = strip(QStringLiteral("masters"), 60);
+    m_masters = strip(60);
     m_masters->setSelectionMode(QAbstractItemView::SingleSelection);
 
     auto *pagesLabel = new QLabel(QStringLiteral("Pages"), this);
     pagesLabel->setObjectName(QStringLiteral("panel:pages:pagesLabel"));
-    m_pages = strip(QStringLiteral("pages"), 140);
+    m_pages = strip(140);
     // Shift-click a range so Assign Master applies to all of them at once —
     // X9's bulk assignment, and the reason this is an extended selection.
     m_pages->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -110,10 +115,11 @@ void PagesPanel::build()
     rowLayout->setContentsMargins(0, 0, 0, 0);
     rowLayout->setSpacing(2);
 
-    const auto button = [&](const QString &name, const QString &label, const QString &icon,
-                            auto &&handler) {
+    // @a label is §11.3's own label, which names the button and is what the
+    // census counts it under — see LayersPanel for why there is no second id
+    // (JAN-632).
+    const auto button = [&](const QString &label, const QString &icon, auto &&handler) {
         auto *b = new QToolButton(row);
-        b->setObjectName(QStringLiteral("panel:pages:%1").arg(name));
         b->setToolTip(label);
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
@@ -123,98 +129,92 @@ void PagesPanel::build()
         const int size = Tokens::px(QStringLiteral("btn"), 26);
         b->setFixedSize(size, size);
         b->setAutoRaise(true);
-        connect(b, &QToolButton::clicked, this, handler);
+        PanelCensus::wire(b, kPanel, label, &QToolButton::clicked, this,
+                          std::forward<decltype(handler)>(handler));
         rowLayout->addWidget(b);
         return b;
     };
 
-    button(QStringLiteral("new"), QStringLiteral("New Page"), QStringLiteral("act-new"),
-           [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               m_undo->begin();
-               const int at = m_publication->addPage(m_publication->currentPageIndex());
-               m_undo->commit(QStringLiteral("Insert Page"));
-               m_undo->breakMerge();
-               m_publication->setCurrentPageIndex(at);
-           });
-    button(QStringLiteral("newMaster"), QStringLiteral("New Master Page"),
-           QStringLiteral("act-new-master"), [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               m_undo->begin();
-               const QString id = m_publication->addMaster();
-               m_undo->commit(QStringLiteral("New Master Page"));
-               m_undo->breakMerge();
-               Q_EMIT masterEditRequested(id);
-           });
-    button(QStringLiteral("duplicate"), QStringLiteral("Duplicate"),
-           QStringLiteral("act-duplicate"), [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               if (m_publication->isEditingMaster()) {
-                   m_undo->begin();
-                   const QString id =
-                       m_publication->duplicateMaster(m_publication->editingMaster());
-                   m_undo->commit(QStringLiteral("Duplicate Master Page"));
-                   m_undo->breakMerge();
-                   Q_EMIT masterEditRequested(id);
-                   return;
-               }
-               m_undo->begin();
-               const int at = m_publication->duplicatePage(m_publication->currentPageIndex());
-               m_undo->commit(QStringLiteral("Duplicate Page"));
-               m_undo->breakMerge();
-               if (at >= 0)
-                   m_publication->setCurrentPageIndex(at);
-           });
-    button(QStringLiteral("delete"), QStringLiteral("Delete"), QStringLiteral("act-delete"),
-           [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               if (m_publication->isEditingMaster()) {
-                   const QString id = m_publication->editingMaster();
-                   m_undo->begin();
-                   m_publication->removeMaster(id);
-                   m_undo->commit(QStringLiteral("Delete Master Page"));
-                   m_undo->breakMerge();
-                   return;
-               }
-               const QVector<int> pages = selectedPages();
-               m_undo->begin();
-               m_publication->removePages(pages);
-               m_undo->commit(pages.size() > 1 ? QStringLiteral("Delete Pages")
-                                               : QStringLiteral("Delete Page"));
-               m_undo->breakMerge();
-           });
-    button(QStringLiteral("moveUp"), QStringLiteral("Move Up"), QStringLiteral("act-move-up"),
-           [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               const int at = m_publication->currentPageIndex();
-               if (at <= 0)
-                   return;
-               m_undo->begin();
-               m_publication->movePage(at, at - 1);
-               m_undo->commit(QStringLiteral("Move Page"));
-               m_undo->breakMerge();
-           });
-    button(QStringLiteral("moveDown"), QStringLiteral("Move Down"),
-           QStringLiteral("act-move-down"), [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               const int at = m_publication->currentPageIndex();
-               if (at >= m_publication->pageCount() - 1)
-                   return;
-               m_undo->begin();
-               m_publication->movePage(at, at + 1);
-               m_undo->commit(QStringLiteral("Move Page"));
-               m_undo->breakMerge();
-           });
-    button(QStringLiteral("pageManager"), QStringLiteral("Page Manager"),
-           QStringLiteral("act-page-manager"), [this] { Q_EMIT pageManagerRequested(); });
-    button(QStringLiteral("setup"), QStringLiteral("Publication Setup"),
-           QStringLiteral("std-publication-setup"),
+    button(QStringLiteral("New Page"), QStringLiteral("act-new"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        m_undo->begin();
+        const int at = m_publication->addPage(m_publication->currentPageIndex());
+        m_undo->commit(QStringLiteral("Insert Page"));
+        m_undo->breakMerge();
+        m_publication->setCurrentPageIndex(at);
+    });
+    button(QStringLiteral("New Master Page"), QStringLiteral("act-new-master"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        m_undo->begin();
+        const QString id = m_publication->addMaster();
+        m_undo->commit(QStringLiteral("New Master Page"));
+        m_undo->breakMerge();
+        Q_EMIT masterEditRequested(id);
+    });
+    button(QStringLiteral("Duplicate"), QStringLiteral("act-duplicate"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        if (m_publication->isEditingMaster()) {
+            m_undo->begin();
+            const QString id =
+                m_publication->duplicateMaster(m_publication->editingMaster());
+            m_undo->commit(QStringLiteral("Duplicate Master Page"));
+            m_undo->breakMerge();
+            Q_EMIT masterEditRequested(id);
+            return;
+        }
+        m_undo->begin();
+        const int at = m_publication->duplicatePage(m_publication->currentPageIndex());
+        m_undo->commit(QStringLiteral("Duplicate Page"));
+        m_undo->breakMerge();
+        if (at >= 0)
+            m_publication->setCurrentPageIndex(at);
+    });
+    button(QStringLiteral("Delete"), QStringLiteral("act-delete"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        if (m_publication->isEditingMaster()) {
+            const QString id = m_publication->editingMaster();
+            m_undo->begin();
+            m_publication->removeMaster(id);
+            m_undo->commit(QStringLiteral("Delete Master Page"));
+            m_undo->breakMerge();
+            return;
+        }
+        const QVector<int> pages = selectedPages();
+        m_undo->begin();
+        m_publication->removePages(pages);
+        m_undo->commit(pages.size() > 1 ? QStringLiteral("Delete Pages")
+                                        : QStringLiteral("Delete Page"));
+        m_undo->breakMerge();
+    });
+    button(QStringLiteral("Move Up"), QStringLiteral("act-move-up"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        const int at = m_publication->currentPageIndex();
+        if (at <= 0)
+            return;
+        m_undo->begin();
+        m_publication->movePage(at, at - 1);
+        m_undo->commit(QStringLiteral("Move Page"));
+        m_undo->breakMerge();
+    });
+    button(QStringLiteral("Move Down"), QStringLiteral("act-move-down"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        const int at = m_publication->currentPageIndex();
+        if (at >= m_publication->pageCount() - 1)
+            return;
+        m_undo->begin();
+        m_publication->movePage(at, at + 1);
+        m_undo->commit(QStringLiteral("Move Page"));
+        m_undo->breakMerge();
+    });
+    button(QStringLiteral("Page Manager"), QStringLiteral("act-page-manager"),
+           [this] { Q_EMIT pageManagerRequested(); });
+    button(QStringLiteral("Publication Setup"), QStringLiteral("std-publication-setup"),
            [this] { Q_EMIT publicationSetupRequested(); });
     rowLayout->addStretch(1);
     layout->addWidget(row);
@@ -226,7 +226,6 @@ void PagesPanel::build()
     assignLayout->setSpacing(4);
     assignLayout->addWidget(new QLabel(QStringLiteral("Assign Master"), assignRow));
     m_assign = new QComboBox(assignRow);
-    m_assign->setObjectName(QStringLiteral("panel:pages:assignMaster"));
     assignLayout->addWidget(m_assign, 1);
     layout->addWidget(assignRow);
 
@@ -236,49 +235,56 @@ void PagesPanel::build()
     sizeLayout->setSpacing(4);
     sizeLayout->addWidget(new QLabel(QStringLiteral("Thumbnail Size"), sizeRow));
     m_thumbnailSize = new QComboBox(sizeRow);
-    m_thumbnailSize->setObjectName(QStringLiteral("panel:pages:thumbnailSize"));
     for (const SizeRow &s : kSizes)
         m_thumbnailSize->addItem(QLatin1String(s.label), s.width);
     m_thumbnailSize->setCurrentIndex(1);
     sizeLayout->addWidget(m_thumbnailSize, 1);
     layout->addWidget(sizeRow);
 
-    connect(m_thumbnailSize, &QComboBox::currentIndexChanged, this,
-            [this] { refreshThumbnails(); });
+    PanelCensus::wire(m_thumbnailSize, kPanel, QStringLiteral("Thumbnail Size"),
+                      &QComboBox::currentIndexChanged, this,
+                      [this] { refreshThumbnails(); });
 
-    connect(m_assign, &QComboBox::activated, this, [this](int index) {
-        if (m_refreshing || !m_publication || !m_undo)
-            return;
-        const QString id = m_assign->itemData(index).toString();
-        const QVector<int> pages = selectedPages();
-        m_undo->begin();
-        m_publication->assignMaster(pages, id);
-        m_undo->commit(pages.size() > 1 ? QStringLiteral("Assign Master to Pages")
-                                        : QStringLiteral("Assign Master"));
-        m_undo->breakMerge();
-    });
+    PanelCensus::wire(m_assign, kPanel, QStringLiteral("Assign Master"), &QComboBox::activated,
+                      this, [this](int index) {
+                          if (m_refreshing || !m_publication || !m_undo)
+                              return;
+                          const QString id = m_assign->itemData(index).toString();
+                          const QVector<int> pages = selectedPages();
+                          m_undo->begin();
+                          m_publication->assignMaster(pages, id);
+                          m_undo->commit(pages.size() > 1
+                                             ? QStringLiteral("Assign Master to Pages")
+                                             : QStringLiteral("Assign Master"));
+                          m_undo->breakMerge();
+                      });
 
-    connect(m_pages, &QListWidget::currentRowChanged, this, [this](int row) {
-        if (m_refreshing || !m_publication || row < 0)
-            return;
-        applyThenRefresh([this, row] {
-            m_publication->setEditingMaster(QString());
-            m_publication->setCurrentPageIndex(row);
-        });
-    });
-    connect(m_masters, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-        if (item)
-            Q_EMIT masterEditRequested(item->data(Qt::UserRole).toString());
-    });
+    PanelCensus::wire(m_pages, kPanel, QStringLiteral("Pages"),
+                      &QListWidget::currentRowChanged, this, [this](int row) {
+                          if (m_refreshing || !m_publication || row < 0)
+                              return;
+                          applyThenRefresh([this, row] {
+                              m_publication->setEditingMaster(QString());
+                              m_publication->setCurrentPageIndex(row);
+                          });
+                      });
+    PanelCensus::wire(m_masters, kPanel, QStringLiteral("Masters"),
+                      &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+                          if (item)
+                              Q_EMIT masterEditRequested(item->data(Qt::UserRole).toString());
+                      });
     // Double-clicking a master edits it, so double-clicking a page opens the
     // one window a page has. currentRowChanged has already made it current.
-    connect(m_pages, &QListWidget::itemDoubleClicked, this,
-            [this] { Q_EMIT pagePropertiesRequested(); });
+    PanelCensus::wire(m_pages, kPanel, QStringLiteral("Pages"),
+                      &QListWidget::itemDoubleClicked, this,
+                      [this] { Q_EMIT pagePropertiesRequested(); });
 
     // The drag put the row somewhere else; move the *page* to match, then let
     // refresh() rebuild the strip from the publication. Both happen *after*
     // the view has finished its own move: rewriting the model from inside
-    // rowsMoved is rewriting it while it is still moving rows.
+    // rowsMoved is rewriting it while it is still moving rows. The sender is
+    // the strip's model rather than the strip, so this one is a plain
+    // `connect` — the census has the strip from the two above.
     connect(m_pages->model(), &QAbstractItemModel::rowsMoved, this,
             [this](const QModelIndex &, int from, int, const QModelIndex &, int to) {
                 if (m_refreshing || !m_publication || !m_undo)

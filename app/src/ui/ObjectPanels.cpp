@@ -4,6 +4,7 @@
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
+#include "PanelCensus.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -24,12 +25,14 @@ namespace {
 
 /** A spin box that reads and writes the publication's own unit. The
  *  publication keeps points and the panel shows millimetres; this is the only
- *  place in the two panels that knows it. */
-QDoubleSpinBox *measureBox(QWidget *parent, const QString &name, double low = -100000,
-                           double high = 100000)
+ *  place in the two panels that knows it.
+ *
+ *  It no longer takes a name: `PanelCensus::wire` names what it connects from
+ *  the specification's own label (JAN-632), so an id of our own beside it would
+ *  be the second convention that made a census impossible here before. */
+QDoubleSpinBox *measureBox(QWidget *parent, double low = -100000, double high = 100000)
 {
     auto *box = new QDoubleSpinBox(parent);
-    box->setObjectName(name);
     box->setRange(low, high);
     box->setDecimals(2);
     box->setKeyboardTracking(false);
@@ -37,11 +40,9 @@ QDoubleSpinBox *measureBox(QWidget *parent, const QString &name, double low = -1
     return box;
 }
 
-QToolButton *iconToggle(QWidget *parent, const QString &name, const QString &label,
-                        const QString &icon)
+QToolButton *iconToggle(QWidget *parent, const QString &label, const QString &icon)
 {
     auto *b = new QToolButton(parent);
-    b->setObjectName(name);
     b->setToolTip(label);
     b->setCheckable(true);
     b->setAutoRaise(true);
@@ -61,6 +62,14 @@ const char *const kTransformReferences[] = {"Page", "Spread", "Margins", "Frame"
 const char *const kAlignReferences[] = {"Selection", "Page",         "Spread",
                                         "Margins",   "First Object", "Last Object"};
 
+/** The panel ids the census counts these two against — §11.3's own. */
+const QLatin1String kTransform("transform");
+const QLatin1String kAlign("align");
+
+/** §11.3 calls the four fields and the aspect lock one control, so they share
+ *  its name and keep their own tails. */
+const QLatin1String kPositionAndSize("Position and Size");
+
 } // namespace
 
 // --------------------------------------------------------------- Transform ---
@@ -79,16 +88,39 @@ void TransformPanel::build()
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
 
+    // Pressing Return in a field applies it, which is what a numeric field in
+    // a panel has to do: nobody types a position and then goes looking for a
+    // button. Wiring it is also what claims it for the census, so the two are
+    // one call and a field cannot be built without being accounted for.
+    const auto applyOnReturn = [this](QDoubleSpinBox *box, const QString &label) {
+        return PanelCensus::wire(box, kTransform, label, &QDoubleSpinBox::editingFinished, this,
+                                 [this] {
+                                     if (!m_refreshing)
+                                         apply();
+                                 });
+    };
+
     // Position and size: a 2 × 2 with the aspect lock between the size pair,
     // which is the shape §11.3 specifies.
     auto *grid = new QGridLayout;
     grid->setSpacing(2);
-    m_x = measureBox(this, QStringLiteral("panel:transform:x"));
-    m_y = measureBox(this, QStringLiteral("panel:transform:y"));
-    m_width = measureBox(this, QStringLiteral("panel:transform:width"), 0.01, 100000);
-    m_height = measureBox(this, QStringLiteral("panel:transform:height"), 0.01, 100000);
-    m_lockAspect = iconToggle(this, QStringLiteral("panel:transform:lock-aspect"),
-                              QStringLiteral("Lock Aspect"), QStringLiteral("obj-lock-aspect"));
+    m_x = applyOnReturn(measureBox(this),
+                        PanelCensus::part(kPositionAndSize, QStringLiteral("X")));
+    m_y = applyOnReturn(measureBox(this),
+                        PanelCensus::part(kPositionAndSize, QStringLiteral("Y")));
+    m_width = applyOnReturn(measureBox(this, 0.01, 100000),
+                            PanelCensus::part(kPositionAndSize, QStringLiteral("Width")));
+    m_height = applyOnReturn(measureBox(this, 0.01, 100000),
+                             PanelCensus::part(kPositionAndSize, QStringLiteral("Height")));
+    m_lockAspect = iconToggle(this, QStringLiteral("Lock Aspect"),
+                              QStringLiteral("obj-lock-aspect"));
+    // The fifth part of Position and Size, and a read claim rather than a
+    // connection: the lock is a modifier on what Apply does with the width and
+    // height, so toggling it is not meant to move anything by itself.
+    PanelCensus::claimRead(m_lockAspect, kTransform,
+                           PanelCensus::part(kPositionAndSize, QStringLiteral("Lock Aspect")),
+                           QStringLiteral("apply() reads it to decide whether height "
+                                          "follows width"));
     m_lockAspect->setChecked(true);
     grid->addWidget(new QLabel(QStringLiteral("X"), this), 0, 0);
     grid->addWidget(m_x, 0, 1);
@@ -109,18 +141,23 @@ void TransformPanel::build()
                                          "Bottom Left", "Bottom", "Bottom Right"};
     for (int i = 0; i < 9; ++i) {
         m_reference[i] = new QToolButton(this);
-        m_reference[i]->setObjectName(QStringLiteral("panel:transform:reference-%1").arg(i));
         m_reference[i]->setToolTip(QLatin1String(names[i]));
         m_reference[i]->setCheckable(true);
         m_reference[i]->setAutoRaise(true);
         m_reference[i]->setFixedSize(14, 14);
         m_reference[i]->setChecked(i == m_referencePoint);
-        connect(m_reference[i], &QToolButton::clicked, this, [this, i] {
-            m_referencePoint = i;
-            for (int k = 0; k < 9; ++k)
-                m_reference[k]->setChecked(k == i);
-            refresh();
-        });
+        // Nine buttons, one specified control: each carries Reference Point's
+        // name with its own corner after it, and all nine have to be claimed
+        // before the control is.
+        PanelCensus::wire(m_reference[i], kTransform,
+                          PanelCensus::part(QStringLiteral("Reference Point"),
+                                            QLatin1String(names[i])),
+                          &QToolButton::clicked, this, [this, i] {
+                              m_referencePoint = i;
+                              for (int k = 0; k < 9; ++k)
+                                  m_reference[k]->setChecked(k == i);
+                              refresh();
+                          });
         anchor->addWidget(m_reference[i], i / 3, i % 3);
     }
     auto *anchorRow = new QHBoxLayout;
@@ -132,21 +169,24 @@ void TransformPanel::build()
     auto *form = new QFormLayout;
     form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(2);
-    m_rotation = measureBox(this, QStringLiteral("panel:transform:rotation"), -360, 360);
+    m_rotation = applyOnReturn(measureBox(this, -360, 360), QStringLiteral("Rotation"));
     m_rotation->setSuffix(QStringLiteral("°"));
-    m_shearX = measureBox(this, QStringLiteral("panel:transform:shear-x"), -89, 89);
+    m_shearX = applyOnReturn(measureBox(this, -89, 89), QStringLiteral("Shear X"));
     m_shearX->setSuffix(QStringLiteral("°"));
-    m_shearY = measureBox(this, QStringLiteral("panel:transform:shear-y"), -89, 89);
+    m_shearY = applyOnReturn(measureBox(this, -89, 89), QStringLiteral("Shear Y"));
     m_shearY->setSuffix(QStringLiteral("°"));
-    m_scaleX = measureBox(this, QStringLiteral("panel:transform:scale-x"), 10, 1000);
+    m_scaleX = applyOnReturn(measureBox(this, 10, 1000), QStringLiteral("Scale X"));
     m_scaleX->setSuffix(QStringLiteral("%"));
-    m_scaleY = measureBox(this, QStringLiteral("panel:transform:scale-y"), 10, 1000);
+    m_scaleY = applyOnReturn(measureBox(this, 10, 1000), QStringLiteral("Scale Y"));
     m_scaleY->setSuffix(QStringLiteral("%"));
     m_relativeTo = new QComboBox(this);
-    m_relativeTo->setObjectName(QStringLiteral("panel:transform:relative-to"));
     for (const char *name : kTransformReferences)
         m_relativeTo->addItem(QLatin1String(name));
-    m_guide = measureBox(this, QStringLiteral("panel:transform:guide"));
+    // Unlike Align's, this Relative To *is* connected: the panel's numbers are
+    // measured from whatever it names, so changing it has to re-read them.
+    PanelCensus::wire(m_relativeTo, kTransform, QStringLiteral("Relative To"),
+                      &QComboBox::currentIndexChanged, this, &TransformPanel::refresh);
+    m_guide = measureBox(this);
 
     form->addRow(QStringLiteral("Rotation"), m_rotation);
     form->addRow(QStringLiteral("Shear X"), m_shearX);
@@ -158,44 +198,32 @@ void TransformPanel::build()
     layout->addLayout(form);
 
     auto *buttons = new QHBoxLayout;
-    auto *applyButton = new QPushButton(QStringLiteral("Apply"), this);
-    applyButton->setObjectName(QStringLiteral("panel:transform:apply"));
-    auto *resetButton = new QPushButton(QStringLiteral("Reset"), this);
-    resetButton->setObjectName(QStringLiteral("panel:transform:reset"));
+    auto *applyButton = PanelCensus::wire(new QPushButton(QStringLiteral("Apply"), this),
+                                          kTransform, QStringLiteral("Apply"),
+                                          &QPushButton::clicked, this, &TransformPanel::apply);
+    auto *resetButton = PanelCensus::wire(new QPushButton(QStringLiteral("Reset"), this),
+                                          kTransform, QStringLiteral("Reset"),
+                                          &QPushButton::clicked, this, &TransformPanel::refresh);
     buttons->addWidget(applyButton);
     buttons->addWidget(resetButton);
     layout->addLayout(buttons);
     layout->addStretch(1);
 
-    connect(applyButton, &QPushButton::clicked, this, &TransformPanel::apply);
-    connect(resetButton, &QPushButton::clicked, this, &TransformPanel::refresh);
-    connect(m_relativeTo, &QComboBox::currentIndexChanged, this, &TransformPanel::refresh);
-
-    // Pressing Return in a field applies it, which is what a numeric field in
-    // a panel has to do: nobody types a position and then goes looking for a
-    // button.
-    for (QDoubleSpinBox *box : {m_x, m_y, m_width, m_height, m_rotation, m_shearX, m_shearY,
-                                m_scaleX, m_scaleY}) {
-        connect(box, &QDoubleSpinBox::editingFinished, this, [this] {
-            if (!m_refreshing)
-                apply();
-        });
-    }
-    connect(m_guide, &QDoubleSpinBox::editingFinished, this, [this] {
-        if (m_refreshing || !m_publication || !m_undo || !m_canvas)
-            return;
-        const QStringList guides = m_canvas->guideSelection();
-        if (guides.isEmpty())
-            return;
-        m_undo->begin();
-        for (const QString &id : guides)
-            m_publication->moveGuide(id,
-                                     Units::pointsFrom(m_guide->value(),
-                                                       m_publication->unit(),
-                                                       m_publication->scale()));
-        m_undo->commit(QStringLiteral("Move Guide"));
-        m_undo->breakMerge();
-    });
+    PanelCensus::wire(m_guide, kTransform, QStringLiteral("Guide Position"),
+                      &QDoubleSpinBox::editingFinished, this, [this] {
+                          if (m_refreshing || !m_publication || !m_undo || !m_canvas)
+                              return;
+                          const QStringList guides = m_canvas->guideSelection();
+                          if (guides.isEmpty())
+                              return;
+                          m_undo->begin();
+                          for (const QString &id : guides)
+                              m_publication->moveGuide(
+                                  id, Units::pointsFrom(m_guide->value(), m_publication->unit(),
+                                                        m_publication->scale()));
+                          m_undo->commit(QStringLiteral("Move Guide"));
+                          m_undo->breakMerge();
+                      });
 }
 
 void TransformPanel::setPublication(Publication *publication, Doc::UndoStack *undo)
@@ -417,57 +445,66 @@ void AlignPanel::build()
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
 
-    const auto run = [this, &layout](const QString &title, const QString &prefix,
+    // @a control is the label §11.3 gives the whole run and @a title the words
+    // beside it on screen; the two differ for the distributions, where the
+    // specification says Distribute Horizontally and the panel says Across.
+    // Each of the three buttons carries @a control's name with its own
+    // alignment after it, so all three have to be claimed before the run is.
+    const auto run = [this, &layout](const QString &title, const QString &control,
                                      const QStringList &labels, const QStringList &icons,
                                      QToolButton **into) {
         auto *row = new QHBoxLayout;
         row->setSpacing(1);
         row->addWidget(new QLabel(title, this));
         for (int i = 0; i < labels.size(); ++i) {
-            into[i] = iconToggle(this, QStringLiteral("panel:align:%1-%2").arg(prefix).arg(i),
-                                 labels.at(i), icons.at(i));
+            into[i] = iconToggle(this, labels.at(i), icons.at(i));
             // One of each run at a time, and clicking the chosen one again
             // clears it — so "align left and top" and "align left only" are
             // both sayable.
-            connect(into[i], &QToolButton::clicked, this, [into, i] {
-                for (int k = 0; k < 3; ++k) {
-                    if (k != i)
-                        into[k]->setChecked(false);
-                }
-            });
+            PanelCensus::wire(into[i], kAlign, PanelCensus::part(control, labels.at(i)),
+                              &QToolButton::clicked, this, [into, i] {
+                                  for (int k = 0; k < 3; ++k) {
+                                      if (k != i)
+                                          into[k]->setChecked(false);
+                                  }
+                              });
             row->addWidget(into[i]);
         }
         row->addStretch(1);
         layout->addLayout(row);
     };
 
-    run(QStringLiteral("Horizontal"), QStringLiteral("h"),
+    run(QStringLiteral("Horizontal"), QStringLiteral("Horizontal"),
         {QStringLiteral("Left Edges"), QStringLiteral("Centres"), QStringLiteral("Right Edges")},
         {QStringLiteral("align-left"), QStringLiteral("align-hcentre"),
          QStringLiteral("align-right")},
         m_horizontal);
-    run(QStringLiteral("Vertical"), QStringLiteral("v"),
+    run(QStringLiteral("Vertical"), QStringLiteral("Vertical"),
         {QStringLiteral("Top Edges"), QStringLiteral("Middles"),
          QStringLiteral("Bottom Edges")},
         {QStringLiteral("align-top"), QStringLiteral("align-vcentre"),
          QStringLiteral("align-bottom")},
         m_vertical);
-    run(QStringLiteral("Distribute Across"), QStringLiteral("dist-h"),
+    run(QStringLiteral("Distribute Across"), QStringLiteral("Distribute Horizontally"),
         {QStringLiteral("Left"), QStringLiteral("Centre"), QStringLiteral("Right")},
         {QStringLiteral("align-dist-left"), QStringLiteral("align-dist-centre"),
          QStringLiteral("align-dist-right")},
         m_distributeH);
-    run(QStringLiteral("Distribute Down"), QStringLiteral("dist-v"),
+    run(QStringLiteral("Distribute Down"), QStringLiteral("Distribute Vertically"),
         {QStringLiteral("Top"), QStringLiteral("Middle"), QStringLiteral("Bottom")},
         {QStringLiteral("align-dist-top"), QStringLiteral("align-dist-middle"),
          QStringLiteral("align-dist-bottom")},
         m_distributeV);
 
     auto *evenly = new QHBoxLayout;
-    auto *across = new QPushButton(QStringLiteral("Space Across"), this);
-    across->setObjectName(QStringLiteral("panel:align:space-across"));
-    auto *down = new QPushButton(QStringLiteral("Space Down"), this);
-    down->setObjectName(QStringLiteral("panel:align:space-down"));
+    auto *across = PanelCensus::wire(
+        new QPushButton(QStringLiteral("Space Across"), this), kAlign,
+        QStringLiteral("Space Evenly Across"), &QPushButton::clicked, this,
+        [this] { spaceEvenly(Qt::Horizontal); });
+    auto *down = PanelCensus::wire(
+        new QPushButton(QStringLiteral("Space Down"), this), kAlign,
+        QStringLiteral("Space Evenly Down"), &QPushButton::clicked, this,
+        [this] { spaceEvenly(Qt::Vertical); });
     evenly->addWidget(across);
     evenly->addWidget(down);
     layout->addLayout(evenly);
@@ -475,37 +512,50 @@ void AlignPanel::build()
     auto *form = new QFormLayout;
     form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(2);
-    m_spacing = measureBox(this, QStringLiteral("panel:align:spacing"), -1, 100000);
+    m_spacing = measureBox(this, -1, 100000);
     m_spacing->setSpecialValueText(QStringLiteral("Even"));
     m_spacing->setValue(-1);
+    // A read claim: the gap is what Space Evenly Across and Down are told to
+    // leave, so typing one is not meant to move anything until a button is
+    // pressed.
+    PanelCensus::claimRead(m_spacing, kAlign, QStringLiteral("Spacing"),
+                           QStringLiteral("spaceEvenly() reads it as the gap to leave"));
     m_relativeTo = new QComboBox(this);
-    m_relativeTo->setObjectName(QStringLiteral("panel:align:relative-to"));
     for (const char *name : kAlignReferences)
         m_relativeTo->addItem(QLatin1String(name));
+    // Also a read claim, and the one that needed the most thought. relativeTo()
+    // reads it for Apply, for the Arrange menu's alignments and for the two
+    // Space buttons, so it does reach the document and is not inert. What it
+    // does *not* do is re-run refresh() — and refresh() reads it to decide
+    // whether the panel is enabled at all, so a single object cannot be aligned
+    // to the page from this panel. That is JAN-667, and a read claim is the
+    // honest reading of this control rather than a cover for it.
+    PanelCensus::claimRead(m_relativeTo, kAlign, QStringLiteral("Relative To"),
+                           QStringLiteral("relativeTo() reads it for Apply, the Arrange menu "
+                                          "and both Space buttons"));
     m_includePage = new QCheckBox(QStringLiteral("Include Page"), this);
-    m_includePage->setObjectName(QStringLiteral("panel:align:include-page"));
     form->addRow(QStringLiteral("Spacing"), m_spacing);
     form->addRow(QStringLiteral("Relative To"), m_relativeTo);
     form->addRow(QString(), m_includePage);
     layout->addLayout(form);
 
-    auto *applyButton = new QPushButton(QStringLiteral("Apply"), this);
-    applyButton->setObjectName(QStringLiteral("panel:align:apply"));
+    auto *applyButton = PanelCensus::wire(new QPushButton(QStringLiteral("Apply"), this), kAlign,
+                                          QStringLiteral("Apply"), &QPushButton::clicked, this,
+                                          [this] { apply(); });
     layout->addWidget(applyButton);
     layout->addStretch(1);
 
-    connect(applyButton, &QPushButton::clicked, this, [this] { apply(); });
-    connect(across, &QPushButton::clicked, this, [this] { spaceEvenly(Qt::Horizontal); });
-    connect(down, &QPushButton::clicked, this, [this] { spaceEvenly(Qt::Vertical); });
-    connect(m_includePage, &QCheckBox::toggled, this, [this](bool on) {
-        // Including the page is the same question as "relative to what", so
-        // the two controls are kept honest with each other rather than
-        // allowed to contradict.
-        if (on && m_relativeTo->currentIndex() == 0)
-            m_relativeTo->setCurrentIndex(1);
-        else if (!on && m_relativeTo->currentIndex() == 1)
-            m_relativeTo->setCurrentIndex(0);
-    });
+    PanelCensus::wire(m_includePage, kAlign, QStringLiteral("Include Page"), &QCheckBox::toggled,
+                      this, [this](bool on) {
+                          // Including the page is the same question as
+                          // "relative to what", so the two controls are kept
+                          // honest with each other rather than allowed to
+                          // contradict.
+                          if (on && m_relativeTo->currentIndex() == 0)
+                              m_relativeTo->setCurrentIndex(1);
+                          else if (!on && m_relativeTo->currentIndex() == 1)
+                              m_relativeTo->setCurrentIndex(0);
+                      });
 }
 
 void AlignPanel::setPublication(Publication *publication, Doc::UndoStack *undo)

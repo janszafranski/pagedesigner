@@ -4,6 +4,7 @@
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
 #include "CanvasView.h"
+#include "PanelCensus.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -30,6 +31,10 @@ enum Column {
     ColumnCount,
 };
 
+/** §11.3's name for this panel, which is also the key its controls are
+ *  censused under (JAN-632). */
+const QLatin1String kPanel("layers");
+
 } // namespace
 
 LayersPanel::LayersPanel(QWidget *parent)
@@ -46,8 +51,10 @@ void LayersPanel::build()
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
 
+    // Named by the census at the foot of this function, with the two
+    // connections that drive it — there is one name for a control and
+    // `PanelCensus::wire` is where it is set (JAN-632).
     m_tree = new QTreeWidget(this);
-    m_tree->setObjectName(QStringLiteral("panel:layers:tree"));
     m_tree->setColumnCount(ColumnCount);
     m_tree->setHeaderLabels({QStringLiteral("Layer"), QStringLiteral("Show"),
                              QStringLiteral("Lock"), QStringLiteral("Print")});
@@ -65,10 +72,12 @@ void LayersPanel::build()
     rowLayout->setContentsMargins(0, 0, 0, 0);
     rowLayout->setSpacing(2);
 
-    const auto button = [&](const QString &name, const QString &label, const QString &icon,
-                            auto &&handler) {
+    // @a label is §11.3's own label for the control, which is what names the
+    // button and what the census counts it under. There is no second id: the
+    // one the buttons used to carry was the reason the panels could not be
+    // matched against the specification at all (JAN-632).
+    const auto button = [&](const QString &label, const QString &icon, auto &&handler) {
         auto *b = new QToolButton(row);
-        b->setObjectName(QStringLiteral("panel:layers:%1").arg(name));
         b->setToolTip(label);
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
@@ -78,7 +87,8 @@ void LayersPanel::build()
         const int size = Tokens::px(QStringLiteral("btn"), 26);
         b->setFixedSize(size, size);
         b->setAutoRaise(true);
-        connect(b, &QToolButton::clicked, this, handler);
+        PanelCensus::wire(b, kPanel, label, &QToolButton::clicked, this,
+                          std::forward<decltype(handler)>(handler));
         rowLayout->addWidget(b);
         return b;
     };
@@ -93,97 +103,90 @@ void LayersPanel::build()
         m_undo->breakMerge();
     };
 
-    button(QStringLiteral("new"), QStringLiteral("New Layer"), QStringLiteral("act-new"),
-           [this, act] { act(QStringLiteral("New Layer"), [this] { m_publication->addLayer(); }); });
-    button(QStringLiteral("duplicate"), QStringLiteral("Duplicate Layer"),
-           QStringLiteral("act-duplicate"), [this, act] {
-               const QString id = currentLayerId();
-               act(QStringLiteral("Duplicate Layer"),
-                   [this, id] { m_publication->duplicateLayer(id); });
-           });
-    button(QStringLiteral("delete"), QStringLiteral("Delete Layer"),
-           QStringLiteral("act-delete"), [this, act] {
-               const QString id = currentLayerId();
-               act(QStringLiteral("Delete Layer"),
-                   [this, id] { m_publication->removeLayer(id); });
-           });
-    button(QStringLiteral("mergeDown"), QStringLiteral("Merge Down"),
-           QStringLiteral("act-merge-down"), [this, act] {
-               const QString id = currentLayerId();
-               act(QStringLiteral("Merge Layer Down"),
-                   [this, id] { m_publication->mergeLayerDown(id); });
-           });
-    button(QStringLiteral("moveUp"), QStringLiteral("Move Up"), QStringLiteral("act-move-up"),
-           [this, act] {
-               const QString id = currentLayerId();
-               if (!m_publication)
-                   return;
-               const int at = m_publication->layers().size();
-               for (int i = 0; i < at; ++i) {
-                   if (m_publication->layers().at(i).id != id)
-                       continue;
-                   if (i + 1 >= at)
-                       return;
-                   act(QStringLiteral("Move Layer"),
-                       [this, id, i] { m_publication->moveLayer(id, i + 1); });
-                   return;
-               }
-           });
-    button(QStringLiteral("moveDown"), QStringLiteral("Move Down"),
-           QStringLiteral("act-move-down"), [this, act] {
-               const QString id = currentLayerId();
-               if (!m_publication)
-                   return;
-               for (int i = 0; i < m_publication->layers().size(); ++i) {
-                   if (m_publication->layers().at(i).id != id)
-                       continue;
-                   if (i == 0)
-                       return;
-                   act(QStringLiteral("Move Layer"),
-                       [this, id, i] { m_publication->moveLayer(id, i - 1); });
-                   return;
-               }
-           });
-    button(QStringLiteral("properties"), QStringLiteral("Layer Properties"),
-           QStringLiteral("act-properties"), [this] {
-               if (!m_publication || !m_undo)
-                   return;
-               const Doc::Layer *layer = m_publication->layer(currentLayerId());
-               if (!layer)
-                   return;
-               // Copied before the dialog opens: the pointer is into the
-               // page's own vector and nothing may be read back out of it
-               // across a nested event loop.
-               const QString id = layer->id;
-               const QString was = layer->name;
-               const double wasOpacity = layer->opacity;
+    button(QStringLiteral("New Layer"), QStringLiteral("act-new"), [this, act] {
+        act(QStringLiteral("New Layer"), [this] { m_publication->addLayer(); });
+    });
+    button(QStringLiteral("Duplicate Layer"), QStringLiteral("act-duplicate"), [this, act] {
+        const QString id = currentLayerId();
+        act(QStringLiteral("Duplicate Layer"),
+            [this, id] { m_publication->duplicateLayer(id); });
+    });
+    button(QStringLiteral("Delete Layer"), QStringLiteral("act-delete"), [this, act] {
+        const QString id = currentLayerId();
+        act(QStringLiteral("Delete Layer"), [this, id] { m_publication->removeLayer(id); });
+    });
+    button(QStringLiteral("Merge Down"), QStringLiteral("act-merge-down"), [this, act] {
+        const QString id = currentLayerId();
+        act(QStringLiteral("Merge Layer Down"),
+            [this, id] { m_publication->mergeLayerDown(id); });
+    });
+    button(QStringLiteral("Move Up"), QStringLiteral("act-move-up"), [this, act] {
+        const QString id = currentLayerId();
+        if (!m_publication)
+            return;
+        const int at = m_publication->layers().size();
+        for (int i = 0; i < at; ++i) {
+            if (m_publication->layers().at(i).id != id)
+                continue;
+            if (i + 1 >= at)
+                return;
+            act(QStringLiteral("Move Layer"),
+                [this, id, i] { m_publication->moveLayer(id, i + 1); });
+            return;
+        }
+    });
+    button(QStringLiteral("Move Down"), QStringLiteral("act-move-down"), [this, act] {
+        const QString id = currentLayerId();
+        if (!m_publication)
+            return;
+        for (int i = 0; i < m_publication->layers().size(); ++i) {
+            if (m_publication->layers().at(i).id != id)
+                continue;
+            if (i == 0)
+                return;
+            act(QStringLiteral("Move Layer"),
+                [this, id, i] { m_publication->moveLayer(id, i - 1); });
+            return;
+        }
+    });
+    button(QStringLiteral("Layer Properties"), QStringLiteral("act-properties"), [this] {
+        if (!m_publication || !m_undo)
+            return;
+        const Doc::Layer *layer = m_publication->layer(currentLayerId());
+        if (!layer)
+            return;
+        // Copied before the dialog opens: the pointer is into the page's own
+        // vector and nothing may be read back out of it across a nested event
+        // loop.
+        const QString id = layer->id;
+        const QString was = layer->name;
+        const double wasOpacity = layer->opacity;
 
-               QDialog dialog(this);
-               dialog.setWindowTitle(QStringLiteral("Layer Properties"));
-               auto *form = new QFormLayout(&dialog);
-               auto *name = new QLineEdit(was, &dialog);
-               auto *opacity = new QDoubleSpinBox(&dialog);
-               opacity->setRange(0, 100);
-               opacity->setSuffix(QStringLiteral(" %"));
-               opacity->setValue(wasOpacity * 100.0);
-               form->addRow(QStringLiteral("Name"), name);
-               form->addRow(QStringLiteral("Opacity"), opacity);
-               auto *buttons = new QDialogButtonBox(
-                   QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-               connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-               connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-               form->addRow(buttons);
-               if (dialog.exec() != QDialog::Accepted)
-                   return;
-               m_undo->begin();
-               m_publication->setLayerName(id, name->text());
-               m_publication->setLayerOpacity(id, opacity->value() / 100.0);
-               m_undo->commit(QStringLiteral("Layer Properties"));
-               m_undo->breakMerge();
-           });
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("Layer Properties"));
+        auto *form = new QFormLayout(&dialog);
+        auto *name = new QLineEdit(was, &dialog);
+        auto *opacity = new QDoubleSpinBox(&dialog);
+        opacity->setRange(0, 100);
+        opacity->setSuffix(QStringLiteral(" %"));
+        opacity->setValue(wasOpacity * 100.0);
+        form->addRow(QStringLiteral("Name"), name);
+        form->addRow(QStringLiteral("Opacity"), opacity);
+        auto *buttons =
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(buttons);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        m_undo->begin();
+        m_publication->setLayerName(id, name->text());
+        m_publication->setLayerOpacity(id, opacity->value() / 100.0);
+        m_undo->commit(QStringLiteral("Layer Properties"));
+        m_undo->breakMerge();
+    });
 
     m_editAll = new QToolButton(row);
-    m_editAll->setObjectName(QStringLiteral("panel:layers:editAllLayers"));
     const QIcon editAllIcon = Icons::icon(QStringLiteral("act-edit-all-layers"));
     if (editAllIcon.isNull())
         m_editAll->setText(QStringLiteral("All"));
@@ -195,10 +198,11 @@ void LayersPanel::build()
     m_editAll->setChecked(true);
     m_editAll->setAutoRaise(true);
     m_editAll->setFixedHeight(Tokens::px(QStringLiteral("btn"), 26));
-    connect(m_editAll, &QToolButton::toggled, this, [this](bool on) {
-        if (!m_refreshing && m_publication)
-            m_publication->setEditAllLayers(on);
-    });
+    PanelCensus::wire(m_editAll, kPanel, QStringLiteral("Edit All Layers"),
+                      &QToolButton::toggled, this, [this](bool on) {
+                          if (!m_refreshing && m_publication)
+                              m_publication->setEditAllLayers(on);
+                      });
     rowLayout->addWidget(m_editAll);
     rowLayout->addStretch(1);
     layout->addWidget(row);
@@ -209,51 +213,57 @@ void LayersPanel::build()
     moveLayout->setSpacing(4);
     moveLayout->addWidget(new QLabel(QStringLiteral("Move Objects to Layer"), moveRow));
     m_moveTo = new QComboBox(moveRow);
-    m_moveTo->setObjectName(QStringLiteral("panel:layers:moveObjectsToLayer"));
     moveLayout->addWidget(m_moveTo, 1);
     layout->addWidget(moveRow);
 
-    connect(m_moveTo, &QComboBox::activated, this, [this](int index) {
-        if (m_refreshing || !m_publication || !m_undo || !m_canvas)
-            return;
-        const QStringList selection = m_canvas->selection();
-        if (selection.isEmpty())
-            return;
-        const QString id = m_moveTo->itemData(index).toString();
-        m_undo->begin();
-        m_publication->moveObjectsToLayer(selection, id);
-        m_undo->commit(QStringLiteral("Move Objects to Layer"));
-        m_undo->breakMerge();
-    });
+    PanelCensus::wire(m_moveTo, kPanel, QStringLiteral("Move Objects to Layer"),
+                      &QComboBox::activated, this, [this](int index) {
+                          if (m_refreshing || !m_publication || !m_undo || !m_canvas)
+                              return;
+                          const QStringList selection = m_canvas->selection();
+                          if (selection.isEmpty())
+                              return;
+                          const QString id = m_moveTo->itemData(index).toString();
+                          m_undo->begin();
+                          m_publication->moveObjectsToLayer(selection, id);
+                          m_undo->commit(QStringLiteral("Move Objects to Layer"));
+                          m_undo->breakMerge();
+                      });
 
-    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
-        if (m_refreshing || !m_publication || !item)
-            return;
-        const QString id = item->data(NameColumn, Qt::UserRole).toString();
-        applyThenRefresh([&] { m_publication->setCurrentLayer(id); });
-    });
-    connect(m_tree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, int) {
-        if (m_refreshing || !m_publication || !m_undo || !item)
-            return;
-        // Everything is read off the row *before* anything is applied: the
-        // first setter emits layersChanged, refresh() rebuilds the tree, and
-        // `item` is deleted out from under this slot.
-        const QString id = item->data(NameColumn, Qt::UserRole).toString();
-        const QString name = item->text(NameColumn);
-        const bool visible = item->checkState(VisibleColumn) == Qt::Checked;
-        const bool locked = item->checkState(LockedColumn) == Qt::Checked;
-        const bool printable = item->checkState(PrintableColumn) == Qt::Checked;
+    // The tree is two connections and one control: picking a row makes that
+    // layer current, and editing a row in place writes the name and the three
+    // toggle columns back. The census counts it once either way.
+    PanelCensus::wire(m_tree, kPanel, QStringLiteral("Layers"),
+                      &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+                          if (m_refreshing || !m_publication || !item)
+                              return;
+                          const QString id = item->data(NameColumn, Qt::UserRole).toString();
+                          applyThenRefresh([&] { m_publication->setCurrentLayer(id); });
+                      });
+    PanelCensus::wire(
+        m_tree, kPanel, QStringLiteral("Layers"), &QTreeWidget::itemChanged, this,
+        [this](QTreeWidgetItem *item, int) {
+            if (m_refreshing || !m_publication || !m_undo || !item)
+                return;
+            // Everything is read off the row *before* anything is applied: the
+            // first setter emits layersChanged, refresh() rebuilds the tree,
+            // and `item` is deleted out from under this slot.
+            const QString id = item->data(NameColumn, Qt::UserRole).toString();
+            const QString name = item->text(NameColumn);
+            const bool visible = item->checkState(VisibleColumn) == Qt::Checked;
+            const bool locked = item->checkState(LockedColumn) == Qt::Checked;
+            const bool printable = item->checkState(PrintableColumn) == Qt::Checked;
 
-        applyThenRefresh([&] {
-            m_undo->begin();
-            m_publication->setLayerName(id, name);
-            m_publication->setLayerVisible(id, visible);
-            m_publication->setLayerLocked(id, locked);
-            m_publication->setLayerPrintable(id, printable);
-            m_undo->commit(QStringLiteral("Layer Properties"));
-            m_undo->breakMerge();
+            applyThenRefresh([&] {
+                m_undo->begin();
+                m_publication->setLayerName(id, name);
+                m_publication->setLayerVisible(id, visible);
+                m_publication->setLayerLocked(id, locked);
+                m_publication->setLayerPrintable(id, printable);
+                m_undo->commit(QStringLiteral("Layer Properties"));
+                m_undo->breakMerge();
+            });
         });
-    });
 }
 
 void LayersPanel::setPublication(Doc::Publication *publication, Doc::UndoStack *undo)

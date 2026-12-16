@@ -13,8 +13,10 @@
 #include "ui/MergeDialogs.h"
 #include "ui/OutputDialogs.h"
 #include "ui/ObjectPanels.h"
+#include "ui/PanelCensus.h"
 #include "ui/PreflightPanel.h"
 #include "ui/PrintPreview.h"
+#include "ui/StoryEditor.h"
 #include "ui/StudioDock.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
@@ -142,7 +144,10 @@ private Q_SLOTS:
     void everySpecifiedMenuItemHasAnAction();
     void theThreeToolbarsAndTheContextToolbarAreThere();
     void thePublicationsToolbarSwitchesBetweenOpenPublications();
+    void theStudioPanelCensusIsHonestAboutWhatItHasReached();
     void parityAsOwnNotesAreStillTrue();
+    void theInertContextControlsAreTheOnesWeSaidTheyAre();
+    void thePanBarNavigatesAndZoomsRatherThanSittingGreyed();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
@@ -157,6 +162,7 @@ private Q_SLOTS:
     void theHintBarSaysWhatTheToolDoes();
     void theContextToolbarSwapsWithTheTool();
     void theFrameTextBarsFramePropertiesActOnTheSelectedFrame();
+    void theControlsThatAskedForTheWrongWidgetGetTheOneTheSpecificationNames();
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
@@ -170,7 +176,7 @@ private Q_SLOTS:
     void aPublicationOpensWithTheWholePageInTheWindow();
     void zoomCommandsChangeTheZoom();
     void theZoomToolMarqueeZoomsToTheMarquee();
-    void theWheelZoomsWithControlAndScrollsWithout();
+    void theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross();
     void panningMovesTheView();
     void aRightDragPansAndARightPressAloneDoesNot();
     void aRightPressUnderTheThresholdNeverPans();
@@ -217,6 +223,8 @@ private Q_SLOTS:
     void textFlowsThroughLinkedFramesAcrossPages();
     void typingInOneFrameReflowsTheNext();
     void theCaretWalksFromOneFrameToTheNext();
+    void theStoryEditorShowsOneStoryWhateverFramesShowIt();
+    void theStoryPanelIsTheBottomDocksWritePlusRow();
     void theStylePanelsFollowTheCaretAndWriteBack();
     void theFormatMenuFormatsTheCaret();
     void listsNumberThemselvesThroughTheMenu();
@@ -227,12 +235,15 @@ private Q_SLOTS:
     void aFrameSaysWhenItsTextOverflows();
     void artisticTextScalesItsTypeWithItsBox();
     void artisticTextTakesAFillTransparencyAndEffects();
+    void aTextObjectOnAPathBringsUpThePathTextBar();
     void aHundredPageBookFlowsAndReopensIdentically();
 
     // --- P4: objects, curves, Smart Shapes and the warp (parity B and I) ---
     void thePencilDrawsACurveItFits();
     void thePenPlacesNodesAndClosesTheCurve();
     void theStraightLineToolConstrainsItsAngle();
+    void everyDrawingBarSetsTheLineAndFillItDrawsWith();
+    void onlyTheFieldsADrawingRowSetCrossToAnotherTool();
     void nodesDragOnTheCanvas();
     void theCurveBarEditsTheNodes();
     void aSmartShapeSliderHandleChangesTheShape();
@@ -779,6 +790,120 @@ void TestWindow::thePublicationsToolbarSwitchesBetweenOpenPublications()
     QApplication::processEvents();
 }
 
+void TestWindow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
+{
+    // JAN-632, the half of JAN-617 the context rows left behind. Not "is the
+    // panel real" — `parityAsOwnNotesAreStillTrue` settles that for all 22,
+    // and it is the coarser grain JAN-617 complained about — but "is each of
+    // the 211 controls *inside* them attached to anything".
+    //
+    // A control is claimed only by `PanelCensus::wire`, which makes the
+    // connection itself, so what is read here is the wiring and not a list
+    // somebody kept beside it. What this case adds is that the answer cannot
+    // drift quietly in either direction:
+    //
+    //   - a panel the census has walked has its remaining labels written out
+    //     in full, so one going inert fails here rather than in the field;
+    //   - a panel it has *not* walked has to be wholly unclaimed, so there is
+    //     no middle state where half a panel was converted and the headline
+    //     number reads like progress.
+    //
+    // "Unclaimed" and "inert" are the same statement only for a walked panel.
+    // For the rest it means the census has not got there, which is why the
+    // two are counted apart and why the second list is not a defect list.
+    MainWindow w;
+    w.resize(1366, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The panels walked so far, and what each one still has nothing behind.
+    // An empty list is a finished panel; a label in one of these lists is a
+    // card, in JAN-617 §3's sense of "what it finds becomes its own cards".
+    const QVector<QPair<QString, QStringList>> walked = {
+        {QStringLiteral("pages"), {}},
+        {QStringLiteral("layers"), {}},
+        {QStringLiteral("preflight"), {}},
+        // The census's first finding. §11.3 specifies a Filter for the Images
+        // panel and `ImagesPanel` builds one, but nothing drives it: `refresh()`
+        // reads the box and refresh is only reached from the publication
+        // changing, so typing in it does nothing. Present and inert, which is
+        // the question JAN-617 said presence could not answer. JAN-658 has it.
+        {QStringLiteral("images"), {QStringLiteral("Filter")}},
+        // The first two panels with controls the specification counts as one
+        // and the panel builds as several — Position and Size is four fields
+        // and the aspect lock, Reference Point is nine buttons, and each of
+        // Align's four runs is three. Every part has to be claimed before the
+        // control is, so the lock cannot ride in on the four fields beside it.
+        {QStringLiteral("transform"), {}},
+        {QStringLiteral("align"), {}},
+        // JAN-683. The first panel to arrive already walked — its three
+        // controls were wired through `PanelCensus::wire` as they were built,
+        // which is what the census was always for and is cheaper than coming
+        // back for it. The 208 becomes 211 below for the same reason: this is
+        // a panel being counted for the first time, not three controls dying.
+        {QStringLiteral("story"), {}},
+    };
+
+    // What `PanelCensus` relies on to tell a compound's parts from a control of
+    // its own: a part is the label, a colon and the part's name, so no label
+    // may contain a colon itself. Asserted rather than assumed, because it is
+    // the specification that would break it and not this code.
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        for (const UiSpec::Control &c : panel.controls) {
+            QVERIFY2(!c.label.contains(QLatin1Char(':')),
+                     qPrintable(QStringLiteral("%1 ▸ %2").arg(panel.id, c.label)));
+        }
+    }
+
+    int claimed = 0;
+    int specified = 0;
+    QStringList walkedIds;
+    for (const auto &panel : walked) {
+        walkedIds.append(panel.first);
+        QCOMPARE(PanelCensus::unclaimedLabels(&w, panel.first), panel.second);
+        const QPair<int, int> count = PanelCensus::claimed(&w, panel.first);
+        claimed += count.first;
+        specified += count.second;
+    }
+
+    // Everything else: wholly unwalked, and said so rather than counted as
+    // 211 inert controls, which would be a different and untrue claim.
+    QStringList started;
+    int remaining = 0;
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        if (walkedIds.contains(panel.id))
+            continue;
+        const QPair<int, int> count = PanelCensus::claimed(&w, panel.id);
+        remaining += count.second;
+        if (count.first != 0) {
+            started.append(QStringLiteral("%1 (%2 of %3)")
+                               .arg(panel.id)
+                               .arg(count.first)
+                               .arg(count.second));
+        }
+    }
+    QVERIFY2(started.isEmpty(),
+             qPrintable(QStringLiteral("part-walked, so neither list is true of them: %1")
+                            .arg(started.join(QStringLiteral("; ")))));
+
+    // The headline, which has to be edited by hand as each panel lands — that
+    // is the point of writing it down. 61 of 211 walked, 60 of them live and
+    // one inert: the Images panel's Filter, named in `walked` above.
+    //
+    // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
+    // controls. Growth of the specified total is the one kind that is not a
+    // regression, and it has to be named or the next reader reads 208 becoming
+    // 211 as three controls appearing from nowhere.
+    //
+    // `specified` and not `claimed` is what the 211 is reconciled against,
+    // because the moment the census found something those two stopped being
+    // the same number. Reconciling the claims would have let an inert control
+    // go missing from the arithmetic instead of showing up in it.
+    QCOMPARE(claimed, 60);
+    QCOMPARE(specified, 61);
+    QCOMPARE(specified + remaining, 211);
+}
+
 void TestWindow::parityAsOwnNotesAreStillTrue()
 {
     // Section M's last line: parity A's five notes are each
@@ -787,7 +912,7 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
     //
     // They wanted both. This is the audit, written as a test so the notes
     // cannot go stale again: every control the Standard and Attributes
-    // toolbars specify does something, every one of the 21 Studio panels is a
+    // toolbars specify does something, every one of the 22 Studio panels is a
     // real panel, every one of §13's eleven status segments is built and
     // live, and the tool feedback covers its fourth quarter.
     MainWindow w;
@@ -881,8 +1006,8 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
     QApplication::processEvents();
     QVERIFY(w.hintText().contains(QStringLiteral("not in this publication")));
 
-    // --- the Studio line: all 21 panels are real -------------------------
-    QCOMPARE(UiSpec::panels().size(), 21);
+    // --- the Studio line: all 22 panels are real -------------------------
+    QCOMPARE(UiSpec::panels().size(), 22);
     for (const UiSpec::Panel &panel : UiSpec::panels()) {
         QWidget *real = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(panel.id));
         QVERIFY2(real, qPrintable(panel.id));
@@ -916,7 +1041,7 @@ void TestWindow::parityAsOwnNotesAreStillTrue()
         if (item->objectName() == QStringLiteral("studio-panel:layers"))
             layersItem = item;
     }
-    QCOMPARE(panelItems, 21);
+    QCOMPARE(panelItems, 22);
     QVERIFY(layersItem && layersItem->isChecked());
 
     // Unticking it takes the panel's tab away; ticking it puts it back where
@@ -2283,6 +2408,254 @@ void TestWindow::theFrameTextBarsFramePropertiesActOnTheSelectedFrame()
     QVERIFY(widgetFor(QStringLiteral("Next Frame"))->isEnabled());
 }
 
+void TestWindow::theControlsThatAskedForTheWrongWidgetGetTheOneTheSpecificationNames()
+{
+    // JAN-628, off JAN-617's per-control census. Ten controls were built,
+    // shown and disabled not because nothing was written for them but because
+    // `widgetForControl` made the widget the *specification* names and the
+    // wiring cast to a different one: `table ▸ Rows` is a `spin` that was
+    // asked for with `asCombo()`, and six `gallery` rows were asked for as
+    // combos or not at all. This test is the half a hand-kept list of "wired"
+    // labels cannot do — it reads the widget off the bar as the row is built.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+    Doc::Publication *p = w.publication();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    QVERIFY(p->tableFormats().size() >= 2);
+    QVERIFY(Content::presetCalendarFormats().size() >= 2);
+    QVERIFY(Ink::presetSchemes().size() >= 3);
+
+    // The spec type for a control, so the assertions below are held to
+    // spec/ui-spec.json rather than to what the window happens to build.
+    const auto specType = [](const QString &rowId, const QString &label) {
+        const UiSpec::ContextToolbar *row = UiSpec::contextToolbarFor(rowId);
+        if (!row)
+            return QString();
+        for (const UiSpec::Control &c : row->controls)
+            if (!c.separator && c.label == label)
+                return c.type;
+        return QString();
+    };
+    const auto live = [&](const QString &label) {
+        QWidget *widget = bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        return widget && widget->isEnabled();
+    };
+
+    // --- §9.1, with nothing selected ---------------------------------------
+    // The row is hidden at rest (JAN-476) and still built, so its controls are
+    // there to be read.
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("pages-nothing-selected"))->title);
+
+    QCOMPARE(specType(QStringLiteral("pages-nothing-selected"),
+                      QStringLiteral("Set User Details")),
+             QStringLiteral("btn"));
+    QVERIFY(live(QStringLiteral("Set User Details")));
+
+    QCOMPARE(specType(QStringLiteral("pages-nothing-selected"),
+                      QStringLiteral("Publication Scale")),
+             QStringLiteral("combo"));
+    auto *scale = bar->findChild<QComboBox *>(QStringLiteral("context:Publication Scale"));
+    QVERIFY(scale);
+    QVERIFY(scale->isEnabled());
+    QCOMPARE(scale->currentText(), QStringLiteral("1:1"));
+    // Picked from the list: 1:50 is the ratio a plan is drawn at, and the
+    // model holds it as 0.02.
+    const int fifty = scale->findText(QStringLiteral("1:50"));
+    QVERIFY(fifty >= 0);
+    scale->setCurrentIndex(fifty);
+    Q_EMIT scale->activated(fifty);
+    QCOMPARE(p->scale(), 0.02);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Publication Scale"));
+
+    QCOMPARE(specType(QStringLiteral("pages-nothing-selected"),
+                      QStringLiteral("Colour Scheme")),
+             QStringLiteral("gallery"));
+    auto *schemes = bar->findChild<QListWidget *>(QStringLiteral("context:Colour Scheme"));
+    QVERIFY(schemes);
+    QVERIFY(schemes->isEnabled());
+    QCOMPARE(schemes->count(), Ink::presetSchemes().size());
+    // A gallery on a 32px bar is a strip, not the 80-tall column
+    // `widgetForControl` leaves a list at.
+    QVERIFY2(schemes->height() <= bar->height(),
+             qPrintable(QStringLiteral("gallery is %1 tall in a %2 bar")
+                            .arg(schemes->height())
+                            .arg(bar->height())));
+    const Ink::Scheme want = Ink::presetSchemes().at(2);
+    QVERIFY(p->scheme().id != want.id);
+    Q_EMIT schemes->itemClicked(schemes->item(2));
+    QCOMPARE(p->scheme().id, want.id);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Colour Scheme"));
+
+    // One gesture is one undo entry. `wireGallery` connects `itemClicked` and
+    // `itemActivated` so that a gallery answers both a click and the keyboard,
+    // and a double-click emits both — so the shared arm drops a repeat of the
+    // entry already applied. Driven here the way the widget would drive it,
+    // because this is the whole of what six controls share.
+    const int afterScheme = w.undoStack()->count();
+    Q_EMIT schemes->itemActivated(schemes->item(2));
+    Q_EMIT schemes->itemClicked(schemes->item(2));
+    QCOMPARE(w.undoStack()->count(), afterScheme);
+    QCOMPARE(p->scheme().id, want.id);
+    // And a different entry is still taken, so the guard suppresses the repeat
+    // rather than the control.
+    const Ink::Scheme other = Ink::presetSchemes().at(3);
+    Q_EMIT schemes->itemClicked(schemes->item(3));
+    QCOMPARE(p->scheme().id, other.id);
+    QCOMPARE(w.undoStack()->count(), afterScheme + 1);
+    // Undo, then pick the same entry again. Nothing rebuilds the context bar
+    // on undo — `UndoStack::stateChanged` reaches `refreshEditActions` and no
+    // further — so a gallery that remembered the entry it last applied would
+    // refuse to re-apply it here, leaving a control that looks live and does
+    // nothing: the very fault this issue is about, reintroduced by its own
+    // fix. The guard reads the model instead, so the entry is taken again.
+    w.undoStack()->undo();
+    QCOMPARE(p->scheme().id, want.id);
+    Q_EMIT schemes->itemClicked(schemes->item(3));
+    QCOMPARE(p->scheme().id, other.id);
+
+    // --- §9.13 Table -------------------------------------------------------
+    // The sharpest case in the census: 29 of this row's 32 controls were live
+    // and the three that were not are the three whose widget type the wiring
+    // guessed wrong.
+    const QString table = p->addTable(QRectF(40, 40, 360, 200), 4, 3);
+    w.canvas()->setSelection({table});
+    w.canvas()->setCellSelection(1, 1);
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("table"))->title);
+
+    QCOMPARE(specType(QStringLiteral("table"), QStringLiteral("Rows")),
+             QStringLiteral("spin"));
+    QCOMPARE(specType(QStringLiteral("table"), QStringLiteral("Columns")),
+             QStringLiteral("spin"));
+    auto *rows = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Rows"));
+    QVERIFY(rows);
+    QVERIFY(rows->isEnabled());
+    QCOMPARE(rows->decimals(), 0);
+    QCOMPARE(qRound(rows->minimum()), 1);
+    QCOMPARE(qRound(rows->maximum()), 999);
+    QCOMPARE(qRound(rows->value()), 4);
+    rows->setValue(6);
+    Q_EMIT rows->editingFinished();
+    QCOMPARE(p->tableOf(table)->rows(), 6);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rows"));
+
+    auto *columns = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Columns"));
+    QVERIFY(columns);
+    QVERIFY(columns->isEnabled());
+    QCOMPARE(qRound(columns->value()), 3);
+    columns->setValue(5);
+    Q_EMIT columns->editingFinished();
+    QCOMPARE(p->tableOf(table)->columns(), 5);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Columns"));
+
+    QCOMPARE(specType(QStringLiteral("table"), QStringLiteral("Table Format")),
+             QStringLiteral("gallery"));
+    auto *formats = bar->findChild<QListWidget *>(QStringLiteral("context:Table Format"));
+    QVERIFY(formats);
+    QVERIFY(formats->isEnabled());
+    QCOMPARE(formats->count(), p->tableFormats().size());
+    const QString format = p->tableFormats().at(1).name;
+    QVERIFY(p->tableOf(table)->formatName != format);
+    Q_EMIT formats->itemClicked(formats->item(1));
+    QCOMPARE(p->tableOf(table)->formatName, format);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Table Format"));
+
+    // And the other 29 are still live, so the fix did not trade one set of
+    // dead controls for another.
+    for (const QString &label : {QStringLiteral("Save Format"), QStringLiteral("Row Height"),
+                                 QStringLiteral("Column Width"), QStringLiteral("Cell Fill"),
+                                 QStringLiteral("Merge Cells"), QStringLiteral("Sort")})
+        QVERIFY2(live(label), qPrintable(label));
+
+    // --- §9.14 Chart -------------------------------------------------------
+    const QString chart = p->addChart(QRectF(420, 40, 240, 160));
+    w.canvas()->setSelection({chart});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("chart"))->title);
+
+    QCOMPARE(specType(QStringLiteral("chart"), QStringLiteral("Chart Type")),
+             QStringLiteral("gallery"));
+    auto *types = bar->findChild<QListWidget *>(QStringLiteral("context:Chart Type"));
+    QVERIFY(types);
+    QVERIFY(types->isEnabled());
+    QCOMPARE(types->count(), int(Content::ChartType::Mixed) + 1);
+    const int pie = int(Content::ChartType::Pie);
+    QCOMPARE(types->item(pie)->text(), Content::chartTypeName(Content::ChartType::Pie));
+    Q_EMIT types->itemClicked(types->item(pie));
+    QCOMPARE(p->chartOf(chart)->type, Content::ChartType::Pie);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Chart Type"));
+
+    // Chart Style is the one of the ten that stays disabled, and deliberately:
+    // `Content::Chart::styleName` is stored and round-trips, but nothing ships
+    // chart presets and nothing draws from the field, so a gallery here would
+    // set a name and change nothing on the page. Asserted so that the day a
+    // chart-style model lands this test says the bar has to catch up.
+    QVERIFY(bar->findChild<QWidget *>(QStringLiteral("context:Chart Style")));
+    QVERIFY(!live(QStringLiteral("Chart Style")));
+
+    // --- §9.15 Calendar ----------------------------------------------------
+    const QString calendar = p->addCalendar(QRectF(40, 280, 330, 230));
+    w.canvas()->setSelection({calendar});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("calendar"))->title);
+
+    QCOMPARE(specType(QStringLiteral("calendar"), QStringLiteral("Calendar Format")),
+             QStringLiteral("gallery"));
+    auto *calendarFormats =
+        bar->findChild<QListWidget *>(QStringLiteral("context:Calendar Format"));
+    QVERIFY(calendarFormats);
+    QVERIFY(calendarFormats->isEnabled());
+    QCOMPARE(calendarFormats->count(), Content::presetCalendarFormats().size());
+    const QString calendarFormat = Content::presetCalendarFormats().at(1).name;
+    QVERIFY(p->calendarOf(calendar)->formatName != calendarFormat);
+    Q_EMIT calendarFormats->itemClicked(calendarFormats->item(1));
+    QCOMPARE(p->calendarOf(calendar)->formatName, calendarFormat);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Calendar Format"));
+
+    // --- §9.12 Text, the second of the row's two swatches ------------------
+    w.canvas()->setSelection({});
+    railButton(&w, QStringLiteral("frame-text"))->click();
+    dragOnCanvas(w.canvas(), QPointF(60, 560), QPointF(300, 640));
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->isEditingText());
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("text-caret-or-range-in-text"))->title);
+
+    QCOMPARE(specType(QStringLiteral("text-caret-or-range-in-text"),
+                      QStringLiteral("Highlight")),
+             QStringLiteral("swatch"));
+    auto *highlight = bar->findChild<QToolButton *>(QStringLiteral("context:Highlight"));
+    QVERIFY(highlight);
+    QVERIFY(highlight->isEnabled());
+    // Highlight opens a colour dialog, which a test cannot click through, so
+    // what is asserted here is the half that was broken: the control is the
+    // swatch §9.12 names and the bar reaches it. That the model carries a
+    // highlight and Render paints it is tst_text's and tst_theme's ground.
+    QTest::keyClicks(w.canvas(), QStringLiteral("word"));
+    w.canvas()->textEditor()->selectAll();
+    Text::CharFormat yellow;
+    yellow.highlight = Ink::Colour::fromQColor(QColor(Qt::yellow));
+    w.canvas()->textEditor()->applyCharFormat(yellow, QStringLiteral("Highlight"));
+    // A selection change rebuilds the bar, and a caret in a story outranks
+    // what is selected (§8), so this is the Text row again — built this time
+    // over a run that has a highlight.
+    w.canvas()->setSelection({table});
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->isEditingText());
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("text-caret-or-range-in-text"))->title);
+    // And the swatch that comes back shows the colour it holds, which is the
+    // one thing a swatch has to do that a plain button does not.
+    auto *shown = bar->findChild<QToolButton *>(QStringLiteral("context:Highlight"));
+    QVERIFY(shown);
+    QVERIFY2(!shown->icon().isNull(), "a swatch over a highlighted run has to show the colour");
+}
+
 void TestWindow::theContextToolbarSwapsWithTheSelection()
 {
     MainWindow w;
@@ -2604,33 +2977,108 @@ void TestWindow::theZoomToolMarqueeZoomsToTheMarquee()
              qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(w.canvas()->zoom())));
 }
 
-void TestWindow::theWheelZoomsWithControlAndScrollsWithout()
+void TestWindow::theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross()
 {
     MainWindow w;
     w.resize(1200, 800);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     w.action(QStringLiteral("view.actual-size"))->trigger();
-    const double zoom = w.canvas()->zoom();
-    const int scrolled = w.canvas()->verticalScrollBar()->value();
+    CanvasView *canvas = w.canvas();
 
-    const QPoint at(w.canvas()->viewport()->width() / 2,
-                    w.canvas()->viewport()->height() / 2);
-    QWheelEvent zoomIn(QPointF(at), w.canvas()->viewport()->mapToGlobal(at), QPoint(),
-                       QPoint(0, 120), Qt::NoButton, Qt::ControlModifier,
-                       Qt::NoScrollPhase, false);
-    QApplication::sendEvent(w.canvas()->viewport(), &zoomIn);
-    QVERIFY2(w.canvas()->zoom() > zoom,
-             "Ctrl and the wheel is zoom");
+    const QPoint at(canvas->viewport()->width() / 2, canvas->viewport()->height() / 2);
+    const auto wheel = [&](int dy, Qt::KeyboardModifiers mods) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(),
+                          QPoint(0, dy), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
+    // A device that reports distance instead of rotation: the angle is empty
+    // and the whole movement is in pixelDelta.
+    const auto pixelWheel = [&](int dy) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(0, dy),
+                          QPoint(), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
 
-    const double afterZoom = w.canvas()->zoom();
-    QWheelEvent plain(QPointF(at), w.canvas()->viewport()->mapToGlobal(at), QPoint(),
-                      QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
-                      false);
-    QApplication::sendEvent(w.canvas()->viewport(), &plain);
-    QCOMPARE(w.canvas()->zoom(), afterZoom); // a plain wheel is not zoom
-    QVERIFY(w.canvas()->verticalScrollBar()->value() != scrolled
-            || w.canvas()->verticalScrollBar()->maximum() == 0);
+    // The plain wheel is the zoom — JAN-336, and GRAPHICartist's mapping.
+    const double hundred = canvas->zoom();
+    wheel(120, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "a plain wheel up is zoom in");
+    wheel(-120, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+
+    // A touchpad's small deltas bank up rather than taking a stop each: eight
+    // units is not a notch, and fifteen of them are.
+    for (int i = 0; i < 14; ++i)
+        wheel(8, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+    wheel(8, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "120 units banked is one stop");
+
+    // And the hi-res wheel's own shape: eight events of fifteen are worth
+    // exactly the one event of 120 above, no more and no less. A single clean
+    // 120 would pass whatever happened to the sub-notch path, which is why
+    // Jan's wheel reached him broken.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::NoModifier);
+    const double oneNotch = canvas->zoom();
+    canvas->setZoom(1.0);
+    for (int i = 0; i < 8; ++i)
+        wheel(15, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+
+    // A smooth-scrolling device puts the movement in pixelDelta and leaves the
+    // angle empty. Reading the angle alone handed that to the scroll area, so
+    // the wheel scrolled when it was asked to zoom — the fault that reads as
+    // nothing happening at all.
+    canvas->setZoom(1.0);
+    pixelWheel(50);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    for (int i = 0; i < 10; ++i)
+        pixelWheel(-5);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Ctrl+wheel zooms as well — JAN-336's second answer, and GRAPHICartist's
+    // JAN-360. It used to scroll down, which is the one of the three bindings
+    // no other application has. The assertion that says it is not a scroll any
+    // more is that the zoom moves, and the one that says Ctrl is a plain
+    // no-op modifier rather than a precision step of its own is that it lands
+    // on exactly the stop the bare wheel landed on.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    wheel(-120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Shift scrolls across, and still wins when both are held: scrolling
+    // across is the gesture with nowhere else to live. It needs something to
+    // scroll, so the zoom goes up first.
+    canvas->setZoom(4.0);
+    const int down = canvas->verticalScrollBar()->value();
+    const int across = canvas->horizontalScrollBar()->value();
+    QVERIFY(canvas->verticalScrollBar()->maximum() > 0);
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+
+    wheel(-120, Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across,
+             "Shift and the wheel scrolls across");
+    QCOMPARE(canvas->verticalScrollBar()->value(), down);
+
+    const int across2 = canvas->horizontalScrollBar()->value();
+    wheel(-120, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across2,
+             "Ctrl+Shift and the wheel still scrolls across");
+
+    // Scrolling down keeps a home without the wheel: `updateScrollBars()` puts
+    // a bar down the side as soon as the page is taller than the viewport, and
+    // the keyboard falls through to the scroll area, which is what makes
+    // giving Ctrl to the zoom cost nothing.
+    const int down2 = canvas->verticalScrollBar()->value();
+    QTest::keyClick(canvas, Qt::Key_PageDown);
+    QVERIFY2(canvas->verticalScrollBar()->value() > down2,
+             "PageDown no longer scrolls down");
 }
 
 void TestWindow::panningMovesTheView()
@@ -3241,8 +3689,10 @@ void TestWindow::thePublicationScaleIsSetInSetupAndReadEverywhere()
     auto *transform = w.findChild<TransformPanel *>();
     QVERIFY(transform);
     transform->refresh();
-    auto *width = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
-    auto *x = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
+    auto *width = w.findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:Width"));
+    auto *x =
+        w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Position and Size:X"));
     QVERIFY(width && x);
     QCOMPARE(qRound(width->value()), 2500);
     QCOMPARE(qRound(x->value()), 1000);
@@ -3436,8 +3886,8 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     // built and disabled, and it has the strips and the buttons §11.3 names.
     auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:pages"));
     QVERIFY(panel);
-    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
-    auto *masters = w.findChild<QListWidget *>(QStringLiteral("panel:pages:masters"));
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:Pages"));
+    auto *masters = w.findChild<QListWidget *>(QStringLiteral("panel:pages:Masters"));
     QVERIFY(pages);
     QVERIFY(masters);
     QCOMPARE(pages->count(), 1);
@@ -3446,7 +3896,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     QVERIFY(!pages->item(0)->icon().isNull());
 
     // New Page, through the panel's own button.
-    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:New Page"));
     QVERIFY(newPage);
     newPage->click();
     newPage->click();
@@ -3457,7 +3907,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     // Duplicate takes the objects with it.
     w.publication()->setCurrentPageIndex(0);
     addRect(w.publication(), QRectF(20, 20, 60, 30));
-    auto *duplicate = w.findChild<QToolButton *>(QStringLiteral("panel:pages:duplicate"));
+    auto *duplicate = w.findChild<QToolButton *>(QStringLiteral("panel:pages:Duplicate"));
     QVERIFY(duplicate);
     duplicate->click();
     QApplication::processEvents();
@@ -3472,7 +3922,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
 
     // Move Down reorders, and the current page follows the page.
     const QString wasCurrent = w.publication()->page(2).id;
-    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:pages:moveDown"));
+    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:pages:Move Down"));
     QVERIFY(moveDown);
     moveDown->click();
     QApplication::processEvents();
@@ -3481,7 +3931,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
 
     // Assign Master applies to every page the strip has selected — X9's bulk
     // assignment, driven exactly as a person would drive it.
-    auto *newMaster = w.findChild<QToolButton *>(QStringLiteral("panel:pages:newMaster"));
+    auto *newMaster = w.findChild<QToolButton *>(QStringLiteral("panel:pages:New Master Page"));
     QVERIFY(newMaster);
     newMaster->click();
     QApplication::processEvents();
@@ -3493,7 +3943,7 @@ void TestWindow::thePagesPanelIsAReadWritePanel()
     pages->clearSelection();
     for (int i = 0; i < pages->count(); ++i)
         pages->item(i)->setSelected(true);
-    auto *assign = w.findChild<QComboBox *>(QStringLiteral("panel:pages:assignMaster"));
+    auto *assign = w.findChild<QComboBox *>(QStringLiteral("panel:pages:Assign Master"));
     QVERIFY(assign);
     const int at = assign->findData(second);
     QVERIFY(at >= 0);
@@ -3522,9 +3972,9 @@ void TestWindow::aPageIsRenamedFromThePagesPanel()
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:pages"));
+    auto *pages = w.findChild<QListWidget *>(QStringLiteral("panel:pages:Pages"));
     QVERIFY(pages);
-    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:new"));
+    auto *newPage = w.findChild<QToolButton *>(QStringLiteral("panel:pages:New Page"));
     QVERIFY(newPage);
     newPage->click();
     QApplication::processEvents();
@@ -3621,7 +4071,7 @@ void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:tree"));
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
     QVERIFY(tree);
     QCOMPARE(tree->topLevelItemCount(), 1);
     QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Layer 1"));
@@ -3630,7 +4080,7 @@ void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
 
     const QString back = addRect(w.publication(), QRectF(20, 20, 60, 30));
 
-    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:new"));
+    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"));
     QVERIFY(newLayer);
     newLayer->click();
     QApplication::processEvents();
@@ -3667,7 +4117,7 @@ void TestWindow::theLayersPanelShowsLocksAndReordersLayers()
 
     // Move Down turns the paint order over.
     tree->setCurrentItem(tree->topLevelItem(0));
-    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:layers:moveDown"));
+    auto *moveDown = w.findChild<QToolButton *>(QStringLiteral("panel:layers:Move Down"));
     QVERIFY(moveDown);
     moveDown->click();
     QApplication::processEvents();
@@ -4647,6 +5097,178 @@ void TestWindow::typingInOneFrameReflowsTheNext()
     QCOMPARE(w.publication()->story(storyId)->paragraphCount(), 1);
 }
 
+void TestWindow::theStoryEditorShowsOneStoryWhateverFramesShowIt()
+{
+    // JAN-683, UI spec §14.5. The specification's own sentence is "the whole
+    // story as flowing text, independent of the frames showing it", and this
+    // case is that sentence turned into assertions: one column here where the
+    // page has three frames on two pages, every paragraph in it, and an edit
+    // made in the middle of it coming out of the *third* frame on the page.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    QVERIFY(p->addPages(1) > 0);
+    p->setCurrentPageIndex(0);
+    const QString first = p->addTextFrame(QRectF(40, 40, 220, 70));
+    const QString second = p->addTextFrame(QRectF(300, 40, 220, 70));
+    // Taken while page 1 is still current: `Publication::object()` searches the
+    // *current* page, and the third frame is deliberately on the second one.
+    const QString storyId = p->object(first)->storyId;
+    p->setCurrentPageIndex(1);
+    const QString third = p->addTextFrame(QRectF(40, 40, 220, 400));
+    QVERIFY(p->linkFrames(first, second));
+    QVERIFY(p->linkFrames(second, third));
+    {
+        // Long enough to reach the third frame: two 220×70 frames hold about
+        // ten lines between them, and the point of the case is a story that
+        // genuinely spans pages.
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(4, 6, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        p->setStory(story);
+    }
+    QCOMPARE(p->story(storyId)->frameCount(), 3);
+    QVERIFY(p->story(storyId)->paragraphCount() >= 4);
+
+    // The route a person has: select the frame, Edit ▸ Edit Story. Back on
+    // page 1, because that is where the frame being selected is.
+    p->setCurrentPageIndex(0);
+    QApplication::processEvents();
+    w.canvas()->setSelection({first});
+    QApplication::processEvents();
+    QAction *open = w.action(QStringLiteral("edit.edit-story"));
+    QVERIFY(open);
+    open->trigger();
+    QApplication::processEvents();
+
+    StoryEditorWindow *editor = w.storyEditorWindow();
+    QVERIFY2(editor, "Edit ▸ Edit Story must open §14.5's window");
+    QCOMPARE(editor->windowTitle(), QStringLiteral("Story Editor"));
+    QVERIFY(editor->isVisible());
+    StoryGalley *galley = editor->galley();
+    QVERIFY(galley);
+    QCOMPARE(galley->storyId(), storyId);
+    // §11.3 names the default and `StoryGalley::defaultZoom` gives both reasons
+    // for it, one of them JAN-703. A default that drifted from the document
+    // would make that note a lie, so it is asserted rather than assumed.
+    QCOMPARE(galley->zoom(), StoryGalley::defaultZoom);
+
+    // --- independent of the frames showing it ----------------------------
+    // Three frames on the page; one column in here, and every paragraph of the
+    // story is in that one column. Those two statements together are the row.
+    QCOMPARE(p->layoutFor(storyId).frames.size(), 3);
+    QCOMPARE(galley->flow().frames.size(), 1);
+    const Text::FrameResult *column = galley->flow().frame(StoryGalley::columnId());
+    QVERIFY(column);
+    QCOMPARE(column->from, p->story(storyId)->begin());
+    QCOMPARE(column->to, p->story(storyId)->end());
+    QVERIFY2(!galley->flow().overflows,
+             "the galley is a column the height of the story, so it cannot overflow");
+
+    // The page's own flow still ends in the third frame, which is the half of
+    // "independent" that is easy to break: a galley that quietly re-laid the
+    // publication would show up here.
+    const Text::FrameResult *onPage = p->layoutFor(storyId).frame(third);
+    QVERIFY(onPage);
+    QVERIFY2(!onPage->lines.isEmpty(), "the story should reach the third frame on the page");
+    const Text::Caret startedAt = onPage->from;
+
+    // --- the round trip is not a step ------------------------------------
+    // Type into the *first* paragraph in the galley. Nothing is written back
+    // on close because nothing was held back: the keystroke goes into the
+    // publication's story, and the page's third frame reflows for it.
+    galley->textEditor()->setCaret(Text::Caret{0, 0});
+    QTest::keyClicks(galley, QStringLiteral("Preface. "));
+    QApplication::processEvents();
+
+    QVERIFY2(p->story(storyId)->paragraphs.at(0).text.startsWith(QStringLiteral("Preface. ")),
+             "typing in the galley must write through to the publication's story");
+    const Text::FrameResult *after = p->layoutFor(storyId).frame(third);
+    QVERIFY(after);
+    QVERIFY2(after->from != startedAt,
+             "nine characters in the first paragraph must reflow the third frame");
+
+    // --- and it is actually drawn ----------------------------------------
+    // The flow being right is not the same statement as the galley painting
+    // it: `Render::paintLine()` is reached from here with a different origin
+    // and a different scale from the canvas's, and a galley that laid the
+    // story out perfectly and drew nothing would pass every assertion above.
+    QApplication::processEvents();
+    const QImage shot = galley->viewport()->grab().toImage();
+    QSet<QRgb> colours;
+    for (int y = 0; y < shot.height(); y += 2)
+        for (int x = 0; x < shot.width(); x += 2)
+            colours.insert(shot.pixel(x, y));
+    QVERIFY2(colours.size() > 3,
+             "the galley painted no text: one colour is an empty widget");
+    // Saved beside booklet-view.png, for the same reason: a number that says
+    // ink was drawn is not a picture of what was drawn, and §14.5 is a window
+    // a person is supposed to look at.
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/story-editor.png");
+    QVERIFY2(editor->grab().save(out), qPrintable(out));
+    qInfo("the Story Editor was rendered to %s", qPrintable(out));
+
+    // It is one undo entry's worth of ordinary history, not a dialog's
+    // commit: Undo puts the text back and leaves the window open.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(!p->story(storyId)->paragraphs.at(0).text.startsWith(QStringLiteral("Preface. ")));
+    QVERIFY(editor->isVisible());
+}
+
+void TestWindow::theStoryPanelIsTheBottomDocksWritePlusRow()
+{
+    // JAN-683. §2.2's token note has said since `P1` that the bottom dock
+    // "hosts Chart Data and the WritePlus preview", and until §14.5 landed
+    // there was nothing for the second half of that to mean. The panel is the
+    // *same* galley as the window — asserted here by driving it, because a
+    // second galley that laid the text out its own way would pass a test that
+    // only checked the tab exists.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *panel = w.findChild<StoryPanel *>();
+    QVERIFY2(panel, "§11.1's Publication group must carry a Story tab");
+    QVERIFY(panel->galley());
+    // Nothing selected and no caret: nothing to show, and it says so by being
+    // empty rather than by holding the last story it saw.
+    QVERIFY(panel->galley()->storyId().isEmpty());
+
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(40, 40, 300, 160));
+    const QString storyId = p->object(frame)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("A sentence to glance at."));
+        p->setStory(story);
+    }
+
+    // A selected text frame says which frame; a caret says which story. The
+    // panel reads them in that order, the same way §8 orders the context rows.
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(panel->galley()->storyId(), storyId);
+
+    // The three controls §11.3 specifies are the three the census counted — and
+    // Open in Story Editor really does open §14.5 on the same story.
+    QCOMPARE(PanelCensus::unclaimedLabels(&w, QStringLiteral("story")), QStringList());
+    auto *openButton = w.findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("story"), QStringLiteral("Open in Story Editor")));
+    QVERIFY(openButton);
+    QVERIFY(openButton->isEnabled());
+    openButton->click();
+    QApplication::processEvents();
+    QVERIFY(w.storyEditorWindow());
+    QCOMPARE(w.storyEditorWindow()->galley()->storyId(), storyId);
+}
+
 void TestWindow::theCaretWalksFromOneFrameToTheNext()
 {
     MainWindow w;
@@ -5320,6 +5942,94 @@ void TestWindow::artisticTextTakesAFillTransparencyAndEffects()
     QCOMPARE(qRound(back->fill.colour().blue() * 255), 0xc8);
 }
 
+void TestWindow::aTextObjectOnAPathBringsUpThePathTextBar()
+{
+    // JAN-626. §9.10's row is in the specification, and `wireContextControl`
+    // has a branch for it — but nothing in `refreshContextToolbar` ever
+    // resolved to `path-text`, so the row was built never and its six
+    // controls had not been looked at once. The three path-text tools of its
+    // intro are not on the Tools rail, which leaves the intro's other half as
+    // the only thing that can bring it up: "a text object with a path
+    // applied", a selection state like §9.20's QR code or §9.30's connector.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const auto barTitle = [&w] {
+        const QToolBar *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+        return bar ? bar->windowTitle() : QString();
+    };
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(80, 80, 320, 90), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("ON A PATH"));
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // With no path on it, artistic text is §9.2's bar — which is what a text
+    // object on a path took as well, and the bug.
+    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
+
+    // Text ▸ Path Text ▸ Top Circle, the route a person actually has to a
+    // path, and the bar swaps as the path goes on.
+    QAction *topCircle = w.action(QStringLiteral("text.path-text.top-circle"));
+    QVERIFY(topCircle && topCircle->isEnabled());
+    topCircle->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.kind, Text::PathKind::TopCircle);
+    QCOMPARE(barTitle(), QStringLiteral("Path Text"));
+
+    // The census §9.10 could not have, read off the bar as it is built: all
+    // six of the row's controls are there, and each is either wired or
+    // honestly disabled. Path Fit and Path - None are the two the wiring
+    // claims; the other four are inert and are JAN-633's.
+    const QStringList wired{QStringLiteral("Path Fit"), QStringLiteral("Path - None")};
+    const QStringList inert{QStringLiteral("Path Position"), QStringLiteral("Path Side"),
+                            QStringLiteral("Flip Path"), QStringLiteral("Show Path")};
+    for (const QString &label : wired + inert) {
+        QWidget *control = w.findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(control, qPrintable(label));
+        QCOMPARE(control->isEnabled(), wired.contains(label));
+    }
+
+    // Path Fit is one of the two, and it really does write X9's intelligent
+    // text fitting onto the object.
+    auto *fit = w.findChild<QComboBox *>(QStringLiteral("context:Path Fit"));
+    QVERIFY(fit);
+    const int stretch = fit->findData(int(Text::PathFit::StretchToPath));
+    QVERIFY(stretch >= 0);
+    fit->setCurrentIndex(stretch);
+    Q_EMIT fit->activated(stretch);
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.fit, Text::PathFit::StretchToPath);
+
+    // §8's rule still wins over the row: a caret in the text is a
+    // sub-selection, so §9.12's bar replaces §9.10's while there is one.
+    w.canvas()->beginTextEdit(id);
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Text — caret or range in text"));
+    w.canvas()->endTextEdit();
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Path Text"));
+
+    // And Path - None, clicked on §9.10's own bar, takes the path off and
+    // keeps the text (`X5` p. 118) — which puts §9.2's bar back.
+    auto *none = qobject_cast<QToolButton *>(
+        w.findChild<QWidget *>(QStringLiteral("context:Path - None")));
+    QVERIFY(none);
+    none->click();
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.kind, Text::PathKind::None);
+    QCOMPARE(p->story(storyId)->paragraphs.at(0).text, QStringLiteral("ON A PATH"));
+    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
+}
+
 void TestWindow::aHundredPageBookFlowsAndReopensIdentically()
 {
     // The phase's own "done when", in the running application: a hundred-page
@@ -5479,6 +6189,435 @@ struct Scene
 
 } // namespace
 
+void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
+{
+    // JAN-617. `parityAsOwnNotesAreStillTrue` above proves §4 and §5 and that
+    // all 22 Studio panels are real panels. Neither statement reaches §8-§10 —
+    // the 35 tool and selection states of the context toolbar, 430 controls
+    // (`counts.contextControls` in the specification, which is the 495 entries
+    // of §9 less its 65 separators) — and that is the window's primary control
+    // surface (§2).
+    //
+    // GRAPHICartist has had this instrument since its own §C and it found nine
+    // inert panel controls in its window. The grain is what matters: a control
+    // is counted wired only because `wireContextControl` *claimed* it as the
+    // row was built, which is read off the bar rather than kept by hand. A
+    // hand-kept list could not tell a control nobody connected from one whose
+    // label no longer matches the literal the wiring compares it against — and
+    // that second control is shown, disabled, and blamed on a phase that has
+    // already shipped.
+    //
+    // The expected lists below are allowed to be non-empty. What they may not
+    // do is grow silently.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    CanvasView *canvas = w.canvas();
+
+    // Each row is visited in the state that makes it real: the table row wires
+    // nothing without a table to point at, the guide row nothing without a
+    // guide, and a census taken from the wrong state would call a live control
+    // inert. Claims accumulate for the life of the window, so a row visited in
+    // several states counts the union — which is the honest answer to "could
+    // anything ever wire this control".
+    const auto visit = [&](const QString &rowId) {
+        QApplication::processEvents();
+        QVERIFY2(w.contextRowsBuilt().contains(rowId),
+                 qPrintable(QStringLiteral("never built the %1 row").arg(rowId)));
+    };
+
+    // --- §9.1: the publication's own bar, nothing selected ----------------
+    canvas->clearSelection();
+    visit(QStringLiteral("pages-nothing-selected"));
+
+    // --- §9.2, §9.3, §9.33: the Pointer's three selection states ----------
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(220, 100, 80, 80));
+    canvas->setSelection({a});
+    visit(QStringLiteral("pointer-one-object-selected"));
+    canvas->setSelection({a, b});
+    visit(QStringLiteral("pointer-several-objects-selected"));
+    w.action(QStringLiteral("arrange.group"))->trigger();
+    canvas->setSelection({a, b});
+    visit(QStringLiteral("group"));
+    w.action(QStringLiteral("arrange.ungroup"))->trigger();
+
+    // --- §9.34: Instant 3D, which replaces the bar while it is on ----------
+    canvas->setSelection({a});
+    auto *instant = w.findChild<QToolButton *>(QStringLiteral("attributesToolbar:Instant 3D"));
+    QVERIFY(instant);
+    instant->click();
+    visit(QStringLiteral("instant-3d"));
+    instant->click();
+
+    // --- §9.25: the Curve bar — a node sub-selection under the Pointer -----
+    const QString curve = scene.curve(QRectF(300, 300, 100, 100));
+    canvas->setSelection({curve});
+    canvas->setNodeSelection({0});
+    canvas->setTool(QStringLiteral("pointer"));
+    visit(QStringLiteral("curve-a-node-or-segment-selected"));
+    canvas->setNodeSelection({});
+
+    // --- §9.12: a caret in a story beats whatever the tool would show ------
+    const QString frame = p->addTextFrame(QRectF(60, 420, 300, 90));
+    {
+        Text::Story story = *p->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("Census."));
+        p->setStory(story);
+    }
+    canvas->setSelection({frame});
+    canvas->beginTextEdit(frame);
+    QVERIFY(canvas->isEditingText());
+    visit(QStringLiteral("text-caret-or-range-in-text"));
+    canvas->endTextEdit();
+
+    // --- §9.10: the Path Text bar ------------------------------------------
+    // This row was the one §9 state no census had reached, because until
+    // JAN-626 nothing in `refreshContextToolbar` resolved to it. It now does,
+    // for "a text object with a path applied", so the row is reachable and is
+    // counted here like any other rather than carried as an exemption. The
+    // path goes on through the menu action a person actually has.
+    const QString onPath = p->addTextFrame(QRectF(620, 420, 320, 90), ObjectType::ArtisticText);
+    {
+        Text::Story story = *p->story(p->object(onPath)->storyId);
+        story.insert(story.begin(), QStringLiteral("On a path."));
+        p->setStory(story);
+    }
+    canvas->setSelection({onPath});
+    QAction *topCircle = w.action(QStringLiteral("text.path-text.top-circle"));
+    QVERIFY(topCircle && topCircle->isEnabled());
+    topCircle->trigger();
+    visit(QStringLiteral("path-text"));
+
+    // --- §9.13, §9.14, §9.15, §9.30: the content objects -------------------
+    // Each is its own bar for a selection of that type, and §9.13 is also the
+    // bar for a cell selection within a table — visited both ways, because the
+    // cell selection wires controls the whole-table selection does not.
+    const QString table = p->addTable(QRectF(60, 560, 300, 120), 3, 3);
+    canvas->setSelection({table});
+    visit(QStringLiteral("table"));
+    canvas->setCellSelection(0, 0);
+    QVERIFY(canvas->hasCellSelection());
+    visit(QStringLiteral("table"));
+    canvas->clearCellSelection();
+
+    const QString chart = p->addChart(QRectF(400, 100, 200, 150));
+    canvas->setSelection({chart});
+    visit(QStringLiteral("chart"));
+
+    const QString calendar = p->addCalendar(QRectF(400, 300, 200, 150));
+    canvas->setSelection({calendar});
+    visit(QStringLiteral("calendar"));
+
+    Content::Connector joined;
+    joined.startObject = a;
+    joined.endObject = b;
+    const QString connector = p->addConnector(joined);
+    canvas->setSelection({connector});
+    visit(QStringLiteral("connector"));
+
+    // --- §9.16, §9.17, §9.20: the picture family and the QR code -----------
+    const QString empty = scene.pictureFrame(QRectF(620, 100, 160, 120));
+    canvas->setSelection({empty});
+    visit(QStringLiteral("picture-frame"));
+
+    const QString png = m_dir.filePath(QStringLiteral("census.png"));
+    {
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        QVERIFY(image.save(png));
+    }
+    const QString photo = scene.picture(png, QRectF(620, 260, 160, 120));
+    QVERIFY(!photo.isEmpty());
+    canvas->setSelection({photo});
+    visit(QStringLiteral("picture"));
+
+    const QString qr = scene.qrCode(QRectF(620, 420, 120, 120),
+                                    QStringLiteral("https://example.invalid/"));
+    canvas->setSelection({qr});
+    visit(QStringLiteral("qr-code"));
+
+    // --- §9.8: the Guide tool, with a guide selected -----------------------
+    const QString guide = p->addGuide(Qt::Vertical, 120);
+    canvas->setSelection({});
+    w.setTool(QStringLiteral("guide"));
+    canvas->setGuideSelection({guide});
+    visit(QStringLiteral("guide"));
+    canvas->setGuideSelection({});
+
+    // --- §9.18, §9.19: the two crops, which want a picture to crop ---------
+    canvas->setSelection({photo});
+    for (const QString &tool : {QStringLiteral("square-crop"), QStringLiteral("irregular-crop")}) {
+        w.setTool(tool);
+        visit(tool);
+    }
+
+    // --- §9.26-§9.29: the four attribute tools, on an object ---------------
+    canvas->setSelection({a});
+    for (const QString &tool : {QStringLiteral("fill"), QStringLiteral("transparency"),
+                                QStringLiteral("shadow"), QStringLiteral("mesh-warp")}) {
+        w.setTool(tool);
+        visit(tool);
+    }
+
+    // --- the remaining tool rows, each its own bar -------------------------
+    for (const QString &tool : {QStringLiteral("lasso"), QStringLiteral("rotate"),
+                                QStringLiteral("pan"), QStringLiteral("zoom"),
+                                QStringLiteral("artistic-text"), QStringLiteral("frame-text"),
+                                QStringLiteral("pencil"), QStringLiteral("pen"),
+                                QStringLiteral("straight-line"),
+                                QStringLiteral("smart-shapes"),
+                                QStringLiteral("connection-point"),
+                                QStringLiteral("hyperlink")}) {
+        w.setTool(tool);
+        visit(tool);
+    }
+
+    // --- §9.35: the master page's own nothing-selected bar -----------------
+    w.setTool(QStringLiteral("pointer"));
+    canvas->clearSelection();
+    const QString master = p->masters().first().id;
+    w.editMaster(master);
+    visit(QStringLiteral("master-page-nothing-selected-editing-a-master"));
+    w.editMaster(QString());
+
+    // --- the census -------------------------------------------------------
+    // One entry per row, and the map is checked against the specification so a
+    // new row in §9 cannot be added without a line here: a row with no entry is
+    // a row nobody is counting.
+    // 50 of §9's 430 controls, in 15 of its 35 rows. Twenty rows are clean.
+    // These are not a backlog this case invented: each is a control the window
+    // builds, shows, and then disables because nothing claimed it.
+    //
+    // The largest single entry in this census is gone as of JAN-629: Line
+    // Colour, Line Style, Line Width, Fill and Line Ends, inert on all five
+    // drawing rows, were one gap five times over rather than five gaps, and
+    // closing it once took 24 names off this map. What is left on those rows is
+    // the row geometry JAN-629 deliberately did not touch — Angle and Length on
+    // §9.23, Corner, Join, Save as Shape and Shape Parameter 2 on §9.24.
+    //
+    // Nine names came off this map when JAN-628 landed (PR #85), which is the
+    // point of taking the census this way round: every one of them was a
+    // control whose behaviour was already written and whose lookup asked for a
+    // widget the builder had not made. The map tightens as they land rather
+    // than being re-baselined, so a control that goes dead again shows up here
+    // as growth.
+    //
+    // Which means the one kind of growth that is *not* a regression has to be
+    // named, or the next reader reads 70 becoming 74 as four controls dying.
+    // It is a row being counted for the first time: §9.10 was unreachable and
+    // exempt until JAN-626, and folding it in brought its four inert controls
+    // onto a map they had never been eligible for. 70 - 0 + 4 = 74, and every
+    // row of §9 is now counted, so this is the last time that can happen.
+    const QMap<QString, QStringList> expected = {
+        // §9.1. Preflight Check alone now: Colour Scheme, Publication Scale and
+        // Set User Details were wired by JAN-628. Preflight Check still exists
+        // only as a dialog on the File menu and is not reached from this row.
+        {QStringLiteral("pages-nothing-selected"), {QStringLiteral("Preflight Check")}},
+        {QStringLiteral("pointer-one-object-selected"),
+         {QStringLiteral("Object Style"), QStringLiteral("Text Wrap")}},
+        {QStringLiteral("pointer-several-objects-selected"), {}},
+        {QStringLiteral("lasso"), {}},
+        // §9.5's pivot: the drag on the page is built, the three controls that
+        // set the same pivot numerically are not.
+        {QStringLiteral("rotate"),
+         {QStringLiteral("Centre"), QStringLiteral("Centre X"), QStringLiteral("Centre Y")}},
+        // §9.6 was the whole row: every control on it is one of §9.7's, which
+        // *is* wired, and `wireContextControl` had a `zoom` block and no `pan`
+        // one — so the same five controls were live under one tool and dead
+        // under the other. JAN-627 widened that one condition to name both
+        // rows and wrote Go to Page, the one control that is Pan's own. Five
+        // names came off this map for four lines of dispatch.
+        {QStringLiteral("pan"), {}},
+        {QStringLiteral("zoom"), {}},
+        {QStringLiteral("guide"),
+         {QStringLiteral("Orientation"), QStringLiteral("Space Evenly")}},
+        {QStringLiteral("artistic-text"),
+         {QStringLiteral("Align"), QStringLiteral("Convert to Curves"), QStringLiteral("Fill"),
+          QStringLiteral("Font"), QStringLiteral("Instant 3D"), QStringLiteral("Line Colour"),
+          QStringLiteral("Size"), QStringLiteral("Style"), QStringLiteral("Tracking")}},
+        {QStringLiteral("frame-text"),
+         {QStringLiteral("Balance Columns"), QStringLiteral("Columns"),
+          QStringLiteral("Convert to Table"), QStringLiteral("Frame Inset"),
+          QStringLiteral("Gutter"), QStringLiteral("Next Frame"),
+          QStringLiteral("Previous Frame"), QStringLiteral("Rotation"),
+          QStringLiteral("Vertical Alignment")}},
+        // 37 of 37 live. Highlight was the one gap — a `swatch` on a row with no
+        // swatch handling — and JAN-628 gave the row its swatch arm.
+        {QStringLiteral("text-caret-or-range-in-text"), {}},
+        // 32 of 32 live. This row was the sharpest case this census found: the
+        // three dead controls were the three whose widget type the wiring
+        // guessed wrong. Rows and Columns are `spin` in the specification and
+        // were asked for with `asCombo()`, so the window built a spin box and
+        // then disabled a handler that was already written; Table Format is a
+        // `gallery`, handled as a combo or a button and so as neither. All
+        // three were a control-type mismatch rather than a missing feature,
+        // which is exactly what reading the claim off the bar catches and a
+        // hand-kept list cannot (JAN-628).
+        {QStringLiteral("table"), {}},
+        // Chart Type was a `gallery` asked for as a combo and is now live.
+        // Chart Style stays, and stays for a different reason from everything
+        // else on this map: it is the one control of JAN-628's ten that really
+        // is a missing feature. `Content::Chart::styleName` is stored and
+        // round-trips, but nothing ships §9.14's preset names and nothing in
+        // `Render.cpp` reads the field, so a gallery there would set a name and
+        // change nothing on the page — which would read as live to this census
+        // while doing less than the disabled control does.
+        {QStringLiteral("chart"), {QStringLiteral("Chart Style")}},
+        {QStringLiteral("calendar"), {}},
+        {QStringLiteral("picture-frame"),
+         {QStringLiteral("Photo Border"), QStringLiteral("Save as Frame Shape")}},
+        {QStringLiteral("picture"), {}},
+        {QStringLiteral("square-crop"), {}},
+        {QStringLiteral("irregular-crop"), {}},
+        {QStringLiteral("qr-code"), {}},
+        // §9.21-§9.24: the line and fill group is live on all four drawing
+        // rows since JAN-629 — `wireStrokeAndFillControl` answers for Fill,
+        // Line Colour, Line Ends, Line End Scale, Line Style and Line Width
+        // wherever they appear. What is left on these rows is row geometry,
+        // which JAN-629 deliberately did not touch.
+        {QStringLiteral("pencil"), {}},
+        {QStringLiteral("pen"), {}},
+        {QStringLiteral("straight-line"),
+         {QStringLiteral("Angle"), QStringLiteral("Length")}},
+        {QStringLiteral("smart-shapes"),
+         {QStringLiteral("Corner"), QStringLiteral("Join"),
+          QStringLiteral("Save as Shape"), QStringLiteral("Shape Parameter 2")}},
+        {QStringLiteral("curve-a-node-or-segment-selected"), {}},
+        {QStringLiteral("fill"), {}},
+        {QStringLiteral("transparency"), {}},
+        {QStringLiteral("shadow"), {}},
+        {QStringLiteral("mesh-warp"), {QStringLiteral("Node X"), QStringLiteral("Node Y")}},
+        // §9.30's zone B goes the same way as the drawing rows (JAN-629).
+        {QStringLiteral("connector"), {}},
+        {QStringLiteral("connection-point"),
+         {QStringLiteral("Direction"), QStringLiteral("Point X"), QStringLiteral("Point Y")}},
+        {QStringLiteral("hyperlink"), {}},
+        {QStringLiteral("group"), {}},
+        {QStringLiteral("instant-3d"), {}},
+        {QStringLiteral("master-page-nothing-selected-editing-a-master"),
+         {QStringLiteral("Delete Master")}},
+        // §9.10. Until JAN-626 this was the one row the window built never —
+        // its six controls had not been looked at once — so the census carried
+        // it as an exemption with no reading. The row is reachable now, this
+        // case drives it above, and four of its six are inert: Path Fit writes
+        // `path.fit` and Path - None is `text.path-text.none`, and the rest
+        // need a field `Doc::PathSettings` has not got (JAN-633).
+        {QStringLiteral("path-text"),
+         {QStringLiteral("Flip Path"), QStringLiteral("Path Position"),
+          QStringLiteral("Path Side"), QStringLiteral("Show Path")}},
+    };
+
+    QStringList unmapped;
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars()) {
+        if (!expected.contains(row.id))
+            unmapped << row.id;
+    }
+    QVERIFY2(unmapped.isEmpty(),
+             qPrintable(QStringLiteral("§9 rows with no census entry: %1")
+                            .arg(unmapped.join(QStringLiteral(", ")))));
+    QCOMPARE(expected.size(), UiSpec::contextToolbars().size());
+
+    // All 35 rows were reached above — §9.10 was the last exemption and went
+    // when JAN-626 made it reachable. Asserted as a set so that a row this
+    // case stops reaching reads as "no longer counted" rather than as a clean
+    // census.
+    QStringList built = w.contextRowsBuilt();
+    built.sort();
+    QStringList wanted;
+    for (const UiSpec::ContextToolbar &row : UiSpec::contextToolbars())
+        wanted << row.id;
+    wanted.sort();
+    QVERIFY2(built == wanted,
+             qPrintable(QStringLiteral("rows built [%1], expected [%2]")
+                            .arg(built.join(QStringLiteral(", ")),
+                                 wanted.join(QStringLiteral(", ")))));
+
+    QStringList wrong;
+    for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+        QStringList inert = w.contextInertLabels(it.key());
+        inert.sort();
+        QStringList want = it.value();
+        want.sort();
+        if (inert != want) {
+            wrong << QStringLiteral("%1: inert is [%2], expected [%3]")
+                             .arg(it.key(), inert.join(QStringLiteral(", ")),
+                                  want.join(QStringLiteral(", ")));
+        }
+    }
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("\n"))));
+}
+
+void TestWindow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
+{
+    // JAN-627. The census above now records §9.6 as fully wired, and a claim
+    // is not a behaviour: `wireContextControl` returning true says a control
+    // *can* act, not that anything happens when it does (JAN-662). So this
+    // drives Pan's five controls on the bar and reads the result off the
+    // canvas and the publication.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    p->addPages(4);
+    p->setCurrentPageIndex(0);
+    w.setTool(QStringLiteral("pan"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("pan"))->title);
+
+    // Four of the five are §9.7's own controls, reached through the same
+    // block — the bug was that this row never entered it.
+    for (const QString &label : {QStringLiteral("Zoom"), QStringLiteral("Fit Page"),
+                                 QStringLiteral("Fit Page Width"),
+                                 QStringLiteral("Fit Spread"), QStringLiteral("Go to Page")}) {
+        QWidget *control = bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(control, qPrintable(QStringLiteral("no %1 on the Pan bar").arg(label)));
+        QVERIFY2(control->isEnabled(),
+                 qPrintable(QStringLiteral("%1 is greyed on the Pan bar").arg(label)));
+    }
+
+    // Zoom: the combo sets the canvas's zoom, as it does on §9.7.
+    auto *zoom = bar->findChild<QComboBox *>(QStringLiteral("context:Zoom"));
+    QVERIFY(zoom);
+    zoom->setCurrentText(QStringLiteral("200%"));
+    Q_EMIT zoom->activated(zoom->currentIndex());
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 200);
+
+    // Fit Page: the View menu's own command, so the button carries the action.
+    auto *fitPage = bar->findChild<QToolButton *>(QStringLiteral("context:Fit Page"));
+    QVERIFY(fitPage);
+    QCOMPARE(fitPage->defaultAction(), w.action(QStringLiteral("view.fit-page")));
+    fitPage->click();
+    QVERIFY2(qRound(w.canvas()->zoom() * 100.0) != 200,
+             "Fit Page left the zoom where the combo put it");
+
+    // Go to Page is Pan's own control, and the one thing here that was never
+    // written. 1 … page count, and the page it names becomes the current one.
+    auto *goTo = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(goTo);
+    QCOMPARE(goTo->decimals(), 0);
+    QCOMPARE(qRound(goTo->minimum()), 1);
+    QCOMPARE(qRound(goTo->maximum()), p->pageCount());
+    QCOMPARE(qRound(goTo->value()), 1);
+
+    goTo->setValue(4);
+    // Queued: setting the page rebuilds the bar, which deletes the spin box
+    // that is still inside its own valueChanged.
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+
+    // And the rebuilt bar reads the new page back, rather than showing 1 for a
+    // publication that is on page 4.
+    auto *rebuilt = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(rebuilt);
+    QCOMPARE(qRound(rebuilt->value()), 4);
+}
+
 void TestWindow::thePencilDrawsACurveItFits()
 {
     MainWindow w;
@@ -5597,6 +6736,289 @@ void TestWindow::theStraightLineToolConstrainsItsAngle()
     chooseTool(&w, QStringLiteral("straight-line"));
     dragOnCanvas(w.canvas(), QPointF(100, 500), QPointF(300, 510), Qt::ShiftModifier);
     QVERIFY(w.publication()->objects().last().box.height() > 5);
+}
+
+void TestWindow::everyDrawingBarSetsTheLineAndFillItDrawsWith()
+{
+    // JAN-629, off JAN-617's per-control census. Five rows draw — §9.21
+    // Pencil, §9.22 Pen, §9.23 Straight Line, §9.24 Smart Shapes and §9.30
+    // Connector — and on every one of them the stroke and fill group was
+    // built, shown, and then disabled by `refreshContextToolbar`'s
+    // `if (!wired)`. The tools drew; what they drew with was greyed out. It
+    // was one gap five times over, so this is one test over the five rows.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    // The group's membership, which each section shows the part of that suits
+    // it: §9.23 has the end scale, §9.30 has an ending control for each end
+    // and no fill, and the other three have one ending control and a fill. So
+    // the expectation is read off the specification per row rather than
+    // assumed to be the same eight everywhere.
+    const QStringList group = {
+        QStringLiteral("Line Colour"), QStringLiteral("Line Width"),
+        QStringLiteral("Line Style"),  QStringLiteral("Line Ends"),
+        QStringLiteral("Line End Scale"), QStringLiteral("Start End"),
+        QStringLiteral("End End"),     QStringLiteral("Fill")};
+
+    const QStringList rows = {QStringLiteral("pencil"), QStringLiteral("pen"),
+                              QStringLiteral("straight-line"),
+                              QStringLiteral("smart-shapes"),
+                              QStringLiteral("connector")};
+    for (const QString &rowId : rows) {
+        chooseTool(&w, rowId);
+        QApplication::processEvents();
+        QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(rowId)->title);
+
+        const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(rowId);
+        QVERIFY2(spec, qPrintable(rowId));
+        QStringList expected;
+        for (const UiSpec::Control &c : spec->controls) {
+            if (!c.separator && group.contains(c.label))
+                expected.append(c.label);
+        }
+        // Every one of these rows has some of the group; a row that had none
+        // would mean the specification moved and this test went quiet.
+        QVERIFY2(!expected.isEmpty(), qPrintable(rowId));
+
+        QStringList dead;
+        for (const QString &label : expected) {
+            QWidget *widget =
+                bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+            if (!widget)
+                dead.append(label + QStringLiteral(" (missing)"));
+            else if (!widget->isEnabled())
+                dead.append(label);
+        }
+        QVERIFY2(dead.isEmpty(),
+                 qPrintable(QStringLiteral("%1: %2").arg(rowId, dead.join(QStringLiteral("; ")))));
+    }
+
+    // --- and each one does the thing it names ---------------------------
+    // First with nothing selected, which is the case the card is about: pick
+    // the tool, set the line, *then* draw.
+    chooseTool(&w, QStringLiteral("straight-line"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+
+    auto *width = bar->findChild<QComboBox *>(QStringLiteral("context:Line Width"));
+    QVERIFY(width);
+    width->setCurrentText(QStringLiteral("3 pt"));
+    Q_EMIT width->lineEdit()->editingFinished();
+
+    auto *style = bar->findChild<QComboBox *>(QStringLiteral("context:Line Style"));
+    QVERIFY(style);
+    const int dash = style->findData(int(Ink::LineStyle::Dash));
+    QVERIFY(dash >= 0);
+    style->setCurrentIndex(dash);
+    Q_EMIT style->activated(dash);
+
+    auto *ends = bar->findChild<QComboBox *>(QStringLiteral("context:Line Ends"));
+    QVERIFY(ends);
+    const int arrow = ends->findData(int(Ink::Ending::Arrow));
+    QVERIFY(arrow >= 0);
+    ends->setCurrentIndex(arrow);
+    Q_EMIT ends->activated(arrow);
+
+    auto *scale = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Line End Scale"));
+    QVERIFY(scale);
+    QCOMPARE(qRound(scale->minimum()), 10);
+    QCOMPARE(qRound(scale->maximum()), 400);
+    scale->setValue(250);
+    Q_EMIT scale->editingFinished();
+
+    // Nothing was selected, so nothing was edited and there is nothing to
+    // undo — the four went into what the tool draws with.
+    QCOMPARE(w.undoStack()->count(), 0);
+    const Ink::Stroke pending = w.canvas()->toolLine();
+    QCOMPARE(pending.width, 3.0);
+    QCOMPARE(pending.style, Ink::LineStyle::Dash);
+    QCOMPARE(pending.endEnding, Ink::Ending::Arrow);
+    QCOMPARE(pending.endingScale, 250.0);
+
+    const int before = w.publication()->objects().size();
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(300, 170));
+    QCOMPARE(w.publication()->objects().size(), before + 1);
+    const PageObject drawn = w.publication()->objects().last();
+    QCOMPARE(drawn.line.width, 3.0);
+    QCOMPARE(drawn.line.style, Ink::LineStyle::Dash);
+    QCOMPARE(drawn.line.endEnding, Ink::Ending::Arrow);
+    QCOMPARE(drawn.line.endingScale, 250.0);
+
+    // And then with a selection. A finished gesture puts the Pointer back, so
+    // the way to be on a drawing bar with something selected is to select it
+    // and then pick the tool — which is also how a person reaches for the Pen
+    // meaning to restyle what is already there. The control then shows what
+    // the selection has rather than what the tool holds, and changing it is
+    // one undo entry.
+    const QString shape = scene.shape(QStringLiteral("rectangle"), QRectF(400, 300, 160, 120));
+    w.canvas()->setSelection({shape});
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("smart-shapes"))->title);
+
+    const int entries = w.undoStack()->count();
+    auto *again = bar->findChild<QComboBox *>(QStringLiteral("context:Line Width"));
+    QVERIFY(again);
+    QCOMPARE(again->currentText(),
+             QStringLiteral("%1 pt").arg(w.publication()->object(shape)->line.width));
+    again->setCurrentText(QStringLiteral("6 pt"));
+    Q_EMIT again->lineEdit()->editingFinished();
+    QCOMPARE(w.publication()->object(shape)->line.width, 6.0);
+    QCOMPARE(w.undoStack()->count(), entries + 1);
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->object(shape)->line.width != 6.0);
+
+    // §9.30's row is the same group against the same pending line, which is
+    // the whole point of there being one helper: a connector drawn after the
+    // bar has been used comes out the way the bar was set. The fields set on
+    // §9.23's row above cross to it — that carrying is the convenience the
+    // group exists for, and JAN-654 kept it while stopping it from reaching
+    // the fields nobody set (`onlyTheFieldsADrawingRowSetCrossToAnotherTool`).
+    chooseTool(&w, QStringLiteral("connector"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    auto *startEnd = bar->findChild<QComboBox *>(QStringLiteral("context:Start End"));
+    QVERIFY(startEnd);
+    const int quill = startEnd->findData(int(Ink::Ending::Quill));
+    QVERIFY(quill >= 0);
+    startEnd->setCurrentIndex(quill);
+    Q_EMIT startEnd->activated(quill);
+    QCOMPARE(w.canvas()->toolLine().startEnding, Ink::Ending::Quill);
+
+    const int wasThere = w.publication()->objects().size();
+    dragOnCanvas(w.canvas(), QPointF(120, 600), QPointF(400, 650));
+    QCOMPARE(w.publication()->objects().size(), wasThere + 1);
+    const PageObject connector = w.publication()->objects().last();
+    QCOMPARE(connector.type, ObjectType::Connector);
+    QCOMPARE(connector.line.startEnding, Ink::Ending::Quill);
+    QCOMPARE(connector.line.style, Ink::LineStyle::Dash);
+    QCOMPARE(connector.line.endingScale, 250.0);
+    // 6 pt and not the 3 pt set on §9.23's row: the step above set a width on
+    // §9.24's row as well, and a control sets the pending line whether or not
+    // there is a selection for it to edit at the same time. The undo there put
+    // the *object* back, which is a different thing from the pending line.
+    QCOMPARE(connector.line.width, 6.0);
+    // Drawing it is still one undo entry, not a draw plus a recolour.
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Draw Connector"));
+}
+
+void TestWindow::onlyTheFieldsADrawingRowSetCrossToAnotherTool()
+{
+    // JAN-654, on top of JAN-629, and Jan's answer on JAN-655. The group above
+    // carries what one drawing row sets to the next four, which is what it is
+    // for. JAN-629 carried it as one whole `Ink::Stroke`, and that carried the
+    // fields nobody had touched as well: `defaultToolLine()` is per tool —
+    // §9.30's connector is the one line that starts with an arrowhead, and
+    // §9.24's Smart Shape outline is half a point where a drawn curve's is one
+    // — and the first use of any one control on any one of the five rows
+    // replaced all of it. One ending picked on the Pencil cost every later
+    // connector `Colour::defaultInk()` and every later Smart Shape its 0.5 pt.
+    //
+    // The rule now is the field, not the stroke: using a control sets that
+    // control's field everywhere and leaves every other field to the tool. So
+    // this case uses exactly one control on §9.21's row and then reads what the
+    // other two rows would draw with, field by field.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    // §9.21's row, nothing selected: Line Ends, and nothing else. Circle and
+    // not Arrow, because Arrow is the connector's own default and would let the
+    // old bleed through unnoticed — which is exactly how the JAN-629 case
+    // missed this.
+    chooseTool(&w, QStringLiteral("pencil"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+
+    auto *ends = bar->findChild<QComboBox *>(QStringLiteral("context:Line Ends"));
+    QVERIFY(ends);
+    const int circle = ends->findData(int(Ink::Ending::Circle));
+    QVERIFY(circle >= 0);
+    ends->setCurrentIndex(circle);
+    Q_EMIT ends->activated(circle);
+    QCOMPARE(w.canvas()->toolLine().endEnding, Ink::Ending::Circle);
+    // Nothing was selected, so that was not an edit of anything.
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    // §9.30. The ending crosses — it is the control the person used, and
+    // "set it once and every tool draws that way" is the whole point of the
+    // group. Every other field is the connector's own, and the colour is the
+    // one that moved: it was the Pencil's `#1b2026` under JAN-629 and is
+    // `Colour::defaultInk()` again.
+    chooseTool(&w, QStringLiteral("connector"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    const Ink::Stroke forConnector = w.canvas()->toolLine();
+    QCOMPARE(forConnector.endEnding, Ink::Ending::Circle);
+    QVERIFY(forConnector.colour() == Ink::Colour::defaultInk());
+    QCOMPARE(forConnector.width, 1.0);
+    QCOMPARE(forConnector.style, Ink::LineStyle::Single);
+    QCOMPARE(forConnector.startEnding, Ink::Ending::None);
+    QCOMPARE(forConnector.endingScale, 100.0);
+
+    dragOnCanvas(w.canvas(), QPointF(120, 600), QPointF(400, 650));
+    const PageObject connector = w.publication()->objects().last();
+    QCOMPARE(connector.type, ObjectType::Connector);
+    QVERIFY(connector.line.colour() == Ink::Colour::defaultInk());
+    QCOMPARE(connector.line.endEnding, Ink::Ending::Circle);
+
+    // §9.24, the other half of the same sentence: no width was ever set, so the
+    // Smart Shape's own half point is still what it draws with. Under JAN-629
+    // the Line Ends above levelled this to the Pencil's one point.
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->toolLine().width, 0.5);
+
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(260, 220));
+    const PageObject shape = w.publication()->objects().last();
+    QCOMPARE(shape.type, ObjectType::SmartShape);
+    QCOMPARE(shape.line.width, 0.5);
+
+    // --- and the convenience the group exists for, still there -----------
+    // A colour, set once, reaches every drawing tool. Through the canvas rather
+    // than through the bar's Line Colour button because that button opens a
+    // modal colour dialog — which is why no case here drives it — and the field
+    // named here is the field the button names.
+    const Ink::Colour red = Ink::Colour::cmykPercent(0, 100, 100, 0);
+    Ink::Stroke picked = w.canvas()->toolLine();
+    picked.setColour(red);
+    w.canvas()->setToolLine(picked, CanvasView::LineField::Colour);
+
+    chooseTool(&w, QStringLiteral("connector"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->toolLine().colour() == red);
+    // Crossing with it, and still not dragging the width across.
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->toolLine().colour() == red);
+    QCOMPARE(w.canvas()->toolLine().width, 0.5);
+
+    // A width, once somebody does set one, is what levels the 0.5/1 pt
+    // difference — then, and not before.
+    chooseTool(&w, QStringLiteral("pencil"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->toolLine().width, 1.0);
+
+    auto *width = bar->findChild<QComboBox *>(QStringLiteral("context:Line Width"));
+    QVERIFY(width);
+    width->setCurrentText(QStringLiteral("4 pt"));
+    Q_EMIT width->lineEdit()->editingFinished();
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->toolLine().width, 4.0);
 }
 
 void TestWindow::nodesDragOnTheCanvas()
@@ -5964,11 +7386,13 @@ void TestWindow::theTransformPanelMovesAndSizesTheSelection()
 
     auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
     QVERIFY(panel);
-    auto *x = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:x"));
-    auto *width = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:width"));
+    auto *x = panel->findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:X"));
+    auto *width = panel->findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:Width"));
     auto *rotation =
-        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:rotation"));
-    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:transform:apply"));
+        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Rotation"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:transform:Apply"));
     QVERIFY(x && width && rotation && apply);
 
     // The panel reads the selection in the publication's own unit.
@@ -6012,9 +7436,10 @@ void TestWindow::theAlignPanelAlignsTheSelection()
 
     auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:align"));
     QVERIFY(panel);
-    auto *left = panel->findChild<QToolButton *>(QStringLiteral("panel:align:h-0"));
-    auto *relative = panel->findChild<QComboBox *>(QStringLiteral("panel:align:relative-to"));
-    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:align:apply"));
+    auto *left =
+        panel->findChild<QToolButton *>(QStringLiteral("panel:align:Horizontal:Left Edges"));
+    auto *relative = panel->findChild<QComboBox *>(QStringLiteral("panel:align:Relative To"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:align:Apply"));
     QVERIFY(left && relative && apply);
 
     left->setChecked(true);
@@ -6031,10 +7456,11 @@ void TestWindow::theAlignPanelAlignsTheSelection()
             < 0.5);
 
     // Spacing sets an explicit gap rather than evening out what there is.
-    auto *spacing = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:align:spacing"));
+    auto *spacing = panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:align:Spacing"));
     QVERIFY(spacing);
     spacing->setValue(Units::fromPoints(20, w.publication()->unit()));
-    auto *across = panel->findChild<QPushButton *>(QStringLiteral("panel:align:space-across"));
+    auto *across =
+        panel->findChild<QPushButton *>(QStringLiteral("panel:align:Space Evenly Across"));
     QVERIFY(across);
     across->click();
     const double gap =
@@ -8021,13 +9447,23 @@ void TestWindow::theImagesPanelAndItsReportSayWhatWillGoWrong()
     QApplication::processEvents();
     QCOMPARE(panel->shownCount(), 4);
 
-    // The Show segment narrows it, which is the point of having one.
-    auto *linked = panel->findChild<QToolButton *>(QStringLiteral("imagesShowLinked"));
+    // The Show segment narrows it, which is the point of having one. The three
+    // segments are one specified control and so carry one census name
+    // (JAN-632); a segment is picked by its face, as a person picks it.
+    const auto showSegment = [panel](const QString &text) -> QToolButton * {
+        const auto segments =
+            panel->findChildren<QToolButton *>(QStringLiteral("panel:images:Show"));
+        for (QToolButton *segment : segments)
+            if (segment->text() == text)
+                return segment;
+        return nullptr;
+    };
+    auto *linked = showSegment(QStringLiteral("Linked"));
     QVERIFY(linked);
     linked->click();
     QApplication::processEvents();
     QCOMPARE(panel->shownCount(), 2); // the embedded one and the empty frame drop out
-    auto *all = panel->findChild<QToolButton *>(QStringLiteral("imagesShowAll"));
+    auto *all = showSegment(QStringLiteral("All"));
     QVERIFY(all);
     all->click();
     QApplication::processEvents();
@@ -11070,14 +12506,15 @@ void TestWindow::thePreflightPanelFiltersFixesAndGoesToTheObject()
     tree->setCurrentItem(row);
 
     // Go to Object turns the page and selects it.
-    auto *goTo = panel->findChild<QToolButton *>(QStringLiteral("preflightGoToObject"));
+    auto *goTo =
+        panel->findChild<QToolButton *>(QStringLiteral("panel:preflight:Go to Object"));
     QVERIFY(goTo && goTo->isEnabled());
     goTo->click();
     QCOMPARE(w.canvas()->selection(), QStringList{ruleId});
 
     // Fix is enabled for this one, says what it will do, and does it as one
     // undo entry.
-    auto *fix = panel->findChild<QToolButton *>(QStringLiteral("preflightFix"));
+    auto *fix = panel->findChild<QToolButton *>(QStringLiteral("panel:preflight:Fix"));
     QVERIFY(fix);
     QVERIFY2(fix->isEnabled(), qPrintable(fix->toolTip()));
     QCOMPARE(fix->toolTip(), PreflightPanel::fixDescription(QStringLiteral("geometry.hairline")));
@@ -11112,7 +12549,8 @@ void TestWindow::thePreflightPanelFiltersFixesAndGoesToTheObject()
     p->removeObject(strayId);
 
     // The severity filter is the specified Errors / Warnings / All.
-    auto *severity = panel->findChild<QComboBox *>(QStringLiteral("preflightSeverity"));
+    auto *severity =
+        panel->findChild<QComboBox *>(QStringLiteral("panel:preflight:Severity Filter"));
     QVERIFY(severity);
     QCOMPARE(severity->count(), 3);
     severity->setCurrentIndex(0); // Errors

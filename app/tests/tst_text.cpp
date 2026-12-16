@@ -1,3 +1,4 @@
+#include "doc/Publication.h"
 #include "text/FindReplace.h"
 #include "text/FontCatalogue.h"
 #include "text/Hyphenator.h"
@@ -8,6 +9,7 @@
 #include "text/Story.h"
 #include "text/TextFormat.h"
 #include "text/TextLayout.h"
+#include "text/TextOutline.h"
 #include "text/TextStyles.h"
 
 #include <QElapsedTimer>
@@ -17,6 +19,8 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <cmath>
 
 using namespace Text;
 
@@ -68,6 +72,8 @@ private Q_SLOTS:
     void columnsFillLeftToRight();
     void verticalAlignmentPushesTheLinesDownTheColumn();
     void verticalAlignmentIsPerColumn();
+    void verticalAlignmentGivesWayToTheBaselineGrid();
+    void verticalAlignmentIgnoresAGridNoLineIsLockedTo();
     void alignmentPlacesTheLine();
     void justifiedLinesFillTheColumnButTheLastDoesNot();
     void hyphenationChangesWhereLinesBreak();
@@ -97,6 +103,13 @@ private Q_SLOTS:
     void placeholderTextFillsAFrameAndVariesPerObject();
     void textOnAPathPlacesEveryCharacter();
     void fitToPathScalesTheTypeToTheCurve();
+
+    // --- the glyph outline, and Convert to Curves on text ---
+    void theGlyphOutlineIsTheLettersAndTheirCounters();
+    void convertToCurvesOutlinesTheWordsAndTakesTheStoryWithThem();
+    void convertToCurvesFollowsThePathTheTextIsSetOn();
+    void convertToCurvesRefusesRatherThanLoseOrDoubleTheWords();
+
     void fontSubstitutionNamesSomethingInstalled();
     void spellCheckSaysWhenItHasNoDictionary();
     void theWordCountCountsWords();
@@ -729,6 +742,143 @@ void TestText::verticalAlignmentIsPerColumn()
         // Each column's own last line is on the frame's foot, whichever
         // column it is and however many lines it holds.
         QVERIFY(qAbs(after.last().top + after.last().height - 300.0) < 0.01);
+    }
+}
+
+void TestText::verticalAlignmentGivesWayToTheBaselineGrid()
+{
+    // JAN-656. With the lines locked to the grid, the alignment may only take
+    // up slack in whole grid steps, so no line leaves its slot.
+    const double spacing = 14.0;
+    const double start = 30.0;
+    Story story = bodyStory(1);
+    ParaFormat lock;
+    lock.lockToBaseline = true;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), lock);
+
+    LayoutOptions options = plain();
+    options.baselineSpacing = spacing;
+    options.baselineStart = start;
+
+    const auto onGrid = [&](const Result &result) {
+        for (const Line *line : result.allLines()) {
+            const double steps = (line->baseline - start) / spacing;
+            if (qAbs(steps - qRound(steps)) > 1e-6)
+                return false;
+        }
+        return true;
+    };
+
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 400)};
+    const Result top = layout(story, frames, options);
+    QVERIFY(!top.overflows);
+    const int lineCount = top.frames.at(0).lines.size();
+    QVERIFY(lineCount >= 2);
+    QVERIFY(onGrid(top));
+    const double room = 400.0 - top.frames.at(0).usedBottom;
+    QVERIFY(room > spacing); // there is at least one whole step to give
+
+    // Centre and Bottom move the column by a whole number of steps — the
+    // rounded-down share of the room, not the exact share.
+    const auto wholeSteps = [&](double amount) {
+        return std::floor(amount / spacing + 1e-9) * spacing;
+    };
+    const struct {
+        VerticalAlign align;
+        double ideal;
+    } cases[] = {{VerticalAlign::Centre, room / 2.0}, {VerticalAlign::Bottom, room}};
+    for (const auto &one : cases) {
+        QVector<FrameBox> moved = frames;
+        moved[0].verticalAlign = one.align;
+        const Result result = layout(story, moved, options);
+        QCOMPARE(result.frames.at(0).lines.size(), lineCount);
+        QVERIFY2(onGrid(result), "a line left its grid slot");
+        const double expected = wholeSteps(one.ideal);
+        QVERIFY(expected > 0.0);
+        for (int i = 0; i < lineCount; ++i) {
+            const double shift = result.frames.at(0).lines.at(i).top
+                - top.frames.at(0).lines.at(i).top;
+            QVERIFY(qAbs(shift - expected) < 1e-6);
+        }
+        // Rounding down and never up: the text stays inside the column.
+        QVERIFY(result.frames.at(0).usedBottom <= 400.0 + 0.01);
+    }
+
+    // Justify shares whole steps out between the lines and leaves the
+    // remainder at the foot, so the shifts stay in order and on the grid.
+    QVector<FrameBox> spread = frames;
+    spread[0].verticalAlign = VerticalAlign::Justify;
+    const Result even = layout(story, spread, options);
+    QCOMPARE(even.frames.at(0).lines.size(), lineCount);
+    QVERIFY2(onGrid(even), "a justified line left its grid slot");
+    double previous = -1.0;
+    for (int i = 0; i < lineCount; ++i) {
+        const double shift =
+            even.frames.at(0).lines.at(i).top - top.frames.at(0).lines.at(i).top;
+        QVERIFY(qAbs(shift - wholeSteps(room * i / double(lineCount - 1))) < 1e-6);
+        QVERIFY(shift >= previous - 1e-9); // never moves a line back up
+        previous = shift;
+    }
+    QVERIFY(even.frames.at(0).usedBottom <= 400.0 + 0.01);
+
+    // A column with less than one whole step of slack does not move at all:
+    // the frame foot sits half a step under the last line, which is too close
+    // for another line to have fitted, so the same lines are set either way.
+    const double height = top.frames.at(0).usedBottom + spacing / 2.0;
+    QVector<FrameBox> tight = {box(QStringLiteral("f1"), 0, 0, 300, height)};
+    const Result tightTop = layout(story, tight, options);
+    QCOMPARE(tightTop.frames.at(0).lines.size(), lineCount);
+    for (VerticalAlign align :
+         {VerticalAlign::Centre, VerticalAlign::Bottom, VerticalAlign::Justify}) {
+        tight[0].verticalAlign = align;
+        const Result result = layout(story, tight, options);
+        QCOMPARE(result.frames.at(0).lines.size(), lineCount);
+        for (int i = 0; i < lineCount; ++i)
+            QVERIFY(qAbs(result.frames.at(0).lines.at(i).top
+                         - tightTop.frames.at(0).lines.at(i).top)
+                    < 1e-6);
+    }
+
+    // The overflow invariant still holds with the grid in force: what fits is
+    // settled before the alignment runs, whatever the alignment then does.
+    const Story longer = bodyStory(12);
+    Story lockedLonger = longer;
+    lockedLonger.applyParaFormat(Range(Caret{0, 0}, lockedLonger.end()), lock);
+    QVector<FrameBox> small = {box(QStringLiteral("f1"), 0, 0, 300, 80)};
+    const Result smallTop = layout(lockedLonger, small, options);
+    QVERIFY(smallTop.overflows);
+    for (VerticalAlign align :
+         {VerticalAlign::Centre, VerticalAlign::Bottom, VerticalAlign::Justify}) {
+        small[0].verticalAlign = align;
+        const Result other = layout(lockedLonger, small, options);
+        QVERIFY(other.overflows);
+        QCOMPARE(other.frames.at(0).lines.size(), smallTop.frames.at(0).lines.size());
+        QVERIFY(other.overflow == smallTop.overflow);
+    }
+}
+
+void TestText::verticalAlignmentIgnoresAGridNoLineIsLockedTo()
+{
+    // JAN-656. A publication carries a baseline spacing by default, so the
+    // grid only constrains the shift where a line is actually locked to it.
+    // Unlocked text is centred by the exact amount, grid or no grid.
+    const Story story = bodyStory(1);
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 400)};
+    const Result top = layout(story, frames, plain());
+    QVERIFY(!top.overflows);
+    const double room = 400.0 - top.frames.at(0).usedBottom;
+    QVERIFY(room > 1.0);
+
+    LayoutOptions gridded = plain();
+    gridded.baselineSpacing = 14.0;
+    gridded.baselineStart = 30.0;
+    frames[0].verticalAlign = VerticalAlign::Centre;
+    const Result middle = layout(story, frames, gridded);
+    QCOMPARE(middle.frames.at(0).lines.size(), top.frames.at(0).lines.size());
+    for (int i = 0; i < middle.frames.at(0).lines.size(); ++i) {
+        const double shift =
+            middle.frames.at(0).lines.at(i).top - top.frames.at(0).lines.at(i).top;
+        QVERIFY(qAbs(shift - room / 2.0) < 0.01);
     }
 }
 
@@ -1394,6 +1544,197 @@ void TestText::fitToPathScalesTheTypeToTheCurve()
     QCOMPARE(stretched.scale, 1.0);
     QVERIFY(stretched.extraSpacing > 0);
     QVERIFY(qAbs(stretched.usedLength - 240.0) < 0.01);
+}
+
+// ------------------------------------------------ the glyph outline (§9.9) ---
+// Convert to Curves on text is the one conversion that has to *make* an
+// outline rather than find one, so these drive the real font: what they assert
+// is what any reasonable typeface has to be true of — a letter has ink in it, a
+// closed letter has a hole, and the outline sits where the laid-out word did —
+// and not a node count that would change with the font the box has installed.
+
+void TestText::theGlyphOutlineIsTheLettersAndTheirCounters()
+{
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("o"));
+    CharFormat big;
+    big.size = 96.0;
+    story.applyCharFormat(Range(story.begin(), story.end()), big);
+    story.addFrame(QStringLiteral("f1"));
+
+    const Result flow = layout(story, {box(QStringLiteral("f1"), 10, 20, 300, 160)}, plain());
+    QCOMPARE(flow.lineCount, 1);
+    const Line &line = flow.frames.first().lines.first();
+    const QPainterPath glyphs = glyphOutline(flow);
+    QVERIFY(!glyphs.isEmpty());
+
+    // The letter is ink where the line said the word was: inside the line's own
+    // box, with its baseline where the line's baseline is. A quarter of a point
+    // of slack, not none — the outline is the font's own curve and its extremes
+    // are not on a round number.
+    const QRectF ink = glyphs.boundingRect();
+    QVERIFY2(line.rect().adjusted(-0.25, -0.25, 0.25, 0.25).contains(ink),
+             qPrintable(QStringLiteral("outline %1,%2 %3×%4 is not inside line %5,%6 %7×%8")
+                            .arg(ink.x()).arg(ink.y()).arg(ink.width()).arg(ink.height())
+                            .arg(line.rect().x()).arg(line.rect().y())
+                            .arg(line.rect().width()).arg(line.rect().height())));
+    QVERIFY(qAbs(ink.bottom() - line.baseline) < 2.0);
+    // An `o` is as wide as it is told to be, give or take the side bearings,
+    // and never wider than the advance the layout measured.
+    QVERIFY(ink.width() > 20.0);
+    QVERIFY(ink.width() <= line.items.first().width + 0.25);
+
+    // And it is a letter rather than a blob: the counter is a hole, which is
+    // what the winding fill rule is set for.
+    QCOMPARE(glyphs.fillRule(), Qt::WindingFill);
+    QVERIFY(glyphs.contains(QPointF(ink.left() + 2, ink.center().y())));
+    QVERIFY2(!glyphs.contains(ink.center()),
+             "the middle of an `o` is a hole, not ink");
+
+    // A space has no outline, so a line of them has none either — nothing to
+    // convert, rather than an empty rectangle where the words were.
+    Story spaces = Story::fromPlainText(QStringLiteral("s2"), QStringLiteral("   "));
+    spaces.addFrame(QStringLiteral("f1"));
+    const Result blank = layout(spaces, {box(QStringLiteral("f1"), 0, 0, 300, 60)}, plain());
+    QVERIFY(glyphOutline(blank).isEmpty());
+}
+
+void TestText::convertToCurvesOutlinesTheWordsAndTakesTheStoryWithThem()
+{
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id =
+        p->addTextFrame(QRectF(40, 60, 240, 90), Doc::ObjectType::ArtisticText);
+    const QString storyId = p->storyIdForFrame(id);
+    QVERIFY(!storyId.isEmpty());
+
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), QStringLiteral("Bob"));
+    CharFormat red;
+    red.size = 48.0;
+    red.colour = Ink::Colour::rgb8(200, 30, 30);
+    words.applyCharFormat(Range(words.begin(), words.end()), red);
+    p->setStory(words);
+
+    // Where the ink is before the conversion, in page coordinates, so that
+    // "the words did not move" is an assertion and not a hope.
+    const QRectF before = glyphOutline(p->layoutFor(storyId), id).boundingRect();
+    QVERIFY(!before.isNull());
+
+    QVERIFY(p->convertTextToCurves(id));
+    const Doc::PageObject *o = p->object(id);
+    QVERIFY(o);
+    QCOMPARE(o->type, Doc::ObjectType::Curves);
+    QVERIFY(o->storyId.isEmpty());
+    QVERIFY(o->curve.nodeCount() > 12); // three letters' worth of nodes, at least
+    QCOMPARE(o->curve.fillRule, Qt::WindingFill);
+    // The letters are what was kept, so the curve is filled in their colour and
+    // not in the frame's background.
+    QCOMPARE(o->fill.type, Ink::FillType::Solid);
+    QCOMPARE(o->fill.colour(), Ink::Colour::rgb8(200, 30, 30));
+
+    const QRectF after = o->outline().boundingRect();
+    QVERIFY2(qAbs(after.x() - before.x()) < 0.6 && qAbs(after.y() - before.y()) < 0.6
+                 && qAbs(after.width() - before.width()) < 0.6
+                 && qAbs(after.height() - before.height()) < 0.6,
+             qPrintable(QStringLiteral("was %1,%2 %3×%4, now %5,%6 %7×%8")
+                            .arg(before.x()).arg(before.y())
+                            .arg(before.width()).arg(before.height())
+                            .arg(after.x()).arg(after.y())
+                            .arg(after.width()).arg(after.height())));
+    // The counters came through as subpaths of their own, which is what makes
+    // the curve a word rather than three blobs: `Bob` is three closed letters
+    // with four holes between them in any ordinary face — `B` has two bowls —
+    // and six is the floor that does not depend on which face that is.
+    QVERIFY2(o->curve.subpaths.size() >= 6,
+             qPrintable(QStringLiteral("only %1 subpaths").arg(o->curve.subpaths.size())));
+    for (const Doc::Subpath &s : o->curve.subpaths)
+        QVERIFY(s.closed);
+
+    // The story went with the words: nothing is left holding a piece of
+    // writing no frame shows.
+    QVERIFY(!p->story(storyId));
+    QVERIFY(!p->storyIds().contains(storyId));
+
+    // Converting twice is not a thing, and neither is converting an empty
+    // frame — there is no outline of no words.
+    QVERIFY(!p->convertTextToCurves(id));
+    const QString empty = p->addTextFrame(QRectF(0, 200, 120, 40));
+    QString why;
+    QVERIFY(!p->convertTextToCurves(empty, &why));
+    QVERIFY(why.contains(QStringLiteral("no text")));
+    // Nor is it the shape conversion wearing a different hat: that one still
+    // refuses text on purpose, which is what JAN-663 is about.
+    QVERIFY(!p->convertToCurves(empty));
+}
+
+void TestText::convertToCurvesRefusesRatherThanLoseOrDoubleTheWords()
+{
+    // More words than the frame shows. The overflow has no outline, and a
+    // conversion that threw it away would be the overflow indicator switched
+    // off — so it is a refusal with a sentence attached.
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString small = p->addTextFrame(QRectF(10, 10, 60, 20));
+    Story tooMuch = *p->storyForFrame(small);
+    tooMuch.insert(tooMuch.begin(), Placeholder::text(2, 4, 0));
+    p->setStory(tooMuch);
+    QVERIFY(p->storyOverflows(p->storyIdForFrame(small)));
+
+    QString why;
+    QVERIFY(!p->convertTextToCurves(small, &why));
+    QVERIFY2(why.contains(QStringLiteral("more text")), qPrintable(why));
+    QCOMPARE(p->object(small)->type, Doc::ObjectType::TextFrame);
+    // Nothing was touched on the way to saying no.
+    QVERIFY(p->story(p->storyIdForFrame(small)));
+
+    // One frame of a chain. Both frames show one piece of writing, and this
+    // operation has one object to put the result in: outlining this frame's
+    // share would leave its words on the page twice, as curves here and as
+    // text reflowed into the frame that is left.
+    const QString first = p->addTextFrame(QRectF(10, 60, 200, 40));
+    const QString second = p->addTextFrame(QRectF(10, 120, 200, 40));
+    QVERIFY(p->linkFrames(first, second));
+    Story chained = *p->storyForFrame(first);
+    chained.insert(chained.begin(), Placeholder::text(3, 5, 1));
+    p->setStory(chained);
+    QCOMPARE(p->storyForFrame(first)->frames.size(), 2);
+
+    why.clear();
+    QVERIFY(!p->convertTextToCurves(first, &why));
+    QVERIFY2(why.contains(QStringLiteral("linked")), qPrintable(why));
+    QCOMPARE(p->object(first)->type, Doc::ObjectType::TextFrame);
+    QCOMPARE(p->storyForFrame(first)->frames.size(), 2);
+}
+
+void TestText::convertToCurvesFollowsThePathTheTextIsSetOn()
+{
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id =
+        p->addTextFrame(QRectF(0, 0, 200, 200), Doc::ObjectType::ArtisticText);
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), QStringLiteral("CURVED"));
+    p->setStory(words);
+
+    Doc::PageObject arched = *p->object(id);
+    arched.path.kind = PathKind::TopCircle;
+    // Fitted to the path, so the six letters run the whole way over the top of
+    // the circle rather than clustering at its left-hand end.
+    arched.path.fit = PathFit::FitToPath;
+    p->updateObject(arched);
+    const PathLayout laid = p->pathTextLayout(*p->object(id));
+    QCOMPARE(laid.glyphs.size(), 6);
+
+    QVERIFY(p->convertTextToCurves(id));
+    const Doc::PageObject *o = p->object(id);
+    QCOMPARE(o->type, Doc::ObjectType::Curves);
+    QVERIFY(!o->path.isOn());
+
+    // Round the top of a circle the letters are turned, so the outline fills
+    // the box in both directions instead of being one 12pt line of type. That
+    // is the difference between converting the text *on its path* and
+    // converting the flow underneath it, which is what the object would look
+    // like if this had gone through Text::layout() by mistake.
+    const QRectF ink = o->outline().boundingRect();
+    QVERIFY2(ink.width() > 150.0 && ink.height() > 60.0,
+             qPrintable(QStringLiteral("outline is %1×%2").arg(ink.width()).arg(ink.height())));
 }
 
 void TestText::fontSubstitutionNamesSomethingInstalled()

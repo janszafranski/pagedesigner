@@ -205,6 +205,8 @@ set(APP_SOURCES
     src/text/TextFormat.h
     src/text/TextLayout.cpp
     src/text/TextLayout.h
+    src/text/TextOutline.cpp
+    src/text/TextOutline.h
     src/text/TextStyles.cpp
     src/text/TextStyles.h
     src/ui/CanvasColour.cpp
@@ -253,6 +255,8 @@ set(APP_SOURCES
     src/ui/OutputDialogs.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
+    src/ui/PanelCensus.cpp
+    src/ui/PanelCensus.h
     src/ui/Paint.cpp
     src/ui/PreflightPanel.cpp
     src/ui/PreflightPanel.h
@@ -265,6 +269,8 @@ set(APP_SOURCES
     src/ui/TextPanels.h
     src/ui/TextEditor.cpp
     src/ui/TextEditor.h
+    src/ui/StoryEditor.cpp
+    src/ui/StoryEditor.h
     src/ui/PictureDialogs.cpp
     src/ui/PictureDialogs.h
     src/ui/Render.cpp
