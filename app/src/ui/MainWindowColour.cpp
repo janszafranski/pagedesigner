@@ -556,11 +556,13 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
      *  second half the bar would only be able to recolour what had just been
      *  drawn; without the first it could not touch the thing in front of the
      *  person. §9.21–§9.24 and §9.30 all want both. */
-    const auto editLine = [this](const QString &name,
+    const auto editLine = [this](const QString &name, CanvasView::LineField field,
                                  const std::function<void(Ink::Stroke &)> &change) {
         Ink::Stroke pending = m_canvas->toolLine();
         change(pending);
-        m_canvas->setToolLine(pending);
+        // The field as well as the value: the pending line is kept field by
+        // field, so a control has to say which one it is (JAN-654).
+        m_canvas->setToolLine(pending, field);
         applyLineChange(name, change);
     };
     const auto editFill = [this](const QString &name,
@@ -581,6 +583,8 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
         connect(combo, &QComboBox::activated, this, [this, combo, start, editLine] {
             const auto chosen = Ink::Ending(combo->currentData().toInt());
             editLine(start ? QStringLiteral("Start End") : QStringLiteral("Line Ends"),
+                     start ? CanvasView::LineField::StartEnding
+                           : CanvasView::LineField::EndEnding,
                      [chosen, start](Ink::Stroke &stroke) {
                          if (start)
                              stroke.startEnding = chosen;
@@ -601,14 +605,16 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
                                             QStringLiteral("Line Colour"), &ok);
             if (!ok)
                 return;
-            editLine(QStringLiteral("Line Colour"), [chosen](Ink::Stroke &stroke) {
-                stroke.setColour(chosen);
-                // A colour on a line that is switched off would draw nothing,
-                // so picking one turns it back on — the same courtesy the
-                // Attributes toolbar's Line Width and Line Style do each other.
-                if (stroke.style == Ink::LineStyle::None)
-                    stroke.style = Ink::LineStyle::Single;
-            });
+            editLine(QStringLiteral("Line Colour"), CanvasView::LineField::Colour,
+                     [chosen](Ink::Stroke &stroke) {
+                         stroke.setColour(chosen);
+                         // A colour on a line that is switched off would draw
+                         // nothing, so picking one turns it back on — the same
+                         // courtesy the Attributes toolbar's Line Width and Line
+                         // Style do each other.
+                         if (stroke.style == Ink::LineStyle::None)
+                             stroke.style = Ink::LineStyle::Single;
+                     });
         });
         return true;
     }
@@ -635,13 +641,15 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
                 hairline ? 0.0 : text.split(QLatin1Char(' ')).first().toDouble(&ok);
             if (!ok || (!hairline && points <= 0))
                 return;
-            editLine(QStringLiteral("Line Width"), [hairline, points](Ink::Stroke &stroke) {
-                stroke.hairline = hairline;
-                if (!hairline)
-                    stroke.width = points;
-                if (stroke.fill.isNone())
-                    stroke.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
-            });
+            editLine(QStringLiteral("Line Width"), CanvasView::LineField::Width,
+                     [hairline, points](Ink::Stroke &stroke) {
+                         stroke.hairline = hairline;
+                         if (!hairline)
+                             stroke.width = points;
+                         if (stroke.fill.isNone())
+                             stroke.fill =
+                                 Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
+                     });
         };
         connect(combo, &QComboBox::activated, this, commit);
         connect(combo->lineEdit(), &QLineEdit::editingFinished, this, commit);
@@ -661,11 +669,13 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
         combo->setCurrentIndex(combo->findData(int(shownLine().style)));
         connect(combo, &QComboBox::activated, this, [this, combo, editLine] {
             const auto chosen = Ink::LineStyle(combo->currentData().toInt());
-            editLine(QStringLiteral("Line Style"), [chosen](Ink::Stroke &stroke) {
-                stroke.style = chosen;
-                if (chosen != Ink::LineStyle::None && stroke.fill.isNone())
-                    stroke.fill = Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
-            });
+            editLine(QStringLiteral("Line Style"), CanvasView::LineField::Style,
+                     [chosen](Ink::Stroke &stroke) {
+                         stroke.style = chosen;
+                         if (chosen != Ink::LineStyle::None && stroke.fill.isNone())
+                             stroke.fill =
+                                 Ink::Fill::solid(Ink::Colour::cmykPercent(0, 0, 0, 100));
+                     });
         });
         return true;
     }
@@ -686,7 +696,7 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
         spin->setValue(shownLine().endingScale);
         connect(spin, &QDoubleSpinBox::editingFinished, this, [spin, editLine] {
             const double scale = spin->value();
-            editLine(QStringLiteral("Line End Scale"),
+            editLine(QStringLiteral("Line End Scale"), CanvasView::LineField::EndingScale,
                      [scale](Ink::Stroke &stroke) { stroke.endingScale = scale; });
         });
         return true;
