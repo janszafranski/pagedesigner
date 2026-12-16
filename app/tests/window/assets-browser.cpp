@@ -1,0 +1,351 @@
+// the asset browsers, the gallery and How To (parity K)
+//
+// One of `tst_window`'s files of row groups, a class per row: see
+// app/tests/window/WindowSuite.h for why the cases are not all in one list.
+#include "WindowTest.h"
+
+// the left-hand Studio column
+class AssetBrowserRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theAssetBrowsersAreTheLeftHandStudioColumn();
+    void aGroupMissingFromARestoredLayoutIsPutBack();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssetBrowserRow, "assets-browser/AssetBrowserRow", 1710, 2);
+
+void AssetBrowserRow::theAssetBrowsersAreTheLeftHandStudioColumn()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // JAN-509. §11.1's group 4 is a column of its own down the **left** edge,
+    // and it is there on a fresh profile rather than something to be dragged
+    // into place: "the left tab... which should already be there with assets
+    // on it", asked for a fourth time.
+    const UiSpec::DockGroup *spec = nullptr;
+    for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
+        if (g.side == Qt::LeftDockWidgetArea)
+            spec = &g;
+    }
+    QVERIFY2(spec, "no group in the specification defaults to the left column");
+    QCOMPARE(spec->tabs, QStringList({QStringLiteral("Assets"), QStringLiteral("Gallery"),
+                                      QStringLiteral("How To")}));
+
+    auto *dock = w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(spec->group));
+    QVERIFY(dock);
+    QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+    QVERIFY(dock->isVisible());
+    // And the other three are still the right-hand column, which is the half
+    // of this that must not have moved.
+    for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
+        if (g.side == Qt::LeftDockWidgetArea)
+            continue;
+        auto *other = w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(g.group));
+        QVERIFY2(other, qPrintable(g.group));
+        QCOMPARE(w.dockWidgetArea(other), Qt::RightDockWidgetArea);
+    }
+
+    // The three browsers are tabs of it — real widgets, not the specification
+    // built and disabled — and no longer overlays over the canvas.
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel);
+    QVERIFY(w.galleryPanel());
+    QVERIFY(w.howToPanel());
+    for (QWidget *one : QList<QWidget *>{panel, w.galleryPanel(), w.howToPanel()}) {
+        auto *holder = qobject_cast<QDockWidget *>(one->window());
+        QVERIFY2(holder == nullptr, "a group 4 panel is inside the window, not a dock window");
+        QVERIFY2(w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(spec->group))
+                     ->isAncestorOf(one),
+                 qPrintable(one->objectName()));
+    }
+    // §12.4's side button is on it like any other group, and it offers the
+    // *opposite* direction because this one starts on the left (JAN-504).
+    auto *side = w.findChild<QToolButton *>(QStringLiteral("dockSide:%1").arg(spec->group));
+    QVERIFY(side);
+
+    // Insert ▸ Asset raises the tab rather than revealing an overlay.
+    QVERIFY(w.isImplemented(QStringLiteral("insert.asset")));
+    w.action(QStringLiteral("insert.asset"))->trigger();
+    QVERIFY(w.isPanelVisibleForTest(QStringLiteral("assets")));
+    QVERIFY(panel->shownCount() > 0);
+
+    // The width the left column is given is the widest browser's, which is the
+    // one thing §11.1's third table is still read for.
+    const UiSpec::RailPanel *browser = UiSpec::railPanel(QStringLiteral("Assets"));
+    QVERIFY(browser);
+    QCOMPARE(browser->defaultWidth, 420);
+
+    // Inserting puts real objects on the page. It does **not** close the
+    // panel: a docked tab stays, which is why the pin went with the overlay.
+    const int before = w.publication()->currentPage().objects.size();
+    panel->showCategory(Asset::Category::Graphics);
+    QVERIFY(panel->shownCount() > 0);
+    const QStringList ids = panel->insertCurrent();
+    QVERIFY(!ids.isEmpty());
+    QCOMPARE(w.publication()->currentPage().objects.size(), before + ids.size());
+    QVERIFY(w.isPanelVisibleForTest(QStringLiteral("assets")));
+    // One undo entry, and it puts the page back.
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Asset"));
+    w.undoStack()->stack()->undo();
+    QCOMPARE(w.publication()->currentPage().objects.size(), before);
+
+    // A background covers the page and goes to the back, wherever the
+    // pointer was.
+    panel->showCategory(Asset::Category::Backgrounds);
+    const QStringList background = panel->insertCurrent();
+    QCOMPARE(background.size(), 1);
+    QCOMPARE(w.publication()->object(background.first())->box.size(),
+             w.publication()->setup().size());
+    QCOMPARE(w.publication()->currentPage().objects.first().id, background.first());
+}
+
+void AssetBrowserRow::aGroupMissingFromARestoredLayoutIsPutBack()
+{
+    // Item 6's second requirement: the left column has to be there for Jan's
+    // **existing** profile, not only a fresh one. He has a week of saved
+    // layouts, none of which has ever heard of group 4, and the failure this
+    // guards against is the new column being built and invisible while his
+    // window comes back with three right-hand groups and the same empty left
+    // edge he has been complaining about.
+    //
+    // What this case asserts is that *outcome*, through the public path a
+    // startup actually takes, and deliberately not the mechanism — see the
+    // note at the restore below, which is where my own first reading of Qt
+    // turned out to be wrong.
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const UiSpec::DockGroup *spec = nullptr;
+    for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
+        if (g.side == Qt::LeftDockWidgetArea)
+            spec = &g;
+    }
+    QVERIFY(spec);
+    auto *left = w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(spec->group));
+    QVERIFY(left);
+
+    // A blob that predates the group: one whose stream carries no entry under
+    // this dock's object name at all. Renaming the dock across the save is
+    // what produces that, and absent-by-name is precisely what one of Jan's
+    // old layouts is — the stream holds the three groups that existed, under
+    // the names they had.
+    //
+    // `removeDockWidget()` before `saveState()` does **not** produce it, which
+    // is what this case used to do: Qt keeps a placeholder for a dock taken
+    // out of the layout so that showing it again puts it back, and
+    // `saveState()` writes the placeholder out like any other item.
+    const QString real = left->objectName();
+    left->setObjectName(real + QStringLiteral(" (pre-JAN-509)"));
+    const QByteArray older = w.saveState();
+    left->setObjectName(real);
+    QVERIFY(!older.isEmpty());
+
+    // And here is the correction, recorded because the comment that used to
+    // stand here asserted the opposite and was wrong. `restoreState()` does
+    // **not** leave a dock the stream has never heard of in no area at all: it
+    // leaves it where it already is. Measured both ways round — removed first,
+    // and renamed as above — and the group comes back `LeftDockWidgetArea`
+    // either way.
+    //
+    // So the empty left edge is not reachable through this path, and
+    // `migrateDockAreas()` is insurance rather than the mechanism: it is a
+    // no-op here, and a case claiming to prove it would be claiming something
+    // false. What matters to Jan is the outcome, and the outcome is asserted
+    // below through `applyWorkspaceLayout()` — the path `main()` actually
+    // takes at startup. If a Qt upgrade, or a future edit to the restore,
+    // ever did drop the group out of the layout, this case fails, whichever of
+    // the two puts it back.
+    QVERIFY(w.restoreState(older));
+    QCOMPARE(w.dockWidgetArea(left), Qt::LeftDockWidgetArea);
+
+    // The outcome, through the public path: an older layout applied, and the
+    // group still on the side §11.1 gives it, and visible.
+    App::Session::Layout layout;
+    layout.name = QStringLiteral("JAN-509 older");
+    layout.state = older;
+    QString error;
+    QVERIFY2(App::Session::saveLayout(layout, &error), qPrintable(error));
+    w.applyWorkspaceLayout(layout.name);
+    QCOMPARE(w.dockWidgetArea(left), Qt::LeftDockWidgetArea);
+    QVERIFY(left->isVisible());
+    QVERIFY(App::Session::removeLayout(layout.name));
+}
+
+// applying an asset, and searching for one
+class AssetApplyRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theAssetBrowserAppliesAStyleToTheSelection();
+    void theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharacter();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssetApplyRow, "assets-browser/AssetApplyRow", 1720, 2);
+
+void AssetApplyRow::theAssetBrowserAppliesAStyleToTheSelection()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(40, 40, 120, 80);
+    const QString id = w.publication()->addObject(o);
+
+    w.showAssets(Asset::Category::Styles);
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel->shownCount() > 0);
+    const int objects = w.publication()->currentPage().objects.size();
+
+    // With nothing selected a style is not an insertion: nothing is placed and
+    // nothing is styled.
+    w.canvas()->setSelection({});
+    panel->setSelection({});
+    QVERIFY(panel->insertCurrent().isEmpty());
+    QCOMPARE(w.publication()->currentPage().objects.size(), objects);
+
+    // With a selection it is applied **by name**, so redefining the style
+    // would repaint the object (parity H).
+    w.canvas()->setSelection({id});
+    panel->setSelection({id});
+    const QStringList styled = panel->insertCurrent();
+    QCOMPARE(styled, QStringList{id});
+    QVERIFY(!w.publication()->object(id)->objectStyle.isEmpty());
+    QCOMPARE(w.publication()->currentPage().objects.size(), objects);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Apply Style"));
+}
+
+void AssetApplyRow::theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharacter()
+{
+    // JAN-541. `QLineEdit::textChanged` fires once per character and filling
+    // the grid draws a thumbnail for every cell in view, so typing a word used
+    // to be six rebuilds — and with Jan's 828 pack assets attached a match of
+    // a few hundred is a few hundred JPEG XR decodes on the GUI thread, per
+    // character. It stuttered under his fingers, and this is the case rather
+    // than the feel of it.
+    MainWindow w;
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel);
+    panel->showCategory(Asset::Category::Graphics);
+    const int listed = panel->shownCount();
+    QVERIFY(listed > 0);
+
+    auto *search = panel->findChild<QLineEdit *>(QStringLiteral("assetSearch"));
+    QVERIFY(search);
+
+    // A word whose matches are a different set from the category now shown,
+    // so that "the grid changed" is a thing this case can actually see.
+    const QString word = QStringLiteral("arrow");
+    const int matches = Asset::search(word).size();
+    QVERIFY(matches > 0);
+    QVERIFY(matches != listed);
+
+    for (int typed = 1; typed <= word.size(); ++typed) {
+        search->setText(word.left(typed));
+        QCOMPARE(panel->shownCount(), listed);
+    }
+    // The pause answers, and answers once.
+    QVERIFY(AssetsPanel::searchDelayMs() > 0);
+    QTRY_COMPARE(panel->shownCount(), matches);
+
+    // Clearing it is a keystroke like any other and goes back the same way.
+    search->clear();
+    QCOMPARE(panel->shownCount(), matches);
+    QTRY_COMPARE(panel->shownCount(), listed);
+}
+
+// the gallery
+class GalleryRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theGalleryInsertsALogoAsAGroup();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(GalleryRow, "assets-browser/GalleryRow", 1730, 1);
+
+void GalleryRow::theGalleryInsertsALogoAsAGroup()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QVERIFY(w.isImplemented(QStringLiteral("insert.gallery-item")));
+    w.action(QStringLiteral("insert.gallery-item"))->trigger();
+    QVERIFY(w.isPanelVisibleForTest(QStringLiteral("gallery")));
+    GalleryPanel *panel = w.galleryPanel();
+    QVERIFY(panel->shownCount() > 0);
+
+    const QStringList ids = panel->insertCurrent();
+    QVERIFY(ids.size() > 1);
+    // A logo arrives as a logo, not as three loose shapes.
+    const QString groupId = w.publication()->object(ids.first())->groupId;
+    QVERIFY(!groupId.isEmpty());
+    for (const QString &id : ids)
+        QCOMPARE(w.publication()->object(id)->groupId, groupId);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Gallery Item"));
+}
+
+// the How To panel
+class HowToRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theHowToPanelOnlyOffersCommandsThisBuildHas();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 1);
+
+void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QVERIFY(w.isImplemented(QStringLiteral("help.how-to-panel")));
+    w.action(QStringLiteral("help.how-to-panel"))->trigger();
+    QVERIFY(w.isPanelVisibleForTest(QStringLiteral("how-to")));
+
+    HowToPanel *panel = w.howToPanel();
+    QCOMPARE(panel->shownCount(), Asset::howToTopics().size());
+
+    // Every topic that names an action names one the window actually has —
+    // which is the assertion the model test could not make, because it has no
+    // window to ask.
+    const QStringList ids = w.actionIds();
+    int runnable = 0;
+    for (const Asset::HowToTopic &topic : Asset::howToTopics()) {
+        if (topic.action.isEmpty())
+            continue;
+        QVERIFY2(ids.contains(topic.action), qPrintable(topic.action));
+        if (w.isImplemented(topic.action))
+            ++runnable;
+    }
+    QVERIFY2(runnable >= 15, qPrintable(QString::number(runnable)));
+
+    // The steps are shown as a numbered list, and Do It runs the command.
+    panel->showTopic(QStringLiteral("placeholder-text"));
+    QCOMPARE(panel->currentTopic().id, QStringLiteral("placeholder-text"));
+    QVERIFY(panel->shownSteps().contains(QStringLiteral("<ol>")));
+    QVERIFY(panel->shownSteps().contains(QStringLiteral("F5")));
+
+    auto *doIt = panel->findChild<QToolButton *>(QStringLiteral("howToDoIt"));
+    QVERIFY(doIt);
+    QVERIFY(doIt->isEnabled());
+
+    // A topic that is something to read rather than a command disables it
+    // instead of doing nothing.
+    panel->showTopic(QStringLiteral("crop-picture"));
+    QVERIFY(!doIt->isEnabled());
+}
+
+#include "assets-browser.moc"

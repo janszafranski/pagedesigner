@@ -19,7 +19,7 @@
 // third: the same class, split by subject. Everything here goes through the
 // publication's own operations — nothing reaches into a page's object list —
 // and everything that changes the document is wrapped in one undo entry, which
-// is what the census test in tst_window.cpp checks for.
+// is what the census test in app/tests/window/objects-undo.cpp checks for.
 using Doc::Curve;
 using Doc::CurveNode;
 using Doc::Mesh;

@@ -1,0 +1,992 @@
+// the shell: the title, the menus, the bars round the work
+//
+// One of `tst_window`'s files of row groups, a class per row: see
+// app/tests/window/WindowSuite.h for why the cases are not all in one list.
+#include "WindowTest.h"
+
+// §3: the title bar
+class WindowTitleRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theTitleSaysWhichOfTheTwoPagedesignersThisIs();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowTitleRow, "shell-chrome/WindowTitleRow", 110, 1);
+
+void WindowTitleRow::theTitleSaysWhichOfTheTwoPagedesignersThisIs()
+{
+    // Jan has two installed applications whose menu entries, icons, mime
+    // family and settings file all say "just a... PAGEdesigner". Measured
+    // 11 December 2026: their window titles did too, character for character
+    // apart from where each put the modified marker. So "it looks like the old
+    // one" could not be answered, and his own documents still open the Python
+    // one (JAN-474).
+    //
+    // The assertion is therefore about being *distinguishable*, not about a
+    // particular word: the title has to carry something the bare name does
+    // not.
+    MainWindow w;
+    const QString title = w.windowTitle();
+
+    QVERIFY2(title.contains(App::Build::plainName()),
+             qPrintable(QStringLiteral("the title stopped naming the application: %1")
+                            .arg(title)));
+    QVERIFY2(App::Build::displayName() != App::Build::plainName(),
+             "the display name no longer distinguishes this build from the Python one");
+    QVERIFY2(title.contains(App::Build::displayName()),
+             qPrintable(QStringLiteral("the title does not say which build this is: %1")
+                            .arg(title)));
+}
+
+// §4: the menu bar
+class WindowMenuBarRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theMenuBarIsTheSpecifiedMenuBar();
+    void everySpecifiedMenuItemHasAnAction();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowMenuBarRow, "shell-chrome/WindowMenuBarRow", 120, 2);
+
+void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
+{
+    MainWindow w;
+    const QList<QAction *> menus = w.menuBar()->actions();
+    QCOMPARE(menus.size(), UiSpec::menus().size());
+    for (int i = 0; i < menus.size(); ++i)
+        QCOMPARE(menus.at(i)->text(), UiSpec::menus().at(i).label);
+
+    // The eleven the parity line names, in that order.
+    QStringList labels;
+    for (QAction *a : menus)
+        labels.append(a->text());
+    QCOMPARE(labels, QStringList({QStringLiteral("File"), QStringLiteral("Edit"),
+                                  QStringLiteral("View"), QStringLiteral("Insert"),
+                                  QStringLiteral("Format"), QStringLiteral("Table"),
+                                  QStringLiteral("Text"), QStringLiteral("Tools"),
+                                  QStringLiteral("Arrange"), QStringLiteral("Window"),
+                                  QStringLiteral("Help")}));
+}
+
+void WindowMenuBarRow::everySpecifiedMenuItemHasAnAction()
+{
+    MainWindow w;
+    int items = 0;
+    std::function<void(const QVector<UiSpec::MenuItem> &, const QString &)> check;
+    check = [&](const QVector<UiSpec::MenuItem> &list, const QString &prefix) {
+        for (const UiSpec::MenuItem &item : list) {
+            if (item.kind == QLatin1String("sep"))
+                continue;
+            const QString id = prefix + QLatin1Char('.') + item.id;
+            QVERIFY2(w.action(id) != nullptr,
+                     qPrintable(QStringLiteral("no action for %1").arg(id)));
+            ++items;
+            check(item.items, id);
+        }
+    };
+    for (const UiSpec::Menu &m : UiSpec::menus())
+        check(m.items, m.id);
+
+    // The specification counts 291 menu items; the window has an action for
+    // every one of them, and the count is here so dropping one is noticed.
+    QVERIFY2(items >= 291, qPrintable(QStringLiteral("only %1 menu items").arg(items)));
+
+    // The ones this phase implements are enabled; the rest say which phase
+    // brings them rather than being silently dead.
+    for (const QString &id : {QStringLiteral("file.new"), QStringLiteral("file.open"),
+                              QStringLiteral("file.save-as"), QStringLiteral("view.fit-page"),
+                              QStringLiteral("view.zoom-in"), QStringLiteral("edit.select-all"),
+                              QStringLiteral("insert.page"),
+                              QStringLiteral("file.publication-setup")}) {
+        QVERIFY2(w.action(id)->isEnabled(), qPrintable(id));
+    }
+    // `P7` brought the Table menu in, so Insert Table is live and no longer
+    // carries the note saying which phase would bring it.
+    QAction *tables = w.action(QStringLiteral("table.insert-table"));
+    QVERIFY(tables != nullptr);
+    QVERIFY(tables->isEnabled());
+    QVERIFY(!tables->toolTip().contains(QStringLiteral("P7")));
+}
+
+// §5-§8: the toolbars and the publications strip
+class WindowToolbarRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theThreeToolbarsAndTheContextToolbarAreThere();
+    void thePublicationsToolbarSwitchesBetweenOpenPublications();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowToolbarRow, "shell-chrome/WindowToolbarRow", 130, 2);
+
+void WindowToolbarRow::theThreeToolbarsAndTheContextToolbarAreThere()
+{
+    // §4 to §6's three, and the context bar. §6.1's Publications toolbar is
+    // the fourth and is hidden by default, so it has its own test:
+    // thePublicationsToolbarSwitchesBetweenOpenPublications.
+    MainWindow w;
+    for (const QString &name : {QStringLiteral("standardToolbar"),
+                                QStringLiteral("attributesToolbar"),
+                                QStringLiteral("arrangeToolbar"),
+                                QStringLiteral("contextToolbar")}) {
+        auto *bar = w.findChild<QToolBar *>(name);
+        QVERIFY2(bar != nullptr, qPrintable(name));
+        QCOMPARE(bar->height(), Tokens::px(QStringLiteral("region-toolbar")));
+    }
+
+    // Each has a control for each specified control, separators aside.
+    const auto countControls = [](const QVector<UiSpec::Control> &controls) {
+        int n = 0;
+        for (const UiSpec::Control &c : controls) {
+            if (!c.separator)
+                ++n;
+        }
+        return n;
+    };
+    QCOMPARE(w.findChild<QToolBar *>(QStringLiteral("standardToolbar"))
+                 ->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)
+                 .isEmpty(),
+             false);
+    QVERIFY(countControls(UiSpec::standardToolbar()) > 0);
+    QVERIFY(countControls(UiSpec::attributesToolbar()) > 0);
+    QVERIFY(countControls(UiSpec::arrangeToolbar()) > 0);
+
+    // §4.1, JAN-476: the Standard bar is built from the default set, which is
+    // a proper subset of §4's specified controls. The rest are specified
+    // still — they are what a customise-the-toolbar card has to offer — so
+    // the two counts must differ rather than one having replaced the other.
+    const int specified = countControls(UiSpec::standardToolbar());
+    const int byDefault = countControls(UiSpec::standardToolbarDefault());
+    QVERIFY2(byDefault > 0 && byDefault < specified,
+             qPrintable(QStringLiteral("%1 of %2").arg(byDefault).arg(specified)));
+    for (const UiSpec::Control &c : UiSpec::standardToolbarDefault()) {
+        if (c.separator)
+            continue;
+        QVERIFY2(w.findChild<QWidget *>(QStringLiteral("standardToolbar:%1").arg(c.label)),
+                 qPrintable(c.label));
+    }
+    // Every menu label, "…" aside — a menu writes "Print…" where a button
+    // writes "Print", and the ellipsis is the menu's promise of a dialog
+    // rather than part of the command's name. `specgen` trims it the same way.
+    QSet<QString> menuCommands;
+    const std::function<void(const QVector<UiSpec::MenuItem> &)> collect =
+        [&](const QVector<UiSpec::MenuItem> &items) {
+            for (const UiSpec::MenuItem &item : items) {
+                QString label = item.label;
+                if (label.endsWith(QChar(0x2026)))
+                    label.chop(1);
+                menuCommands.insert(label.trimmed());
+                collect(item.items);
+            }
+        };
+    for (const UiSpec::Menu &m : UiSpec::menus())
+        collect(m.items);
+
+    // And a control that is not in the default set is not on the bar at all,
+    // rather than being there and hidden — a hidden widget still answers
+    // `findChild`, which would make this test agree with either behaviour.
+    int dropped = 0;
+    for (const UiSpec::Control &c : UiSpec::standardToolbar()) {
+        if (c.separator || c.inDefaultSet)
+            continue;
+        ++dropped;
+        QVERIFY2(!w.findChild<QWidget *>(QStringLiteral("standardToolbar:%1").arg(c.label)),
+                 qPrintable(c.label));
+        // §4.1's promise, and the reason dropping these is not the same as
+        // removing them: each is still a command on a menu. `specgen` fails
+        // the build if one is not, and this is the same check at run time
+        // against the spec the window actually loaded.
+        QVERIFY2(menuCommands.contains(c.label), qPrintable(c.label));
+    }
+    QCOMPARE(dropped, specified - byDefault);
+
+    // §5 and §6 are off by default (JAN-476), so row 2 is not there at rest.
+    // Built, though — View ▸ Toolbars is the way back and a bar that was
+    // never built could not be shown.
+    QVERIFY(w.findChild<QToolBar *>(QStringLiteral("attributesToolbar"))->isHidden());
+    QVERIFY(w.findChild<QToolBar *>(QStringLiteral("arrangeToolbar"))->isHidden());
+    QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("standardToolbar"))->isHidden());
+
+    // The context toolbar is not closeable from its own handle: what shows and
+    // hides it is the selection (§8.1) or View ▸ Toolbars ▸ Context.
+    QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("contextToolbar"))
+                 ->toggleViewAction()
+                 ->isEnabled());
+    QVERIFY(w.isImplemented(QStringLiteral("view.toolbars.context")));
+}
+
+void WindowToolbarRow::thePublicationsToolbarSwitchesBetweenOpenPublications()
+{
+    // §6.1's Publications toolbar — the fourth of §3's five, which §4 to §6
+    // did not specify the contents of until section M. It is the one toolbar
+    // about *publications* rather than about what is on a page.
+    MainWindow w;
+    w.resize(1200, 860);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("publicationsToolbar"));
+    QVERIFY2(bar, "the specification names five toolbars");
+    QCOMPARE(bar->height(), Tokens::px(QStringLiteral("region-toolbar")));
+    // Hidden by default: one publication has nothing to switch between.
+    QVERIFY(!bar->isVisible());
+    QVERIFY(w.isImplemented(QStringLiteral("view.toolbars.publications")));
+
+    QAction *toggle = w.action(QStringLiteral("view.toolbars.publications"));
+    QVERIFY(toggle && toggle->isCheckable());
+    QVERIFY(!toggle->isChecked());
+    toggle->trigger();
+    QApplication::processEvents();
+    QVERIFY(bar->isVisible());
+
+    const auto control = [&w](const char *label) {
+        return w.findChild<QWidget *>(
+            QStringLiteral("publicationsToolbar:%1").arg(QLatin1String(label)));
+    };
+
+    // Every specified control is there, and every one that is a command took
+    // the menu's own action — so the bar and the menus cannot disagree.
+    auto *chooser = qobject_cast<QComboBox *>(control("Publication"));
+    auto *previous = qobject_cast<QToolButton *>(control("Previous Publication"));
+    auto *next = qobject_cast<QToolButton *>(control("Next Publication"));
+    auto *close = qobject_cast<QToolButton *>(control("Close Publication"));
+    auto *properties = qobject_cast<QToolButton *>(control("Properties"));
+    auto *book = qobject_cast<QToolButton *>(control("BookPlus"));
+    QVERIFY(chooser && previous && next && close && properties && book);
+    QCOMPARE(close->defaultAction(), w.action(QStringLiteral("file.close")));
+    QCOMPARE(properties->defaultAction(), w.action(QStringLiteral("file.properties")));
+    QCOMPARE(book->defaultAction(), w.action(QStringLiteral("tools.bookplus")));
+
+    // One publication open: the chooser names it, and the two stepping
+    // buttons are disabled rather than doing nothing.
+    //
+    // It names the *publication* and not the window title. This compared the
+    // two for equality until JAN-474, which is the same assertion only for as
+    // long as the title is nothing but the document — and it never was: it
+    // ends in the application name. A switcher that repeats that on every row
+    // buries the part that differs, so the title is asserted to *begin* with
+    // what the chooser shows, and the chooser not to carry the application
+    // name at all.
+    QCOMPARE(chooser->count(), 1);
+    QVERIFY(!chooser->currentText().isEmpty());
+    QVERIFY2(w.windowTitle().startsWith(chooser->currentText()),
+             qPrintable(QStringLiteral("title \"%1\" does not begin with the chooser's \"%2\"")
+                            .arg(w.windowTitle(), chooser->currentText())));
+    QVERIFY2(!chooser->currentText().contains(App::Build::plainName()),
+             qPrintable(QStringLiteral("the chooser repeats the application name: %1")
+                            .arg(chooser->currentText())));
+    QVERIFY(!previous->isEnabled());
+    QVERIFY(!next->isEnabled());
+
+    // A second publication, opened the way the Window menu opens one.
+    QVERIFY(w.isImplemented(QStringLiteral("window.new-window")));
+    w.action(QStringLiteral("window.new-window"))->trigger();
+    QApplication::processEvents();
+    const QList<MainWindow *> windows = MainWindow::openWindows();
+    QCOMPARE(windows.size(), 2);
+    MainWindow *other = windows.at(0) == &w ? windows.at(1) : windows.at(0);
+    QVERIFY(other);
+
+    // The bar now lists both, and both stepping buttons are live. Window ▸
+    // Open Publications' own rebuild is what puts the bar in step, which is
+    // how the two cannot fall out of step with each other.
+    QVERIFY(w.action(QStringLiteral("window.open-publications"))->menu() != nullptr);
+    Q_EMIT w.action(QStringLiteral("window.open-publications"))->menu()->aboutToShow();
+    QApplication::processEvents();
+    QCOMPARE(chooser->count(), 2);
+    QVERIFY(previous->isEnabled());
+    QVERIFY(next->isEnabled());
+    QCOMPARE(chooser->currentIndex(), MainWindow::openWindows().indexOf(&w));
+
+    // Next brings the other one forward. Whether a window manager honours
+    // raise() is not this test's business — the offscreen platform says
+    // outright that it does not — so what is asserted is that the command
+    // reaches the other window rather than that a compositor obeyed.
+    next->click();
+    QApplication::processEvents();
+    QVERIFY(other->isVisible());
+
+    other->close();
+    delete other;
+    QApplication::processEvents();
+}
+
+// §7: the tools rail
+class WindowToolsRailRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theToolsRailIsTheSpecifiedRail();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowToolsRailRow, "shell-chrome/WindowToolsRailRow", 140, 1);
+
+void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
+{
+    // Under ModernStyle, for the same reason as the dock band in
+    // `theChromeRoundTheWorkHasTheAirAskedFor`: the flyout check below measures
+    // what PM_MenuButtonIndicator leaves the icon, and main() installs the
+    // style while this suite does not. Measured — without this the case asks
+    // *Fusion*, gets its 12px indicator instead of the 8 the style hands back,
+    // and reports a 20px icon squeezed to 16 in a rail that is not at fault.
+    // An assertion about our own style that is answered by the default one is
+    // worse than no assertion: it fails on correct code and would have been
+    // "fixed" by changing the code it was meant to protect.
+    ModernStyle style;
+    MainWindow w;
+    w.setStyle(&style);
+    auto *rail = w.findChild<QToolBar *>(QStringLiteral("toolsRail"));
+    QVERIFY(rail);
+    QCOMPARE(rail->width(), Tokens::px(QStringLiteral("region-tools")));
+    QCOMPARE(rail->orientation(), Qt::Vertical);
+
+    int railSlots = 0;
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator)
+            continue;
+        ++railSlots;
+        QToolButton *b = railButton(&w, slot.id);
+        QVERIFY2(b != nullptr, qPrintable(slot.id));
+        QVERIFY(b->isCheckable());
+        // A flyout slot has a menu with one item per member — and a way to
+        // *open* it, which is JAN-509. `DelayedPopup` showed the menu only
+        // after a press-and-hold and drew no indicator at all, so every one of
+        // these looked like the twelve plain buttons beside it and a click just
+        // picked the tool: Jan asked three times for "the left icons that have
+        // flyouts to ACTUALLY HAVE FLYOUTS" and was being refused by one enum.
+        if (slot.flyout) {
+            QVERIFY2(b->menu() != nullptr, qPrintable(slot.id));
+            QCOMPARE(b->menu()->actions().size(), slot.members.size());
+            QCOMPARE(b->popupMode(), QToolButton::MenuButtonPopup);
+            // And the arrow is not paid for out of the icon. The rail's width
+            // is pinned, so a split button spends PM_MenuButtonIndicator off
+            // the icon's side of itself unless the style hands back the
+            // button's own padding, which `ModernStyle::pixelMetric` does.
+            QStyleOptionToolButton opt;
+            opt.initFrom(b);
+            opt.rect = b->rect();
+            opt.subControls = QStyle::SC_ToolButton | QStyle::SC_ToolButtonMenu;
+            opt.features = QStyleOptionToolButton::MenuButtonPopup;
+            // `style` and not `b->style()`: QWidget::style() returns the
+            // widget's own style or else the *application's*, and never walks
+            // up to a parent, so `w.setStyle()` above does not reach a button
+            // the constructor already made. The band case below asks the style
+            // object directly for the same reason.
+            const QRect face = style.subControlRect(QStyle::CC_ToolButton, &opt,
+                                                    QStyle::SC_ToolButton, b);
+            QVERIFY2(face.width() >= Tokens::px(QStringLiteral("icon"), 20),
+                     qPrintable(QStringLiteral("%1 leaves the icon %2px, less than "
+                                               "the %3px it is meant to draw at, "
+                                               "so a flyout tool is smaller than a "
+                                               "plain one")
+                                    .arg(slot.id)
+                                    .arg(face.width())
+                                    .arg(Tokens::px(QStringLiteral("icon"), 20))));
+        } else {
+            QCOMPARE(b->popupMode(), QToolButton::DelayedPopup);
+        }
+    }
+    QCOMPARE(railSlots, 19); // the specification's own count of rail slots
+
+    // Clicking a rail button chooses the tool, and the rail shows which.
+    QToolButton *text = railButton(&w, QStringLiteral("frame-text"));
+    QVERIFY(text->isEnabled());
+    text->click();
+    QCOMPARE(w.activeTool(), QStringLiteral("frame-text"));
+    QVERIFY(text->isChecked());
+    QVERIFY(!railButton(&w, QStringLiteral("pointer"))->isChecked());
+
+    railButton(&w, QStringLiteral("pointer"))->click();
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    QVERIFY(!text->isChecked());
+}
+
+// §13: the status bar and the hint bar
+class WindowStatusBarRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theStatusBarIsTheSpecifiedStatusBar();
+    void theHintBarSaysWhatTheToolDoes();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowStatusBarRow, "shell-chrome/WindowStatusBarRow", 150, 2);
+
+void WindowStatusBarRow::theStatusBarIsTheSpecifiedStatusBar()
+{
+    MainWindow w;
+    QCOMPARE(w.statusBar()->height(), Tokens::px(QStringLiteral("region-status")));
+    for (const UiSpec::StatusSegment &s : UiSpec::statusBar()) {
+        QVERIFY2(w.findChild<QWidget *>(QStringLiteral("status:%1").arg(s.segment))
+                         != nullptr
+                     || w.findChild<QWidget *>(QStringLiteral("statusUnits")) != nullptr,
+                 qPrintable(s.segment));
+    }
+
+    // The tool name, the master and the page count are live.
+    QCOMPARE(w.statusText(QStringLiteral("Active tool")), QStringLiteral("Pointer"));
+    QCOMPARE(w.statusText(QStringLiteral("Current master")), QStringLiteral("Master A"));
+    QCOMPARE(w.statusText(QStringLiteral("Page navigation")), QStringLiteral("1/ 1"));
+
+    // And the pointer readout follows the pointer, in the ruler's unit.
+    CanvasView *canvas = w.canvas();
+    QTest::mouseMove(canvas->viewport(),
+                     canvas->toViewport(QPointF(Units::pointsFrom(100, Units::Unit::Millimetres),
+                                                Units::pointsFrom(50, Units::Unit::Millimetres)))
+                         .toPoint());
+    QApplication::processEvents();
+}
+
+void WindowStatusBarRow::theHintBarSaysWhatTheToolDoes()
+{
+    MainWindow w;
+    railButton(&w, QStringLiteral("zoom"))->click();
+    QCOMPARE(w.hintText(), UiSpec::toolHint(QStringLiteral("zoom")));
+    QVERIFY(!w.hintText().isEmpty());
+
+    railButton(&w, QStringLiteral("pan"))->click();
+    QCOMPARE(w.hintText(), UiSpec::toolHint(QStringLiteral("pan")));
+    QVERIFY(w.hintText() != UiSpec::toolHint(QStringLiteral("zoom")));
+}
+
+// §2: the chrome's own measurements
+class WindowChromeMetricsRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theChromeRoundTheWorkHasTheAirAskedFor();
+    void theBaseOfTheWindowHasNoEmptyBand();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowChromeMetricsRow, "shell-chrome/WindowChromeMetricsRow", 160, 2);
+
+void WindowChromeMetricsRow::theChromeRoundTheWorkHasTheAirAskedFor()
+{
+    // JAN-361, and both halves are Jan's own measurements rather than a
+    // designer's: *"the black gaps between the sections on the right tab need
+    // to be much wider... about 0.5cm"*, and *"the ruler top and left need a
+    // cap between them and the icons"*.
+    //
+    // The first is asserted as a *length* and not as a token value, because the
+    // length is the ask. Three things touch to make the band a person sees —
+    // the upper group's own seam, the separator the dock layout drags, and the
+    // lower group's seam — so a check on any one of them would pass while the
+    // band stayed the wrong width.
+    // Under ModernStyle, because the band is laid out from
+    // PM_DockWidgetSeparatorExtent and that is where the token reaches the
+    // layout — `app.qss`'s `QMainWindow::separator` width paints the band but
+    // reserves nothing, which is the finding in ModernStyle::pixelMetric. The
+    // application installs the style in main(); this suite does not, so a case
+    // that measures the band has to.
+    ModernStyle style;
+    MainWindow w;
+    w.setStyle(&style);
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.studioDocks().size() >= 2);
+    QCOMPARE(style.pixelMetric(QStyle::PM_DockWidgetSeparatorExtent, nullptr, &w),
+             Tokens::px(QStringLiteral("region-studio-gap"), 11));
+
+    // One column's worth, and since JAN-509 that has to be said: the band being
+    // measured is the one between two groups stacked in the *same* dock area,
+    // and a fourth group now starts on the left. Sorting all four by `top` and
+    // taking the first two paired a left-hand group with a right-hand one and
+    // measured the vertical gap between two things side by side — which came
+    // back -190, a number that is not a band at all.
+    QList<QDockWidget *> stacked;
+    for (StudioDock *group : w.studioDocks()) {
+        QDockWidget *dock = group->dockWidget();
+        if (w.dockWidgetArea(dock) == Qt::RightDockWidgetArea)
+            stacked.append(dock);
+    }
+    QVERIFY(stacked.size() >= 2);
+    std::sort(stacked.begin(), stacked.end(), [](QDockWidget *a, QDockWidget *b) {
+        return a->geometry().top() < b->geometry().top();
+    });
+
+    const int dragged = stacked.at(1)->geometry().top()
+                      - stacked.at(0)->geometry().bottom() - 1;
+    QCOMPARE(dragged, Tokens::px(QStringLiteral("region-studio-gap"), 15));
+
+    // Measured from the window down, and not as `dragged + 2 x seam`. That sum
+    // is the obvious one and it is wrong by four pixels: a group's band is
+    // drawn round its `#dockGroup` wrapper and the wrapper sits *below* the
+    // group's title bar, so what follows the separator is the lower group's
+    // title bar, not its border. The sum said 19 while the screen said 15, and
+    // only a pixel scan of a real render caught it — so the band is measured
+    // here as what it is on screen: from the first pixel of the upper group's
+    // bottom seam to the first pixel of the lower group's title bar.
+    QWidget *upper = stacked.at(0)->widget();
+    QVERIFY(upper);
+    QCOMPARE(upper->objectName(), QStringLiteral("dockGroup"));
+    const int seam = Tokens::px(QStringLiteral("region-seam"), 4);
+    const int bandTop = upper->mapTo(&w, QPoint(0, upper->height() - seam)).y();
+
+    QWidget *lowerBar = nullptr;
+    for (StudioDock *group : w.studioDocks())
+        if (group->dockWidget() == stacked.at(1))
+            lowerBar = group->titleBar();
+    QVERIFY(lowerBar);
+    const int bandEnd = lowerBar->mapTo(&w, QPoint(0, 0)).y();
+
+    const double band = bandEnd - bandTop;
+    const double halfACentimetre = 0.5 / 2.54 * 96.0; // 18.9px, stated at 96 dpi
+    QVERIFY2(qAbs(band - halfACentimetre) <= 1.0,
+             qPrintable(QStringLiteral("the band between two Studio groups runs from "
+                                       "y=%1 to y=%2, so it is %3px, and half a "
+                                       "centimetre is %4px")
+                            .arg(bandTop)
+                            .arg(bandEnd)
+                            .arg(band)
+                            .arg(halfACentimetre, 0, 'f', 1)));
+
+    // The cap. A margin and not a border: what fills it is the canvas area's
+    // own background, so the chrome ends where the chrome ends with nothing
+    // drawn to say so. Right and bottom stay at nothing — those edges are the
+    // Studio's own band and the status bar's seam, which are already there.
+    QWidget *area = w.findChild<QWidget *>(QStringLiteral("canvasArea"));
+    QVERIFY(area);
+    QVERIFY(area->layout());
+    const int cap = Tokens::px(QStringLiteral("region-cap"), 4);
+    QCOMPARE(area->layout()->contentsMargins(), QMargins(cap, cap, 0, 0));
+    // And it is spent where it was meant to be: the ruler block starts `cap`
+    // in from the top-left of the canvas area, not against it.
+    QVERIFY2(w.canvas()->mapTo(area, QPoint(0, 0)).x() >= cap,
+             "the canvas is not held off the left edge of its area");
+}
+
+void WindowChromeMetricsRow::theBaseOfTheWindowHasNoEmptyBand()
+{
+    // JAN-596, and the measurement that found it. Jan, three times over three
+    // cards: *"remove the black row across the base of the window, directly
+    // above text there"* — and twice what came off was a 2px seam while the
+    // row he could see stayed, because the row was never a seam.
+    //
+    // The hint bar used to ride in the bottom *dock* area, and `QDockAreaLayout`
+    // reserves a separator above every non-empty dock area out of a single
+    // metric for the whole window: `PM_DockWidgetSeparatorExtent`, which the
+    // case above holds at `--region-studio-gap` because that 15px is the 0.5 cm
+    // Jan asked for *between two Studio groups*. The same 15px was therefore
+    // being spent at the base of the window, where nothing is drawn in it — the
+    // sheet's `QMainWindow::separator` only paints for a movable dock, and that
+    // one was `NoDockWidgetFeatures` — so it rendered as the window's own
+    // `--surface-chrome`, a tone darker than the panels above it and the hint
+    // bar below it. Measured on Jan's session at `c62dd25`: `y 832-846`,
+    // `x 34-1439`, `#1a1a1a`, empty.
+    //
+    // So the row rides in a toolbar now, and a toolbar area carries no
+    // separator. This is the case that says the band has not come back; the
+    // Studio gap it used to share a number with is asserted directly above, so
+    // the two can no longer be fixed at each other's expense.
+    ModernStyle style;
+    MainWindow w;
+    w.setStyle(&style);
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *row = w.findChild<QToolBar *>(QStringLiteral("hintBarRow"));
+    QVERIFY2(row, "the hint bar has no row");
+    QCOMPARE(w.toolBarArea(row), Qt::BottomToolBarArea);
+
+    // Its own height and nothing more. A `QToolBarLayout` takes contents
+    // margins from the style and reapplies them on every style change, which
+    // measured as 42px of hint bar against §2.2's 26 — fat rather than black,
+    // and still not what the specification says.
+    QCOMPARE(row->height(), Tokens::px(QStringLiteral("region-hint"), 22));
+
+    // Nothing between the work and the hint bar, and nothing between the hint
+    // bar and the status bar. `bottom() + 1` on each, because two widgets that
+    // touch differ by exactly one pixel and any band at all shows up here as
+    // the number it is.
+    QWidget *centre = w.centralWidget();
+    QVERIFY(centre);
+    QCOMPARE(row->geometry().top(), centre->geometry().bottom() + 1);
+
+    QStatusBar *status = w.statusBar();
+    QVERIFY(status);
+    QCOMPARE(status->geometry().top(), row->geometry().bottom() + 1);
+
+    // View ▸ Hint Bar takes the row away and not just the words in it: hiding
+    // the label left 26px of empty chrome behind, which is the same fault one
+    // rung smaller.
+    QAction *toggle = w.action(QStringLiteral("view.hint-bar"));
+    QVERIFY(toggle);
+    QVERIFY(toggle->isChecked());
+    toggle->trigger();
+    QVERIFY(!row->isVisible());
+    // Waited for rather than read straight back: hiding a widget posts a
+    // layout request, so the central widget is still the size it was when the
+    // next statement runs and the gap the row left behind reads as 26px that
+    // is about to close.
+    QVERIFY2(QTest::qWaitFor([&] {
+                 return status->geometry().top() == centre->geometry().bottom() + 1;
+             }),
+             "hiding the hint bar left its row behind");
+    toggle->trigger();
+    QVERIFY(row->isVisible());
+}
+
+// the icon set and the design tokens
+class WindowAssetsRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void everyNamedIconExists();
+    void theStylesheetResolvesEveryToken();
+    void everyColourTokenLoads();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowAssetsRow, "shell-chrome/WindowAssetsRow", 170, 3);
+
+void WindowAssetsRow::everyNamedIconExists()
+{
+    // The window asks the icon set for every icon the specification names. An
+    // icon that is not there is a specification that has drifted from the
+    // generator's table, which is exactly what this catches.
+    MainWindow w;
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator)
+            continue;
+        QVERIFY2(Icons::exists(slot.icon), qPrintable(slot.icon));
+        for (const UiSpec::ToolMember &m : slot.members)
+            QVERIFY2(Icons::exists(m.icon), qPrintable(m.icon));
+    }
+    QVector<UiSpec::Control> barControls = UiSpec::standardToolbar();
+    barControls += UiSpec::attributesToolbar();
+    barControls += UiSpec::arrangeToolbar();
+    for (const UiSpec::Control &c : barControls) {
+        if (!c.separator && !c.icon.isEmpty())
+            QVERIFY2(Icons::exists(c.icon), qPrintable(c.icon));
+    }
+    for (const UiSpec::Panel &p : UiSpec::panels()) {
+        if (!p.tabIcon.isEmpty())
+            QVERIFY2(Icons::exists(p.tabIcon), qPrintable(p.tabIcon));
+    }
+    QCOMPARE(Icons::missing(), QStringList());
+}
+
+void WindowAssetsRow::theStylesheetResolvesEveryToken()
+{
+    QString error;
+    const QString qss = Tokens::stylesheet(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(!qss.isEmpty());
+    // No unresolved reference is left in the result, in either theme.
+    QVERIFY(!qss.contains(QLatin1Char('@')));
+
+    Tokens::setTheme(Tokens::Theme::Dark);
+    const QString dark = Tokens::stylesheet(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(!dark.contains(QLatin1Char('@')));
+    QVERIFY(dark != qss);
+    Tokens::setTheme(Tokens::Theme::Light);
+}
+
+void WindowAssetsRow::everyColourTokenLoads()
+{
+    // A token the loader cannot parse is not an error anywhere — it just
+    // silently falls back to whatever default the call site passed, and the
+    // design tokens stop being the source of truth. So every colour the
+    // specification states has to come back as a colour.
+    QFile f(QStringLiteral(":/spec/tokens.json"));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject light =
+        root.value(QStringLiteral("colour")).toObject().value(QStringLiteral("light")).toObject();
+    QVERIFY(light.size() > 50);
+
+    QStringList missing;
+    for (auto it = light.constBegin(); it != light.constEnd(); ++it) {
+        QString name = it.key();
+        if (name.startsWith(QLatin1String("--")))
+            name = name.mid(2);
+        if (!Tokens::colour(name).isValid())
+            missing.append(it.key());
+    }
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+
+    // The washes are stated as `rgba(…)`, which QColor does not read on its
+    // own — and they are the ones that would go missing.
+    const QColor tint = Tokens::colour(QStringLiteral("master-tint"));
+    QVERIFY(tint.isValid());
+    QVERIFY2(tint.alpha() < 255, "the master-page tint is opaque, so it is not a wash");
+}
+
+// docs/FEATURE-PARITY.md's own notes
+class WindowParityNotesRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void parityAsOwnNotesAreStillTrue();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowParityNotesRow, "shell-chrome/WindowParityNotesRow", 180, 1);
+
+void WindowParityNotesRow::parityAsOwnNotesAreStillTrue()
+{
+    // Section M's last line: parity A's five notes are each
+    // "ticked-in-substance by a later phase and still carries a note from the
+    // phase that wrote it. They want an audit pass, not code."
+    //
+    // They wanted both. This is the audit, written as a test so the notes
+    // cannot go stale again: every control the Standard and Attributes
+    // toolbars specify does something, every one of the 22 Studio panels is a
+    // real panel, every one of §13's eleven status segments is built and
+    // live, and the tool feedback covers its fourth quarter.
+    MainWindow w;
+    w.resize(1366, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // --- §4 and §5: no control is present and inert ----------------------
+    // "Live" is not "enabled": Save with nothing to save and Cut with nothing
+    // selected are *correctly* disabled. What is asserted is that each
+    // control has something behind it — an action this build implements, or
+    // its own wiring — rather than being disabled with a phase in its
+    // tooltip. The phase tooltip is the tell, and no control may still carry
+    // one, because there are no later phases.
+    const auto audit = [&w](const QString &bar, const QVector<UiSpec::Control> &controls) {
+        QStringList dead;
+        for (const UiSpec::Control &c : controls) {
+            if (c.separator)
+                continue;
+            QWidget *widget =
+                w.findChild<QWidget *>(QStringLiteral("%1:%2").arg(bar, c.label));
+            if (!widget) {
+                dead.append(c.label + QStringLiteral(" (missing)"));
+                continue;
+            }
+            auto *button = qobject_cast<QToolButton *>(widget);
+            QAction *a = button ? button->defaultAction() : nullptr;
+            const bool fromAction = a && (w.isImplemented(a->objectName()) || a->menu());
+            if (fromAction)
+                continue;
+            // No action behind it: it has to be wired in its own right, which
+            // shows as being enabled and as *not* carrying a phase tooltip.
+            if (!widget->isEnabled() || widget->toolTip().contains(QStringLiteral(" — ")))
+                dead.append(QStringLiteral("%1 (%2)").arg(c.label, widget->toolTip()));
+        }
+        QVERIFY2(dead.isEmpty(),
+                 qPrintable(QStringLiteral("%1 still has nothing behind: %2")
+                                .arg(bar, dead.join(QStringLiteral("; ")))));
+    };
+    // §4.1's default set, because that is what the bar is built from — the
+    // eight controls left off it have no widget to audit (JAN-476). They are
+    // audited for reachability instead, below.
+    audit(QStringLiteral("standardToolbar"), UiSpec::standardToolbarDefault());
+    audit(QStringLiteral("attributesToolbar"), UiSpec::attributesToolbar());
+    audit(QStringLiteral("arrangeToolbar"), UiSpec::arrangeToolbar());
+
+    // §4's controls that are not a command, each wired in section M. Of the
+    // three, Zoom and Find are in §4.1's default set and Workspace is not.
+    auto *zoom = w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Zoom"));
+    QVERIFY(zoom && zoom->isEnabled());
+    zoom->setCurrentText(QStringLiteral("250%"));
+    Q_EMIT zoom->lineEdit()->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 250);
+    // And it follows the canvas, so it and the status bar's own zoom cannot
+    // show two different numbers.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(zoom->currentText(), QStringLiteral("100%"));
+
+    // Workspace is off §4.1's default row, so there is no combo on the bar to
+    // drive. What §4.1 promises instead is that it is still reachable, and
+    // View ▸ Workspace is where: its three built-in arrangements, checkable
+    // and wired to the same `applyWorkspaceLayout` the combo called.
+    QVERIFY(!w.findChild<QComboBox *>(QStringLiteral("standardToolbar:Workspace")));
+    int layouts = 0;
+    for (const QString &name : App::Session::builtInLayouts()) {
+        QAction *a = w.action(QStringLiteral("view.workspace.%1").arg(name.toLower()));
+        QVERIFY2(a && a->isCheckable(), qPrintable(name));
+        QVERIFY2(w.isImplemented(a->objectName()), qPrintable(name));
+        ++layouts;
+    }
+    QCOMPARE(layouts, 3); // Default, Typography, Layout
+
+    auto *find = w.findChild<QLineEdit *>(QStringLiteral("standardToolbar:Find"));
+    QVERIFY(find && find->isEnabled());
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 300, 90));
+    {
+        Text::Story story = *p->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("A needle in the haystack."));
+        p->setStory(story);
+    }
+    find->setText(QStringLiteral("needle"));
+    Q_EMIT find->returnPressed();
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->selection(), QStringList{frame});
+    QVERIFY(w.hintText().contains(QStringLiteral("needle")));
+    find->setText(QStringLiteral("camel"));
+    Q_EMIT find->returnPressed();
+    QApplication::processEvents();
+    QVERIFY(w.hintText().contains(QStringLiteral("not in this publication")));
+
+    // --- the Studio line: all 22 panels are real -------------------------
+    QCOMPARE(UiSpec::panels().size(), 22);
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        QWidget *real = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(panel.id));
+        QVERIFY2(real, qPrintable(panel.id));
+        // A panel built from the specification is a plain QWidget holding
+        // disabled controls; a real one is a class of its own. That is the
+        // crisp difference, and it does not depend on what happens to be
+        // selected — the Align panel's controls are all correctly disabled
+        // with nothing selected.
+        QVERIFY2(QLatin1String(real->metaObject()->className()) != QLatin1String("QWidget"),
+                 qPrintable(QStringLiteral("%1 is still the specification built and "
+                                           "disabled").arg(panel.id)));
+    }
+
+    // View ▸ Studio is the submenu §3 specifies and §11.2 relies on, with one
+    // checkable item per panel — it was wired as a toggle and was therefore
+    // dead, which this audit found.
+    QAction *studio = w.action(QStringLiteral("view.studio"));
+    QVERIFY(studio && studio->menu());
+    QVERIFY(studio->isEnabled());
+    QVERIFY(w.isImplemented(QStringLiteral("view.studio")));
+    QAction *layersItem = nullptr;
+    int panelItems = 0;
+    for (QAction *item : studio->menu()->actions()) {
+        if (!item->objectName().startsWith(QStringLiteral("studio-panel:")))
+            continue;
+        if (item->objectName().endsWith(QStringLiteral("all"))
+            || item->objectName().endsWith(QStringLiteral("none")))
+            continue;
+        ++panelItems;
+        QVERIFY2(item->isCheckable(), qPrintable(item->objectName()));
+        if (item->objectName() == QStringLiteral("studio-panel:layers"))
+            layersItem = item;
+    }
+    QCOMPARE(panelItems, 22);
+    QVERIFY(layersItem && layersItem->isChecked());
+
+    // Unticking it takes the panel's tab away; ticking it puts it back where
+    // it was, which is §11.2's "View ▸ Studio re-adds it".
+    auto *layers = w.findChild<QWidget *>(QStringLiteral("panel:layers"));
+    QVERIFY(layers);
+    QTabWidget *strip = nullptr;
+    for (QWidget *up = layers->parentWidget(); up; up = up->parentWidget()) {
+        if (auto *tabs = qobject_cast<QTabWidget *>(up)) {
+            strip = tabs;
+            break;
+        }
+    }
+    QVERIFY(strip);
+    // Every Studio panel is wrapped in a QScrollArea so that a tall one
+    // shrinks with its dock (JAN-200), so the widget the strip holds is that
+    // wrapper and not the panel — the tab to count is whichever page the
+    // panel is under.
+    QWidget *tab = nullptr;
+    for (int i = 0; i < strip->count(); ++i) {
+        if (strip->widget(i) == layers || strip->widget(i)->isAncestorOf(layers)) {
+            tab = strip->widget(i);
+            break;
+        }
+    }
+    QVERIFY(tab);
+    const int was = strip->indexOf(tab);
+    QVERIFY(was >= 0);
+    layersItem->setChecked(false);
+    Q_EMIT layersItem->triggered(false);
+    QApplication::processEvents();
+    QCOMPARE(strip->indexOf(tab), -1);
+    layersItem->setChecked(true);
+    Q_EMIT layersItem->triggered(true);
+    QApplication::processEvents();
+    QCOMPARE(strip->indexOf(tab), was);
+
+    // --- §13: every one of the eleven segments is built and live ---------
+    QCOMPARE(UiSpec::statusBar().size(), 11);
+    for (const UiSpec::StatusSegment &segment : UiSpec::statusBar()) {
+        QWidget *host = w.findChild<QWidget *>(
+            QStringLiteral("status:%1").arg(segment.segment));
+        // Two segments are a single control rather than a host holding
+        // several, and are named for the control the way their siblings are:
+        // the unit picker and the preflight dot. Both are asserted below.
+        if (segment.segment == QLatin1String("Units")) {
+            QVERIFY(w.findChild<QComboBox *>(QStringLiteral("statusUnits")) != nullptr);
+            continue;
+        }
+        if (segment.segment == QLatin1String("Preflight")) {
+            QVERIFY(w.findChild<QToolButton *>(QStringLiteral("statusPreflight")) != nullptr);
+            continue;
+        }
+        QVERIFY2(host, qPrintable(segment.segment));
+        QVERIFY2(host->isEnabled(), qPrintable(segment.segment));
+        QVERIFY2(!host->toolTip().contains(QStringLiteral(" — P")),
+                 qPrintable(QStringLiteral("%1 still says %2")
+                                .arg(segment.segment, host->toolTip())));
+    }
+
+    // The cursor readout, which was built and never written to until section
+    // M — the note above had claimed it since `P2`.
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+    QTest::mouseMove(w.canvas()->viewport(),
+                     w.canvas()->toViewport(QPointF(100, 50)).toPoint());
+    QApplication::processEvents();
+    QVERIFY2(!w.statusText(QStringLiteral("Pointer position")).isEmpty(),
+             "§13's cursor readout says nothing");
+    QVERIFY(w.statusText(QStringLiteral("Pointer position")).contains(QStringLiteral("mm")));
+
+    // §13's preflight dot. It does not run a check of its own — a hundred-page
+    // preflight on every pointer move would be a stall — so it is dim until
+    // one has been run and lit afterwards.
+    auto *dot = w.findChild<QToolButton *>(QStringLiteral("statusPreflight"));
+    QVERIFY(dot);
+    QVERIFY(dot->isEnabled());
+    QVERIFY(!dot->icon().isNull());
+    // It goes **dim** when the publication changes, because a check that is
+    // out of date is worse than none — and the frame added above has already
+    // changed it.
+    p->addTextFrame(QRectF(60, 300, 200, 60));
+    QApplication::processEvents();
+    QVERIFY2(dot->toolTip().contains(QStringLiteral("click to check")),
+             qPrintable(dot->toolTip()));
+    auto *preflight = w.findChild<PreflightPanel *>(QStringLiteral("panel:preflight"));
+    QVERIFY(preflight);
+    preflight->refresh();
+    QApplication::processEvents();
+    QVERIFY2(dot->toolTip().startsWith(QStringLiteral("Preflight:")),
+             qPrintable(dot->toolTip()));
+    QVERIFY(!dot->toolTip().contains(QStringLiteral("click to check")));
+
+    // --- tool feedback: the fourth quarter -------------------------------
+    // "Resizing, rotating, shape modifying and table row/column insertion
+    // report live values on the object as they change." The first three have
+    // their own tests since `P4`; the table half is a command rather than a
+    // drag, so it reports what the grid has become.
+    const QString table = p->addTable(QRectF(60, 420, 300, 120), 3, 3);
+    QVERIFY(!table.isEmpty());
+    w.canvas()->setSelection({table});
+    w.canvas()->setCellSelection(0, 0);
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->hasCellSelection());
+    w.action(QStringLiteral("table.insert.rows-below"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->object(table)->table.rows(), 4);
+    QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 3")),
+             qPrintable(QStringLiteral("table feedback was \"%1\"")
+                            .arg(w.canvas()->toolFeedback())));
+    QVERIFY(w.canvas()->toolFeedback().contains(QStringLiteral("row")));
+    w.action(QStringLiteral("table.insert.columns-right"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 4")),
+             qPrintable(w.canvas()->toolFeedback()));
+}
+
+#include "shell-chrome.moc"

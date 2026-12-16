@@ -483,7 +483,7 @@ catalogue — with **`app/src/doc/TextFlow.cpp`** as the only code that knows
 both the text and the publication, **`app/src/ui/TextEditor.cpp`** as the
 caret, and **`app/src/ui/TextPanels.cpp`** and **`TextDialogs.cpp`** as the
 surfaces. `app/tests/tst_text.cpp` drives the model and the flow;
-`app/tests/tst_window.cpp` drives the window.
+`app/tests/window/` drives the window.
 
 The flow is a **pure function** of the document: it measures at a fixed
 internal oversample rather than at the screen's resolution, so the same
@@ -631,7 +631,7 @@ and AutoFlow. The surfaces are **`app/src/ui/CanvasPictures.cpp`** (the two
 crop tools and panning within a frame), **`PictureDialogs.cpp`** (§14.7,
 §14.15, §14.16, §14.17 and the library picker), **`ImagesPanel.cpp`** and
 **`MainWindowPictures.cpp`** (the menu items and §9.16–§9.20).
-`app/tests/tst_pictures.cpp` drives the model and `tst_window.cpp` the running
+`app/tests/tst_pictures.cpp` drives the model and `tst_window` the running
 window.
 
 - [x] **Picture frames**: place an empty frame, drop a picture in, pan/zoom/scale within the frame
@@ -670,7 +670,7 @@ on-canvas handles), **`ui/ColourPanels.cpp`** (the six panels),
 **`ui/ColourDialogs.cpp`** (the nine dialogs) and
 **`ui/MainWindowColour.cpp`** (the menus, the Attributes bar and §9.26–§9.34).
 `app/tests/tst_colour.cpp` drives the model and the renderer and
-`tst_window.cpp` the running window; `docs/FORMATS.md` §2.6 and §2.7 are the
+`tst_window` the running window; `docs/FORMATS.md` §2.6 and §2.7 are the
 schema, and the format version went to 3 because of it.
 
 - [x] Solid fills: line and fill colour, RGB / **CMYK** / HSL / greyscale, tints
@@ -770,7 +770,7 @@ duplicate and replicate, and the boolean operations. The surfaces are
 **`ObjectPanels.cpp`** (Transform and Align) and
 **`MainWindowObjects.cpp`** (the Arrange menu, the Arrange toolbar and the
 object context toolbars). `app/tests/tst_objects.cpp` drives the model and
-`app/tests/tst_window.cpp` the running window.
+`app/tests/window/` the running window.
 
 - [x] Select: click, Shift-click, marquee, select-all, select-within-group, Tab through objects
 - [x] Move, resize (with and without proportion lock), rotate, shear, flip horizontal/vertical
@@ -850,7 +850,7 @@ guides and the siblings. The surfaces are **`ui/StartupAssistant.cpp`**
 **`ui/MainWindowApp.cpp`** (the Help menu, the Window menu, the workspace
 layouts and the Insert items sections A, C and E left to this phase).
 `app/tests/tst_assets.cpp` and `tst_app.cpp` drive the model;
-`tst_window.cpp` drives the running window.
+`tst_window` drives the running window.
 
 **Everything the application ships in the browsers is generated**, the same
 way the icon set and the texture library are: `docs/CLEAN-ROOM.md` puts

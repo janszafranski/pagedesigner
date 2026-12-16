@@ -1,0 +1,612 @@
+// objects, selection and handles; units and pages
+//
+// One of `tst_window`'s files of row groups, a class per row: see
+// app/tests/window/WindowSuite.h for why the cases are not all in one list.
+#include "WindowTest.h"
+
+// drawing, selecting, dragging, nudging, deleting
+class SelectionGestureRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void drawingAFrameMakesAnObject();
+    void clickingSelectsAndClickingAwayDeselects();
+    void draggingMovesTheSelectionAsOneUndoEntry();
+    void draggingAHandleResizesTheSelection();
+    void theArrowKeysNudge();
+    void deleteRemovesTheSelection();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(SelectionGestureRow, "selection/SelectionGestureRow", 510, 6);
+
+void SelectionGestureRow::drawingAFrameMakesAnObject()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    QCOMPARE(w.publication()->objects().size(), 0);
+
+    railButton(&w, QStringLiteral("frame-text"))->click();
+    dragOnCanvas(w.canvas(), QPointF(60, 80), QPointF(300, 220));
+
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject &o = w.publication()->objects().first();
+    QCOMPARE(o.type, ObjectType::TextFrame);
+    // Within a point or two of where it was drawn — the drag is in viewport
+    // pixels, so the round trip through the transform is not exact.
+    QVERIFY2(qAbs(o.box.x() - 60) < 3 && qAbs(o.box.y() - 80) < 3,
+             qPrintable(QStringLiteral("box is %1,%2").arg(o.box.x()).arg(o.box.y())));
+    QVERIFY(qAbs(o.box.width() - 240) < 4);
+    QVERIFY(qAbs(o.box.height() - 140) < 4);
+
+    // Drawing is undoable, and the tool goes back to Pointer, which is what
+    // every creation tool in PagePlus does.
+    QVERIFY(w.undoStack()->canUndo());
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    w.canvas()->endTextEdit();
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 0);
+
+    // A shape tool draws a shape, not a text frame — and since `P4` it draws
+    // a Smart Shape, which is a shape that is still a shape: its id and its
+    // parameters are what it is.
+    w.action(QStringLiteral("edit.redo"))->trigger();
+    w.canvas()->endTextEdit();
+    railButton(&w, QStringLiteral("smart-shapes"))->click();
+    dragOnCanvas(w.canvas(), QPointF(320, 300), QPointF(420, 400));
+    QCOMPARE(w.publication()->objects().size(), 2);
+    QCOMPARE(w.publication()->objects().last().type, ObjectType::SmartShape);
+    QCOMPARE(w.publication()->objects().last().shapeId, QStringLiteral("rectangle"));
+}
+
+void SelectionGestureRow::clickingSelectsAndClickingAwayDeselects()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    PageObject a;
+    a.type = ObjectType::Rectangle;
+    a.fill = Ink::Fill::solidRgb(Qt::red);
+    a.box = QRectF(50, 50, 120, 90);
+    PageObject b = a;
+    b.box = QRectF(250, 50, 120, 90);
+    const QString first = w.publication()->addObject(a);
+    const QString second = w.publication()->addObject(b);
+
+    CanvasView *canvas = w.canvas();
+    const auto clickPage = [&](const QPointF &page, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+        QTest::mouseClick(canvas->viewport(), Qt::LeftButton, mods,
+                          canvas->toViewport(page).toPoint());
+        QApplication::processEvents();
+    };
+
+    clickPage(a.box.center());
+    QCOMPARE(canvas->selection(), QStringList({first}));
+
+    // Shift adds, and shift on the same object takes it out again.
+    clickPage(b.box.center(), Qt::ShiftModifier);
+    QCOMPARE(canvas->selection().size(), 2);
+    clickPage(b.box.center(), Qt::ShiftModifier);
+    QCOMPARE(canvas->selection(), QStringList({first}));
+
+    // Clicking the pasteboard deselects.
+    clickPage(QPointF(500, 700));
+    QVERIFY(canvas->selection().isEmpty());
+
+    // A marquee over both takes both.
+    dragOnCanvas(canvas, QPointF(20, 20), QPointF(420, 200));
+    QCOMPARE(canvas->selection().size(), 2);
+
+    // Select All and Deselect All, through the menu.
+    w.action(QStringLiteral("edit.deselect-all"))->trigger();
+    QVERIFY(canvas->selection().isEmpty());
+    w.action(QStringLiteral("edit.select-all"))->trigger();
+    QCOMPARE(canvas->selection().size(), 2);
+    QVERIFY(canvas->selection().contains(second));
+}
+
+void SelectionGestureRow::draggingMovesTheSelectionAsOneUndoEntry()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.fill = Ink::Fill::solidRgb(Qt::red);
+    o.box = QRectF(100, 100, 150, 100);
+    const QString id = w.publication()->addObject(o);
+    w.undoStack()->clear();
+    w.canvas()->setSelection({id});
+
+    dragOnCanvas(w.canvas(), o.box.center(), o.box.center() + QPointF(120, 60));
+
+    const PageObject *moved = w.publication()->object(id);
+    QVERIFY(moved);
+    QVERIFY2(qAbs(moved->box.x() - 220) < 4 && qAbs(moved->box.y() - 160) < 4,
+             qPrintable(QStringLiteral("box is %1,%2").arg(moved->box.x()).arg(moved->box.y())));
+    QCOMPARE(moved->box.size(), o.box.size()); // moving does not resize
+
+    // Four mouse-moves, one undo entry — the coalescing parity A asks for.
+    QCOMPARE(w.undoStack()->count(), 1);
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->object(id)->box, o.box);
+}
+
+void SelectionGestureRow::draggingAHandleResizesTheSelection()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.fill = Ink::Fill::solidRgb(Qt::red);
+    o.box = QRectF(60, 60, 120, 80);
+    const QString id = w.publication()->addObject(o);
+    w.undoStack()->clear();
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // Drag the bottom-right handle out by 60 × 40 points.
+    dragOnCanvas(w.canvas(), o.box.bottomRight(), o.box.bottomRight() + QPointF(60, 40));
+
+    const PageObject *sized = w.publication()->object(id);
+    QVERIFY(sized);
+    QVERIFY2(qAbs(sized->box.width() - 180) < 4 && qAbs(sized->box.height() - 120) < 4,
+             qPrintable(QStringLiteral("size is %1 × %2")
+                            .arg(sized->box.width())
+                            .arg(sized->box.height())));
+    // The opposite corner stayed put, which is what makes a handle a handle.
+    QVERIFY(qAbs(sized->box.topLeft().x() - 60) < 1);
+    QVERIFY(qAbs(sized->box.topLeft().y() - 60) < 1);
+    QCOMPARE(w.undoStack()->count(), 1);
+}
+
+void SelectionGestureRow::theArrowKeysNudge()
+{
+    MainWindow w;
+    w.resize(1000, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    PageObject o;
+    o.box = QRectF(100, 100, 50, 50);
+    const QString id = w.publication()->addObject(o);
+    w.canvas()->setSelection({id});
+    w.canvas()->setFocus();
+
+    QTest::keyClick(w.canvas(), Qt::Key_Right);
+    QCOMPARE(w.publication()->object(id)->box.x(), 101.0);
+    QTest::keyClick(w.canvas(), Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(w.publication()->object(id)->box.y(), 110.0);
+}
+
+void SelectionGestureRow::deleteRemovesTheSelection()
+{
+    MainWindow w;
+    PageObject o;
+    o.box = QRectF(10, 10, 50, 50);
+    const QString id = w.publication()->addObject(o);
+    w.canvas()->setSelection({id});
+
+    w.action(QStringLiteral("edit.delete"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QVERIFY(w.canvas()->selection().isEmpty());
+
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->objects().size(), 1);
+
+    // A locked object is not deleted, and the hint bar says why.
+    PageObject locked;
+    locked.box = QRectF(10, 10, 50, 50);
+    locked.locked = true;
+    const QString lockedId = w.publication()->addObject(locked);
+    w.canvas()->setSelection({lockedId});
+    w.action(QStringLiteral("edit.delete"))->trigger();
+    QVERIFY(w.publication()->object(lockedId) != nullptr);
+    QVERIFY(w.hintText().contains(QStringLiteral("locked")));
+}
+
+// the thing the phase is for
+class DrawTypeSaveReopenRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void drawTypeSaveQuitReopen();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(DrawTypeSaveReopenRow, "selection/DrawTypeSaveReopenRow", 520, 1);
+
+void DrawTypeSaveReopenRow::drawTypeSaveQuitReopen()
+{
+    // docs/FEATURE-PARITY.md's own standard for this phase, and JAN-167's
+    // "done when": draw a frame on a page, type in it, save, quit, reopen, and
+    // see the same page.
+    const QString file = m_dir.filePath(QStringLiteral("the-page.pagc"));
+    const QString typed = QStringLiteral("Olivish\nSmall plates & sharing");
+    QRectF drawn;
+
+    {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.canvas()->zoomToFitPage();
+
+        // Draw a text frame.
+        railButton(&w, QStringLiteral("frame-text"))->click();
+        dragOnCanvas(w.canvas(), QPointF(80, 100), QPointF(380, 260));
+        QCOMPARE(w.publication()->objects().size(), 1);
+        drawn = w.publication()->objects().first().box;
+
+        // Type in it. Drawing a text frame opens the caret in it, which is
+        // what makes "draw a frame and type" one gesture rather than two —
+        // and the frame came with a story, so there is somewhere to type.
+        QVERIFY(w.canvas()->isEditingText());
+        const QString storyId = w.publication()->objects().first().storyId;
+        QVERIFY(!storyId.isEmpty());
+        QTest::keyClicks(w.canvas(), QStringLiteral("Olivish"));
+        QTest::keyClick(w.canvas(), Qt::Key_Return);
+        QTest::keyClicks(w.canvas(), QStringLiteral("Small plates & sharing"));
+        QApplication::processEvents();
+        w.canvas()->endTextEdit();
+        QVERIFY(!w.canvas()->isEditingText());
+        const Text::Story *story = w.publication()->story(storyId);
+        QVERIFY(story);
+        QCOMPARE(story->plainText(), typed);
+        // The words are in the story, not in the frame: that separation is
+        // the whole of `P3` and the file has to show it.
+        QVERIFY(w.publication()->objects().first().text.isEmpty());
+
+        // Typing is one undo entry, not one per keystroke.
+        QVERIFY(w.undoStack()->count() <= 2);
+
+        // Save.
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+        QVERIFY(!w.publication()->isModified());
+        QVERIFY(QFileInfo::exists(file));
+        // Quit: nothing left to lose, so closing does not ask.
+        QVERIFY(w.maybeSave());
+    }
+
+    // Reopen, in a window that has never seen the publication.
+    {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+
+        QCOMPARE(w.publication()->objects().size(), 1);
+        const PageObject &o = w.publication()->objects().first();
+        QCOMPARE(o.type, ObjectType::TextFrame);
+        QVERIFY(!o.storyId.isEmpty());
+        const Text::Story *story = w.publication()->story(o.storyId);
+        QVERIFY(story);
+        QCOMPARE(story->plainText(), typed);
+        QCOMPARE(story->frames, QStringList{o.id});
+        // The same page: the frame is where it was, to the last fraction of a
+        // point, because the file keeps points and not pixels.
+        QCOMPARE(o.box, drawn);
+        QCOMPARE(w.publication()->filePath(), file);
+        QVERIFY(!w.publication()->isModified());
+        QVERIFY(w.windowTitle().contains(QStringLiteral("the-page.pagc")));
+    }
+}
+
+// §14.2: the unit and the publication scale
+class UnitsAndScaleRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void changingTheUnitChangesTheReadout();
+    void thePublicationScaleIsSetInSetupAndReadEverywhere();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(UnitsAndScaleRow, "selection/UnitsAndScaleRow", 530, 2);
+
+void UnitsAndScaleRow::changingTheUnitChangesTheReadout()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    PageObject o;
+    o.box = QRectF(0, 0, Units::pointsFrom(50, Units::Unit::Millimetres),
+                   Units::pointsFrom(25, Units::Unit::Millimetres));
+    const QString id = w.publication()->addObject(o);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("50.00")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).endsWith(QStringLiteral("mm")));
+
+    auto *units = w.findChild<QComboBox *>(QStringLiteral("statusUnits"));
+    QVERIFY(units);
+    const int pt = units->findData(int(Units::Unit::Points));
+    QVERIFY(pt >= 0);
+    units->setCurrentIndex(pt);
+    Q_EMIT units->activated(pt);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->unit(), Units::Unit::Points);
+    // 50 mm is 141.7 points, and nothing on the page moved — the unit is a
+    // lens, not a stored value.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("141.7")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QCOMPARE(w.publication()->object(id)->box, o.box);
+
+    // Centimetres, the unit PagePlus itself defaults to (G4). The drop-down
+    // carries it because it is built from `Units::all()` and not from a list
+    // of its own, and the readout states it because it asks the same table for
+    // the suffix and the decimals — which is the JAN-259 failure mode, from
+    // the other side.
+    const int cm = units->findData(int(Units::Unit::Centimetres));
+    QVERIFY(cm >= 0);
+    QCOMPARE(units->itemText(cm), QStringLiteral("cm"));
+    units->setCurrentIndex(cm);
+    Q_EMIT units->activated(cm);
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->unit(), Units::Unit::Centimetres);
+    // 50 mm is 5 cm, to the hundredth of a millimetre a cm field carries.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("5.000")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).endsWith(QStringLiteral("cm")));
+    QCOMPARE(w.publication()->object(id)->box, o.box);
+}
+
+void UnitsAndScaleRow::thePublicationScaleIsSetInSetupAndReadEverywhere()
+{
+    // Parity A's "Measurement units and publication scale, per publication".
+    // The scale has been in the model and in the file since `P1` with nowhere
+    // to set it and nothing reading it. §14.2 is where it is set, and it is a
+    // *lens*: it changes what the rulers, the status bar and the Transform
+    // panel say and moves nothing on the page, exactly as the unit does.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    QCOMPARE(p->scale(), 1.0);
+
+    PageObject o;
+    o.type = ObjectType::Rectangle;
+    o.box = QRectF(Units::pointsFrom(20, Units::Unit::Millimetres),
+                   Units::pointsFrom(20, Units::Unit::Millimetres),
+                   Units::pointsFrom(50, Units::Unit::Millimetres),
+                   Units::pointsFrom(25, Units::Unit::Millimetres));
+    const QString id = p->addObject(o);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("50.00")));
+
+    // --- §14.2's Scale field ---------------------------------------------
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("publicationSetupDialog"));
+        QVERIFY(dialog);
+        auto *scale = dialog->findChild<QComboBox *>(QStringLiteral("setupScale"));
+        QVERIFY(scale);
+        QCOMPARE(scale->currentText(), QStringLiteral("1:1"));
+        // Typed rather than chosen, because the draughtsman's list is not
+        // every ratio anyone will want.
+        scale->setCurrentText(QStringLiteral("1:50"));
+        opened = true;
+        dialog->accept();
+    });
+    w.action(QStringLiteral("file.publication-setup"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(opened, "Publication Setup never opened");
+    QCOMPARE(Units::scaleText(p->scale()), QStringLiteral("1:50"));
+    // Nothing moved: the geometry is exactly what it was.
+    QCOMPARE(p->object(id)->box, o.box);
+
+    // --- and every readout is the drawing's -------------------------------
+    // 50mm of paper at 1:50 is a 2500mm wall.
+    QVERIFY2(w.statusText(QStringLiteral("Selection size")).contains(QStringLiteral("2500.00")),
+             qPrintable(w.statusText(QStringLiteral("Selection size"))));
+
+    auto *transform = w.findChild<TransformPanel *>();
+    QVERIFY(transform);
+    transform->refresh();
+    auto *width = w.findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:Width"));
+    auto *x =
+        w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Position and Size:X"));
+    QVERIFY(width && x);
+    QCOMPARE(qRound(width->value()), 2500);
+    QCOMPARE(qRound(x->value()), 1000);
+
+    // Typing into the panel reads through the same lens, so 5000 is a 5m
+    // wall and the object on the paper is 100mm wide.
+    width->setValue(5000);
+    transform->apply();
+    QApplication::processEvents();
+    QCOMPARE(qRound(Units::fromPoints(p->object(id)->box.width(), Units::Unit::Millimetres)),
+             100);
+
+    // §13's cursor readout, which is where the scale is read most often.
+    //
+    // The pointer can only be put on a whole pixel, so the page point under it
+    // is within half a pixel of the 20mm asked for — and at 1:50 half a pixel
+    // of paper is centimetres of wall. A literal "1000" in the readout is
+    // therefore a fact about how wide the canvas happens to be, not about the
+    // scale, and it stopped being true the moment the Studio honoured §11.1's
+    // 272px and gave the canvas 78 more pixels (JAN-200; the picture-frame
+    // test had the same trap, cd9200b). So read the pixel back through the
+    // mapping the canvas itself uses and assert the readout against what the
+    // lens must make of *that* point — which is still a wall's measurement,
+    // the whole of the claim.
+    const QPoint at =
+        w.canvas()
+            ->toViewport(QPointF(Units::pointsFrom(20, Units::Unit::Millimetres),
+                                 Units::pointsFrom(20, Units::Unit::Millimetres)))
+            .toPoint();
+    QTest::mouseMove(w.canvas()->viewport(), at);
+    QApplication::processEvents();
+    const QPointF under = w.canvas()->toPage(QPointF(at));
+    const QString wall =
+        Units::format(under.x(), Units::Unit::Millimetres, false, p->scale());
+    QVERIFY2(w.statusText(QStringLiteral("Pointer position")).startsWith(wall),
+             qPrintable(QStringLiteral("cursor readout was \"%1\", expected it to start \"%2\"")
+                            .arg(w.statusText(QStringLiteral("Pointer position")), wall)));
+    // And it is a wall rather than a sheet: 20mm of paper at 1:50 is a metre,
+    // give or take the half-pixel.
+    QVERIFY2(qAbs(wall.toDouble() - 1000.0) < 50.0, qPrintable(wall));
+
+    // And it survives a save and a reopen, because it is in the file.
+    const QString file = m_dir.filePath(QStringLiteral("scaled.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    Doc::Publication reopened;
+    const Doc::PagcFile::ReadResult read = Doc::PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    QCOMPARE(Units::scaleText(reopened.scale()), QStringLiteral("1:50"));
+}
+
+// moving between pages, and what gets drawn
+class PageNavigationRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void pageNavigationWorks();
+    void theWindowRendersALaidOutPage();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PageNavigationRow, "selection/PageNavigationRow", 540, 2);
+
+void PageNavigationRow::pageNavigationWorks()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QCOMPARE(w.publication()->pageCount(), 1);
+    w.action(QStringLiteral("insert.page"))->trigger();
+    w.action(QStringLiteral("insert.page"))->trigger();
+    QCOMPARE(w.publication()->pageCount(), 3);
+    QCOMPARE(w.publication()->currentPageIndex(), 2);
+    QCOMPARE(w.statusText(QStringLiteral("Page navigation")), QStringLiteral("3/ 3"));
+
+    w.publication()->setCurrentPageIndex(0);
+    QCOMPARE(w.statusText(QStringLiteral("Page navigation")), QStringLiteral("1/ 3"));
+
+    // Each page holds its own objects.
+    PageObject o;
+    o.box = QRectF(0, 0, 10, 10);
+    w.publication()->addObject(o);
+    QCOMPARE(w.publication()->objects().size(), 1);
+    w.publication()->setCurrentPageIndex(1);
+    QCOMPARE(w.publication()->objects().size(), 0);
+
+    // Inserting a page is undoable.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->pageCount() <= 3);
+}
+
+void PageNavigationRow::theWindowRendersALaidOutPage()
+{
+    // The window paints. A window whose stylesheet has gone wrong, or whose
+    // canvas paints nothing, comes out as one flat colour — so this lays a
+    // page out, renders the whole window, and counts the distinct colours in
+    // it. It also writes the render to the build directory, which is how a
+    // person sees what this phase actually produced.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Publication *p = w.publication();
+    p->setName(QStringLiteral("Olivish"));
+
+    PageObject title;
+    title.type = ObjectType::ArtisticText;
+    title.box = QRectF(42, 48, 380, 56);
+    title.text = QStringLiteral("Olivish");
+    title.style.size = 40;
+    title.style.bold = true;
+    p->addObject(title);
+
+    PageObject rule;
+    rule.type = ObjectType::Rectangle;
+    rule.box = QRectF(42, 116, 510, 3);
+    rule.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#3d7ad6")));
+    p->addObject(rule);
+
+    PageObject body;
+    body.type = ObjectType::TextFrame;
+    body.box = QRectF(42, 140, 250, 300);
+    body.text = QStringLiteral("Small plates and sharing.\n\nFrame text wraps inside its "
+                               "frame, and the frame edge is a guide rather than ink — "
+                               "it is on the screen and never on the press.");
+    body.style.size = 11;
+    body.style.inset = 6;
+    p->addObject(body);
+
+    PageObject picture;
+    picture.type = ObjectType::Picture;
+    picture.box = QRectF(310, 140, 242, 180);
+    picture.line = Ink::Stroke::solidRgb(QColor(QStringLiteral("#9aa4af")), 0.5);
+    const QString pictureId = p->addObject(picture);
+
+    PageObject disc;
+    disc.type = ObjectType::Ellipse;
+    disc.box = QRectF(430, 360, 120, 120);
+    disc.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#e4edfb")));
+    disc.line = Ink::Stroke::solidRgb(QColor(QStringLiteral("#255ab0")), 1);
+    p->addObject(disc);
+
+    w.canvas()->setSelection({pictureId});
+    w.canvas()->zoomToFitPage();
+    QApplication::processEvents();
+
+    const QPixmap shot = w.grab();
+    QVERIFY(!shot.isNull());
+    QCOMPARE(shot.size(), w.size());
+
+    const QImage image = shot.toImage();
+    QSet<QRgb> colours;
+    for (int y = 0; y < image.height(); y += 3) {
+        for (int x = 0; x < image.width(); x += 3)
+            colours.insert(image.pixel(x, y));
+    }
+    QVERIFY2(colours.size() > 20,
+             qPrintable(QStringLiteral("the whole window rendered in %1 colours")
+                            .arg(colours.size())));
+
+    // The page is white and the pasteboard around it is not, which is the one
+    // thing a canvas has to get right before anything else matters.
+    const QPoint onPage = w.canvas()->viewport()->mapTo(
+        &w, w.canvas()->toViewport(w.canvas()->pageRect().center()).toPoint());
+    const QPoint onPasteboard = w.canvas()->viewport()->mapTo(
+        &w, QPoint(4, w.canvas()->viewport()->height() - 4));
+    QVERIFY(image.pixelColor(onPage).lightness()
+            != image.pixelColor(onPasteboard).lightness());
+
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/window.png");
+    QVERIFY2(shot.save(out), qPrintable(out));
+    qInfo("the window was rendered to %s", qPrintable(out));
+}
+
+#include "selection.moc"

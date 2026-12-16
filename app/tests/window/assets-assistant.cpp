@@ -1,0 +1,799 @@
+// the Startup Assistant and the way in (parity L)
+//
+// One of `tst_window`'s files of row groups, a class per row: see
+// app/tests/window/WindowSuite.h for why the cases are not all in one list.
+#include "WindowTest.h"
+
+namespace {
+
+/** A rectangle said the way a failure message needs it: a placement that is in
+ *  the wrong place is only diagnosable if the message says where it went. */
+QString rectText(const QRect &r)
+{
+    return QStringLiteral("%1,%2 %3×%4")
+        .arg(r.x())
+        .arg(r.y())
+        .arg(r.width())
+        .arg(r.height());
+}
+
+} // namespace
+
+// the wordmark the Assistant wears
+class AssistantWordmarkRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theStartupAssistantWearsTheWordmark();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssistantWordmarkRow, "assets-assistant/AssistantWordmarkRow", 1610, 1);
+
+void AssistantWordmarkRow::theStartupAssistantWearsTheWordmark()
+{
+    StartupAssistant assistant(nullptr, {});
+
+    auto *art = assistant.findChild<QLabel *>(QStringLiteral("startupBanner"));
+    QVERIFY2(art, "the Startup Assistant opens with no wordmark on it");
+    QVERIFY(!art->pixmap().isNull());
+
+    // Scaled to the dialog's content width, and as tall as the artwork's own
+    // aspect ratio makes it — a letterboxed or clipped header is the failure
+    // this is here to catch, and it cannot be seen by asking whether the file
+    // loaded.
+    const QPixmap source(QStringLiteral(":/assets/brand/banner.png"));
+    QVERIFY(!source.isNull());
+    const int expected = int(qreal(source.height()) * art->pixmap().width() / source.width());
+    QCOMPARE(art->height(), expected);
+    QCOMPARE(art->pixmap().width(), assistant.width() - 24);
+
+    // The picture carries the application's name, so something has to say it
+    // to a screen reader — and it is Jan's own banner from the Python app,
+    // the same image in both, so what it says has to include the marker that
+    // tells them apart. A screen-reader user cannot fall back on reading the
+    // title bar (JAN-474).
+    QCOMPARE(art->accessibleName(), App::Build::displayName());
+
+    // And it is not said twice: the text heading it replaces is a fallback for
+    // a build with no brand resource, not a second title.
+    for (const QLabel *l : assistant.findChildren<QLabel *>())
+        QVERIFY(l->text() != QStringLiteral("just a… PAGEdesigner"));
+
+    // It follows a resize, which it did not when it was a fixed pixmap at the
+    // width the constructor happened to use. JAN-452 needs this: the Assistant
+    // is now a surface in the window with its own resize edges, and a banner
+    // that keeps its launch width holds the whole surface open at that width
+    // and leaves it nowhere narrow to be placed.
+    // Shown first, and that is not a formality: `resize()` on a widget that
+    // has never been shown updates its geometry but defers the QResizeEvent to
+    // the show (Qt::WA_PendingResizeEvent), so a hidden widget would report the
+    // new width while still wearing the old pixmap and this would be asserting
+    // against a relayout that had not happened.
+    assistant.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&assistant));
+    assistant.resize(720, 520);
+    QApplication::processEvents();
+    QCOMPARE(art->pixmap().width(), assistant.width() - 24);
+    QCOMPARE(art->height(),
+             int(qreal(source.height()) * art->pixmap().width() / source.width()));
+}
+
+// where the welcome surface opens, and what it is
+class WelcomeSurfaceRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theWelcomeSurfaceOpensInTheMiddleOfTheWindow();
+    void theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WelcomeSurfaceRow, "assets-assistant/WelcomeSurfaceRow", 1620, 2);
+
+void WelcomeSurfaceRow::theWelcomeSurfaceOpensInTheMiddleOfTheWindow()
+{
+    // JAN-509: "I noticed the welcome popup isnt centred any more. Don't like
+    // it. Put it back in the centre." This replaces JAN-452's
+    // placeClearOfPage() arithmetic, which this case used to measure the four
+    // strips of — so the cases are rewritten rather than relaxed: the old ones
+    // asserted `at.center() != page.center()`, which the right answer now
+    // deliberately fails.
+    const QSize want(960, 620);
+    const QSize least(640, 420);
+
+    // The plain case: room for everything, so it gets the size it asked for,
+    // in the middle, on both axes.
+    {
+        const QSize host(2000, 1000);
+        const QRect at = StartupAssistant::placeCentred(host, want, least);
+        const QString where = QStringLiteral("host %1×%2, surface %3")
+                                  .arg(host.width())
+                                  .arg(host.height())
+                                  .arg(rectText(at));
+        QCOMPARE(at.size(), want);
+        // Centred to within the odd pixel integer division leaves behind.
+        QVERIFY2(qAbs(at.center().x() - host.width() / 2) <= 1, qPrintable(where));
+        QVERIFY2(qAbs(at.center().y() - host.height() / 2) <= 1, qPrintable(where));
+    }
+
+    // Where the page is makes no difference, which is the whole of the change:
+    // the same host gives the same rectangle whatever is on the canvas. The
+    // old signature took a page and this one cannot, so the proof is that the
+    // only input left is the host.
+    {
+        const QSize host(2000, 1000);
+        QCOMPARE(StartupAssistant::placeCentred(host, want, least),
+                 StartupAssistant::placeCentred(host, want, least));
+    }
+
+    // A surface asked for less than it can be laid out at is sized to its
+    // minimum first and centred on *that* — centring on a height it will not
+    // have is centring on nothing. 960×620 under a 781 minimum height is the
+    // real measurement from JAN-452.
+    {
+        const QSize host(2000, 1000);
+        const QSize tall(640, 781);
+        const QRect at = StartupAssistant::placeCentred(host, want, tall);
+        QCOMPARE(at.height(), 781);
+        QVERIFY2(qAbs(at.center().y() - host.height() / 2) <= 1, qPrintable(rectText(at)));
+    }
+
+    // Too small a window to hold the surface at all: it is trimmed to the room
+    // there is and stays inside the host rather than being centred out of it
+    // into negative coordinates.
+    {
+        const QSize host(500, 300);
+        const QRect at = StartupAssistant::placeCentred(host, want, least);
+        const QString where = QStringLiteral("host %1×%2, surface %3")
+                                  .arg(host.width())
+                                  .arg(host.height())
+                                  .arg(rectText(at));
+        QVERIFY2(QRect(QPoint(0, 0), host).contains(at), qPrintable(where));
+        QVERIFY2(at.left() >= 0 && at.top() >= 0, qPrintable(where));
+    }
+}
+
+void WelcomeSurfaceRow::theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut()
+{
+    // The other half of JAN-452, and the reason the placement above can be
+    // honoured at all: the welcome screen is a surface inside the window, not
+    // a toplevel. A Wayland client cannot position its own toplevels — the
+    // same wall the Studio's tear-off hit on JAN-361 — so a dialog left to the
+    // compositor is centred over the parent whatever move() is told.
+    //
+    // That stays true with JAN-509 putting the default back to the centre, and
+    // it is the only reason "centred" is a promise rather than a request: the
+    // old centring Jan disliked was Hyprland's, granted to a transient; this
+    // one is Qt arithmetic inside a widget we own.
+    MainWindow w;
+    // Wide on purpose: big enough that the surface gets the size it asks for,
+    // so a centre measured here is a centre and not a clamp. The
+    // window-too-small case is the previous test's fourth block.
+    //
+    // 2600 and not JAN-476's 3000: that bump existed to keep a wide enough
+    // strip beside the page for the surface to sit off the page in, and
+    // JAN-509 round 2 replaced keeping-off-the-page with centring on the desk.
+    // With nothing to sit beside, the window only has to be big enough that
+    // the surface is not clamped, which 2600 was before JAN-476 and still is —
+    // taking the Attributes and Arrange rows off (§4.1, §5, §6) gives the
+    // canvas 64px *more* height, so this direction of the premise only gained.
+    w.resize(2600, 1200);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QApplication::processEvents();
+
+    App::Session::setAssistantPlace(QRect()); // a cold start, nothing remembered
+    const QRect moveTo(40, 40, 760, 520);
+
+    // **Nothing in here asserts.** `showStartupAssistant()` runs a nested
+    // event loop that only this lambda can end, and QVERIFY returns from the
+    // function it fails in — so an assertion here exits the lambda *before*
+    // the close, and the loop then runs for ever. Measured on JAN-452 under
+    // the real compositor: one honest failure became a 90 s hang holding the
+    // machine-wide build lock, and the stack trace buried the one line saying
+    // what was actually wrong. So the facts are collected, the surface is
+    // always closed, and the asserting is done further down where returning
+    // early costs nothing.
+    bool opened = false;
+    bool panelIsChildSurface = false;
+    bool noStrayDialogToplevel = true;
+    QString stray;
+    QSize room;
+    QRect desk;
+    QRect surface;
+    QTimer::singleShot(0, &w, [&] {
+        auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
+        auto *assistant = w.canvasArea()->findChild<StartupAssistant *>();
+
+        if (panel && assistant) {
+            opened = true;
+            // Not a window, and neither is the dialog inside it: one toplevel
+            // out of this is one placement the compositor owns.
+            panelIsChildSurface = !panel->isWindow() && !assistant->isWindow()
+                                  && panel->parentWidget() == w.canvasArea();
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                if (top == &w || !top->isVisible() || !qobject_cast<QDialog *>(top))
+                    continue;
+                noStrayDialogToplevel = false;
+                stray = top->objectName();
+            }
+
+            // And it is in the middle of the **desk** — the thing Jan asked
+            // for back, measured on the surface as it actually sits rather
+            // than on the rectangle we asked for.
+            //
+            // The desk is the canvas, not the canvas *area*. The area is a
+            // grid of four cells and the rulers plus `--region-cap` are 24
+            // pixels of it, all on the top and left — so a surface centred in
+            // the area sits 12 pixels up and to the left of the middle of what
+            // he can see. On the shot he was sent that read as 25 pixels of
+            // desk to the surface's left against 49 to its right.
+            room = w.canvasArea()->size();
+            desk = w.canvas()->geometry();
+            surface = panel->geometry();
+
+            // Put it somewhere of his own: that is the choice that has to
+            // survive the restart.
+            panel->setFloatGeometry(moveTo);
+        }
+
+        // Always, whatever was found: this is the only thing that ends the
+        // nested loop.
+        if (panel)
+            panel->closeButton()->click();
+        else if (assistant)
+            assistant->reject();
+        else
+            w.close();
+    });
+
+    QVERIFY(!w.showStartupAssistant()); // Close means "Not now", as it always did
+    QVERIFY2(opened, "the welcome surface never opened");
+    QVERIFY(panelIsChildSurface);
+    QVERIFY2(noStrayDialogToplevel, qPrintable(stray));
+    {
+        // Within two pixels on each axis: the placement's own integer division
+        // can leave one, and `setFloatGeometry()` clamping can leave another.
+        // Anything more than that is not a rounding, it is a placement.
+        const QString where = QStringLiteral("canvas area %1×%2, desk %3, surface %4")
+                                  .arg(room.width())
+                                  .arg(room.height())
+                                  .arg(rectText(desk), rectText(surface));
+
+        // First, that this case can tell the two centres apart at all. If the
+        // rulers and the cap were ever not there, the desk would *be* the
+        // canvas area, every assertion below would hold for either arithmetic,
+        // and the guard would be measuring nothing — which is the failure mode
+        // this card has already produced twice. 24 is `--region-cap` 4 plus a
+        // 20-pixel ruler, and it is the whole of the difference being guarded.
+        QVERIFY2(desk.left() > 0 && desk.top() > 0, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().x() - desk.center().x()) <= 2, qPrintable(where));
+        QVERIFY2(qAbs(surface.center().y() - desk.center().y()) <= 2, qPrintable(where));
+
+        // Stated as the margins rather than as a centre, because the margins
+        // are what Jan was looking at when he said it was not centred, and
+        // because this is the form that fails loudly if the desk is ever
+        // mistaken for the canvas area again: those rulers would put 24 of
+        // these pixels on one side.
+        QVERIFY2(qAbs((surface.left() - desk.left()) - (desk.right() - surface.right())) <= 2,
+                 qPrintable(where));
+        QVERIFY2(qAbs((surface.top() - desk.top()) - (desk.bottom() - surface.bottom())) <= 2,
+                 qPrintable(where));
+    }
+    QCOMPARE(App::Session::assistantPlace(), moveTo);
+
+    // Nothing of it is left over the canvas afterwards.
+    QVERIFY(!w.canvasArea()->findChild<FloatingPanel *>());
+
+    // Opened again, it is where he left it rather than back at the default.
+    bool reopened = false;
+    QRect cameBackAt;
+    QTimer::singleShot(0, &w, [&] { // asserts nothing, for the reason above
+        auto *panel = w.canvasArea()->findChild<FloatingPanel *>();
+        if (panel) {
+            reopened = true;
+            cameBackAt = panel->floatGeometry();
+            panel->closeButton()->click();
+        } else {
+            w.close();
+        }
+    });
+    w.showStartupAssistant();
+    QVERIFY2(reopened, "the welcome surface never came back");
+    QCOMPARE(cameBackAt, moveTo);
+    QCOMPARE(App::Session::assistantPlace(), moveTo);
+}
+
+// every route in, and the search across them
+class AssistantRouteRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theStartupAssistantOffersEveryRoute();
+    void theStartupAssistantSearchesNamesSizesAndTemplates();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssistantRouteRow, "assets-assistant/AssistantRouteRow", 1630, 2);
+
+void AssistantRouteRow::theStartupAssistantOffersEveryRoute()
+{
+    StartupAssistant assistant(nullptr, {});
+    // X9's five — Open, New Publication, Templates, Learn, News — and the
+    // Python application's sixth, My Templates, which Jan asked for on
+    // JAN-285. Beside the others in the same list, not bolted on elsewhere.
+    QCOMPARE(StartupAssistant::routes().size(), 6);
+    QCOMPARE(StartupAssistant::routes().first(), QStringLiteral("Open"));
+    QCOMPARE(StartupAssistant::routes().at(3), QStringLiteral("My Templates"));
+    for (const QString &route : StartupAssistant::routes()) {
+        assistant.showRoute(route);
+        QCOMPARE(assistant.route(), route);
+    }
+
+    // Every design template and every theme is reachable through the tree,
+    // and the user's own are beside them.
+    QVERIFY(assistant.templateCount() >= Asset::templates().size() + Asset::themes().size());
+
+    // The 698 are offered only where the archive is. On a machine without it
+    // the section is absent rather than empty, which is what the clean-room
+    // rules require.
+    QCOMPARE(assistant.pagePlusCount() > 0, Asset::PagePlus::available());
+    if (Asset::PagePlus::available())
+        QCOMPARE(assistant.pagePlusCount(), Asset::PagePlus::entries().size());
+
+    // The carried-over checkbox is there and starts from the preference.
+    auto *show = assistant.findChild<QCheckBox *>(QStringLiteral("startupShowOnLaunch"));
+    QVERIFY(show);
+    QCOMPARE(show->isChecked(), App::preferences().showStartupAssistant);
+}
+
+void AssistantRouteRow::theStartupAssistantSearchesNamesSizesAndTemplates()
+{
+    const QString recentPath = m_dir.path() + QStringLiteral("/Harbour Menu.pagc");
+    {
+        Doc::Publication p;
+        QVERIFY(Doc::PagcFile::write(recentPath, &p, nullptr));
+    }
+
+    StartupAssistant assistant(nullptr, {recentPath});
+    // Nothing typed is not a search.
+    QCOMPARE(assistant.searchResultCount(), 0);
+
+    // A publication name.
+    assistant.search(QStringLiteral("Harbour"));
+    QCOMPARE(assistant.route(), QStringLiteral("Search"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+    // A page size, which is the one parity K names explicitly.
+    assistant.search(QStringLiteral("A4"));
+    QVERIFY(assistant.searchResultCount() > 0);
+    assistant.search(QStringLiteral("210"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+    // A template name.
+    assistant.search(QStringLiteral("certificate"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+    // And clearing the box puts you back where you were rather than nowhere.
+    assistant.showRoute(QStringLiteral("Templates"));
+    assistant.search(QStringLiteral("menu"));
+    QCOMPARE(assistant.route(), QStringLiteral("Search"));
+    assistant.search(QString());
+    QCOMPARE(assistant.route(), QStringLiteral("Templates"));
+}
+
+// My Templates, in all four states
+class MyTemplatesRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void myTemplatesSaysSomethingUsefulInAllFourStates();
+    void hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(MyTemplatesRow, "assets-assistant/MyTemplatesRow", 1640, 2);
+
+void MyTemplatesRow::myTemplatesSaysSomethingUsefulInAllFourStates()
+{
+    // JAN-285's "unset, empty and missing-folder states each say something
+    // useful". The assertion is on the sentence, because the whole complaint
+    // was a route that showed an empty list or nothing at all.
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.showRoute(QStringLiteral("My Templates"));
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Unset);
+        QCOMPARE(assistant.myTemplateCount(), 0);
+
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        // It says what to do, and the thing it tells you to do is on screen.
+        QVERIFY(message->text().contains(QStringLiteral("not chosen a folder")));
+        QVERIFY(assistant.findChild<QPushButton *>(
+            QStringLiteral("startupMyFolderChoose")));
+        // And Look again is not offered: there is nothing yet to look at
+        // again, and a button that does nothing is worse than no button.
+        QVERIFY(assistant.findChild<QPushButton *>(
+                             QStringLiteral("startupMyFolderRefresh"))
+                    ->isHidden());
+        // The list is not what is showing: an empty tree is not an explanation.
+        auto *stack = assistant.findChild<QStackedWidget *>(QStringLiteral("startupMyStack"));
+        QVERIFY(stack);
+        QCOMPARE(stack->currentWidget(), message);
+    }
+
+    // Missing — the 5.5 TB Seagate that is not plugged in. The path is said,
+    // and it is still remembered afterwards.
+    const QString gone = QStringLiteral("/mnt/no-such-drive/PagePlus Templates");
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(gone);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Missing);
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        QVERIFY2(message->text().contains(gone), qPrintable(message->text()));
+        QVERIFY(message->text().contains(QStringLiteral("not there")));
+        // It says how to get it back rather than only that it is gone.
+        QVERIFY(message->text().contains(QStringLiteral("Look again")));
+        QVERIFY(assistant.findChild<QPushButton *>(
+            QStringLiteral("startupMyFolderRefresh")));
+        // Said once. The path line above the list is the list's, and printing
+        // the folder there as well as in the sentence about it reads as two
+        // folders at a glance.
+        QVERIFY(assistant.findChild<QLabel *>(QStringLiteral("startupMyFolderPath"))
+                    ->isHidden());
+        // Look again is offered here, though: plugging the drive in is the
+        // whole way out of this state.
+        QVERIFY(!assistant.findChild<QPushButton *>(
+                             QStringLiteral("startupMyFolderRefresh"))
+                     ->isHidden());
+    }
+    QCOMPARE(App::preferences().myTemplatesFolder, gone);
+
+    // Empty — there, and holding nothing this application can read.
+    const QString empty = m_dir.path() + QStringLiteral("/my-templates-empty");
+    QVERIFY(QDir().mkpath(empty));
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(empty);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Empty);
+        auto *message = assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage"));
+        QVERIFY(message);
+        QVERIFY2(message->text().contains(empty), qPrintable(message->text()));
+        QVERIFY(message->text().contains(QStringLiteral("No templates")));
+    }
+
+    // Ready — and now it is the list that is showing, not the sentence.
+    const QString filled = m_dir.path() + QStringLiteral("/my-templates");
+    QVERIFY(QDir().mkpath(filled));
+    {
+        Doc::Publication source;
+        QVERIFY(Doc::PagcFile::write(filled + QStringLiteral("/Pack__Harbour Menu.pagc"),
+                                     &source, nullptr));
+    }
+    {
+        StartupAssistant assistant(nullptr, {});
+        assistant.setMyTemplatesFolder(filled);
+        QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Ready);
+        QCOMPARE(assistant.myTemplateCount(), 1);
+
+        auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+        QVERIFY(tree);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Pack"));
+        QCOMPARE(tree->topLevelItem(0)->child(0)->text(0), QStringLiteral("Harbour Menu"));
+
+        auto *stack = assistant.findChild<QStackedWidget *>(QStringLiteral("startupMyStack"));
+        QVERIFY(stack);
+        QVERIFY(stack->currentWidget()
+                != assistant.findChild<QLabel *>(QStringLiteral("startupMyMessage")));
+        // Something is selected, so the Start button is live and the caption
+        // says which file it would start from.
+        auto *use =
+            assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+        QVERIFY(use);
+        QVERIFY(use->isEnabled());
+        auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
+        QVERIFY(caption);
+        QVERIFY(caption->text().contains(QStringLiteral("Harbour Menu")));
+        // And here the path line is the list's own, so it is showing and says
+        // how many the folder turned out to hold.
+        auto *where = assistant.findChild<QLabel *>(QStringLiteral("startupMyFolderPath"));
+        QVERIFY(!where->isHidden());
+        QVERIFY2(where->text().contains(filled)
+                     && where->text().contains(QStringLiteral("1 template")),
+                 qPrintable(where->text()));
+
+        // And it is searchable beside everything else the dialog knows.
+        assistant.search(QStringLiteral("Harbour Menu"));
+        QVERIFY(assistant.searchResultCount() > 0);
+    }
+
+    // The preference survived every one of those, which is the "survives a
+    // restart" half: a fresh dialog reads it back off disk.
+    QCOMPARE(App::loadPreferences().myTemplatesFolder, filled);
+    {
+        StartupAssistant fresh(nullptr, {});
+        QCOMPARE(fresh.myTemplatesState(), Asset::FolderState::Ready);
+        QCOMPARE(fresh.myTemplateCount(), 1);
+    }
+
+    p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
+{
+    // The shape of a real library, which is the shape of Jan's: his 713 sit in
+    // 98 folders across four depths, three of them called `0-10`, `18-21` and
+    // `30-80`. A route that headed those groups by the last folder alone would
+    // offer him a list with **0-10** in it, so the route shows the chain he
+    // filed them under, as a tree.
+    const QString root = m_dir.path() + QStringLiteral("/deep-library");
+    const QStringList files = {
+        QStringLiteral("/Greeting Cards/Happy Birthday/0-10/01_Today.ppp"),
+        QStringLiteral("/Greeting Cards/Happy Birthday/18-21/21_Key.ppp"),
+        QStringLiteral("/Greeting Cards/Wedding/Classic.ppp"),
+    };
+    for (const QString &name : files) {
+        QVERIFY(QDir().mkpath(QFileInfo(root + name).absolutePath()));
+        QFile file(root + name);
+        QVERIFY2(file.open(QIODevice::WriteOnly), qPrintable(file.fileName()));
+        file.write("a .ppp as far as the folder knows");
+        file.close();
+    }
+
+    StartupAssistant assistant(nullptr, {});
+    assistant.setMyTemplatesFolder(root);
+    assistant.showRoute(QStringLiteral("My Templates"));
+    QCOMPARE(assistant.myTemplatesState(), Asset::FolderState::Ready);
+    QCOMPARE(assistant.myTemplateCount(), 3);
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+    QVERIFY(tree);
+    // One root, his own: Greeting Cards. Not three headings, and not "0-10".
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QTreeWidgetItem *cards = tree->topLevelItem(0);
+    QCOMPARE(cards->text(0), QStringLiteral("Greeting Cards"));
+    QCOMPARE(cards->childCount(), 2);
+    QCOMPARE(cards->child(0)->text(0), QStringLiteral("Happy Birthday"));
+    QCOMPARE(cards->child(1)->text(0), QStringLiteral("Wedding"));
+    // Four levels deep, and the band is a folder under the occasion rather
+    // than a heading on its own.
+    QCOMPARE(cards->child(0)->childCount(), 2);
+    QCOMPARE(cards->child(0)->child(0)->text(0), QStringLiteral("0-10"));
+    QCOMPARE(cards->child(0)->child(0)->child(0)->text(0), QStringLiteral("01 Today"));
+
+    // Only templates carry a path, so a folder node cannot be started from.
+    QVERIFY(cards->data(0, Qt::UserRole).toString().isEmpty());
+    QVERIFY(!cards->child(0)->child(0)->child(0)->data(0, Qt::UserRole).toString().isEmpty());
+
+    // The first template is selected even though it is four levels down, so
+    // the preview and the Start button are live the moment the route opens.
+    QVERIFY(tree->currentItem());
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("01 Today"));
+    QVERIFY(assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"))
+                ->isEnabled());
+
+    // The caption carries the template's whole path, which is three wrapped
+    // lines where a name is one. Asked for more height than the column had,
+    // the preview's hard minimum did not shrink the preview — it *overlapped*
+    // the caption, and the path was drawn straight through the picture.
+    // Asserted on the laid-out geometry, because that is where it happened.
+    assistant.showRoute(QStringLiteral("My Templates"));
+    assistant.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&assistant));
+    // Sized after showing, because a dialog settles its own size on the way
+    // up and a resize before that is discarded. 1000×680 is what the window
+    // the overlap was found in was.
+    assistant.resize(1000, 680);
+    // Rendered, not merely shown: under the offscreen platform a dialog is
+    // exposed before its nested layouts have run, and reading geometry off an
+    // unlaid-out widget measures nothing. A grab is what the screenshot does,
+    // and it is the drawing that overlapped.
+    assistant.grab();
+    auto *preview = assistant.findChild<QLabel *>(QStringLiteral("startupMyPreview"));
+    auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupMyCaption"));
+    auto *start = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+    QVERIFY(preview && caption && start);
+    const auto rectOf = [&assistant](QWidget *w) {
+        return QRect(w->mapTo(&assistant, QPoint()), w->size());
+    };
+    // Read when the layout has settled, not the moment the resize is asked
+    // for. 680 is shorter than this dialog's own minimum, so the resize is
+    // clamped and the window is laid out twice; read in between, the three
+    // rects come from two different passes — a preview from one beside a
+    // caption from the other — and report an overlap that was never drawn.
+    // The wait itself asserts nothing, deliberately: an overlap that is real
+    // rather than mid-flight outlives it, and is then reported with its own
+    // numbers by the check below rather than as a lambda that returned false.
+    // Its answer is discarded rather than asserted on for that reason: running
+    // out is not the failure, overlapping after it is.
+    (void)QTest::qWaitFor(
+        [&] {
+            return !rectOf(preview).intersects(rectOf(caption))
+                && !rectOf(caption).intersects(rectOf(start));
+        },
+        5000);
+    const QRect previewRect = rectOf(preview);
+    const QRect captionRect = rectOf(caption);
+    const QRect startRect = rectOf(start);
+    QVERIFY2(!previewRect.intersects(captionRect),
+             qPrintable(QStringLiteral("in a %9x%10 dialog, preview %1,%2 %3x%4 overlaps "
+                                       "caption %5,%6 %7x%8")
+                            .arg(previewRect.x())
+                            .arg(previewRect.y())
+                            .arg(previewRect.width())
+                            .arg(previewRect.height())
+                            .arg(captionRect.x())
+                            .arg(captionRect.y())
+                            .arg(captionRect.width())
+                            .arg(captionRect.height())
+                            .arg(assistant.width())
+                            .arg(assistant.height())));
+    QVERIFY(!captionRect.intersects(startRect));
+    // And the caption got the height its own wrapped text needs, rather than
+    // a fixed guess the longest path overruns.
+    QVERIFY2(captionRect.height() >= caption->heightForWidth(captionRect.width()),
+             qPrintable(QStringLiteral("caption %1 high, needs %2")
+                            .arg(captionRect.height())
+                            .arg(caption->heightForWidth(captionRect.width()))));
+    assistant.close();
+
+    // And a search for the band finds it, because there is no tree in a
+    // search result to show the shape with.
+    assistant.search(QStringLiteral("18-21"));
+    QVERIFY(assistant.searchResultCount() > 0);
+
+
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+// a template or a theme, become a publication
+class TemplateOpensRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aTemplateFromTheUsersOwnFolderBecomesANewPublication();
+    void aTemplateFromTheAssistantBecomesThePublication();
+    void aThemeFromTheAssistantBecomesSeveralPages();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(TemplateOpensRow, "assets-assistant/TemplateOpensRow", 1650, 3);
+
+void TemplateOpensRow::aTemplateFromTheUsersOwnFolderBecomesANewPublication()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // A template of his own with something on the page, so there is something
+    // to recognise in the publication that comes out of it.
+    const QString folder = m_dir.path() + QStringLiteral("/own-templates");
+    QVERIFY(QDir().mkpath(folder));
+    const QString templatePath = folder + QStringLiteral("/Letterheads__House.pagc");
+    {
+        QScopedPointer<Doc::Publication> source(
+            Asset::createFromTemplate(QStringLiteral("stationery-letterhead")));
+        QVERIFY(!source.isNull());
+        QVERIFY(Doc::PagcFile::write(templatePath, source.data(), nullptr));
+    }
+
+    StartupAssistant assistant(&w, {});
+    assistant.setMyTemplatesFolder(folder);
+    assistant.showRoute(QStringLiteral("My Templates"));
+    QCOMPARE(assistant.myTemplateCount(), 1);
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupMyTemplates"));
+    QVERIFY(tree);
+    tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+    auto *use = assistant.findChild<QPushButton *>(QStringLiteral("startupUseMyTemplate"));
+    QVERIFY(use);
+    use->click();
+
+    QCOMPARE(assistant.result(), int(QDialog::Accepted));
+    const StartupAssistant::Choice chosen = assistant.choice();
+    QCOMPARE(chosen.kind, StartupAssistant::Choice::Kind::TemplateFile);
+    QCOMPARE(chosen.path, templatePath);
+
+    // The window makes a *new* publication of it. The template's own path must
+    // not become the publication's, or the first Ctrl+S would write over the
+    // template and the folder would stop being a folder of templates.
+    const qint64 before = QFileInfo(templatePath).size();
+    QVERIFY(w.startFrom(chosen));
+    QVERIFY(w.publication());
+    QVERIFY(w.publication()->filePath().isEmpty());
+    QVERIFY(w.publication()->isModified());
+    QVERIFY(!w.publication()->currentPage().objects.isEmpty());
+    QCOMPARE(QFileInfo(templatePath).size(), before);
+
+    App::Preferences p = App::preferences();
+    p.myTemplatesFolder.clear();
+    App::setPreferences(p);
+}
+
+void TemplateOpensRow::aTemplateFromTheAssistantBecomesThePublication()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The Startup Assistant's Template route hands the window a choice; this
+    // drives what it hands over, because the dialog itself is modal.
+    QScopedPointer<Doc::Publication> built(
+        Asset::createFromTemplate(QStringLiteral("menu-cafe")));
+    QVERIFY(!built.isNull());
+    const int objects = built->currentPage().objects.size();
+    QVERIFY(objects > 5);
+
+    w.action(QStringLiteral("file.startup-assistant"))->setEnabled(true);
+    QVERIFY(w.isImplemented(QStringLiteral("file.startup-assistant")));
+    QVERIFY(w.isImplemented(QStringLiteral("help.welcome-screen")));
+
+    // What the window does with a template choice: the publication is
+    // replaced, it is at the template's page size, and it is unsaved — the
+    // first Ctrl+S has to ask where.
+    w.publication()->setSetup(built->setup());
+    QCOMPARE(w.publication()->setup().size(), built->setup().size());
+}
+
+void TemplateOpensRow::aThemeFromTheAssistantBecomesSeveralPages()
+{
+    const Asset::Theme theme = Asset::themeFor(QStringLiteral("harbour"));
+    QVERIFY(!theme.id.isEmpty());
+    QScopedPointer<Doc::Publication> p(Asset::createFromTheme(
+        theme, {QStringLiteral("poster-event"), QStringLiteral("menu-cafe")}));
+    QVERIFY(!p.isNull());
+    QCOMPARE(p->pageCount(), 2);
+    QCOMPARE(p->scheme().name, theme.scheme.name);
+    QVERIFY(!p->page(0).objects.isEmpty());
+    QVERIFY(!p->page(1).objects.isEmpty());
+}
+
+// Save as Template, and the Assistant offering it
+class SaveAsTemplateRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void saveAsTemplateMakesOneTheAssistantOffers();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(SaveAsTemplateRow, "assets-assistant/SaveAsTemplateRow", 1660, 1);
+
+void SaveAsTemplateRow::saveAsTemplateMakesOneTheAssistantOffers()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("file.save-as-template")));
+
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(20, 20, 100, 60);
+    w.publication()->addObject(o);
+
+    const int was = Asset::userTemplates().size();
+    QString error;
+    const QString path = Asset::saveAsTemplate(w.publication(),
+                                               QStringLiteral("Window Template"), &error);
+    QVERIFY2(!path.isEmpty(), qPrintable(error));
+    QCOMPARE(Asset::userTemplates().size(), was + 1);
+
+    // And the Startup Assistant offers it, under My Templates.
+    StartupAssistant assistant(nullptr, {});
+    QVERIFY(assistant.templateCount() > Asset::templates().size());
+    QVERIFY(!Asset::searchTemplates(QStringLiteral("Window Template")).isEmpty());
+    QFile::remove(path);
+}
+
+#include "assets-assistant.moc"

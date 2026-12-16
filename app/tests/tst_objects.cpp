@@ -15,7 +15,8 @@ using namespace Doc;
  *  Arrange menu performs.
  *
  *  These drive the real model. The running window's half of `P4` — the tools,
- *  the handles, the panels and the undo census — is in tst_window.cpp. */
+ *  the handles, the panels and the undo census — is in tst_window, whose cases
+ *  live in app/tests/window/objects-*.cpp. */
 class TestObjects : public QObject
 {
     Q_OBJECT

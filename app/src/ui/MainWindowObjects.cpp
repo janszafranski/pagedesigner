@@ -41,7 +41,7 @@
 // This is MainWindow's third file, after MainWindow.cpp and the text wiring
 // inside it. Every command here is one undo entry and goes through the
 // publication's own operations or the canvas's, which is what the undo census
-// in tst_window.cpp relies on.
+// in app/tests/window/objects-undo.cpp relies on.
 using Doc::PageObject;
 using Doc::Publication;
 
