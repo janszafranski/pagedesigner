@@ -1841,6 +1841,38 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             });
             return true;
         }
+        if (label == QLatin1String("Orientation")) {
+            QToolButton *b = asButton();
+            if (!b || selected.isEmpty())
+                return false;
+            // Two radio buttons in the specification and one widget in the
+            // vocabulary (§1), so checked is Vertical — the same single-button
+            // reading §9.16's two alignment runs already take here. New
+            // Horizontal Guide and New Vertical Guide beside it *make* one each
+            // way; this turns the guides already selected.
+            const bool vertical = one && one->orientation == Qt::Vertical;
+            b->setCheckable(true);
+            b->setChecked(vertical);
+            b->setToolTip(QStringLiteral("Orientation — %1")
+                              .arg(vertical ? QStringLiteral("Vertical")
+                                            : QStringLiteral("Horizontal")));
+            connect(b, &QToolButton::toggled, this, [this, selected](bool toVertical) {
+                const Qt::Orientation want = toVertical ? Qt::Vertical : Qt::Horizontal;
+                m_undo->begin();
+                int turned = 0;
+                for (const QString &id : selected) {
+                    if (m_publication->setGuideOrientation(id, want))
+                        ++turned;
+                }
+                if (turned == 0) {
+                    m_undo->abandon();
+                    return;
+                }
+                m_undo->commit(QStringLiteral("Guide Orientation"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
         if (label == QLatin1String("New Horizontal Guide"))
             return button([this] { m_canvas->newGuide(Qt::Horizontal); });
         if (label == QLatin1String("New Vertical Guide"))

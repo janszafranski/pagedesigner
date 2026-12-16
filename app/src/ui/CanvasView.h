@@ -75,6 +75,20 @@ public:
     void setConstrainAngle(double degrees);
     double constrainAngle() const { return m_constrain; }
 
+    /** The Rotate tool's centre of rotation, in page points — the crosshair
+     *  §13.4 draws and the drag moves. Until something moves it this is the
+     *  selection's own centre, which is what the rotate drag falls back to,
+     *  so it is a real point whenever there is a selection. §9.5's Centre,
+     *  Centre X and Centre Y are the same pivot typed instead of dragged. */
+    QPointF rotationCentre() const;
+    /** Whether the centre has been moved off the selection's own. §9.5's
+     *  Centre drop-down reads this as "Custom". */
+    bool isRotationCentreMoved() const { return m_pivotSet; }
+    /** Put the centre at @a pagePoint. @a moved false lets it go back to
+     *  following the selection, which is what the drop-down's "Centre" means
+     *  and is not the same as setting it to the centre once. */
+    void setRotationCentre(const QPointF &pagePoint, bool moved = true);
+
     /** The line and the fill the drawing tools give the next thing they draw —
      *  the stroke and fill group on §9.21–§9.24's and §9.30's bars.
      *
@@ -141,6 +155,19 @@ public:
     /** Put the mesh back to a regular grid, keeping its size. */
     bool resetWarpMesh();
     bool removeWarp();
+    /** Which control point of the mesh §9.29's Node Type, Node X and Node Y
+     *  are about. The drag sets it on the press and it stays set once the
+     *  button comes up, so the readout beside the page follows the gesture
+     *  and the typed route goes to the node the hand last touched. -1 before
+     *  anything is touched, which reads as the first node. */
+    int warpNode() const { return m_warpNode; }
+    void setWarpNode(int node);
+    /** That node's position in page points, and moving it there — the drag's
+     *  own operation, typed. Both work before there is a mesh: the position
+     *  is where a regular 2 × 2 grid would put the node, and moving it makes
+     *  that grid first, which is exactly what pressing on the object does. */
+    QPointF warpNodePosition() const;
+    bool moveWarpNode(const QPointF &pagePoint);
 
     // --- pictures (§9.16–§9.19, parity G) --------------------------------
     /** The picture the Picture tool puts into the next frame it draws, or
@@ -253,6 +280,13 @@ public:
     /** §9.31's four commands. Each is one undo entry. */
     bool addConnectionPointAt(const QPointF &page);
     bool setSelectedConnectionPoint(double x, double y, Content::PointDirection direction);
+    /** The same, on a point named outright rather than on the sub-selection.
+     *  §9.31's bar edits the first of the shape's points when none has been
+     *  clicked, and it may not reach that by *making* it the sub-selection:
+     *  that reports a selection change, which rebuilds the bar, and the bar
+     *  would be rebuilt from inside its own control's signal. */
+    bool setConnectionPointAt(const QString &objectId, int index, double x, double y,
+                              Content::PointDirection direction);
     bool deleteSelectedConnectionPoint();
     bool resetConnectionPoints();
 
@@ -886,6 +920,9 @@ private:
     /** Which shape slider, and which mesh point, is being dragged. */
     int m_dragSlider = -1;
     int m_dragMeshNode = -1;
+    /** Which mesh point the warp bar is about. Outlives the drag, which
+     *  `m_dragMeshNode` does not. */
+    int m_warpNode = -1;
 
     /** The Rotate tool's centre, in page points, and whether it has been
      *  moved off the selection's own centre. */

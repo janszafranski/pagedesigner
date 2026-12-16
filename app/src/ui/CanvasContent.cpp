@@ -355,22 +355,28 @@ bool CanvasView::addConnectionPointAt(const QPointF &page)
 bool CanvasView::setSelectedConnectionPoint(double x, double y,
                                             Content::PointDirection direction)
 {
-    if (m_pointObject.isEmpty() || m_pointIndex < 0 || !m_publication || !m_undo)
+    return setConnectionPointAt(m_pointObject, m_pointIndex, x, y, direction);
+}
+
+bool CanvasView::setConnectionPointAt(const QString &objectId, int index, double x, double y,
+                                      Content::PointDirection direction)
+{
+    if (objectId.isEmpty() || index < 0 || !m_publication || !m_undo)
         return false;
-    QVector<Content::ConnectionPoint> points =
-        m_publication->connectionPointsOf(m_pointObject);
-    if (m_pointIndex >= points.size())
+    QVector<Content::ConnectionPoint> points = m_publication->connectionPointsOf(objectId);
+    if (index >= points.size())
         return false;
-    points[m_pointIndex].x = qBound(0.0, x, 1.0);
-    points[m_pointIndex].y = qBound(0.0, y, 1.0);
-    points[m_pointIndex].direction = direction;
+    points[index].x = qBound(0.0, x, 1.0);
+    points[index].y = qBound(0.0, y, 1.0);
+    points[index].direction = direction;
     m_undo->begin();
-    if (!m_publication->setConnectionPoints(m_pointObject, points)) {
+    if (!m_publication->setConnectionPoints(objectId, points)) {
         m_undo->abandon();
         return false;
     }
     m_undo->commit(QStringLiteral("Move Connection Point"));
     m_undo->breakMerge();
+    viewport()->update();
     return true;
 }
 

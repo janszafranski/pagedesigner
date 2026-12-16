@@ -1493,11 +1493,23 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
 
     // --- §9.31 Connection Point ---
     if (rowId == QLatin1String("connection-point")) {
-        const QString object = m_canvas->pointObject();
-        const int index = m_canvas->pointIndex();
+        // Which point the three fields are about: the sub-selection when there
+        // is one, and otherwise the first of the shape's.
+        //
+        // The row's gap was reachability, not wiring. The tool draws every
+        // point of the selected shape on the page, and a shape has four from
+        // the start — yet the only way to a live field was to click one of
+        // them within six pixels, and Reset Points, which clears the
+        // sub-selection, took that away again. So three fields sat dead in
+        // front of four points the person could see.
+        const QString object =
+            m_canvas->pointObject().isEmpty() ? m_canvas->selection().value(0)
+                                              : m_canvas->pointObject();
         const QVector<Content::ConnectionPoint> points =
             object.isEmpty() ? QVector<Content::ConnectionPoint>()
                              : m_publication->connectionPointsOf(object);
+        const int index = m_canvas->pointIndex() >= 0 ? m_canvas->pointIndex()
+                                                      : (points.isEmpty() ? -1 : 0);
         const bool chosen = index >= 0 && index < points.size();
 
         if (label == QLatin1String("Point X") || label == QLatin1String("Point Y")) {
@@ -1508,18 +1520,18 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             s->setRange(0, 100);
             s->setSuffix(QStringLiteral(" %"));
             s->setValue((isX ? points.at(index).x : points.at(index).y) * 100.0);
-            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, isX] {
-                const QString object = m_canvas->pointObject();
-                const int index = m_canvas->pointIndex();
-                const QVector<Content::ConnectionPoint> now =
-                    m_publication->connectionPointsOf(object);
-                if (index < 0 || index >= now.size())
-                    return;
-                const double value = s->value() / 100.0;
-                m_canvas->setSelectedConnectionPoint(isX ? value : now.at(index).x,
-                                                     isX ? now.at(index).y : value,
-                                                     now.at(index).direction);
-            });
+            connect(s, &QDoubleSpinBox::editingFinished, this,
+                    [this, s, isX, object, index] {
+                        const QVector<Content::ConnectionPoint> now =
+                            m_publication->connectionPointsOf(object);
+                        if (index >= now.size())
+                            return;
+                        const double value = s->value() / 100.0;
+                        m_canvas->setConnectionPointAt(object, index,
+                                                       isX ? value : now.at(index).x,
+                                                       isX ? now.at(index).y : value,
+                                                       now.at(index).direction);
+                    });
             return true;
         }
         if (label == QLatin1String("Direction")) {
@@ -1529,15 +1541,13 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             for (int i = 0; i <= int(Content::PointDirection::Down); ++i)
                 c->addItem(Content::pointDirectionName(Content::PointDirection(i)), i);
             c->setCurrentIndex(int(points.at(index).direction));
-            connect(c, &QComboBox::activated, this, [this, c] {
-                const QString object = m_canvas->pointObject();
-                const int index = m_canvas->pointIndex();
+            connect(c, &QComboBox::activated, this, [this, c, object, index] {
                 const QVector<Content::ConnectionPoint> now =
                     m_publication->connectionPointsOf(object);
-                if (index < 0 || index >= now.size())
+                if (index >= now.size())
                     return;
-                m_canvas->setSelectedConnectionPoint(
-                    now.at(index).x, now.at(index).y,
+                m_canvas->setConnectionPointAt(
+                    object, index, now.at(index).x, now.at(index).y,
                     Content::PointDirection(c->currentData().toInt()));
             });
             return true;

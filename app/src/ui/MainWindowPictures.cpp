@@ -2,9 +2,13 @@
 
 #include "../Tokens.h"
 #include "../app/Collection.h"
+#include "../asset/Assets.h"
+#include "../asset/Design.h"
 #include "../pic/AiImage.h"
 #include "../pic/ImageStore.h"
 #include "../pic/PictureLibrary.h"
+#include "../pic/Texture.h"
+#include "AssetPanels.h"
 #include "CanvasView.h"
 #include "ImagesPanel.h"
 #include "PictureDialogs.h"
@@ -21,6 +25,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -848,6 +853,92 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
                     m_undo->breakMerge();
                 },
                 false);
+        if (label == QLatin1String("Photo Border")) {
+            QListWidget *list = asList();
+            if (!list)
+                return false;
+            // The installed photo-based borders, which already exist: they are
+            // `Pic::borderTextures()`, the Line panel picks from the same list,
+            // and `Ink::Border` is what an object carries. Nothing new to model
+            // — this gallery was the one surface that never reached them.
+            list->setViewMode(QListView::ListMode);
+            list->setFlow(QListView::LeftToRight);
+            list->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
+            auto *none = new QListWidgetItem(QStringLiteral("None"), list);
+            none->setData(Qt::UserRole, QString());
+            for (const Pic::Texture &border : Pic::borderTextures()) {
+                auto *item = new QListWidgetItem(border.name, list);
+                item->setToolTip(QStringLiteral("%1 — %2").arg(border.category, border.name));
+                item->setData(Qt::UserRole, border.key);
+            }
+            for (int i = 0; i < list->count(); ++i) {
+                const QString key = list->item(i)->data(Qt::UserRole).toString();
+                if (key == (picture ? picture->border.name : QString())) {
+                    list->setCurrentRow(i);
+                    break;
+                }
+            }
+            connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
+                if (!item)
+                    return;
+                const QString id = pictureTarget();
+                if (id.isEmpty()) {
+                    showHint(QStringLiteral("Select a frame, then pick a border for it."));
+                    return;
+                }
+                const PageObject *object = m_publication->object(id);
+                if (!object)
+                    return;
+                const QStringList targets = {id};
+                Ink::Border border = object->border;
+                border.name = item->data(Qt::UserRole).toString();
+                // A border being given a design needs a colour, the same rule
+                // the Line panel applies when it fills this field in.
+                if (border.isSet() && !border.colour.isSet())
+                    border.colour = Ink::Colour::cmykPercent(0, 0, 0, 100);
+                m_undo->begin();
+                if (m_publication->setObjectBorder(targets, border) > 0) {
+                    m_undo->commit(QStringLiteral("Photo Border"));
+                    m_undo->breakMerge();
+                } else {
+                    m_undo->abandon();
+                }
+            });
+            return true;
+        }
+        if (label == QLatin1String("Save as Frame Shape")) {
+            return button([this] {
+                const QString target = pictureTarget();
+                if (target.isEmpty()) {
+                    showHint(QStringLiteral("Select the frame you want to keep first."));
+                    return;
+                }
+                bool ok = false;
+                const QString name = QInputDialog::getText(
+                    this, QStringLiteral("Save as Frame Shape"), QStringLiteral("Call it:"),
+                    QLineEdit::Normal, QStringLiteral("My frame"), &ok);
+                if (!ok || name.trimmed().isEmpty())
+                    return;
+                // Kept the way every other "save this for next time" in the
+                // application keeps things — as a design in My Designs, which
+                // is machine-wide and already browsable under Picture Frames'
+                // neighbour category. A second store for frames alone would be
+                // a second thing to load, save and keep in step.
+                QString error;
+                const Asset::Design design =
+                    Asset::fromPage(m_publication, m_publication->currentPageIndex(), {target});
+                if (Asset::addToMyDesigns(name.trimmed(), design, &error).isEmpty()) {
+                    QMessageBox::warning(this, QStringLiteral("Save as Frame Shape"), error);
+                    return;
+                }
+                if (m_assetsPanel) {
+                    m_assetsPanel->showCategory(Asset::Category::MyDesigns);
+                    m_assetsPanel->refresh();
+                }
+                showHint(QStringLiteral("Kept in My Designs — it is there in every "
+                                        "publication."));
+            });
+        }
         if (label == QLatin1String("Frame Properties"))
             return button([this] {
                 PictureDialogs::frameProperties(this, m_publication, m_undo, pictureTarget());

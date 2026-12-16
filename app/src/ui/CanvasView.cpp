@@ -782,6 +782,7 @@ void CanvasView::setTool(const QString &id)
     m_dragNode = -1;
     m_dragSlider = -1;
     m_dragMeshNode = -1;
+    m_warpNode = -1;
     m_pivotSet = false;
     setFeedback(QString());
     setNodeSelection({});

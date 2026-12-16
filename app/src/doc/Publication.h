@@ -734,6 +734,12 @@ public:
     const Guide *guide(const QString &id) const;
     QString addGuide(Qt::Orientation orientation, double position);
     void moveGuide(const QString &id, double position);
+    /** Turn a guide the other way — §9.8's Orientation. The position comes
+     *  across unchanged, so a horizontal guide 100pt down the page becomes a
+     *  vertical one 100pt across it, and the objects that were snapped to it
+     *  are let go. False when there is no such guide, when it is that way
+     *  already, or when the guides are locked. */
+    bool setGuideOrientation(const QString &id, Qt::Orientation orientation);
     void setGuideSticky(const QString &id, bool sticky);
     void removeGuide(const QString &id);
     /** Copy @a ids onto page @a pageIndex, or onto the master @a masterId when
