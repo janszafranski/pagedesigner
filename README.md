@@ -636,6 +636,53 @@ default branch by construction, and would report an unpushed commit as landed.
 That is the one way this tool could be worse than not running it, so it is a
 test case rather than a comment.
 
+Both of those made the reader better at a record that was already written. They
+do nothing for a record written without the field that makes it readable, and
+most of them are. Of the 449 git work products on `done` cards, **48 rows across
+39 cards recorded a sha or a branch and no repository at all** — `url` null on
+45, `metadata.repository` absent on 47, so all five routes above came back empty
+and the audit could only answer `unresolved`, which is not a pass (JAN-682). The
+shape is always the same: an agent recorded the sha it had just committed and
+never recorded which repository it committed to. None of it was lost work. A
+`git log --all` across the local checkouts placed 54 of the 55 rows in seconds,
+and once the repository was recorded 44 of them resolved to `landed` and 8 to
+`stranded` — verdicts about the work instead of about the record. The 55th is in
+a git repository with no remote of any kind, which is the honest answer and a
+different finding.
+
+So the record is now written off the checkout, where the repository is a fact
+rather than something to remember:
+
+```sh
+tools/record-git-work-product.py --issue JAN-682 --type branch \
+    --repo /home/jan/src/graphicartist --ref jan682-widget-row
+tools/record-git-work-product.py --issue JAN-682 --type commit \
+    --repo . --ref 1a2b3c4 --dry-run
+```
+
+It reads `owner/repo` off that checkout's GitHub remote, resolves the ref to a
+full sha, and writes the repository into `externalId`, `url` **and**
+`metadata.repository` — the first three routes `parse_ref` reads. A `commit`
+records the resolved sha and never a branch name; a `branch` records
+`metadata.headCommit` as well as its name, which is the only thing left to ask
+about once the branch is deleted, and is what rescued three of JAN-682's rows.
+`POST /work-products` is Paperclip's and cannot be made to refuse a
+repository-less record, so the refusal is here: **a checkout with no GitHub
+remote gets no `branch` or `commit` record at all** (exit 64), because such a
+record is not a weaker record, it is a question nobody can be asked. Record the
+work as an `artifact` with the path in its summary instead; that claims no
+repository and is not audited as though it did. `ctest -R record-git-work-product`
+holds the two tools to one contract by round-tripping every body it writes
+through the audit's own `parse_ref`.
+
+Two record shapes from that sweep are worth naming, because both read as lost
+work and neither was. A **local filesystem path in the repo half of
+`externalId`** (`/home/jan/src/graphicartist#jan592-...`) outranks a correct
+`metadata.repository`, so the audit went and asked a remote that does not exist.
+And a **`file:///home/jan/src/...` url** is not a weaker url: `parse_ref` stops
+on a non-github url before it reads any metadata, so it defeats the rest of the
+record too.
+
 It also has to be able to ask at all. It reached GitHub only through `gh api`,
 so in a run with no managed GitHub identity every call failed and every row came
 back `undetermined` — which reads as stranded work. It read that way to an agent

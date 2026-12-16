@@ -87,10 +87,28 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-retire-test.py
                      ${CMAKE_SOURCE_DIR})
+    # The other end of the same contract. Every case above makes the audit
+    # better at reading a record; none of them helps a record that was written
+    # without the one field that makes it readable. A sweep of the 449 git work
+    # products on `done` cards found 48 rows across 39 cards that recorded a sha
+    # or a branch and no repository anywhere — `url` null on 45,
+    # `metadata.repository` absent on 47 — so all five of `parse_ref`'s routes
+    # came back empty and the cards could never pass their own gate (JAN-682).
+    # `tools/record-git-work-product.py` writes the record off the checkout the
+    # work is in, where the repository is a fact rather than something to
+    # remember, and refuses to write at all when that checkout has no GitHub
+    # remote. These are round trips: what the writer writes goes straight into
+    # the audit's `parse_ref`, so the two cannot come apart silently. Real git in
+    # a temporary directory, no network, no credentials.
+    add_test(NAME record-git-work-product
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/record-git-work-product-test.py
+                     ${CMAKE_SOURCE_DIR})
 else()
     message(STATUS
             "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
-            "merge-audit-anon, merge-audit-ladder, merge-audit-retire")
+            "merge-audit-anon, merge-audit-ladder, merge-audit-retire, "
+            "record-git-work-product")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete
