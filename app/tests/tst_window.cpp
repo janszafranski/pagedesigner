@@ -6386,9 +6386,15 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 50 of §9's 430 controls, in 15 of its 35 rows. Twenty rows are clean.
+    // 32 of §9's 430 controls, in 9 of its 35 rows. Twenty-six rows are clean.
     // These are not a backlog this case invented: each is a control the window
     // builds, shows, and then disables because nothing claimed it.
+    //
+    // Two of the 32 are the exception to that sentence, and they are marked
+    // where they appear: `guide` ▸ Space Evenly and `master-page-…` ▸ Delete
+    // Master are correctly guarded and read inert only because `visit()` above
+    // reaches those rows with one guide and one master. JAN-722 widens the
+    // visits; the guards are right and stay.
     //
     // The largest single entry in this census is gone as of JAN-629: Line
     // Colour, Line Style, Line Width, Fill and Line Ends, inert on all five
@@ -6404,6 +6410,14 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // than being re-baselined, so a control that goes dead again shows up here
     // as growth.
     //
+    // Thirteen more came off when JAN-631 landed through JAN-713, which is the
+    // largest single drop this map has taken: 45 to 32, across `rotate`,
+    // `mesh-warp`, `guide`, `pointer-one-object-selected`, `picture-frame` and
+    // `connection-point`. Five of those rows went from an entry to clean. Note
+    // that the count this comment carried before that was 50 in 15 rows while
+    // the map itself held 45 in 14 — the prose had drifted from the data, which
+    // is worth knowing when reading the history above as arithmetic.
+    //
     // Which means the one kind of growth that is *not* a regression has to be
     // named, or the next reader reads 70 becoming 74 as four controls dying.
     // It is a row being counted for the first time: §9.10 was unreachable and
@@ -6415,14 +6429,17 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // Set User Details were wired by JAN-628. Preflight Check still exists
         // only as a dialog on the File menu and is not reached from this row.
         {QStringLiteral("pages-nothing-selected"), {QStringLiteral("Preflight Check")}},
-        {QStringLiteral("pointer-one-object-selected"),
-         {QStringLiteral("Object Style"), QStringLiteral("Text Wrap")}},
+        // Object Style and Text Wrap came off when JAN-631 landed: both arm the
+        // dialog, and Object Style reaches the `applyObjectStyle()` that was
+        // already written.
+        {QStringLiteral("pointer-one-object-selected"), {}},
         {QStringLiteral("pointer-several-objects-selected"), {}},
         {QStringLiteral("lasso"), {}},
-        // §9.5's pivot: the drag on the page is built, the three controls that
-        // set the same pivot numerically are not.
-        {QStringLiteral("rotate"),
-         {QStringLiteral("Centre"), QStringLiteral("Centre X"), QStringLiteral("Centre Y")}},
+        // §9.5's pivot. The drag on the page was built and the three controls
+        // that set the same pivot numerically were not; JAN-631 gave what was a
+        // private `m_pivot` its `rotationCentre()` / `setRotationCentre()` /
+        // `isRotationCentreMoved()` accessors and wired all three.
+        {QStringLiteral("rotate"), {}},
         // §9.6 was the whole row: every control on it is one of §9.7's, which
         // *is* wired, and `wireContextControl` had a `zoom` block and no `pan`
         // one — so the same five controls were live under one tool and dead
@@ -6431,8 +6448,13 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // names came off this map for four lines of dispatch.
         {QStringLiteral("pan"), {}},
         {QStringLiteral("zoom"), {}},
-        {QStringLiteral("guide"),
-         {QStringLiteral("Orientation"), QStringLiteral("Space Evenly")}},
+        // Orientation came off with JAN-631, which added `Publication::
+        // setGuideOrientation` for it. Space Evenly stays, and it is NOT a gap:
+        // it is correctly guarded `selected.size() < 3` and reads inert only
+        // because `visit()` above reaches this row with a single guide. Fixing
+        // it means visiting the row a second time with three guides, not
+        // touching the guard — JAN-722.
+        {QStringLiteral("guide"), {QStringLiteral("Space Evenly")}},
         {QStringLiteral("artistic-text"),
          {QStringLiteral("Align"), QStringLiteral("Convert to Curves"), QStringLiteral("Fill"),
           QStringLiteral("Font"), QStringLiteral("Instant 3D"), QStringLiteral("Line Colour"),
@@ -6466,8 +6488,9 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // while doing less than the disabled control does.
         {QStringLiteral("chart"), {QStringLiteral("Chart Style")}},
         {QStringLiteral("calendar"), {}},
-        {QStringLiteral("picture-frame"),
-         {QStringLiteral("Photo Border"), QStringLiteral("Save as Frame Shape")}},
+        // Both came off with JAN-631, onto `Pic::borderTextures()` and
+        // `Publication::setObjectBorder()`, which already existed.
+        {QStringLiteral("picture-frame"), {}},
         {QStringLiteral("picture"), {}},
         {QStringLiteral("square-crop"), {}},
         {QStringLiteral("irregular-crop"), {}},
@@ -6488,14 +6511,22 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         {QStringLiteral("fill"), {}},
         {QStringLiteral("transparency"), {}},
         {QStringLiteral("shadow"), {}},
-        {QStringLiteral("mesh-warp"), {QStringLiteral("Node X"), QStringLiteral("Node Y")}},
+        // Node X and Node Y came off with JAN-631, which gave the row a node
+        // sub-selection that survives mouse-up for them to read.
+        {QStringLiteral("mesh-warp"), {}},
         // §9.30's zone B goes the same way as the drawing rows (JAN-629).
         {QStringLiteral("connector"), {}},
-        {QStringLiteral("connection-point"),
-         {QStringLiteral("Direction"), QStringLiteral("Point X"), QStringLiteral("Point Y")}},
+        // All three were wired all along and simply unreachable: the only route
+        // in was a click within six pixels, and Reset Points took it away for
+        // good. JAN-631 gave them a reachable route.
+        {QStringLiteral("connection-point"), {}},
         {QStringLiteral("hyperlink"), {}},
         {QStringLiteral("group"), {}},
         {QStringLiteral("instant-3d"), {}},
+        // Delete Master is the other one that is NOT a gap: correctly guarded
+        // `masters().size() <= 1`, and `visit()` reaches this row with a single
+        // master. Same fix as Space Evenly above — visit it with a second
+        // master, leave the guard alone (JAN-722).
         {QStringLiteral("master-page-nothing-selected-editing-a-master"),
          {QStringLiteral("Delete Master")}},
         // §9.10. Until JAN-626 this was the one row the window built never —
