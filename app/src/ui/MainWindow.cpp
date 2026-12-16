@@ -984,6 +984,20 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         connect(b, &QToolButton::clicked, this, handler);
         return true;
     };
+    // A control that stands in for one of the menus' own commands, where the
+    // whole of the handler is `trigger()`. Claimed only if the command is there
+    // and this build implements it: an id that resolves to nothing, or to a
+    // command a later phase was going to bring, leaves a button whose click
+    // runs an empty `if` — and the census would read the claim as a live
+    // control (JAN-662). §9.7's zoom buttons have always asked this; the arms
+    // that trigger a command by hand had not.
+    const auto command = [&](const char *id) {
+        const QString name = QLatin1String(id);
+        QAction *a = m_actions.value(name);
+        if (!a || !m_implemented.contains(name))
+            return false;
+        return button([a] { a->trigger(); });
+    };
     // A toggle bound to one of the canvas's view options.
     const auto optionToggle = [&](const QString &option) {
         QToolButton *b = asButton();
@@ -1011,7 +1025,13 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
     const auto charToggle = [&](std::optional<bool> Text::CharFormat::*field, bool current,
                                 const QString &what) {
         QToolButton *b = asButton();
-        if (!b || !text)
+        // The caret, not the editor. `textEditor()` is built with the canvas and
+        // is never null — `isActive()` is the thing that varies — so claiming on
+        // the editor claimed Bold, Italic and Underline on §9.9, the row a
+        // person is on *before* they have clicked into the story, and the
+        // handler below then refused every click of them. A claim has to say
+        // the control can act, not that an arm answered (JAN-662).
+        if (!b || !text || !text->isActive())
             return false;
         b->setCheckable(true);
         b->setChecked(current);
@@ -1350,10 +1370,7 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Case")) {
             if (!caret)
                 return false;
-            return button([this] {
-                if (QAction *a = m_actions.value(QStringLiteral("format.case.upper")))
-                    a->trigger();
-            });
+            return command("format.case.upper");
         }
         if (label == QLatin1String("Lock to Baseline")) {
             QToolButton *b = asButton();
@@ -1376,10 +1393,12 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Paragraph"))
             return button([this] { TextDialogs::paragraph(this, m_canvas); });
         if (label == QLatin1String("Text Styles")) {
-            return button([this] {
-                if (m_textStylesPanel)
-                    showPanel(m_textStylesPanel);
-            });
+            // The panel, asked for before the claim rather than inside the
+            // handler: a button that shows a panel that was never built is a
+            // control the census counts live and that does nothing (JAN-662).
+            if (!m_textStylesPanel)
+                return false;
+            return button([this] { showPanel(m_textStylesPanel); });
         }
         if (label == QLatin1String("Spell Check"))
             return button([this] { TextDialogs::spellCheck(this, m_canvas); });
@@ -1532,18 +1551,10 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         }
         if (label == QLatin1String("Link Frames"))
             return button([this] { linkSelectedFrames(); });
-        if (label == QLatin1String("Unlink Frame")) {
-            return button([this] {
-                if (QAction *a = m_actions.value(QStringLiteral("text.unlink-frame")))
-                    a->trigger();
-            });
-        }
-        if (label == QLatin1String("AutoFlow")) {
-            return button([this] {
-                if (QAction *a = m_actions.value(QStringLiteral("text.autoflow")))
-                    a->trigger();
-            });
-        }
+        if (label == QLatin1String("Unlink Frame"))
+            return command("text.unlink-frame");
+        if (label == QLatin1String("AutoFlow"))
+            return command("text.autoflow");
         if (label == QLatin1String("Previous Frame") || label == QLatin1String("Next Frame")) {
             const bool forward = label.startsWith(QLatin1String("Next"));
             if (!frame)
@@ -1560,12 +1571,8 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 m_canvas->beginTextEdit(target);
             });
         }
-        if (label == QLatin1String("Text Sizing")) {
-            return button([this] {
-                if (QAction *a = m_actions.value(QStringLiteral("text.fit-text")))
-                    a->trigger();
-            });
-        }
+        if (label == QLatin1String("Text Sizing"))
+            return command("text.fit-text");
         if (label == QLatin1String("Autofit Options")) {
             return button([this] {
                 TextDialogs::frameProperties(this, m_publication, m_undo, textFrameTargets());
@@ -1575,18 +1582,10 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
 
     // --- §9.9 and §9.10, Artistic Text and the path ---
     if (rowId == QLatin1String("artistic-text") || rowId == QLatin1String("path-text")) {
-        if (label == QLatin1String("Path Text")) {
-            return button([this] {
-                if (QAction *a = m_actions.value(QStringLiteral("text.path-text.top-circle")))
-                    a->trigger();
-            });
-        }
-        if (label == QLatin1String("Path - None")) {
-            return button([this] {
-                if (QAction *a = m_actions.value(QStringLiteral("text.path-text.none")))
-                    a->trigger();
-            });
-        }
+        if (label == QLatin1String("Path Text"))
+            return command("text.path-text.top-circle");
+        if (label == QLatin1String("Path - None"))
+            return command("text.path-text.none");
         if (label == QLatin1String("Path Fit")) {
             QComboBox *c = asCombo();
             if (!c || !frame)

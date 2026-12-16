@@ -148,6 +148,7 @@ private Q_SLOTS:
     void parityAsOwnNotesAreStillTrue();
     void theInertContextControlsAreTheOnesWeSaidTheyAre();
     void thePanBarNavigatesAndZoomsRatherThanSittingGreyed();
+    void aClaimedContextControlIsOneThatCanAct();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
@@ -6207,6 +6208,22 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // that second control is shown, disabled, and blamed on a phase that has
     // already shipped.
     //
+    // What a claim means, narrowed by JAN-662: the arm answering `true` is not
+    // the same statement as the control being able to act. `charToggle` claimed
+    // Bold, Italic and Underline on §9.9 because `m_canvas->textEditor()` was
+    // non-null — it always is, the editor is built with the canvas — and then
+    // its handler opened with `if (!t || !t->isActive()) return;`. §9.9 is the
+    // row a person is on *before* there is a caret, and a caret brings §9.12
+    // instead, so those three were counted live in the one state the row is
+    // ever shown in and did nothing in it. A claim now has to hold in the state
+    // that makes the row real, which is the state this case visits each row in.
+    //
+    // That is narrower than "the control has something to act on". §9.26's Fill
+    // controls are claimed with nothing selected and refuse until something is,
+    // and they stay claimed here: selecting an object rebuilds the row and they
+    // act. The failure this instrument could not see is the one no state the
+    // row is shown in can satisfy.
+    //
     // The expected lists below are allowed to be non-empty. What they may not
     // do is grow silently.
     MainWindow w;
@@ -6386,11 +6403,11 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 32 of §9's 430 controls, in 9 of its 35 rows. Twenty-six rows are clean.
+    // 35 of §9's 430 controls, in 9 of its 35 rows. Twenty-six rows are clean.
     // These are not a backlog this case invented: each is a control the window
     // builds, shows, and then disables because nothing claimed it.
     //
-    // Two of the 32 are the exception to that sentence, and they are marked
+    // Two of the 35 are the exception to that sentence, and they are marked
     // where they appear: `guide` ▸ Space Evenly and `master-page-…` ▸ Delete
     // Master are correctly guarded and read inert only because `visit()` above
     // reaches those rows with one guide and one master. JAN-722 widens the
@@ -6418,12 +6435,23 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // the map itself held 45 in 14 — the prose had drifted from the data, which
     // is worth knowing when reading the history above as arithmetic.
     //
-    // Which means the one kind of growth that is *not* a regression has to be
+    // Which means the kinds of growth that are *not* a regression have to be
     // named, or the next reader reads 70 becoming 74 as four controls dying.
-    // It is a row being counted for the first time: §9.10 was unreachable and
-    // exempt until JAN-626, and folding it in brought its four inert controls
-    // onto a map they had never been eligible for. 70 - 0 + 4 = 74, and every
-    // row of §9 is now counted, so this is the last time that can happen.
+    // The first is a row being counted for the first time: §9.10 was
+    // unreachable and exempt until JAN-626, and folding it in brought its four
+    // inert controls onto a map they had never been eligible for.
+    // 70 - 0 + 4 = 74, and every row of §9 is now counted, so that one cannot
+    // happen again.
+    //
+    // The second is a control this census was counting *wrongly*, and 32
+    // becoming 35 is the whole of it. §9.9's Bold, Italic and Underline were
+    // read as live because `charToggle` returned true on an editor that is
+    // never null, while the handler wanted a caret §9.9 is never shown with;
+    // they refused every click and were counted as working (JAN-662). The
+    // three did not die here, they stopped being miscounted, and the map is
+    // three names longer because it now says what the window does. That makes
+    // this entry a number JAN-644 can empty rather than a claim that already
+    // says the work is done — which is the point of counting at all.
     const QMap<QString, QStringList> expected = {
         // §9.1. Preflight Check alone now: Colour Scheme, Publication Scale and
         // Set User Details were wired by JAN-628. Preflight Check still exists
@@ -6455,10 +6483,17 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // it means visiting the row a second time with three guides, not
         // touching the guard — JAN-722.
         {QStringLiteral("guide"), {QStringLiteral("Space Evenly")}},
+        // Twelve, not nine (JAN-662): Bold, Italic and Underline were counted
+        // live on this row and refused every click, because the arm claimed
+        // them on an editor that is never null while the handler wanted a caret
+        // this row is never shown with. They are inert, and JAN-644 is the card
+        // that makes them act on the whole object the way X9 does.
         {QStringLiteral("artistic-text"),
-         {QStringLiteral("Align"), QStringLiteral("Convert to Curves"), QStringLiteral("Fill"),
-          QStringLiteral("Font"), QStringLiteral("Instant 3D"), QStringLiteral("Line Colour"),
-          QStringLiteral("Size"), QStringLiteral("Style"), QStringLiteral("Tracking")}},
+         {QStringLiteral("Align"), QStringLiteral("Bold"),
+          QStringLiteral("Convert to Curves"), QStringLiteral("Fill"), QStringLiteral("Font"),
+          QStringLiteral("Instant 3D"), QStringLiteral("Italic"), QStringLiteral("Line Colour"),
+          QStringLiteral("Size"), QStringLiteral("Style"), QStringLiteral("Tracking"),
+          QStringLiteral("Underline")}},
         {QStringLiteral("frame-text"),
          {QStringLiteral("Balance Columns"), QStringLiteral("Columns"),
           QStringLiteral("Convert to Table"), QStringLiteral("Frame Inset"),
@@ -6647,6 +6682,88 @@ void TestWindow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
     auto *rebuilt = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
     QVERIFY(rebuilt);
     QCOMPARE(qRound(rebuilt->value()), 4);
+}
+
+void TestWindow::aClaimedContextControlIsOneThatCanAct()
+{
+    // JAN-662. The census above counts a control wired because
+    // `wireContextControl` returned true as the row was built, and an arm can
+    // return true while its handler can never act. `charToggle` claimed §9.9's
+    // Bold, Italic and Underline on `m_canvas->textEditor()` being non-null —
+    // which it always is, the editor is built with the canvas and `isActive()`
+    // is the thing that varies — and the handler then opened with
+    // `if (!t || !t->isActive()) return;`. §9.9 is the Artistic Text tool's own
+    // row and a caret brings §9.12 instead, so those three were counted live
+    // and did nothing, in the one state the row is ever shown in.
+    //
+    // This case is the statement the census cannot make about itself: on the
+    // row that had the fault, what is claimed is what can act, in both
+    // directions.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    w.setTool(QStringLiteral("artistic-text"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("artistic-text"))->title);
+    QVERIFY(!w.canvas()->isEditingText());
+
+    // Shown and disabled, which is §4 and §5's rule for a control with nothing
+    // behind it, and counted as inert rather than claimed — so JAN-644 has a
+    // census entry to empty rather than a claim that already says it is done.
+    const QStringList inert = w.contextInertLabels(QStringLiteral("artistic-text"));
+    for (const QString &label : {QStringLiteral("Bold"), QStringLiteral("Italic"),
+                                 QStringLiteral("Underline")}) {
+        auto *b = bar->findChild<QToolButton *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(b, qPrintable(label));
+        QVERIFY2(!b->isEnabled(), qPrintable(label));
+        QVERIFY2(inert.contains(label),
+                 qPrintable(QStringLiteral("%1 is still claimed on §9.9").arg(label)));
+    }
+    // And not a blanket refusal of the row: Character opens its dialog with or
+    // without a caret, so it is claimed and live.
+    auto *character = bar->findChild<QToolButton *>(QStringLiteral("context:Character"));
+    QVERIFY(character && character->isEnabled());
+    QVERIFY(!inert.contains(QStringLiteral("Character")));
+
+    // The other direction. The same three arms claim the moment the caret makes
+    // them able to act, on the row §9.9 hands over to — and the claim means the
+    // control acts, which is what it has to mean for the census to be worth
+    // reading.
+    Doc::Publication *p = w.publication();
+    const QString frame = p->addTextFrame(QRectF(60, 60, 300, 90));
+    {
+        Text::Story story = *p->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("Claim."));
+        p->setStory(story);
+    }
+    w.setTool(QStringLiteral("pointer"));
+    w.canvas()->setSelection({frame});
+    w.canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->isEditingText());
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("text-caret-or-range-in-text"))->title);
+
+    const QStringList caretInert =
+        w.contextInertLabels(QStringLiteral("text-caret-or-range-in-text"));
+    for (const QString &label : {QStringLiteral("Bold"), QStringLiteral("Italic"),
+                                 QStringLiteral("Underline")}) {
+        auto *b = bar->findChild<QToolButton *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(b && b->isEnabled(), qPrintable(label));
+        QVERIFY2(!caretInert.contains(label), qPrintable(label));
+    }
+
+    w.canvas()->textEditor()->setSelection(
+        Text::Range(Text::Caret{0, 0}, Text::Caret{0, 5}));
+    bar->findChild<QToolButton *>(QStringLiteral("context:Bold"))->click();
+    const Text::Story *story = p->storyForFrame(frame);
+    QVERIFY(story);
+    QVERIFY(story->paragraphs.at(0).formatAt(0).bold.value_or(false));
 }
 
 void TestWindow::thePencilDrawsACurveItFits()
