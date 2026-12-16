@@ -146,6 +146,7 @@ private Q_SLOTS:
     void theStudioPanelCensusIsHonestAboutWhatItHasReached();
     void parityAsOwnNotesAreStillTrue();
     void theInertContextControlsAreTheOnesWeSaidTheyAre();
+    void thePanBarNavigatesAndZoomsRatherThanSittingGreyed();
     void theToolsRailIsTheSpecifiedRail();
     void theStudioIsTheSpecifiedStudio();
     void theStudioDocksDoNotOverlapEachOther();
@@ -6419,13 +6420,13 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // set the same pivot numerically are not.
         {QStringLiteral("rotate"),
          {QStringLiteral("Centre"), QStringLiteral("Centre X"), QStringLiteral("Centre Y")}},
-        // §9.6 is the whole row. Every control on it is one of §9.7's, which
-        // *is* wired — `wireContextControl` has a `zoom` block and no `pan`
-        // one, so the same five controls are live under one tool and dead
-        // under the other.
-        {QStringLiteral("pan"),
-         {QStringLiteral("Fit Page"), QStringLiteral("Fit Page Width"),
-          QStringLiteral("Fit Spread"), QStringLiteral("Go to Page"), QStringLiteral("Zoom")}},
+        // §9.6 was the whole row: every control on it is one of §9.7's, which
+        // *is* wired, and `wireContextControl` had a `zoom` block and no `pan`
+        // one — so the same five controls were live under one tool and dead
+        // under the other. JAN-627 widened that one condition to name both
+        // rows and wrote Go to Page, the one control that is Pan's own. Five
+        // names came off this map for four lines of dispatch.
+        {QStringLiteral("pan"), {}},
         {QStringLiteral("zoom"), {}},
         {QStringLiteral("guide"),
          {QStringLiteral("Orientation"), QStringLiteral("Space Evenly")}},
@@ -6543,6 +6544,75 @@ void TestWindow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         }
     }
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("\n"))));
+}
+
+void TestWindow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
+{
+    // JAN-627. The census above now records §9.6 as fully wired, and a claim
+    // is not a behaviour: `wireContextControl` returning true says a control
+    // *can* act, not that anything happens when it does (JAN-662). So this
+    // drives Pan's five controls on the bar and reads the result off the
+    // canvas and the publication.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    p->addPages(4);
+    p->setCurrentPageIndex(0);
+    w.setTool(QStringLiteral("pan"));
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("pan"))->title);
+
+    // Four of the five are §9.7's own controls, reached through the same
+    // block — the bug was that this row never entered it.
+    for (const QString &label : {QStringLiteral("Zoom"), QStringLiteral("Fit Page"),
+                                 QStringLiteral("Fit Page Width"),
+                                 QStringLiteral("Fit Spread"), QStringLiteral("Go to Page")}) {
+        QWidget *control = bar->findChild<QWidget *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(control, qPrintable(QStringLiteral("no %1 on the Pan bar").arg(label)));
+        QVERIFY2(control->isEnabled(),
+                 qPrintable(QStringLiteral("%1 is greyed on the Pan bar").arg(label)));
+    }
+
+    // Zoom: the combo sets the canvas's zoom, as it does on §9.7.
+    auto *zoom = bar->findChild<QComboBox *>(QStringLiteral("context:Zoom"));
+    QVERIFY(zoom);
+    zoom->setCurrentText(QStringLiteral("200%"));
+    Q_EMIT zoom->activated(zoom->currentIndex());
+    QCOMPARE(qRound(w.canvas()->zoom() * 100.0), 200);
+
+    // Fit Page: the View menu's own command, so the button carries the action.
+    auto *fitPage = bar->findChild<QToolButton *>(QStringLiteral("context:Fit Page"));
+    QVERIFY(fitPage);
+    QCOMPARE(fitPage->defaultAction(), w.action(QStringLiteral("view.fit-page")));
+    fitPage->click();
+    QVERIFY2(qRound(w.canvas()->zoom() * 100.0) != 200,
+             "Fit Page left the zoom where the combo put it");
+
+    // Go to Page is Pan's own control, and the one thing here that was never
+    // written. 1 … page count, and the page it names becomes the current one.
+    auto *goTo = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(goTo);
+    QCOMPARE(goTo->decimals(), 0);
+    QCOMPARE(qRound(goTo->minimum()), 1);
+    QCOMPARE(qRound(goTo->maximum()), p->pageCount());
+    QCOMPARE(qRound(goTo->value()), 1);
+
+    goTo->setValue(4);
+    // Queued: setting the page rebuilds the bar, which deletes the spin box
+    // that is still inside its own valueChanged.
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+
+    // And the rebuilt bar reads the new page back, rather than showing 1 for a
+    // publication that is on page 4.
+    auto *rebuilt = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(rebuilt);
+    QCOMPARE(qRound(rebuilt->value()), 4);
 }
 
 void TestWindow::thePencilDrawsACurveItFits()
