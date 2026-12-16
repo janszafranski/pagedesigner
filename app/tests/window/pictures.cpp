@@ -1,0 +1,1310 @@
+// pictures (parity G)
+//
+// One of `tst_window`'s files of row groups, a class per row: see
+// app/tests/window/WindowSuite.h for why the cases are not all in one list.
+#include "WindowTest.h"
+
+namespace {
+
+/** A picture provider on the loopback interface, so that Create with AI can be
+ *  driven end to end with no internet and no stubbed-out code path.
+ *
+ *  It answers one HTTP request with whatever bytes it was given and remembers
+ *  what was asked of it — which is how the "no accounts, no API keys" line
+ *  gets asserted rather than described: the request that went out is right
+ *  here, and there is nothing in it.
+ *
+ *  Constructing it points `Pic::Ai` at the stub and destroying it puts the
+ *  real endpoint back, so a failed assertion cannot leave the generator aimed
+ *  at a dead port for the rest of the run. */
+class StubProvider
+{
+public:
+    explicit StubProvider(const QByteArray &body)
+        : m_body(body)
+    {
+        m_listening = m_server.listen(QHostAddress::LocalHost, 0);
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
+            QTcpSocket *socket = m_server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                m_request += socket->readAll();
+                if (!m_request.contains("\r\n\r\n"))
+                    return;
+                socket->write("HTTP/1.1 " + m_status + "\r\nContent-Type: " + m_type
+                              + "\r\nContent-Length: "
+                              + QByteArray::number(m_body.size())
+                              + "\r\nConnection: close\r\n\r\n" + m_body);
+                socket->flush();
+                socket->disconnectFromHost();
+            });
+            QObject::connect(socket, &QTcpSocket::disconnected, socket,
+                             &QObject::deleteLater);
+        });
+        Pic::Ai::setEndpoint(endpoint());
+    }
+    ~StubProvider() { Pic::Ai::setEndpoint(QString()); }
+
+    StubProvider(const StubProvider &) = delete;
+    StubProvider &operator=(const StubProvider &) = delete;
+
+    bool isListening() const { return m_listening; }
+    QString endpoint() const
+    {
+        return QStringLiteral("http://127.0.0.1:%1/prompt/").arg(m_server.serverPort());
+    }
+    /** Everything the client sent, headers and all. */
+    QString request() const { return QString::fromUtf8(m_request); }
+    /** The request line's path, still percent-encoded. */
+    QString path() const
+    {
+        const QString line = request().section(QStringLiteral("\r\n"), 0, 0);
+        return line.section(QLatin1Char(' '), 1, 1);
+    }
+    void forget() { m_request.clear(); }
+    /** What the next request gets. A generator that answered with the same
+     *  bytes twice would make "replace this picture" a no-op, and the undo
+     *  stack — which compares documents — would rightly record nothing. */
+    void setBody(const QByteArray &body) { m_body = body; }
+    /** Answer the next request the way the live free endpoint refuses one. */
+    void setRefusal(const QByteArray &status, const QByteArray &body)
+    {
+        m_status = status;
+        m_type = "application/json; charset=utf-8";
+        m_body = body;
+    }
+
+private:
+    QTcpServer m_server;
+    QByteArray m_status = "200 OK";
+    QByteArray m_type = "image/png";
+    QByteArray m_body;
+    QByteArray m_request;
+    bool m_listening = false;
+};
+
+/** Within @a slack on every channel. Embedding an opaque picture stores it as
+ *  a JPEG (`pic/ImageStore.h`), so a flat colour comes back a shade or two off
+ *  and an exact comparison would be asserting that the embedder is lossless,
+ *  which it is deliberately not. */
+bool closeTo(const QColor &a, const QColor &b, int slack = 8)
+{
+    return qAbs(a.red() - b.red()) <= slack && qAbs(a.green() - b.green()) <= slack
+        && qAbs(a.blue() - b.blue()) <= slack;
+}
+
+/** A @a side × @a side PNG of one flat colour, as the bytes a provider would
+ *  answer with. */
+QByteArray flatPng(const QColor &colour, int side = 256)
+{
+    QImage image(side, side, QImage::Format_RGB32);
+    image.fill(colour);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return png;
+}
+
+} // namespace
+
+// §9.16, §9.17: the picture tools and their rows
+class PictureToolRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theToolsRailOffersThePictureTools();
+    void theContextToolbarSwapsToThePictureBars();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureToolRow, "pictures/PictureToolRow", 1310, 2);
+
+void PictureToolRow::theToolsRailOffersThePictureTools()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // The four slots §7.1 lists between the Table and the Pencil.
+    for (const QString &id : {QStringLiteral("picture-frame"), QStringLiteral("picture"),
+                              QStringLiteral("square-crop"), QStringLiteral("qr-code")}) {
+        QToolButton *b = railButton(&w, id);
+        QVERIFY2(b, qPrintable(id));
+        QVERIFY2(b->isEnabled(), qPrintable(id));
+    }
+
+    // All fourteen frame shapes are live, because they are one tool drawing a
+    // different outline — the same arrangement the 24 Smart Shapes have.
+    const UiSpec::ToolSlot *slot = UiSpec::slotForTool(QStringLiteral("picture-frame"));
+    QVERIFY(slot);
+    QCOMPARE(slot->members.size(), 14);
+    for (const UiSpec::ToolMember &member : slot->members) {
+        QVERIFY2(Pic::frameShape(member.id), qPrintable(member.id));
+        chooseTool(&w, member.id);
+        QCOMPARE(w.canvas()->tool(), QStringLiteral("picture-frame"));
+        QCOMPARE(w.canvas()->frameShape(), member.id);
+    }
+
+    // And the two crop tools, which share a slot.
+    chooseTool(&w, QStringLiteral("irregular-crop"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("irregular-crop"));
+    chooseTool(&w, QStringLiteral("square-crop"));
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("square-crop"));
+}
+
+void PictureToolRow::theContextToolbarSwapsToThePictureBars()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString path = testPicture(QStringLiteral("bar.png"));
+    QVERIFY(!path.isEmpty());
+
+    const auto barTitle = [&w] {
+        for (QToolBar *bar : w.findChildren<QToolBar *>())
+            if (bar->objectName() == QLatin1String("contextToolbar"))
+                return bar->windowTitle();
+        return QString();
+    };
+
+    // An empty frame is §9.16's bar and a filled one is §9.17's. That is X9's
+    // own behaviour and the reason an empty frame does not need a type of its
+    // own in the model.
+    const QString frame = scene.pictureFrame(QRectF(60, 60, 200, 140));
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Picture Frame"));
+
+    const QString filled = scene.picture(path, QRectF(60, 300, 200, 100));
+    QVERIFY(!filled.isEmpty());
+    w.canvas()->setSelection({filled});
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("Picture"));
+
+    const QString code = scene.qrCode(QRectF(300, 60, 96, 96),
+                                      QStringLiteral("https://example.com"));
+    w.canvas()->setSelection({code});
+    QApplication::processEvents();
+    QCOMPARE(barTitle(), QStringLiteral("QR Code"));
+
+    // A modal tool wins over the selection (§8.1's first rule).
+    w.canvas()->setSelection({filled});
+    chooseTool(&w, QStringLiteral("square-crop"));
+    QCOMPARE(barTitle(), QStringLiteral("Square Crop"));
+    chooseTool(&w, QStringLiteral("irregular-crop"));
+    QCOMPARE(barTitle(), QStringLiteral("Irregular Crop"));
+
+    // And every control on the five bars is either wired or honestly disabled.
+    for (const QString &row : {QStringLiteral("picture-frame"), QStringLiteral("picture"),
+                               QStringLiteral("square-crop"),
+                               QStringLiteral("irregular-crop"), QStringLiteral("qr-code")}) {
+        const UiSpec::ContextToolbar *spec = UiSpec::contextToolbarFor(row);
+        QVERIFY2(spec, qPrintable(row));
+        QVERIFY2(!spec->controls.isEmpty(), qPrintable(row));
+    }
+}
+
+// a frame, drawn and then filled
+class PictureFrameRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aPictureFrameIsDrawnAndThenFilled();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureFrameRow, "pictures/PictureFrameRow", 1320, 1);
+
+void PictureFrameRow::aPictureFrameIsDrawnAndThenFilled()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("drawn.png"), 400, 200);
+    QVERIFY(!path.isEmpty());
+
+    // At 100%, because this test ends on a resolution figure and a drag is
+    // rounded to whole viewport pixels: at the fit-the-page zoom a 200 × 150
+    // point drag arrives as 200.09 × 151.01, and that fraction over the height
+    // is enough to move the dpi readout off the threshold the assertion is
+    // about. One-to-one makes the frame the size the comments below claim.
+    w.canvas()->zoomActualSize();
+    QCOMPARE(w.canvas()->zoom(), 1.0);
+
+    // Drawn with the Picture Frame tool, in the diamond shape, as a drag on
+    // the canvas.
+    chooseTool(&w, QStringLiteral("diamond-frame"));
+    dragOnCanvas(w.canvas(), QPointF(80, 80), QPointF(280, 230));
+    QApplication::processEvents();
+
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject frame = w.publication()->objects().first();
+    QCOMPARE(frame.type, ObjectType::Picture);
+    QVERIFY(frame.isEmptyPictureFrame());
+    QCOMPARE(frame.shapeId, QStringLiteral("diamond"));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Draw Picture Frame"));
+    // The tool went back to the Pointer, as every creation tool does.
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+
+    // Now the picture goes in, through the same operation §9.16's Insert
+    // Picture button and a drop both use.
+    const QRectF box = frame.box;
+    w.undoStack()->clear();
+    QString error;
+    w.undoStack()->begin();
+    QVERIFY2(w.publication()->setPictureSource(frame.id, path, false, &error),
+             qPrintable(error));
+    w.undoStack()->commit(QStringLiteral("Place Picture"));
+
+    const PageObject *filled = w.publication()->object(frame.id);
+    QVERIFY(filled);
+    QVERIFY(!filled->isEmptyPictureFrame());
+    // The frame kept its size and its shape: dropping a picture into a frame
+    // does not reshape the frame.
+    QCOMPARE(filled->box, box);
+    QCOMPARE(filled->shapeId, QStringLiteral("diamond"));
+    QCOMPARE(filled->picture.pixelWidth, 400);
+    QVERIFY(!Doc::pictureImage(w.publication(), *filled).isNull());
+
+    // And the diamond really clips it: the middle of the frame is picture and
+    // the top-left corner is not.
+    const QPainterPath outline = filled->outline();
+    QVERIFY(outline.contains(box.center()));
+    QVERIFY(!outline.contains(box.topLeft() + QPointF(3, 3)));
+
+    // The resolution readout is the number that decides whether it will print:
+    // 400 pixels over 200 points is 144 dpi, which §9.17 calls low.
+    w.canvas()->setSelection({frame.id});
+    // The picture is 400 × 200 pixels and declares 96 dpi, so it is 300 × 150
+    // points at its own size; filling a 200 × 150 frame scales it to 300 × 150
+    // again, which is 96 dpi — exactly the threshold §9.17 calls a problem
+    // rather than a warning.
+    QCOMPARE(qRound(w.canvas()->pictureDpi()), 96);
+}
+
+// §9.18, §9.19: the two crops and the pan within the frame
+class PictureCropRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theSquareCropToolCropsTheFrameAndThenTheContent();
+    void panWithinFrameMovesThePictureAndNotTheFrame();
+    void theIrregularCropTakesAShapeAndItsNodesDrag();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureCropRow, "pictures/PictureCropRow", 1330, 3);
+
+void PictureCropRow::theSquareCropToolCropsTheFrameAndThenTheContent()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("crop.png"), 400, 400);
+    QVERIFY(!path.isEmpty());
+
+    // A square picture in a wide frame, filling it: 100 points of it falls
+    // off the top and the bottom before anything is cropped by hand.
+    const QString id = scene.picture(path, QRectF(100, 100, 400, 200));
+    QVERIFY(!id.isEmpty());
+    PageObject wide = *w.publication()->object(id);
+    wide.box = QRectF(100, 100, 400, 200);
+    w.publication()->updateObject(wide);
+    w.canvas()->setSelection({id});
+
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::TopEdge)), 100);
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::LeftEdge)), 0);
+
+    // --- Crop Frame: the frame's edge comes in and the picture stays where it
+    //     is on the page. That compensation is the whole difference between
+    //     cropping and resizing.
+    chooseTool(&w, QStringLiteral("square-crop"));
+    w.canvas()->setCropMode(CanvasView::CropMode::Frame);
+    const QRectF contentBefore = w.publication()->object(id)->contentRect(
+        Doc::pictureNaturalSize(w.publication(), *w.publication()->object(id)));
+    w.undoStack()->clear();
+    // The left-hand middle handle, dragged 60 points to the right.
+    dragOnCanvas(w.canvas(), QPointF(100, 200), QPointF(160, 200));
+    QApplication::processEvents();
+
+    const PageObject *cropped = w.publication()->object(id);
+    QVERIFY(cropped);
+    QCOMPARE(qRound(cropped->box.left()), 160);
+    QCOMPARE(qRound(cropped->box.width()), 340);
+    const QRectF contentAfter =
+        cropped->contentRect(Doc::pictureNaturalSize(w.publication(), *cropped));
+    QVERIFY2(qAbs(contentAfter.left() - contentBefore.left()) < 1.5,
+             "Crop Frame has to leave the picture where it was on the page");
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::LeftEdge)), 60);
+    QVERIFY(w.undoStack()->count() >= 1);
+
+    // --- the four Crop boxes are a view of the same numbers, not a second
+    //     copy of them.
+    QVERIFY(w.canvas()->setCropAmount(Qt::TopEdge, 140));
+    QCOMPARE(qRound(w.canvas()->cropAmount(Qt::TopEdge)), 140);
+
+    // --- Crop Content: the frame stays and the content is scaled inside it.
+    const QRectF frameBefore = w.publication()->object(id)->box;  // by value
+    const double zoomBefore = w.publication()->object(id)->picture.zoom;
+    w.canvas()->setCropMode(CanvasView::CropMode::Content);
+    dragOnCanvas(w.canvas(), frameBefore.bottomRight(),
+                 frameBefore.bottomRight() + QPointF(70, 40));
+    QApplication::processEvents();
+    const PageObject *zoomed = w.publication()->object(id);
+    QCOMPARE(zoomed->box, frameBefore);
+    QVERIFY2(zoomed->picture.zoom > zoomBefore,
+             "Crop Content has to change the content and not the frame");
+
+    // --- and Remove Crop puts it all back.
+    QVERIFY(w.canvas()->removeCrop());
+    const PageObject *plain = w.publication()->object(id);
+    QCOMPARE(plain->picture.zoom, 1.0);
+    QCOMPARE(plain->picture.pan, QPointF(0, 0));
+    QVERIFY(plain->clip.isEmpty());
+}
+
+void PictureCropRow::panWithinFrameMovesThePictureAndNotTheFrame()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("pan.png"), 400, 400);
+    const QString id = scene.picture(path, QRectF(100, 100, 300, 150));
+    QVERIFY(!id.isEmpty());
+    PageObject wide = *w.publication()->object(id);
+    wide.box = QRectF(100, 100, 300, 150);
+    w.publication()->updateObject(wide);
+    w.canvas()->setSelection({id});
+
+    // With Pan Within Frame off, a drag inside the picture moves the object —
+    // which is the behaviour that makes the toggle necessary rather than
+    // optional.
+    QVERIFY(!w.canvas()->panWithinFrame());
+
+    // The drag the helper can actually perform, which is not quite the one
+    // asked for. `dragOnCanvas()` quantises both ends to whole device pixels —
+    // as a real mouse does — so what the object sees is the *pixel* delta
+    // converted back to page units, and that differs from the 30 asked for by
+    // up to one pixel's worth.
+    //
+    // This was written as a literal 130 and passed only because the opening
+    // zoom happened to round it that way. JAN-509's fit correction changes the
+    // opening zoom, the quantisation lands the other side, and it read 131 —
+    // a failure that says nothing about panning. Derived from the same
+    // conversion the drag uses, the case measures the pan and not the zoom,
+    // and it stays exact rather than gaining a tolerance that would hide a
+    // real one-unit drift. Taken before the drag, because panning scrolls.
+    const double perPx = w.canvas()->toViewport(QPointF(201, 170)).x()
+                       - w.canvas()->toViewport(QPointF(200, 170)).x();
+    QVERIFY(perPx > 0);
+    const double pixels = w.canvas()->toViewport(QPointF(230, 170)).toPoint().x()
+                        - w.canvas()->toViewport(QPointF(200, 170)).toPoint().x();
+    const double expected = 100.0 + pixels / perPx;
+
+    dragOnCanvas(w.canvas(), QPointF(200, 170), QPointF(230, 170));
+    QApplication::processEvents();
+    QCOMPARE(qRound(w.publication()->object(id)->box.left()), qRound(expected));
+
+    // With it on, the same drag moves the picture inside the frame instead.
+    w.canvas()->setPanWithinFrame(true);
+    const QRectF box = w.publication()->object(id)->box;
+    w.undoStack()->clear();
+    dragOnCanvas(w.canvas(), QPointF(230, 170), QPointF(230, 140));
+    QApplication::processEvents();
+
+    const PageObject *panned = w.publication()->object(id);
+    QCOMPARE(panned->box, box);
+    QVERIFY2(!panned->picture.pan.isNull(), "Pan Within Frame has to pan the picture");
+    QVERIFY(w.undoStack()->count() >= 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Pan Picture"));
+
+    // And it cannot be panned off its own frame: a filling picture has slack
+    // and no more.
+    QVERIFY(w.canvas()->editPicture([](Pic::Settings &s) { s.pan = QPointF(0, -5000); },
+                                    QStringLiteral("Pan Picture")));
+    const QSizeF natural =
+        Doc::pictureNaturalSize(w.publication(), *w.publication()->object(id));
+    const QRectF content = w.publication()->object(id)->contentRect(natural);
+    QVERIFY2(content.bottom() >= box.bottom() - 1.0,
+             "a filling picture must not be draggable off its frame");
+}
+
+void PictureCropRow::theIrregularCropTakesAShapeAndItsNodesDrag()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("irregular.png"), 400, 400);
+    const QString id = scene.picture(path, QRectF(100, 100, 200, 200));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    chooseTool(&w, QStringLiteral("irregular-crop"));
+
+    // §9.19's Outline Preset: the crop outline takes a Smart Shape.
+    QVERIFY(w.canvas()->setCropOutline(QStringLiteral("ellipse")));
+    const PageObject *cropped = w.publication()->object(id);
+    QVERIFY(!cropped->clip.isEmpty());
+    const QPainterPath outline = cropped->outline();
+    QVERIFY(outline.contains(cropped->box.center()));
+    QVERIFY2(!outline.contains(cropped->box.topLeft() + QPointF(4, 4)),
+             "an ellipse crop has to cut the corners off");
+
+    // A node of it drags, which is what makes it irregular rather than a
+    // second gallery of shapes.
+    const int nodes = cropped->clip.nodeCount();
+    QVERIFY(nodes >= 4);
+    // By value, not through the pointer: updateObject() may move the page's
+    // object vector, and a pointer into it does not survive the drag.
+    const QPointF was = cropped->clip.node(0)->point;
+    const QPointF node = cropped->box.topLeft() + was;
+    w.undoStack()->clear();
+    dragOnCanvas(w.canvas(), node, node + QPointF(-25, -25));
+    QApplication::processEvents();
+    const PageObject *dragged = w.publication()->object(id);
+    QCOMPARE(dragged->clip.nodeCount(), nodes);
+    QVERIFY2(dragged->clip.node(0)->point != was, "dragging a crop node has to move it");
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Crop Outline"));
+
+    // Copy to Wrap Outline is the one operation that deliberately links the
+    // crop outline and the wrap outline — which are otherwise separate things
+    // (parity E).
+    QVERIFY(dragged->wrap.outline.isEmpty());
+    QVERIFY(w.canvas()->copyCropToWrapOutline());
+    const PageObject *wrapped = w.publication()->object(id);
+    QVERIFY(!wrapped->wrap.outline.isEmpty());
+    QVERIFY(wrapped->wrap.isOn());
+    // Still two separate curves afterwards: changing one does not change the
+    // other.
+    QVERIFY(w.canvas()->setCropOutline(QStringLiteral("rectangle")));
+    QVERIFY(!w.publication()->object(id)->wrap.outline.isEmpty());
+}
+
+// §9.20: the QR code
+class QrCodeRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aQrCodeDrawsItsOwnModulesOnThePage();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(QrCodeRow, "pictures/QrCodeRow", 1340, 1);
+
+void QrCodeRow::aQrCodeDrawsItsOwnModulesOnThePage()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString id = scene.qrCode(QRectF(100, 100, 120, 120),
+                                    QStringLiteral("https://example.com/pagedesigner"));
+    const PageObject *code = w.publication()->object(id);
+    QVERIFY(code);
+    QCOMPARE(code->type, ObjectType::QrCode);
+    const Pic::QrCode encoded = code->qr.code();
+    QVERIFY(encoded.isValid());
+
+    // Drawn, not placed: the modules come out of the content, so the object is
+    // as editable as a paragraph and as sharp as the page.
+    QImage image(240, 240, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    QPainter p(&image);
+    Render::Options options;
+    options.scale = 2.0;
+    options.origin = -code->box.topLeft() * 2.0;
+    options.frameEdges = false;
+    Render::paintObject(p, w.publication(), *code, options);
+    p.end();
+
+    int dark = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (qGray(image.pixel(x, y)) < 100)
+                ++dark;
+    // Somewhere between a fifth and three fifths of a QR code is dark; a
+    // blank square and a solid one both fail this.
+    QVERIFY2(dark > image.width() * image.height() / 5, qPrintable(QString::number(dark)));
+    QVERIFY2(dark < image.width() * image.height() * 3 / 5, qPrintable(QString::number(dark)));
+
+    // Changing what it says changes the symbol.
+    Pic::QrSettings other = code->qr;
+    other.content.fields.insert(QStringLiteral("Address"), QStringLiteral("example.org"));
+    QString error;
+    QVERIFY2(w.publication()->setQrSettings(id, other, &error), qPrintable(error));
+    const Pic::QrCode again = w.publication()->object(id)->qr.code();
+    QVERIFY(again.isValid());
+    QVERIFY(again.modules != encoded.modules || again.size != encoded.size);
+
+    // And a code that cannot be encoded is refused rather than drawn blank.
+    Pic::QrSettings huge = other;
+    huge.content.type = Pic::QrType::PlainText;
+    huge.content.fields.insert(QStringLiteral("Text"), QString(4000, QLatin1Char('x')));
+    QVERIFY(!w.publication()->setQrSettings(id, huge, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+// the Images panel and its report
+class ImagesPanelRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theImagesPanelAndItsReportSayWhatWillGoWrong();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(ImagesPanelRow, "pictures/ImagesPanelRow", 1350, 1);
+
+void ImagesPanelRow::theImagesPanelAndItsReportSayWhatWillGoWrong()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *panel = w.findChild<ImagesPanel *>(QStringLiteral("panel:images"));
+    QVERIFY2(panel, "§11.3's Images panel has to be in the Studio");
+
+    const QString good = testPicture(QStringLiteral("good.png"), 600, 600);
+    const QString doomed = m_dir.filePath(QStringLiteral("doomed-panel.png"));
+    QVERIFY(QImage(good).save(doomed));
+
+    QVERIFY(!scene.picture(good, QRectF(60, 60, 144, 144)).isEmpty());
+    const QString gone = scene.picture(doomed, QRectF(60, 240, 144, 144));
+    QVERIFY(!gone.isEmpty());
+    const QString embedded = w.publication()->placePicture(QRectF(60, 420, 144, 144), good,
+                                                           true);
+    QVERIFY(!embedded.isEmpty());
+    scene.pictureFrame(QRectF(260, 60, 120, 120));
+    QVERIFY(QFile::remove(doomed));
+
+    panel->refresh();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 4);
+
+    // The Show segment narrows it, which is the point of having one. The three
+    // segments are one specified control and so carry one census name
+    // (JAN-632); a segment is picked by its face, as a person picks it.
+    const auto showSegment = [panel](const QString &text) -> QToolButton * {
+        const auto segments =
+            panel->findChildren<QToolButton *>(QStringLiteral("panel:images:Show"));
+        for (QToolButton *segment : segments)
+            if (segment->text() == text)
+                return segment;
+        return nullptr;
+    };
+    auto *linked = showSegment(QStringLiteral("Linked"));
+    QVERIFY(linked);
+    linked->click();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 2); // the embedded one and the empty frame drop out
+    auto *all = showSegment(QStringLiteral("All"));
+    QVERIFY(all);
+    all->click();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 4);
+
+    // And the filter, which is the other half of finding one picture in a
+    // hundred-page job.
+    auto *filter = panel->findChild<QLineEdit *>(QStringLiteral("imagesFilter"));
+    QVERIFY(filter);
+    filter->setText(QStringLiteral("good"));
+    panel->refresh();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 1);
+    filter->clear();
+    panel->refresh();
+
+    // The report is parity G's "embedded/linked report", and it is a list of
+    // the things that will go wrong at the printer rather than a list of
+    // pictures.
+    const QString report = panel->report();
+    QVERIFY2(report.contains(QStringLiteral("4 pictures")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("1 embedded")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("1 empty frame")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("missing")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("doomed-panel.png")), qPrintable(report));
+    // 600 pixels over 144 points is 300 dpi, so nothing is flagged as coarse.
+    QVERIFY2(report.contains(QStringLiteral("300 dpi placed")), qPrintable(report));
+
+    // Go to Picture turns to the page and selects it.
+    QSignalSpy spy(panel, &ImagesPanel::goToObject);
+    w.goToObject(gone, 0);
+    QCOMPARE(w.canvas()->selection(), QStringList{gone});
+}
+
+// the picture dialogs, one undo entry each
+class PictureDialogRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theFourPictureDialogsAreOneUndoEntryEach();
+    void aPictureEditedElsewhereComesBackAsOneUndoEntry();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureDialogRow, "pictures/PictureDialogRow", 1360, 2);
+
+void PictureDialogRow::theFourPictureDialogsAreOneUndoEntryEach()
+{
+    // The same bar as every other operation, for the four modal windows §14
+    // gives a picture: one named undo entry, an undo that restores the
+    // publication byte for byte, and a redo that reapplies it. Driven from a
+    // timer, the way theModalObjectDialogsAreOneUndoEntryEach drives its two,
+    // because a window waiting on exec() never returns to the test.
+    struct Dialog
+    {
+        const char *action;
+        const char *name;
+        const char *entry;
+        std::function<void(QDialog *)> fill;
+    };
+    const Dialog dialogs[] = {
+        {"edit.edit-in-cutout", "cutoutDialog", "Cutout",
+         [](QDialog *d) {
+             auto *mode = d->findChild<QComboBox *>(QStringLiteral("cutoutMode"));
+             auto *tolerance = d->findChild<QSlider *>(QStringLiteral("cutoutTolerance"));
+             QVERIFY(mode && tolerance);
+             mode->setCurrentIndex(0); // a uniform background
+             tolerance->setValue(40);
+         }},
+        {"edit.edit-in-photo-filters", "photoFiltersDialog", "Photo Filters",
+         [](QDialog *d) {
+             auto *catalogue = d->findChild<QListWidget *>(QStringLiteral("filterCatalogue"));
+             auto *add = d->findChild<QPushButton *>(QStringLiteral("filterAdd"));
+             QVERIFY(catalogue && add);
+             QVERIFY(catalogue->count() > 0);
+             catalogue->setCurrentRow(0); // Brightness, the first Adjustment
+             add->click();
+             auto *value = d->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"));
+             QVERIFY2(value, "the parameter form is built from the filter table");
+             value->setValue(0.4);
+         }},
+    };
+
+    const QString path = testPicture(QStringLiteral("dialogs.png"), 200, 200);
+    QVERIFY(!path.isEmpty());
+
+    for (const Dialog &one : dialogs) {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString action = QLatin1String(one.action);
+        QVERIFY2(w.action(action), one.action);
+        QVERIFY2(w.isImplemented(action), one.action);
+
+        const QString id = scene.picture(path, QRectF(100, 100, 144, 144));
+        QVERIFY(!id.isEmpty());
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QLatin1String(one.name));
+            QVERIFY(dialog);
+            one.fill(dialog);
+            opened = true;
+            dialog->accept();
+        });
+        w.action(action)->trigger();
+        QApplication::processEvents();
+
+        QVERIFY2(opened, qPrintable(QStringLiteral("%1 never opened its dialog").arg(action)));
+        const QJsonObject after = w.publication()->toJson();
+        QVERIFY2(after != before, qPrintable(QStringLiteral("%1 changed nothing").arg(action)));
+        QVERIFY2(w.undoStack()->count() == 1,
+                 qPrintable(QStringLiteral("%1 pushed %2 undo entries, not one")
+                                .arg(action)
+                                .arg(w.undoStack()->count())));
+        QCOMPARE(w.undoStack()->undoText(), QLatin1String(one.entry));
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+        w.undoStack()->redo();
+        QVERIFY(w.publication()->toJson() == after);
+    }
+
+    // §14.7 and §14.17 are driven the same way, from the controls that open
+    // them rather than from a menu item — §14.7 from the Picture Frame bar's
+    // Frame Properties button and §14.17 from the QR Code bar's Edit Content.
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString id = scene.picture(path, QRectF(100, 100, 200, 120));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog =
+                w.findChild<QDialog *>(QStringLiteral("pictureFramePropertiesDialog"));
+            QVERIFY(dialog);
+            auto *scaling = dialog->findChild<QComboBox *>(QStringLiteral("frameScaling"));
+            auto *zoom = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("frameZoom"));
+            auto *resolution = dialog->findChild<QLabel *>(QStringLiteral("frameResolution"));
+            QVERIFY(scaling && zoom && resolution);
+            QVERIFY2(resolution->text().contains(QStringLiteral("dpi")),
+                     "the one number a person cannot work out for themselves");
+            scaling->setCurrentIndex(0); // Scale to Minimum
+            zoom->setValue(150);
+            opened = true;
+            dialog->accept();
+        });
+        QVERIFY(PictureDialogs::frameProperties(&w, w.publication(), w.undoStack(), id)
+                || !opened);
+        QApplication::processEvents();
+        QVERIFY(opened);
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Picture Frame Properties"));
+        const PageObject *object = w.publication()->object(id);
+        QCOMPARE(object->picture.fit, Pic::Fit::ScaleToMinimum);
+        QCOMPARE(object->picture.zoom, 1.5);
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+    }
+
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const QString id = scene.qrCode(QRectF(100, 100, 96, 96), QStringLiteral("example.com"));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+        w.undoStack()->clear();
+        const QJsonObject before = w.publication()->toJson();
+
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("qrCodeContentDialog"));
+            QVERIFY(dialog);
+            auto *type = dialog->findChild<QComboBox *>(QStringLiteral("qrType"));
+            auto *status = dialog->findChild<QLabel *>(QStringLiteral("qrStatus"));
+            QVERIFY(type && status);
+            QVERIFY2(status->text().contains(QStringLiteral("Version")), qPrintable(status->text()));
+            // Switch to Email, which has three fields rather than one — so the
+            // form has to be rebuilt from QrContent's own field list.
+            type->setCurrentIndex(type->findData(int(Pic::QrType::Email)));
+            QApplication::processEvents();
+            auto *address = dialog->findChild<QLineEdit *>(QStringLiteral("qrField0"));
+            auto *subject = dialog->findChild<QLineEdit *>(QStringLiteral("qrField1"));
+            QVERIFY2(address && subject, "Email has an address, a subject and a message");
+            address->setText(QStringLiteral("jan@example.com"));
+            subject->setText(QStringLiteral("Hello"));
+            opened = true;
+            dialog->accept();
+        });
+        PictureDialogs::qrContent(&w, w.publication(), w.undoStack(), id);
+        QApplication::processEvents();
+        QVERIFY(opened);
+        const PageObject *code = w.publication()->object(id);
+        QCOMPARE(code->qr.content.type, Pic::QrType::Email);
+        QVERIFY(code->qr.content.encoded().startsWith(QStringLiteral("mailto:jan@example.com")));
+        QVERIFY(code->qr.code().isValid());
+        QVERIFY(w.publication()->toJson() != before);
+    }
+}
+
+void PictureDialogRow::aPictureEditedElsewhereComesBackAsOneUndoEntry()
+{
+    // Edit in PAINTcanvas — audit gap G8 — driven at the operation rather than
+    // at the button, because the window's own route starts another application
+    // and a test suite must not. What is worth pinning is what happens to the
+    // document: one named undo entry, the pan and zoom kept, and an embedded
+    // picture that comes back embedded instead of leaving the publication
+    // linked to a file in a temporary folder.
+    const QString action = QStringLiteral("edit.edit-in-paintcanvas");
+    const QString linkedPath = testPicture(QStringLiteral("edit-linked.png"), 200, 200);
+    QVERIFY(!linkedPath.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // It is in the menu, it is wired, and it asks for a picture first — the
+    // same three things §9.17's other two Edit-in items are held to.
+    QVERIFY2(w.action(action), "Edit ▸ Edit in PAINTcanvas… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY(!w.action(action)->isEnabled());
+
+    const QString linked = scene.picture(linkedPath, QRectF(100, 100, 144, 144));
+    QVERIFY(!linked.isEmpty());
+    w.canvas()->setSelection({linked});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+
+    // A pan and a zoom, so that what the round trip must not throw away is on
+    // the object before it goes out.
+    {
+        PageObject edited = *w.publication()->object(linked);
+        edited.picture.zoom = 1.4;
+        edited.picture.pan = QPointF(6, -4);
+        w.publication()->updateObject(edited);
+    }
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    // The editor saves: a different picture, at the same path, at a new size.
+    QImage repainted(300, 300, QImage::Format_ARGB32);
+    repainted.fill(QColor(12, 34, 56));
+    QVERIFY(repainted.save(linkedPath));
+
+    QVERIFY(w.reimportEditedPicture(linked, linkedPath, false));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *after = w.publication()->object(linked);
+    QVERIFY(after);
+    QCOMPARE(after->picture.pixelWidth, 300);
+    QCOMPARE(after->picture.pixelHeight, 300);
+    QVERIFY(!after->picture.isEmbedded());
+    QCOMPARE(after->picture.zoom, 1.4);
+    QCOMPARE(after->picture.pan, QPointF(6, -4));
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+
+    // An embedded picture goes out to a file and comes back **embedded**: the
+    // publication keeps the bytes, and `source` is an asset key and not the
+    // courier's path.
+    const QString embeddedPath = testPicture(QStringLiteral("edit-embedded.png"), 160, 160);
+    QVERIFY(!embeddedPath.isEmpty());
+    const QString embedded =
+        w.publication()->placePicture(QRectF(320, 320, 120, 120), embeddedPath, true);
+    QVERIFY(!embedded.isEmpty());
+    QVERIFY(w.publication()->object(embedded)->picture.isEmbedded());
+    w.undoStack()->clear();
+
+    const QString courier = m_dir.filePath(QStringLiteral("edit-courier.png"));
+    QImage saved(220, 110, QImage::Format_ARGB32);
+    saved.fill(QColor(200, 30, 90));
+    QVERIFY(saved.save(courier));
+
+    QVERIFY(w.reimportEditedPicture(embedded, courier, true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Edit in PAINTcanvas"));
+    const PageObject *back = w.publication()->object(embedded);
+    QVERIFY(back);
+    QVERIFY2(back->picture.isEmbedded(), "an embedded picture must not come back linked");
+    QVERIFY2(back->source.startsWith(QStringLiteral("asset:")), qPrintable(back->source));
+    QCOMPARE(back->picture.pixelWidth, 220);
+    QCOMPARE(back->picture.pixelHeight, 110);
+
+    // And a file that is not there changes nothing and pushes nothing: an
+    // editor that was closed without saving is not an edit.
+    const QJsonObject unchanged = w.publication()->toJson();
+    QVERIFY(!w.reimportEditedPicture(embedded, m_dir.filePath(QStringLiteral("gone.png")),
+                                     true));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QVERIFY(w.publication()->toJson() == unchanged);
+}
+
+// Create with AI, by both routes
+class CreateWithAiRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void createWithAiPlacesAPictureByBothRoutes();
+    void createWithAiWithNoNetworkSaysSoAndChangesNothing();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CreateWithAiRow, "pictures/CreateWithAiRow", 1370, 2);
+
+void CreateWithAiRow::createWithAiPlacesAPictureByBothRoutes()
+{
+    // docs/CARRY-OVER.md §1's Create with AI, by both of the routes the Python
+    // app has: Insert ▸ Picture ▸ Create with AI… and the Assets panel's AI
+    // image button. One generator, two ways in.
+    //
+    // Flat, unusual colours, so that finding these pictures again on a
+    // reopened page and in an exported render is a pixel comparison rather
+    // than a guess. Two of them, because the third generation *replaces* a
+    // picture and a provider that answered twice with the same bytes would
+    // make that a no-op.
+    const QColor firstColour(0, 128, 96);
+    const QColor replacedColour(192, 64, 16);
+
+    StubProvider provider(flatPng(firstColour));
+    QVERIFY2(provider.isListening(), "the stub provider could not take a port");
+
+    const QString file = m_dir.filePath(QStringLiteral("ai-pictures.pagc"));
+    QStringList placed;
+    QHash<QString, QColor> expected;
+
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+        // --- route one: the menu item ------------------------------------
+        const QString command = QStringLiteral("insert.picture.create-with-ai");
+        QVERIFY(w.action(command) != nullptr);
+        QVERIFY(w.isImplemented(command));
+        QVERIFY(w.action(command)->isEnabled());
+
+        w.undoStack()->clear();
+        bool asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"));
+            QVERIFY(text);
+            // The dialog asks for one thing. There is no provider dropdown and
+            // no single-line field, which is where an API key would have to
+            // go: JAN-284's "no credential field anywhere in the UI", as an
+            // assertion about the window that is on screen.
+            QVERIFY(dialog->findChildren<QComboBox *>().isEmpty());
+            QVERIFY(dialog->findChildren<QLineEdit *>().isEmpty());
+            // What it does say is who makes the picture, what it costs, and
+            // that the free service puts its own mark in the corner — which
+            // it does even with `nologo=true`, measured against the live
+            // endpoint. A watermark found on the proof is found too late.
+            auto *provider = dialog->findChild<QLabel *>(QStringLiteral("aiProvider"));
+            QVERIFY(provider);
+            QVERIFY(provider->text().contains(QStringLiteral("Pollinations")));
+            QVERIFY(provider->text().contains(QStringLiteral("no account")));
+            QVERIFY(provider->text().contains(QStringLiteral("mark")));
+            text->setPlainText(QStringLiteral("a calm watercolour of a lighthouse"));
+            asked = true;
+            dialog->accept();
+        });
+        w.action(command)->trigger();
+        QApplication::processEvents();
+        QVERIFY2(asked, "Create with AI never asked for a description");
+
+        QCOMPARE(w.publication()->objects().size(), 1);
+        const PageObject first = w.publication()->objects().first();
+        QCOMPARE(first.type, ObjectType::Picture);
+        // Embedded, because there is no file for a generated picture to call
+        // home — the same choice From Scanner makes.
+        QVERIFY(first.picture.isEmbedded());
+        QCOMPARE(first.picture.pixelWidth, 256);
+        QCOMPARE(first.picture.pixelHeight, 256);
+        QVERIFY(!first.box.isEmpty());
+        QCOMPARE(w.canvas()->selection(), QStringList{first.id});
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Create Picture with AI"));
+        QVERIFY(w.hintText().contains(QStringLiteral("Pollinations")));
+
+        // What went over the wire: the description as the path, and **nothing
+        // else**. No Authorization header, no key, nothing that could be one.
+        QVERIFY2(provider.path().startsWith(QStringLiteral("/prompt/a%20calm%20watercolour")),
+                 qPrintable(provider.path()));
+        const QString sent = provider.request().toLower();
+        for (const char *word : {"authorization", "api-key", "apikey", "x-api",
+                                 "bearer", "token", "secret"})
+            QVERIFY2(!sent.contains(QLatin1String(word)), word);
+
+        // --- route two: the Assets panel's button ------------------------
+        auto *button =
+            w.assetsPanel()->findChild<QToolButton *>(QStringLiteral("assetAiImage"));
+        QVERIFY2(button, "the Assets panel has no AI image button");
+        QCOMPARE(button->text(), QStringLiteral("AI image…"));
+
+        provider.forget();
+        w.canvas()->setSelection({});
+        w.undoStack()->clear();
+        asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"));
+            QVERIFY(text);
+            text->setPlainText(QStringLiteral("a brass compass on an old chart"));
+            asked = true;
+            dialog->accept();
+        });
+        button->click();
+        QApplication::processEvents();
+        QVERIFY2(asked, "the Assets panel's AI image button asked nothing");
+
+        // A second picture on the page, from the second route, through the
+        // same generator.
+        QCOMPARE(w.publication()->objects().size(), 2);
+        const PageObject second = w.publication()->objects().last();
+        QVERIFY(second.id != first.id);
+        QCOMPARE(second.type, ObjectType::Picture);
+        QVERIFY(second.picture.isEmbedded());
+        QCOMPARE(second.picture.pixelWidth, 256);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Create Picture with AI"));
+        QVERIFY2(provider.path().startsWith(QStringLiteral("/prompt/a%20brass%20compass")),
+                 qPrintable(provider.path()));
+
+        // --- and it is the replace flow with a frame selected ------------
+        provider.forget();
+        provider.setBody(flatPng(replacedColour));
+        w.canvas()->setSelection({second.id});
+        w.undoStack()->clear();
+        asked = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("aiPromptDialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QPlainTextEdit *>(QStringLiteral("aiPromptText"))
+                ->setPlainText(QStringLiteral("the same compass, in ink"));
+            asked = true;
+            dialog->accept();
+        });
+        w.action(command)->trigger();
+        QApplication::processEvents();
+        QVERIFY(asked);
+        // Replaced, not added: still two objects, and the undo entry is the
+        // one §9.17's Replace Picture pushes.
+        QCOMPARE(w.publication()->objects().size(), 2);
+        QCOMPARE(w.publication()->objects().last().id, second.id);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Replace Picture"));
+
+        // An ordinary picture, so it resizes like one — the frame takes the
+        // new size and the pixels come with it.
+        PageObject resized = w.publication()->objects().last();
+        resized.box = QRectF(300, 300, 120, 120);
+        w.undoStack()->begin();
+        w.publication()->updateObject(resized);
+        w.undoStack()->commit(QStringLiteral("Resize"));
+        QCOMPARE(w.publication()->object(second.id)->box, QRectF(300, 300, 120, 120));
+        QVERIFY(!Doc::pictureImage(w.publication(), *w.publication()->object(second.id))
+                     .isNull());
+
+        for (const PageObject &o : w.publication()->objects())
+            placed << o.id;
+        expected.insert(first.id, firstColour);
+        expected.insert(second.id, replacedColour);
+
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+        QVERIFY(QFileInfo::exists(file));
+        QVERIFY(w.maybeSave());
+    }
+
+    // --- it survives save, reopen and export -----------------------------
+    MainWindow reopened;
+    reopened.resize(1200, 900);
+    reopened.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&reopened));
+    QVERIFY2(reopened.openFile(file), qPrintable(reopened.hintText()));
+
+    QStringList found;
+    for (const PageObject &o : reopened.publication()->objects()) {
+        found << o.id;
+        QCOMPARE(o.type, ObjectType::Picture);
+        QVERIFY(o.picture.isEmbedded());
+        QCOMPARE(o.picture.pixelWidth, 256);
+        const QImage image = Doc::pictureImage(reopened.publication(), o);
+        QVERIFY2(!image.isNull(), qPrintable(o.id));
+        // The pixels are the generated ones, not a grey box where a link used
+        // to point: the picture travelled in the file.
+        const QColor pixel = image.pixelColor(image.width() / 2, image.height() / 2);
+        const QColor want = expected.value(o.id);
+        QVERIFY2(closeTo(pixel, want), qPrintable(QStringLiteral("%1 came back %2, not %3")
+                                                      .arg(o.id, pixel.name(), want.name())));
+    }
+    QCOMPARE(found, placed);
+
+    // Exported as a picture: the generated picture is really on the page the
+    // renderer draws, which is the same renderer the printer and the PDF
+    // writer use.
+    Out::PictureRequest request;
+    request.area = Out::PictureArea::Selection;
+    request.sizeBy = Out::SizeBy::Dpi;
+    request.dpi = 150;
+    request.supersample = false;
+    const QImage rendered =
+        Out::renderPicture(reopened.publication(), request, {placed.last()});
+    QVERIFY(!rendered.isNull());
+    const QColor middle = rendered.pixelColor(rendered.width() / 2, rendered.height() / 2);
+    QVERIFY2(closeTo(middle, replacedColour), qPrintable(middle.name()));
+
+    // And into a PDF, as a real image XObject.
+    const QString pdf = m_dir.filePath(QStringLiteral("ai-pictures.pdf"));
+    const Out::PdfResult written =
+        Out::publishPdf(reopened.publication(), Out::Job(),
+                        Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(written.ok, qPrintable(written.error));
+    QFile out(pdf);
+    QVERIFY(out.open(QIODevice::ReadOnly));
+    QVERIFY(out.readAll().contains("/Subtype /Image"));
+
+    // --- and nothing about it is kept anywhere ---------------------------
+    // The route has run three times by now. If this feature wanted to remember
+    // a credential, a provider choice or an endpoint, it would be in the
+    // preferences file — so this is JAN-284's "no credential field in the
+    // settings file", asserted against the file itself.
+    const QString conf = App::preferencesPath();
+    if (QFileInfo::exists(conf)) {
+        QFile settings(conf);
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        const QString text = QString::fromUtf8(settings.readAll()).toLower();
+        for (const char *word : {"apikey", "api_key", "api-key", "openai", "stability",
+                                 "pollinations", "token", "secret", "password", "bearer",
+                                 "credential"})
+            QVERIFY2(!text.contains(QLatin1String(word)), word);
+    }
+}
+
+void CreateWithAiRow::createWithAiWithNoNetworkSaysSoAndChangesNothing()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // No network, as the window meets it: an address with nothing listening.
+    // Port 1 on the loopback interface refuses every connection and needs no
+    // DNS, so this is the same answer with the internet and without it.
+    Pic::Ai::setEndpoint(QStringLiteral("http://127.0.0.1:1/"));
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    QString error;
+    const QString id =
+        w.createPictureWithAi(QStringLiteral("a lighthouse at dawn"), &error);
+    Pic::Ai::setEndpoint(QString());
+
+    QVERIFY2(id.isEmpty(), "a failed generation still put something on the page");
+    // The sentence, word for word. Not an empty frame, and not a stack trace:
+    // it says what is wrong and what to do about it.
+    QCOMPARE(error,
+             QStringLiteral("Creating a picture needs the internet, and Pollinations "
+                            "could not be reached. Check your connection and try again."));
+    // And the publication is untouched — no half-placed frame, and nothing on
+    // the undo stack to put back.
+    QCOMPARE(w.publication()->toJson(), before);
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    // And the other refusal a person will meet — the free service's own
+    // one-at-a-time limit — comes through as a wait rather than as an HTTP
+    // code or a complaint about the description.
+    StubProvider limited{QByteArray()};
+    QVERIFY(limited.isListening());
+    limited.setRefusal("402 Payment Required",
+                       R"({"status":402,"success":false,"error":{"code":"FREE_LIMIT",)"
+                       R"("message":"Free limit reached: 1 image every 45 seconds per )"
+                       R"(IP. Retry after 32s, or get unlimited images with a )"
+                       R"(Pollinations API key at https://enter.pollinations.ai/"}})");
+
+    error.clear();
+    QVERIFY(w.createPictureWithAi(QStringLiteral("a lighthouse at dawn"), &error).isEmpty());
+    QCOMPARE(error,
+             QStringLiteral("Pollinations makes one free picture at a time, and asks for "
+                            "another 32 seconds before the next one. Try again then."));
+    // The offer of an API key in that refusal is not taken up, and nothing on
+    // screen repeats it: this application has no field to put one in.
+    QVERIFY(!error.contains(QStringLiteral("key")));
+    QCOMPARE(w.publication()->objects().size(), 0);
+    QCOMPARE(w.undoStack()->count(), 0);
+}
+
+// section G, rendered
+class SectionGPageRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void sectionGRendersItsOwnPage();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(SectionGPageRow, "pictures/SectionGPageRow", 1380, 1);
+
+void SectionGPageRow::sectionGRendersItsOwnPage()
+{
+    // The phase, on one page, written out as a picture — the way
+    // sectionIRendersItsOwnPage and the booklet view already do. It asserts
+    // what it drew rather than only that it saved.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    const QString path = testPicture(QStringLiteral("page.png"), 600, 400);
+    QVERIFY(!path.isEmpty());
+
+    // A plain placed picture, a shaped frame, a cropped one, a filtered one,
+    // an empty frame and a QR code.
+    const QString plain = scene.picture(path, QRectF(40, 40, 200, 133));
+    QVERIFY(!plain.isEmpty());
+
+    const QString heart = scene.picture(path, QRectF(260, 40, 150, 150));
+    PageObject shaped = *w.publication()->object(heart);
+    shaped.shapeId = QStringLiteral("heart");
+    shaped.shapeParameters = Doc::Shapes::defaults(shaped.shapeId);
+    w.publication()->updateObject(shaped);
+
+    const QString feathered = scene.picture(path, QRectF(40, 210, 200, 140));
+    PageObject soft = *w.publication()->object(feathered);
+    soft.picture.cropFeather = 10;
+    soft.clip = Doc::Curve::fromPath([&soft] {
+        QPainterPath ellipse;
+        ellipse.addEllipse(QRectF(QPointF(0, 0), soft.box.size()));
+        return ellipse;
+    }());
+    w.publication()->updateObject(soft);
+
+    const QString greyed = scene.picture(path, QRectF(260, 210, 150, 140));
+    PageObject grey = *w.publication()->object(greyed);
+    grey.picture.filters.filters << Pic::Filter::make(Pic::FilterKind::Greyscale);
+    Pic::Filter bright = Pic::Filter::make(Pic::FilterKind::Brightness);
+    bright.setValue(0, 0.25);
+    grey.picture.filters.filters << bright;
+    w.publication()->updateObject(grey);
+
+    scene.pictureFrame(QRectF(40, 380, 160, 110), QStringLiteral("diamond"));
+    const QString code = scene.qrCode(QRectF(240, 380, 110, 110),
+                                      QStringLiteral("https://example.com/pagedesigner"));
+    QVERIFY(!code.isEmpty());
+
+    w.canvas()->setSelection({plain});
+    QApplication::processEvents();
+
+    const QImage shot = Render::thumbnail(w.publication(), 0, QSize(620, 876));
+    QVERIFY(!shot.isNull());
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/pictures-and-codes.png");
+    QVERIFY(shot.save(out));
+
+    // What it drew, asserted. The grey picture really is grey, the plain one
+    // really is not, and the QR code really is there.
+    const PageObject *greyObject = w.publication()->object(greyed);
+    const QImage greyImage = Doc::pictureImage(w.publication(), *greyObject, QSize(64, 64));
+    QVERIFY(!greyImage.isNull());
+    const QRgb middle = greyImage.pixel(greyImage.width() / 4, greyImage.height() / 4);
+    QCOMPARE(qRed(middle), qGreen(middle));
+    QCOMPARE(qGreen(middle), qBlue(middle));
+
+    const PageObject *plainObject = w.publication()->object(plain);
+    const QImage plainImage = Doc::pictureImage(w.publication(), *plainObject, QSize(64, 64));
+    const QRgb corner = plainImage.pixel(plainImage.width() / 4, plainImage.height() / 4);
+    QVERIFY2(qRed(corner) != qBlue(corner), "the unfiltered picture is still in colour");
+
+    // The feathered crop's outline really is the ellipse and not the box.
+    const PageObject *softObject = w.publication()->object(feathered);
+    QVERIFY(!softObject->clip.isEmpty());
+    QVERIFY(!softObject->outline().contains(softObject->box.topLeft() + QPointF(3, 3)));
+
+    // And the page is more than chrome: several colours, not one.
+    QSet<QRgb> colours;
+    for (int y = 0; y < shot.height(); y += 7)
+        for (int x = 0; x < shot.width(); x += 7)
+            colours.insert(shot.pixel(x, y));
+    QVERIFY2(colours.size() > 20, qPrintable(QString::number(colours.size())));
+
+    // The QR code on the finished page is read by an independent decoder.
+    // tst_pictures proves the encoder; this proves the **renderer** — that
+    // what qrPath() draws into a page at a page's scale is still a code a
+    // telephone can read, which is the only claim a QR code on a printed page
+    // actually makes.
+    const QString zbar = QStandardPaths::findExecutable(QStringLiteral("zbarimg"));
+    if (zbar.isEmpty())
+        return;
+    QProcess process;
+    process.start(zbar, {QStringLiteral("--raw"), QStringLiteral("-q"), out});
+    QVERIFY(process.waitForFinished(20000));
+    QVERIFY2(QString::fromUtf8(process.readAllStandardOutput())
+                 .startsWith(QStringLiteral("https://example.com/pagedesigner")),
+             "the QR code on the rendered page has to scan");
+}
+
+#include "pictures.moc"

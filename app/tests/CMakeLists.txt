@@ -26,8 +26,48 @@ set(APP_TESTS
     tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
     tst_jai)       # a GRAPHICartist drawing, placed as a picture
 
+# tst_window is the one test here built out of more than one translation unit.
+# Every §9 row card used to append its case to a single registration list in
+# `tst_window.cpp`, which made a 14,000-line file with no logic in it the
+# collection's merge choke point (JAN-714): PR #70 was unmergeable for two days
+# on that file alone, PR #75 went from clean to conflicting the moment an
+# unrelated PR landed, and JAN-628's patch failed to apply on it outright. So
+# each group of rows now has a registration unit of its own and the cases
+# attach themselves at static init — see app/tests/window/WindowSuite.h.
+#
+# Named rather than globbed, so that deleting a file is a build failure and not
+# a quieter suite. Adding a *case* touches neither this list nor any other
+# shared file, which is the whole point.
+set(tst_window_SOURCES
+    window/main.cpp
+    window/WindowSuite.cpp
+    window/WindowTest.cpp
+    window/shell-chrome.cpp
+    window/shell-studio.cpp
+    window/shell-context.cpp
+    window/canvas.cpp
+    window/selection.cpp
+    window/pages.cpp
+    window/text.cpp
+    window/objects-draw.cpp
+    window/objects-transform.cpp
+    window/objects-undo.cpp
+    window/objects-links.cpp
+    window/objects-import.cpp
+    window/pictures.cpp
+    window/colour.cpp
+    window/content.cpp
+    window/assets-assistant.cpp
+    window/assets-browser.cpp
+    window/app-preferences.cpp
+    window/output.cpp)
+
 foreach(test ${APP_TESTS})
-    qt_add_executable(${test} ${test}.cpp)
+    if(DEFINED ${test}_SOURCES)
+        qt_add_executable(${test} ${${test}_SOURCES})
+    else()
+        qt_add_executable(${test} ${test}.cpp)
+    endif()
     target_link_libraries(${test} PRIVATE pagedesigner-core Qt6::Test)
     target_compile_definitions(${test} PRIVATE
         PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")

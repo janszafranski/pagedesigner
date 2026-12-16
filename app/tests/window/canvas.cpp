@@ -1,0 +1,543 @@
+// the canvas: fit, zoom, pan and the rulers
+//
+// One of `tst_window`'s files of row groups, a class per row: see
+// app/tests/window/WindowSuite.h for why the cases are not all in one list.
+#include "WindowTest.h"
+
+// the page as the window opens on it
+class CanvasFitRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void thePageIsCentredAndFitAtStartUp();
+    void aPublicationOpensWithTheWholePageInTheWindow();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CanvasFitRow, "canvas/CanvasFitRow", 410, 2);
+
+void CanvasFitRow::thePageIsCentredAndFitAtStartUp()
+{
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    CanvasView *canvas = w.canvas();
+    const QRectF page = canvas->toViewport(canvas->pageRect());
+
+    // Centred: the page sits in the middle of the viewport rather than at the
+    // top of the scene with its foot off the bottom of the window.
+    QVERIFY2(qAbs(page.center().y() - canvas->viewport()->height() / 2.0) < 2,
+             qPrintable(QStringLiteral("page centre is at %1 in a %2 viewport")
+                            .arg(page.center().y())
+                            .arg(canvas->viewport()->height())));
+    QVERIFY(qAbs(page.center().x() - canvas->viewport()->width() / 2.0) < 2);
+    // The whole page is inside the viewport, which is what Fit Page means.
+    QVERIFY2(page.height() <= canvas->viewport()->height() + 1,
+             qPrintable(QStringLiteral("page is %1 tall in a %2 viewport")
+                            .arg(page.height())
+                            .arg(canvas->viewport()->height())));
+    QVERIFY(page.width() <= canvas->viewport()->width() + 1);
+    QVERIFY(page.width() > 10);
+
+    // The pasteboard surrounds the page rather than the page sitting in a
+    // corner (parity A, "pasteboard around the page").
+    QVERIFY(canvas->sceneRect().contains(canvas->pageRect()));
+}
+
+void CanvasFitRow::aPublicationOpensWithTheWholePageInTheWindow()
+{
+    // The case above is named "at start up" but calls zoomToFitPage() before it
+    // measures anything, so it pins the zoom it then checks and can say nothing
+    // about the view a publication actually opens at. That is how Jan came to
+    // be looking at a page opening as a strip at 36% in a wide canvas:
+    // MainWindow asks for the default from its constructor, before the window
+    // is shown and the layout has given the canvas a size worth measuring.
+    // Nothing here touches the zoom.
+    //
+    // The *fit* itself has since changed under Jan's own verdict (JAN-361). The
+    // first fix made the opening view fit-width, and he rejected it on sight:
+    // *"Too big now — I have to zoom out to see the whole page"*. So the claim
+    // asserted here is the whole page in the window, which is a stronger thing
+    // to assert than a span, and it is asserted in viewport pixels rather than
+    // as a zoom percentage because a percentage is only ever a proxy for it.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    CanvasView *canvas = w.canvas();
+    QWidget *vp = canvas->viewport();
+    QVERIFY2(vp->width() > 200,
+             qPrintable(QStringLiteral("viewport is only %1 wide").arg(vp->width())));
+
+    // Measured rather than asserted inside a helper, because QVERIFY2 expands
+    // to a bare `return` and inside a lambda that would leave a failed case
+    // running on.
+    auto onDesk = [canvas] { return canvas->toViewport(canvas->pageRect()); };
+    const double pad = 24;
+
+    // Returns what is wrong, or nothing. A lambda full of QVERIFY2 would record
+    // its failures and then return from the *lambda*, leaving a failed case
+    // running on, so the judgement comes back as a string and the call site
+    // asserts it.
+    auto wrongWith = [&]() -> QString {
+        const QRectF page = onDesk();
+        const QString where = QStringLiteral("page is %1x%2 in a %3x%4 viewport")
+                                  .arg(page.width())
+                                  .arg(page.height())
+                                  .arg(vp->width())
+                                  .arg(vp->height());
+        // The whole of it, both ways, and filling one of the two: a fit that
+        // leaves air on every side is a zoom nobody asked for.
+        if (page.height() > vp->height() + 1 || page.width() > vp->width() + 1)
+            return QStringLiteral("the page is not all in the window — ") + where;
+        if (qAbs(page.height() - (vp->height() - pad)) >= 2
+            && qAbs(page.width() - (vp->width() - pad)) >= 2)
+            return QStringLiteral("the page fills neither side of the window — ") + where;
+        // And in the middle of the window rather than in a corner of it.
+        if (qAbs(page.center().x() - vp->width() / 2.0) >= 2
+            || qAbs(page.center().y() - vp->height() / 2.0) >= 2)
+            return QStringLiteral("the page is not centred — ") + where;
+        return QString();
+    };
+
+    QVERIFY2(wrongWith().isEmpty(), qPrintable(QStringLiteral("on opening: %1")
+                                                   .arg(wrongWith())));
+
+    // Neither bar is showing, because there is no more than the page to see —
+    // Jan's own ask on the same card. `AsNeeded` on its own does not give him
+    // this: the scrollable scene is the page plus a pasteboard margin all
+    // round, so its range is never empty and a fitted page kept a bar down each
+    // side. `updateScrollBars()` decides it from the page.
+    QVERIFY2(!canvas->horizontalScrollBar()->isVisible()
+                 && !canvas->verticalScrollBar()->isVisible(),
+             "a page that fits the window still has scroll bars beside it");
+
+    // Still fitted after a second resize, because nobody has chosen a zoom yet.
+    // This is the Wayland case and not a hypothetical one: the compositor hands
+    // the toplevel its real size in a pass of its own, after the layout has
+    // already settled on one.
+    w.resize(1500, 900);
+    QApplication::processEvents();
+    QVERIFY2(wrongWith().isEmpty(), qPrintable(QStringLiteral("after a resize: %1")
+                                                   .arg(wrongWith())));
+
+    // And once a person has picked a zoom, resizing the window leaves it alone
+    // — the opening fit must never be able to take their view back off them.
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(canvas->zoom(), 1.0);
+    w.resize(1320, 840);
+    QApplication::processEvents();
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Last, because it chooses a zoom: the bars come back the moment there is
+    // more than the page to see. The desk stays reachable, and a bar that never
+    // appeared again would be the opposite fault to the one Jan reported.
+    canvas->setZoom(4.0);
+    QApplication::processEvents();
+    QVERIFY2(canvas->horizontalScrollBar()->isVisible()
+                 && canvas->verticalScrollBar()->isVisible(),
+             "a page four times the size of the window has no scroll bars");
+    canvas->zoomToFitPage();
+    QApplication::processEvents();
+    QVERIFY(!canvas->verticalScrollBar()->isVisible());
+}
+
+// §11: the zoom commands and the Zoom tool
+class CanvasZoomRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void zoomCommandsChangeTheZoom();
+    void theZoomToolMarqueeZoomsToTheMarquee();
+    void theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CanvasZoomRow, "canvas/CanvasZoomRow", 420, 3);
+
+void CanvasZoomRow::zoomCommandsChangeTheZoom()
+{
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    QCOMPARE(w.canvas()->zoom(), 1.0);
+
+    w.action(QStringLiteral("view.zoom-in"))->trigger();
+    QVERIFY(w.canvas()->zoom() > 1.0);
+    const double in = w.canvas()->zoom();
+
+    w.action(QStringLiteral("view.zoom-out"))->trigger();
+    QVERIFY(w.canvas()->zoom() < in);
+
+    w.action(QStringLiteral("view.fit-page"))->trigger();
+    const double fit = w.canvas()->zoom();
+    w.action(QStringLiteral("view.fit-page-width"))->trigger();
+    // Fit Width is at least as big as Fit Page: it only has to fit one axis.
+    QVERIFY(w.canvas()->zoom() >= fit - 1e-9);
+
+    // The readout agrees with the canvas.
+    QCOMPARE(w.statusText(QStringLiteral("Zoom")),
+             QStringLiteral("%1%").arg(qRound(w.canvas()->zoom() * 100.0)));
+}
+
+void CanvasZoomRow::theZoomToolMarqueeZoomsToTheMarquee()
+{
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+    const double before = w.canvas()->zoom();
+
+    railButton(&w, QStringLiteral("zoom"))->click();
+    // Marquee a quarter of the page: the zoom has to go up, a lot.
+    const QRectF page = w.canvas()->pageRect();
+    dragOnCanvas(w.canvas(), page.topLeft() + QPointF(20, 20),
+                 page.center());
+    QVERIFY2(w.canvas()->zoom() > before * 1.5,
+             qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(w.canvas()->zoom())));
+}
+
+void CanvasZoomRow::theWheelZoomsWithOrWithoutCtrlAndShiftScrollsAcross()
+{
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    CanvasView *canvas = w.canvas();
+
+    const QPoint at(canvas->viewport()->width() / 2, canvas->viewport()->height() / 2);
+    const auto wheel = [&](int dy, Qt::KeyboardModifiers mods) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(),
+                          QPoint(0, dy), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
+    // A device that reports distance instead of rotation: the angle is empty
+    // and the whole movement is in pixelDelta.
+    const auto pixelWheel = [&](int dy) {
+        QWheelEvent event(QPointF(at), canvas->viewport()->mapToGlobal(at), QPoint(0, dy),
+                          QPoint(), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(canvas->viewport(), &event);
+    };
+
+    // The plain wheel is the zoom — JAN-336, and GRAPHICartist's mapping.
+    const double hundred = canvas->zoom();
+    wheel(120, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "a plain wheel up is zoom in");
+    wheel(-120, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+
+    // A touchpad's small deltas bank up rather than taking a stop each: eight
+    // units is not a notch, and fifteen of them are.
+    for (int i = 0; i < 14; ++i)
+        wheel(8, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), hundred);
+    wheel(8, Qt::NoModifier);
+    QVERIFY2(canvas->zoom() > hundred, "120 units banked is one stop");
+
+    // And the hi-res wheel's own shape: eight events of fifteen are worth
+    // exactly the one event of 120 above, no more and no less. A single clean
+    // 120 would pass whatever happened to the sub-notch path, which is why
+    // Jan's wheel reached him broken.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::NoModifier);
+    const double oneNotch = canvas->zoom();
+    canvas->setZoom(1.0);
+    for (int i = 0; i < 8; ++i)
+        wheel(15, Qt::NoModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+
+    // A smooth-scrolling device puts the movement in pixelDelta and leaves the
+    // angle empty. Reading the angle alone handed that to the scroll area, so
+    // the wheel scrolled when it was asked to zoom — the fault that reads as
+    // nothing happening at all.
+    canvas->setZoom(1.0);
+    pixelWheel(50);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    for (int i = 0; i < 10; ++i)
+        pixelWheel(-5);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Ctrl+wheel zooms as well — JAN-336's second answer, and GRAPHICartist's
+    // JAN-360. It used to scroll down, which is the one of the three bindings
+    // no other application has. The assertion that says it is not a scroll any
+    // more is that the zoom moves, and the one that says Ctrl is a plain
+    // no-op modifier rather than a precision step of its own is that it lands
+    // on exactly the stop the bare wheel landed on.
+    canvas->setZoom(1.0);
+    wheel(120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), oneNotch);
+    wheel(-120, Qt::ControlModifier);
+    QCOMPARE(canvas->zoom(), 1.0);
+
+    // Shift scrolls across, and still wins when both are held: scrolling
+    // across is the gesture with nowhere else to live. It needs something to
+    // scroll, so the zoom goes up first.
+    canvas->setZoom(4.0);
+    const int down = canvas->verticalScrollBar()->value();
+    const int across = canvas->horizontalScrollBar()->value();
+    QVERIFY(canvas->verticalScrollBar()->maximum() > 0);
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+
+    wheel(-120, Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across,
+             "Shift and the wheel scrolls across");
+    QCOMPARE(canvas->verticalScrollBar()->value(), down);
+
+    const int across2 = canvas->horizontalScrollBar()->value();
+    wheel(-120, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(canvas->zoom(), 4.0);
+    QVERIFY2(canvas->horizontalScrollBar()->value() > across2,
+             "Ctrl+Shift and the wheel still scrolls across");
+
+    // Scrolling down keeps a home without the wheel: `updateScrollBars()` puts
+    // a bar down the side as soon as the page is taller than the viewport, and
+    // the keyboard falls through to the scroll area, which is what makes
+    // giving Ctrl to the zoom cost nothing.
+    const int down2 = canvas->verticalScrollBar()->value();
+    QTest::keyClick(canvas, Qt::Key_PageDown);
+    QVERIFY2(canvas->verticalScrollBar()->value() > down2,
+             "PageDown no longer scrolls down");
+}
+
+// the Pan tool and the right-button drag
+class CanvasPanRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void panningMovesTheView();
+    void aRightDragPansAndARightPressAloneDoesNot();
+    void aRightPressUnderTheThresholdNeverPans();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CanvasPanRow, "canvas/CanvasPanRow", 430, 3);
+
+void CanvasPanRow::panningMovesTheView()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    const int before = canvas->horizontalScrollBar()->value();
+
+    railButton(&w, QStringLiteral("pan"))->click();
+    const QPoint from(400, 300);
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseMove(canvas->viewport(), from - QPoint(60, 0));
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        from - QPoint(60, 0));
+
+    // Dragging left scrolls right: the page follows the hand.
+    QVERIFY2(canvas->horizontalScrollBar()->value() > before,
+             qPrintable(QStringLiteral("%1 -> %2")
+                            .arg(before)
+                            .arg(canvas->horizontalScrollBar()->value())));
+}
+
+void CanvasPanRow::aRightDragPansAndARightPressAloneDoesNot()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    const int before = canvas->horizontalScrollBar()->value();
+
+    // The Pointer, deliberately: the point of the card is that this works in
+    // every tool rather than only in the one that was already a pan.
+    railButton(&w, QStringLiteral("pointer"))->click();
+    const QPoint from(400, 300);
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    QApplication::processEvents();
+    QCOMPARE(canvas->horizontalScrollBar()->value(), before);   // the press decides nothing
+
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(60 * step / 4, 0));
+    QApplication::processEvents();
+    const int during = canvas->horizontalScrollBar()->value();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(60, 0));
+    QApplication::processEvents();
+
+    // Dragging left scrolls right: the page follows the hand, exactly as the
+    // Hand tool and the middle button already did.
+    QVERIFY2(during > before,
+             qPrintable(QStringLiteral("a right-drag did not pan: %1 -> %2")
+                            .arg(before).arg(during)));
+    QCOMPARE(canvas->horizontalScrollBar()->value(), during);   // and the release held it
+    // It panned by the distance dragged, from where the button went down —
+    // clamped at the end of the bar, which is the bar's business and not this
+    // card's. Written as a clamp rather than as `before + 60` so the case does
+    // not depend on the window the compositor happened to give it.
+    QCOMPARE(during, qMin(before + 60, canvas->horizontalScrollBar()->maximum()));
+
+    // And the right button did not leave the canvas in a drag of its own: a
+    // marquee would have selected whatever the 60px band crossed.
+    QVERIFY2(canvas->selection().isEmpty(), "a right-drag selected something");
+}
+
+void CanvasPanRow::aRightPressUnderTheThresholdNeverPans()
+{
+    MainWindow w;
+    w.resize(800, 600);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    railButton(&w, QStringLiteral("pointer"))->click();
+
+    // Written off Qt's own threshold rather than a hard-coded 10, because that
+    // is the number the kit asks, and a platform theme is allowed to change it.
+    const int thr = QApplication::startDragDistance();
+    QVERIFY2(thr >= 4, "the platform's drag threshold is too small to test either side of");
+    const int under = (thr - 2) / 2;            // manhattan travel of thr-2
+    const QPoint from(400, 300);
+
+    const int before = canvas->horizontalScrollBar()->value();
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(under, under) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(under, under));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() == before,
+             qPrintable(QStringLiteral("a right-press that wobbled %1px (threshold %2) "
+                                       "panned: %3 -> %4")
+                            .arg(under * 2).arg(thr).arg(before)
+                            .arg(canvas->horizontalScrollBar()->value())));
+
+    // One pixel the other side of the line and it is a pan.
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(thr, thr) * step / 3);
+    QApplication::processEvents();
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(thr, thr));
+    QApplication::processEvents();
+
+    QVERIFY2(canvas->horizontalScrollBar()->value() != before,
+             qPrintable(QStringLiteral("a right-drag of %1px (threshold %2) did not pan")
+                            .arg(thr * 2).arg(thr)));
+}
+
+// §12: the rulers and the page-to-viewport mapping
+class CanvasRulerRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theRulerOriginMoves();
+    void theRulersAgreeWithTheCanvas();
+    void pageToViewportRoundTrips();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CanvasRulerRow, "canvas/CanvasRulerRow", 440, 3);
+
+void CanvasRulerRow::theRulerOriginMoves()
+{
+    MainWindow w;
+    CanvasView *canvas = w.canvas();
+    QCOMPARE(canvas->rulerOrigin(), QPointF(0, 0));
+
+    canvas->setRulerOrigin(QPointF(100, 50));
+    QCOMPARE(canvas->rulerOrigin(), QPointF(100, 50));
+
+    // The corner between the rulers puts it back, which is the gesture §2
+    // describes and what double-clicking a ruler does too.
+    auto *corner = w.findChild<QToolButton *>(QStringLiteral("rulerCorner"));
+    QVERIFY(corner);
+    corner->click();
+    QCOMPARE(canvas->rulerOrigin(), QPointF(0, 0));
+}
+
+void CanvasRulerRow::theRulersAgreeWithTheCanvas()
+{
+    // A ruler is laid out against the canvas widget but reads the canvas's
+    // viewport, and the two differ by the scroll area's frame. If that is not
+    // accounted for, every measurement on screen is out by a few pixels — a
+    // small error, and a fatal one in a ruler.
+    MainWindow w;
+    w.resize(1200, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    const QList<Ruler *> rulers = w.findChildren<Ruler *>();
+    QCOMPARE(rulers.size(), 2);
+
+    CanvasView *canvas = w.canvas();
+    const QRectF page = canvas->pageRect();
+    for (Ruler *ruler : rulers) {
+        const bool horizontal = ruler->width() > ruler->height();
+        for (double at : {0.0, page.width() / 2, page.width()}) {
+            const double value = horizontal ? at : qMin(at, page.height());
+            // Where the ruler puts this page coordinate, mapped into the
+            // window, is where the canvas puts it, mapped into the window.
+            const QPoint onRuler = ruler->mapTo(
+                &w, horizontal ? QPoint(qRound(ruler->pixelAt(value)), 0)
+                               : QPoint(0, qRound(ruler->pixelAt(value))));
+            const QPointF canvasPoint = canvas->toViewport(
+                horizontal ? QPointF(value, 0) : QPointF(0, value));
+            const QPoint onCanvas = canvas->viewport()->mapTo(
+                &w, horizontal ? QPoint(qRound(canvasPoint.x()), 0)
+                               : QPoint(0, qRound(canvasPoint.y())));
+            const int difference = horizontal ? qAbs(onRuler.x() - onCanvas.x())
+                                              : qAbs(onRuler.y() - onCanvas.y());
+            QVERIFY2(difference <= 1,
+                     qPrintable(QStringLiteral("%1 ruler is %2px out at %3pt")
+                                    .arg(horizontal ? "horizontal" : "vertical")
+                                    .arg(difference)
+                                    .arg(value)));
+        }
+    }
+}
+
+void CanvasRulerRow::pageToViewportRoundTrips()
+{
+    MainWindow w;
+    w.resize(1000, 700);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    CanvasView *canvas = w.canvas();
+    for (double zoom : {0.25, 0.5, 1.0, 2.0, 4.0}) {
+        canvas->setZoom(zoom);
+        for (const QPointF &page : {QPointF(0, 0), QPointF(100, 200), QPointF(-30, 450)}) {
+            const QPointF back = canvas->toPage(canvas->toViewport(page));
+            QVERIFY2(qAbs(back.x() - page.x()) < 0.01 && qAbs(back.y() - page.y()) < 0.01,
+                     qPrintable(QStringLiteral("at %1x, %2,%3 came back as %4,%5")
+                                    .arg(zoom)
+                                    .arg(page.x())
+                                    .arg(page.y())
+                                    .arg(back.x())
+                                    .arg(back.y())));
+        }
+    }
+}
+
+#include "canvas.moc"

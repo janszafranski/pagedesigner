@@ -173,7 +173,8 @@ Python: **Insert ▸ Update Table of Contents**.
 
 Here, `MainWindow::updateGeneratedText()` exists
 (`app/src/ui/MainWindowContent.cpp:363`), commits an undo step labelled *"Update
-Contents and Index"*, and is covered by `tst_window.cpp:7494`. Nothing in the
+Contents and Index"*, and is covered by `app/tests/window/content.cpp` ▸
+`aContentsListAndAnIndexGenerateAndUpdate`. Nothing in the
 menu bar or on a toolbar reaches it. The only way to it is the Preflight
 panel's own fix button (`app/src/ui/PreflightPanel.cpp:267`) — and the preflight
 check's message tells the reader to
@@ -431,7 +432,7 @@ offer, not a gate.
 
 And the embedding stayed behind. What is stored is `file:` + the path, as
 `PageObject::link` has stored every kind of target since `P1`; the publication
-gains no asset, which is the last assertion in `tst_window.cpp` ▸
+gains no asset, which is the last assertion in `app/tests/window/objects-links.cpp` ▸
 `theHyperlinkDialogBrowsesForAFileRatherThanAskingForItToBeTyped`.
 
 #### G4 · Centimetres is not one of the units — **closed**, JAN-281
