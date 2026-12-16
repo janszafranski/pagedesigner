@@ -2087,12 +2087,22 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return false;
     }
 
-    // --- §9.7, the Zoom tool's bar ----------------------------------------
+    // --- §9.6's Pan bar and §9.7's Zoom bar -------------------------------
     // Every control here is the View menu's own command, so the bar and the
     // menu are one set of commands rather than two that can disagree. The
     // Multi-page View split button is the one with no single menu item behind
     // it: it drops down the five the menu has.
-    if (rowId == QLatin1String("zoom")) {
+    //
+    // Both rows are wired from one block because four of §9.6's five controls
+    // *are* §9.7's — Zoom, Fit Page, Fit Page Width and Fit Spread — and until
+    // JAN-627 this condition named `zoom` alone, so the same four were live
+    // under the Zoom tool and dead under Pan. Pan then fell through to
+    // `wireContentControl` and `wireObjectControl`, neither of which claims a
+    // navigation control, and `refreshContextToolbar` disabled all five: a
+    // person who picked the tool for moving around a large page got a row of
+    // greyed navigation controls. Go to Page is the one control that is Pan's
+    // own.
+    if (rowId == QLatin1String("pan") || rowId == QLatin1String("zoom")) {
         static const QHash<QString, QString> kZoomActions = {
             {QStringLiteral("Zoom Out"), QStringLiteral("view.zoom-out")},
             {QStringLiteral("Zoom In"), QStringLiteral("view.zoom-in")},
@@ -2119,6 +2129,32 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             };
             connect(c, &QComboBox::activated, this, take);
             connect(c->lineEdit(), &QLineEdit::returnPressed, this, take);
+            return true;
+        }
+        // §9.6 row 5, "1 … page count", default 1. The status bar's own page
+        // field is the same command (`setCurrentPageIndex`), and this one is
+        // built from the publication each time the bar is because
+        // `currentPageChanged` already rebuilds the context toolbar — so there
+        // is nothing to keep in step, only something to read.
+        //
+        // That rebuild is also why the page change is queued. Setting the index
+        // emits `currentPageChanged`, which calls `refreshContextToolbar`,
+        // which calls `m_contextBar->clear()` — and that deletes this very spin
+        // box while it is still inside its own `valueChanged`. Same hazard and
+        // same answer as Path ▸ None above.
+        if (label == QLatin1String("Go to Page")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setDecimals(0);
+            s->setRange(1, qMax(1, m_publication->pageCount()));
+            s->setValue(m_publication->currentPageIndex() + 1);
+            connect(s, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+                const int index = int(qRound(value)) - 1;
+                QMetaObject::invokeMethod(
+                    this, [this, index] { m_publication->setCurrentPageIndex(index); },
+                    Qt::QueuedConnection);
+            });
             return true;
         }
         if (const QString id = kZoomActions.value(label); !id.isEmpty()) {
