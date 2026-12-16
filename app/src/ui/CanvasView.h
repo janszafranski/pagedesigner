@@ -78,14 +78,23 @@ public:
     /** The line and the fill the drawing tools give the next thing they draw —
      *  the stroke and fill group on §9.21–§9.24's and §9.30's bars.
      *
-     *  Unset until one of those bars sets it, and then these answer the tool's
-     *  own default instead, so a tool nobody has told otherwise draws exactly
-     *  what it always drew. Setting one is what makes "pick the Pen, set the
-     *  line colour, draw" work: the bar writes the pending attributes here and
-     *  the creation gesture reads them back. */
+     *  Setting one is what makes "pick the Pen, set the line colour, draw"
+     *  work: the bar writes the pending attribute here and the creation gesture
+     *  reads it back. The line is kept **field by field** (JAN-654), so a
+     *  colour picked on one drawing bar is the colour every drawing tool then
+     *  uses, while a field nobody has touched is still the tool's own — §9.30's
+     *  connector keeps its arrowhead and §9.24's Smart Shape its half-point
+     *  outline however many times the other rows are used. */
     Ink::Stroke toolLine() const;
     Ink::Fill toolFill() const;
-    void setToolLine(const Ink::Stroke &line);
+    /** One field of the pending line: the controls of the stroke group, one
+     *  each. Width covers `hairline` as well, because one combo sets both, and
+     *  Colour covers the whole of the line's fill, because a line takes a
+     *  gradient and not only a colour. */
+    enum class LineField { Colour, Width, Style, StartEnding, EndEnding, EndingScale };
+    /** Record @a line as the pending line, marking @a field — the control's own
+     *  — as one the person has set. */
+    void setToolLine(const Ink::Stroke &line, LineField field);
     void setToolFill(const Ink::Fill &fill);
 
     /** True while the Pen is part way through a curve. Enter keeps it, Escape
@@ -840,11 +849,23 @@ private:
     double m_pencilSmoothness = 0.5;
     double m_constrain = 15.0;
 
-    /** What the stroke and fill group on the drawing bars has been set to, if
-     *  anything — empty means "whatever the tool draws with by default", which
-     *  is why these are optional rather than seeded at construction: the
-     *  defaults differ per tool and are `defaultToolLine()`'s business. */
-    std::optional<Ink::Stroke> m_toolLine;
+    /** Which fields of the pending line a drawing bar has set. A field that is
+     *  false is one `toolLine()` takes from `defaultToolLine()` instead, so the
+     *  value `m_toolLine` happens to carry for it is never read. */
+    struct PendingLineFields
+    {
+        bool colour = false;
+        bool width = false;
+        bool style = false;
+        bool startEnding = false;
+        bool endEnding = false;
+        bool endingScale = false;
+    };
+    /** What the stroke and fill group on the drawing bars has been set to, and
+     *  which of it. The fill is one control and so all or nothing — an unset
+     *  optional is the whole of its mask — where the line has six. */
+    Ink::Stroke m_toolLine;
+    PendingLineFields m_toolLineSet;
     std::optional<Ink::Fill> m_toolFill;
     Ink::Stroke defaultToolLine() const;
     Ink::Fill defaultToolFill() const;

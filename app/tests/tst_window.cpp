@@ -240,6 +240,7 @@ private Q_SLOTS:
     void thePenPlacesNodesAndClosesTheCurve();
     void theStraightLineToolConstrainsItsAngle();
     void everyDrawingBarSetsTheLineAndFillItDrawsWith();
+    void onlyTheFieldsADrawingRowSetCrossToAnotherTool();
     void nodesDragOnTheCanvas();
     void theCurveBarEditsTheNodes();
     void aSmartShapeSliderHandleChangesTheShape();
@@ -6803,7 +6804,10 @@ void TestWindow::everyDrawingBarSetsTheLineAndFillItDrawsWith()
 
     // §9.30's row is the same group against the same pending line, which is
     // the whole point of there being one helper: a connector drawn after the
-    // bar has been used comes out the way the bar was set.
+    // bar has been used comes out the way the bar was set. The fields set on
+    // §9.23's row above cross to it — that carrying is the convenience the
+    // group exists for, and JAN-654 kept it while stopping it from reaching
+    // the fields nobody set (`onlyTheFieldsADrawingRowSetCrossToAnotherTool`).
     chooseTool(&w, QStringLiteral("connector"));
     w.canvas()->setSelection({});
     QApplication::processEvents();
@@ -6822,8 +6826,127 @@ void TestWindow::everyDrawingBarSetsTheLineAndFillItDrawsWith()
     QCOMPARE(connector.type, ObjectType::Connector);
     QCOMPARE(connector.line.startEnding, Ink::Ending::Quill);
     QCOMPARE(connector.line.style, Ink::LineStyle::Dash);
+    QCOMPARE(connector.line.endingScale, 250.0);
+    // 6 pt and not the 3 pt set on §9.23's row: the step above set a width on
+    // §9.24's row as well, and a control sets the pending line whether or not
+    // there is a selection for it to edit at the same time. The undo there put
+    // the *object* back, which is a different thing from the pending line.
+    QCOMPARE(connector.line.width, 6.0);
     // Drawing it is still one undo entry, not a draw plus a recolour.
     QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Draw Connector"));
+}
+
+void TestWindow::onlyTheFieldsADrawingRowSetCrossToAnotherTool()
+{
+    // JAN-654, on top of JAN-629, and Jan's answer on JAN-655. The group above
+    // carries what one drawing row sets to the next four, which is what it is
+    // for. JAN-629 carried it as one whole `Ink::Stroke`, and that carried the
+    // fields nobody had touched as well: `defaultToolLine()` is per tool —
+    // §9.30's connector is the one line that starts with an arrowhead, and
+    // §9.24's Smart Shape outline is half a point where a drawn curve's is one
+    // — and the first use of any one control on any one of the five rows
+    // replaced all of it. One ending picked on the Pencil cost every later
+    // connector `Colour::defaultInk()` and every later Smart Shape its 0.5 pt.
+    //
+    // The rule now is the field, not the stroke: using a control sets that
+    // control's field everywhere and leaves every other field to the tool. So
+    // this case uses exactly one control on §9.21's row and then reads what the
+    // other two rows would draw with, field by field.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+
+    // §9.21's row, nothing selected: Line Ends, and nothing else. Circle and
+    // not Arrow, because Arrow is the connector's own default and would let the
+    // old bleed through unnoticed — which is exactly how the JAN-629 case
+    // missed this.
+    chooseTool(&w, QStringLiteral("pencil"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+
+    auto *ends = bar->findChild<QComboBox *>(QStringLiteral("context:Line Ends"));
+    QVERIFY(ends);
+    const int circle = ends->findData(int(Ink::Ending::Circle));
+    QVERIFY(circle >= 0);
+    ends->setCurrentIndex(circle);
+    Q_EMIT ends->activated(circle);
+    QCOMPARE(w.canvas()->toolLine().endEnding, Ink::Ending::Circle);
+    // Nothing was selected, so that was not an edit of anything.
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    // §9.30. The ending crosses — it is the control the person used, and
+    // "set it once and every tool draws that way" is the whole point of the
+    // group. Every other field is the connector's own, and the colour is the
+    // one that moved: it was the Pencil's `#1b2026` under JAN-629 and is
+    // `Colour::defaultInk()` again.
+    chooseTool(&w, QStringLiteral("connector"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    const Ink::Stroke forConnector = w.canvas()->toolLine();
+    QCOMPARE(forConnector.endEnding, Ink::Ending::Circle);
+    QVERIFY(forConnector.colour() == Ink::Colour::defaultInk());
+    QCOMPARE(forConnector.width, 1.0);
+    QCOMPARE(forConnector.style, Ink::LineStyle::Single);
+    QCOMPARE(forConnector.startEnding, Ink::Ending::None);
+    QCOMPARE(forConnector.endingScale, 100.0);
+
+    dragOnCanvas(w.canvas(), QPointF(120, 600), QPointF(400, 650));
+    const PageObject connector = w.publication()->objects().last();
+    QCOMPARE(connector.type, ObjectType::Connector);
+    QVERIFY(connector.line.colour() == Ink::Colour::defaultInk());
+    QCOMPARE(connector.line.endEnding, Ink::Ending::Circle);
+
+    // §9.24, the other half of the same sentence: no width was ever set, so the
+    // Smart Shape's own half point is still what it draws with. Under JAN-629
+    // the Line Ends above levelled this to the Pencil's one point.
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->toolLine().width, 0.5);
+
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(260, 220));
+    const PageObject shape = w.publication()->objects().last();
+    QCOMPARE(shape.type, ObjectType::SmartShape);
+    QCOMPARE(shape.line.width, 0.5);
+
+    // --- and the convenience the group exists for, still there -----------
+    // A colour, set once, reaches every drawing tool. Through the canvas rather
+    // than through the bar's Line Colour button because that button opens a
+    // modal colour dialog — which is why no case here drives it — and the field
+    // named here is the field the button names.
+    const Ink::Colour red = Ink::Colour::cmykPercent(0, 100, 100, 0);
+    Ink::Stroke picked = w.canvas()->toolLine();
+    picked.setColour(red);
+    w.canvas()->setToolLine(picked, CanvasView::LineField::Colour);
+
+    chooseTool(&w, QStringLiteral("connector"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->toolLine().colour() == red);
+    // Crossing with it, and still not dragging the width across.
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QApplication::processEvents();
+    QVERIFY(w.canvas()->toolLine().colour() == red);
+    QCOMPARE(w.canvas()->toolLine().width, 0.5);
+
+    // A width, once somebody does set one, is what levels the 0.5/1 pt
+    // difference — then, and not before.
+    chooseTool(&w, QStringLiteral("pencil"));
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->toolLine().width, 1.0);
+
+    auto *width = bar->findChild<QComboBox *>(QStringLiteral("context:Line Width"));
+    QVERIFY(width);
+    width->setCurrentText(QStringLiteral("4 pt"));
+    Q_EMIT width->lineEdit()->editingFinished();
+    chooseTool(&w, QStringLiteral("smart-shapes"));
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->toolLine().width, 4.0);
 }
 
 void TestWindow::nodesDragOnTheCanvas()
