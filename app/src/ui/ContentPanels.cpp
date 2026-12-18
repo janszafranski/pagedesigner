@@ -5,6 +5,7 @@
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "PanelCensus.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -25,17 +26,21 @@
 
 namespace {
 
+const QLatin1String kChartData("chart-data");
+const QLatin1String kCharts("charts");
+
 int padding()
 {
     return Tokens::px(QStringLiteral("space-4"), 8);
 }
 
+/** The id is left off: every caller below hands the button to
+ *  `PanelCensus::wire`, which names it from §11.3's own label. */
 QToolButton *panelButton(QWidget *parent, const QString &label, const QString &icon)
 {
     auto *button = new QToolButton(parent);
     button->setText(label);
     Hints::seat(button, label, Hints::tipFor(label));
-    button->setObjectName(QStringLiteral("panel-button:%1").arg(label));
     const QIcon loaded = Icons::icon(icon);
     if (!loaded.isNull()) {
         button->setIcon(loaded);
@@ -58,16 +63,13 @@ ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
     auto *top = new QHBoxLayout;
     top->addWidget(new QLabel(QStringLiteral("Chart"), this));
     m_chart = new QComboBox(this);
-    m_chart->setObjectName(QStringLiteral("chart-data-chart"));
     top->addWidget(m_chart, 1);
     top->addWidget(new QLabel(QStringLiteral("Source"), this));
     m_source = new QComboBox(this);
-    m_source->setObjectName(QStringLiteral("chart-data-source"));
     top->addWidget(m_source, 1);
     layout->addLayout(top);
 
     m_sheet = new QTableWidget(this);
-    m_sheet->setObjectName(QStringLiteral("chart-data-sheet"));
     // §1.2's `sheet`: 20px rows, a 64px default column, 20px headers.
     m_sheet->verticalHeader()->setDefaultSectionSize(20);
     m_sheet->horizontalHeader()->setDefaultSectionSize(64);
@@ -102,12 +104,14 @@ ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
     bottom->addWidget(m_formula);
     layout->addLayout(bottom);
 
-    connect(m_sheet, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+    PanelCensus::wire(m_sheet, kChartData, QStringLiteral("Data"),
+                      &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
         if (m_filling || !item)
             return;
         setCell(item->row(), item->column(), item->text());
     });
-    connect(m_chart, &QComboBox::currentIndexChanged, this, [this] {
+    PanelCensus::wire(m_chart, kChartData, QStringLiteral("Chart"),
+                      &QComboBox::currentIndexChanged, this, [this] {
         if (m_filling)
             return;
         m_chartId = m_chart->currentData().toString();
@@ -115,7 +119,8 @@ ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
             m_canvas->setChartDataTarget(m_chartId);
         refresh();
     });
-    connect(m_source, &QComboBox::currentIndexChanged, this, [this] {
+    PanelCensus::wire(m_source, kChartData, QStringLiteral("Source"),
+                      &QComboBox::currentIndexChanged, this, [this] {
         if (m_filling || m_chartId.isEmpty() || !m_publication)
             return;
         const QString table = m_source->currentData().toString();
@@ -158,10 +163,14 @@ ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
         }
         commit(grid, QStringLiteral("Chart Data"));
     };
-    connect(m_insertRow, &QToolButton::clicked, this, [reshape] { reshape(1, 0); });
-    connect(m_deleteRow, &QToolButton::clicked, this, [reshape] { reshape(-1, 0); });
-    connect(m_insertColumn, &QToolButton::clicked, this, [reshape] { reshape(0, 1); });
-    connect(m_deleteColumn, &QToolButton::clicked, this, [reshape] { reshape(0, -1); });
+    PanelCensus::wire(m_insertRow, kChartData, QStringLiteral("Insert Row"),
+                      &QToolButton::clicked, this, [reshape] { reshape(1, 0); });
+    PanelCensus::wire(m_deleteRow, kChartData, QStringLiteral("Delete Row"),
+                      &QToolButton::clicked, this, [reshape] { reshape(-1, 0); });
+    PanelCensus::wire(m_insertColumn, kChartData, QStringLiteral("Insert Column"),
+                      &QToolButton::clicked, this, [reshape] { reshape(0, 1); });
+    PanelCensus::wire(m_deleteColumn, kChartData, QStringLiteral("Delete Column"),
+                      &QToolButton::clicked, this, [reshape] { reshape(0, -1); });
 
     const auto seriesIn = [this](bool rows) {
         if (m_chartId.isEmpty() || !m_publication)
@@ -177,8 +186,15 @@ ChartDataPanel::ChartDataPanel(QWidget *parent) : QWidget(parent)
         m_undo->breakMerge();
         refresh();
     };
-    connect(m_seriesRows, &QToolButton::clicked, this, [seriesIn] { seriesIn(true); });
-    connect(m_seriesColumns, &QToolButton::clicked, this, [seriesIn] { seriesIn(false); });
+    // §11.3 counts Series In as one segmented control and the panel builds it as
+    // two exclusive buttons, so each is a part and both must be claimed.
+    PanelCensus::wire(m_seriesRows, kChartData,
+                      PanelCensus::part(QStringLiteral("Series In"), QStringLiteral("Rows")),
+                      &QToolButton::clicked, this, [seriesIn] { seriesIn(true); });
+    PanelCensus::wire(m_seriesColumns, kChartData,
+                      PanelCensus::part(QStringLiteral("Series In"),
+                                        QStringLiteral("Columns")),
+                      &QToolButton::clicked, this, [seriesIn] { seriesIn(false); });
 }
 
 void ChartDataPanel::setPublication(Doc::Publication *publication, Doc::UndoStack *undo)
@@ -362,7 +378,14 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         auto *button = new QToolButton(this);
         button->setText(names.at(i));
         button->setCheckable(true);
-        button->setObjectName(QStringLiteral("charts-section:%1").arg(names.at(i)));
+        // Each button is wired for itself rather than the group being wired
+        // once: a claim is only honest as the by-product of a connection, and a
+        // connection on the group is not one the individual button can show.
+        // The group still owns exclusivity, and `setSection` still checks
+        // through it.
+        PanelCensus::wire(button, kCharts,
+                          PanelCensus::part(QStringLiteral("Section"), names.at(i)),
+                          &QToolButton::clicked, this, [this, i] { setSection(i); });
         m_sections->addButton(button, i);
         row->addWidget(button);
     }
@@ -377,21 +400,15 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         auto *page = new QWidget(m_body);
         auto *form = new QFormLayout(page);
         m_type = new QComboBox(page);
-        m_type->setObjectName(QStringLiteral("charts-type"));
         for (int i = 0; i <= int(Content::ChartType::Mixed); ++i)
             m_type->addItem(Content::chartTypeName(Content::ChartType(i)), i);
         m_title = new QLineEdit(page);
-        m_title->setObjectName(QStringLiteral("charts-title"));
         m_legend = new QComboBox(page);
-        m_legend->setObjectName(QStringLiteral("charts-legend"));
         for (int i = 0; i <= int(Content::LegendPosition::Right); ++i)
             m_legend->addItem(Content::legendPositionName(Content::LegendPosition(i)), i);
         m_dataLabels = new QCheckBox(QStringLiteral("Data labels"), page);
-        m_dataLabels->setObjectName(QStringLiteral("charts-data-labels"));
         m_gridlines = new QCheckBox(QStringLiteral("Gridlines"), page);
-        m_gridlines->setObjectName(QStringLiteral("charts-gridlines"));
         m_axisTitles = new QCheckBox(QStringLiteral("Axis titles"), page);
-        m_axisTitles->setObjectName(QStringLiteral("charts-axis-titles"));
         form->addRow(QStringLiteral("Type"), m_type);
         form->addRow(QStringLiteral("Title"), m_title);
         form->addRow(QStringLiteral("Legend"), m_legend);
@@ -406,28 +423,22 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         auto *page = new QWidget(m_body);
         auto *form = new QFormLayout(page);
         m_axis = new QComboBox(page);
-        m_axis->setObjectName(QStringLiteral("charts-axis"));
         m_axis->addItem(QStringLiteral("Value axis"), 0);
         m_axis->addItem(QStringLiteral("Category axis"), 1);
         m_axis->addItem(QStringLiteral("Second value axis"), 2);
         m_axisTitle = new QLineEdit(page);
-        m_axisTitle->setObjectName(QStringLiteral("charts-axis-title"));
         m_automatic = new QCheckBox(QStringLiteral("Work the range out"), page);
-        m_automatic->setObjectName(QStringLiteral("charts-axis-automatic"));
-        const auto spin = [page](const char *name) {
+        const auto spin = [page] {
             auto *box = new QDoubleSpinBox(page);
-            box->setObjectName(QLatin1String(name));
             box->setRange(-1e9, 1e9);
             box->setDecimals(3);
             return box;
         };
-        m_minimum = spin("charts-axis-minimum");
-        m_maximum = spin("charts-axis-maximum");
-        m_interval = spin("charts-axis-interval");
+        m_minimum = spin();
+        m_maximum = spin();
+        m_interval = spin();
         m_labels = new QCheckBox(QStringLiteral("Labels"), page);
-        m_labels->setObjectName(QStringLiteral("charts-axis-labels"));
         m_tickMarks = new QCheckBox(QStringLiteral("Tick marks"), page);
-        m_tickMarks->setObjectName(QStringLiteral("charts-axis-ticks"));
         form->addRow(QStringLiteral("Axis"), m_axis);
         form->addRow(QStringLiteral("Title"), m_axisTitle);
         form->addRow(QString(), m_automatic);
@@ -444,7 +455,6 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         auto *page = new QWidget(m_body);
         auto *box = new QVBoxLayout(page);
         m_series = new QTreeWidget(page);
-        m_series->setObjectName(QStringLiteral("charts-series"));
         Hints::seat(m_series, QStringLiteral("Series Body"),
                     Hints::tipFor(QStringLiteral("Series Body")));
         m_series->setColumnCount(2);
@@ -453,16 +463,12 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         box->addWidget(m_series, 1);
         auto *form = new QFormLayout;
         m_seriesName = new QLineEdit(page);
-        m_seriesName->setObjectName(QStringLiteral("charts-series-name"));
         m_seriesType = new QComboBox(page);
-        m_seriesType->setObjectName(QStringLiteral("charts-series-type"));
         for (int i = 0; i <= int(Content::ChartType::Mixed); ++i)
             m_seriesType->addItem(Content::chartTypeName(Content::ChartType(i)), i);
         m_seriesColour = new QToolButton(page);
-        m_seriesColour->setObjectName(QStringLiteral("charts-series-colour"));
         m_seriesColour->setFixedSize(26, 22);
         m_seriesVisible = new QCheckBox(QStringLiteral("Plotted"), page);
-        m_seriesVisible->setObjectName(QStringLiteral("charts-series-visible"));
         form->addRow(QStringLiteral("Name"), m_seriesName);
         form->addRow(QStringLiteral("Type"), m_seriesType);
         form->addRow(QStringLiteral("Colour"), m_seriesColour);
@@ -480,10 +486,15 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         m_body->addWidget(page);
     }
 
-    connect(m_sections, &QButtonGroup::idClicked, this, [this](int id) { setSection(id); });
     m_sections->button(0)->setChecked(true);
 
-    connect(m_type, &QComboBox::currentIndexChanged, this, [this] {
+    // §11.3 counts the Chart body as one control and the page builds six, so
+    // each names itself a part of it and all six have to be claimed.
+    const auto chartPart = [](const QString &within) {
+        return PanelCensus::part(QStringLiteral("Chart Body"), within);
+    };
+    PanelCensus::wire(m_type, kCharts, chartPart(QStringLiteral("Type")),
+                      &QComboBox::currentIndexChanged, this, [this] {
         if (m_filling)
             return;
         const auto type = Content::ChartType(m_type->currentData().toInt());
@@ -492,23 +503,29 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         edit([type](Content::Chart &chart) { chart.type = type; },
              QStringLiteral("Chart Type"));
     });
-    connect(m_title, &QLineEdit::editingFinished, this, [this] {
+    PanelCensus::wire(m_title, kCharts, chartPart(QStringLiteral("Title")),
+                      &QLineEdit::editingFinished, this, [this] {
         if (m_filling)
             return;
         const QString title = m_title->text();
         edit([&title](Content::Chart &chart) { chart.title = title; },
              QStringLiteral("Chart Title"));
     });
-    connect(m_legend, &QComboBox::currentIndexChanged, this, [this] {
+    PanelCensus::wire(m_legend, kCharts, chartPart(QStringLiteral("Legend")),
+                      &QComboBox::currentIndexChanged, this, [this] {
         if (m_filling)
             return;
         const auto where = Content::LegendPosition(m_legend->currentData().toInt());
         edit([where](Content::Chart &chart) { chart.legend = where; },
              QStringLiteral("Chart Legend"));
     });
-    const auto toggle = [this](QCheckBox *box, bool Content::Chart::*field,
-                               const QString &name) {
-        connect(box, &QCheckBox::toggled, this, [this, field, name](bool on) {
+    // @a name is both the part's name under Chart Body and the undo step's —
+    // they are the same words for the same thing, and a part name is ours to
+    // choose because §11.3 names only the compound.
+    const auto toggle = [this, chartPart](QCheckBox *box, bool Content::Chart::*field,
+                                          const QString &name) {
+        PanelCensus::wire(box, kCharts, chartPart(name), &QCheckBox::toggled, this,
+                          [this, field, name](bool on) {
             if (m_filling)
                 return;
             edit([field, on](Content::Chart &chart) { (chart.*field) = on; }, name);
@@ -518,7 +535,11 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
     toggle(m_gridlines, &Content::Chart::gridlines, QStringLiteral("Gridlines"));
     toggle(m_axisTitles, &Content::Chart::axisTitles, QStringLiteral("Axis Titles"));
 
-    connect(m_axis, &QComboBox::currentIndexChanged, this, &ChartsPanel::refresh);
+    const auto axisPart = [](const QString &within) {
+        return PanelCensus::part(QStringLiteral("Axes Body"), within);
+    };
+    PanelCensus::wire(m_axis, kCharts, axisPart(QStringLiteral("Axis")),
+                      &QComboBox::currentIndexChanged, this, &ChartsPanel::refresh);
     const auto axisOf = [](Content::Chart &chart, int which) -> Content::Axis & {
         if (which == 1)
             return chart.categoryAxis;
@@ -526,7 +547,8 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
             return chart.secondaryAxis;
         return chart.valueAxis;
     };
-    connect(m_axisTitle, &QLineEdit::editingFinished, this, [this, axisOf] {
+    PanelCensus::wire(m_axisTitle, kCharts, axisPart(QStringLiteral("Title")),
+                      &QLineEdit::editingFinished, this, [this, axisOf] {
         if (m_filling)
             return;
         const int which = m_axis->currentData().toInt();
@@ -535,7 +557,8 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
             axisOf(chart, which).title = title;
         }, QStringLiteral("Axis Title"));
     });
-    connect(m_automatic, &QCheckBox::toggled, this, [this, axisOf](bool on) {
+    PanelCensus::wire(m_automatic, kCharts, axisPart(QStringLiteral("Work the Range Out")),
+                      &QCheckBox::toggled, this, [this, axisOf](bool on) {
         if (m_filling)
             return;
         const int which = m_axis->currentData().toInt();
@@ -543,9 +566,12 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
             axisOf(chart, which).automatic = on;
         }, QStringLiteral("Axis Range"));
     });
-    const auto axisNumber = [this, axisOf](QDoubleSpinBox *box, double Content::Axis::*field,
-                                           const QString &name) {
-        connect(box, &QDoubleSpinBox::editingFinished, this, [this, axisOf, box, field, name] {
+    const auto axisNumber = [this, axisOf, axisPart](QDoubleSpinBox *box,
+                                                     double Content::Axis::*field,
+                                                     const QString &name,
+                                                     const QString &within) {
+        PanelCensus::wire(box, kCharts, axisPart(within), &QDoubleSpinBox::editingFinished,
+                          this, [this, axisOf, box, field, name] {
             if (m_filling)
                 return;
             const int which = m_axis->currentData().toInt();
@@ -555,12 +581,18 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
             }, name);
         });
     };
-    axisNumber(m_minimum, &Content::Axis::minimum, QStringLiteral("Axis Minimum"));
-    axisNumber(m_maximum, &Content::Axis::maximum, QStringLiteral("Axis Maximum"));
-    axisNumber(m_interval, &Content::Axis::interval, QStringLiteral("Axis Interval"));
-    const auto axisToggle = [this, axisOf](QCheckBox *box, bool Content::Axis::*field,
-                                           const QString &name) {
-        connect(box, &QCheckBox::toggled, this, [this, axisOf, field, name](bool on) {
+    axisNumber(m_minimum, &Content::Axis::minimum, QStringLiteral("Axis Minimum"),
+               QStringLiteral("Minimum"));
+    axisNumber(m_maximum, &Content::Axis::maximum, QStringLiteral("Axis Maximum"),
+               QStringLiteral("Maximum"));
+    axisNumber(m_interval, &Content::Axis::interval, QStringLiteral("Axis Interval"),
+               QStringLiteral("Interval"));
+    const auto axisToggle = [this, axisOf, axisPart](QCheckBox *box,
+                                                     bool Content::Axis::*field,
+                                                     const QString &name,
+                                                     const QString &within) {
+        PanelCensus::wire(box, kCharts, axisPart(within), &QCheckBox::toggled, this,
+                          [this, axisOf, field, name](bool on) {
             if (m_filling)
                 return;
             const int which = m_axis->currentData().toInt();
@@ -569,13 +601,19 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
             }, name);
         });
     };
-    axisToggle(m_labels, &Content::Axis::labels, QStringLiteral("Axis Labels"));
-    axisToggle(m_tickMarks, &Content::Axis::tickMarks, QStringLiteral("Tick Marks"));
+    axisToggle(m_labels, &Content::Axis::labels, QStringLiteral("Axis Labels"),
+               QStringLiteral("Labels"));
+    axisToggle(m_tickMarks, &Content::Axis::tickMarks, QStringLiteral("Tick Marks"),
+               QStringLiteral("Tick Marks"));
 
     // Picking a different series shows that series' settings. The guard is not
     // optional: refresh() rebuilds this very list, so without it clear() and
     // setCurrentItem() re-enter refresh() and the recursion runs the stack out.
-    connect(m_series, &QTreeWidget::currentItemChanged, this, [this] {
+    const auto seriesPart = [](const QString &within) {
+        return PanelCensus::part(QStringLiteral("Series Body"), within);
+    };
+    PanelCensus::wire(m_series, kCharts, seriesPart(QStringLiteral("Series")),
+                      &QTreeWidget::currentItemChanged, this, [this] {
         if (m_filling)
             return;
         refresh();
@@ -603,14 +641,16 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
                 chart.overrides.append(added);
             }, name);
         };
-    connect(m_seriesName, &QLineEdit::editingFinished, this, [this, withOverride] {
+    PanelCensus::wire(m_seriesName, kCharts, seriesPart(QStringLiteral("Name")),
+                      &QLineEdit::editingFinished, this, [this, withOverride] {
         if (m_filling)
             return;
         const QString name = m_seriesName->text();
         withOverride([&name](Content::SeriesOverride &o) { o.name = name; },
                      QStringLiteral("Series Name"));
     });
-    connect(m_seriesType, &QComboBox::currentIndexChanged, this, [this, withOverride] {
+    PanelCensus::wire(m_seriesType, kCharts, seriesPart(QStringLiteral("Type")),
+                      &QComboBox::currentIndexChanged, this, [this, withOverride] {
         if (m_filling)
             return;
         const auto type = Content::ChartType(m_seriesType->currentData().toInt());
@@ -619,13 +659,15 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
             o.type = type;
         }, QStringLiteral("Series Type"));
     });
-    connect(m_seriesVisible, &QCheckBox::toggled, this, [this, withOverride](bool on) {
+    PanelCensus::wire(m_seriesVisible, kCharts, seriesPart(QStringLiteral("Plotted")),
+                      &QCheckBox::toggled, this, [this, withOverride](bool on) {
         if (m_filling)
             return;
         withOverride([on](Content::SeriesOverride &o) { o.visible = on; },
                      QStringLiteral("Series Plotted"));
     });
-    connect(m_seriesColour, &QToolButton::clicked, this, [this, withOverride] {
+    PanelCensus::wire(m_seriesColour, kCharts, seriesPart(QStringLiteral("Colour")),
+                      &QToolButton::clicked, this, [this, withOverride] {
         const QColor chosen = QColorDialog::getColor(Qt::blue, this,
                                                      QStringLiteral("Series Colour"));
         if (!chosen.isValid())
@@ -642,8 +684,10 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         withOverride([order](Content::SeriesOverride &o) { o.order = order; },
                      QStringLiteral("Plot Order"));
     };
-    connect(m_seriesUp, &QToolButton::clicked, this, [reorder] { reorder(-1); });
-    connect(m_seriesDown, &QToolButton::clicked, this, [reorder] { reorder(1); });
+    PanelCensus::wire(m_seriesUp, kCharts, seriesPart(QStringLiteral("Plot Earlier")),
+                      &QToolButton::clicked, this, [reorder] { reorder(-1); });
+    PanelCensus::wire(m_seriesDown, kCharts, seriesPart(QStringLiteral("Plot Later")),
+                      &QToolButton::clicked, this, [reorder] { reorder(1); });
 }
 
 void ChartsPanel::setPublication(Doc::Publication *publication, Doc::UndoStack *undo)

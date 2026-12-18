@@ -189,6 +189,25 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // back for it. The 208 becomes 211 below for the same reason: this is
         // a panel being counted for the first time, not three controls dying.
         {QStringLiteral("story"), {}},
+        // The census's second finding, and a different kind from the first.
+        // §11.3 specifies a Browse button for the Assets panel and
+        // `AssetsPanel` never builds one at all — where Images' Filter is
+        // built, shown and attached to nothing. Both read as unclaimed here,
+        // because from the specification's end "there is no such widget" and
+        // "the widget does nothing" are the same answer: the person cannot do
+        // the thing. JAN-797 has it, and says which of the two it is.
+        {QStringLiteral("assets"), {QStringLiteral("Browse")}},
+        {QStringLiteral("gallery"), {}},
+        // How-To's Topic is the first control §11.3 types `label`, and the
+        // first claim that is neither a connection nor a read: the panel
+        // *writes* it. `claimShows` is counted apart below for being the
+        // weakest of the three.
+        {QStringLiteral("how-to"), {}},
+        {QStringLiteral("chart-data"), {}},
+        // Three of this panel's four specified controls are compound bodies —
+        // the Chart body is six widgets, the Axes body eight, the Series body
+        // seven — so 4 claimed here is 24 widgets that each had to be wired.
+        {QStringLiteral("charts"), {}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -233,9 +252,35 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
              qPrintable(QStringLiteral("part-walked, so neither list is true of them: %1")
                             .arg(started.join(QStringLiteral("; ")))));
 
+    // Not every claim is the same strength, and collapsing them into the one
+    // number below is how a census starts flattering itself. `wire()` is
+    // checked by Qt and needs no counting; the two that rest on a written
+    // reason are counted here so they cannot quietly become the easy way out.
+    // At widget grain, because that is the grain they are made at.
+    int readClaims = 0;
+    int showsClaims = 0;
+    for (const QWidget *widget : w.findChildren<QWidget *>()) {
+        if (!PanelCensus::readReason(widget).isEmpty())
+            ++readClaims;
+        if (!PanelCensus::showsReason(widget).isEmpty())
+            ++showsClaims;
+    }
+    // Images ▸ Pictures, Transform ▸ Position and Size ▸ Lock Aspect,
+    // Align ▸ Spacing, Align ▸ Relative To.
+    //
+    // Four widgets but three *controls*: the Lock Aspect is a part of the
+    // Position and Size compound and not a control of its own, so it does not
+    // appear in the per-control arithmetic below. The two grains disagreeing
+    // here is correct rather than a slip, and this case asserts the widget
+    // grain because that is the grain a claim is made at.
+    QCOMPARE(readClaims, 4);
+    // How-To ▸ Topic, and nothing else yet.
+    QCOMPARE(showsClaims, 1);
+
     // The headline, which has to be edited by hand as each panel lands — that
-    // is the point of writing it down. 61 of 211 walked, 60 of them live and
-    // one inert: the Images panel's Filter, named in `walked` above.
+    // is the point of writing it down. 94 of 211 walked, 92 of them claimed
+    // and two not: Images' Filter, which is built and inert, and Assets'
+    // Browse, which is not built at all. Both are named in `walked` above.
     //
     // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
     // controls. Growth of the specified total is the one kind that is not a
@@ -246,8 +291,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // because the moment the census found something those two stopped being
     // the same number. Reconciling the claims would have let an inert control
     // go missing from the arithmetic instead of showing up in it.
-    QCOMPARE(claimed, 60);
-    QCOMPARE(specified, 61);
+    QCOMPARE(claimed, 92);
+    QCOMPARE(specified, 94);
     QCOMPARE(specified + remaining, 211);
 }
 

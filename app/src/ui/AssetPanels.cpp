@@ -6,6 +6,7 @@
 #include "../UiSpec.h"
 #include "../asset/Templates.h"
 #include "../doc/UndoStack.h"
+#include "PanelCensus.h"
 
 #include <QComboBox>
 #include <QEvent>
@@ -35,6 +36,10 @@ QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &lab
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return b;
 }
+
+const QLatin1String kAssets("assets");
+const QLatin1String kGallery("gallery");
+const QLatin1String kHowTo("how-to");
 
 constexpr int kSmallCell = 48;
 constexpr int kMediumCell = 72; // §11.3's "72px cells"
@@ -68,13 +73,11 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     layout->setSpacing(4);
 
     m_search = new QLineEdit(this);
-    m_search->setObjectName(QStringLiteral("assetSearch"));
     m_search->setPlaceholderText(QStringLiteral("Search assets"));
     m_search->setClearButtonEnabled(true);
     layout->addWidget(m_search);
 
     m_tree = new QTreeWidget(this);
-    m_tree->setObjectName(QStringLiteral("assetCategories"));
     Hints::seat(m_tree, QStringLiteral("Category"),
                 Hints::tipFor(QStringLiteral("Category")));
     m_tree->setHeaderHidden(true);
@@ -87,11 +90,9 @@ AssetsPanel::AssetsPanel(QWidget *parent)
 
     auto *filters = new QHBoxLayout;
     m_pack = new QComboBox(this);
-    m_pack->setObjectName(QStringLiteral("assetPack"));
     m_pack->setToolTip(QStringLiteral("Pack"));
     filters->addWidget(m_pack, 1);
     m_cellSize = new QComboBox(this);
-    m_cellSize->setObjectName(QStringLiteral("assetCellSize"));
     m_cellSize->setToolTip(QStringLiteral("Cell Size"));
     m_cellSize->addItems({QStringLiteral("Small"), QStringLiteral("Medium"),
                           QStringLiteral("Large")});
@@ -100,7 +101,6 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     layout->addLayout(filters);
 
     m_grid = new QListWidget(this);
-    m_grid->setObjectName(QStringLiteral("assetGrid"));
     m_grid->setViewMode(QListView::IconMode);
     m_grid->setResizeMode(QListView::Adjust);
     m_grid->setMovement(QListView::Static);
@@ -125,17 +125,14 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     layout->addWidget(m_caption);
 
     m_insert = wordButton(this, QStringLiteral("act-insert"), QStringLiteral("Insert"));
-    m_insert->setObjectName(QStringLiteral("assetInsert"));
     layout->addWidget(m_insert);
 
     auto *mine = wordButton(this, QStringLiteral("act-add-to-my-designs"),
                             QStringLiteral("Add to My Designs"));
-    mine->setObjectName(QStringLiteral("assetAddToMyDesigns"));
     layout->addWidget(mine);
 
     auto *theirs = wordButton(this, QStringLiteral("act-add-to-publication"),
                               QStringLiteral("Add to This Publication"));
-    theirs->setObjectName(QStringLiteral("assetAddToPublication"));
     layout->addWidget(theirs);
 
     // AI Image — the Python app puts this button on its Assets panel
@@ -144,14 +141,19 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     // picture tool's icon rather than one of its own: this is a `wordButton`,
     // where the words are the point, and the icon set is a closed table
     // (docs/ICONS.md) that a feature port is not the occasion to grow.
+    //
+    // Its words are "AI image…" where §11.3's label is "AI Image…". The census
+    // names it from the specification, so the two differ by a capital; the text
+    // is left alone because `pictures.cpp` asserts it and a census is not the
+    // place to change what a button says. Noted on JAN-632 rather than fixed.
     auto *ai = wordButton(this, QStringLiteral("tool-picture"),
                           QStringLiteral("AI image…"));
-    ai->setObjectName(QStringLiteral("assetAiImage"));
     Hints::reseat(ai, QStringLiteral("Describe a picture and have one made. Free, no "
                                      "account — it needs the internet."));
     layout->addWidget(ai);
 
-    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] {
+    PanelCensus::wire(m_tree, kAssets, QStringLiteral("Category"),
+                      &QTreeWidget::currentItemChanged, this, [this] {
         const QTreeWidgetItem *item = m_tree->currentItem();
         if (!item)
             return;
@@ -179,10 +181,14 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     m_searchDelay->setSingleShot(true);
     m_searchDelay->setInterval(kSearchDelayMs);
     connect(m_searchDelay, &QTimer::timeout, this, [this] { fillGrid(); });
-    connect(m_search, &QLineEdit::textChanged, this, [this] { m_searchDelay->start(); });
-    connect(m_pack, &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
-    connect(m_cellSize, &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
-    connect(m_grid, &QListWidget::currentItemChanged, this, [this] {
+    PanelCensus::wire(m_search, kAssets, QStringLiteral("Search"), &QLineEdit::textChanged,
+                      this, [this] { m_searchDelay->start(); });
+    PanelCensus::wire(m_pack, kAssets, QStringLiteral("Pack"),
+                      &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
+    PanelCensus::wire(m_cellSize, kAssets, QStringLiteral("Cell Size"),
+                      &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
+    PanelCensus::wire(m_grid, kAssets, QStringLiteral("Assets"),
+                      &QListWidget::currentItemChanged, this, [this] {
         const Asset::Item item = currentItem();
         if (item.isNull()) {
             m_caption->clear();
@@ -197,11 +203,18 @@ AssetsPanel::AssetsPanel(QWidget *parent)
         m_insert->setEnabled(!style || !m_selection.isEmpty());
         m_insert->setText(style ? QStringLiteral("Apply") : QStringLiteral("Insert"));
     });
-    connect(m_grid, &QListWidget::itemDoubleClicked, this, [this] { insertCurrent(); });
-    connect(m_insert, &QToolButton::clicked, this, [this] { insertCurrent(); });
-    connect(mine, &QToolButton::clicked, this, &AssetsPanel::addToMyDesignsRequested);
-    connect(theirs, &QToolButton::clicked, this, &AssetsPanel::addToPublicationRequested);
-    connect(ai, &QToolButton::clicked, this, &AssetsPanel::aiImageRequested);
+    // The grid answers to two signals — picking a cell and opening one — so it
+    // is wired twice; the name and the claim settle on the same values again.
+    PanelCensus::wire(m_grid, kAssets, QStringLiteral("Assets"),
+                      &QListWidget::itemDoubleClicked, this, [this] { insertCurrent(); });
+    PanelCensus::wire(m_insert, kAssets, QStringLiteral("Insert"), &QToolButton::clicked,
+                      this, [this] { insertCurrent(); });
+    PanelCensus::wire(mine, kAssets, QStringLiteral("Add to My Designs"),
+                      &QToolButton::clicked, this, &AssetsPanel::addToMyDesignsRequested);
+    PanelCensus::wire(theirs, kAssets, QStringLiteral("Add to This Publication"),
+                      &QToolButton::clicked, this, &AssetsPanel::addToPublicationRequested);
+    PanelCensus::wire(ai, kAssets, QStringLiteral("AI Image…"), &QToolButton::clicked, this,
+                      &AssetsPanel::aiImageRequested);
 
     showCategory(Asset::Category::Graphics);
 }
@@ -430,13 +443,11 @@ GalleryPanel::GalleryPanel(QWidget *parent)
     layout->setSpacing(4);
 
     m_search = new QLineEdit(this);
-    m_search->setObjectName(QStringLiteral("gallerySearch"));
     m_search->setPlaceholderText(QStringLiteral("Search the gallery"));
     m_search->setClearButtonEnabled(true);
     layout->addWidget(m_search);
 
     m_tree = new QTreeWidget(this);
-    m_tree->setObjectName(QStringLiteral("galleryCategories"));
     Hints::seat(m_tree, QStringLiteral("Category"),
                 Hints::tipFor(QStringLiteral("Category")));
     m_tree->setHeaderHidden(true);
@@ -448,7 +459,6 @@ GalleryPanel::GalleryPanel(QWidget *parent)
     layout->addWidget(m_tree);
 
     m_grid = new QListWidget(this);
-    m_grid->setObjectName(QStringLiteral("galleryGrid"));
     m_grid->setViewMode(QListView::IconMode);
     m_grid->setResizeMode(QListView::Adjust);
     m_grid->setMovement(QListView::Static);
@@ -459,19 +469,17 @@ GalleryPanel::GalleryPanel(QWidget *parent)
     layout->addWidget(m_grid, 1);
 
     m_insert = wordButton(this, QStringLiteral("act-insert"), QStringLiteral("Insert"));
-    m_insert->setObjectName(QStringLiteral("galleryInsert"));
     layout->addWidget(m_insert);
 
     auto *own = wordButton(this, QStringLiteral("act-add-your-own"),
                            QStringLiteral("Add Your Own"));
-    own->setObjectName(QStringLiteral("galleryAddYourOwn"));
     layout->addWidget(own);
 
     m_delete = wordButton(this, QStringLiteral("act-delete"), QStringLiteral("Delete"));
-    m_delete->setObjectName(QStringLiteral("galleryDelete"));
     layout->addWidget(m_delete);
 
-    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] {
+    PanelCensus::wire(m_tree, kGallery, QStringLiteral("Category"),
+                      &QTreeWidget::currentItemChanged, this, [this] {
         const QTreeWidgetItem *item = m_tree->currentItem();
         if (!item)
             return;
@@ -486,8 +494,10 @@ GalleryPanel::GalleryPanel(QWidget *parent)
         }
         fillGrid();
     });
-    connect(m_search, &QLineEdit::textChanged, this, [this] { fillGrid(); });
-    connect(m_grid, &QListWidget::currentItemChanged, this, [this] {
+    PanelCensus::wire(m_search, kGallery, QStringLiteral("Search"), &QLineEdit::textChanged,
+                      this, [this] { fillGrid(); });
+    PanelCensus::wire(m_grid, kGallery, QStringLiteral("Designs"),
+                      &QListWidget::currentItemChanged, this, [this] {
         const Asset::GalleryItem item = currentItem();
         m_insert->setEnabled(!item.isNull());
         // Only the user's own can be deleted: a generated design is not the
@@ -495,10 +505,14 @@ GalleryPanel::GalleryPanel(QWidget *parent)
         m_delete->setEnabled(!item.isNull()
                              && item.category == Asset::GalleryCategory::MyDesigns);
     });
-    connect(m_grid, &QListWidget::itemDoubleClicked, this, [this] { insertCurrent(); });
-    connect(m_insert, &QToolButton::clicked, this, [this] { insertCurrent(); });
-    connect(own, &QToolButton::clicked, this, &GalleryPanel::addYourOwnRequested);
-    connect(m_delete, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_grid, kGallery, QStringLiteral("Designs"),
+                      &QListWidget::itemDoubleClicked, this, [this] { insertCurrent(); });
+    PanelCensus::wire(m_insert, kGallery, QStringLiteral("Insert"), &QToolButton::clicked,
+                      this, [this] { insertCurrent(); });
+    PanelCensus::wire(own, kGallery, QStringLiteral("Add Your Own"), &QToolButton::clicked,
+                      this, &GalleryPanel::addYourOwnRequested);
+    PanelCensus::wire(m_delete, kGallery, QStringLiteral("Delete"), &QToolButton::clicked,
+                      this, [this] {
         const Asset::GalleryItem item = currentItem();
         if (item.isNull() || item.category != Asset::GalleryCategory::MyDesigns)
             return;
@@ -600,19 +614,24 @@ HowToPanel::HowToPanel(QWidget *parent)
     layout->setSpacing(4);
 
     m_search = new QLineEdit(this);
-    m_search->setObjectName(QStringLiteral("howToSearch"));
     m_search->setPlaceholderText(QStringLiteral("What are you trying to do?"));
     m_search->setClearButtonEnabled(true);
     layout->addWidget(m_search);
 
     m_tree = new QTreeWidget(this);
-    m_tree->setObjectName(QStringLiteral("howToTopics"));
     Hints::seat(m_tree, QStringLiteral("Topics"), Hints::tipFor(QStringLiteral("Topics")));
     m_tree->setHeaderHidden(true);
     layout->addWidget(m_tree, 1);
 
+    // §11.3 types this one `label`, and it is the first display the census has
+    // walked: the panel writes it, so there is no signal to connect and no
+    // value anyone reads back. `claimShows` is the weakest of the three claims
+    // and is counted apart from the others, but it is the true answer here —
+    // `showCurrent()` does rewrite it whenever the chosen topic changes.
     m_steps = new QLabel(this);
-    m_steps->setObjectName(QStringLiteral("howToSteps"));
+    PanelCensus::claimShows(m_steps, kHowTo, QStringLiteral("Topic"),
+                            QStringLiteral("showCurrent() writes the chosen topic's "
+                                           "title and steps into it"));
     m_steps->setWordWrap(true);
     m_steps->setTextFormat(Qt::RichText);
     m_steps->setAlignment(Qt::AlignTop | Qt::AlignLeft);
@@ -620,22 +639,24 @@ HowToPanel::HowToPanel(QWidget *parent)
     layout->addWidget(m_steps, 1);
 
     m_doIt = wordButton(this, QStringLiteral("act-do-it"), QStringLiteral("Do It"));
-    m_doIt->setObjectName(QStringLiteral("howToDoIt"));
     layout->addWidget(m_doIt);
 
     auto *guide = wordButton(this, QStringLiteral("act-open-user-guide"),
                              QStringLiteral("Open User Guide"));
-    guide->setObjectName(QStringLiteral("howToOpenUserGuide"));
     layout->addWidget(guide);
 
-    connect(m_search, &QLineEdit::textChanged, this, [this] { fillTree(); });
-    connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] { showCurrent(); });
-    connect(m_doIt, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_search, kHowTo, QStringLiteral("Search"), &QLineEdit::textChanged,
+                      this, [this] { fillTree(); });
+    PanelCensus::wire(m_tree, kHowTo, QStringLiteral("Topics"),
+                      &QTreeWidget::currentItemChanged, this, [this] { showCurrent(); });
+    PanelCensus::wire(m_doIt, kHowTo, QStringLiteral("Do It"), &QToolButton::clicked, this,
+                      [this] {
         const Asset::HowToTopic topic = currentTopic();
         if (!topic.action.isEmpty())
             Q_EMIT runRequested(topic.action);
     });
-    connect(guide, &QToolButton::clicked, this, &HowToPanel::openUserGuideRequested);
+    PanelCensus::wire(guide, kHowTo, QStringLiteral("Open User Guide"),
+                      &QToolButton::clicked, this, &HowToPanel::openUserGuideRequested);
 
     fillTree();
 }
