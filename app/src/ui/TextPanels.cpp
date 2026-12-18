@@ -46,9 +46,8 @@ QToolButton *toggle(QWidget *parent, const QString &icon, const QString &label,
 {
     auto *button = new QToolButton(parent);
     button->setCheckable(true);
-    button->setToolTip(run.isEmpty() ? Hints::tipFor(label)
-                                     : Hints::tipForMember(run, label));
-    button->setProperty("specLabel", label);
+    Hints::seat(button, label,
+                run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
     button->setAutoRaise(true);
     const QIcon loaded = Icons::icon(icon);
     if (loaded.isNull())
@@ -65,8 +64,7 @@ QToolButton *toggle(QWidget *parent, const QString &icon, const QString &label,
  *  specification label the suite reads them back by (JAN-726). */
 void hinted(QWidget *box, const QString &label)
 {
-    box->setToolTip(Hints::tipFor(label));
-    box->setProperty("specLabel", label);
+    Hints::seat(box, label, Hints::tipFor(label));
 }
 
 QDoubleSpinBox *spin(QWidget *parent, double from, double to, const QString &suffix,

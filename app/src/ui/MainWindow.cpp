@@ -215,8 +215,8 @@ QWidget *widgetForControl(const UiSpec::Control &c, QWidget *parent)
     // shapes across the four surfaces, and a row container holds the same name
     // as the control inside it — so the property is what the hint check keys
     // on, and `tagged` below puts it on whichever widget is returned.
-    const auto tagged = [&c](QWidget *w) {
-        w->setProperty("specLabel", c.label);
+    const auto tagged = [&c, &tip](QWidget *w) {
+        Hints::seat(w, c.label, tip);
         return w;
     };
 
@@ -2369,11 +2369,12 @@ void MainWindow::buildToolsRail()
         // hover hint as well. It said "Pointer (P)" here and "Click to select.
         // Drag a handle to resize" one region lower, and a person deciding
         // which tool to reach for is hovering, not holding one already.
-        QString tip = Hints::forTool(slot.id, slot.label);
+        const QString hint = Hints::forTool(slot.id, slot.label);
+        QString tip = hint;
         if (!slot.key.isEmpty())
             tip += QStringLiteral(" (%1)").arg(slot.key);
+        Hints::seat(b, slot.label, hint);
         b->setToolTip(tip);
-        b->setProperty("specLabel", slot.label);
         b->setStatusTip(UiSpec::toolHint(slot.id));
 
         if (slot.flyout && !slot.members.isEmpty()) {
@@ -3080,8 +3081,7 @@ void MainWindow::buildStatusBar()
                 b->setAutoRaise(true);
                 // §12.5's strip builds its own buttons, so nothing composed a
                 // hint for them and all six said their own name (JAN-726).
-                b->setToolTip(QLatin1String(row.hint));
-                b->setProperty("specLabel", name);
+                Hints::seat(b, name, QLatin1String(row.hint));
                 const QIcon icon = Icons::icon(QLatin1String(row.icon));
                 if (icon.isNull())
                     b->setText(name.left(1));
@@ -3126,8 +3126,7 @@ void MainWindow::buildStatusBar()
                 b->setObjectName(QStringLiteral("statusSnap:%1").arg(name));
                 b->setCheckable(true);
                 b->setAutoRaise(true);
-                b->setToolTip(QLatin1String(row.hint));
-                b->setProperty("specLabel", QLatin1String(row.label));
+                Hints::seat(b, QLatin1String(row.label), QLatin1String(row.hint));
                 const QIcon icon = Icons::icon(QLatin1String(row.icon));
                 if (icon.isNull())
                     b->setText(QString(QLatin1String(row.label)).left(1));
@@ -3213,7 +3212,8 @@ void MainWindow::buildStatusBar()
             m_statusUnits->setObjectName(QStringLiteral("statusUnits"));
             // Blank on hover until JAN-726, and it is the control that decides
             // what every measurement in the window means.
-            m_statusUnits->setToolTip(Hints::tipFor(QStringLiteral("Measurement Unit")));
+            Hints::seat(m_statusUnits, QStringLiteral("Measurement Unit"),
+                        Hints::tipFor(QStringLiteral("Measurement Unit")));
             m_statusUnits->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
             for (Units::Unit u : Units::all())
                 m_statusUnits->addItem(Units::suffix(u), int(u));
@@ -3239,7 +3239,8 @@ void MainWindow::buildStatusBar()
 
             auto *out = new QToolButton(host);
             out->setText(QStringLiteral("−"));
-            out->setToolTip(Hints::tipFor(QStringLiteral("Zoom Out")));
+            Hints::seat(out, QStringLiteral("Zoom Out"),
+                        Hints::tipFor(QStringLiteral("Zoom Out")));
             out->setAutoRaise(true);
             connect(out, &QToolButton::clicked, this, [this] { m_canvas->zoomOut(); });
             layout->addWidget(out);
@@ -3249,7 +3250,8 @@ void MainWindow::buildStatusBar()
             m_statusZoom->setEditable(true);
             // The other half of §4's zoom combo, and the half that had no hint
             // of any kind: both read the canvas and both write it (JAN-726).
-            m_statusZoom->setToolTip(Hints::tipFor(QStringLiteral("Zoom")));
+            Hints::seat(m_statusZoom, QStringLiteral("Zoom"),
+                        Hints::tipFor(QStringLiteral("Zoom")));
             m_statusZoom->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
             m_statusZoom->setFixedWidth(Tokens::px(QStringLiteral("field-w-num"), 72));
             for (int percent : {25, 50, 75, 100, 150, 200, 400, 800})
@@ -3265,13 +3267,16 @@ void MainWindow::buildStatusBar()
 
             auto *in = new QToolButton(host);
             in->setText(QStringLiteral("+"));
-            in->setToolTip(Hints::tipFor(QStringLiteral("Zoom In")));
+            Hints::seat(in, QStringLiteral("Zoom In"),
+                        Hints::tipFor(QStringLiteral("Zoom In")));
             in->setAutoRaise(true);
             connect(in, &QToolButton::clicked, this, [this] { m_canvas->zoomIn(); });
             layout->addWidget(in);
 
             auto *fit = new QToolButton(host);
             fit->setText(QStringLiteral("Fit"));
+            Hints::seat(fit, QStringLiteral("Fit Page"),
+                        Hints::tipFor(QStringLiteral("Fit Page")));
             fit->setToolTip(QStringLiteral("%1 (Ctrl+0)")
                                 .arg(Hints::tipFor(QStringLiteral("Fit Page"))));
             fit->setAutoRaise(true);

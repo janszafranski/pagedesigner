@@ -1087,7 +1087,8 @@ void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
                                 .arg(taut.size())
                                 .arg(taut.join(QStringLiteral("; ")))));
 
-    // 3. And the hint arrived at the widget. The file being complete is not
+    // 3 and 4. The hint arrived at the widget, and it is still there. The file
+    //    being complete is not
     //    the same claim as the control carrying it, and only the second one is
     //    what a person hovers — PAGEdesigner has 26 files calling
     //    `setToolTip`, so a composed hint reaching the wrong widget, or no
@@ -1095,10 +1096,11 @@ void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
     //    label a control sits beside in a panel row holds the specification
     //    label too, and it is the field inside it that shows the tooltip.
     QStringList bare;
+    QStringList lost;
     QSet<QString> typesSeen;
     const QList<QWidget *> built = w.findChildren<QWidget *>();
     for (QWidget *widget : built) {
-        const QString label = widget->property("specLabel").toString();
+        const QString label = widget->property(Hints::labelProperty()).toString();
         if (label.isEmpty())
             continue;
         const bool interactive = qobject_cast<QAbstractButton *>(widget)
@@ -1109,11 +1111,30 @@ void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
             continue;
         typesSeen.insert(QString::fromLatin1(widget->metaObject()->className()));
         const QString tip = widget->toolTip();
-        if (tip.isEmpty() || Hints::restatesLabel(label, tip)) {
-            bare << QStringLiteral("%1 (%2) — \"%3\"")
-                            .arg(label, QString::fromLatin1(widget->metaObject()->className()),
-                                 tip);
-        }
+        const QString kind = QString::fromLatin1(widget->metaObject()->className());
+        if (tip.isEmpty() || Hints::restatesLabel(label, tip))
+            bare << QStringLiteral("%1 (%2) — \"%3\"").arg(label, kind, tip);
+
+        // 4. And the sentence the control was *given* is still the sentence
+        //    it shows. Containment rather than equality, because a caller may
+        //    run a shortcut, a phase or the current value on after it — and
+        //    rather than equality for a second reason: this is the only rule
+        //    of the six that could see §4's Publish PDF, whose tooltip
+        //    `connectOutputActions()` overwrote with the adopted action's own
+        //    text, "PDF…". That is neither blank nor a restatement of *Publish
+        //    PDF*, so it passed both the rules above while being exactly the
+        //    defect this case exists to find.
+        //
+        //    A control that means to say something else entirely — Pick from
+        //    Screen with no picker on the session, Do It on an unwired topic —
+        //    says so with `Hints::reseat()`, which moves the sentence being
+        //    held against the tooltip rather than exempting the control. Three
+        //    sites do; the escape is visible in the diff, and a reseat to a
+        //    *name* is still caught by rule 2.
+        const QString given = widget->property(Hints::hintProperty()).toString();
+        if (!given.isEmpty() && !tip.contains(given))
+            lost << QStringLiteral("%1 (%2) was given \"%3\" and shows \"%4\"")
+                            .arg(label, kind, given, tip);
     }
     bare.removeDuplicates();
     bare.sort();
@@ -1123,7 +1144,15 @@ void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
                                 .arg(bare.size())
                                 .arg(bare.join(QStringLiteral("; ")))));
 
-    // 4. And the sweep above actually reached each kind of widget §1's
+    lost.removeDuplicates();
+    lost.sort();
+    QVERIFY2(lost.isEmpty(),
+             qPrintable(QStringLiteral("%1 control(s) had their hint overwritten between being "
+                                       "built and being shown: %2")
+                                .arg(lost.size())
+                                .arg(lost.join(QStringLiteral("; ")))));
+
+    // 5. And the sweep above actually reached each kind of widget §1's
     //    vocabulary produces. Without this the case passes by not looking:
     //    GRAPHICartist's own version of this test found that every `slide` in
     //    that window showed nothing, because the factory *returned* a
@@ -1137,7 +1166,7 @@ void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
                                     .arg(QLatin1String(kind))));
     }
 
-    // 5. Nothing is parked under `noHint`. The escape hatch is documented and
+    // 6. Nothing is parked under `noHint`. The escape hatch is documented and
     //    deliberately unused: a row there is a claim that the control explains
     //    itself, and as of JAN-726 every control the window builds has a
     //    sentence. Asserted so that using it is a decision somebody takes on

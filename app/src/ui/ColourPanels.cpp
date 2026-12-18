@@ -53,8 +53,8 @@ QToolButton *panelButton(QWidget *parent, const QString &panel, const QString &l
 {
     auto *b = new QToolButton(parent);
     b->setObjectName(QStringLiteral("panel:%1:%2").arg(panel, label));
-    b->setToolTip(run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
-    b->setProperty("specLabel", label);
+    Hints::seat(b, label,
+                run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
     b->setCheckable(checkable);
     b->setAutoRaise(true);
     const QIcon loaded = Icons::icon(icon);
@@ -426,8 +426,8 @@ void InkColourPanel::build()
 
     m_spot = new QCheckBox(QStringLiteral("Spot Colour"), this);
     m_spot->setObjectName(QStringLiteral("panel:colour:Spot Colour"));
-    m_spot->setToolTip(Hints::tipFor(QStringLiteral("Spot Colour")));
-    m_spot->setProperty("specLabel", QStringLiteral("Spot Colour"));
+    Hints::seat(m_spot, QStringLiteral("Spot Colour"),
+                Hints::tipFor(QStringLiteral("Spot Colour")));
     layout->addWidget(m_spot);
     connect(m_spot, &QCheckBox::toggled, this, [this](bool on) {
         if (updating() || !m_publication)
@@ -487,7 +487,7 @@ void InkColourPanel::build()
                                QStringLiteral("act-pick-from-screen"));
     m_fromScreen->setEnabled(ScreenColour::isSupported());
     if (!ScreenColour::isSupported())
-        m_fromScreen->setToolTip(ScreenColour::unavailable());
+        Hints::reseat(m_fromScreen, ScreenColour::unavailable());
     buttons->addWidget(m_addToPalette);
     buttons->addWidget(m_none);
     buttons->addWidget(m_fromScreen);

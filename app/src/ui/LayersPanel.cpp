@@ -56,7 +56,7 @@ void LayersPanel::build()
     // connections that drive it — there is one name for a control and
     // `PanelCensus::wire` is where it is set (JAN-632).
     m_tree = new QTreeWidget(this);
-    m_tree->setProperty("specLabel", QStringLiteral("Layers"));
+    Hints::seat(m_tree, QStringLiteral("Layers"), Hints::tipFor(QStringLiteral("Layers")));
     m_tree->setColumnCount(ColumnCount);
     m_tree->setHeaderLabels({QStringLiteral("Layer"), QStringLiteral("Show"),
                              QStringLiteral("Lock"), QStringLiteral("Print")});
@@ -80,8 +80,7 @@ void LayersPanel::build()
     // matched against the specification at all (JAN-632).
     const auto button = [&](const QString &label, const QString &icon, auto &&handler) {
         auto *b = new QToolButton(row);
-        b->setToolTip(Hints::tipFor(label));
-        b->setProperty("specLabel", label);
+        Hints::seat(b, label, Hints::tipFor(label));
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
             b->setText(label.left(1));
@@ -330,9 +329,11 @@ void LayersPanel::refresh()
     // there are not. It read the second or *nothing at all* — the panel's own
     // tree, the thing a person hovers first, had no hint in the ordinary case
     // (JAN-726).
-    m_tree->setToolTip(m_publication->isEditingMaster()
-                           ? QStringLiteral("A master page has no layers of its own.")
-                           : Hints::tipFor(QStringLiteral("Layers")));
+    m_tree->setToolTip(
+            m_publication->isEditingMaster()
+                    ? Hints::tipFor(QStringLiteral("Layers"),
+                                    {QStringLiteral("a master page has none of its own")})
+                    : Hints::tipFor(QStringLiteral("Layers")));
 
     const QSignalBlocker blockMove(m_moveTo);
     m_moveTo->clear();

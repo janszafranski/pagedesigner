@@ -49,8 +49,8 @@ QToolButton *iconToggle(QWidget *parent, const QString &label, const QString &ic
                         const QString &run = {})
 {
     auto *b = new QToolButton(parent);
-    b->setToolTip(run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
-    b->setProperty("specLabel", label);
+    Hints::seat(b, label,
+                run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
     b->setCheckable(true);
     b->setAutoRaise(true);
     const QIcon loaded = Icons::icon(icon);

@@ -34,8 +34,7 @@ QToolButton *panelButton(QWidget *parent, const QString &label, const QString &i
 {
     auto *button = new QToolButton(parent);
     button->setText(label);
-    button->setToolTip(Hints::tipFor(label));
-    button->setProperty("specLabel", label);
+    Hints::seat(button, label, Hints::tipFor(label));
     button->setObjectName(QStringLiteral("panel-button:%1").arg(label));
     const QIcon loaded = Icons::icon(icon);
     if (!loaded.isNull()) {
@@ -446,8 +445,8 @@ ChartsPanel::ChartsPanel(QWidget *parent) : QWidget(parent)
         auto *box = new QVBoxLayout(page);
         m_series = new QTreeWidget(page);
         m_series->setObjectName(QStringLiteral("charts-series"));
-        m_series->setToolTip(Hints::tipFor(QStringLiteral("Series Body")));
-        m_series->setProperty("specLabel", QStringLiteral("Series Body"));
+        Hints::seat(m_series, QStringLiteral("Series Body"),
+                    Hints::tipFor(QStringLiteral("Series Body")));
         m_series->setColumnCount(2);
         m_series->setHeaderLabels({QStringLiteral("Series"), QStringLiteral("Type")});
         m_series->setRootIsDecorated(false);

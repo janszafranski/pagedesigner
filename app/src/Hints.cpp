@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+#include <QWidget>
 
 namespace Hints {
 
@@ -141,6 +142,29 @@ QString tipForMember(const QString &run, const QString &member)
     if (restatesLabel(member, authored))
         g_tautological.insert(QStringLiteral("%1 — \"%2\"").arg(qualified, authored));
     return authored;
+}
+
+const char *labelProperty()
+{
+    return "specLabel";
+}
+
+const char *hintProperty()
+{
+    return "specHint";
+}
+
+void seat(QWidget *widget, const QString &label, const QString &hint)
+{
+    widget->setToolTip(hint);
+    widget->setProperty(labelProperty(), label);
+    widget->setProperty(hintProperty(), hint);
+}
+
+void reseat(QWidget *widget, const QString &hint)
+{
+    widget->setToolTip(hint);
+    widget->setProperty(hintProperty(), hint);
 }
 
 QString forTool(const QString &id, const QString &label)

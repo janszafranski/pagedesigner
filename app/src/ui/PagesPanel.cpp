@@ -124,8 +124,7 @@ void PagesPanel::build()
         // What it does, from data/control-hints.json. This seated the label
         // itself, so an icon-only button in a 212px panel said nothing on hover
         // but the word already printed nowhere (JAN-726).
-        b->setToolTip(Hints::tipFor(label));
-        b->setProperty("specLabel", label);
+        Hints::seat(b, label, Hints::tipFor(label));
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
             b->setText(label.left(1));

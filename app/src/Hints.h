@@ -3,6 +3,10 @@
 #include <QString>
 #include <QStringList>
 
+QT_BEGIN_NAMESPACE
+class QWidget;
+QT_END_NAMESPACE
+
 // data/control-hints.json, compiled into the binary: one authored sentence per
 // control label saying what the control *does*.
 //
@@ -89,6 +93,47 @@ QString tipForMember(const QString &run, const QString &member);
  *  paints its inside, and a map keyed by label cannot hold both. Only one of
  *  the two has an id. */
 QString forTool(const QString &id, const QString &label);
+
+/** Seat @a hint on @a widget and record both @a label and @a hint on it, so
+ *  the suite can check the authored sentence actually *arrived*.
+ *
+ *  **Why the sentence and not just the label.** "No hint that restates its
+ *  label" is not the same assertion as "the hint reached the widget", and the
+ *  difference is not academic: §4's Publish PDF button adopts the
+ *  `file.export.pdf` action, `connectOutputActions()` stamped that action's own
+ *  text over its tooltip afterwards, and the button showed "PDF…". That is not
+ *  a restatement of *Publish PDF* and it is not blank, so neither of the other
+ *  two rules could see it — only holding the tooltip against the sentence it
+ *  was given can. A caller that runs a shortcut, a phase or the current value
+ *  on after the sentence may overwrite the tooltip afterwards; the check is
+ *  containment, so composing is allowed and dropping is not. A control that
+ *  means to say something else entirely declares it with `reseat()`.
+ *
+ *  Takes a `QWidget *` as `void *` would not: this is the one place the two
+ *  properties are named, so a site that seats one and forgets the other cannot
+ *  exist. */
+void seat(QWidget *widget, const QString &label, const QString &hint);
+
+/** Replace the sentence @a widget was seated with, keeping its label.
+ *
+ *  For the control that deliberately says something *other* than its authored
+ *  hint because of the state it is in: Pick from Screen on a session with no
+ *  colour picker, How To's Do It on a topic this build has not wired, AI image…
+ *  which carries a longer sentence than its row. Each of those replaces the
+ *  hint with a real sentence that says why, and a bare `setToolTip()` there
+ *  reads to the suite exactly like the Publish PDF defect — hint given, other
+ *  text shown.
+ *
+ *  So the difference is declared rather than guessed at. Containment stays the
+ *  default and this is the documented way out of it, which is the same bargain
+ *  `noHint` strikes in the data file. It is not a way to show a *name*: the
+ *  tooltip still has to say something the label did not, and rule 2 is what
+ *  checks that. */
+void reseat(QWidget *widget, const QString &hint);
+
+/** The property names `seat()` writes, for the suite to read back. */
+const char *labelProperty();
+const char *hintProperty();
 
 /** True when @a hint does nothing the label did not already do.
  *
