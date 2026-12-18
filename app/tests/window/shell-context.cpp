@@ -1240,6 +1240,30 @@ void ContextPanRow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
     auto *rebuilt = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
     QVERIFY(rebuilt);
     QCOMPARE(qRound(rebuilt->value()), 4);
+
+    // JAN-771. Pages added while the bar is up reach it as `structureChanged`
+    // alone, and that signal refreshes the status bar without rebuilding this
+    // row — so the field's own maximum has to follow the page count. Until it
+    // did, the field kept the count the bar was built with and the pages just
+    // inserted could not be typed at all. (Removal needs nothing: it emits
+    // `currentPageChanged` too, which rebuilds the bar outright.)
+    const int before = p->pageCount();
+    p->addPages(3);
+    QApplication::processEvents();
+    QCOMPARE(p->pageCount(), before + 3);
+    auto *grown = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(grown);
+    QCOMPARE(qRound(grown->maximum()), p->pageCount());
+    // Re-ranging is not a page change: the publication is still on page 4 and
+    // the field still reads it.
+    QCOMPARE(p->currentPageIndex(), 3);
+    QCOMPARE(qRound(grown->value()), 4);
+
+    // And a page that exists only because of that insert can be gone to.
+    const int last = p->pageCount();
+    grown->setValue(last);
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), last - 1);
 }
 
 // §9.9: the Frame Text bar

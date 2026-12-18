@@ -2214,9 +2214,18 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         }
         // §9.6 row 5, "1 … page count", default 1. The status bar's own page
         // field is the same command (`setCurrentPageIndex`), and this one is
-        // built from the publication each time the bar is because
-        // `currentPageChanged` already rebuilds the context toolbar — so there
-        // is nothing to keep in step, only something to read.
+        // built from the publication each time the bar is — but the bar is not
+        // rebuilt for every change that moves the page count, so the range has
+        // to be kept in step as well as read.
+        //
+        // A page *change* does rebuild it: `currentPageChanged` is wired to
+        // `refreshContextToolbar`, and `removePages` emits that signal too. A
+        // page *insert* does not — `addPage` emits `structureChanged` alone,
+        // which reaches `refreshStatusBar` and nothing else, so without the
+        // second connection below this field keeps the maximum it was built
+        // with and the pages just added cannot be typed at all (JAN-771). The
+        // status bar's field has always re-ranged for exactly this reason; see
+        // the `m_statusPage` block in `refreshStatusBar`.
         //
         // That rebuild is also why the page change is queued. Setting the index
         // emits `currentPageChanged`, which calls `refreshContextToolbar`,
@@ -2230,6 +2239,17 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             s->setDecimals(0);
             s->setRange(1, qMax(1, m_publication->pageCount()));
             s->setValue(m_publication->currentPageIndex() + 1);
+            // Bound to the spin box, not to the window: the bar is cleared and
+            // rebuilt often, and a connection owned by the window would outlive
+            // the widget it writes to.
+            connect(m_publication, &Doc::Publication::structureChanged, s, [this, s] {
+                // Blocked, because widening the range past a clamped value
+                // emits `valueChanged`, and that would queue a page change
+                // nobody asked for.
+                const QSignalBlocker block(s);
+                s->setRange(1, qMax(1, m_publication->pageCount()));
+                s->setValue(m_publication->currentPageIndex() + 1);
+            });
             connect(s, &QDoubleSpinBox::valueChanged, this, [this](double value) {
                 const int index = int(qRound(value)) - 1;
                 QMetaObject::invokeMethod(
