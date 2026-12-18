@@ -520,6 +520,13 @@ target_link_libraries(surfacedump PRIVATE pagedesigner-core)
 qt_add_executable(shootreadout ${CMAKE_SOURCE_DIR}/tools/shootreadout/main.cpp)
 target_link_libraries(shootreadout PRIVATE pagedesigner-core)
 
+# shoothintline — a rotate drag held open so the Hintline's readout (JAN-375)
+# can be photographed. Here for surfacedump's reason: it links
+# `pagedesigner-core`, so the drag happens on this build's canvas rather than on
+# a transcription of it. An instrument, run by hand and never by the build.
+qt_add_executable(shoothintline ${CMAKE_SOURCE_DIR}/tools/shoothintline/main.cpp)
+target_link_libraries(shoothintline PRIVATE pagedesigner-core)
+
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
 # fails when they are stale, which is the same bargain the spec and the icons
