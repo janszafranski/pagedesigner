@@ -2237,6 +2237,14 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             if (!s)
                 return false;
             s->setDecimals(0);
+            // Not per keystroke. The page change below rebuilds the bar and
+            // deletes this field, so a field that committed on every digit
+            // would turn to page 1 on the "1" of "12" and lose the "2" with
+            // the widget it was being typed into — broken on any publication
+            // that reaches two pages. Off, the value is committed on Return,
+            // on focus leaving, and on the step arrows, which are each a
+            // finished number. §11.3's spin boxes are set the same way.
+            s->setKeyboardTracking(false);
             s->setRange(1, qMax(1, m_publication->pageCount()));
             s->setValue(m_publication->currentPageIndex() + 1);
             // Bound to the spin box, not to the window: the bar is cleared and

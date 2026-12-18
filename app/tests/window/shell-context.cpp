@@ -1248,9 +1248,9 @@ void ContextPanRow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
     // inserted could not be typed at all. (Removal needs nothing: it emits
     // `currentPageChanged` too, which rebuilds the bar outright.)
     const int before = p->pageCount();
-    p->addPages(3);
+    p->addPages(7);
     QApplication::processEvents();
-    QCOMPARE(p->pageCount(), before + 3);
+    QCOMPARE(p->pageCount(), before + 7);
     auto *grown = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
     QVERIFY(grown);
     QCOMPARE(qRound(grown->maximum()), p->pageCount());
@@ -1259,11 +1259,29 @@ void ContextPanRow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
     QCOMPARE(p->currentPageIndex(), 3);
     QCOMPARE(qRound(grown->value()), 4);
 
-    // And a page that exists only because of that insert can be gone to.
-    const int last = p->pageCount();
-    grown->setValue(last);
+    // And the pages that exist only because of that insert can be typed —
+    // which on a publication this long means typing two digits, one keystroke
+    // and one trip round the event loop at a time, as a person types them. The
+    // field has to hold its peace until the number is finished: a page turn
+    // rebuilds the bar and deletes the field, so a field that committed per
+    // keystroke would turn to page 1 on the "1" and lose the "2" with the
+    // widget it was typed into.
+    QVERIFY(p->pageCount() >= 12);
+    grown->setFocus();
+    grown->selectAll();
+    QTest::keyClicks(grown, QStringLiteral("1"));
     QApplication::processEvents();
-    QCOMPARE(p->currentPageIndex(), last - 1);
+    QCOMPARE(p->currentPageIndex(), 3);
+    // Same field, not a rebuilt one — the second digit has somewhere to go.
+    QCOMPARE(bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page")), grown);
+
+    QTest::keyClicks(grown, QStringLiteral("2"));
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+
+    QTest::keyClick(grown, Qt::Key_Return);
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 11);
 }
 
 // §9.9: the Frame Text bar
