@@ -803,6 +803,104 @@ void ContextClaimActsRow::aClaimedContextControlIsOneThatCanAct()
     const Text::Story *story = p->storyForFrame(frame);
     QVERIFY(story);
     QVERIFY(story->paragraphs.at(0).formatAt(0).bold.value_or(false));
+
+    // JAN-725. The same statement for the arms that had this shape outside
+    // `wireContextControl`: §9.14's Chart Data and Chart Settings, §9.3's six
+    // align labels, its Relative To, and its Transform. Each claimed
+    // unconditionally and then refused in the handler if the panel it drives
+    // was null — so the claim said an arm answered rather than that the
+    // control can act, which is the reading the census takes. The panels are
+    // built, so every one of them is claimed and every one of them acts; the
+    // check is above the claim now, so the first half stays true by
+    // construction if a panel ever stops being built.
+    w.canvas()->endTextEdit();
+    QApplication::processEvents();
+
+    // A button that shows a panel acts by bringing that panel forward, so
+    // each is asked for after the other has been raised.
+    auto *dataPanel = w.findChild<ChartDataPanel *>();
+    auto *chartsPanel = w.findChild<ChartsPanel *>();
+    QVERIFY(dataPanel && chartsPanel);
+    const auto raised = [](QWidget *panel) {
+        for (QWidget *a = panel->parentWidget(); a; a = a->parentWidget()) {
+            if (auto *tabs = qobject_cast<QTabWidget *>(a)) {
+                QWidget *current = tabs->currentWidget();
+                return current && (current == panel || current->isAncestorOf(panel));
+            }
+        }
+        return false;
+    };
+
+    const QString chart = p->addChart(QRectF(420, 300, 240, 160));
+    w.canvas()->setSelection({chart});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("chart"))->title);
+    const QStringList chartInert = w.contextInertLabels(QStringLiteral("chart"));
+    for (const QString &label :
+         {QStringLiteral("Chart Settings"), QStringLiteral("Chart Data")}) {
+        auto *b = bar->findChild<QToolButton *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(b && b->isEnabled(), qPrintable(label));
+        QVERIFY2(!chartInert.contains(label), qPrintable(label));
+        b->click();
+        QApplication::processEvents();
+        QWidget *panel = label == QLatin1String("Chart Data") ? static_cast<QWidget *>(dataPanel)
+                                                              : chartsPanel;
+        QVERIFY2(panel->isVisible() && raised(panel),
+                 qPrintable(QStringLiteral("%1 did not bring its panel forward").arg(label)));
+    }
+
+    // §9.3's align group, which the bar routes through the Align panel. Two
+    // frames at different left edges, so the click has something to move.
+    const QString second = p->addTextFrame(QRectF(500, 420, 200, 80));
+    w.canvas()->setSelection({frame, second});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("pointer-several-objects-selected"))->title);
+    const QStringList severalInert =
+        w.contextInertLabels(QStringLiteral("pointer-several-objects-selected"));
+    for (const QString &label :
+         {QStringLiteral("Align Left Edges"), QStringLiteral("Align Centres Horizontally"),
+          QStringLiteral("Align Right Edges"), QStringLiteral("Align Top Edges"),
+          QStringLiteral("Align Middles Vertically"), QStringLiteral("Align Bottom Edges")}) {
+        auto *b = bar->findChild<QToolButton *>(QStringLiteral("context:%1").arg(label));
+        QVERIFY2(b && b->isEnabled(), qPrintable(label));
+        QVERIFY2(!severalInert.contains(label), qPrintable(label));
+    }
+    QVERIFY(p->object(frame)->box.left() != p->object(second)->box.left());
+    bar->findChild<QToolButton *>(QStringLiteral("context:Align Left Edges"))->click();
+    QApplication::processEvents();
+    QCOMPARE(p->object(second)->box.left(), p->object(frame)->box.left());
+
+    // Relative To is the bar's second view of the panel's own choice, so what
+    // it acting means is that the panel followed it.
+    auto *relative = bar->findChild<QComboBox *>(QStringLiteral("context:Relative To"));
+    QVERIFY(relative && relative->isEnabled());
+    QVERIFY(!severalInert.contains(QStringLiteral("Relative To")));
+    auto *panelRelative = w.findChild<QComboBox *>(
+        PanelCensus::name(QStringLiteral("align"), QStringLiteral("Relative To")));
+    QVERIFY(panelRelative);
+    const int page = relative->findText(QStringLiteral("Page"));
+    QVERIFY(page > 0);
+    Q_EMIT relative->activated(page);
+    QCOMPARE(panelRelative->currentIndex(), page);
+
+    // Transform is the same shape spelled through the panel map rather than a
+    // member pointer, and it is §9.2's rather than §9.3's — so it is asked for
+    // with one object selected, which is the state that row is shown in.
+    w.canvas()->setSelection({second});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("pointer-one-object-selected"))->title);
+    auto *transform = bar->findChild<QToolButton *>(QStringLiteral("context:Transform"));
+    QVERIFY(transform && transform->isEnabled());
+    QVERIFY(!w.contextInertLabels(QStringLiteral("pointer-one-object-selected"))
+                 .contains(QStringLiteral("Transform")));
+    transform->click();
+    QApplication::processEvents();
+    auto *transformPanel = w.findChild<TransformPanel *>();
+    QVERIFY(transformPanel);
+    QVERIFY2(transformPanel->isVisible() && raised(transformPanel),
+             "Transform did not bring the Transform panel forward");
 }
 
 // §9: the control a row asked for against the one it got

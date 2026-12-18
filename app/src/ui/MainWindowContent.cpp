@@ -1217,20 +1217,23 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             b->setPopupMode(QToolButton::InstantPopup);
             return true;
         }
+        // Both panels are asked for before the claim rather than inside the
+        // handler: a claim says the control can act, not that an arm answered
+        // (JAN-662).
         if (label == QLatin1String("Chart Data")) {
+            if (!m_chartDataPanel)
+                return false;
             return button([this] {
-                if (m_chartDataPanel) {
-                    showPanel(m_chartDataPanel);
-                    m_chartDataPanel->refresh();
-                }
+                showPanel(m_chartDataPanel);
+                m_chartDataPanel->refresh();
             });
         }
         if (label == QLatin1String("Chart Settings")) {
+            if (!m_chartsPanel)
+                return false;
             return button([this] {
-                if (m_chartsPanel) {
-                    showPanel(m_chartsPanel);
-                    m_chartsPanel->refresh();
-                }
+                showPanel(m_chartsPanel);
+                m_chartsPanel->refresh();
             });
         }
         return false;

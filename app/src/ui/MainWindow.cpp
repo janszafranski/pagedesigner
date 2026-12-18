@@ -1632,7 +1632,10 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Snapping"))
             return optionToggle(QStringLiteral("snapping"));
         if (label == QLatin1String("Master Pages")) {
-            return button([this] { showPanel(m_panels.value(QStringLiteral("pages"))); });
+            QWidget *panel = m_panels.value(QStringLiteral("pages"));
+            if (!panel)
+                return false;
+            return button([this, panel] { showPanel(panel); });
         }
         // §9.1 control 14 (JAN-628): the publication half of §14.12 is the
         // Publication Setup dialog's, so this is the application half on its
@@ -2111,8 +2114,12 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Layout Guides")) {
             return button([this] { Dialogs::layoutGuides(this, m_publication, m_undo); });
         }
-        if (label == QLatin1String("Pages Panel"))
-            return button([this] { showPanel(m_panels.value(QStringLiteral("pages"))); });
+        if (label == QLatin1String("Pages Panel")) {
+            QWidget *panel = m_panels.value(QStringLiteral("pages"));
+            if (!panel)
+                return false;
+            return button([this, panel] { showPanel(panel); });
+        }
         if (label == QLatin1String("Return to Page"))
             return button([this] { editMaster(QString()); });
         return false;
