@@ -1018,16 +1018,20 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             return fromAction(QStringLiteral("arrange.distribute.space-evenly-across"));
         if (label == QLatin1String("Space Evenly Down"))
             return fromAction(QStringLiteral("arrange.distribute.space-evenly-down"));
+        // The Align panel is asked for before the claim rather than inside the
+        // handler, here and in Relative To below: a claim says the control can
+        // act, not that an arm answered (JAN-662).
         for (const AlignRow &row : kAlignRows) {
             if (label != QLatin1String(row.label))
                 continue;
+            if (!m_alignPanel)
+                return false;
             const Publication::AlignEdge edge = row.edge;
-            return button([this, edge] {
-                if (m_alignPanel)
-                    m_alignPanel->alignTo(edge);
-            });
+            return button([this, edge] { m_alignPanel->alignTo(edge); });
         }
         if (label == QLatin1String("Relative To")) {
+            if (!m_alignPanel)
+                return false;
             QComboBox *c = asCombo();
             if (!c)
                 return false;
@@ -1039,16 +1043,21 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             // The Align panel owns this choice; the bar's copy is a second
             // view of it rather than a second setting.
             connect(c, &QComboBox::activated, this, [this](int index) {
-                if (!m_alignPanel)
-                    return;
                 if (auto *panelCombo = m_alignPanel->findChild<QComboBox *>(PanelCensus::name(
                         QStringLiteral("align"), QStringLiteral("Relative To"))))
                     panelCombo->setCurrentIndex(index);
             });
             return true;
         }
-        if (label == QLatin1String("Transform"))
-            return button([this] { showPanel(m_panels.value(QStringLiteral("transform"))); });
+        if (label == QLatin1String("Transform")) {
+            // The same rule as the align group above, spelled through the
+            // panel map rather than a member pointer: the claim is what says
+            // there is a panel to show.
+            QWidget *panel = m_panels.value(QStringLiteral("transform"));
+            if (!panel)
+                return false;
+            return button([this, panel] { showPanel(panel); });
+        }
         if (label == QLatin1String("Text Wrap")) {
             // §14.9's dialog, which §9.12's Text bar already opens. The object
             // that text flows *round* is not itself text, so the generic
