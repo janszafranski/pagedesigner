@@ -16,6 +16,7 @@
 #include "OutputDialogs.h"
 #include "PrintPreview.h"
 
+#include "../Hints.h"
 #include "../out/Canva.h"
 #include "../out/Collect.h"
 #include "../out/Eps.h"
@@ -75,7 +76,23 @@ void MainWindow::connectOutputActions()
         if (!action)
             return;
         action->setEnabled(true);
-        action->setToolTip(action->text().remove(QLatin1Char('&')));
+        // Clear a phase note, do not clobber a hint. This stamped
+        // `action->text()` over whatever the action carried, unconditionally —
+        // and `connectActions()` runs *after* `buildToolbars()`, which seats
+        // the authored sentence on the action a toolbar button adopts. §4's
+        // Publish PDF adopts `file.export.pdf`, whose text is "PDF…", so that
+        // is what the button showed on hover (JAN-726).
+        //
+        // Looking the hint up by the item's own words does not help, because
+        // the two vocabularies differ on exactly this item — "Publish PDF" is
+        // `file.export.pdf` and `actionForControl()`'s table is where they
+        // meet. So: keep any tooltip that already says more than the name, and
+        // otherwise seat the name, which is what clears the "— P8"
+        // `markUnimplemented()` would have left.
+        const QString name = action->text().remove(QLatin1Char('&'));
+        const QString existing = action->toolTip();
+        if (existing.isEmpty() || existing == name || Hints::restatesLabel(name, existing))
+            action->setToolTip(name);
         m_implemented.insert(id);
         connect(action, &QAction::triggered, this, what);
     };

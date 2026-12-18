@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "../Hints.h"
 #include "../Tokens.h"
 #include "../pic/Texture.h"
 #include "CanvasView.h"
@@ -1140,7 +1141,7 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
                 return false;
             button->setCheckable(true);
             button->setChecked(current.skewed);
-            button->setToolTip(QStringLiteral("Shadow Kind: Basic or Skewed"));
+            button->setToolTip(Hints::tipFor(label));
             connect(button, &QToolButton::toggled, this, [editShadow](bool skewed) {
                 editShadow(skewed ? QStringLiteral("Skewed Shadow")
                                   : QStringLiteral("Basic Shadow"),

@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "../Hints.h"
 #include "../Tokens.h"
 #include "../app/Collection.h"
 #include "../asset/Assets.h"
@@ -1009,7 +1010,7 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
                 return false;
             b->setCheckable(true);
             b->setChecked(picture && picture->picture.isEmbedded());
-            b->setToolTip(QStringLiteral("Embedded, or linked"));
+            b->setToolTip(Hints::tipFor(label));
             connect(b, &QToolButton::toggled, this, [this](bool embed) {
                 const QString id = pictureTarget();
                 if (id.isEmpty())

@@ -1,5 +1,6 @@
 #include "ImagesPanel.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
@@ -131,7 +132,7 @@ void ImagesPanel::build()
     const auto action = [this, bottom](const QString &label, const QString &icon,
                                        auto &&handler) {
         auto *button = new QToolButton(this);
-        button->setToolTip(label);
+        Hints::seat(button, label, Hints::tipFor(label));
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
             button->setText(label);

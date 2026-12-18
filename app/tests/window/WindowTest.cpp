@@ -7,6 +7,7 @@ void WindowTest::initTestCase()
     QString error;
     QVERIFY2(Tokens::load(&error), qPrintable(error));
     QVERIFY2(UiSpec::load(&error), qPrintable(error));
+    QVERIFY2(Hints::load(&error), qPrintable(error));
 
     // The window's own behaviour rather than this suite's convenience: the
     // guard is one filter on the application, put there before any widget

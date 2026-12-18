@@ -1,5 +1,6 @@
 #include "LayersPanel.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
@@ -55,6 +56,7 @@ void LayersPanel::build()
     // connections that drive it — there is one name for a control and
     // `PanelCensus::wire` is where it is set (JAN-632).
     m_tree = new QTreeWidget(this);
+    Hints::seat(m_tree, QStringLiteral("Layers"), Hints::tipFor(QStringLiteral("Layers")));
     m_tree->setColumnCount(ColumnCount);
     m_tree->setHeaderLabels({QStringLiteral("Layer"), QStringLiteral("Show"),
                              QStringLiteral("Lock"), QStringLiteral("Print")});
@@ -78,7 +80,7 @@ void LayersPanel::build()
     // matched against the specification at all (JAN-632).
     const auto button = [&](const QString &label, const QString &icon, auto &&handler) {
         auto *b = new QToolButton(row);
-        b->setToolTip(label);
+        Hints::seat(b, label, Hints::tipFor(label));
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
             b->setText(label.left(1));
@@ -323,9 +325,15 @@ void LayersPanel::refresh()
     // A master is edited as a page but has no layers of its own, so the panel
     // says so rather than showing an empty tree with live buttons.
     m_tree->setEnabled(!m_publication->isEditingMaster());
-    m_tree->setToolTip(m_publication->isEditingMaster()
-                           ? QStringLiteral("A master page has no layers of its own.")
-                           : QString());
+    // The authored sentence when there are layers, and why there are none when
+    // there are not. It read the second or *nothing at all* — the panel's own
+    // tree, the thing a person hovers first, had no hint in the ordinary case
+    // (JAN-726).
+    m_tree->setToolTip(
+            m_publication->isEditingMaster()
+                    ? Hints::tipFor(QStringLiteral("Layers"),
+                                    {QStringLiteral("a master page has none of its own")})
+                    : Hints::tipFor(QStringLiteral("Layers")));
 
     const QSignalBlocker blockMove(m_moveTo);
     m_moveTo->clear();

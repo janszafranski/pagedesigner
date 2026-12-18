@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Hints.h"
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"

@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../app/Build.h"
@@ -202,51 +203,78 @@ QWidget *widgetForControl(const UiSpec::Control &c, QWidget *parent)
         line->setFixedWidth(Tokens::px(QStringLiteral("sep"), 7));
         return line;
     }
+    // What the control *does*, from data/control-hints.json, rather than what it
+    // is called. Every branch below used to seat `c.label` — the hover hint for
+    // Paper Size was the words "Paper Size", on the control labelled Paper Size
+    // — and three of them seated nothing at all (JAN-726). Asked for once here,
+    // so the gap report counts each control the window builds exactly once.
+    const QString tip = Hints::tipFor(c.label);
+
+    // The specification label this widget *is*, for the suite to read back off
+    // the built window. An object name carries it too, but in four different
+    // shapes across the four surfaces, and a row container holds the same name
+    // as the control inside it — so the property is what the hint check keys
+    // on, and `tagged` below puts it on whichever widget is returned.
+    const auto tagged = [&c, &tip](QWidget *w) {
+        Hints::seat(w, c.label, tip);
+        return w;
+    };
+
     if (c.type == QLatin1String("label")) {
         auto *l = new QLabel(c.label, parent);
         l->setForegroundRole(QPalette::Mid);
-        return l;
+        // A readout is not interactive, and it is still worth saying what the
+        // number it shows is counting.
+        l->setToolTip(tip);
+        return tagged(l);
     }
     if (c.type == QLatin1String("check")) {
         auto *w = new QCheckBox(c.label, parent);
-        return w;
+        w->setToolTip(tip);
+        return tagged(w);
     }
     if (c.type == QLatin1String("drop") || c.type == QLatin1String("combo")
         || c.type == QLatin1String("fontbox") || c.type == QLatin1String("stylebox")) {
         auto *w = new QComboBox(parent);
         w->setEditable(c.type != QLatin1String("drop"));
-        w->setToolTip(c.label);
+        w->setToolTip(tip);
         const int width = c.type == QLatin1String("fontbox")
             ? Tokens::px(QStringLiteral("field-w-font"), 160)
             : (c.type == QLatin1String("stylebox")
                    ? Tokens::px(QStringLiteral("field-w-style"), 140)
                    : Tokens::px(QStringLiteral("field-w-wide"), 110));
-        return sized(w, width);
+        return tagged(sized(w, width));
     }
     if (c.type == QLatin1String("spin") || c.type == QLatin1String("slide")) {
         auto *w = new QDoubleSpinBox(parent);
         w->setRange(-100000, 100000);
         w->setDecimals(2);
-        w->setToolTip(c.label);
-        return sized(w, Tokens::px(QStringLiteral("field-w-num"), 72));
+        w->setToolTip(tip);
+        return tagged(sized(w, Tokens::px(QStringLiteral("field-w-num"), 72)));
     }
     if (c.type == QLatin1String("text")) {
         auto *w = new QLineEdit(parent);
         w->setPlaceholderText(c.label);
-        return sized(w, Tokens::px(QStringLiteral("field-w-wide"), 110));
+        // A placeholder is not a hint: it is the label, inside the field, and it
+        // goes the moment anything is typed. Every `text` control in the window
+        // — Find, Hex, Data Range, the QR code's Content — showed nothing at all
+        // on hover, and showed less than nothing once it had a value.
+        w->setToolTip(tip);
+        return tagged(sized(w, Tokens::px(QStringLiteral("field-w-wide"), 110)));
     }
     if (c.type == QLatin1String("swatch")) {
         auto *w = new QToolButton(parent);
-        w->setToolTip(c.label);
+        w->setToolTip(tip);
         const int s = Tokens::px(QStringLiteral("swatch"), 22);
         w->setFixedSize(s, s);
-        return w;
+        return tagged(w);
     }
     if (c.type == QLatin1String("tree")) {
         auto *w = new QTreeWidget(parent);
         w->setHeaderHidden(true);
         w->setMinimumHeight(80);
-        return w;
+        w->setToolTip(tip);
+        return tagged(w);
     }
     if (c.type == QLatin1String("grid") || c.type == QLatin1String("strip")
         || c.type == QLatin1String("gallery") || c.type == QLatin1String("sheet")) {
@@ -256,14 +284,14 @@ QWidget *widgetForControl(const UiSpec::Control &c, QWidget *parent)
         w->setFlow(c.type == QLatin1String("strip") ? QListView::LeftToRight
                                                     : QListView::TopToBottom);
         w->setMinimumHeight(c.type == QLatin1String("strip") ? 72 : 80);
-        w->setToolTip(c.label);
-        return w;
+        w->setToolTip(tip);
+        return tagged(w);
     }
 
     // btn, tgl, split, radio, seg, anchor, curve, compound — all a button or a
     // run of them. A button is the honest default: it is what the user clicks.
     auto *w = new QToolButton(parent);
-    w->setToolTip(c.label);
+    w->setToolTip(tip);
     w->setCheckable(c.type == QLatin1String("tgl") || c.type == QLatin1String("radio"));
     const int btn = Tokens::px(QStringLiteral("btn"), 26);
     w->setFixedSize(btn, btn);
@@ -273,12 +301,12 @@ QWidget *widgetForControl(const UiSpec::Control &c, QWidget *parent)
             w->setIcon(icon);
             w->setIconSize(QSize(Tokens::px(QStringLiteral("icon"), 16),
                                  Tokens::px(QStringLiteral("icon"), 16)));
-            return w;
+            return tagged(w);
         }
     }
     // No icon in the set: show the label's initial rather than an empty square.
     w->setText(c.label.left(1));
-    return w;
+    return tagged(w);
 }
 
 /** The dock group @a w sits in, or null.
@@ -557,8 +585,12 @@ void MainWindow::buildToolbars()
             }
             auto *w = widgetForControl(c, bar);
             w->setObjectName(name + QLatin1Char(':') + c.label);
+            // The shortcut after the sentence, not instead of it. This read
+            // "Save (Ctrl+S)" — the name of the control the pointer is on, and
+            // a key you could have read off the menu.
             if (!c.shortcut.isEmpty())
-                w->setToolTip(QStringLiteral("%1 (%2)").arg(c.label, c.shortcut));
+                w->setToolTip(QStringLiteral("%1 (%2)")
+                                  .arg(Hints::tipFor(c.label), c.shortcut));
 
             // A toolbar button that is the same command as a menu item takes
             // that item's QAction rather than a second connection, so the
@@ -572,6 +604,16 @@ void MainWindow::buildToolbars()
                 // button comes out blank.
                 if (a->icon().isNull() && !c.icon.isEmpty())
                     a->setIcon(Icons::icon(c.icon));
+                // And this control's hint, on the action, before it is adopted.
+                // `setDefaultAction` takes the action's tooltip and keeps it in
+                // step with it — so a tooltip set on the *button* afterwards is
+                // undone the next time the action's enabled state changes, and
+                // a QAction with no tooltip of its own reports its text. That
+                // is why these 25 — Save, Undo, Group, Bring to Front, every
+                // toolbar button that is also a menu command — still showed
+                // nothing but their own name after every branch of
+                // `widgetForControl` had been fixed (JAN-726).
+                a->setToolTip(Hints::tipFor(c.label));
                 button->setDefaultAction(a);
                 button->setFixedSize(Tokens::px(QStringLiteral("btn"), 26),
                                      Tokens::px(QStringLiteral("btn"), 26));
@@ -590,12 +632,11 @@ void MainWindow::buildToolbars()
                 // menus follow. A live-looking control that does nothing is
                 // worse than one that says it is not ready.
                 w->setEnabled(false);
-                w->setToolTip(QStringLiteral("%1 — %2")
-                                  .arg(c.label,
-                                       phaseFor(phaseKey.isEmpty()
-                                                    ? c.label.toLower()
-                                                    : phaseKey + QLatin1Char('.')
-                                                        + c.label.toLower())));
+                w->setToolTip(Hints::tipFor(
+                        c.label,
+                        {phaseFor(phaseKey.isEmpty()
+                                          ? c.label.toLower()
+                                          : phaseKey + QLatin1Char('.') + c.label.toLower())}));
             }
             bar->addWidget(w);
         }
@@ -1301,8 +1342,8 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                 any = !Text::featuresOffered(character.font()).isEmpty();
             b->setEnabled(any);
             if (!any) {
-                b->setToolTip(QStringLiteral("OpenType — %1 offers no features")
-                                  .arg(character.family));
+                b->setToolTip(Hints::tipFor(
+                        label, {QStringLiteral("%1 offers none").arg(character.family)}));
             }
             return true;
         }
@@ -1490,8 +1531,9 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             if (!b || !frame)
                 return false;
             b->setCheckable(false);
-            b->setToolTip(QStringLiteral("Vertical Alignment: %1")
-                              .arg(verticalAlignName(frame->style.verticalAlign)));
+            b->setToolTip(Hints::tipFor(
+                    label, {QStringLiteral("currently %1")
+                                    .arg(verticalAlignName(frame->style.verticalAlign))}));
             connect(b, &QToolButton::clicked, this, [this] {
                 const QStringList targets = textFrameTargets();
                 if (targets.isEmpty())
@@ -1855,9 +1897,10 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             const bool vertical = one && one->orientation == Qt::Vertical;
             b->setCheckable(true);
             b->setChecked(vertical);
-            b->setToolTip(QStringLiteral("Orientation — %1")
-                              .arg(vertical ? QStringLiteral("Vertical")
-                                            : QStringLiteral("Horizontal")));
+            b->setToolTip(Hints::tipFor(label,
+                                        {QStringLiteral("currently %1")
+                                                 .arg(vertical ? QStringLiteral("vertical")
+                                                               : QStringLiteral("horizontal"))}));
             connect(b, &QToolButton::toggled, this, [this, selected](bool toVertical) {
                 const Qt::Orientation want = toVertical ? Qt::Vertical : Qt::Horizontal;
                 m_undo->begin();
@@ -2322,17 +2365,31 @@ void MainWindow::buildToolsRail()
         else
             b->setIcon(icon);
 
-        QString tip = slot.label;
+        // The sentence §12.2's Hintline has always had for this tool, on the
+        // hover hint as well. It said "Pointer (P)" here and "Click to select.
+        // Drag a handle to resize" one region lower, and a person deciding
+        // which tool to reach for is hovering, not holding one already.
+        const QString hint = Hints::forTool(slot.id, slot.label);
+        QString tip = hint;
         if (!slot.key.isEmpty())
             tip += QStringLiteral(" (%1)").arg(slot.key);
+        Hints::seat(b, slot.label, hint);
         b->setToolTip(tip);
         b->setStatusTip(UiSpec::toolHint(slot.id));
 
         if (slot.flyout && !slot.members.isEmpty()) {
             auto *menu = new QMenu(b);
+            // A flyout is the one menu in this window a hint can reach: Qt shows
+            // an action's tooltip only where the menu asks for it, and §4's menu
+            // bar does not (DesktopTheme turns it on for the Appearance submenu
+            // alone). These 56 are the members a person picks a *shape* from —
+            // 24 Smart Shapes and the frame shapes — where "Pennant" and
+            // "Pennant Frame" differ by more than their names suggest.
+            menu->setToolTipsVisible(true);
             for (const UiSpec::ToolMember &m : slot.members) {
                 auto *a = menu->addAction(Icons::icon(m.icon), m.label);
                 const QString memberId = m.id;
+                a->setToolTip(Hints::forTool(memberId, m.label));
                 a->setEnabled(implemented.contains(memberId));
                 connect(a, &QAction::triggered, this, [this, memberId] { setTool(memberId); });
             }
@@ -3006,11 +3063,15 @@ void MainWindow::buildStatusBar()
                 const char *name;
                 CanvasView::ViewMode mode;
                 const char *icon;
+                const char *hint;
             };
             static const ModeRow modes[] = {
-                {"Page", CanvasView::ViewMode::Page, "page-return-to-page"},
-                {"Spread", CanvasView::ViewMode::Spread, "view-multi-page-view"},
-                {"Booklet", CanvasView::ViewMode::Booklet, "std-preview"},
+                {"Page", CanvasView::ViewMode::Page, "page-return-to-page",
+                 "Show one page at a time"},
+                {"Spread", CanvasView::ViewMode::Spread, "view-multi-page-view",
+                 "Show facing pages together, as the reader will see them"},
+                {"Booklet", CanvasView::ViewMode::Booklet, "std-preview",
+                 "Show the pages in the order they will be printed and folded"},
             };
             for (const ModeRow &row : modes) {
                 auto *b = new QToolButton(host);
@@ -3018,7 +3079,9 @@ void MainWindow::buildStatusBar()
                 b->setObjectName(QStringLiteral("statusViewMode:%1").arg(name));
                 b->setCheckable(true);
                 b->setAutoRaise(true);
-                b->setToolTip(name);
+                // §12.5's strip builds its own buttons, so nothing composed a
+                // hint for them and all six said their own name (JAN-726).
+                Hints::seat(b, name, QLatin1String(row.hint));
                 const QIcon icon = Icons::icon(QLatin1String(row.icon));
                 if (icon.isNull())
                     b->setText(name.left(1));
@@ -3047,11 +3110,15 @@ void MainWindow::buildStatusBar()
                 const char *name;
                 const char *label;
                 const char *icon;
+                const char *hint;
             };
             static const ToggleRow toggles[] = {
-                {"snap", "Snapping", "page-snapping"},
-                {"dynamic", "Dynamic guides", "guide-horizontal"},
-                {"lock", "Lock guides", "guide-lock-guides"},
+                {"snap", "Snapping", "page-snapping",
+                 "Pull objects onto guides, grid and each other as they are dragged"},
+                {"dynamic", "Dynamic guides", "guide-horizontal",
+                 "Show guides that appear as you drag, lining up with what is already there"},
+                {"lock", "Lock guides", "guide-lock-guides",
+                 "Stop the guides being dragged by accident"},
             };
             for (const ToggleRow &row : toggles) {
                 auto *b = new QToolButton(host);
@@ -3059,7 +3126,7 @@ void MainWindow::buildStatusBar()
                 b->setObjectName(QStringLiteral("statusSnap:%1").arg(name));
                 b->setCheckable(true);
                 b->setAutoRaise(true);
-                b->setToolTip(QLatin1String(row.label));
+                Hints::seat(b, QLatin1String(row.label), QLatin1String(row.hint));
                 const QIcon icon = Icons::icon(QLatin1String(row.icon));
                 if (icon.isNull())
                     b->setText(QString(QLatin1String(row.label)).left(1));
@@ -3143,6 +3210,10 @@ void MainWindow::buildStatusBar()
         } else if (s.segment == QLatin1String("Units")) {
             m_statusUnits = new QComboBox(bar);
             m_statusUnits->setObjectName(QStringLiteral("statusUnits"));
+            // Blank on hover until JAN-726, and it is the control that decides
+            // what every measurement in the window means.
+            Hints::seat(m_statusUnits, QStringLiteral("Measurement Unit"),
+                        Hints::tipFor(QStringLiteral("Measurement Unit")));
             m_statusUnits->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
             for (Units::Unit u : Units::all())
                 m_statusUnits->addItem(Units::suffix(u), int(u));
@@ -3168,7 +3239,8 @@ void MainWindow::buildStatusBar()
 
             auto *out = new QToolButton(host);
             out->setText(QStringLiteral("−"));
-            out->setToolTip(QStringLiteral("Zoom out"));
+            Hints::seat(out, QStringLiteral("Zoom Out"),
+                        Hints::tipFor(QStringLiteral("Zoom Out")));
             out->setAutoRaise(true);
             connect(out, &QToolButton::clicked, this, [this] { m_canvas->zoomOut(); });
             layout->addWidget(out);
@@ -3176,6 +3248,10 @@ void MainWindow::buildStatusBar()
             m_statusZoom = new QComboBox(host);
             m_statusZoom->setObjectName(QStringLiteral("statusZoom"));
             m_statusZoom->setEditable(true);
+            // The other half of §4's zoom combo, and the half that had no hint
+            // of any kind: both read the canvas and both write it (JAN-726).
+            Hints::seat(m_statusZoom, QStringLiteral("Zoom"),
+                        Hints::tipFor(QStringLiteral("Zoom")));
             m_statusZoom->setFixedHeight(Tokens::px(QStringLiteral("field-h"), 22));
             m_statusZoom->setFixedWidth(Tokens::px(QStringLiteral("field-w-num"), 72));
             for (int percent : {25, 50, 75, 100, 150, 200, 400, 800})
@@ -3191,14 +3267,18 @@ void MainWindow::buildStatusBar()
 
             auto *in = new QToolButton(host);
             in->setText(QStringLiteral("+"));
-            in->setToolTip(QStringLiteral("Zoom in"));
+            Hints::seat(in, QStringLiteral("Zoom In"),
+                        Hints::tipFor(QStringLiteral("Zoom In")));
             in->setAutoRaise(true);
             connect(in, &QToolButton::clicked, this, [this] { m_canvas->zoomIn(); });
             layout->addWidget(in);
 
             auto *fit = new QToolButton(host);
             fit->setText(QStringLiteral("Fit"));
-            fit->setToolTip(QStringLiteral("Fit the page in the window (Ctrl+0)"));
+            Hints::seat(fit, QStringLiteral("Fit Page"),
+                        Hints::tipFor(QStringLiteral("Fit Page")));
+            fit->setToolTip(QStringLiteral("%1 (Ctrl+0)")
+                                .arg(Hints::tipFor(QStringLiteral("Fit Page"))));
             fit->setAutoRaise(true);
             connect(fit, &QToolButton::clicked, this, [this] { m_canvas->zoomToFitPage(); });
             layout->addWidget(fit);
@@ -3321,8 +3401,9 @@ void MainWindow::tidyToolbarTooltips()
             if (button && button->defaultAction())
                 continue; // the action's own tooltip, which is the right one
             w->setToolTip(c.shortcut.isEmpty()
-                              ? c.label
-                              : QStringLiteral("%1 (%2)").arg(c.label, c.shortcut));
+                              ? Hints::tipFor(c.label)
+                              : QStringLiteral("%1 (%2)")
+                                        .arg(Hints::tipFor(c.label), c.shortcut));
         }
     }
 }
@@ -5438,7 +5519,16 @@ void MainWindow::markUnimplemented()
         if (a->menu())
             continue; // a submenu, which its own items speak for
         a->setEnabled(false);
-        a->setToolTip(QStringLiteral("%1 — %2").arg(a->text(), phaseFor(it.key())));
+        // The authored sentence where the command has one, and the phase that
+        // brings it after. `forLabel` rather than `tipFor`: a menu item with no
+        // row is not a gap this card closed — §4's 295 items cannot show a
+        // tooltip at all, because nothing calls `setToolTipsVisible` on their
+        // menus — so looking one up here must not report a miss.
+        QString name = a->text();
+        name.remove(QLatin1Char('&'));
+        const QString hint = Hints::forLabel(name);
+        a->setToolTip(QStringLiteral("%1 — %2")
+                          .arg(hint.isEmpty() ? a->text() : hint, phaseFor(it.key())));
         a->setStatusTip(a->toolTip());
     }
 }

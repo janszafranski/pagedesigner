@@ -14,6 +14,7 @@
 //
 // Like guidegen, it links `pagedesigner-core`: the surface it reports is this
 // build's, and not a transcription of it.
+#include "Hints.h"
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "ui/MainWindow.h"
@@ -73,7 +74,7 @@ int main(int argc, char *argv[])
     // all. main.cpp and the test suites both load these before building
     // anything, and so must this.
     QString error;
-    if (!Tokens::load(&error) || !UiSpec::load(&error)) {
+    if (!Tokens::load(&error) || !UiSpec::load(&error) || !Hints::load(&error)) {
         QTextStream(stderr) << error << '\n';
         return 2;
     }

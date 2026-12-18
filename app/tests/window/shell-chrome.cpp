@@ -4,6 +4,11 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
+
 // §3: the title bar
 class WindowTitleRow : public WindowTest
 {
@@ -775,8 +780,20 @@ void WindowParityNotesRow::parityAsOwnNotesAreStillTrue()
                 continue;
             // No action behind it: it has to be wired in its own right, which
             // shows as being enabled and as *not* carrying a phase tooltip.
-            if (!widget->isEnabled() || widget->toolTip().contains(QStringLiteral(" — ")))
-                dead.append(QStringLiteral("%1 (%2)").arg(c.label, widget->toolTip()));
+            //
+            // The phase itself, not "the tooltip has a dash in it" — which is
+            // what this read until JAN-726, and was only ever sound because
+            // every tooltip in the window was then `"<Label> — <phase>"` or
+            // `"<Label>"`. An authored hint is prose and prose has dashes in
+            // it: "What the line starts and finishes with — arrowheads,
+            // diamonds, quills" is a live control and read as a dead one. The
+            // phases are `MainWindow::phaseOfMenu`'s whole range.
+            const QString tip = widget->toolTip();
+            bool datedToAPhase = tip.endsWith(QStringLiteral("a later phase"));
+            for (int phase = 2; phase <= 9 && !datedToAPhase; ++phase)
+                datedToAPhase = tip.endsWith(QStringLiteral("P%1").arg(phase));
+            if (!widget->isEnabled() || datedToAPhase)
+                dead.append(QStringLiteral("%1 (%2)").arg(c.label, tip));
         }
         QVERIFY2(dead.isEmpty(),
                  qPrintable(QStringLiteral("%1 still has nothing behind: %2")
@@ -987,6 +1004,177 @@ void WindowParityNotesRow::parityAsOwnNotesAreStillTrue()
     QApplication::processEvents();
     QVERIFY2(w.canvas()->toolFeedback().contains(QStringLiteral("4 × 4")),
              qPrintable(w.canvas()->toolFeedback()));
+}
+
+// Hover hints: JAN-726, and the half of it that lasts
+class WindowHintRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void everyControlInTheWindowHasAHintThatSaysSomething();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowHintRow, "shell-chrome/WindowHintRow", 190, 1);
+
+void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
+{
+    // Jan, 16 December: "there are no (or very little) hints on hover in the
+    // apps… remember to add them whenever something new is added."
+    //
+    // The first half of that was true here in the way that matters and false
+    // in the way it was counted. This window was never short of *tooltips* —
+    // `widgetForControl()` set one on every control it built — but what it set
+    // was `c.label`, so the hover hint for Paper Size was the words "Paper
+    // Size" on the control labelled Paper Size. A count of `setToolTip` call
+    // sites could not see that, which is why this asserts the useful property
+    // rather than the countable one: a hint exists, and it says something the
+    // label did not.
+    //
+    // The second half is why it is a test and not a convention. A control
+    // added to docs/UI-SPEC.md with no row in data/control-hints.json fails
+    // here. Remembering is not a mechanism; this is.
+    Hints::resetGaps();
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+
+    // Every surface a pointer can reach. The four toolbars, the 22 Studio
+    // panels, the rail and the status bar are all built by the constructor;
+    // §8-§10's context rows are built one at a time as the state changes, so
+    // they are driven here. Each tool's own row, plus the three selection
+    // states §9.2, §9.3 and §9.33 answer with — which between them put every
+    // *type* in §1's vocabulary through `widgetForControl()` at least once,
+    // and that is the coverage this case actually needs: the rows are a
+    // thousand repetitions of twenty-four widget kinds, and a hint that is
+    // composed and then dropped is dropped per kind, not per row.
+    canvas->clearSelection();
+    QApplication::processEvents();
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 80, 80));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(220, 100, 80, 80));
+    canvas->setSelection({a});
+    QApplication::processEvents();
+    canvas->setSelection({a, b});
+    QApplication::processEvents();
+    canvas->setSelection({a});
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator)
+            continue;
+        w.setTool(slot.id);
+        QApplication::processEvents();
+    }
+    w.setTool(QStringLiteral("pointer"));
+    QApplication::processEvents();
+
+    // 1. Nothing was built without an authored hint.
+    const QStringList unhinted = Hints::unhinted();
+    QVERIFY2(unhinted.isEmpty(),
+             qPrintable(QStringLiteral("%1 control(s) were built with no authored hint. Add a "
+                                       "row to data/control-hints.json for each, or an entry "
+                                       "under \"noHint\" saying why it needs none: %2")
+                                .arg(unhinted.size())
+                                .arg(unhinted.join(QStringLiteral("; ")))));
+
+    // 2. No hint merely restates its label. This is the defect itself, so it
+    //    is asserted over everything the window asked for rather than over the
+    //    file: a row that reads "Paper Size — A4, A3, A5…" passes a non-empty
+    //    check and still tells a reader nothing.
+    const QStringList taut = Hints::tautological();
+    QVERIFY2(taut.isEmpty(),
+             qPrintable(QStringLiteral("%1 hint(s) only restate their label: %2")
+                                .arg(taut.size())
+                                .arg(taut.join(QStringLiteral("; ")))));
+
+    // 3 and 4. The hint arrived at the widget, and it is still there. The file
+    //    being complete is not
+    //    the same claim as the control carrying it, and only the second one is
+    //    what a person hovers — PAGEdesigner has 26 files calling
+    //    `setToolTip`, so a composed hint reaching the wrong widget, or no
+    //    widget, is the failure mode to expect. Checked on the leaves: the
+    //    label a control sits beside in a panel row holds the specification
+    //    label too, and it is the field inside it that shows the tooltip.
+    QStringList bare;
+    QStringList lost;
+    QSet<QString> typesSeen;
+    const QList<QWidget *> built = w.findChildren<QWidget *>();
+    for (QWidget *widget : built) {
+        const QString label = widget->property(Hints::labelProperty()).toString();
+        if (label.isEmpty())
+            continue;
+        const bool interactive = qobject_cast<QAbstractButton *>(widget)
+                || qobject_cast<QComboBox *>(widget) || qobject_cast<QAbstractSpinBox *>(widget)
+                || qobject_cast<QLineEdit *>(widget) || qobject_cast<QAbstractSlider *>(widget)
+                || qobject_cast<QAbstractItemView *>(widget);
+        if (!interactive)
+            continue;
+        typesSeen.insert(QString::fromLatin1(widget->metaObject()->className()));
+        const QString tip = widget->toolTip();
+        const QString kind = QString::fromLatin1(widget->metaObject()->className());
+        if (tip.isEmpty() || Hints::restatesLabel(label, tip))
+            bare << QStringLiteral("%1 (%2) — \"%3\"").arg(label, kind, tip);
+
+        // 4. And the sentence the control was *given* is still the sentence
+        //    it shows. Containment rather than equality, because a caller may
+        //    run a shortcut, a phase or the current value on after it — and
+        //    rather than equality for a second reason: this is the only rule
+        //    of the six that could see §4's Publish PDF, whose tooltip
+        //    `connectOutputActions()` overwrote with the adopted action's own
+        //    text, "PDF…". That is neither blank nor a restatement of *Publish
+        //    PDF*, so it passed both the rules above while being exactly the
+        //    defect this case exists to find.
+        //
+        //    A control that means to say something else entirely — Pick from
+        //    Screen with no picker on the session, Do It on an unwired topic —
+        //    says so with `Hints::reseat()`, which moves the sentence being
+        //    held against the tooltip rather than exempting the control. Three
+        //    sites do; the escape is visible in the diff, and a reseat to a
+        //    *name* is still caught by rule 2.
+        const QString given = widget->property(Hints::hintProperty()).toString();
+        if (!given.isEmpty() && !tip.contains(given))
+            lost << QStringLiteral("%1 (%2) was given \"%3\" and shows \"%4\"")
+                            .arg(label, kind, given, tip);
+    }
+    bare.removeDuplicates();
+    bare.sort();
+    QVERIFY2(bare.isEmpty(),
+             qPrintable(QStringLiteral("%1 interactive control(s) show nothing but their own "
+                                       "name on hover: %2")
+                                .arg(bare.size())
+                                .arg(bare.join(QStringLiteral("; ")))));
+
+    lost.removeDuplicates();
+    lost.sort();
+    QVERIFY2(lost.isEmpty(),
+             qPrintable(QStringLiteral("%1 control(s) had their hint overwritten between being "
+                                       "built and being shown: %2")
+                                .arg(lost.size())
+                                .arg(lost.join(QStringLiteral("; ")))));
+
+    // 5. And the sweep above actually reached each kind of widget §1's
+    //    vocabulary produces. Without this the case passes by not looking:
+    //    GRAPHICartist's own version of this test found that every `slide` in
+    //    that window showed nothing, because the factory *returned* a
+    //    sub-widget rather than reaching into it — a defect per widget kind,
+    //    invisible to any check that happened not to build that kind.
+    for (const char *kind : {"QToolButton", "QComboBox", "QDoubleSpinBox", "QLineEdit",
+                             "QListWidget", "QTreeWidget", "QCheckBox"}) {
+        QVERIFY2(typesSeen.contains(QString::fromLatin1(kind)),
+                 qPrintable(QStringLiteral("the sweep built no %1, so it proved nothing about "
+                                           "that kind of control")
+                                    .arg(QLatin1String(kind))));
+    }
+
+    // 6. Nothing is parked under `noHint`. The escape hatch is documented and
+    //    deliberately unused: a row there is a claim that the control explains
+    //    itself, and as of JAN-726 every control the window builds has a
+    //    sentence. Asserted so that using it is a decision somebody takes on
+    //    purpose, with this line in the diff, rather than a quiet place to put
+    //    a control nobody wanted to write about.
+    QVERIFY2(Hints::exempt().isEmpty(),
+             qPrintable(QStringLiteral("control-hints.json exempts: %1")
+                                .arg(Hints::exempt().join(QStringLiteral("; ")))));
 }
 
 #include "shell-chrome.moc"

@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/Hyperlink.h"
@@ -750,7 +751,11 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
         QToolButton *b = asButton();
         if (!b)
             return false;
-        b->setToolTip(QStringLiteral("%1 — %2").arg(label, values.value(qMax(0, current))));
+        // The sentence first and the value it is on after it. This opened
+        // with the label, which is the name of the control the pointer is
+        // already on (JAN-726).
+        b->setToolTip(Hints::tipFor(
+                label, {QStringLiteral("currently %1").arg(values.value(qMax(0, current)))}));
         b->setCheckable(false);
         connect(b, &QToolButton::clicked, this, [values, current, set] {
             set((qMax(0, current) + 1) % values.size());
@@ -1451,7 +1456,10 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             s->setRange(0, 100);
             s->setDecimals(0);
             s->setSuffix(QStringLiteral("%"));
-            s->setToolTip(definition->parameters.at(which).label);
+            // The control's sentence, then which of the shape's figures this
+            // one is — the parameter's name on its own replaced the hint
+            // rather than adding to it (JAN-726).
+            s->setToolTip(Hints::tipFor(label, {definition->parameters.at(which).label}));
             const double value = first && which < first->shapeParameters.size()
                 ? first->shapeParameters.at(which)
                 : definition->parameters.at(which).value;

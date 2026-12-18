@@ -49,6 +49,7 @@
 // and — for the repaint — *both* of the release path's two `update()` calls
 // removed at once, because either one alone covers for the other.
 
+#include "Hints.h"
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "doc/Publication.h"
@@ -195,6 +196,7 @@ void TestReadout::initTestCase()
     QString error;
     QVERIFY2(Tokens::load(&error), qPrintable(error));
     QVERIFY2(UiSpec::load(&error), qPrintable(error));
+    QVERIFY2(Hints::load(&error), qPrintable(error));
     // Said out loud on every run. This suite's own history is the argument:
     // offscreen renders are exact in shape and colour and are not the platform
     // the feature has to work on, and `tools/shoot-readout.py` is the half of

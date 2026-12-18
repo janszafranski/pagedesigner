@@ -1,5 +1,6 @@
 #include "AssetPanels.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../UiSpec.h"
@@ -28,7 +29,7 @@ QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &lab
 {
     auto *b = new QToolButton(parent);
     b->setText(label);
-    b->setToolTip(label);
+    Hints::seat(b, label, Hints::tipFor(label));
     b->setIcon(Icons::icon(icon));
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -74,6 +75,8 @@ AssetsPanel::AssetsPanel(QWidget *parent)
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("assetCategories"));
+    Hints::seat(m_tree, QStringLiteral("Category"),
+                Hints::tipFor(QStringLiteral("Category")));
     m_tree->setHeaderHidden(true);
     m_tree->setMaximumHeight(150);
     for (Asset::Category category : Asset::categories()) {
@@ -144,8 +147,8 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     auto *ai = wordButton(this, QStringLiteral("tool-picture"),
                           QStringLiteral("AI image…"));
     ai->setObjectName(QStringLiteral("assetAiImage"));
-    ai->setToolTip(QStringLiteral("Describe a picture and have one made. Free, no "
-                                 "account — it needs the internet."));
+    Hints::reseat(ai, QStringLiteral("Describe a picture and have one made. Free, no "
+                                     "account — it needs the internet."));
     layout->addWidget(ai);
 
     connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] {
@@ -434,6 +437,8 @@ GalleryPanel::GalleryPanel(QWidget *parent)
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("galleryCategories"));
+    Hints::seat(m_tree, QStringLiteral("Category"),
+                Hints::tipFor(QStringLiteral("Category")));
     m_tree->setHeaderHidden(true);
     m_tree->setMaximumHeight(110);
     for (Asset::GalleryCategory category : Asset::galleryCategories()) {
@@ -602,6 +607,7 @@ HowToPanel::HowToPanel(QWidget *parent)
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("howToTopics"));
+    Hints::seat(m_tree, QStringLiteral("Topics"), Hints::tipFor(QStringLiteral("Topics")));
     m_tree->setHeaderHidden(true);
     layout->addWidget(m_tree, 1);
 
@@ -733,10 +739,11 @@ void HowToPanel::showCurrent()
     // which is the same rule the menus follow.
     const bool live = !topic.action.isEmpty() && m_live.contains(topic.action);
     m_doIt->setEnabled(live);
-    m_doIt->setToolTip(topic.action.isEmpty()
-                           ? QStringLiteral("This one is something to read rather than a "
-                                            "command.")
-                           : (live ? QStringLiteral("Do it: %1").arg(topic.action)
-                                   : QStringLiteral("%1 is not available in this build.")
-                                         .arg(topic.action)));
+    Hints::reseat(m_doIt,
+                  topic.action.isEmpty()
+                          ? QStringLiteral("This one is something to read rather than a "
+                                           "command.")
+                          : (live ? QStringLiteral("Do it: %1").arg(topic.action)
+                                  : QStringLiteral("%1 is not available in this build.")
+                                            .arg(topic.action)));
 }
