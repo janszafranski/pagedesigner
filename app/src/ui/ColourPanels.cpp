@@ -1,5 +1,6 @@
 #include "ColourPanels.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
@@ -42,12 +43,18 @@ int pad()
     return Tokens::px(QStringLiteral("space-4"), 8);
 }
 
+/** @a run names the run of buttons @a label belongs to, where it belongs to
+ *  one — §11.3's Cap, Join, Alignment and Type. A member label is not unique
+ *  in this window: *Round* is a cap and a join, *Solid* is a fill category and
+ *  a transparency kind, and each wants its own sentence (JAN-726). */
 QToolButton *panelButton(QWidget *parent, const QString &panel, const QString &label,
-                         const QString &icon, bool checkable = false)
+                         const QString &icon, bool checkable = false,
+                         const QString &run = {})
 {
     auto *b = new QToolButton(parent);
     b->setObjectName(QStringLiteral("panel:%1:%2").arg(panel, label));
-    b->setToolTip(label);
+    b->setToolTip(run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
+    b->setProperty("specLabel", label);
     b->setCheckable(checkable);
     b->setAutoRaise(true);
     const QIcon loaded = Icons::icon(icon);
@@ -307,11 +314,11 @@ void InkColourPanel::build()
     auto *targets = new QHBoxLayout;
     targets->setSpacing(2);
     m_fill = panelButton(this, QStringLiteral("colour"), QStringLiteral("Fill"),
-                         QStringLiteral("tool-fill"), true);
+                         QStringLiteral("tool-fill"), true, QStringLiteral("Target"));
     m_line = panelButton(this, QStringLiteral("colour"), QStringLiteral("Line"),
-                         QStringLiteral("attr-line-colour"), true);
+                         QStringLiteral("attr-line-colour"), true, QStringLiteral("Target"));
     m_text = panelButton(this, QStringLiteral("colour"), QStringLiteral("Text"),
-                         QStringLiteral("text-bold"), true);
+                         QStringLiteral("text-bold"), true, QStringLiteral("Target"));
     m_swap = panelButton(this, QStringLiteral("colour"), QStringLiteral("Swap"),
                          QStringLiteral("act-swap-all"));
     m_fill->setChecked(target() == Target::Fill);
@@ -419,6 +426,8 @@ void InkColourPanel::build()
 
     m_spot = new QCheckBox(QStringLiteral("Spot Colour"), this);
     m_spot->setObjectName(QStringLiteral("panel:colour:Spot Colour"));
+    m_spot->setToolTip(Hints::tipFor(QStringLiteral("Spot Colour")));
+    m_spot->setProperty("specLabel", QStringLiteral("Spot Colour"));
     layout->addWidget(m_spot);
     connect(m_spot, &QCheckBox::toggled, this, [this](bool on) {
         if (updating() || !m_publication)
@@ -768,7 +777,8 @@ void SwatchesPanel::build()
     static const char *const names[] = {"Solid", "Gradient", "Bitmap", "Scheme"};
     for (int i = 0; i < 4; ++i) {
         m_category[i] = panelButton(this, QStringLiteral("swatches"),
-                                    QString::fromLatin1(names[i]), QString(), true);
+                                    QString::fromLatin1(names[i]), QString(), true,
+                                    QStringLiteral("Palette"));
         m_category[i]->setText(QString::fromLatin1(names[i]).left(1));
         m_category[i]->setChecked(i == 0);
         categories->addWidget(m_category[i]);
@@ -1065,7 +1075,8 @@ void LinePanel::build()
     for (int i = 0; i < 3; ++i) {
         m_cap[i] = panelButton(this, QStringLiteral("line"),
                                QString::fromLatin1(capNames[i]),
-                               QString::fromLatin1(capIcons[i]), true);
+                               QString::fromLatin1(capIcons[i]), true,
+                               QStringLiteral("Cap"));
         caps->addWidget(m_cap[i]);
     }
     m_cap[0]->setChecked(true);
@@ -1085,7 +1096,8 @@ void LinePanel::build()
     for (int i = 0; i < 3; ++i) {
         m_join[i] = panelButton(this, QStringLiteral("line"),
                                 QString::fromLatin1(joinNames[i]),
-                                QString::fromLatin1(joinIcons[i]), true);
+                                QString::fromLatin1(joinIcons[i]), true,
+                                QStringLiteral("Join"));
         joins->addWidget(m_join[i]);
     }
     m_join[0]->setChecked(true);
@@ -1109,7 +1121,8 @@ void LinePanel::build()
     for (int i = 0; i < 3; ++i) {
         m_alignment[i] = panelButton(this, QStringLiteral("line"),
                                      QString::fromLatin1(alignNames[i]),
-                                     QString::fromLatin1(alignIcons[i]), true);
+                                     QString::fromLatin1(alignIcons[i]), true,
+                                     QStringLiteral("Alignment"));
         alignments->addWidget(m_alignment[i]);
     }
     m_alignment[1]->setChecked(true);
@@ -1333,7 +1346,8 @@ void InkTransparencyPanel::build()
     static const char *const names[] = {"None", "Solid", "Gradient", "Bitmap"};
     for (int i = 0; i < 4; ++i) {
         m_kind[i] = panelButton(this, QStringLiteral("transparency"),
-                                QString::fromLatin1(names[i]), QString(), true);
+                                QString::fromLatin1(names[i]), QString(), true,
+                                QStringLiteral("Type"));
         m_kind[i]->setText(QString::fromLatin1(names[i]).left(1));
         kinds->addWidget(m_kind[i]);
         connect(m_kind[i], &QToolButton::clicked, this, [this, i] {

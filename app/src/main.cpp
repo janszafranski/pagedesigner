@@ -1,3 +1,4 @@
+#include "Hints.h"
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
@@ -106,6 +107,10 @@ bool loadSpec(QString *error)
     if (!Tokens::load(error))
         return false;
     if (!UiSpec::load(error))
+        return false;
+    // Same rule: the window names every control after itself without this, and
+    // that is the state JAN-726 ended rather than a degraded mode to ship.
+    if (!Hints::load(error))
         return false;
     return true;
 }

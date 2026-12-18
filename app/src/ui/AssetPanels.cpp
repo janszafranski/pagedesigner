@@ -1,5 +1,6 @@
 #include "AssetPanels.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../UiSpec.h"
@@ -28,7 +29,8 @@ QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &lab
 {
     auto *b = new QToolButton(parent);
     b->setText(label);
-    b->setToolTip(label);
+    b->setToolTip(Hints::tipFor(label));
+    b->setProperty("specLabel", label);
     b->setIcon(Icons::icon(icon));
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -74,6 +76,8 @@ AssetsPanel::AssetsPanel(QWidget *parent)
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("assetCategories"));
+    m_tree->setToolTip(Hints::tipFor(QStringLiteral("Category")));
+    m_tree->setProperty("specLabel", QStringLiteral("Category"));
     m_tree->setHeaderHidden(true);
     m_tree->setMaximumHeight(150);
     for (Asset::Category category : Asset::categories()) {
@@ -434,6 +438,8 @@ GalleryPanel::GalleryPanel(QWidget *parent)
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("galleryCategories"));
+    m_tree->setToolTip(Hints::tipFor(QStringLiteral("Category")));
+    m_tree->setProperty("specLabel", QStringLiteral("Category"));
     m_tree->setHeaderHidden(true);
     m_tree->setMaximumHeight(110);
     for (Asset::GalleryCategory category : Asset::galleryCategories()) {
@@ -602,6 +608,8 @@ HowToPanel::HowToPanel(QWidget *parent)
 
     m_tree = new QTreeWidget(this);
     m_tree->setObjectName(QStringLiteral("howToTopics"));
+    m_tree->setToolTip(Hints::tipFor(QStringLiteral("Topics")));
+    m_tree->setProperty("specLabel", QStringLiteral("Topics"));
     m_tree->setHeaderHidden(true);
     layout->addWidget(m_tree, 1);
 

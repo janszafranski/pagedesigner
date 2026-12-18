@@ -33,6 +33,7 @@
 // this program does not know where its own window is, because a Wayland client
 // cannot.
 
+#include "Hints.h"
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "app/DesktopTheme.h"
@@ -119,7 +120,7 @@ int main(int argc, char *argv[])
     QTextStream err(stderr);
 
     QString error;
-    if (!Tokens::load(&error) || !UiSpec::load(&error)) {
+    if (!Tokens::load(&error) || !UiSpec::load(&error) || !Hints::load(&error)) {
         err << "this build is incomplete: " << error << '\n';
         return 2;
     }

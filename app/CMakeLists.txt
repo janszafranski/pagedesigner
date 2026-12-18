@@ -36,6 +36,8 @@ message(STATUS "embedding ${ICON_COUNT} icons")
 # compile the same list, so a test cannot drift onto a different copy of the
 # code than the one that ships.
 set(APP_SOURCES
+    src/Hints.cpp
+    src/Hints.h
     src/IconLoader.cpp
     src/IconLoader.h
     src/Tokens.cpp
@@ -445,7 +447,8 @@ qt_add_resources(pagedesigner-core "spec"
     PREFIX "/"
     BASE ${CMAKE_SOURCE_DIR}
     FILES ${CMAKE_SOURCE_DIR}/spec/ui-spec.json
-          ${CMAKE_SOURCE_DIR}/spec/tokens.json)
+          ${CMAKE_SOURCE_DIR}/spec/tokens.json
+          ${CMAKE_SOURCE_DIR}/data/control-hints.json)
 
 qt_add_resources(pagedesigner-core "icons"
     PREFIX "/"

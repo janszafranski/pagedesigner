@@ -27,6 +27,7 @@
 // from JAN-217 only shows up on a genuinely light palette, which his machine
 // never produces.
 
+#include "Hints.h"
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "app/DesktopTheme.h"
@@ -254,6 +255,7 @@ void TestTheme::initTestCase()
     QString error;
     QVERIFY2(Tokens::load(&error), qPrintable(error));
     QVERIFY2(UiSpec::load(&error), qPrintable(error));
+    QVERIFY2(Hints::load(&error), qPrintable(error));
     QVERIFY(m_dir.isValid());
 
     // The theme override is remembered in a file shared with the whole

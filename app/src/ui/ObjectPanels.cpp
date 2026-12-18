@@ -1,5 +1,6 @@
 #include "ObjectPanels.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
@@ -40,10 +41,16 @@ QDoubleSpinBox *measureBox(QWidget *parent, double low = -100000, double high = 
     return box;
 }
 
-QToolButton *iconToggle(QWidget *parent, const QString &label, const QString &icon)
+/** @a run is §11.3's label for the whole run of buttons this one belongs to,
+ *  which is what the hint is keyed under: *Left* means "by their left edges" in
+ *  the Horizontal run and "spaced evenly from the left" in Distribute Across,
+ *  and the member label on its own cannot say which (JAN-726). */
+QToolButton *iconToggle(QWidget *parent, const QString &label, const QString &icon,
+                        const QString &run = {})
 {
     auto *b = new QToolButton(parent);
-    b->setToolTip(label);
+    b->setToolTip(run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
+    b->setProperty("specLabel", label);
     b->setCheckable(true);
     b->setAutoRaise(true);
     const QIcon loaded = Icons::icon(icon);
@@ -457,7 +464,7 @@ void AlignPanel::build()
         row->setSpacing(1);
         row->addWidget(new QLabel(title, this));
         for (int i = 0; i < labels.size(); ++i) {
-            into[i] = iconToggle(this, labels.at(i), icons.at(i));
+            into[i] = iconToggle(this, labels.at(i), icons.at(i), control);
             // One of each run at a time, and clicking the chosen one again
             // clears it — so "align left and top" and "align left only" are
             // both sayable.

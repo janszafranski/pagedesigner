@@ -1,5 +1,6 @@
 #include "PagesPanel.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
@@ -120,7 +121,11 @@ void PagesPanel::build()
     // (JAN-632).
     const auto button = [&](const QString &label, const QString &icon, auto &&handler) {
         auto *b = new QToolButton(row);
-        b->setToolTip(label);
+        // What it does, from data/control-hints.json. This seated the label
+        // itself, so an icon-only button in a 212px panel said nothing on hover
+        // but the word already printed nowhere (JAN-726).
+        b->setToolTip(Hints::tipFor(label));
+        b->setProperty("specLabel", label);
         const QIcon loaded = Icons::icon(icon);
         if (loaded.isNull())
             b->setText(label.left(1));

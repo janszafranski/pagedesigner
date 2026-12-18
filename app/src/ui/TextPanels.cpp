@@ -1,5 +1,6 @@
 #include "TextPanels.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../doc/Publication.h"
@@ -36,19 +37,36 @@ int pad()
     return Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset — see ColourPanels
 }
 
-QToolButton *toggle(QWidget *parent, const QString &icon, const QString &tip)
+/** @a label is §11.3's own label for the control. It used to be seated on the
+ *  tooltip unchanged, so Bold, Italic, Underline and Strikethrough — four
+ *  icon-only buttons whose glyphs are the only thing naming them — said their
+ *  own name on hover and nothing else (JAN-726). */
+QToolButton *toggle(QWidget *parent, const QString &icon, const QString &label,
+                    const QString &run = {})
 {
     auto *button = new QToolButton(parent);
     button->setCheckable(true);
-    button->setToolTip(tip);
+    button->setToolTip(run.isEmpty() ? Hints::tipFor(label)
+                                     : Hints::tipForMember(run, label));
+    button->setProperty("specLabel", label);
     button->setAutoRaise(true);
     const QIcon loaded = Icons::icon(icon);
     if (loaded.isNull())
-        button->setText(tip.left(1));
+        button->setText(label.left(1));
     else
         button->setIcon(loaded);
     button->setObjectName(QStringLiteral("text:%1").arg(icon));
     return button;
+}
+
+/** §11.4's check boxes carry prose on them — "Keep with the next paragraph" —
+ *  which is better than a label and is still not a tooltip: every one of them
+ *  showed nothing at all on hover. This seats the authored sentence and the
+ *  specification label the suite reads them back by (JAN-726). */
+void hinted(QWidget *box, const QString &label)
+{
+    box->setToolTip(Hints::tipFor(label));
+    box->setProperty("specLabel", label);
 }
 
 QDoubleSpinBox *spin(QWidget *parent, double from, double to, const QString &suffix,
@@ -336,7 +354,7 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_colour = new QToolButton(this);
     m_colour->setAutoRaise(true);
     m_colour->setObjectName(QStringLiteral("character:colour"));
-    m_colour->setToolTip(QStringLiteral("Text colour"));
+    m_colour->setToolTip(Hints::tipFor(QStringLiteral("Text Colour")));
     layout->addWidget(row(QStringLiteral("Colour"), m_colour));
 
     m_underlineStyle = new QComboBox(this);
@@ -577,7 +595,8 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     };
     QList<QWidget *> alignButtons;
     for (const Align &one : aligns) {
-        QToolButton *button = toggle(this, QLatin1String(one.icon), QLatin1String(one.name));
+        QToolButton *button = toggle(this, QLatin1String(one.icon), QLatin1String(one.name),
+                                     QStringLiteral("Align"));
         button->setObjectName(QStringLiteral("paragraph:align:%1").arg(QLatin1String(one.name)));
         m_align.insert(QString::fromLatin1(one.name), button);
         alignButtons << button;
@@ -626,7 +645,9 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     layout->addWidget(row(QStringLiteral("Line spacing"), {m_spacingMode, m_spacing}));
 
     m_keepWithNext = new WrappingCheckBox(QStringLiteral("Keep with the next paragraph"), this);
+    hinted(m_keepWithNext, QStringLiteral("Keep With Next"));
     m_keepTogether = new WrappingCheckBox(QStringLiteral("Keep the lines together"), this);
+    hinted(m_keepTogether, QStringLiteral("Keep Lines Together"));
     layout->addWidget(m_keepWithNext);
     layout->addWidget(m_keepTogether);
 
@@ -638,10 +659,12 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     layout->addWidget(row(QStringLiteral("Widow/orphan"), {m_widows, m_orphans}));
 
     m_hyphenate = new WrappingCheckBox(QStringLiteral("Hyphenate this paragraph"), this);
+    hinted(m_hyphenate, QStringLiteral("Hyphenate"));
     m_hyphenate->setObjectName(QStringLiteral("paragraph:hyphenate"));
     layout->addWidget(m_hyphenate);
 
     m_lockToBaseline = new WrappingCheckBox(QStringLiteral("Lock to the baseline grid"), this);
+    hinted(m_lockToBaseline, QStringLiteral("Lock to Baseline"));
     m_lockToBaseline->setObjectName(QStringLiteral("paragraph:lockToBaseline"));
     layout->addWidget(m_lockToBaseline);
 
@@ -657,6 +680,9 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     m_suppressSameStyle->setObjectName(QStringLiteral("paragraph:suppressSameStyle"));
     m_spaceAtFrameStart->setObjectName(QStringLiteral("paragraph:spaceAtFrameStart"));
     m_combineSpacing->setObjectName(QStringLiteral("paragraph:combineSpacing"));
+    hinted(m_suppressSameStyle, QStringLiteral("Suppress Space Between Same Style"));
+    hinted(m_spaceAtFrameStart, QStringLiteral("Keep Space Before at Frame Start"));
+    hinted(m_combineSpacing, QStringLiteral("Combine Space After and Before"));
     for (QCheckBox *box : {m_suppressSameStyle, m_spaceAtFrameStart, m_combineSpacing})
         layout->addWidget(box);
 
