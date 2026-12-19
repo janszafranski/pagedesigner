@@ -111,6 +111,27 @@ void claimRead(QWidget *widget, const QString &panel, const QString &label,
 /** Why @a widget is claimed without a connection, or an empty string. */
 QString readReason(const QWidget *widget);
 
+/** The claim for a control that *shows* rather than takes — §11.3 types How-To's
+ *  Topic as a `label`, and a label is written by the panel instead of signalling
+ *  to it, so there is no connection to make and nothing reads its value either.
+ *  @a reason names the function that writes it.
+ *
+ *  This is the weakest of the three claims and is counted apart from the others
+ *  for that reason: `wire()` is checked by Qt, `claimRead()` can at least be
+ *  read back against a named reader, and this one rests on the reason being
+ *  true. It is still the honest answer for a display — a label nothing ever
+ *  writes is exactly as inert as a button nothing connects, and calling a
+ *  working readout inert would be the false positive this card said is worse
+ *  than no census at all.
+ *
+ *  Not an escape hatch for a control that merely looks hard to wire: if a
+ *  person can act on it, it is `wire()`'s. */
+void claimShows(QWidget *widget, const QString &panel, const QString &label,
+                const QString &reason);
+
+/** Why @a widget is claimed as a display, or an empty string. */
+QString showsReason(const QWidget *widget);
+
 /** The specification labels of panel @a panel with no claim under @a window —
  *  no widget carries the name, or one of the widgets that does was never
  *  connected through it. Empty is the answer a finished panel gives.

@@ -445,9 +445,10 @@ void OptionsDialogRow::theWheelDoesNotRewriteAFieldThePointerIsOnlyPassingOver()
     // §12's panels are columns of these controls and they sit directly under
     // the pointer while the canvas is being scrolled, so a notch that landed
     // on one of them changed a font size or a colour channel.
-    auto *fontSize = w.findChild<QDoubleSpinBox *>(QStringLiteral("character:size"));
-    auto *channel = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:channel1"));
-    auto *slider = w.findChild<QSlider *>(QStringLiteral("panel:colour:slider1"));
+    auto *fontSize = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:character:Size"));
+    auto *channel =
+        w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:Channels:Channel 1"));
+    auto *slider = w.findChild<QSlider *>(QStringLiteral("panel:colour:Channels:Slider 1"));
     QVERIFY(fontSize);
     QVERIFY(channel);
     QVERIFY(slider);

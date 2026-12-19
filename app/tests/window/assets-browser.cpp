@@ -237,7 +237,8 @@ void AssetApplyRow::theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharac
     const int listed = panel->shownCount();
     QVERIFY(listed > 0);
 
-    auto *search = panel->findChild<QLineEdit *>(QStringLiteral("assetSearch"));
+    auto *search = panel->findChild<QLineEdit *>(
+        PanelCensus::name(QStringLiteral("assets"), QStringLiteral("Search")));
     QVERIFY(search);
 
     // A word whose matches are a different set from the category now shown,
@@ -338,7 +339,8 @@ void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
     QVERIFY(panel->shownSteps().contains(QStringLiteral("<ol>")));
     QVERIFY(panel->shownSteps().contains(QStringLiteral("F5")));
 
-    auto *doIt = panel->findChild<QToolButton *>(QStringLiteral("howToDoIt"));
+    auto *doIt = panel->findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("how-to"), QStringLiteral("Do It")));
     QVERIFY(doIt);
     QVERIFY(doIt->isEnabled());
 

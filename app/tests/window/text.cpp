@@ -416,7 +416,7 @@ void TextStyleRow::theStylePanelsFollowTheCaretAndWriteBack()
 
     // The Character panel's size box shows the resolved size and writes a
     // change back into the story.
-    auto *size = w.findChild<QDoubleSpinBox *>(QStringLiteral("character:size"));
+    auto *size = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:character:Size"));
     QVERIFY(size);
     const Text::ResolvedChar before = w.canvas()->textEditor()->resolvedCharFormat();
     QCOMPARE(size->value(), before.size);
@@ -426,14 +426,15 @@ void TextStyleRow::theStylePanelsFollowTheCaretAndWriteBack()
     QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).size, 33.0);
 
     // The Paragraph panel's space-before box likewise.
-    auto *spaceBefore = w.findChild<QDoubleSpinBox *>(QStringLiteral("paragraph:spaceBefore"));
+    auto *spaceBefore =
+        w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:paragraph:Space Before"));
     QVERIFY(spaceBefore);
     spaceBefore->setValue(21.0);
     QApplication::processEvents();
     QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).format.spaceBefore, 21.0);
 
     // The Text Styles panel lists the shipped styles and applies one.
-    auto *list = w.findChild<QListWidget *>(QStringLiteral("styles:list"));
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("panel:text-styles:Styles"));
     QVERIFY(list);
     QVERIFY(list->count() >= 6);
     int heading = -1;
@@ -442,7 +443,7 @@ void TextStyleRow::theStylePanelsFollowTheCaretAndWriteBack()
             heading = i;
     QVERIFY(heading >= 0);
     list->setCurrentRow(heading);
-    auto *apply = w.findChild<QToolButton *>(QStringLiteral("styles:apply"));
+    auto *apply = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Apply"));
     QVERIFY(apply);
     apply->click();
     QApplication::processEvents();
@@ -454,7 +455,7 @@ void TextStyleRow::theStylePanelsFollowTheCaretAndWriteBack()
     auto *name = w.findChild<QLineEdit *>(QStringLiteral("styles:name"));
     QVERIFY(name);
     name->setText(QStringLiteral("Deck"));
-    auto *define = w.findChild<QToolButton *>(QStringLiteral("styles:new"));
+    auto *define = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:New Style"));
     QVERIFY(define);
     define->click();
     QApplication::processEvents();

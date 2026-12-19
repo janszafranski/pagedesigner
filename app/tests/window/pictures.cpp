@@ -1002,8 +1002,10 @@ void CreateWithAiRow::createWithAiPlacesAPictureByBothRoutes()
             QVERIFY2(!sent.contains(QLatin1String(word)), word);
 
         // --- route two: the Assets panel's button ------------------------
-        auto *button =
-            w.assetsPanel()->findChild<QToolButton *>(QStringLiteral("assetAiImage"));
+        // Named from §11.3's label, which capitalises the I; the words on the
+        // button are the ones the port chose and are still asserted below.
+        auto *button = w.assetsPanel()->findChild<QToolButton *>(
+            PanelCensus::name(QStringLiteral("assets"), QStringLiteral("AI Image…")));
         QVERIFY2(button, "the Assets panel has no AI image button");
         QCOMPARE(button->text(), QStringLiteral("AI image…"));
 

@@ -15,6 +15,7 @@ namespace {
  *  the widget and dies with it. */
 const char *const kWired = "specWired";
 const char *const kReadReason = "specReadClaim";
+const char *const kShowsReason = "specShowsClaim";
 
 /** Every widget standing for @a panel's control @a label: the one named for it,
  *  or the several named for its parts. The specification's labels carry no
@@ -62,6 +63,19 @@ void PanelCensus::claimRead(QWidget *widget, const QString &panel, const QString
 QString PanelCensus::readReason(const QWidget *widget)
 {
     return widget ? widget->property(kReadReason).toString() : QString();
+}
+
+void PanelCensus::claimShows(QWidget *widget, const QString &panel, const QString &label,
+                             const QString &reason)
+{
+    widget->setObjectName(name(panel, label));
+    widget->setProperty(kShowsReason, reason);
+    Detail::markWired(widget);
+}
+
+QString PanelCensus::showsReason(const QWidget *widget)
+{
+    return widget ? widget->property(kShowsReason).toString() : QString();
 }
 
 QStringList PanelCensus::unclaimedLabels(const QWidget *window, const QString &panel)
