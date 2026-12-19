@@ -771,6 +771,43 @@ infer it from prose (JAN-635).
 or an open pull request is `in_review`, not `done`. The pull request *is* the
 review. `done` means a person can run it — verified, not assumed.
 
+### The class the merge audit cannot see
+
+That audit asks whether a head commit is an ancestor of the default branch, and
+that question cannot be asked of work with no head commit. JAN-843: JAN-661's
+undo-selection fix was reported `done` *and verified* while existing only as
+five staged files in the `_default` worktree — no branch, no commit, no ref of
+any kind. `merge-audit.py` resolves a card's work products against a ref, found
+none, and said nothing, so the card read as landed. A branch count cannot see
+this class either, because there is no branch to count.
+
+```sh
+tools/worktree-sweep.sh                 # every worktree sharing this .git
+tools/worktree-sweep.sh app/src docs    # or only these paths
+tools/tests/worktree-sweep.test.sh      # eight cases, throwaway repositories
+```
+
+`0` nothing, `1` source changes are **staged** somewhere — in an index, in no
+commit, on no remote — `3` uncommitted but none of it staged, or a registered
+worktree that could not be read, `2` the sweep could not run. The 1/3 split is
+`merge-audit.py`'s, for its reason: "this is broken" and "look at this" are
+different instructions.
+
+Two details are load-bearing, because getting them wrong is what made a
+hand-rolled sweep of this fleet read clean while two worktrees were holding
+work. A linked worktree's `.git` is a **file**, so `find <roots> -type d -name
+.git` matches only full clones — that sweep saw 3 of 51 checkouts, which is why
+worktrees are enumerated from git itself. And an unresolved merge (`UU`) is
+staged work *and* a worktree nobody can commit from, so scoring only `^[MARD]`
+calls it clean. Both have a case in the test file.
+
+What the sweep cannot tell you is whether staged work is *lost* or merely
+*debris*: content already on `main` by another route looks identical in an
+index. Both were live when this landed — JAN-661's five files were real, and a
+half-finished merge in `/var/tmp/jan655-combined` held 847 staged lines that
+were already on `main`. So the sweep names the worktree and a person reads the
+diff; it does not guess (JAN-821).
+
 ## Why a rebuild and not a patch
 
 There is already a **just a... PAGEdesigner** on Jan's disk:
