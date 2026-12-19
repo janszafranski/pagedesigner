@@ -416,7 +416,7 @@ void TextStyleRow::theStylePanelsFollowTheCaretAndWriteBack()
 
     // The Character panel's size box shows the resolved size and writes a
     // change back into the story.
-    auto *size = w.findChild<QDoubleSpinBox *>(QStringLiteral("character:size"));
+    auto *size = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:character:Size"));
     QVERIFY(size);
     const Text::ResolvedChar before = w.canvas()->textEditor()->resolvedCharFormat();
     QCOMPARE(size->value(), before.size);
@@ -426,7 +426,8 @@ void TextStyleRow::theStylePanelsFollowTheCaretAndWriteBack()
     QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).size, 33.0);
 
     // The Paragraph panel's space-before box likewise.
-    auto *spaceBefore = w.findChild<QDoubleSpinBox *>(QStringLiteral("paragraph:spaceBefore"));
+    auto *spaceBefore =
+        w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:paragraph:Space Before"));
     QVERIFY(spaceBefore);
     spaceBefore->setValue(21.0);
     QApplication::processEvents();

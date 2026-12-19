@@ -331,7 +331,6 @@ CharacterPanel::CharacterPanel(QWidget *parent)
 
     m_font = new QComboBox(this);
     m_font->setEditable(true);
-    m_font->setObjectName(QStringLiteral("character:font"));
     // An editable QComboBox sizes its own *minimum* to the longest item it
     // holds, and this one holds every family on the machine — so with the Noto
     // set installed the fontbox demanded more width than the Studio dock has,
@@ -345,7 +344,6 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     layout->addWidget(row(QStringLiteral("Font"), m_font));
 
     m_size = spin(this, 1, 1638, QStringLiteral(" pt"), 2);
-    m_size->setObjectName(QStringLiteral("character:size"));
     layout->addWidget(row(QStringLiteral("Size"), m_size));
 
     m_bold = toggle(this, QStringLiteral("text-bold"), QStringLiteral("Bold"));
@@ -358,7 +356,6 @@ CharacterPanel::CharacterPanel(QWidget *parent)
 
     m_colour = new QToolButton(this);
     m_colour->setAutoRaise(true);
-    m_colour->setObjectName(QStringLiteral("character:colour"));
     m_colour->setToolTip(Hints::tipFor(QStringLiteral("Text Colour")));
     layout->addWidget(row(QStringLiteral("Colour"), m_colour));
 
@@ -373,16 +370,21 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     layout->addWidget(row(QStringLiteral("Underline"), m_underlineStyle));
 
     m_tracking = spin(this, -500, 500, QStringLiteral(" /1000 em"), 0);
-    m_tracking->setObjectName(QStringLiteral("character:tracking"));
     layout->addWidget(row(QStringLiteral("Tracking"), m_tracking));
 
     m_kerning = spin(this, -200, 200, QStringLiteral(" /1000 em"), 0);
-    m_kerning->setObjectName(QStringLiteral("character:kerning"));
     layout->addWidget(row(QStringLiteral("Kerning"), m_kerning));
 
     // X9's GPOS kerning (`X9` p. 10): use the font's own OpenType pair table.
     // Qt's shaper does it when QFont::kerning is on, so this is a real switch
     // and not a label.
+    //
+    // Not one of §11.3's sixteen, and so not lent one of their labels. The
+    // specification's Kerning is a spin box and nothing else, and naming this
+    // `Kerning ▸ …` would assert that the specification counts the switch
+    // inside that control — claiming a control this panel does not have, which
+    // is the false-positive direction JAN-632 called worse than no census. It
+    // keeps its own name, as `TextStylesPanel`'s name field does.
     m_gpos = new QCheckBox(QStringLiteral("Use the font's kerning pairs"), this);
     m_gpos->setObjectName(QStringLiteral("character:gpos"));
     layout->addWidget(m_gpos);
@@ -391,16 +393,16 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_position->addItem(QStringLiteral("Normal"), int(Text::Position::Normal));
     m_position->addItem(QStringLiteral("Superscript"), int(Text::Position::Superscript));
     m_position->addItem(QStringLiteral("Subscript"), int(Text::Position::Subscript));
-    m_position->setObjectName(QStringLiteral("character:position"));
     layout->addWidget(row(QStringLiteral("Position"), m_position));
 
     m_baselineShift = spin(this, -300, 300, QStringLiteral(" pt"), 2);
-    m_baselineShift->setObjectName(QStringLiteral("character:baselineShift"));
     layout->addWidget(row(QStringLiteral("Baseline"), m_baselineShift));
 
+    // One row, but two of §11.3's controls — Horizontal Scale and Vertical
+    // Scale are specified apart and are wired apart, so each is claimed by the
+    // field that is it. The row label is the shared word and names neither.
     m_hScale = spin(this, 10, 1000, QStringLiteral(" %"), 1);
     m_vScale = spin(this, 10, 1000, QStringLiteral(" %"), 1);
-    m_hScale->setObjectName(QStringLiteral("character:hScale"));
     layout->addWidget(row(QStringLiteral("Scale"), {m_hScale, m_vScale}));
 
     m_case = new QComboBox(this);
@@ -411,14 +413,12 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_case->addItem(QStringLiteral("Title Case"), int(Text::TextCase::Title));
     m_case->addItem(QStringLiteral("tOGGLE cASE"), int(Text::TextCase::Toggle));
     m_case->addItem(QStringLiteral("Small caps"), int(Text::TextCase::SmallCaps));
-    m_case->setObjectName(QStringLiteral("character:case"));
     layout->addWidget(row(QStringLiteral("Case"), m_case));
 
     // Per run, which is what makes X9's cross-language spelling and
     // hyphenation possible at all.
     m_language = new QComboBox(this);
     m_language->setEditable(true);
-    m_language->setObjectName(QStringLiteral("character:language"));
     QStringList languages = Text::Hyphenator::available().keys();
     languages += Text::SpellChecker::availableLanguages();
     languages << QStringLiteral("en_GB") << QStringLiteral("en_US");
@@ -433,20 +433,50 @@ CharacterPanel::CharacterPanel(QWidget *parent)
         if (!updating())
             apply();
     };
-    connect(m_font, &QComboBox::currentTextChanged, this, onChange);
-    connect(m_size, &QDoubleSpinBox::valueChanged, this, onChange);
-    connect(m_tracking, &QDoubleSpinBox::valueChanged, this, onChange);
-    connect(m_kerning, &QDoubleSpinBox::valueChanged, this, onChange);
-    connect(m_baselineShift, &QDoubleSpinBox::valueChanged, this, onChange);
-    connect(m_hScale, &QDoubleSpinBox::valueChanged, this, onChange);
-    connect(m_vScale, &QDoubleSpinBox::valueChanged, this, onChange);
-    for (QToolButton *button : {m_bold, m_italic, m_underline, m_strikethrough})
-        connect(button, &QToolButton::toggled, this, onChange);
+    PanelCensus::wire(m_font, kCharacter, QStringLiteral("Font"),
+                      &QComboBox::currentTextChanged, this, onChange);
+    PanelCensus::wire(m_size, kCharacter, QStringLiteral("Size"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
+    PanelCensus::wire(m_tracking, kCharacter, QStringLiteral("Tracking"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
+    PanelCensus::wire(m_kerning, kCharacter, QStringLiteral("Kerning"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
+    PanelCensus::wire(m_baselineShift, kCharacter, QStringLiteral("Baseline Shift"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
+    PanelCensus::wire(m_hScale, kCharacter, QStringLiteral("Horizontal Scale"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
+    PanelCensus::wire(m_vScale, kCharacter, QStringLiteral("Vertical Scale"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
+    // §11.3 types Style as one `radio` and the panel builds four independent
+    // toggles, so each is a part and all four must be wired before the control
+    // is claimed — an Underline nobody connected cannot ride in on the three
+    // beside it.
+    const QString style = QStringLiteral("Style");
+    const QStringList styleParts = {QStringLiteral("Bold"), QStringLiteral("Italic"),
+                                    QStringLiteral("Underline"),
+                                    QStringLiteral("Strikethrough")};
+    const QList<QToolButton *> styleButtons = {m_bold, m_italic, m_underline, m_strikethrough};
+    for (int i = 0; i < styleButtons.size(); ++i) {
+        PanelCensus::wire(styleButtons.at(i), kCharacter,
+                          PanelCensus::part(style, styleParts.at(i)), &QToolButton::toggled, this,
+                          onChange);
+    }
     connect(m_gpos, &QCheckBox::toggled, this, onChange);
-    for (QComboBox *box : {m_position, m_case, m_underlineStyle, m_language})
-        connect(box, &QComboBox::currentIndexChanged, this, onChange);
-    connect(m_language, &QComboBox::currentTextChanged, this, onChange);
-    connect(m_colour, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_position, kCharacter, QStringLiteral("Position"),
+                      &QComboBox::currentIndexChanged, this, onChange);
+    PanelCensus::wire(m_case, kCharacter, QStringLiteral("Case"),
+                      &QComboBox::currentIndexChanged, this, onChange);
+    PanelCensus::wire(m_underlineStyle, kCharacter, QStringLiteral("Underline Style"),
+                      &QComboBox::currentIndexChanged, this, onChange);
+    // Editable, so it answers to both — a language picked from the list and one
+    // typed into it. Two connections, one control: the name and the claim settle
+    // on the same values again.
+    PanelCensus::wire(m_language, kCharacter, QStringLiteral("Language"),
+                      &QComboBox::currentIndexChanged, this, onChange);
+    PanelCensus::wire(m_language, kCharacter, QStringLiteral("Language"),
+                      &QComboBox::currentTextChanged, this, onChange);
+    PanelCensus::wire(m_colour, kCharacter, QStringLiteral("Text Colour"),
+                      &QToolButton::clicked, this, [this] {
         const QColor chosen = QColorDialog::getColor(
             m_colourValue.isSet() ? Ink::display(m_colourValue, inkContext())
                                   : QColor(Qt::black),
@@ -602,11 +632,18 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     for (const Align &one : aligns) {
         QToolButton *button = toggle(this, QLatin1String(one.icon), QLatin1String(one.name),
                                      QStringLiteral("Align"));
-        button->setObjectName(QStringLiteral("paragraph:align:%1").arg(QLatin1String(one.name)));
         m_align.insert(QString::fromLatin1(one.name), button);
         alignButtons << button;
         const Text::Align value = one.value;
-        connect(button, &QToolButton::clicked, this, [this, value] {
+        // §11.3's one Alignment `radio`, built as four exclusive buttons, so
+        // each is a part under that label and all four must be wired for the
+        // control to be claimed. The hint run stays "Align" — that is §11.4's
+        // wording for the hover sentences and not the specification's control
+        // label, and the two are allowed to differ.
+        PanelCensus::wire(button, kParagraph,
+                          PanelCensus::part(QStringLiteral("Alignment"),
+                                            QString::fromLatin1(one.name)),
+                          &QToolButton::clicked, this, [this, value] {
             if (updating())
                 return;
             Text::ParaFormat format;
@@ -620,13 +657,11 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     m_indentLeft = spin(this, -999, 999, QStringLiteral(" pt"));
     m_indentRight = spin(this, -999, 999, QStringLiteral(" pt"));
     m_indentFirst = spin(this, -999, 999, QStringLiteral(" pt"));
-    m_indentLeft->setObjectName(QStringLiteral("paragraph:indentLeft"));
     layout->addWidget(row(QStringLiteral("Indent"), {m_indentLeft, m_indentRight}));
     layout->addWidget(row(QStringLiteral("First line"), m_indentFirst));
 
     m_spaceBefore = spin(this, 0, 999, QStringLiteral(" pt"));
     m_spaceAfter = spin(this, 0, 999, QStringLiteral(" pt"));
-    m_spaceBefore->setObjectName(QStringLiteral("paragraph:spaceBefore"));
     layout->addWidget(row(QStringLiteral("Space"), {m_spaceBefore, m_spaceAfter}));
 
     m_spacingMode = new QComboBox(this);
@@ -645,8 +680,6 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     // four short modes to tell apart and no second place to read them.
     m_spacingMode->setMinimumContentsLength(4);
     m_spacing = spin(this, 0.1, 999, QString(), 2);
-    m_spacingMode->setObjectName(QStringLiteral("paragraph:spacingMode"));
-    m_spacing->setObjectName(QStringLiteral("paragraph:spacing"));
     layout->addWidget(row(QStringLiteral("Line spacing"), {m_spacingMode, m_spacing}));
 
     m_keepWithNext = new WrappingCheckBox(QStringLiteral("Keep with the next paragraph"), this);
@@ -660,17 +693,14 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     m_widows->setRange(1, 10);
     m_orphans = new QSpinBox(this);
     m_orphans->setRange(1, 10);
-    m_widows->setObjectName(QStringLiteral("paragraph:widows"));
     layout->addWidget(row(QStringLiteral("Widow/orphan"), {m_widows, m_orphans}));
 
     m_hyphenate = new WrappingCheckBox(QStringLiteral("Hyphenate this paragraph"), this);
     hinted(m_hyphenate, QStringLiteral("Hyphenate"));
-    m_hyphenate->setObjectName(QStringLiteral("paragraph:hyphenate"));
     layout->addWidget(m_hyphenate);
 
     m_lockToBaseline = new WrappingCheckBox(QStringLiteral("Lock to the baseline grid"), this);
     hinted(m_lockToBaseline, QStringLiteral("Lock to Baseline"));
-    m_lockToBaseline->setObjectName(QStringLiteral("paragraph:lockToBaseline"));
     layout->addWidget(m_lockToBaseline);
 
     // X9's three spacing options (`X9` p. 10), which are paragraph properties
@@ -682,15 +712,16 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
         QStringLiteral("Keep the space above at a frame or column start"), this);
     m_combineSpacing =
         new WrappingCheckBox(QStringLiteral("Add the space above to the space below"), this);
-    m_suppressSameStyle->setObjectName(QStringLiteral("paragraph:suppressSameStyle"));
-    m_spaceAtFrameStart->setObjectName(QStringLiteral("paragraph:spaceAtFrameStart"));
-    m_combineSpacing->setObjectName(QStringLiteral("paragraph:combineSpacing"));
     hinted(m_suppressSameStyle, QStringLiteral("Suppress Space Between Same Style"));
     hinted(m_spaceAtFrameStart, QStringLiteral("Keep Space Before at Frame Start"));
     hinted(m_combineSpacing, QStringLiteral("Combine Space After and Before"));
     for (QCheckBox *box : {m_suppressSameStyle, m_spaceAtFrameStart, m_combineSpacing})
         layout->addWidget(box);
 
+    // Not one of §11.3's twenty-two either: the specification puts Bullets and
+    // Numbering on the Format menu and gives the Paragraph panel no button for
+    // it. The panel offering one as well is not a fault — it keeps its own name
+    // rather than a label the specification did not put here.
     auto *bullets = new QToolButton(this);
     bullets->setText(QStringLiteral("Bullets and Numbering…"));
     bullets->setObjectName(QStringLiteral("paragraph:bullets"));
@@ -699,8 +730,6 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
 
     auto *tabs = new QToolButton(this);
     tabs->setText(QStringLiteral("Tabs…"));
-    tabs->setObjectName(QStringLiteral("paragraph:tabs"));
-    connect(tabs, &QToolButton::clicked, this, &ParagraphPanel::tabsRequested);
     layout->addWidget(tabs);
 
     layout->addStretch(1);
@@ -709,15 +738,50 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
         if (!updating())
             apply();
     };
-    for (QDoubleSpinBox *box : {m_indentLeft, m_indentRight, m_indentFirst, m_spaceBefore,
-                                m_spaceAfter, m_spacing})
-        connect(box, &QDoubleSpinBox::valueChanged, this, onChange);
-    for (QSpinBox *box : {m_widows, m_orphans})
-        connect(box, &QSpinBox::valueChanged, this, onChange);
-    for (QCheckBox *box : {m_keepWithNext, m_keepTogether, m_hyphenate, m_lockToBaseline,
-                           m_suppressSameStyle, m_spaceAtFrameStart, m_combineSpacing})
-        connect(box, &QCheckBox::toggled, this, onChange);
-    connect(m_spacingMode, &QComboBox::currentIndexChanged, this, onChange);
+    // Every control wired by its specification label, which is also its claim.
+    // The loops this replaced connected by *type* — every QDoubleSpinBox, every
+    // QCheckBox — which is a connection that names no control and so could
+    // claim none; it would equally have connected a later box of that type that
+    // was never meant to apply.
+    const struct { QDoubleSpinBox *box; const char *label; } doubles[] = {
+        {m_indentLeft, "Left Indent"},
+        {m_indentRight, "Right Indent"},
+        {m_indentFirst, "First Line Indent"},
+        {m_spaceBefore, "Space Before"},
+        {m_spaceAfter, "Space After"},
+        {m_spacing, "Line Spacing"},
+    };
+    for (const auto &one : doubles) {
+        PanelCensus::wire(one.box, kParagraph, QLatin1String(one.label),
+                          &QDoubleSpinBox::valueChanged, this, onChange);
+    }
+    // §11.3 types Widow and Orphan Control as one `check` and the panel builds
+    // two counts, which is the better control and still one specified control:
+    // both parts, both wired.
+    const QString widowOrphan = QStringLiteral("Widow and Orphan Control");
+    PanelCensus::wire(m_widows, kParagraph,
+                      PanelCensus::part(widowOrphan, QStringLiteral("Widows")),
+                      &QSpinBox::valueChanged, this, onChange);
+    PanelCensus::wire(m_orphans, kParagraph,
+                      PanelCensus::part(widowOrphan, QStringLiteral("Orphans")),
+                      &QSpinBox::valueChanged, this, onChange);
+    const struct { QCheckBox *box; const char *label; } checks[] = {
+        {m_keepWithNext, "Keep With Next"},
+        {m_keepTogether, "Keep Lines Together"},
+        {m_hyphenate, "Hyphenate"},
+        {m_lockToBaseline, "Lock to Baseline"},
+        {m_suppressSameStyle, "Suppress Space Between Same Style"},
+        {m_spaceAtFrameStart, "Keep Space Before at Frame Start"},
+        {m_combineSpacing, "Combine Space After and Before"},
+    };
+    for (const auto &one : checks) {
+        PanelCensus::wire(one.box, kParagraph, QLatin1String(one.label), &QCheckBox::toggled, this,
+                          onChange);
+    }
+    PanelCensus::wire(m_spacingMode, kParagraph, QStringLiteral("Line Spacing Mode"),
+                      &QComboBox::currentIndexChanged, this, onChange);
+    PanelCensus::wire(tabs, kParagraph, QStringLiteral("Tabs"), &QToolButton::clicked, this,
+                      &ParagraphPanel::tabsRequested);
 
     refresh();
 }

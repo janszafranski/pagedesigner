@@ -250,6 +250,51 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
          {QStringLiteral("Current Format"), QStringLiteral("Apply To"),
           QStringLiteral("Modify Style"), QStringLiteral("Clear Formatting"),
           QStringLiteral("Reapply Style"), QStringLiteral("Text Style Palette")}},
+        // The last two panels, and the last file. Both are absences again, and
+        // both are sharper than the gaps above because the thing behind the
+        // missing control is already built and already works.
+        //
+        // Character: the Highlight is the one worth reading. `CharFormat` has a
+        // `highlight`, `Render.cpp` paints it behind the glyphs, `Colours.cpp`
+        // counts it among the publication's inks and swaps it with the rest,
+        // and `TextFormat.cpp` writes it to the file — the comment on the field
+        // even calls it "the Character panel's second swatch". Everything but
+        // the swatch exists, so there is no way to set a highlight from the
+        // application at all. OpenType Features is the same shape one step
+        // down: `features` is applied to the QFont and round-trips, and there
+        // is no tree to choose them in. No Break alone has nothing behind it.
+        // JAN-824.
+        {QStringLiteral("character"),
+         {QStringLiteral("Highlight"), QStringLiteral("OpenType Features"),
+          QStringLiteral("No Break")}},
+        // Paragraph: five absences that are four different repairs, which is
+        // why they are one card and not five.
+        //   - Baseline Grid and Max Consecutive Hyphens are *built and
+        //     reachable*, just not from here: `TextDialogs::baselineGrid()` is
+        //     on the Format menu, and "Hyphens in a row, at most" is in the
+        //     Hyphenation dialog and is honoured by `TextLayout`. The panel is
+        //     the only thing missing.
+        //   - Justification is the Highlight's shape, and the worst of the
+        //     five, because the panel does not merely lack it — it *discards*
+        //     it. `Align::JustifyAll` is force-justify and is finished:
+        //     `TextLayout` honours it (it is what makes a last line justify),
+        //     `TextFormat` round-trips it as "justify-all" and `Epub` exports
+        //     it. No widget anywhere sets it. Worse, `refresh()` maps both
+        //     `Justify` and `JustifyAll` onto the one Justify button, so a
+        //     force-justified paragraph read from a file displays as plain
+        //     justified with nothing to say otherwise, and the next click on
+        //     that button writes `Justify` back over it. A finished feature
+        //     with no way in and a way out.
+        //   - Page Break Before exists in a different form — a page break is a
+        //     character in the story (U+001D), not a paragraph property, so the
+        //     check §11.3 asks for has no field to drive and the repair is a
+        //     model decision before it is a widget.
+        //   - Hyphenation Zone alone has nothing anywhere.
+        // JAN-825.
+        {QStringLiteral("paragraph"),
+         {QStringLiteral("Justification"), QStringLiteral("Baseline Grid"),
+          QStringLiteral("Page Break Before"), QStringLiteral("Hyphenation Zone"),
+          QStringLiteral("Max Consecutive Hyphens")}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -323,23 +368,46 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     QCOMPARE(showsClaims, 3);
 
     // The headline, which has to be edited by hand as each panel lands — that
-    // is the point of writing it down. 173 of 211 walked and 161 claimed, so
-    // twelve specified controls are not reached. Three are defects of their
-    // own — Images' Filter, built and inert; Colour's Model, built and read and
-    // connected to nothing — and nine are simply not built: Assets' Browse,
-    // three of Fonts' nine and six of Text Styles' twelve. Every one of the
-    // twelve is named in `walked` above, which is where to read them.
+    // is the point of writing it down. **All 22 panels are walked**: 211 of 211
+    // specified controls reached and 191 claimed, so twenty are not. Every one
+    // of the twenty is named in `walked` above, which is where to read them.
     //
-    // That ratio is the census's real finding at this point. Of what it has
-    // reached, the controls that are *absent* outnumber the controls that are
-    // present and inert three to one — so the panels' gap against §11.3 is
-    // mostly unbuilt specification rather than broken wiring, which is a
-    // different repair and a different kind of card.
+    // Two of the twenty are built and not driven — Images' Filter, and Colour's
+    // Model, which is read while nothing writes it. The other **eighteen are
+    // not built at all**: Assets' Browse, three of Fonts' nine, six of Text
+    // Styles' twelve, three of Character's sixteen and five of Paragraph's
+    // twenty-two.
     //
-    // The 38 left are `CharacterPanel` 16 and `ParagraphPanel` 22, both in
-    // `TextPanels.cpp`. §11.3 gives character a Highlight, an OpenType
-    // Features tree and a No Break check that the file does not mention at
-    // all, so that walk will find absences too.
+    // That nine-to-one is the census's finding, and it is not the one JAN-617
+    // expected. Its thesis was that the suite proves the behaviour *behind* a
+    // control and never proves the control reaches it — which is exactly what
+    // the context-row half found, 79 inert controls of that shape. The panels
+    // fail the other way round: the wiring that exists is almost all sound, and
+    // what is missing is the widgets. Different repair, different kind of card.
+    //
+    // Sharper still, and the reason the last two panels' cards are worth
+    // reading: of the eighteen, at least five have everything *except* the
+    // control. Character's Highlight is painted, inked, swapped and saved;
+    // its OpenType Features are applied to the font and round-trip; Paragraph's
+    // Baseline Grid is a working dialog on the Format menu; its Max Consecutive
+    // Hyphens is a working field in the Hyphenation dialog that `TextLayout`
+    // obeys; and its Justification is `Align::JustifyAll`, which the layout
+    // honours and the file format round-trips while no widget can set it.
+    // Those are finished features with no way in from their own panel.
+    //
+    // Justification goes one worse and is the only one of the twenty that
+    // *loses* work: `ParagraphPanel::refresh()` shows `JustifyAll` on the plain
+    // Justify button, so a force-justified paragraph is indistinguishable from
+    // a justified one, and clicking that button writes the weaker value back.
+    // An absent control that silently downgrades the document is a different
+    // severity from an absent control, which is why JAN-825 leads with it.
+    //
+    // Two earlier readings of this paragraph were wrong and are corrected here.
+    // At 173 of 211 it said "three are defects of their own" while naming two,
+    // and "nine are simply not built" while listing ten — so the ratio was
+    // published as three to one when the count beneath it was five to one. The
+    // conclusion held either way, which is exactly why a wrong number can sit
+    // under a right sentence for two runs without anybody noticing.
     //
     // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
     // controls. Growth of the specified total is the one kind that is not a
@@ -349,9 +417,12 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
     // the same number. Reconciling the claims would have let an inert control
-    // go missing from the arithmetic instead of showing up in it.
-    QCOMPARE(claimed, 161);
-    QCOMPARE(specified, 173);
+    // go missing from the arithmetic instead of showing up in it. `remaining`
+    // is 0 now rather than gone: a panel added to the specification and not to
+    // `walked` lands there and fails the total, which is how the next Story
+    // panel announces itself instead of quietly diluting the count.
+    QCOMPARE(claimed, 191);
+    QCOMPARE(specified, 211);
     QCOMPARE(specified + remaining, 211);
 }
 
