@@ -51,19 +51,29 @@ const Row kRows[] = {
     {"titl", "Titling Alternates", "TITLE CASE", false},
 };
 
-/** The sample drawn at a fixed size, as pixels. Grayscale and small: this is
- *  compared for difference, not looked at. */
+/** The size every probe is measured at. Big enough that a substitution which
+ *  changes the advance by a fraction of a glyph is not lost to the rounding
+ *  floor the width check fights, and small enough that the sample image is a
+ *  few kilobytes. */
+constexpr int kProbePixels = 64;
+
+/** The sample drawn as pixels. Grayscale and small: this is compared for
+ *  difference, not looked at. @a font arrives already at the probe size —
+ *  normalising here as well would leave the width check in `featuresOffered()`
+ *  measuring the caller's size instead. */
 QImage sampleImage(const QFont &font, const QString &text)
 {
-    QFont fixed = font;
-    fixed.setPixelSize(28);
-    const QFontMetricsF metrics(fixed);
+    const QFontMetricsF metrics(font);
     const int width = qMax(8, int(qRound(metrics.horizontalAdvance(text))) + 8);
     const int height = qMax(8, int(qRound(metrics.height())) + 8);
-    QImage image(QSize(qMin(width, 1200), qMin(height, 120)), QImage::Format_Grayscale8);
+    // Headroom for the whole sample at kProbePixels. The longest sample in
+    // kRows is 19 characters, which fits the old 1200x120 at 64 px too, so
+    // this is slack and not a fix — but a clamp that did crop would compare
+    // two clipped images and read a real substitution as no difference.
+    QImage image(QSize(qMin(width, 2400), qMin(height, 200)), QImage::Format_Grayscale8);
     image.fill(255);
     QPainter p(&image);
-    p.setFont(fixed);
+    p.setFont(font);
     p.setPen(Qt::black);
     p.drawText(QRectF(2, 2, image.width() - 4, image.height() - 4), Qt::AlignLeft, text);
     p.end();
@@ -76,6 +86,14 @@ QString cacheKey(const QFont &font)
         .arg(font.family())
         .arg(font.bold() ? 1 : 0)
         .arg(font.italic() ? 1 : 0);
+}
+
+/** What `featuresOffered()` has already measured, by `cacheKey()`. Out here
+ *  rather than inside the function so `forgetFeaturesOffered()` can empty it. */
+QHash<QString, QStringList> &offeredCache()
+{
+    static QHash<QString, QStringList> cache;
+    return cache;
 }
 
 } // namespace
@@ -153,20 +171,31 @@ QStringList featuresOffered(const QFont &font)
     Q_UNUSED(font);
     return {};
 #else
-    static QHash<QString, QStringList> cache;
+    QHash<QString, QStringList> &cache = offeredCache();
     const QString key = cacheKey(font);
     const auto found = cache.constFind(key);
     if (found != cache.constEnd())
         return *found;
+
+    // The family, weight and slant of the font asked about — and nothing else
+    // of it, so that the answer this caches under those three is the same
+    // answer for every size that asks. Letter spacing goes back to neutral for
+    // the same reason: absolute tracking adds the same constant to both
+    // advances below and percentage tracking scales both, so neither is
+    // expected to change the comparison — but both are caller state in a
+    // measurement whose whole job is to be about the face.
+    QFont probe = font;
+    probe.setPixelSize(kProbePixels);
+    probe.setLetterSpacing(QFont::PercentageSpacing, 100.0);
 
     QStringList offered;
     for (const OpenTypeFeature &one : openTypeFeatures()) {
         const std::optional<QFont::Tag> tag = QFont::Tag::fromString(one.tag);
         if (!tag)
             continue;
-        QFont on = font;
+        QFont on = probe;
         on.setFeature(*tag, 1);
-        QFont off = font;
+        QFont off = probe;
         off.setFeature(*tag, 0);
         // The width first, because it is cheap and catches every feature that
         // substitutes a glyph of a different advance — which is most of them.
@@ -184,6 +213,11 @@ QStringList featuresOffered(const QFont &font)
     cache.insert(key, offered);
     return offered;
 #endif
+}
+
+void forgetFeaturesOffered()
+{
+    offeredCache().clear();
 }
 
 QStringList toggleFeature(const QStringList &tags, const QString &tag, bool on)

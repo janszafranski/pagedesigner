@@ -53,6 +53,7 @@ private Q_SLOTS:
     void anchoredObjectsAreCharactersInTheText();
     void aStoryRoundTripsThroughJson();
     void openTypeFeaturesAreDetectedAndChangeTheFont();
+    void whichFeaturesAFontOffersDoesNotDependOnTheSizeThatAsked();
 
     // --- styles and inheritance ---
     void aStyleChainResolvesBaseFirst();
@@ -1983,6 +1984,86 @@ void TestText::openTypeFeaturesAreDetectedAndChangeTheFont()
     QCOMPARE(*back.features, QStringList{QStringLiteral("onum")});
     // And an unset list stays unset, which is "the font's own defaults".
     QVERIFY(!CharFormat::fromJson(CharFormat().toJson()).features.has_value());
+}
+
+void TestText::whichFeaturesAFontOffersDoesNotDependOnTheSizeThatAsked()
+{
+    // JAN-811. `featuresOffered()` caches under family, weight and slant and
+    // nothing else, so what it measures has to be about the face and not about
+    // whoever asked. It did not used to be: the width check ran over copies of
+    // the *caller's* font, at the caller's size.
+    //
+    // Be clear about what this test is and is not. It is the specification —
+    // "which features does this font offer" is a question about the font, so
+    // asking one face at the two ends of the size range has to give one list.
+    // It is **not** a reproduction: swept over all 711 families installed on
+    // the build box, the pre-fix code gave the same answer at 6 pt and 72 pt
+    // for every one of the 663 that offer anything. The size-dependent width
+    // check could only ever *add* a tag, and underneath it sat an image
+    // comparison that normalised to 28 px and so was already size-independent;
+    // for the menu to actually change you need a face whose advance differs
+    // measurably while its raster does not, and no installed face is one.
+    // So this guards a property, against a bug that was latent rather than
+    // biting. Do not read a pass here as proof the old code was broken.
+    if (!featuresAvailable())
+        QSKIP("this build has no QFont::setFeature — Qt 6.7");
+
+    // Each measurement needs the cache empty, because the cache is precisely
+    // what used to carry one size's answer to another — left in place, the
+    // second call reads back the first's list and the comparison proves
+    // nothing. A face that offers something, because comparing empty with
+    // empty would also pass and would also prove nothing.
+    QString family;
+    QStringList atLarge;
+    for (const QString &candidate : QFontDatabase::families()) {
+        forgetFeaturesOffered();
+        QFont large(candidate);
+        large.setPointSizeF(72);
+        const QStringList has = featuresOffered(large);
+        if (has.isEmpty())
+            continue;
+        family = candidate;
+        atLarge = has;
+        break;
+    }
+    if (family.isEmpty()) {
+        forgetFeaturesOffered();
+        QSKIP("no installed face offers an OpenType feature this table knows");
+    }
+
+    forgetFeaturesOffered();
+    QFont small(family);
+    small.setPointSizeF(6);
+    const QStringList atSmall = featuresOffered(small);
+    QVERIFY2(atSmall == atLarge,
+             qPrintable(QStringLiteral("%1: 6 pt says [%2], 72 pt says [%3]")
+                            .arg(family,
+                                 atSmall.join(QLatin1Char(' ')),
+                                 atLarge.join(QLatin1Char(' ')))));
+
+    // Tracking is the other half of the same argument, and the weaker half:
+    // an absolute offset lands on the on and the off advance equally, so it is
+    // not expected to move this answer on its own. It is normalised — and
+    // asserted here — because it is caller state, and the one thing this
+    // function promises is that nothing of the caller but family, weight and
+    // slant reaches the measurement. Percentage tracking is the case with
+    // teeth, because it scales the advances and so scales the difference the
+    // width check is looking for.
+    forgetFeaturesOffered();
+    QFont tracked(family);
+    tracked.setPointSizeF(72);
+    tracked.setLetterSpacing(QFont::AbsoluteSpacing, 12);
+    QCOMPARE(featuresOffered(tracked), atLarge);
+
+    forgetFeaturesOffered();
+    QFont loose(family);
+    loose.setPointSizeF(6);
+    loose.setLetterSpacing(QFont::PercentageSpacing, 260.0);
+    QCOMPARE(featuresOffered(loose), atLarge);
+
+    // Left as the rest of the suite found it, rather than holding answers this
+    // test measured mid-sweep.
+    forgetFeaturesOffered();
 }
 
 QTEST_MAIN(TestText)
