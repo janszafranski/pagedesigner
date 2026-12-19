@@ -8,6 +8,7 @@
 #include "../text/SpellChecker.h"
 #include "CanvasView.h"
 #include "ElidingLabel.h"
+#include "PanelCensus.h"
 #include "TextEditor.h"
 
 #include <QCheckBox>
@@ -36,6 +37,12 @@ int pad()
 {
     return Tokens::px(QStringLiteral("space-4"), 8);   // the panel body inset — see ColourPanels
 }
+
+// §11.3's panel ids, for the per-control census (JAN-632).
+const QLatin1String kCharacter("character");
+const QLatin1String kParagraph("paragraph");
+const QLatin1String kTextStyles("text-styles");
+const QLatin1String kFonts("fonts");
 
 /** @a label is §11.3's own label for the control. It used to be seated on the
  *  tooltip unchanged, so Bold, Italic, Underline and Strikethrough — four
@@ -809,16 +816,19 @@ TextStylesPanel::TextStylesPanel(QWidget *parent)
     layout->setContentsMargins(pad(), pad(), pad(), pad());
     layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
 
+    // §11.3's Filter: which kind of style the list is showing.
     m_kind = new QComboBox(this);
     m_kind->addItem(QStringLiteral("Paragraph styles"), int(Text::StyleKind::Paragraph));
     m_kind->addItem(QStringLiteral("Character styles"), int(Text::StyleKind::Character));
-    m_kind->setObjectName(QStringLiteral("styles:kind"));
     layout->addWidget(m_kind);
 
     m_list = new QListWidget(this);
-    m_list->setObjectName(QStringLiteral("styles:list"));
     layout->addWidget(m_list, 1);
 
+    // Not one of §11.3's twelve: the specification defines a style from the
+    // selection and never names a field to type the name into. It keeps its
+    // own name rather than borrowing a specification label it is not, which
+    // would have claimed a control this panel does not have.
     m_name = new QLineEdit(this);
     m_name->setPlaceholderText(QStringLiteral("New style name…"));
     m_name->setObjectName(QStringLiteral("styles:name"));
@@ -826,25 +836,27 @@ TextStylesPanel::TextStylesPanel(QWidget *parent)
 
     m_apply = new QToolButton(this);
     m_apply->setText(QStringLiteral("Apply"));
-    m_apply->setObjectName(QStringLiteral("styles:apply"));
     m_new = new QToolButton(this);
     m_new->setText(QStringLiteral("New from selection"));
-    m_new->setObjectName(QStringLiteral("styles:new"));
     m_update = new QToolButton(this);
     m_update->setText(QStringLiteral("Update from selection"));
-    m_update->setObjectName(QStringLiteral("styles:update"));
     m_delete = new QToolButton(this);
     m_delete->setText(QStringLiteral("Delete"));
-    m_delete->setObjectName(QStringLiteral("styles:delete"));
     for (QToolButton *button : {m_apply, m_new, m_update, m_delete})
         layout->addWidget(button);
 
-    connect(m_kind, &QComboBox::currentIndexChanged, this, &TextStylesPanel::refresh);
-    connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
-    connect(m_apply, &QToolButton::clicked, this, &TextStylesPanel::applySelected);
-    connect(m_new, &QToolButton::clicked, this, &TextStylesPanel::defineNew);
-    connect(m_update, &QToolButton::clicked, this, &TextStylesPanel::updateFromSelection);
-    connect(m_delete, &QToolButton::clicked, this, &TextStylesPanel::removeSelected);
+    PanelCensus::wire(m_kind, kTextStyles, QStringLiteral("Filter"),
+                      &QComboBox::currentIndexChanged, this, &TextStylesPanel::refresh);
+    PanelCensus::wire(m_list, kTextStyles, QStringLiteral("Styles"),
+                      &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
+    PanelCensus::wire(m_apply, kTextStyles, QStringLiteral("Apply"), &QToolButton::clicked, this,
+                      &TextStylesPanel::applySelected);
+    PanelCensus::wire(m_new, kTextStyles, QStringLiteral("New Style"), &QToolButton::clicked,
+                      this, &TextStylesPanel::defineNew);
+    PanelCensus::wire(m_update, kTextStyles, QStringLiteral("Update from Selection"),
+                      &QToolButton::clicked, this, &TextStylesPanel::updateFromSelection);
+    PanelCensus::wire(m_delete, kTextStyles, QStringLiteral("Delete Style"),
+                      &QToolButton::clicked, this, &TextStylesPanel::removeSelected);
 
     refresh();
 }
@@ -982,41 +994,42 @@ FontsPanel::FontsPanel(QWidget *parent)
 
     m_filter = new QLineEdit(this);
     m_filter->setPlaceholderText(QStringLiteral("Search fonts…"));
-    m_filter->setObjectName(QStringLiteral("fonts:filter"));
     layout->addWidget(m_filter);
 
+    // §11.3 types this one `seg` and the port built a drop-down. The census
+    // asks whether the control is reached, not which widget was chosen for it,
+    // so it is claimed under the specification's own label.
     m_scope = new QComboBox(this);
     m_scope->addItem(QStringLiteral("Installed"));
     m_scope->addItem(QStringLiteral("Recently used"));
     m_scope->addItem(QStringLiteral("Favourites"));
     m_scope->addItem(QStringLiteral("Used in this publication"));
-    m_scope->setObjectName(QStringLiteral("fonts:scope"));
     layout->addWidget(m_scope);
 
     m_list = new QListWidget(this);
-    m_list->setObjectName(QStringLiteral("fonts:list"));
     m_list->setMouseTracking(true);
     layout->addWidget(m_list, 1);
 
     m_favourite = new QToolButton(this);
     m_favourite->setText(QStringLiteral("Favourite"));
     m_favourite->setCheckable(true);
-    m_favourite->setObjectName(QStringLiteral("fonts:favourite"));
     m_apply = new QToolButton(this);
     m_apply->setText(QStringLiteral("Apply to the selection"));
-    m_apply->setObjectName(QStringLiteral("fonts:apply"));
     m_swap = new QToolButton(this);
     m_swap->setText(QStringLiteral("Swap all instances…"));
-    m_swap->setObjectName(QStringLiteral("fonts:swap"));
     for (QToolButton *button : {m_favourite, m_apply, m_swap})
         layout->addWidget(button);
 
-    connect(m_filter, &QLineEdit::textChanged, this, [this] { rebuild(); });
-    connect(m_scope, &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
-    connect(m_list, &QListWidget::currentRowChanged, this, [this] {
-        const QString family = selectedFamily();
-        m_favourite->setChecked(!family.isEmpty() && m_catalogue.isFavourite(family));
-    });
+    PanelCensus::wire(m_filter, kFonts, QStringLiteral("Filter"), &QLineEdit::textChanged, this,
+                      [this] { rebuild(); });
+    PanelCensus::wire(m_scope, kFonts, QStringLiteral("Category"),
+                      &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
+    PanelCensus::wire(m_list, kFonts, QStringLiteral("Fonts"), &QListWidget::currentRowChanged,
+                      this, [this] {
+                          const QString family = selectedFamily();
+                          m_favourite->setChecked(!family.isEmpty()
+                                                  && m_catalogue.isFavourite(family));
+                      });
     // Hovering a row previews that face in the text on the page (`X9` p. 60),
     // and fills in what kind of font it is. The tooltip is worked out here
     // rather than when the list is built: asking QFontInfo about a family
@@ -1034,14 +1047,17 @@ FontsPanel::FontsPanel(QWidget *parent)
         Q_EMIT previewRequested(item ? item->text() : QString());
     });
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
-    connect(m_apply, &QToolButton::clicked, this, &FontsPanel::applySelected);
-    connect(m_swap, &QToolButton::clicked, this, &FontsPanel::swapAllInstances);
-    connect(m_favourite, &QToolButton::toggled, this, [this](bool on) {
-        const QString family = selectedFamily();
-        if (family.isEmpty())
-            return;
-        m_catalogue.setFavourite(family, on);
-    });
+    PanelCensus::wire(m_apply, kFonts, QStringLiteral("Apply"), &QToolButton::clicked, this,
+                      &FontsPanel::applySelected);
+    PanelCensus::wire(m_swap, kFonts, QStringLiteral("Swap All Instances"),
+                      &QToolButton::clicked, this, &FontsPanel::swapAllInstances);
+    PanelCensus::wire(m_favourite, kFonts, QStringLiteral("Add to Favourites"),
+                      &QToolButton::toggled, this, [this](bool on) {
+                          const QString family = selectedFamily();
+                          if (family.isEmpty())
+                              return;
+                          m_catalogue.setFavourite(family, on);
+                      });
 
     refresh();
 }

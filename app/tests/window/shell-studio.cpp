@@ -229,6 +229,27 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("transparency"), {}},
         {QStringLiteral("styles"), {}},
         {QStringLiteral("schemes"), {}},
+        // The census's fourth and fifth findings, and both are Browse's kind
+        // rather than Model's: these controls are not built at all. The Fonts
+        // panel has no preview of the hovered face anywhere in it — §11.3 gives
+        // it a Preview Text to set the specimen and a Preview Size to set its
+        // size, and `FontsPanel` holds six widgets and neither of them — and no
+        // Substitutions button, though `FontCatalogue::substituteFor()` is
+        // right there and already named in the hover tooltip. JAN-822.
+        {QStringLiteral("fonts"),
+         {QStringLiteral("Preview Text"), QStringLiteral("Preview Size"),
+          QStringLiteral("Substitutions")}},
+        // Half of this panel is unbuilt, which makes it the largest single gap
+        // the census has found. Six of §11.3's twelve controls have no widget:
+        // the Current Format readout, the Apply To scope, and the Modify Style,
+        // Clear Formatting, Reapply Style and Text Style Palette buttons.
+        // `TextStylesPanel` holds seven widgets, one of which — the name field
+        // the port added to define a style — is not a specified control at all
+        // and so is deliberately left unnamed rather than lent a label. JAN-823.
+        {QStringLiteral("text-styles"),
+         {QStringLiteral("Current Format"), QStringLiteral("Apply To"),
+          QStringLiteral("Modify Style"), QStringLiteral("Clear Formatting"),
+          QStringLiteral("Reapply Style"), QStringLiteral("Text Style Palette")}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -302,14 +323,23 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     QCOMPARE(showsClaims, 3);
 
     // The headline, which has to be edited by hand as each panel lands — that
-    // is the point of writing it down. 152 of 211 walked, 149 of them claimed
-    // and three not: Images' Filter, which is built and inert; Assets' Browse,
-    // which is not built at all; and Colour's Model, which is built, populated
-    // and read but connected to nothing. All three are named in `walked` above.
+    // is the point of writing it down. 173 of 211 walked and 161 claimed, so
+    // twelve specified controls are not reached. Three are defects of their
+    // own — Images' Filter, built and inert; Colour's Model, built and read and
+    // connected to nothing — and nine are simply not built: Assets' Browse,
+    // three of Fonts' nine and six of Text Styles' twelve. Every one of the
+    // twelve is named in `walked` above, which is where to read them.
     //
-    // The 59 left are `TextPanels.cpp` — character 16, paragraph 22,
-    // text-styles 12 and fonts 9 — which is the one file of the ten still
-    // unwalked.
+    // That ratio is the census's real finding at this point. Of what it has
+    // reached, the controls that are *absent* outnumber the controls that are
+    // present and inert three to one — so the panels' gap against §11.3 is
+    // mostly unbuilt specification rather than broken wiring, which is a
+    // different repair and a different kind of card.
+    //
+    // The 38 left are `CharacterPanel` 16 and `ParagraphPanel` 22, both in
+    // `TextPanels.cpp`. §11.3 gives character a Highlight, an OpenType
+    // Features tree and a No Break check that the file does not mention at
+    // all, so that walk will find absences too.
     //
     // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
     // controls. Growth of the specified total is the one kind that is not a
@@ -320,8 +350,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // because the moment the census found something those two stopped being
     // the same number. Reconciling the claims would have let an inert control
     // go missing from the arithmetic instead of showing up in it.
-    QCOMPARE(claimed, 149);
-    QCOMPARE(specified, 152);
+    QCOMPARE(claimed, 161);
+    QCOMPARE(specified, 173);
     QCOMPARE(specified + remaining, 211);
 }
 
