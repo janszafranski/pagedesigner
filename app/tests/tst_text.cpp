@@ -1,3 +1,4 @@
+#include "app/Fonts.h"
 #include "doc/Publication.h"
 #include "text/FindReplace.h"
 #include "text/FontCatalogue.h"
@@ -14,6 +15,8 @@
 
 #include <QElapsedTimer>
 #include <QFontDatabase>
+#include <QFontInfo>
+#include <QFontMetricsF>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -111,6 +114,7 @@ private Q_SLOTS:
     void convertToCurvesRefusesRatherThanLoseOrDoubleTheWords();
 
     void fontSubstitutionNamesSomethingInstalled();
+    void aPublicationNamingOneOfJansOwnFacesIsSetInIt();
     void spellCheckSaysWhenItHasNoDictionary();
     void theWordCountCountsWords();
 
@@ -1757,6 +1761,89 @@ void TestText::fontSubstitutionNamesSomethingInstalled()
     QVERIFY(report.contains(missing));
 
     QVERIFY(!FontCatalogue::matching(installed.left(2)).isEmpty());
+}
+
+void TestText::aPublicationNamingOneOfJansOwnFacesIsSetInIt()
+{
+    // The other half of the case above. That one proves a face nobody has is
+    // substituted; this proves a face Jan *does* have is not — which is the
+    // half JAN-245 asks for and the half that had no guard: "a publication
+    // that names one of Jan's fonts must set that font."
+    //
+    // These three are his own, recovered off his Drive archive and his Windows
+    // notebook backup (JAN-111, and the two PaintShop vector faces of JAN-77).
+    // None of them is in `assets/fonts/` and none of them can be — that set is
+    // OFL-1.1 and Apache-2.0 only, and these are Microsoft's. So the only way
+    // one of them can be set is through the session font directory the
+    // installer copies into, which makes this the test for *that* path and not
+    // for the bundle.
+    const QStringList his = {QStringLiteral("Verdana"), QStringLiteral("Arial"),
+                             QStringLiteral("Wingdings")};
+    QString face;
+    for (const QString &candidate : his) {
+        if (FontCatalogue::isInstalled(candidate)) {
+            face = candidate;
+            break;
+        }
+    }
+    if (face.isEmpty()) {
+        // Skipped rather than passed, so a host without his archive cannot
+        // claim a success it did not earn — the same reasoning as tst_theme
+        // skipping when `darkly6.so` is not on the machine.
+        QSKIP(qPrintable(QStringLiteral("none of %1 is installed in this session")
+                             .arg(his.join(QStringLiteral(", ")))));
+    }
+
+    // Registering the bundle is what makes the next line an assertion rather
+    // than a tautology: `isBundled` answers against the last `loadBundled()`,
+    // so without this it reports false for every family in the world.
+    QVERIFY(App::Fonts::loadBundled() > 0);
+    QVERIFY2(!App::Fonts::isBundled(face),
+             qPrintable(face + QStringLiteral(" is ours, so this proves nothing about his")));
+
+    // Not substituted — the publication keeps the name it was saved with.
+    QCOMPARE(FontCatalogue::substituteFor(face), face);
+
+    // Now through the model, the way a `.pagc` actually carries a face: a run
+    // naming it, resolved against the style sheet.
+    Story story = Story::fromPlainText(QStringLiteral("s1"),
+                                       QStringLiteral("Hamburgefonstiv"));
+    story.paragraphs[0].style = QStringLiteral("Body");
+    CharFormat named;
+    named.family = face;
+    story.applyCharFormat(Range(Caret{0, 0}, Caret{0, story.paragraphs.at(0).text.size()}),
+                          named);
+
+    const ResolvedChar resolved =
+        m_styles.resolve(story, story.paragraphs.at(0), story.paragraphs.at(0).formatAt(0));
+    QCOMPARE(resolved.family, face);
+
+    // The assertion that bites. `resolved.family` is the number; QFontInfo is
+    // the face Qt actually matched, and a missing one differs there while
+    // agreeing above — which is precisely how a poster set in Verdana comes
+    // back set in something else with nothing saying so.
+    const QFont font = resolved.font();
+    QCOMPARE(QFontInfo(font).family(), face);
+
+    // And it reached the shaper, not only the struct: the same string measured
+    // in his face and in the base face is not the same width. Wingdings makes
+    // this one emphatic and Verdana makes it true; what would fail it is a
+    // layout that dropped the family on the way through.
+    const ResolvedChar base = m_styles.baseChar();
+    QVERIFY2(base.family != face, qPrintable(QStringLiteral("base face is %1").arg(base.family)));
+    const double hers = QFontMetricsF(font).horizontalAdvance(story.plainText());
+    const double ours = QFontMetricsF(base.font()).horizontalAdvance(story.plainText());
+    QVERIFY2(!qFuzzyCompare(hers, ours),
+             qPrintable(QStringLiteral("%1 and %2 both measure %3pt")
+                            .arg(face, base.family)
+                            .arg(hers)));
+
+    // Finally the real engine, so this is the width a page would be set at and
+    // not a metrics call beside it.
+    const Result flowed =
+        layout(story, {box(QStringLiteral("f1"), 0, 0, 400, 200)}, plain());
+    QVERIFY(!flowed.frames.isEmpty());
+    QVERIFY(!flowed.frames.at(0).lines.isEmpty());
 }
 
 void TestText::spellCheckSaysWhenItHasNoDictionary()
