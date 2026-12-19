@@ -4,6 +4,7 @@
 #include <QStringList>
 
 QT_BEGIN_NAMESPACE
+class QMenu;
 class QWidget;
 QT_END_NAMESPACE
 
@@ -99,6 +100,23 @@ QString tipFor(const QString &label, const QStringList &extra);
  *  read the item it is covering. */
 QString forMenu(const QString &id, const QString &label);
 
+/** The hint for an item on a menu that is **not** on the menu bar: §5's and
+ *  §9's toolbar dropdowns, and the Pages panel's right-click (JAN-770).
+ *
+ *  Keyed "<owner> ▸ <item>" and not by a specification id, because these items
+ *  have no id to key by — they are not in §4's menu tree, so `makeAction()`
+ *  never saw them and `m_actions` does not hold them. The owner is the
+ *  specification label of the control the menu hangs off, which is the one name
+ *  these do have and the one a reader would name them by: *Crop ▸ Remove Crop*.
+ *
+ *  Falls back to `byLabel` exactly as `forMenu()` does, and for the same
+ *  reason: Crop ▸ Crop to Shape and the Arrange menu's are one command and want
+ *  one sentence. Items whose label is the control's *value* rather than a
+ *  command — a legend position, a border pattern, an event type — compose their
+ *  hint at the build site instead, because an authored row per value would be a
+ *  second copy of the specification's Values cell. */
+QString forMenuItem(const QString &owner, const QString &label);
+
 /** The hint for one member of a run of buttons — §11.4's Align is Left,
  *  Centre, Right and Justify side by side, and §9.12's Align is the same four.
  *
@@ -144,6 +162,23 @@ QString forTool(const QString &id, const QString &label);
  *  properties are named, so a site that seats one and forgets the other cannot
  *  exist. */
 void seat(QWidget *widget, const QString &label, const QString &hint);
+
+/** Let @a menu show its items' hover hints at all.
+ *
+ *  `QMenu::toolTipsVisible` is **false** by default, and with it false
+ *  `QMenu::event()` throws the ToolTip event away without so much as reading
+ *  the action under the pointer. An item can carry a perfectly good sentence
+ *  and a person hovering it still reads nothing.
+ *
+ *  JAN-724 set the flag in `buildMenus()`, which is §4's menu bar and nothing
+ *  else, and the flag is a property of each `QMenu` object — so eleven menus
+ *  on the bar carrying it says nothing whatever about the thirteen that are
+ *  not on it: §5's and §9's toolbar dropdowns, and the Pages panel's
+ *  right-click. One function rather than a bare `setToolTipsVisible()` per
+ *  site, because four files build menus here and the next one will be a fifth.
+ *  `WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt`
+ *  holds every menu it can reach to this. */
+void showOnHover(QMenu *menu);
 
 /** Replace the sentence @a widget was seated with, keeping its label.
  *

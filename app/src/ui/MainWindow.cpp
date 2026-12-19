@@ -491,7 +491,7 @@ void MainWindow::buildMenus()
             if (item.kind == QLatin1String("submenu")) {
                 QMenu *sub = menu->addMenu(item.label);
                 sub->setObjectName(id);
-                sub->setToolTipsVisible(true);
+                Hints::showOnHover(sub);
                 sub->menuAction()->setToolTip(Hints::forMenu(id, item.label));
                 // A submenu is addressable too: `file.open-recent` is filled
                 // in at run time, and the test that proves the window covers
@@ -522,7 +522,7 @@ void MainWindow::buildMenus()
         // could carry the right sentence and a person hovering one would still
         // see nothing — which is the state this window shipped in, and the
         // reason the guardrail asserts the menu as well as the action.
-        menu->setToolTipsVisible(true);
+        Hints::showOnHover(menu);
         fill(menu, m.items, m.id);
         // View ▸ Appearance is not in the specification and should not be: the
         // specification is PagePlus X8's menu tree, and PagePlus X8 had no
@@ -2376,6 +2376,11 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             if (!b)
                 return false;
             auto *menu = new QMenu(b);
+            // The items are §4's own actions, lifted off the View menu rather
+            // than copied, so each arrives carrying the sentence buildMenus()
+            // put on it. What it does *not* arrive with is anywhere to show it:
+            // the flag is a property of this QMenu and not of the action.
+            Hints::showOnHover(menu);
             for (const QString &id : {QStringLiteral("view.multi-page-view.1-2"),
                                       QStringLiteral("view.multi-page-view.2-2"),
                                       QStringLiteral("view.multi-page-view.2-3"),
@@ -2502,13 +2507,12 @@ void MainWindow::buildToolsRail()
 
         if (slot.flyout && !slot.members.isEmpty()) {
             auto *menu = new QMenu(b);
-            // A flyout is the one menu in this window a hint can reach: Qt shows
-            // an action's tooltip only where the menu asks for it, and §4's menu
-            // bar does not (DesktopTheme turns it on for the Appearance submenu
-            // alone). These 56 are the members a person picks a *shape* from —
-            // 24 Smart Shapes and the frame shapes — where "Pennant" and
-            // "Pennant Frame" differ by more than their names suggest.
-            menu->setToolTipsVisible(true);
+            // These 56 are the members a person picks a *shape* from — 24 Smart
+            // Shapes and the frame shapes — where "Pennant" and "Pennant Frame"
+            // differ by more than their names suggest. This was the one menu off
+            // §4's bar that could show a hint at all, and it is now one call
+            // site of the chokepoint rather than its own loose flag (JAN-770).
+            Hints::showOnHover(menu);
             for (const UiSpec::ToolMember &m : slot.members) {
                 auto *a = menu->addAction(Icons::icon(m.icon), m.label);
                 const QString memberId = m.id;
@@ -6261,6 +6265,44 @@ bool MainWindow::maybeSave()
     if (answer == QMessageBox::Save)
         return save();
     return answer == QMessageBox::Discard;
+}
+
+QMenu *MainWindow::createPopupMenu()
+{
+    // Qt's, and the only menu in this window app/src does not build — which is
+    // why `grep "new QMenu"` missed it and the JAN-770 guardrail found it on
+    // its first run. Right-clicking the toolbar area opens it, and every item
+    // in it is one of *our* toolbars or Studio panels, listed by the window
+    // title we gave it: "Standard", "Attributes", "Pages · Layers · Preflight".
+    QMenu *menu = QMainWindow::createPopupMenu();
+    if (!menu)
+        return nullptr;
+    // Named, so a failure in the guardrail says "toolbarAreaMenu" rather than
+    // falling back to this class's name, which says nothing about which of the
+    // window's menus is meant.
+    menu->setObjectName(QStringLiteral("toolbarAreaMenu"));
+    Hints::showOnHover(menu);
+    const QList<QAction *> items = menu->actions();
+    for (QAction *a : items) {
+        // Separators only. Emptiness is *not* the test for "has no hint here":
+        // QAction::toolTip() falls back to text(), so an action nobody wrote
+        // one for answers with its own label and `!toolTip().isEmpty()` is true
+        // of every item on this menu. That is the same fallback the guardrail
+        // treats as unset, and writing the guard the other way is how this loop
+        // first ran as a no-op.
+        if (a->isSeparator())
+            continue;
+        // Composed rather than authored, and this is the case where composing
+        // is plainly right: the list is *this window's own* toolbars and
+        // docks, a dock group's title changes as panels are moved between
+        // groups ("Colour · Swatches · Line +3"), and a row per title would be
+        // a copy of a list the person using it rearranges. What the item does
+        // is the same sentence for all of them, which is also why it is one
+        // line here and not twelve rows in the file.
+        a->setToolTip(QStringLiteral("Show or hide %1 — a tick means it is on screen now")
+                              .arg(a->text()));
+    }
+    return menu;
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
