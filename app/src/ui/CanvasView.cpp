@@ -99,6 +99,8 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
 {
     if (m_publication)
         m_publication->disconnect(this);
+    if (m_undo)
+        m_undo->disconnect(this);
 
     m_publication = publication;
     m_undo = undo;
@@ -157,6 +159,27 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
             updateScrollBars();
             viewport()->update();
             Q_EMIT viewChanged();
+        });
+    }
+
+    if (m_undo) {
+        // An undo reloads the whole publication, and the reload announces a new
+        // current page and a new editing master — which the handlers above read,
+        // correctly, as "this is a different document, the selection means
+        // nothing". For an undo that is wrong: the object the person had
+        // selected is still there afterwards, and X9 leaves the selection on it.
+        // So the selection is stashed across the reload and put back after it.
+        // setSelection() drops whatever the undo removed, which is what makes
+        // undoing a Draw leave nothing selected rather than a dangling id.
+        connect(m_undo, &Doc::UndoStack::aboutToApplySnapshot, this, [this] {
+            m_snapshotSelection = m_selection;
+            m_snapshotGuideSelection = m_guideSelection;
+        });
+        connect(m_undo, &Doc::UndoStack::snapshotApplied, this, [this] {
+            setSelection(m_snapshotSelection);
+            setGuideSelection(m_snapshotGuideSelection);
+            m_snapshotSelection.clear();
+            m_snapshotGuideSelection.clear();
         });
     }
 

@@ -151,10 +151,12 @@ void UndoStack::clear()
 void UndoStack::applySnapshot(const QJsonObject &snapshot)
 {
     m_applying = true;
+    Q_EMIT aboutToApplySnapshot();
     QString error;
     m_publication->loadJson(snapshot, &error);
     m_publication->setModified(true);
     m_applying = false;
+    Q_EMIT snapshotApplied();
     Q_EMIT stateChanged();
 }
 

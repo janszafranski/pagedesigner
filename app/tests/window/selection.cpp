@@ -4,7 +4,7 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
-// drawing, selecting, dragging, nudging, deleting
+// drawing, selecting, dragging, nudging, deleting, undoing
 class SelectionGestureRow : public WindowTest
 {
     Q_OBJECT
@@ -16,9 +16,10 @@ private Q_SLOTS:
     void draggingAHandleResizesTheSelection();
     void theArrowKeysNudge();
     void deleteRemovesTheSelection();
+    void anUndoLeavesTheSelectionWhereItWas();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(SelectionGestureRow, "selection/SelectionGestureRow", 510, 6);
+PAGEDESIGNER_WINDOW_ROW_GROUP(SelectionGestureRow, "selection/SelectionGestureRow", 510, 7);
 
 void SelectionGestureRow::drawingAFrameMakesAnObject()
 {
@@ -217,6 +218,57 @@ void SelectionGestureRow::deleteRemovesTheSelection()
     w.action(QStringLiteral("edit.delete"))->trigger();
     QVERIFY(w.publication()->object(lockedId) != nullptr);
     QVERIFY(w.hintText().contains(QStringLiteral("locked")));
+}
+
+void SelectionGestureRow::anUndoLeavesTheSelectionWhereItWas()
+{
+    // JAN-661. An undo reloads the publication, and the reload used to empty
+    // the canvas selection — which took every selection-driven control on
+    // every bar with it, because colourTargets(), objectTargets() and
+    // textFrameTargets() all read that selection. The object survives the
+    // undo, so the selection has to as well (X9 does).
+    MainWindow w;
+    w.resize(1000, 800);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    PageObject o;
+    o.box = QRectF(100, 100, 50, 50);
+    const QString id = w.publication()->addObject(o);
+    w.canvas()->setSelection({id});
+    w.canvas()->setFocus();
+
+    QTest::keyClick(w.canvas(), Qt::Key_Right);
+    QCOMPARE(w.publication()->object(id)->box.x(), 101.0);
+
+    // The bars rebuild on selectionChanged, so a restore that does not say it
+    // happened leaves them showing the empty selection they were told about.
+    QSignalSpy selectionSpy(w.canvas(), &CanvasView::selectionChanged);
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->box.x(), 100.0);
+    QCOMPARE(w.canvas()->selection(), QStringList({id}));
+    QVERIFY(!selectionSpy.isEmpty());
+
+    // And a redo does not lose it either.
+    w.action(QStringLiteral("edit.redo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->box.x(), 101.0);
+    QCOMPARE(w.canvas()->selection(), QStringList({id}));
+
+    // Undoing the operation that created an object is the case the restore
+    // must not get wrong: the id it stashed no longer names anything, and
+    // putting it back would leave the bars acting on a ghost.
+    w.undoStack()->begin();
+    PageObject second;
+    second.box = QRectF(200, 200, 40, 40);
+    const QString drawn = w.publication()->addObject(second);
+    w.undoStack()->commit(QStringLiteral("Draw Object"));
+    w.canvas()->setSelection({drawn});
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->object(drawn) == nullptr);
+    QVERIFY(w.canvas()->selection().isEmpty());
 }
 
 // the thing the phase is for

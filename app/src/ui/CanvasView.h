@@ -776,6 +776,10 @@ private:
 
     QStringList m_selection;
     QStringList m_guideSelection;
+    /** The two selections as they were when undo/redo started reloading the
+     *  publication, so they can be put back once it has. */
+    QStringList m_snapshotSelection;
+    QStringList m_snapshotGuideSelection;
 
     Drag m_drag = Drag::None;
     Handle m_handle = NoHandle;
