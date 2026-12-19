@@ -50,8 +50,21 @@ const OpenTypeFeature *openTypeFeature(const QString &tag);
  *  font, because it costs one sample render per feature and the menu asks
  *  every time it opens. Empty when this build has no `QFont::setFeature` —
  *  Qt 6.7 — which the menu says rather than offering features that would do
- *  nothing. */
+ *  nothing.
+ *
+ *  Only the **family, weight and slant** of @a font are read: size and letter
+ *  spacing are normalised away before anything is measured, and the cache is
+ *  keyed on those same three. Which features a font offers is a question about
+ *  the font, so the answer must not depend on the size that happened to ask
+ *  first — a 6 pt caller whose advances round together must not be what a
+ *  72 pt run is told. */
 QStringList featuresOffered(const QFont &font);
+
+/** Empty what `featuresOffered()` has measured, so the next call measures
+ *  again. For the test that asks one face at two sizes and requires the same
+ *  answer; nothing in the application needs it, because the answer does not
+ *  change while the process runs. */
+void forgetFeaturesOffered();
 
 /** Put @a tags on @a font: each listed tag on, and each default-on feature
  *  that is **not** listed off. That second half is what makes unticking
