@@ -608,6 +608,24 @@ verdict, never on either record's `status`, and setting the dead one's status to
 `archived` correctly does not move the verdict. Retired rows are listed in the
 report rather than dropped, and count neither for nor against the card.
 
+Retirement needs a replacement, and some work has none. The first board-wide
+sweep ended with three rows that were live, unlanded, re-measured and correctly
+red, with nothing anywhere to retire them against: `jan65-rust-spike`, on a
+feature that has never worked, and `jan-51/audiveris-step-timeout` — both in
+repositories parked on 2026-12-03. The gate sat at `1` on work nobody intends to
+do, and the ways out of that were all lies. So the board's own decision gets a
+verdict, `withdrawn`, and is kept apart from everything the tool measures: a
+record carrying `metadata.withdrawn` with a **`reason`** and a **`decidedBy`**
+stops voting and is printed in its own section of the report with the decision
+and the decider beside it, still described as the unmerged branch it still is.
+It is fenced on both sides, because a clearance that needs no evidence is how a
+genuinely stranded card would be tidied away: `status: "archived"` and a bare
+`withdrawn: true` buy nothing, half a decision buys nothing, a measurement is
+never overwritten, and — as with retirement — a card cleared by nothing but
+decisions is undetermined rather than green, because it has been read by nobody.
+Deleting `metadata.withdrawn` brings the row back exactly as it was.
+`ctest -R merge-audit-withdraw` holds the fence (JAN-675).
+
 An answer is only as good as the repository it was asked of. That comes from
 the work product's `url`, an `owner/repo#ref` `externalId`, its own
 `metadata.repository`, or a sibling work product naming one of those — and only

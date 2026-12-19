@@ -87,6 +87,24 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-retire-test.py
                      ${CMAKE_SOURCE_DIR})
+    # The clearance that cannot be checked, and the fence around it. Retirement
+    # needs a replacement the audit measures; JAN-675 ended with three rows that
+    # have none — `jan65-rust-spike` on a feature that has never worked and
+    # `jan-51/audiveris-step-timeout`, both live, both correctly red, both in
+    # repositories Jan parked on 2026-12-03. The gate sat at exit 1 on work
+    # nobody intends to do, with the three dishonest exits all available: retire
+    # against something that never replaced it, re-type the record so the audit
+    # stops seeing it, or archive and re-run. So the board's decision got a
+    # verdict of its own — and since it rests on nobody's measurement, almost
+    # every case here is what it must refuse: an archived record, a bare
+    # `withdrawn: true`, a reason with no decider, a decider with no reason, and
+    # a lone withdrawal buying a pass. A measurement always wins over it, and
+    # the measurement it displaces is kept in the row. Hand-built rows, no
+    # network.
+    add_test(NAME merge-audit-withdraw
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/merge-audit-withdraw-test.py
+                     ${CMAKE_SOURCE_DIR})
     # The other end of the same contract. Every case above makes the audit
     # better at reading a record; none of them helps a record that was written
     # without the one field that makes it readable. A sweep of the 449 git work
@@ -108,7 +126,7 @@ else()
     message(STATUS
             "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
             "merge-audit-anon, merge-audit-ladder, merge-audit-retire, "
-            "record-git-work-product")
+            "merge-audit-withdraw, record-git-work-product")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete
