@@ -8,6 +8,14 @@
 #include <QAbstractItemView>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
+#include <QHelpEvent>
+#include <QImage>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPainter>
+#include <QToolTip>
+
+#include <functional>
 
 // §3: the title bar
 class WindowTitleRow : public WindowTest
@@ -1175,6 +1183,229 @@ void WindowHintRow::everyControlInTheWindowHasAHintThatSaysSomething()
     QVERIFY2(Hints::exempt().isEmpty(),
              qPrintable(QStringLiteral("control-hints.json exempts: %1")
                                 .arg(Hints::exempt().join(QStringLiteral("; ")))));
+}
+
+// §4's menu bar: JAN-724, and the surface the row above cannot reach
+class WindowMenuHintRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void everyMenuItemSaysWhatItDoesAndQtWillShowIt();
+    void aMenuHintActuallyAppearsWhenThePointerRestsOnTheItem();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowMenuHintRow, "shell-chrome/WindowMenuHintRow", 191, 2);
+
+namespace {
+
+/** Every action under @a bar, with the path a reader would name it by and the
+ *  menu it sits in. Separators are skipped; a submenu is visited and then
+ *  descended into, because a submenu's own menu action is a thing the pointer
+ *  rests on too. */
+void walkMenus(QMenuBar *bar,
+               const std::function<void(QAction *, const QString &, QMenu *)> &visit)
+{
+    std::function<void(QMenu *, const QString &)> into = [&](QMenu *menu, const QString &prefix) {
+        const QList<QAction *> actions = menu->actions();
+        for (QAction *a : actions) {
+            if (a->isSeparator())
+                continue;
+            const QString path = QStringLiteral("%1 ▸ %2").arg(prefix, a->text());
+            visit(a, path, menu);
+            if (QMenu *sub = a->menu())
+                into(sub, path);
+        }
+    };
+    const QList<QAction *> tops = bar->actions();
+    for (QAction *top : tops) {
+        if (QMenu *menu = top->menu())
+            // The accelerator ampersand goes on the bar's titles, not on the
+            // items, and it is not part of any path this names.
+            into(menu, QString(top->text()).remove(QLatin1Char('&')));
+    }
+}
+
+} // namespace
+
+void WindowMenuHintRow::everyMenuItemSaysWhatItDoesAndQtWillShowIt()
+{
+    // The companion to everyControlInTheWindowHasAHintThatSaysSomething, for
+    // the one surface that case cannot see. JAN-726 gave all 838 controls an
+    // authored sentence and left §4's menu bar exactly as it was: buildMenus()
+    // added every item with `makeAction(id, label, shortcut, {})` and set no
+    // tooltip at all, so all 326 items over eleven menus had nothing to show.
+    // markUnimplemented() set one on the disabled ones, which made the hover
+    // text of a command that *works* strictly worse than one that does not.
+    //
+    // Three assertions, because this is three faults and any one of them alone
+    // leaves a person hovering a menu item and reading nothing useful:
+    //
+    //   1. every item resolved to an authored sentence;
+    //   2. the sentence is on the action, and says more than the item's name;
+    //   3. the menu it sits in will *show* a tooltip at all.
+    //
+    // (3) is the one a string assertion cannot see. QMenu::toolTipsVisible() is
+    // false by default, and with it false QMenu::event() discards the ToolTip
+    // event without reading the action under the pointer — so every hint in
+    // (2) could be perfect and not one of them would ever appear. Two of this
+    // window's menus had it set before this card (the kit's Appearance submenu
+    // and §6's shape flyouts) and the other 24 did not, which is why
+    // aMenuHintActuallyAppearsWhenThePointerRestsOnTheItem() sits underneath
+    // this one and drives a real hover rather than trusting a string.
+    Hints::resetGaps();
+
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // 1. Nothing was built without an authored sentence. Recorded by
+    //    `Hints::forMenu()` as the bar was built, so this covers every item
+    //    including the ones (2) steps over, and reports the id to add a row
+    //    for rather than a label to guess at.
+    const QStringList unhinted = Hints::unhintedMenuItems();
+    QVERIFY2(unhinted.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu item(s) were built with no authored hint. Add a "
+                                       "row to data/control-hints.json under \"byMenuPath\", "
+                                       "keyed by the id printed here: %2")
+                                .arg(unhinted.size())
+                                .arg(unhinted.join(QStringLiteral("; ")))));
+
+    const QStringList taut = Hints::tautological();
+    QVERIFY2(taut.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu hint(s) only restate their item's name: %2")
+                                .arg(taut.size())
+                                .arg(taut.join(QStringLiteral("; ")))));
+
+    QStringList bare;
+    QStringList wontShow;
+    int checked = 0;
+    walkMenus(w.menuBar(), [&](QAction *a, const QString &path, QMenu *in) {
+        // Disabled items are checked too, unlike GRAPHICartist's version of
+        // this case, and deliberately: `markUnimplemented()` disables every
+        // command this build has not wired yet, and those are precisely the
+        // items a person most wants an explanation of. Qt shows a disabled
+        // item's tooltip — QMenu::event() resolves it through actionAt(),
+        // which does not care — so a disabled item with nothing to say is a
+        // real blank and not an exemption.
+        ++checked;
+        if (!in->toolTipsVisible())
+            wontShow << path;
+        // QAction::toolTip() falls back to text(), so an action nobody wrote a
+        // hint for still answers with its own label: asking the action is not
+        // enough to know a hint was *set*. Equality with the text is therefore
+        // treated as unset, which catches the never-set case and a hint that
+        // only repeats the item in one rule.
+        const QString tip = a->toolTip();
+        if (tip.isEmpty() || tip.compare(a->text(), Qt::CaseInsensitive) == 0)
+            bare << path;
+    });
+
+    bare.sort();
+    QVERIFY2(bare.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu item(s) show nothing but their own name on "
+                                       "hover: %2")
+                                .arg(bare.size())
+                                .arg(bare.join(QStringLiteral("; ")))));
+    wontShow.sort();
+    QVERIFY2(wontShow.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu item(s) carry a hint in a menu that will not "
+                                       "show one — QMenu::setToolTipsVisible(true) is missing "
+                                       "where that menu is built: %2")
+                                .arg(wontShow.size())
+                                .arg(wontShow.join(QStringLiteral("; ")))));
+
+    // And the walk reached the bar. Without this the case passes an empty
+    // window, which is the failure mode of every "for each" assertion. The
+    // specification has 326 items over eleven menus; the floor is low enough
+    // that adding one costs nobody an edit here and high enough that a menu bar
+    // which failed to build fails on this line instead of silently proving
+    // nothing.
+    QVERIFY2(checked > 300,
+             qPrintable(QStringLiteral("only %1 menu items were checked, so this proves nothing")
+                                .arg(checked)));
+}
+
+void WindowMenuHintRow::aMenuHintActuallyAppearsWhenThePointerRestsOnTheItem()
+{
+    // JAN-724 §4 asked for this specifically, and it was right to ask: "the
+    // tooltip string is set" and "Qt puts a hint on the screen" are two claims,
+    // and setToolTipsVisible sits in the gap between them. A case asserting
+    // `action->toolTip() == "…"` passes in a build where no menu hint has ever
+    // been visible to anybody — which is the build this window was until now.
+    //
+    // So this drives the real path: open a menu, rest the pointer on an item,
+    // and require a tooltip window afterwards carrying that item's sentence.
+    // QMenu answers QEvent::ToolTip with QToolTip::showText, and only when
+    // toolTipsVisible is set; with it unset QToolTip::text() comes back empty
+    // here and the case fails.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QMenu *file = w.menuBar()->actions().first()->menu();
+    QVERIFY2(file, "the first menu on the bar has no menu");
+    file->popup(w.mapToGlobal(QPoint(8, 40)));
+    QVERIFY2(QTest::qWaitFor([file] { return file->isVisible(); }, 2000),
+             "the File menu did not open");
+
+    QAction *save = nullptr;
+    const QList<QAction *> items = file->actions();
+    for (QAction *a : items) {
+        if (a->text() == QLatin1String("Save")) {
+            save = a;
+            break;
+        }
+    }
+    QVERIFY2(save, "File ▸ Save is not on the File menu any more");
+    const QString expected = save->toolTip();
+    QVERIFY2(!expected.isEmpty() && expected != save->text(),
+             "File ▸ Save carries no hint to show");
+
+    const QRect item = file->actionGeometry(save);
+    QVERIFY(item.isValid());
+    QHelpEvent hover(QEvent::ToolTip, item.center(), file->mapToGlobal(item.center()));
+    QApplication::sendEvent(file, &hover);
+
+    // The tooltip is its own top-level window, so it is findable rather than
+    // inferable — and being able to find it is the proof.
+    QWidget *tip = nullptr;
+    const QList<QWidget *> tops = QApplication::topLevelWidgets();
+    for (QWidget *candidate : tops) {
+        if (candidate->isVisible() && candidate->inherits("QTipLabel"))
+            tip = candidate;
+    }
+    QVERIFY2(tip,
+             qPrintable(QStringLiteral("resting on File ▸ Save put no tooltip window on "
+                                       "screen. The hint is set (\"%1\"), so this is "
+                                       "QMenu::setToolTipsVisible(true) missing and not a "
+                                       "missing hint")
+                                .arg(expected)));
+    QCOMPARE(QToolTip::text(), expected);
+
+    // And a picture of it, because Jan asked to see the hints and not to read
+    // about them: the menu open with the hint standing over the item it
+    // belongs to, composed from the two widgets' own global geometry. A
+    // `grab()` is honest about the pixels and says nothing about what a
+    // compositor would do with the window — but it does prove the tooltip is a
+    // real widget with real geometry beside a real menu, which is what "the
+    // hint appears" means here.
+    const QRect frame = file->geometry().united(tip->geometry());
+    QImage composed(frame.size(), QImage::Format_ARGB32_Premultiplied);
+    composed.fill(Qt::transparent);
+    {
+        QPainter painter(&composed);
+        painter.drawPixmap(file->geometry().topLeft() - frame.topLeft(), file->grab());
+        painter.drawPixmap(tip->geometry().topLeft() - frame.topLeft(), tip->grab());
+    }
+    const QString shot = QStringLiteral("%1/jan724-pd-menu-hint-on-hover.png")
+                                 .arg(QStringLiteral(PAGEDESIGNER_BINARY_DIR));
+    QVERIFY2(composed.save(shot), qPrintable(QStringLiteral("could not write %1").arg(shot)));
+
+    QToolTip::hideText();
+    file->close();
 }
 
 #include "shell-chrome.moc"

@@ -68,6 +68,37 @@ QString tipFor(const QString &label);
  *  reads as the sentence alone. */
 QString tipFor(const QString &label, const QStringList &extra);
 
+/** The hover hint for the menu item whose specification id is @a id and whose
+ *  label is @a label.
+ *
+ *  Two keys, in this order. `byMenuPath` wins where it has a row; everything
+ *  else falls back to the control's own row in `byLabel`, which is both the
+ *  common case and the point — Edit ▸ Copy and §5's Copy button are one
+ *  command and want one sentence, and 128 of the 326 menu labels already had
+ *  one written for the control of the same name.
+ *
+ *  **Keyed by id and not by a label path.** This tree addresses a menu item by
+ *  id everywhere else — `m_actions`, `m_implemented`, `phaseFor()` — and an id
+ *  is unique where a label is not: *Picture…* is File ▸ Import and File ▸
+ *  Export, *Table* is three commands in the Table menu and *Delete* is two.
+ *  The id is also what a failure prints and what an author types into the file.
+ *
+ *  **The override matters as much as the fill.** Of the 128 that resolved
+ *  against `byLabel` before this card, 22 resolved to a sentence about an
+ *  unrelated control that happened to share the name: View ▸ Snap To ▸ Guides
+ *  read "How many guides are selected" — §12.5's status-bar readout — and View
+ *  ▸ Workspace ▸ Layout read "Whether the calendar shows a month, a week or a
+ *  year". A wrong sentence is worse than a tautology, and nothing but a row
+ *  keyed on the item itself can correct one.
+ *
+ *  Empty when nobody authored one, with the id recorded for
+ *  `unhintedMenuItems()`. Empty rather than the label, for the reason
+ *  `tipFor()` returns the label and this does not: a control with a bad
+ *  tooltip is still a control the eye skips, but a *menu item* with its own
+ *  name in a yellow box over the menu is a box the reader has to dismiss to
+ *  read the item it is covering. */
+QString forMenu(const QString &id, const QString &label);
+
 /** The hint for one member of a run of buttons — §11.4's Align is Left,
  *  Centre, Right and Justify side by side, and §9.12's Align is the same four.
  *
@@ -159,6 +190,13 @@ bool isExempt(const QString &label);
 /** Labels that were built with no authored hint and no exemption, in the order
  *  a sorted list wants. Populated by `tipFor()` as the window is built. */
 QStringList unhinted();
+
+/** Menu item ids that were built with no authored hint, in sorted order.
+ *  Populated by `forMenu()` as the menu bar is built.
+ *
+ *  Separate from `unhinted()` so a failure names the surface it is about, and
+ *  because the two are fixed in different places in the data file. */
+QStringList unhintedMenuItems();
 
 /** Labels whose authored hint only restates the label, with the hint, for the
  *  suite to print. A hint like that passes a non-empty check and still fails
