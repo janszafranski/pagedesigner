@@ -1240,6 +1240,48 @@ void ContextPanRow::thePanBarNavigatesAndZoomsRatherThanSittingGreyed()
     auto *rebuilt = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
     QVERIFY(rebuilt);
     QCOMPARE(qRound(rebuilt->value()), 4);
+
+    // JAN-771. Pages added while the bar is up reach it as `structureChanged`
+    // alone, and that signal refreshes the status bar without rebuilding this
+    // row — so the field's own maximum has to follow the page count. Until it
+    // did, the field kept the count the bar was built with and the pages just
+    // inserted could not be typed at all. (Removal needs nothing: it emits
+    // `currentPageChanged` too, which rebuilds the bar outright.)
+    const int before = p->pageCount();
+    p->addPages(7);
+    QApplication::processEvents();
+    QCOMPARE(p->pageCount(), before + 7);
+    auto *grown = bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page"));
+    QVERIFY(grown);
+    QCOMPARE(qRound(grown->maximum()), p->pageCount());
+    // Re-ranging is not a page change: the publication is still on page 4 and
+    // the field still reads it.
+    QCOMPARE(p->currentPageIndex(), 3);
+    QCOMPARE(qRound(grown->value()), 4);
+
+    // And the pages that exist only because of that insert can be typed —
+    // which on a publication this long means typing two digits, one keystroke
+    // and one trip round the event loop at a time, as a person types them. The
+    // field has to hold its peace until the number is finished: a page turn
+    // rebuilds the bar and deletes the field, so a field that committed per
+    // keystroke would turn to page 1 on the "1" and lose the "2" with the
+    // widget it was typed into.
+    QVERIFY(p->pageCount() >= 12);
+    grown->setFocus();
+    grown->selectAll();
+    QTest::keyClicks(grown, QStringLiteral("1"));
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+    // Same field, not a rebuilt one — the second digit has somewhere to go.
+    QCOMPARE(bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Go to Page")), grown);
+
+    QTest::keyClicks(grown, QStringLiteral("2"));
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 3);
+
+    QTest::keyClick(grown, Qt::Key_Return);
+    QApplication::processEvents();
+    QCOMPARE(p->currentPageIndex(), 11);
 }
 
 // §9.9: the Frame Text bar
