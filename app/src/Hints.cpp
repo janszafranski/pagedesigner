@@ -14,8 +14,10 @@ namespace Hints {
 namespace {
 
 QHash<QString, QString> g_byLabel;
+QHash<QString, QString> g_byMenuId; // specification menu-item id -> sentence
 QHash<QString, QString> g_exempt; // label key -> the reason the file gives
 QSet<QString> g_unhinted;
+QSet<QString> g_unhintedMenuItems;
 QSet<QString> g_tautological;
 
 } // namespace
@@ -38,6 +40,7 @@ bool load(QString *error)
     const QJsonObject root = doc.object();
 
     g_byLabel.clear();
+    g_byMenuId.clear();
     g_exempt.clear();
     resetGaps();
 
@@ -64,6 +67,15 @@ bool load(QString *error)
         g_byLabel.insert(key, it.value().toString());
     }
 
+    // Keyed by specification id, so no labelKey() on either side: an id is
+    // already lower-case, already unique, and carries no ellipsis to chop.
+    const QJsonObject byMenuPath = root.value(QStringLiteral("byMenuPath")).toObject();
+    for (auto it = byMenuPath.constBegin(); it != byMenuPath.constEnd(); ++it) {
+        if (it.key().startsWith(QLatin1Char('$')))
+            continue;
+        g_byMenuId.insert(it.key(), it.value().toString());
+    }
+
     const QJsonObject noHint = root.value(QStringLiteral("noHint")).toObject();
     for (auto it = noHint.constBegin(); it != noHint.constEnd(); ++it) {
         if (it.key().startsWith(QLatin1Char('$')))
@@ -81,9 +93,18 @@ bool load(QString *error)
 
 QString labelKey(const QString &label)
 {
+    // QChar and not QLatin1Char: the ellipsis is U+2026 and QLatin1Char holds
+    // eight bits, so `QLatin1Char(0x2026)` is the character 0x26 — an
+    // ampersand — and this loop chopped accelerator markers while leaving
+    // every ellipsis in place. It compiled with a -Woverflow warning nobody
+    // read and the collapse this function documents never happened: the file's
+    // key is "New" and §4's label is "New…", which agreed only because
+    // *neither* side was being chopped. The menu bar is where it finally
+    // showed, because a menu is the one surface where most of the labels
+    // carry one (JAN-724).
     QString key = label.toLower();
     while (!key.isEmpty()
-           && (key.endsWith(QLatin1Char(0x2026)) || key.endsWith(QLatin1Char('.'))
+           && (key.endsWith(QChar(0x2026)) || key.endsWith(QLatin1Char('.'))
                || key.endsWith(QLatin1Char(' '))))
         key.chop(1);
     return key.trimmed();
@@ -122,6 +143,31 @@ QString tipFor(const QString &label, const QStringList &extra)
             bits << t;
     }
     return bits.join(QStringLiteral(" · "));
+}
+
+QString forMenu(const QString &id, const QString &label)
+{
+    // byMenuPath first, so a row there overrides the label. That order is the
+    // whole point: 22 of the 128 menu labels that *did* resolve against
+    // byLabel resolved to a sentence about an unrelated control of the same
+    // name, and a wrong sentence is worse than the tautology this card is
+    // about — View ▸ Snap To ▸ Guides answered "How many guides are selected",
+    // which is §12.5's status-bar readout.
+    QString authored = g_byMenuId.value(id);
+    if (authored.isEmpty())
+        authored = g_byLabel.value(labelKey(label));
+    if (authored.isEmpty()) {
+        if (!g_exempt.contains(labelKey(label)) && !label.isEmpty())
+            g_unhintedMenuItems.insert(id);
+        // Empty, and not the label. Returning the label here would be the
+        // JAN-723 defect with extra steps: a menu item whose hover text is its
+        // own name pops a box over the menu to say nothing. Nothing at all is
+        // what Qt renders as nothing, and what the guardrail renders as red.
+        return QString();
+    }
+    if (restatesLabel(label, authored))
+        g_tautological.insert(QStringLiteral("%1 — \"%2\"").arg(id, authored));
+    return authored;
 }
 
 QString tipForMember(const QString &run, const QString &member)
@@ -224,6 +270,13 @@ QStringList unhinted()
     return out;
 }
 
+QStringList unhintedMenuItems()
+{
+    QStringList out(g_unhintedMenuItems.cbegin(), g_unhintedMenuItems.cend());
+    out.sort();
+    return out;
+}
+
 QStringList tautological()
 {
     QStringList out(g_tautological.cbegin(), g_tautological.cend());
@@ -243,6 +296,7 @@ QStringList mappedLabels()
 void resetGaps()
 {
     g_unhinted.clear();
+    g_unhintedMenuItems.clear();
     g_tautological.clear();
 }
 

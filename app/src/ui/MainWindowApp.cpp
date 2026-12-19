@@ -13,6 +13,7 @@
 #include "MainWindow.h"
 #include "StartupAssistant.h"
 
+#include "../Hints.h"
 #include "../IconLoader.h"
 #include "../app/Collection.h"
 #include "../app/DesktopTheme.h"
@@ -964,10 +965,21 @@ void MainWindow::rebuildAppMenus()
             QAction *item = menu->addAction(
                 value.isEmpty() ? field : QStringLiteral("%1 — %2").arg(field, value));
             item->setEnabled(!value.isEmpty());
+            // Composed, like the Studio menu's and for the same reason: twelve
+            // rows differing only in the word the label already says. The
+            // sentence says the part the label cannot — that this puts a
+            // *field* in, which updates when the detail does, rather than
+            // typing the value once.
+            item->setToolTip(QStringLiteral("Put your saved %1 into the text as a field, so it "
+                                            "follows the detail if you change it")
+                                     .arg(field.toLower()));
             connect(item, &QAction::triggered, this, [this, field] { insertUserDetail(field); });
         }
         menu->addSeparator();
-        connect(menu->addAction(QStringLiteral("Edit Details…")), &QAction::triggered, this,
+        QAction *editDetails = menu->addAction(QStringLiteral("Edit Details…"));
+        editDetails->setToolTip(Hints::forMenu(QStringLiteral("insert.user-detail.edit-details"),
+                                               editDetails->text()));
+        connect(editDetails, &QAction::triggered, this,
                 [this] {
                     AppDialogs::userDetails(this);
                     rebuildAppMenus();

@@ -58,6 +58,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
@@ -490,6 +491,8 @@ void MainWindow::buildMenus()
             if (item.kind == QLatin1String("submenu")) {
                 QMenu *sub = menu->addMenu(item.label);
                 sub->setObjectName(id);
+                sub->setToolTipsVisible(true);
+                sub->menuAction()->setToolTip(Hints::forMenu(id, item.label));
                 // A submenu is addressable too: `file.open-recent` is filled
                 // in at run time, and the test that proves the window covers
                 // the specification asks for every id, submenus included.
@@ -503,13 +506,23 @@ void MainWindow::buildMenus()
                 }
                 continue;
             }
-            menu->addAction(makeAction(id, item.label, item.shortcut, QString()));
+            QAction *a = makeAction(id, item.label, item.shortcut, QString());
+            a->setToolTip(Hints::forMenu(id, item.label));
+            menu->addAction(a);
         }
     };
 
     for (const UiSpec::Menu &m : UiSpec::menus()) {
         QMenu *menu = menuBar()->addMenu(m.label);
         menu->setObjectName(m.id);
+        // JAN-724. Without this line none of the hints set below can appear:
+        // QMenu::toolTipsVisible() is false by default, and with it false
+        // QMenu::event() throws a ToolTip event away without so much as
+        // reading the action under the pointer. So every one of §4's 326 items
+        // could carry the right sentence and a person hovering one would still
+        // see nothing — which is the state this window shipped in, and the
+        // reason the guardrail asserts the menu as well as the action.
+        menu->setToolTipsVisible(true);
         fill(menu, m.items, m.id);
         // View ▸ Appearance is not in the specification and should not be: the
         // specification is PagePlus X8's menu tree, and PagePlus X8 had no
@@ -522,6 +535,23 @@ void MainWindow::buildMenus()
             appearance->setObjectName(QStringLiteral("view.appearance"));
             m_actions.insert(QStringLiteral("view.appearance"),
                              appearance->menuAction());
+            // The kit builds this one, and the kit is a verbatim copy shared
+            // with the rest of the collection — so the hints go on from here
+            // rather than into it. It already sets its own on *Follow desktop*,
+            // which says what following has resolved to and is refreshed as
+            // that changes; Light and Dark had none. Only the empty ones are
+            // filled, so nothing the kit says is overwritten.
+            appearance->menuAction()->setToolTip(
+                    Hints::forMenu(QStringLiteral("view.appearance"),
+                                   appearance->title()));
+            const QList<QAction *> modes = appearance->actions();
+            for (QAction *mode : modes) {
+                if (!mode->toolTip().isEmpty() && mode->toolTip() != mode->text())
+                    continue;
+                mode->setToolTip(Hints::forMenu(QStringLiteral("view.appearance.")
+                                                        + mode->text().toLower(),
+                                                mode->text()));
+            }
         }
         // Tools ▸ Update Contents and Index is not in the specification either,
         // and for the same reason: PagePlus X8 had no command of this name, so
@@ -533,9 +563,11 @@ void MainWindow::buildMenus()
         // Appearance way.
         if (m.id == QLatin1String("tools")) {
             menu->addSeparator();
-            menu->addAction(makeAction(QStringLiteral("tools.update-contents-and-index"),
-                                       QStringLiteral("Update Contents and Index"),
-                                       QString(), QString()));
+            QAction *update = makeAction(QStringLiteral("tools.update-contents-and-index"),
+                                         QStringLiteral("Update Contents and Index"),
+                                         QString(), QString());
+            update->setToolTip(Hints::forMenu(update->objectName(), update->text()));
+            menu->addAction(update);
         }
     }
 
@@ -3649,6 +3681,12 @@ void MainWindow::buildStudioMenu()
             continue;
         QAction *item = menu->addAction(panel.name);
         item->setObjectName(QStringLiteral("studio-panel:%1").arg(panel.id));
+        // Composed rather than authored, and the one place in §4 that is. A
+        // row per panel would be 22 copies of one sentence differing only in
+        // the word the label already says, and the composition is what makes
+        // adding a panel to the specification cost nothing here — which is the
+        // same reason the loop reads UiSpec::panels() instead of listing them.
+        item->setToolTip(QStringLiteral("Show or hide the %1 panel").arg(panel.name));
         item->setCheckable(true);
         item->setChecked(isPanelVisible(panel.id));
         if (!panel.tabIcon.isEmpty()) {
@@ -3664,12 +3702,14 @@ void MainWindow::buildStudioMenu()
     menu->addSeparator();
     QAction *all = menu->addAction(QStringLiteral("Show All Panels"));
     all->setObjectName(QStringLiteral("studio-panel:all"));
+    all->setToolTip(Hints::forMenu(QStringLiteral("view.studio.show-all-panels"), all->text()));
     connect(all, &QAction::triggered, this, [this] {
         for (const UiSpec::Panel &panel : UiSpec::panels())
             setPanelVisible(panel.id, true);
     });
     QAction *none = menu->addAction(QStringLiteral("Hide the Studio"));
     none->setObjectName(QStringLiteral("studio-panel:none"));
+    none->setToolTip(Hints::forMenu(QStringLiteral("view.studio.hide-the-studio"), none->text()));
     connect(none, &QAction::triggered, this, [this] {
         // The docks, not the panels: hiding the Studio is one gesture that can
         // be undone by one gesture, and taking 21 tabs away would not be.
@@ -4428,6 +4468,10 @@ void MainWindow::rebuildOpenTypeMenu(QMenu *menu)
         QAction *note =
             menu->addAction(QStringLiteral("Put the caret in some text, or select a frame"));
         note->setEnabled(false);
+        // Its label is already the whole sentence, so the hover says the half
+        // the label leaves out: why there is nothing here to pick from.
+        note->setToolTip(QStringLiteral("The features on offer are the ones the font carries, "
+                                        "so there has to be some text to read the font off"));
         return;
     }
 
@@ -4439,6 +4483,8 @@ void MainWindow::rebuildOpenTypeMenu(QMenu *menu)
         QAction *note = menu->addAction(
             QStringLiteral("%1 offers no OpenType features").arg(font.family()));
         note->setEnabled(false);
+        note->setToolTip(QStringLiteral("Another face may; the list is read out of the font "
+                                        "itself and not out of the application"));
         return;
     }
 
@@ -4449,9 +4495,15 @@ void MainWindow::rebuildOpenTypeMenu(QMenu *menu)
         item->setObjectName(QStringLiteral("opentype:%1").arg(feature.tag));
         item->setCheckable(true);
         item->setChecked(current.contains(feature.tag));
-        // The sample is the hover preview §9.12 asks for, shown in the status
-        // tip so it reads in the hint bar rather than in a tooltip over a menu.
+        // The sample is the hover preview §9.12 asks for. It went to the status
+        // tip alone because a tooltip over a menu was not a thing this window
+        // could show — QMenu::toolTipsVisible was false everywhere until
+        // JAN-724 — so the preview reached the hint bar and nowhere else. Now
+        // that the menus show one, it goes to both, and the tooltip carries
+        // the verb the status tip's "name — sample" shape has no room for.
         item->setStatusTip(QStringLiteral("%1 — %2").arg(feature.name, feature.sample));
+        item->setToolTip(QStringLiteral("Set the selected text with %1, as in %2")
+                                 .arg(feature.name.toLower(), feature.sample));
         const QString tag = feature.tag;
         connect(item, &QAction::triggered, this, [this, tag](bool on) {
             setOpenTypeFeature(tag, on);
@@ -5106,6 +5158,16 @@ void MainWindow::connectTextActions()
             languages.sort();
             for (const QString &language : languages) {
                 QAction *item = menu->addAction(language);
+                // The label is a locale code, which says what it is and not
+                // what picking it does — and en_GB and en_US differ by one
+                // letter. The territory is in the sentence for the same
+                // reason: QLocale's native *language* name is "English" for
+                // both of them.
+                const QLocale locale(language);
+                item->setToolTip(QStringLiteral("Mark the selected text as %1 (%2), and check "
+                                                "its spelling against that dictionary")
+                                         .arg(locale.nativeLanguageName(),
+                                              locale.nativeTerritoryName()));
                 connect(item, &QAction::triggered, this, [this, language] {
                     TextEditor *t = m_canvas ? m_canvas->textEditor() : nullptr;
                     if (!t || !t->isActive())
@@ -5555,16 +5617,20 @@ void MainWindow::markUnimplemented()
         if (a->menu())
             continue; // a submenu, which its own items speak for
         a->setEnabled(false);
-        // The authored sentence where the command has one, and the phase that
-        // brings it after. `forLabel` rather than `tipFor`: a menu item with no
-        // row is not a gap this card closed — §4's 295 items cannot show a
-        // tooltip at all, because nothing calls `setToolTipsVisible` on their
-        // menus — so looking one up here must not report a miss.
-        QString name = a->text();
-        name.remove(QLatin1Char('&'));
-        const QString hint = Hints::forLabel(name);
-        a->setToolTip(QStringLiteral("%1 — %2")
-                          .arg(hint.isEmpty() ? a->text() : hint, phaseFor(it.key())));
+        // The sentence the item was already given, with the phase that brings
+        // it run on after. Read off the action rather than looked up again:
+        // `buildMenus()` has already resolved this item through
+        // `Hints::forMenu()`, which knows the id and therefore knows which of
+        // the two *Delete*s this is, and recomposing from the label here would
+        // throw that away and reintroduce the mismatch JAN-724 fixed.
+        //
+        // An item with nothing to say keeps nothing: the phase alone is more
+        // use than its own name and a phase, and the guardrail counts the
+        // missing sentence either way.
+        const QString hint = a->toolTip();
+        a->setToolTip(hint.isEmpty()
+                              ? phaseFor(it.key())
+                              : QStringLiteral("%1 — %2").arg(hint, phaseFor(it.key())));
         a->setStatusTip(a->toolTip());
     }
 }
