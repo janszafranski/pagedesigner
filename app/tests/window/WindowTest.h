@@ -212,6 +212,21 @@ struct Scene
         settings.content.fields.insert(QStringLiteral("Address"), address);
         return w->publication()->addQrCode(box, settings);
     }
+    /** An artistic-text object with @a words in it -- the state §9.9's bar is
+     *  about. An empty one is not: a story with no characters has nothing for a
+     *  whole-object format to apply to. */
+    QString artisticText(const QRectF &box, const QString &words)
+    {
+        Publication *p = w->publication();
+        const QString id = p->addTextFrame(box, ObjectType::ArtisticText);
+        const Doc::PageObject *object = p->object(id);
+        if (!object || object->storyId.isEmpty())
+            return {};
+        Text::Story story = *p->story(object->storyId);
+        story.insert(story.begin(), words);
+        p->setStory(story);
+        return id;
+    }
     QString curve(const QRectF &box)
     {
         PageObject o;
