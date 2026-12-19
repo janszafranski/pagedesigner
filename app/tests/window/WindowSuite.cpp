@@ -119,7 +119,7 @@ int run(int argc, char *argv[])
     // `-functions` is QTestLib's own listing of the cases, and its handler
     // exits(0) as soon as it has printed -- so with a test object per row only
     // the first group would ever be heard from, and the suite would understate
-    // itself by 187 cases. It is answered here instead, in the order the groups
+    // itself by 188 cases. It is answered here instead, in the order the groups
     // run in.
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "-functions") != 0)

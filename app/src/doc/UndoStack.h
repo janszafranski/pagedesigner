@@ -69,6 +69,15 @@ public:
 Q_SIGNALS:
     void stateChanged();
 
+    /** Emitted either side of undo/redo reloading the publication from a
+     *  snapshot. A view whose state names objects by id — the canvas selection
+     *  — stashes it on the first and puts it back on the second: the reload
+     *  goes through `Publication::loadJson()`, which announces a publication
+     *  that may be a different document entirely, and a view cannot tell that
+     *  from an undo on its own. */
+    void aboutToApplySnapshot();
+    void snapshotApplied();
+
 private:
     friend class SnapshotCommand;
 
