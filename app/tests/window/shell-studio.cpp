@@ -208,6 +208,27 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // the Chart body is six widgets, the Axes body eight, the Series body
         // seven — so 4 claimed here is 24 widgets that each had to be wired.
         {QStringLiteral("charts"), {}},
+        // The census's third finding, and the first that is wrong rather than
+        // merely absent. §11.3 gives the Colour panel a Model drop-down;
+        // `InkColourPanel` builds and populates one and connects it to nothing.
+        // Its only effect would be through `showModel()`, whose sole caller is
+        // `setColour()`, so picking a model never relabels, recounts or
+        // re-ranges the channel rows — while `fromFields()` goes on reading the
+        // drop-down and reads the unchanged boxes as the newly chosen model.
+        // Picking RGB with C/M/Y/K still on screen therefore divides
+        // percentages by 255. Unclaimed here, as Images' Filter is, and JAN-805
+        // has the repair and the case that would have caught it.
+        {QStringLiteral("colour"), {QStringLiteral("Model")}},
+        {QStringLiteral("swatches"), {}},
+        // The Line panel wired every control by sweeping `findChildren` for
+        // combos, spin boxes and tool buttons at the end of build(). That is a
+        // connection by *type*, so it could name no control and claim nothing;
+        // each of the thirteen is wired by its specification label now, which
+        // is the same connection and also the claim.
+        {QStringLiteral("line"), {}},
+        {QStringLiteral("transparency"), {}},
+        {QStringLiteral("styles"), {}},
+        {QStringLiteral("schemes"), {}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -274,13 +295,21 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // here is correct rather than a slip, and this case asserts the widget
     // grain because that is the grain a claim is made at.
     QCOMPARE(readClaims, 4);
-    // How-To ▸ Topic, and nothing else yet.
-    QCOMPARE(showsClaims, 1);
+    // How-To ▸ Topic, Colour ▸ Out of Gamut and Schemes ▸ Current Scheme —
+    // every control §11.3 types `label` that the census has reached, and so far
+    // nothing else. A `claimShows` on anything a person can press would move
+    // this number and fail here, which is the point of pinning it.
+    QCOMPARE(showsClaims, 3);
 
     // The headline, which has to be edited by hand as each panel lands — that
-    // is the point of writing it down. 94 of 211 walked, 92 of them claimed
-    // and two not: Images' Filter, which is built and inert, and Assets'
-    // Browse, which is not built at all. Both are named in `walked` above.
+    // is the point of writing it down. 152 of 211 walked, 149 of them claimed
+    // and three not: Images' Filter, which is built and inert; Assets' Browse,
+    // which is not built at all; and Colour's Model, which is built, populated
+    // and read but connected to nothing. All three are named in `walked` above.
+    //
+    // The 59 left are `TextPanels.cpp` — character 16, paragraph 22,
+    // text-styles 12 and fonts 9 — which is the one file of the ten still
+    // unwalked.
     //
     // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
     // controls. Growth of the specified total is the one kind that is not a
@@ -291,8 +320,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // because the moment the census found something those two stopped being
     // the same number. Reconciling the claims would have let an inert control
     // go missing from the arithmetic instead of showing up in it.
-    QCOMPARE(claimed, 92);
-    QCOMPARE(specified, 94);
+    QCOMPARE(claimed, 149);
+    QCOMPARE(specified, 152);
     QCOMPARE(specified + remaining, 211);
 }
 

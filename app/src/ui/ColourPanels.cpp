@@ -7,6 +7,7 @@
 #include "../pic/Texture.h"
 #include "CanvasView.h"
 #include "Paint.h"
+#include "PanelCensus.h"
 #include "Render.h"
 #include "ScreenColour.h"
 #include "TextEditor.h"
@@ -46,13 +47,15 @@ int pad()
 /** @a run names the run of buttons @a label belongs to, where it belongs to
  *  one — §11.3's Cap, Join, Alignment and Type. A member label is not unique
  *  in this window: *Round* is a cap and a join, *Solid* is a fill category and
- *  a transparency kind, and each wants its own sentence (JAN-726). */
-QToolButton *panelButton(QWidget *parent, const QString &panel, const QString &label,
-                         const QString &icon, bool checkable = false,
-                         const QString &run = {})
+ *  a transparency kind, and each wants its own sentence (JAN-726).
+ *
+ *  It no longer takes a panel id and no longer names the button:
+ *  `PanelCensus::wire` names what it connects, from the specification's own
+ *  label, so the name and the claim cannot disagree (JAN-632). */
+QToolButton *panelButton(QWidget *parent, const QString &label, const QString &icon,
+                         bool checkable = false, const QString &run = {})
 {
     auto *b = new QToolButton(parent);
-    b->setObjectName(QStringLiteral("panel:%1:%2").arg(panel, label));
     Hints::seat(b, label,
                 run.isEmpty() ? Hints::tipFor(label) : Hints::tipForMember(run, label));
     b->setCheckable(checkable);
@@ -67,11 +70,10 @@ QToolButton *panelButton(QWidget *parent, const QString &panel, const QString &l
     return b;
 }
 
-QDoubleSpinBox *numberBox(QWidget *parent, const QString &name, double low, double high,
+QDoubleSpinBox *numberBox(QWidget *parent, double low, double high,
                           const QString &suffix = QString())
 {
     auto *box = new QDoubleSpinBox(parent);
-    box->setObjectName(name);
     box->setRange(low, high);
     box->setDecimals(2);
     box->setKeyboardTracking(false);
@@ -92,6 +94,28 @@ QWidget *labelled(QWidget *parent, const QString &text, QWidget *control)
     layout->addWidget(control, 1);
     return row;
 }
+
+/** The panel ids the census counts these six against — §11.3's own. */
+const QLatin1String kColour("colour");
+const QLatin1String kSwatches("swatches");
+const QLatin1String kLine("line");
+const QLatin1String kTransparency("transparency");
+const QLatin1String kStyles("styles");
+const QLatin1String kSchemes("schemes");
+
+/** The controls §11.3 counts as one and these panels build as several, so the
+ *  widgets share the control's name and keep their own tails. Every part has to
+ *  be claimed before the control is, which is the only safe direction: an
+ *  unconnected member of a run must not be able to ride in on its wired
+ *  neighbours. */
+const QLatin1String kTarget("Target");
+const QLatin1String kChannels("Channels");
+const QLatin1String kCategory("Category");
+const QLatin1String kCap("Cap");
+const QLatin1String kJoin("Join");
+const QLatin1String kAlignment("Alignment");
+const QLatin1String kType("Type");
+const QLatin1String kSchemeColours("Scheme Colours");
 
 /** A run of radio-like toggles, exclusive by hand — which is what the
  *  specification's `radio` is. */
@@ -311,16 +335,21 @@ void InkColourPanel::build()
 
     // The target: the overlapping line and fill swatches of §11.3, plus the
     // text one X9 has beside them, and the X that swaps the pair.
+    //
+    // All four are parts of the one specified control. §11.3's Target reads
+    // "overlapping line and fill swatches, 28px, click to target, X to swap",
+    // so the X belongs to it; the text target is X9's and is counted in for the
+    // same reason a part may only ever make the claim harder — four widgets to
+    // claim where the specification itemises two is the safe direction.
     auto *targets = new QHBoxLayout;
     targets->setSpacing(2);
-    m_fill = panelButton(this, QStringLiteral("colour"), QStringLiteral("Fill"),
-                         QStringLiteral("tool-fill"), true, QStringLiteral("Target"));
-    m_line = panelButton(this, QStringLiteral("colour"), QStringLiteral("Line"),
-                         QStringLiteral("attr-line-colour"), true, QStringLiteral("Target"));
-    m_text = panelButton(this, QStringLiteral("colour"), QStringLiteral("Text"),
-                         QStringLiteral("text-bold"), true, QStringLiteral("Target"));
-    m_swap = panelButton(this, QStringLiteral("colour"), QStringLiteral("Swap"),
-                         QStringLiteral("act-swap-all"));
+    m_fill = panelButton(this, QStringLiteral("Fill"), QStringLiteral("tool-fill"), true,
+                         kTarget);
+    m_line = panelButton(this, QStringLiteral("Line"), QStringLiteral("attr-line-colour"),
+                         true, kTarget);
+    m_text = panelButton(this, QStringLiteral("Text"), QStringLiteral("text-bold"), true,
+                         kTarget);
+    m_swap = panelButton(this, QStringLiteral("Swap"), QStringLiteral("act-swap-all"));
     m_fill->setChecked(target() == Target::Fill);
     m_line->setChecked(target() == Target::Line);
     m_text->setChecked(target() == Target::Text);
@@ -331,10 +360,14 @@ void InkColourPanel::build()
     targets->addStretch(1);
     layout->addLayout(targets);
 
-    connect(m_fill, &QToolButton::clicked, this, [this] { setTarget(Target::Fill); });
-    connect(m_line, &QToolButton::clicked, this, [this] { setTarget(Target::Line); });
-    connect(m_text, &QToolButton::clicked, this, [this] { setTarget(Target::Text); });
-    connect(m_swap, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_fill, kColour, PanelCensus::part(kTarget, QStringLiteral("Fill")),
+                      &QToolButton::clicked, this, [this] { setTarget(Target::Fill); });
+    PanelCensus::wire(m_line, kColour, PanelCensus::part(kTarget, QStringLiteral("Line")),
+                      &QToolButton::clicked, this, [this] { setTarget(Target::Line); });
+    PanelCensus::wire(m_text, kColour, PanelCensus::part(kTarget, QStringLiteral("Text")),
+                      &QToolButton::clicked, this, [this] { setTarget(Target::Text); });
+    PanelCensus::wire(m_swap, kColour, PanelCensus::part(kTarget, QStringLiteral("Swap")),
+                      &QToolButton::clicked, this, [this] {
         // X9's X: swap the object's line and fill. A real operation on the
         // document and not a change of what is armed.
         const QStringList ids = selection();
@@ -359,8 +392,17 @@ void InkColourPanel::build()
         });
     });
 
+    // Named for the specification and deliberately *not* claimed: this is the
+    // census's third finding. Nothing connects the Model drop-down — picking a
+    // model never reaches `showModel()`, whose only caller is `setColour()` —
+    // so the channel rows keep the labels, count and maxima of the model
+    // before, while `fromFields()` goes on reading `m_model` and reads the four
+    // boxes as the newly chosen model. Picking RGB with C/M/Y/K still on screen
+    // therefore divides percentages by 255 rather than relabelling anything.
+    // Inert as a control and worse than inert in effect; JAN-805 has it, and
+    // the claim stays off until a connection exists to make it (JAN-632).
     m_model = new QComboBox(this);
-    m_model->setObjectName(QStringLiteral("panel:colour:Model"));
+    m_model->setObjectName(PanelCensus::name(kColour, QStringLiteral("Model")));
     for (Ink::Space space : {Ink::Space::Rgb, Ink::Space::Cmyk, Ink::Space::Hsl,
                              Ink::Space::Grey, Ink::Space::Registration})
         m_model->addItem(Ink::spaceName(space), int(space));
@@ -376,60 +418,71 @@ void InkColourPanel::build()
         rowLayout->setSpacing(4);
         m_channelLabel[i] = new QLabel(row);
         m_channelLabel[i]->setMinimumWidth(24);
-        m_channel[i] = numberBox(row, QStringLiteral("panel:colour:channel%1").arg(i + 1), 0,
-                                 360);
+        m_channel[i] = numberBox(row, 0, 360);
         m_channelSlider[i] = new QSlider(Qt::Horizontal, row);
-        m_channelSlider[i]->setObjectName(
-            QStringLiteral("panel:colour:slider%1").arg(i + 1));
         m_channelSlider[i]->setRange(0, 1000);
         rowLayout->addWidget(m_channelLabel[i]);
         rowLayout->addWidget(m_channel[i]);
         rowLayout->addWidget(m_channelSlider[i], 1);
         layout->addWidget(row);
+        // The row holder keeps an id of its own rather than a part name: it is
+        // the thing `showModel()` shows and hides and not a control anybody
+        // uses, so naming it under Channels would add a ninth widget the census
+        // would then want a claim for.
         row->setObjectName(QStringLiteral("panel:colour:channelRow%1").arg(i + 1));
 
-        connect(m_channel[i], &QDoubleSpinBox::valueChanged, this, [this, i](double v) {
-            if (updating())
-                return;
-            const QSignalBlocker block(m_channelSlider[i]);
-            m_channelSlider[i]->setValue(int(v / m_channel[i]->maximum() * 1000));
-            fieldsChanged();
-        });
-        connect(m_channelSlider[i], &QSlider::valueChanged, this, [this, i](int v) {
-            if (updating())
-                return;
-            const QSignalBlocker block(m_channel[i]);
-            m_channel[i]->setValue(v / 1000.0 * m_channel[i]->maximum());
-            fieldsChanged();
-        });
+        // Eight widgets for the one specified control, and §11.3 counts them as
+        // "3, 4, 3 or 1 spin plus slider, per model" — so all eight carry the
+        // Channels name and all eight have to be claimed before it is.
+        PanelCensus::wire(m_channel[i], kColour,
+                          PanelCensus::part(kChannels,
+                                            QStringLiteral("Channel %1").arg(i + 1)),
+                          &QDoubleSpinBox::valueChanged, this, [this, i](double v) {
+                              if (updating())
+                                  return;
+                              const QSignalBlocker block(m_channelSlider[i]);
+                              m_channelSlider[i]->setValue(
+                                  int(v / m_channel[i]->maximum() * 1000));
+                              fieldsChanged();
+                          });
+        PanelCensus::wire(m_channelSlider[i], kColour,
+                          PanelCensus::part(kChannels,
+                                            QStringLiteral("Slider %1").arg(i + 1)),
+                          &QSlider::valueChanged, this, [this, i](int v) {
+                              if (updating())
+                                  return;
+                              const QSignalBlocker block(m_channel[i]);
+                              m_channel[i]->setValue(v / 1000.0 * m_channel[i]->maximum());
+                              fieldsChanged();
+                          });
     }
 
     m_hex = new QLineEdit(this);
-    m_hex->setObjectName(QStringLiteral("panel:colour:Hex"));
     m_hex->setPlaceholderText(QStringLiteral("#rrggbb"));
     layout->addWidget(labelled(this, QStringLiteral("Hex"), m_hex));
-    connect(m_hex, &QLineEdit::editingFinished, this, [this] {
-        if (updating())
-            return;
-        const QColor c(m_hex->text().trimmed());
-        if (c.isValid())
-            setColour(Ink::Colour::fromQColor(c));
-    });
+    PanelCensus::wire(m_hex, kColour, QStringLiteral("Hex"), &QLineEdit::editingFinished,
+                      this, [this] {
+                          if (updating())
+                              return;
+                          const QColor c(m_hex->text().trimmed());
+                          if (c.isValid())
+                              setColour(Ink::Colour::fromQColor(c));
+                      });
 
-    m_tint = numberBox(this, QStringLiteral("panel:colour:Tint"), -100, 100,
-                       QStringLiteral("%"));
+    m_tint = numberBox(this, -100, 100, QStringLiteral("%"));
     layout->addWidget(labelled(this, QStringLiteral("Tint"), m_tint));
-    connect(m_tint, &QDoubleSpinBox::valueChanged, this, [this] {
-        if (!updating())
-            fieldsChanged();
-    });
+    PanelCensus::wire(m_tint, kColour, QStringLiteral("Tint"),
+                      &QDoubleSpinBox::valueChanged, this, [this] {
+                          if (!updating())
+                              fieldsChanged();
+                      });
 
     m_spot = new QCheckBox(QStringLiteral("Spot Colour"), this);
-    m_spot->setObjectName(QStringLiteral("panel:colour:Spot Colour"));
     Hints::seat(m_spot, QStringLiteral("Spot Colour"),
                 Hints::tipFor(QStringLiteral("Spot Colour")));
     layout->addWidget(m_spot);
-    connect(m_spot, &QCheckBox::toggled, this, [this](bool on) {
+    PanelCensus::wire(m_spot, kColour, QStringLiteral("Spot Colour"), &QCheckBox::toggled,
+                      this, [this](bool on) {
         if (updating() || !m_publication)
             return;
         if (!on) {
@@ -460,7 +513,11 @@ void InkColourPanel::build()
     });
 
     m_gamut = new QLabel(this);
-    m_gamut->setObjectName(QStringLiteral("panel:colour:Out of Gamut"));
+    // §11.3 types this one `label`, so it is shown rather than driven or read:
+    // `fieldsChanged()` and `setColour()` write it from the profile's answer.
+    PanelCensus::claimShows(m_gamut, kColour, QStringLiteral("Out of Gamut"),
+                            QStringLiteral("shown by fieldsChanged() and setColour() from "
+                                           "Cms::isOutOfGamut()"));
     m_gamut->setText(QStringLiteral("Outside the output profile"));
     {
         // The token the design tokens define for it (§2's --mark-out-of-gamut),
@@ -474,16 +531,13 @@ void InkColourPanel::build()
 
     auto *buttons = new QHBoxLayout;
     buttons->setSpacing(2);
-    m_addToPalette = panelButton(this, QStringLiteral("colour"),
-                                 QStringLiteral("Add to Palette"),
+    m_addToPalette = panelButton(this, QStringLiteral("Add to Palette"),
                                  QStringLiteral("act-add-to-palette"));
-    m_none = panelButton(this, QStringLiteral("colour"), QStringLiteral("None"),
-                         QStringLiteral("act-none"));
+    m_none = panelButton(this, QStringLiteral("None"), QStringLiteral("act-none"));
     // The eyedropper (G6). The Python application offers Pick from Screen from
     // its colour button as well as from its colour dialog, and this panel is
     // where a colour is chosen without opening a dialog at all.
-    m_fromScreen = panelButton(this, QStringLiteral("colour"),
-                               QStringLiteral("Pick from Screen"),
+    m_fromScreen = panelButton(this, QStringLiteral("Pick from Screen"),
                                QStringLiteral("act-pick-from-screen"));
     m_fromScreen->setEnabled(ScreenColour::isSupported());
     if (!ScreenColour::isSupported())
@@ -493,7 +547,8 @@ void InkColourPanel::build()
     buttons->addWidget(m_fromScreen);
     buttons->addStretch(1);
     layout->addLayout(buttons);
-    connect(m_fromScreen, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_fromScreen, kColour, QStringLiteral("Pick from Screen"),
+                      &QToolButton::clicked, this, [this] {
         const QColor sampled = ScreenColour::pick();
         if (!sampled.isValid()) // cancelled: the panel's colour is untouched
             return;
@@ -505,7 +560,8 @@ void InkColourPanel::build()
         setColour(Ink::Colour::fromQColor(sampled));
         applyColour(m_colour);
     });
-    connect(m_addToPalette, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_addToPalette, kColour, QStringLiteral("Add to Palette"),
+                      &QToolButton::clicked, this, [this] {
         if (!m_publication)
             return;
         run(QStringLiteral("Add to Palette"), [this] {
@@ -516,24 +572,24 @@ void InkColourPanel::build()
             return true;
         });
     });
-    connect(m_none, &QToolButton::clicked, this,
-            [this] { applyColour(Ink::Colour::none()); });
+    PanelCensus::wire(m_none, kColour, QStringLiteral("None"), &QToolButton::clicked, this,
+                      [this] { applyColour(Ink::Colour::none()); });
 
     m_picked = new QListWidget(this);
-    m_picked->setObjectName(QStringLiteral("panel:colour:Picked Colours"));
     m_picked->setViewMode(QListView::IconMode);
     m_picked->setFlow(QListView::LeftToRight);
     m_picked->setWrapping(true);
     m_picked->setIconSize(QSize(20, 20));
     m_picked->setFixedHeight(60);
     layout->addWidget(labelled(this, QStringLiteral("Picked"), m_picked));
-    connect(m_picked, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        const int at = m_picked->row(item);
-        if (at >= 0 && at < s_picked.size()) {
-            setColour(s_picked.at(at));
-            applyColour(m_colour);
-        }
-    });
+    PanelCensus::wire(m_picked, kColour, QStringLiteral("Picked Colours"),
+                      &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+                          const int at = m_picked->row(item);
+                          if (at >= 0 && at < s_picked.size()) {
+                              setColour(s_picked.at(at));
+                              applyColour(m_colour);
+                          }
+                      });
 
     layout->addStretch(1);
 }
@@ -751,17 +807,16 @@ void SwatchesPanel::build()
     layout->setSpacing(pad());
 
     m_palette = new QComboBox(this);
-    m_palette->setObjectName(QStringLiteral("panel:swatches:Palette"));
     m_palette->addItem(QStringLiteral("Publication Palette"), QStringLiteral("publication"));
     m_palette->addItem(QStringLiteral("Standard RGB"), QStringLiteral("standard-rgb"));
     m_palette->addItem(QStringLiteral("Standard CMYK"), QStringLiteral("standard-cmyk"));
     m_palette->addItem(QStringLiteral("Trade Inks"), QStringLiteral("trade-inks"));
     m_palette->addItem(QStringLiteral("Scheme Colours"), QStringLiteral("scheme"));
     layout->addWidget(labelled(this, QStringLiteral("Palette"), m_palette));
-    connect(m_palette, &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
+    PanelCensus::wire(m_palette, kSwatches, QStringLiteral("Palette"),
+                      &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
 
     m_swatches = new QListWidget(this);
-    m_swatches->setObjectName(QStringLiteral("panel:swatches:Swatches"));
     m_swatches->setViewMode(QListView::IconMode);
     m_swatches->setFlow(QListView::LeftToRight);
     m_swatches->setWrapping(true);
@@ -769,23 +824,28 @@ void SwatchesPanel::build()
     m_swatches->setMinimumHeight(90);
     layout->addWidget(m_swatches);
     // One click applies, as it does in X9: the panel is a palette, not a form.
-    connect(m_swatches, &QListWidget::itemClicked, this,
-            [this](QListWidgetItem *) { applyColour(selectedColour()); });
+    PanelCensus::wire(m_swatches, kSwatches, QStringLiteral("Swatches"),
+                      &QListWidget::itemClicked, this,
+                      [this](QListWidgetItem *) { applyColour(selectedColour()); });
 
     auto *categories = new QHBoxLayout;
     categories->setSpacing(2);
     static const char *const names[] = {"Solid", "Gradient", "Bitmap", "Scheme"};
     for (int i = 0; i < 4; ++i) {
-        m_category[i] = panelButton(this, QStringLiteral("swatches"),
-                                    QString::fromLatin1(names[i]), QString(), true,
+        // The hint is keyed under Palette and the census under Category: the
+        // run's sentence belongs with the drop-down it filters (JAN-726), and
+        // the four buttons are §11.3's Category control.
+        m_category[i] = panelButton(this, QString::fromLatin1(names[i]), QString(), true,
                                     QStringLiteral("Palette"));
         m_category[i]->setText(QString::fromLatin1(names[i]).left(1));
         m_category[i]->setChecked(i == 0);
         categories->addWidget(m_category[i]);
-        connect(m_category[i], &QToolButton::clicked, this, [this, i] {
-            m_shown = i;
-            fillGrid();
-        });
+        PanelCensus::wire(m_category[i], kSwatches,
+                          PanelCensus::part(kCategory, QString::fromLatin1(names[i])),
+                          &QToolButton::clicked, this, [this, i] {
+                              m_shown = i;
+                              fillGrid();
+                          });
     }
     makeExclusive(m_category, 4);
     categories->addStretch(1);
@@ -793,23 +853,18 @@ void SwatchesPanel::build()
 
     auto *buttons = new QGridLayout;
     buttons->setSpacing(2);
-    m_applyFill = panelButton(this, QStringLiteral("swatches"),
-                              QStringLiteral("Apply to Fill"), QStringLiteral("act-apply-to-fill"));
-    m_applyLine = panelButton(this, QStringLiteral("swatches"),
-                              QStringLiteral("Apply to Line"),
+    m_applyFill = panelButton(this, QStringLiteral("Apply to Fill"),
+                              QStringLiteral("act-apply-to-fill"));
+    m_applyLine = panelButton(this, QStringLiteral("Apply to Line"),
                               QStringLiteral("act-apply-to-line"));
-    m_newSwatch = panelButton(this, QStringLiteral("swatches"), QStringLiteral("New Swatch"),
-                              QStringLiteral("act-new"));
-    m_editSwatch = panelButton(this, QStringLiteral("swatches"), QStringLiteral("Edit Swatch"),
+    m_newSwatch = panelButton(this, QStringLiteral("New Swatch"), QStringLiteral("act-new"));
+    m_editSwatch = panelButton(this, QStringLiteral("Edit Swatch"),
                                QStringLiteral("act-edit"));
-    m_deleteSwatch = panelButton(this, QStringLiteral("swatches"),
-                                 QStringLiteral("Delete Swatch"),
+    m_deleteSwatch = panelButton(this, QStringLiteral("Delete Swatch"),
                                  QStringLiteral("act-delete"));
-    m_replaceColour = panelButton(this, QStringLiteral("swatches"),
-                                  QStringLiteral("Replace Colour"),
+    m_replaceColour = panelButton(this, QStringLiteral("Replace Colour"),
                                   QStringLiteral("act-replace-colour"));
-    m_addUsed = panelButton(this, QStringLiteral("swatches"),
-                            QStringLiteral("Add Used Colours"),
+    m_addUsed = panelButton(this, QStringLiteral("Add Used Colours"),
                             QStringLiteral("act-add-used-colours"));
     buttons->addWidget(m_applyFill, 0, 0);
     buttons->addWidget(m_applyLine, 0, 1);
@@ -820,15 +875,18 @@ void SwatchesPanel::build()
     buttons->addWidget(m_addUsed, 1, 2);
     layout->addLayout(buttons);
 
-    connect(m_applyFill, &QToolButton::clicked, this, [this] {
-        setTarget(Target::Fill);
-        applyColour(selectedColour());
-    });
-    connect(m_applyLine, &QToolButton::clicked, this, [this] {
-        setTarget(Target::Line);
-        applyColour(selectedColour());
-    });
-    connect(m_newSwatch, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_applyFill, kSwatches, QStringLiteral("Apply to Fill"),
+                      &QToolButton::clicked, this, [this] {
+                          setTarget(Target::Fill);
+                          applyColour(selectedColour());
+                      });
+    PanelCensus::wire(m_applyLine, kSwatches, QStringLiteral("Apply to Line"),
+                      &QToolButton::clicked, this, [this] {
+                          setTarget(Target::Line);
+                          applyColour(selectedColour());
+                      });
+    PanelCensus::wire(m_newSwatch, kSwatches, QStringLiteral("New Swatch"),
+                      &QToolButton::clicked, this, [this] {
         if (!m_publication)
             return;
         run(QStringLiteral("New Swatch"), [this] {
@@ -846,13 +904,15 @@ void SwatchesPanel::build()
         });
         fillGrid();
     });
-    connect(m_editSwatch, &QToolButton::clicked, this, [this] {
-        const int at = m_swatches->currentRow();
-        const Ink::Palette palette = currentPalette();
-        if (at >= 0 && at < palette.swatches().size())
-            Q_EMIT editSwatchRequested(palette.swatches().at(at).name);
-    });
-    connect(m_deleteSwatch, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_editSwatch, kSwatches, QStringLiteral("Edit Swatch"),
+                      &QToolButton::clicked, this, [this] {
+                          const int at = m_swatches->currentRow();
+                          const Ink::Palette palette = currentPalette();
+                          if (at >= 0 && at < palette.swatches().size())
+                              Q_EMIT editSwatchRequested(palette.swatches().at(at).name);
+                      });
+    PanelCensus::wire(m_deleteSwatch, kSwatches, QStringLiteral("Delete Swatch"),
+                      &QToolButton::clicked, this, [this] {
         if (!m_publication)
             return;
         const int at = m_swatches->currentRow();
@@ -884,15 +944,17 @@ void SwatchesPanel::build()
         });
         fillGrid();
     });
-    connect(m_replaceColour, &QToolButton::clicked, this,
-            [this] { Q_EMIT replaceColourRequested(selectedColour()); });
-    connect(m_addUsed, &QToolButton::clicked, this, [this] {
-        if (!m_publication)
-            return;
-        run(QStringLiteral("Add Used Colours"),
-            [this] { return m_publication->collectUsedColours() > 0; });
-        fillGrid();
-    });
+    PanelCensus::wire(m_replaceColour, kSwatches, QStringLiteral("Replace Colour"),
+                      &QToolButton::clicked, this,
+                      [this] { Q_EMIT replaceColourRequested(selectedColour()); });
+    PanelCensus::wire(m_addUsed, kSwatches, QStringLiteral("Add Used Colours"),
+                      &QToolButton::clicked, this, [this] {
+                          if (!m_publication)
+                              return;
+                          run(QStringLiteral("Add Used Colours"),
+                              [this] { return m_publication->collectUsedColours() > 0; });
+                          fillGrid();
+                      });
 }
 
 Ink::Palette SwatchesPanel::currentPalette() const
@@ -1012,8 +1074,31 @@ void LinePanel::build()
     layout->setContentsMargins(pad(), pad(), pad(), pad());
     layout->setSpacing(pad());
 
+    // Every control of this panel applies at once. A panel of line properties
+    // in front of a selected object with an Apply button would be a form; this
+    // is a panel.
+    //
+    // Until JAN-632 that was done by sweeping `findChildren` at the end of
+    // build() and connecting everything that was a combo, a spin box or a tool
+    // button. The sweep connected by *type*, so it could not say which control
+    // it had reached and the census could claim nothing from it — and it would
+    // equally have connected any later widget of those types that was never
+    // meant to apply. Each control is now wired by name instead, which is both
+    // the connection and the claim.
+    const auto applies = [this](auto *widget, const QString &label, auto signal) {
+        return PanelCensus::wire(widget, kLine, label, signal, this, [this] {
+            if (!updating())
+                apply();
+        });
+    };
+    const auto appliesOnChoice = [&applies](QComboBox *box, const QString &label) {
+        return applies(box, label, &QComboBox::currentIndexChanged);
+    };
+    const auto appliesOnValue = [&applies](QDoubleSpinBox *box, const QString &label) {
+        return applies(box, label, &QDoubleSpinBox::valueChanged);
+    };
+
     m_width = new QComboBox(this);
-    m_width->setObjectName(QStringLiteral("panel:line:Width"));
     m_width->setEditable(true);
     // "Hairline" is a width: the thinnest the device can draw, which is not
     // the same as a very small number of points and is not zero.
@@ -1021,9 +1106,16 @@ void LinePanel::build()
     for (double w : {0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0})
         m_width->addItem(QStringLiteral("%1 pt").arg(w));
     layout->addWidget(labelled(this, QStringLiteral("Width"), m_width));
+    appliesOnChoice(m_width, QStringLiteral("Width"));
+    // The editable combo's own line edit stays unnamed: it is a child of the
+    // widget that carries the Width name, and a second widget under that name
+    // would be a second claim for one control.
+    connect(m_width->lineEdit(), &QLineEdit::editingFinished, this, [this] {
+        if (!updating())
+            apply();
+    });
 
     m_style = new QComboBox(this);
-    m_style->setObjectName(QStringLiteral("panel:line:Style"));
     for (Ink::LineStyle style : {Ink::LineStyle::None, Ink::LineStyle::Single,
                                  Ink::LineStyle::Calligraphic, Ink::LineStyle::Dash,
                                  Ink::LineStyle::DashLong, Ink::LineStyle::DashDot,
@@ -1033,9 +1125,9 @@ void LinePanel::build()
         m_style->addItem(Ink::lineStyleName(style), int(style));
     m_style->setCurrentIndex(1);
     layout->addWidget(labelled(this, QStringLiteral("Style"), m_style));
+    appliesOnChoice(m_style, QStringLiteral("Style"));
 
     m_dash = new QListWidget(this);
-    m_dash->setObjectName(QStringLiteral("panel:line:Dash Pattern"));
     m_dash->setViewMode(QListView::IconMode);
     m_dash->setFlow(QListView::LeftToRight);
     m_dash->setIconSize(QSize(44, 12));
@@ -1061,82 +1153,66 @@ void LinePanel::build()
         item->setData(Qt::UserRole, int(style));
     }
     layout->addWidget(m_dash);
-    connect(m_dash, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        const int at = m_style->findData(item->data(Qt::UserRole).toInt());
-        if (at >= 0)
-            m_style->setCurrentIndex(at);
-    });
+    PanelCensus::wire(m_dash, kLine, QStringLiteral("Dash Pattern"),
+                      &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+                          const int at = m_style->findData(item->data(Qt::UserRole).toInt());
+                          if (at >= 0)
+                              m_style->setCurrentIndex(at);
+                      });
 
-    auto *caps = new QHBoxLayout;
-    caps->setSpacing(2);
+    // §11.3's Cap, Join and Alignment are each one control built as a run of
+    // three exclusive toggles. The run is made exclusive *before* it is wired,
+    // and that order is the behaviour rather than a tidiness: `strokeFromFields`
+    // reads which button is checked, so `apply()` has to run after the click has
+    // settled the run and not in the middle of it.
+    const auto buttonRun = [this, &layout](QToolButton **into, const char *const *names,
+                                           const char *const *icons, const QLatin1String &run,
+                                           int checked) {
+        auto *row = new QHBoxLayout;
+        row->setSpacing(2);
+        for (int i = 0; i < 3; ++i) {
+            into[i] = panelButton(this, QString::fromLatin1(names[i]),
+                                  QString::fromLatin1(icons[i]), true, run);
+            row->addWidget(into[i]);
+        }
+        into[checked]->setChecked(true);
+        makeExclusive(into, 3);
+        for (int i = 0; i < 3; ++i) {
+            PanelCensus::wire(into[i], kLine,
+                              PanelCensus::part(run, QString::fromLatin1(names[i])),
+                              &QToolButton::clicked, this, [this] {
+                                  if (!updating())
+                                      apply();
+                              });
+        }
+        row->addStretch(1);
+        auto *holder = new QWidget(this);
+        holder->setLayout(row);
+        layout->addWidget(labelled(this, run, holder));
+    };
+
     static const char *const capNames[] = {"Butt", "Round", "Square"};
     static const char *const capIcons[] = {"mode-cap-butt", "mode-cap-round",
                                            "mode-cap-square"};
-    for (int i = 0; i < 3; ++i) {
-        m_cap[i] = panelButton(this, QStringLiteral("line"),
-                               QString::fromLatin1(capNames[i]),
-                               QString::fromLatin1(capIcons[i]), true,
-                               QStringLiteral("Cap"));
-        caps->addWidget(m_cap[i]);
-    }
-    m_cap[0]->setChecked(true);
-    makeExclusive(m_cap, 3);
-    caps->addStretch(1);
-    layout->addWidget(labelled(this, QStringLiteral("Cap"), [&] {
-        auto *holder = new QWidget(this);
-        holder->setLayout(caps);
-        return holder;
-    }()));
+    buttonRun(m_cap, capNames, capIcons, kCap, 0);
 
-    auto *joins = new QHBoxLayout;
-    joins->setSpacing(2);
     static const char *const joinNames[] = {"Mitre", "Round", "Bevel"};
     static const char *const joinIcons[] = {"mode-join-mitre", "mode-join-round",
                                             "mode-join-bevel"};
-    for (int i = 0; i < 3; ++i) {
-        m_join[i] = panelButton(this, QStringLiteral("line"),
-                                QString::fromLatin1(joinNames[i]),
-                                QString::fromLatin1(joinIcons[i]), true,
-                                QStringLiteral("Join"));
-        joins->addWidget(m_join[i]);
-    }
-    m_join[0]->setChecked(true);
-    makeExclusive(m_join, 3);
-    joins->addStretch(1);
-    layout->addWidget(labelled(this, QStringLiteral("Join"), [&] {
-        auto *holder = new QWidget(this);
-        holder->setLayout(joins);
-        return holder;
-    }()));
+    buttonRun(m_join, joinNames, joinIcons, kJoin, 0);
 
-    m_mitre = numberBox(this, QStringLiteral("panel:line:Mitre Limit"), 1, 20);
+    m_mitre = numberBox(this, 1, 20);
     m_mitre->setValue(4);
     layout->addWidget(labelled(this, QStringLiteral("Mitre Limit"), m_mitre));
+    appliesOnValue(m_mitre, QStringLiteral("Mitre Limit"));
 
-    auto *alignments = new QHBoxLayout;
-    alignments->setSpacing(2);
     static const char *const alignNames[] = {"Inside", "Centre", "Outside"};
     static const char *const alignIcons[] = {"mode-stroke-inside", "mode-stroke-centre",
                                              "mode-stroke-outside"};
-    for (int i = 0; i < 3; ++i) {
-        m_alignment[i] = panelButton(this, QStringLiteral("line"),
-                                     QString::fromLatin1(alignNames[i]),
-                                     QString::fromLatin1(alignIcons[i]), true,
-                                     QStringLiteral("Alignment"));
-        alignments->addWidget(m_alignment[i]);
-    }
-    m_alignment[1]->setChecked(true);
-    makeExclusive(m_alignment, 3);
-    alignments->addStretch(1);
-    layout->addWidget(labelled(this, QStringLiteral("Alignment"), [&] {
-        auto *holder = new QWidget(this);
-        holder->setLayout(alignments);
-        return holder;
-    }()));
+    buttonRun(m_alignment, alignNames, alignIcons, kAlignment, 1);
 
-    const auto endingBox = [this](const QString &name) {
+    const auto endingBox = [this] {
         auto *box = new QComboBox(this);
-        box->setObjectName(QStringLiteral("panel:line:%1").arg(name));
         for (Ink::Ending ending : Ink::allEndings()) {
             QPixmap pixmap(32, 16);
             pixmap.fill(Qt::transparent);
@@ -1152,59 +1228,36 @@ void LinePanel::build()
         }
         return box;
     };
-    m_startEnding = endingBox(QStringLiteral("Start End"));
-    m_endEnding = endingBox(QStringLiteral("End End"));
+    m_startEnding = endingBox();
+    m_endEnding = endingBox();
     layout->addWidget(labelled(this, QStringLiteral("Start End"), m_startEnding));
     layout->addWidget(labelled(this, QStringLiteral("End End"), m_endEnding));
+    appliesOnChoice(m_startEnding, QStringLiteral("Start End"));
+    appliesOnChoice(m_endEnding, QStringLiteral("End End"));
 
-    m_endScale = numberBox(this, QStringLiteral("panel:line:End Scale"), 10, 400,
-                           QStringLiteral("%"));
+    m_endScale = numberBox(this, 10, 400, QStringLiteral("%"));
     m_endScale->setValue(100);
     layout->addWidget(labelled(this, QStringLiteral("End Scale"), m_endScale));
+    appliesOnValue(m_endScale, QStringLiteral("End Scale"));
 
-    m_calligraphic = numberBox(this, QStringLiteral("panel:line:Calligraphic Angle"), 0, 180);
+    m_calligraphic = numberBox(this, 0, 180);
     m_calligraphic->setValue(45);
     layout->addWidget(labelled(this, QStringLiteral("Calligraphic Angle"), m_calligraphic));
+    appliesOnValue(m_calligraphic, QStringLiteral("Calligraphic Angle"));
 
     m_border = new QComboBox(this);
-    m_border->setObjectName(QStringLiteral("panel:line:Border"));
     m_border->addItem(QStringLiteral("None"), QString());
     for (const Pic::Texture &t : Pic::borderTextures())
         m_border->addItem(t.name, t.key);
     layout->addWidget(labelled(this, QStringLiteral("Border"), m_border));
+    appliesOnChoice(m_border, QStringLiteral("Border"));
 
-    m_borderWidth = numberBox(this, QStringLiteral("panel:line:Border Width"), 0, 200,
-                              QStringLiteral(" pt"));
+    m_borderWidth = numberBox(this, 0, 200, QStringLiteral(" pt"));
     m_borderWidth->setValue(12);
     layout->addWidget(labelled(this, QStringLiteral("Border Width"), m_borderWidth));
+    appliesOnValue(m_borderWidth, QStringLiteral("Border Width"));
 
     layout->addStretch(1);
-
-    // Every control applies at once. A panel of line properties in front of a
-    // selected object with an Apply button would be a form; this is a panel.
-    const auto wire = [this](QWidget *w) {
-        if (auto *box = qobject_cast<QComboBox *>(w))
-            connect(box, &QComboBox::currentIndexChanged, this, [this] {
-                if (!updating())
-                    apply();
-            });
-        if (auto *spin = qobject_cast<QDoubleSpinBox *>(w))
-            connect(spin, &QDoubleSpinBox::valueChanged, this, [this] {
-                if (!updating())
-                    apply();
-            });
-        if (auto *button = qobject_cast<QToolButton *>(w))
-            connect(button, &QToolButton::clicked, this, [this] {
-                if (!updating())
-                    apply();
-            });
-    };
-    for (QWidget *w : findChildren<QWidget *>())
-        wire(w);
-    connect(m_width->lineEdit(), &QLineEdit::editingFinished, this, [this] {
-        if (!updating())
-            apply();
-    });
 }
 
 Ink::Stroke LinePanel::strokeFromFields(const Ink::Stroke &base) const
@@ -1345,16 +1398,21 @@ void InkTransparencyPanel::build()
     kinds->setSpacing(2);
     static const char *const names[] = {"None", "Solid", "Gradient", "Bitmap"};
     for (int i = 0; i < 4; ++i) {
-        m_kind[i] = panelButton(this, QStringLiteral("transparency"),
-                                QString::fromLatin1(names[i]), QString(), true,
-                                QStringLiteral("Type"));
+        // Two of these four shared a name with a control of this panel before
+        // the census: the Gradient and Bitmap *buttons* were
+        // `panel:transparency:Gradient` and `:Bitmap`, and so were the gallery
+        // and the grid below, which only `findChild<QListWidget *>` told apart.
+        // As parts of Type they are distinct from both (JAN-632).
+        m_kind[i] = panelButton(this, QString::fromLatin1(names[i]), QString(), true, kType);
         m_kind[i]->setText(QString::fromLatin1(names[i]).left(1));
         kinds->addWidget(m_kind[i]);
-        connect(m_kind[i], &QToolButton::clicked, this, [this, i] {
-            m_shown = i;
-            if (!updating())
-                apply();
-        });
+        PanelCensus::wire(m_kind[i], kTransparency,
+                          PanelCensus::part(kType, QString::fromLatin1(names[i])),
+                          &QToolButton::clicked, this, [this, i] {
+                              m_shown = i;
+                              if (!updating())
+                                  apply();
+                          });
     }
     m_kind[0]->setChecked(true);
     makeExclusive(m_kind, 4);
@@ -1366,7 +1424,6 @@ void InkTransparencyPanel::build()
     }()));
 
     m_gradient = new QListWidget(this);
-    m_gradient->setObjectName(QStringLiteral("panel:transparency:Gradient"));
     m_gradient->setViewMode(QListView::IconMode);
     m_gradient->setFlow(QListView::LeftToRight);
     m_gradient->setWrapping(true);
@@ -1385,14 +1442,14 @@ void InkTransparencyPanel::build()
         item->setData(Qt::UserRole, int(type));
     }
     layout->addWidget(m_gradient);
-    connect(m_gradient, &QListWidget::itemClicked, this, [this] {
-        m_shown = 2;
-        m_kind[2]->setChecked(true);
-        apply();
-    });
+    PanelCensus::wire(m_gradient, kTransparency, QStringLiteral("Gradient"),
+                      &QListWidget::itemClicked, this, [this] {
+                          m_shown = 2;
+                          m_kind[2]->setChecked(true);
+                          apply();
+                      });
 
     m_bitmap = new QListWidget(this);
-    m_bitmap->setObjectName(QStringLiteral("panel:transparency:Bitmap"));
     m_bitmap->setViewMode(QListView::IconMode);
     m_bitmap->setFlow(QListView::LeftToRight);
     m_bitmap->setWrapping(true);
@@ -1405,14 +1462,14 @@ void InkTransparencyPanel::build()
         item->setData(Qt::UserRole, t.key);
     }
     layout->addWidget(m_bitmap);
-    connect(m_bitmap, &QListWidget::itemClicked, this, [this] {
-        m_shown = 3;
-        m_kind[3]->setChecked(true);
-        apply();
-    });
+    PanelCensus::wire(m_bitmap, kTransparency, QStringLiteral("Bitmap"),
+                      &QListWidget::itemClicked, this, [this] {
+                          m_shown = 3;
+                          m_kind[3]->setChecked(true);
+                          apply();
+                      });
 
     m_opacity = new QSlider(Qt::Horizontal, this);
-    m_opacity->setObjectName(QStringLiteral("panel:transparency:Opacity"));
     m_opacity->setRange(0, 100);
     m_opacity->setValue(100);
     m_opacityValue = new QLabel(QStringLiteral("100%"), this);
@@ -1424,24 +1481,28 @@ void InkTransparencyPanel::build()
         rowLayout->addWidget(m_opacityValue);
         layout->addWidget(labelled(this, QStringLiteral("Opacity"), row));
     }
-    connect(m_opacity, &QSlider::valueChanged, this, [this](int v) {
-        m_opacityValue->setText(QStringLiteral("%1%").arg(v));
-        if (!updating())
-            apply();
-    });
+    PanelCensus::wire(m_opacity, kTransparency, QStringLiteral("Opacity"),
+                      &QSlider::valueChanged, this, [this](int v) {
+                          m_opacityValue->setText(QStringLiteral("%1%").arg(v));
+                          if (!updating())
+                              apply();
+                      });
 
+    // §11.3 types Stops a `curve` and this build has the one end stop, which is
+    // a fidelity gap rather than a census one: the widget that is here is driven
+    // by the person and reaches the document, which is all this instrument
+    // claims of it.
     m_endOpacity = new QSlider(Qt::Horizontal, this);
-    m_endOpacity->setObjectName(QStringLiteral("panel:transparency:Stops"));
     m_endOpacity->setRange(0, 100);
     m_endOpacity->setValue(0);
     layout->addWidget(labelled(this, QStringLiteral("End Opacity"), m_endOpacity));
-    connect(m_endOpacity, &QSlider::valueChanged, this, [this] {
-        if (!updating())
-            apply();
-    });
+    PanelCensus::wire(m_endOpacity, kTransparency, QStringLiteral("Stops"),
+                      &QSlider::valueChanged, this, [this] {
+                          if (!updating())
+                              apply();
+                      });
 
     m_blend = new QComboBox(this);
-    m_blend->setObjectName(QStringLiteral("panel:transparency:Blend Mode"));
     for (Ink::BlendMode mode : {Ink::BlendMode::Normal, Ink::BlendMode::Multiply,
                                 Ink::BlendMode::Screen, Ink::BlendMode::Overlay,
                                 Ink::BlendMode::Darken, Ink::BlendMode::Lighten,
@@ -1450,23 +1511,25 @@ void InkTransparencyPanel::build()
                                 Ink::BlendMode::Luminosity})
         m_blend->addItem(Ink::blendModeName(mode), int(mode));
     layout->addWidget(labelled(this, QStringLiteral("Blend Mode"), m_blend));
-    connect(m_blend, &QComboBox::currentIndexChanged, this, [this] {
-        if (!updating())
-            apply();
-    });
+    PanelCensus::wire(m_blend, kTransparency, QStringLiteral("Blend Mode"),
+                      &QComboBox::currentIndexChanged, this, [this] {
+                          if (!updating())
+                              apply();
+                      });
 
     auto *buttons = new QHBoxLayout;
     buttons->setSpacing(2);
-    m_apply = panelButton(this, QStringLiteral("transparency"), QStringLiteral("Apply"),
-                          QStringLiteral("act-apply"));
-    m_remove = panelButton(this, QStringLiteral("transparency"), QStringLiteral("Remove"),
+    m_apply = panelButton(this, QStringLiteral("Apply"), QStringLiteral("act-apply"));
+    m_remove = panelButton(this, QStringLiteral("Remove"),
                            QStringLiteral("trans-remove-transparency"));
     buttons->addWidget(m_apply);
     buttons->addWidget(m_remove);
     buttons->addStretch(1);
     layout->addLayout(buttons);
-    connect(m_apply, &QToolButton::clicked, this, [this] { apply(); });
-    connect(m_remove, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_apply, kTransparency, QStringLiteral("Apply"),
+                      &QToolButton::clicked, this, [this] { apply(); });
+    PanelCensus::wire(m_remove, kTransparency, QStringLiteral("Remove"),
+                      &QToolButton::clicked, this, [this] {
         m_shown = 0;
         m_kind[0]->setChecked(true);
         const QStringList ids = selection();
@@ -1593,21 +1656,22 @@ void StylesPanel::build()
     layout->setSpacing(pad());
 
     m_category = new QComboBox(this);
-    m_category->setObjectName(QStringLiteral("panel:styles:Category"));
     m_category->addItem(QStringLiteral("All"), QString());
     for (const QString &category : Doc::presetStyleCategories())
         m_category->addItem(category, category);
     layout->addWidget(labelled(this, QStringLiteral("Category"), m_category));
-    connect(m_category, &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
+    PanelCensus::wire(m_category, kStyles, kCategory, &QComboBox::currentIndexChanged, this,
+                      [this] { fillGrid(); });
 
+    // Not Images' Filter (JAN-658): this one is connected to `textChanged`, so
+    // typing in it refills the gallery as it is typed.
     m_filter = new QLineEdit(this);
-    m_filter->setObjectName(QStringLiteral("panel:styles:Filter"));
     m_filter->setPlaceholderText(QStringLiteral("Filter"));
     layout->addWidget(m_filter);
-    connect(m_filter, &QLineEdit::textChanged, this, [this] { fillGrid(); });
+    PanelCensus::wire(m_filter, kStyles, QStringLiteral("Filter"), &QLineEdit::textChanged,
+                      this, [this] { fillGrid(); });
 
     m_styles = new QListWidget(this);
-    m_styles->setObjectName(QStringLiteral("panel:styles:Styles"));
     m_styles->setViewMode(QListView::IconMode);
     m_styles->setFlow(QListView::LeftToRight);
     m_styles->setWrapping(true);
@@ -1616,7 +1680,8 @@ void StylesPanel::build()
     layout->addWidget(m_styles, 1);
     // One click applies, as the guide says: "Click a style thumbnail to apply
     // it to the selected object(s)" (`X5` p. 215).
-    connect(m_styles, &QListWidget::itemClicked, this, [this] {
+    PanelCensus::wire(m_styles, kStyles, QStringLiteral("Styles"), &QListWidget::itemClicked,
+                      this, [this] {
         const QString name = selectedStyle();
         const QStringList ids = selection();
         if (name.isEmpty() || ids.isEmpty() || !m_publication)
@@ -1635,16 +1700,14 @@ void StylesPanel::build()
 
     auto *buttons = new QGridLayout;
     buttons->setSpacing(2);
-    m_apply = panelButton(this, QStringLiteral("styles"), QStringLiteral("Apply"),
-                          QStringLiteral("act-apply"));
-    m_save = panelButton(this, QStringLiteral("styles"),
-                         QStringLiteral("Save Current as Style"),
+    m_apply = panelButton(this, QStringLiteral("Apply"), QStringLiteral("act-apply"));
+    m_save = panelButton(this, QStringLiteral("Save Current as Style"),
                          QStringLiteral("act-save-style"));
-    m_update = panelButton(this, QStringLiteral("styles"), QStringLiteral("Update Style"),
+    m_update = panelButton(this, QStringLiteral("Update Style"),
                            QStringLiteral("act-update-style"));
-    m_delete = panelButton(this, QStringLiteral("styles"), QStringLiteral("Delete Style"),
+    m_delete = panelButton(this, QStringLiteral("Delete Style"),
                            QStringLiteral("act-delete"));
-    m_clear = panelButton(this, QStringLiteral("styles"), QStringLiteral("Clear Style"),
+    m_clear = panelButton(this, QStringLiteral("Clear Style"),
                           QStringLiteral("act-clear-style"));
     buttons->addWidget(m_apply, 0, 0);
     buttons->addWidget(m_save, 0, 1);
@@ -1653,12 +1716,16 @@ void StylesPanel::build()
     buttons->addWidget(m_clear, 1, 1);
     layout->addLayout(buttons);
 
-    connect(m_apply, &QToolButton::clicked, this, [this] {
-        if (QListWidgetItem *item = m_styles->currentItem())
-            Q_EMIT m_styles->itemClicked(item);
-    });
-    connect(m_save, &QToolButton::clicked, this, [this] { Q_EMIT saveStyleRequested(); });
-    connect(m_update, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_apply, kStyles, QStringLiteral("Apply"), &QToolButton::clicked, this,
+                      [this] {
+                          if (QListWidgetItem *item = m_styles->currentItem())
+                              Q_EMIT m_styles->itemClicked(item);
+                      });
+    PanelCensus::wire(m_save, kStyles, QStringLiteral("Save Current as Style"),
+                      &QToolButton::clicked, this,
+                      [this] { Q_EMIT saveStyleRequested(); });
+    PanelCensus::wire(m_update, kStyles, QStringLiteral("Update Style"),
+                      &QToolButton::clicked, this, [this] {
         // Update Style: take the selected object's appearance into the style
         // it is using, which repaints every other object using it.
         const QStringList ids = selection();
@@ -1674,7 +1741,8 @@ void StylesPanel::build()
             return m_publication->saveObjectStyle(name, ids.first(), category);
         });
     });
-    connect(m_delete, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_delete, kStyles, QStringLiteral("Delete Style"),
+                      &QToolButton::clicked, this, [this] {
         const QString name = selectedStyle();
         if (name.isEmpty() || !m_publication)
             return;
@@ -1682,7 +1750,8 @@ void StylesPanel::build()
             [this, &name] { return m_publication->removeObjectStyle(name); });
         fillGrid();
     });
-    connect(m_clear, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_clear, kStyles, QStringLiteral("Clear Style"), &QToolButton::clicked,
+                      this, [this] {
         const QStringList ids = selection();
         if (ids.isEmpty() || !m_publication)
             return;
@@ -1805,7 +1874,6 @@ void SchemesPanel::build()
     layout->setSpacing(pad());
 
     m_schemes = new QListWidget(this);
-    m_schemes->setObjectName(QStringLiteral("panel:schemes:Schemes"));
     m_schemes->setViewMode(QListView::IconMode);
     m_schemes->setFlow(QListView::LeftToRight);
     m_schemes->setWrapping(true);
@@ -1815,7 +1883,8 @@ void SchemesPanel::build()
     // One click applies the scheme, which is `X9` p. 98's whole point: "Click
     // a different colour scheme sample. Objects in the publication that have
     // been assigned one of the colour scheme numbers are updated."
-    connect(m_schemes, &QListWidget::itemClicked, this, [this] {
+    PanelCensus::wire(m_schemes, kSchemes, QStringLiteral("Schemes"),
+                      &QListWidget::itemClicked, this, [this] {
         const Ink::Scheme scheme = selectedScheme();
         if (scheme.isEmpty() || !m_publication)
             return;
@@ -1828,36 +1897,38 @@ void SchemesPanel::build()
     });
 
     m_current = new QLabel(this);
-    m_current->setObjectName(QStringLiteral("panel:schemes:Current Scheme"));
+    // §11.3 types this one `label`: `refresh()` writes the scheme's name into
+    // it, or "No colour scheme" where there is none.
+    PanelCensus::claimShows(m_current, kSchemes, QStringLiteral("Current Scheme"),
+                            QStringLiteral("shown by refresh() from Publication::scheme()"));
     layout->addWidget(m_current);
 
     auto *numbers = new QGridLayout;
     numbers->setSpacing(2);
     for (int i = 0; i < Ink::Scheme::Slots; ++i) {
         const int number = i + 1;
-        m_slot[i] = panelButton(this, QStringLiteral("schemes"),
-                                QStringLiteral("Scheme Colour %1").arg(number), QString());
+        m_slot[i] = panelButton(this, QStringLiteral("Scheme Colour %1").arg(number),
+                                QString());
         numbers->addWidget(new QLabel(QString::number(number), this), 0, i * 2);
         numbers->addWidget(m_slot[i], 0, i * 2 + 1);
         // Clicking a slot applies that *number* to the selection, which is
-        // how a scheme is extended to a new object (`X9` p. 100).
-        connect(m_slot[i], &QToolButton::clicked, this,
-                [this, number] { applyColour(Ink::Colour::schemeSlot(number)); });
+        // how a scheme is extended to a new object (`X9` p. 100). The five are
+        // §11.3's one Scheme Colours control, so they are parts of it.
+        PanelCensus::wire(m_slot[i], kSchemes,
+                          PanelCensus::part(kSchemeColours, QString::number(number)),
+                          &QToolButton::clicked, this,
+                          [this, number] { applyColour(Ink::Colour::schemeSlot(number)); });
     }
     layout->addLayout(numbers);
 
     auto *buttons = new QGridLayout;
     buttons->setSpacing(2);
-    m_apply = panelButton(this, QStringLiteral("schemes"), QStringLiteral("Apply"),
-                          QStringLiteral("act-apply"));
-    m_new = panelButton(this, QStringLiteral("schemes"), QStringLiteral("New Scheme"),
-                        QStringLiteral("act-new"));
-    m_edit = panelButton(this, QStringLiteral("schemes"), QStringLiteral("Edit Scheme"),
-                         QStringLiteral("act-edit"));
-    m_delete = panelButton(this, QStringLiteral("schemes"), QStringLiteral("Delete Scheme"),
+    m_apply = panelButton(this, QStringLiteral("Apply"), QStringLiteral("act-apply"));
+    m_new = panelButton(this, QStringLiteral("New Scheme"), QStringLiteral("act-new"));
+    m_edit = panelButton(this, QStringLiteral("Edit Scheme"), QStringLiteral("act-edit"));
+    m_delete = panelButton(this, QStringLiteral("Delete Scheme"),
                            QStringLiteral("act-delete"));
-    m_applyFromScratch = panelButton(this, QStringLiteral("schemes"),
-                                     QStringLiteral("Apply to From-Scratch Publication"),
+    m_applyFromScratch = panelButton(this, QStringLiteral("Apply to From-Scratch Publication"),
                                      QStringLiteral("act-apply-scheme"));
     buttons->addWidget(m_apply, 0, 0);
     buttons->addWidget(m_new, 0, 1);
@@ -1866,11 +1937,13 @@ void SchemesPanel::build()
     buttons->addWidget(m_applyFromScratch, 1, 1);
     layout->addLayout(buttons);
 
-    connect(m_apply, &QToolButton::clicked, this, [this] {
-        if (QListWidgetItem *item = m_schemes->currentItem())
-            Q_EMIT m_schemes->itemClicked(item);
-    });
-    connect(m_new, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_apply, kSchemes, QStringLiteral("Apply"), &QToolButton::clicked, this,
+                      [this] {
+                          if (QListWidgetItem *item = m_schemes->currentItem())
+                              Q_EMIT m_schemes->itemClicked(item);
+                      });
+    PanelCensus::wire(m_new, kSchemes, QStringLiteral("New Scheme"), &QToolButton::clicked,
+                      this, [this] {
         if (!m_publication)
             return;
         // A new scheme from a colour spread: the recipe over the hue of the
@@ -1888,8 +1961,10 @@ void SchemesPanel::build()
         });
         fillGrid();
     });
-    connect(m_edit, &QToolButton::clicked, this, [this] { Q_EMIT editSchemeRequested(); });
-    connect(m_delete, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_edit, kSchemes, QStringLiteral("Edit Scheme"), &QToolButton::clicked,
+                      this, [this] { Q_EMIT editSchemeRequested(); });
+    PanelCensus::wire(m_delete, kSchemes, QStringLiteral("Delete Scheme"),
+                      &QToolButton::clicked, this, [this] {
         if (!m_publication)
             return;
         run(QStringLiteral("Delete Colour Scheme"), [this] {
@@ -1900,7 +1975,9 @@ void SchemesPanel::build()
         });
         fillGrid();
     });
-    connect(m_applyFromScratch, &QToolButton::clicked, this, [this] {
+    PanelCensus::wire(m_applyFromScratch, kSchemes,
+                      QStringLiteral("Apply to From-Scratch Publication"),
+                      &QToolButton::clicked, this, [this] {
         if (!m_publication)
             return;
         const Ink::Scheme scheme = selectedScheme().isEmpty() ? m_publication->scheme()

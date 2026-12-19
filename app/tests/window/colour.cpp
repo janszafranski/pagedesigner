@@ -324,8 +324,16 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     // --- Colour: the model, the channels and the target ---
     showPanel(QStringLiteral("colour"));
     auto *model = w.findChild<QComboBox *>(QStringLiteral("panel:colour:Model"));
-    auto *cyan = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:channel1"));
+    auto *cyan = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:Channels:Channel 1"));
     QVERIFY(model && cyan);
+    // This line looks as though it proves the Model drop-down works, and does
+    // not: CMYK is already the panel's default, so setting it changes nothing
+    // and the three assertions below would hold with the drop-down connected to
+    // nothing — which is what the census found it is (JAN-805). Picking any
+    // *other* model leaves the channel rows labelled, counted and ranged for
+    // this one while `fromFields()` reads them as the new one. Proving the
+    // drop-down belongs to that card, whose case has to start from a model the
+    // panel is not already on.
     model->setCurrentIndex(model->findData(int(Ink::Space::Cmyk)));
     cyan->setValue(60);
     QApplication::processEvents();
@@ -334,7 +342,7 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     QCOMPARE(fill.cyan(), 0.6);
 
     // The Line target sends the next colour to the line instead.
-    auto *lineTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Line"));
+    auto *lineTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Line"));
     QVERIFY(lineTarget);
     lineTarget->click();
     QApplication::processEvents();
@@ -394,7 +402,7 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
 
     // --- Swatches: one click applies ---
     showPanel(QStringLiteral("swatches"));
-    auto *fillTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Fill"));
+    auto *fillTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Fill"));
     QVERIFY(fillTarget);
     fillTarget->click();
     auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
@@ -468,7 +476,7 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     QVERIFY(!w.publication()->scheme().isEmpty());
     // And a slot button assigns that *number* to the selection, which is how
     // a scheme reaches a new object (`X9` p. 100).
-    auto *slot2 = w.findChild<QToolButton *>(QStringLiteral("panel:schemes:Scheme Colour 2"));
+    auto *slot2 = w.findChild<QToolButton *>(QStringLiteral("panel:schemes:Scheme Colours:2"));
     QVERIFY(slot2);
     slot2->click();
     QApplication::processEvents();
