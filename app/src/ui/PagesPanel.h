@@ -75,6 +75,9 @@ private:
 
     QListWidget *m_masters = nullptr;
     QListWidget *m_pages = nullptr;
+    // §11.3's right-click menu, built here rather than by Qt so it can be told
+    // to show its item's hover hint (JAN-770).
+    QMenu *m_pagesMenu = nullptr;
     QComboBox *m_assign = nullptr;
     QComboBox *m_thumbnailSize = nullptr;
     /** True while refresh() is rewriting the strips, so the signals it

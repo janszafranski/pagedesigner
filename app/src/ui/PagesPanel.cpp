@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QMetaObject>
 #include <QPainter>
 #include <QSignalBlocker>
@@ -82,14 +83,36 @@ void PagesPanel::build()
     m_pages->setDefaultDropAction(Qt::MoveAction);
     // Right-click a page for Page Properties — the Python PAGEdesigner's
     // Format ▸ Page Properties…, which is where a page is renamed. The strip is
-    // where the name is shown, so it is where the name is edited; Qt builds the
-    // menu from the widget's own actions.
-    m_pages->setContextMenuPolicy(Qt::ActionsContextMenu);
+    // where the name is shown, so it is where the name is edited.
+    //
+    // `CustomContextMenu` and a menu built here, where this was
+    // `ActionsContextMenu` and Qt built one from the widget's own actions
+    // (JAN-770). The policy reads as the tidier of the two and cannot carry a
+    // hover hint: Qt makes that menu inside `QWidget::event()` and throws it
+    // away again, so there is no `QMenu` for anyone to call
+    // `setToolTipsVisible(true)` on — and with that flag unset the item's
+    // sentence is discarded unread, however carefully it is written. The one
+    // right-click menu in this window was therefore the one surface JAN-724's
+    // work could not reach even in principle. The action is still the widget's,
+    // so the keyboard Menu key and anything else that reads `actions()` behave
+    // as they did.
+    m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
     auto *properties = new QAction(QStringLiteral("Page Properties…"), m_pages);
     properties->setObjectName(QStringLiteral("panel:pages:pageProperties"));
+    properties->setToolTip(Hints::forMenu(QStringLiteral("panel:pages:pageProperties"),
+                                          properties->text()));
     connect(properties, &QAction::triggered, this,
             [this] { Q_EMIT pagePropertiesRequested(); });
     m_pages->addAction(properties);
+    m_pagesMenu = new QMenu(m_pages);
+    m_pagesMenu->setObjectName(QStringLiteral("panel:pages:contextMenu"));
+    Hints::showOnHover(m_pagesMenu);
+    m_pagesMenu->addAction(properties);
+    connect(m_pages, &QListWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        // `popup`, not `exec`: an `exec` is a nested event loop, and under the
+        // offscreen platform the suite runs there is nobody to dismiss one.
+        m_pagesMenu->popup(m_pages->mapToGlobal(at));
+    });
 
     // The specification's divider between the two strips.
     auto *split = new QSplitter(Qt::Vertical, this);

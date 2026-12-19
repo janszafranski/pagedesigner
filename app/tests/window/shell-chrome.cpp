@@ -8,11 +8,15 @@
 #include <QAbstractItemView>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
+#include <QContextMenuEvent>
 #include <QHelpEvent>
 #include <QImage>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
+#include <QScrollBar>
 #include <QToolTip>
 
 #include <functional>
@@ -1192,10 +1196,12 @@ class WindowMenuHintRow : public WindowTest
 
 private Q_SLOTS:
     void everyMenuItemSaysWhatItDoesAndQtWillShowIt();
+    void everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt();
     void aMenuHintActuallyAppearsWhenThePointerRestsOnTheItem();
+    void aContextMenuHintAppearsWhenThePointerRestsOnTheItem();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WindowMenuHintRow, "shell-chrome/WindowMenuHintRow", 191, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowMenuHintRow, "shell-chrome/WindowMenuHintRow", 191, 4);
 
 namespace {
 
@@ -1327,6 +1333,372 @@ void WindowMenuHintRow::everyMenuItemSaysWhatItDoesAndQtWillShowIt()
                                 .arg(checked)));
 }
 
+namespace {
+
+using MenuVisit = std::function<void(QAction *, const QString &, QMenu *)>;
+
+/** Walk one menu and its submenus, visiting every action once. The path is what
+ *  a failure names the item by, so it says *Crop ▸ Remove Crop* and not
+ *  "Remove Crop", of which there could be several. A submenu's own handle is
+ *  visited too: it is a thing the pointer rests on. */
+void walkOneMenu(QMenu *menu, const QString &prefix, const MenuVisit &visit)
+{
+    const QList<QAction *> actions = menu->actions();
+    for (QAction *a : actions) {
+        if (a->isSeparator())
+            continue;
+        const QString path = QStringLiteral("%1 ▸ %2").arg(prefix, a->text());
+        visit(a, path, menu);
+        if (QMenu *sub = a->menu())
+            walkOneMenu(sub, path, visit);
+    }
+}
+
+/** True when @a menu belongs to §4's own tree.
+ *
+ *  Walked by parent rather than asked of the menu, because a submenu's owner is
+ *  the menu above it: File ▸ Import ▸ Picture… is QMenu → QMenu → QMenuBar,
+ *  where a toolbar button's menu is QMenu → QToolButton and stops there. */
+bool onTheMenuBar(QMenu *menu)
+{
+    for (QWidget *p = menu->parentWidget(); p; p = p->parentWidget()) {
+        if (qobject_cast<QMenuBar *>(p))
+            return true;
+        if (!qobject_cast<QMenu *>(p))
+            return false;
+    }
+    return false;
+}
+
+/** True when @a menu is one Qt built for itself rather than one of ours.
+ *
+ *  A QScrollBar's "Scroll here / Page up / Top" menu and a QLineEdit's
+ *  cut/copy/paste menu are Qt's, and they are parented into our tree wherever
+ *  one of those widgets is — items the suite would otherwise demand authored
+ *  sentences for, in a file that cannot reach them and a language Qt has
+ *  already translated them into.
+ *
+ *  Named rather than guessed at by widget class: Qt gives every internal object
+ *  a `qt_` objectName, where the set of Qt widgets that answer a right-click
+ *  with a menu of their own is not a list a test can keep — QScrollBar is not a
+ *  QAbstractScrollArea, and finding that out one class at a time is a game with
+ *  no last move. */
+bool isQtsOwnMenu(QMenu *menu)
+{
+    return menu->objectName().startsWith(QLatin1String("qt_"));
+}
+
+/** Name the thing a menu hangs off, so a failure says where to look and not
+ *  only what was wrong. "Crop ▸ Remove Crop" is a place; "Remove Crop" on its
+ *  own is a grep.
+ *
+ *  The specification label first, because that is what the author of a hint
+ *  row types and what `Hints::forMenuItem()` keys on — these buttons carry it
+ *  as a property because `Hints::seat()` put it there. */
+QString menuOrigin(QMenu *menu)
+{
+    if (!menu->objectName().isEmpty())
+        return menu->objectName();
+    QWidget *owner = menu->parentWidget();
+    if (!owner)
+        return QStringLiteral("(menu with no owner)");
+    const QString label = owner->property(Hints::labelProperty()).toString();
+    if (!label.isEmpty())
+        return label;
+    if (!owner->objectName().isEmpty())
+        return owner->objectName();
+    return QString::fromLatin1(owner->metaObject()->className());
+}
+
+/** Right-click every widget under @a root that this window gave a context menu
+ *  to.
+ *
+ *  §11.3's page strip is the only one today, and a list of the widgets that
+ *  have one would be the thing that goes stale — so this goes by *policy*.
+ *  QWidget::event() turns a ContextMenu event into contextMenuEvent() or into
+ *  customContextMenuRequested() by itself, so one sent event covers both ways
+ *  of writing one and a context menu added to any widget in this window is
+ *  provoked without this being touched.
+ *
+ *  Qt's own editors are skipped where they have only the default policy, and
+ *  that is about *speed* and not about correctness: right-clicking every widget
+ *  in the window puts a popup through every line edit and spin box in it. What
+ *  those popups actually are is settled by isQtsOwnMenu() at the other end, so
+ *  this list being incomplete costs time and never a wrong answer. */
+void rightClickEverything(QWidget *root)
+{
+    const auto bringsQtsOwnMenu = [](QWidget *w) {
+        return qobject_cast<QLineEdit *>(w) || qobject_cast<QAbstractSpinBox *>(w)
+                || qobject_cast<QAbstractScrollArea *>(w) || qobject_cast<QScrollBar *>(w)
+                || qobject_cast<QMenu *>(w) || qobject_cast<QMenuBar *>(w);
+    };
+    const QList<QWidget *> all = root->findChildren<QWidget *>();
+    for (QWidget *w : all) {
+        const Qt::ContextMenuPolicy policy = w->contextMenuPolicy();
+        if (policy != Qt::DefaultContextMenu && policy != Qt::CustomContextMenu)
+            continue;
+        // CustomContextMenu is an opt-in whoever wrote the widget had to make,
+        // so it is this window's menu whatever the class — which is the whole
+        // reason §11.3's strip was moved onto it (JAN-770).
+        if (policy == Qt::DefaultContextMenu && bringsQtsOwnMenu(w))
+            continue;
+        const QPoint at = w->rect().center();
+        if (!w->rect().contains(at))
+            continue;
+        QContextMenuEvent e(QContextMenuEvent::Mouse, at, w->mapToGlobal(at));
+        QApplication::sendEvent(w, &e);
+    }
+}
+
+/** Visit every menu under @a root that is not on §4's bar, naming each by what
+ *  it hangs off. Returns the number of menus visited.
+ *
+ *  `aboutToShow` is fired first because a menu can exist and be empty until it
+ *  opens — Insert ▸ User Detail rebuilds itself there — and firing the signal
+ *  is the whole of what opening it does to its contents, without putting a
+ *  window on screen.
+ *
+ *  Menus parented into the window need nothing else: findChildren() reaches
+ *  them, which is why thirteen of the fourteen sites are covered here without
+ *  this naming any of them, and why the next one will be too. */
+int visitMenusOffTheBar(QWidget *root, const MenuVisit &visit)
+{
+    const QList<QMenu *> found = root->findChildren<QMenu *>();
+    for (QMenu *menu : found) {
+        if (!onTheMenuBar(menu) && !isQtsOwnMenu(menu))
+            QMetaObject::invokeMethod(menu, "aboutToShow");
+    }
+    int visited = 0;
+    // Re-read: aboutToShow is where some of these build their items, submenus
+    // included, and a submenu built just now was not in the list above.
+    const QList<QMenu *> again = root->findChildren<QMenu *>();
+    for (QMenu *menu : again) {
+        if (onTheMenuBar(menu) || isQtsOwnMenu(menu))
+            continue;
+        // A submenu is walked by its parent, under the path that reaches it.
+        if (qobject_cast<QMenu *>(menu->parentWidget()))
+            continue;
+        ++visited;
+        walkOneMenu(menu, menuOrigin(menu), visit);
+    }
+    return visited;
+}
+
+/** Shut anything the provoking put on screen. A menu left open holds the
+ *  pointer grab, and the next case inherits it. */
+void closeOpenMenus(QWidget *root)
+{
+    const QList<QMenu *> all = root->findChildren<QMenu *>();
+    for (QMenu *menu : all) {
+        if (menu->isVisible())
+            menu->close();
+    }
+    QApplication::processEvents();
+}
+
+/** Put every surface that owns a menu on screen, calling @a sweep with each one
+ *  up. §5's Attributes bar and the Tools rail are built by the constructor;
+ *  §9's context rows are built one at a time as the selection changes, and a
+ *  row's widgets are destroyed when the next row replaces it — so a single
+ *  sweep at the end would see only the last row's menus. */
+void buildEverySurface(MainWindow *w, const std::function<void()> &sweep)
+{
+    Doc::Publication *p = w->publication();
+    CanvasView *canvas = w->canvas();
+
+    const QString table = p->addTable(QRectF(40, 40, 300, 160), 4, 3);
+    const QString chart = p->addChart(QRectF(40, 240, 240, 160));
+    const QString calendar = p->addCalendar(QRectF(320, 240, 240, 200));
+    Content::Connector joined;
+    joined.kind = Content::ConnectorKind::Elbow;
+    joined.startObject = table;
+    joined.startPoint = 2;
+    joined.endObject = chart;
+    joined.endPoint = 0;
+    const QString link = p->addConnector(joined);
+
+    sweep(); // the constructor's own: the rail's flyouts and §5's bar
+
+    // Each tool's own context row, because §6's Zoom row carries Multi-page
+    // View and no selection ever puts that row up.
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator)
+            continue;
+        w->setTool(slot.id);
+        QApplication::processEvents();
+        sweep();
+    }
+    w->setTool(QStringLiteral("pointer"));
+    QApplication::processEvents();
+
+    for (const QString &id : {table, chart, calendar, link}) {
+        if (id.isEmpty())
+            continue;
+        canvas->setSelection({id});
+        QApplication::processEvents();
+        sweep();
+    }
+    // §9.13's Table row again, reached the other way — a cell of the calendar
+    // is a cell, so §8's rule hands the Table bar back with Insert Function and
+    // Cell Border on it.
+    if (!calendar.isEmpty()) {
+        canvas->setSelection({calendar});
+        canvas->setCellSelection(2, 2);
+        QApplication::processEvents();
+        sweep();
+    }
+    canvas->clearSelection();
+    QApplication::processEvents();
+}
+
+} // namespace
+
+void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
+{
+    // JAN-770, split off from JAN-724. That card did §4's menu *bar* and said
+    // so: the case above walks w.menuBar() and only that. But `new QMenu`
+    // appears at fourteen sites off the bar — §5's Fill, Transparency, Object
+    // Style, Crop and Warp dropdowns, §9's Cell Border, Insert Function,
+    // Legend, Layout, Event Types and Connector Type, §6's Multi-page View,
+    // the Tools rail's eight shape flyouts, and §11.3's right-click — and both
+    // of JAN-724's faults apply to each of them independently. A dropdown is
+    // hovered like any other menu.
+    //
+    // The hints were the small half. The guardrail is the point: with the walk
+    // stopping at the menu bar, the next dropdown added ships with nothing to
+    // show and a green suite, which is the state JAN-724 left behind.
+    Hints::resetGaps();
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QStringList bare;
+    QStringList wontShow;
+    QSet<QString> origins;
+    int checked = 0;
+    int menus = 0;
+
+    const MenuVisit check = [&](QAction *a, const QString &path, QMenu *in) {
+        ++checked;
+        origins.insert(path.section(QStringLiteral(" ▸ "), 0, 0));
+        if (!in->toolTipsVisible())
+            wontShow << path;
+        // QAction::toolTip() falls back to text(), and QMenu reads the stored
+        // one — so asking the action is not enough to know a hint was *set*.
+        // Equality with the text is therefore treated as unset, which catches
+        // the never-set case and a hint that only repeats the item in one rule.
+        const QString tip = a->toolTip();
+        if (tip.isEmpty() || tip.compare(a->text(), Qt::CaseInsensitive) == 0)
+            bare << path;
+    };
+
+    // Per surface, not once at the end: see buildEverySurface().
+    buildEverySurface(&w, [&] { menus += visitMenusOffTheBar(&w, check); });
+
+    // Then the one that has to be provoked, with every surface still up.
+    rightClickEverything(&w);
+    menus += visitMenusOffTheBar(&w, check);
+    closeOpenMenus(&w);
+
+    bare.removeDuplicates();
+    bare.sort();
+    wontShow.removeDuplicates();
+    wontShow.sort();
+
+    QVERIFY2(bare.isEmpty(),
+             qPrintable(QStringLiteral("%1 item(s) on menus that are not on the menu bar show "
+                                       "nothing but their own name on hover. Add a row to "
+                                       "data/control-hints.json under \"byMenuPath\", keyed "
+                                       "\"<owner> ▸ <item>\" as the printed path is — or "
+                                       "compose the hint where the label is the control's "
+                                       "value: %2")
+                                .arg(bare.size())
+                                .arg(bare.join(QStringLiteral("; ")))));
+    QVERIFY2(wontShow.isEmpty(),
+             qPrintable(QStringLiteral("%1 item(s) carry a hint in a menu that will not show "
+                                       "one — Hints::showOnHover(menu) is missing where that "
+                                       "menu is built: %2")
+                                .arg(wontShow.size())
+                                .arg(wontShow.join(QStringLiteral("; ")))));
+
+    const QStringList unhinted = Hints::unhintedMenuItems();
+    QVERIFY2(unhinted.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu item(s) were built with no authored hint. Add a "
+                                       "row to data/control-hints.json under \"byMenuPath\", "
+                                       "keyed by the path printed here: %2")
+                                .arg(unhinted.size())
+                                .arg(unhinted.join(QStringLiteral("; ")))));
+
+    // Everything above passes an empty sweep, so the sweep is asserted too —
+    // and named rather than counted. A floor on the number would be met by the
+    // wrong set: a surface that quietly stopped being built would be hidden by
+    // one that started, which is the failure this case exists to prevent.
+    // Equality in both directions, so the *next* menu off the bar fails here
+    // with a message saying to add it, instead of shipping unhinted under a
+    // green suite the way these fourteen did under JAN-724's.
+    const QStringList expected{
+        QStringLiteral("Cell Border"),          // §9.13 — the four border patterns
+        QStringLiteral("Connector Type"),       // §9.31 — straight, elbow, curved
+        QStringLiteral("Crop"),                 // §5 — the two crops and Remove Crop
+        QStringLiteral("Event Types"),          // §9.15 — the publication's own types
+        QStringLiteral("Fill"),                 // §5 — the fill dialog and the panel
+        QStringLiteral("Insert Function"),      // §9.13 — nine functions and More…
+        QStringLiteral("Layout"),               // §9.15 — month, week, year to view
+        QStringLiteral("Legend"),               // §9.14 — where the key sits
+        QStringLiteral("Multi-page View"),      // §6 — lifted off the View menu
+        QStringLiteral("Object Style"),         // §5 — the styles panel and saving
+        QStringLiteral("Transparency"),         // §5 — the dialog and the panel
+        QStringLiteral("Warp"),                 // §5 — §9.29's preset envelopes
+        QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
+        QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
+        // The rail's eight flyouts, one name each, because each is its own
+        // QMenu and the flag is a property of the object and not of the rail.
+        // Named by specification label rather than by `tool:<id>` objectName,
+        // because that is what menuOrigin() prefers and what a hint row is
+        // keyed on — the two disagree and the label is the useful one.
+        QStringLiteral("Artistic Text"),
+        QStringLiteral("Connector"),
+        QStringLiteral("Pencil"),
+        QStringLiteral("Picture Frame"),
+        QStringLiteral("Pointer"),
+        QStringLiteral("Smart Shapes"),
+        QStringLiteral("Square Crop"),
+        QStringLiteral("Table"),
+    };
+    QStringList reached(origins.cbegin(), origins.cend());
+    reached.sort();
+    QStringList missing;
+    for (const QString &name : expected) {
+        if (!origins.contains(name))
+            missing << name;
+    }
+    QVERIFY2(missing.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu(s) off the menu bar were not reached at all "
+                                       "(%2), so nothing above says anything about them. "
+                                       "Reached: %3")
+                                .arg(missing.size())
+                                .arg(missing.join(QStringLiteral(", ")))
+                                .arg(reached.join(QStringLiteral(", ")))));
+    QStringList added;
+    for (const QString &name : reached) {
+        if (!expected.contains(name))
+            added << name;
+    }
+    QVERIFY2(added.isEmpty(),
+             qPrintable(QStringLiteral("%1 menu(s) this case does not know about turned up off "
+                                       "the menu bar (%2). That is a new surface, and a welcome "
+                                       "one — add it to `expected` here so the next change "
+                                       "cannot take it away again silently")
+                                .arg(added.size())
+                                .arg(added.join(QStringLiteral(", ")))));
+    QVERIFY2(checked > 80,
+             qPrintable(QStringLiteral("only %1 item(s) over %2 menu visit(s) were checked, so "
+                                       "this proves nothing")
+                                .arg(checked)
+                                .arg(menus)));
+}
+
 void WindowMenuHintRow::aMenuHintActuallyAppearsWhenThePointerRestsOnTheItem()
 {
     // JAN-724 §4 asked for this specifically, and it was right to ask: "the
@@ -1406,6 +1778,94 @@ void WindowMenuHintRow::aMenuHintActuallyAppearsWhenThePointerRestsOnTheItem()
 
     QToolTip::hideText();
     file->close();
+}
+
+void WindowMenuHintRow::aContextMenuHintAppearsWhenThePointerRestsOnTheItem()
+{
+    // The case above it, for a menu that is *not* on §4's bar — and not a
+    // duplicate of it, because `toolTipsVisible` is a property of each QMenu
+    // object. Eleven menus on the bar carrying the flag says nothing whatever
+    // about the twelfth, which is the whole reason JAN-770 is a separate card
+    // from JAN-724.
+    //
+    // §11.3's page strip, specifically, because it is the one surface JAN-724
+    // could not have reached even in principle: it answered a right-click with
+    // `Qt::ActionsContextMenu`, which has Qt build the menu inside
+    // QWidget::event() and throw it away again, so there was no QMenu in
+    // existence for anyone to set the flag on. A pass here is the proof that
+    // moving it to `CustomContextMenu` actually bought the thing it was moved
+    // for, rather than only changing how the menu is written.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QMenu *menu = w.findChild<QMenu *>(QStringLiteral("panel:pages:contextMenu"));
+    QVERIFY2(menu, "the Pages panel built no context menu");
+    QVERIFY2(!menu->actions().isEmpty(), "the Pages panel's context menu is empty");
+
+    QAction *properties = menu->actions().first();
+    QCOMPARE(properties->objectName(), QStringLiteral("panel:pages:pageProperties"));
+    const QString expected = properties->toolTip();
+    QVERIFY2(!expected.isEmpty() && expected != properties->text(),
+             "Page Properties… carries no hint to show");
+
+    // Provoked the way a person provokes it, rather than by calling popup()
+    // here: the strip is on CustomContextMenu, so the menu opening at all is
+    // part of what this case is asserting.
+    // The strip is the menu's own parent, which is a sounder way to find it
+    // than an objectName the panel does not set.
+    auto *strip = qobject_cast<QListWidget *>(menu->parentWidget());
+    QVERIFY2(strip, "the Pages panel's context menu does not hang off the page strip");
+    QCOMPARE(strip->contextMenuPolicy(), Qt::CustomContextMenu);
+    // Sent to the **viewport** and not to the strip itself, which is measured
+    // rather than stylistic: QAbstractScrollArea::event() calls `ignore()` on a
+    // mouse-reason ContextMenu event and returns false, because the real one
+    // arrives at the viewport and is routed back up from there. Sent to the
+    // QListWidget this case saw no menu at all, with the policy set correctly
+    // and the handler connected — the same silence a missing connection gives.
+    QWidget *surface = strip->viewport();
+    QVERIFY(surface);
+    const QPoint at = surface->rect().center();
+    QContextMenuEvent request(QContextMenuEvent::Mouse, at, surface->mapToGlobal(at));
+    QApplication::sendEvent(surface, &request);
+    QVERIFY2(QTest::qWaitFor([menu] { return menu->isVisible(); }, 2000),
+             "right-clicking the page strip opened no menu");
+
+    const QRect item = menu->actionGeometry(properties);
+    QVERIFY(item.isValid());
+    QHelpEvent hover(QEvent::ToolTip, item.center(), menu->mapToGlobal(item.center()));
+    QApplication::sendEvent(menu, &hover);
+
+    QWidget *tip = nullptr;
+    const QList<QWidget *> tops = QApplication::topLevelWidgets();
+    for (QWidget *candidate : tops) {
+        if (candidate->isVisible() && candidate->inherits("QTipLabel"))
+            tip = candidate;
+    }
+    QVERIFY2(tip,
+             qPrintable(QStringLiteral("resting on the page strip's Page Properties… put no "
+                                       "tooltip window on screen. The hint is set (\"%1\"), so "
+                                       "this is Hints::showOnHover(menu) missing where "
+                                       "PagesPanel builds it, and not a missing hint")
+                                .arg(expected)));
+    QCOMPARE(QToolTip::text(), expected);
+
+    // The picture, as the menu-bar case writes one: this is the surface the
+    // card is about, so it is the one worth looking at.
+    const QRect frame = menu->geometry().united(tip->geometry());
+    QImage composed(frame.size(), QImage::Format_ARGB32_Premultiplied);
+    composed.fill(Qt::transparent);
+    {
+        QPainter painter(&composed);
+        painter.drawPixmap(menu->geometry().topLeft() - frame.topLeft(), menu->grab());
+        painter.drawPixmap(tip->geometry().topLeft() - frame.topLeft(), tip->grab());
+    }
+    const QString shot = QStringLiteral("%1/jan770-pd-context-menu-hint-on-hover.png")
+                                 .arg(QStringLiteral(PAGEDESIGNER_BINARY_DIR));
+    QVERIFY2(composed.save(shot), qPrintable(QStringLiteral("could not write %1").arg(shot)));
+
+    QToolTip::hideText();
+    menu->close();
 }
 
 #include "shell-chrome.moc"
