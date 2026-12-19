@@ -87,6 +87,17 @@ or whether the replacement it names has not landed. The last of those is the
 gaming this tool is against — archiving a record is exactly how a stranded
 card could be made to look clean — so it stays counted, and the note says why.
 
+Retirement needs a replacement, and some work has none: the board decides a
+branch will never land, in a repository it has parked or on a feature it has
+dropped. That is not a measurement and the audit cannot check it, so it is kept
+apart from everything that is. A record carrying `metadata.withdrawn` with a
+`reason` and a `decidedBy` reads `withdrawn`, stops voting, and is printed in
+full in its own section with the decision beside it — never folded into
+`landed`, and never silent. What stops that being the archive hole by another
+name is that it cannot buy a pass: like retirement, a card with nothing left
+but withdrawn rows is undetermined, because no record may vouch for itself
+(JAN-675).
+
 Board-wide and repo-agnostic: it reads the repository list from Paperclip and
 asks GitHub, so it never needs the project's own clone. It lives in this repo
 because this is where the agents work.
@@ -161,6 +172,12 @@ CLOSING_STATUSES = ("done",)
 # neither the stranded nor the undetermined set, because such a row neither
 # condemns its card nor vouches for it — see `retire_superseded`.
 RETIRED = "retired"
+
+# The verdict for work the board decided will not land at all. Ranked and
+# treated like `RETIRED` — neither for its card nor against it — but reached by
+# a decision rather than by a measurement, so it is reported separately and
+# says who decided; see `withdraw_not_landing`.
+WITHDRAWN = "withdrawn"
 
 # compare/<base>...<head> says the head is reachable from the base.
 ANCESTOR_STATES = ("identical", "behind")
@@ -1512,7 +1529,9 @@ def run_audit(issues: list[dict], workers: int) -> list[dict]:
     with ThreadPoolExecutor(max_workers=workers) as pool:
         rows = list(pool.map(lambda job: audit_work_product(*job), jobs))
 
-    retire_superseded(rows, {wp.get("id"): wp for wps in products for wp in wps})
+    wps = {wp.get("id"): wp for wps in products for wp in wps}
+    retire_superseded(rows, wps)
+    withdraw_not_landing(rows, wps)
     return rows
 
 
@@ -1617,13 +1636,92 @@ def retirement_shortfall(row: dict, meta: dict, siblings: dict) -> str:
     )
 
 
+# The fields a withdrawal has to carry. `reason` because a row that stops
+# counting has to say what it was traded for, and `decidedBy` because the
+# clearance is somebody's decision rather than a measurement — so the record
+# names whom a reader should go and ask. A withdrawal with neither is a record
+# vouching for itself, which is the one thing this tool disbelieves.
+WITHDRAWAL_FIELDS = ("reason", "decidedBy")
+
+
+def withdraw_not_landing(rows: list[dict], wps: dict[str, dict]) -> None:
+    """Set aside work the board decided will never land, and say who decided.
+
+    Retirement needs a replacement the audit can measure. Some work has none:
+    the three rows left at the end of JAN-675 were live, unlanded and correct —
+    `jan65-rust-spike` on a feature that has never worked, and
+    `jan-51/audiveris-step-timeout` — in two repositories Jan parked on
+    2026-12-03. Nothing superseded them, so nothing could retire them, and the
+    board's own decision not to land them had no way into the record. The gate
+    stayed red on work nobody intends to do.
+
+    So this is deliberately not a measurement and does not pretend to be one. A
+    withdrawn row keeps the verdict it measured in its detail, is reported in
+    its own section with the decision and the decider beside it, and is never
+    folded into `landed`. What stops it being the archive hole by another name:
+    it takes an explicit `metadata.withdrawn` object naming both a `reason` and
+    a `decidedBy` — `status: "archived"` and a bare `withdrawn: true` buy
+    nothing — and, like retirement, it cannot carry a pass on its own, so
+    withdrawing a card's only branch leaves that card undetermined rather than
+    green.
+    """
+    for row in rows:
+        if row["verdict"] in ("landed", RETIRED):
+            continue
+        decision = _meta(wps.get(row["workProductId"]) or {}).get("withdrawn")
+        if not decision:
+            continue
+        if not isinstance(decision, dict) or not all(
+            str(decision.get(field) or "").strip() for field in WITHDRAWAL_FIELDS
+        ):
+            row["detail"] += withdrawal_shortfall(decision)
+            continue
+        was = row["detail"]
+        row["verdict"] = WITHDRAWN
+        row["detail"] = (
+            f"the board decided this will not land: {decision['reason']} — "
+            f"decided by {decision['decidedBy']}"
+        )
+        if decision.get("decidedOn"):
+            row["detail"] += f" on {decision['decidedOn']}"
+        if was:
+            row["detail"] += f" — the row it withdrew read: {was}"
+
+
+def withdrawal_shortfall(decision) -> str:
+    """Why a record claiming withdrawal is still counted, and what it is missing.
+
+    Said only to a record that asked to be withdrawn, never to an ordinary
+    stranded row — telling every red row how to stop being red is the invitation
+    this tool exists to refuse.
+    """
+    if not isinstance(decision, dict):
+        return (
+            " — note: `metadata.withdrawn` is not an object, so there is no "
+            "decision recorded and the audit still counts this row. A "
+            "withdrawal reads `withdrawn: {\"reason\": \"<why it will never "
+            'land>", "decidedBy": "<who decided>"}`; a bare flag is a record '
+            "clearing itself"
+        )
+    missing = [f for f in WITHDRAWAL_FIELDS if not str(decision.get(f) or "").strip()]
+    return (
+        f" — note: `metadata.withdrawn` is missing {' and '.join(missing)}, so "
+        "the audit still counts this row. A withdrawal is a decision and not a "
+        "measurement, so it only stops counting once the record says what it "
+        "was and whose it was"
+    )
+
+
 # --- Reporting -------------------------------------------------------------
 
 BAD = ("stranded", "missing")
 ODD = ("unknown", "unresolved")
-# `RETIRED` is in neither set on purpose; it is defined at the top of the file.
+# Neither set holds `RETIRED` or `WITHDRAWN`, on purpose: such a row neither
+# condemns its card nor vouches for it, so it does not vote at all. Both are
+# defined at the top of the file.
+NON_VOTING = (RETIRED, WITHDRAWN)
 # Worst first: one bad work product makes the card bad.
-PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed", RETIRED)
+PRECEDENCE = ("stranded", "missing", "unknown", "unresolved", "landed") + NON_VOTING
 
 # Exit status. A caller gates card closure on these, so they have to separate
 # the two answers from the two ways of not having one (JAN-635).
@@ -1654,8 +1752,11 @@ def exit_code(rows: list[dict]) -> int:
     Retired rows do not vote, but they cannot carry a pass on their own either:
     retirement is only legitimate because a landing sibling vouched for it, so
     a set with nothing left but retired rows is a record contradicting itself.
+    Withdrawn rows are held to the same rule for a different reason — a
+    withdrawal is a decision and not a measurement, so a card cleared by nothing
+    but decisions has been read by nobody (JAN-675).
     """
-    voting = [r for r in rows if r["verdict"] != RETIRED]
+    voting = [r for r in rows if r["verdict"] not in NON_VOTING]
     if any(r["verdict"] in BAD for r in voting):
         return EXIT_STRANDED
     if any(r["verdict"] in ODD for r in voting):
@@ -1731,14 +1832,16 @@ def report(rows: list[dict], scope: str) -> str:
         by_issue.setdefault(row["issue"] or row["issueId"], []).append(row)
 
     bad = {k: v for k, v in by_issue.items() if issue_verdict(v) in BAD}
-    # A card reading `retired` has nothing left but retired rows, which is the
-    # degenerate record `exit_code` also refuses to pass; count it undetermined.
+    # A card reading `retired` or `withdrawn` has nothing left but rows that do
+    # not vote, which is the degenerate record `exit_code` also refuses to pass;
+    # count it undetermined.
     odd = {
         k: v
         for k, v in by_issue.items()
-        if issue_verdict(v) in ODD or issue_verdict(v) == RETIRED
+        if issue_verdict(v) in ODD or issue_verdict(v) in NON_VOTING
     }
     retired = [r for r in rows if r["verdict"] == RETIRED]
+    withdrawn = [r for r in rows if r["verdict"] == WITHDRAWN]
 
     out = [f"# merge-audit — {scope}", ""]
     out.append(
@@ -1846,6 +1949,35 @@ def report(rows: list[dict], scope: str) -> str:
             "on a work product's own `status`, which this tool never trusts; "
             "only the replacement's measured verdict retires a row. Such a "
             "record still wants deleting from the card.",
+            "",
+        ]
+
+    if withdrawn:
+        out += [
+            "## Withdrawn — the board decided this will not land",
+            "",
+            "| card | repository | work product | head | the decision |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for r in withdrawn:
+            out.append(
+                f"| {r['issue'] or r['issueId']} | {r['repo'] or '-'} | "
+                f"{r['type']} {r['ref'] or '-'} | `{(r['head'] or '-')[:9]}` | "
+                f"{r['detail']} |"
+            )
+        out += [
+            "",
+            "**These rows are a decision and not a measurement, and this is the "
+            "only section of this report that is.** Each is work that was "
+            "measured as not landed and is still not landed; what changed is "
+            "that the board said it never will — a parked repository, a dropped "
+            "feature — so the audit stops asking. Nothing here was superseded: "
+            "a record with a landed replacement belongs in *Retired* above, "
+            "where the clearance is checkable. That is why each row has to name "
+            "its `reason` and its `decidedBy`, and why the branch described here "
+            "still exists and is still unmerged. If the decision is reversed, "
+            "delete `metadata.withdrawn` and the row comes back exactly as it "
+            "was (JAN-675).",
             "",
         ]
 
