@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QMenu>
+
 namespace {
 
 /** A rectangle on the current page, for the tests that only need something to
@@ -137,12 +139,21 @@ void PagesPanelRow::aPageIsRenamedFromThePagesPanel()
     QCOMPARE(w.publication()->pageCount(), 2);
     QCOMPARE(w.publication()->currentPageIndex(), 1);
 
-    // The strip offers it on a right-click: Qt builds that menu out of the
-    // widget's own actions, so the policy and the action are the menu.
-    QCOMPARE(pages->contextMenuPolicy(), Qt::ActionsContextMenu);
+    // The strip offers it on a right-click. `CustomContextMenu` and a menu the
+    // panel builds, where this was `ActionsContextMenu` and Qt built one out of
+    // the widget's own actions: that policy cannot carry a hover hint, because
+    // Qt makes the menu inside QWidget::event() and throws it away again, so
+    // there is no QMenu for anyone to call setToolTipsVisible(true) on
+    // (JAN-770). The action is still the widget's, which is what the keyboard
+    // Menu key and anything else reading actions() goes through, so both halves
+    // are asserted rather than one replacing the other.
+    QCOMPARE(pages->contextMenuPolicy(), Qt::CustomContextMenu);
     auto *properties = w.findChild<QAction *>(QStringLiteral("panel:pages:pageProperties"));
     QVERIFY(properties);
     QVERIFY(pages->actions().contains(properties));
+    auto *menu = w.findChild<QMenu *>(QStringLiteral("panel:pages:contextMenu"));
+    QVERIFY2(menu, "the Pages panel builds no context menu");
+    QVERIFY(menu->actions().contains(properties));
 
     const QString was = w.publication()->page(1).title;
     QVERIFY(!was.isEmpty());

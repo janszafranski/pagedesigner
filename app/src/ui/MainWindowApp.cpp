@@ -1009,13 +1009,24 @@ void MainWindow::rebuildAppMenus()
             for (const QString &name : names) {
                 QAction *item = menu->addAction(
                     QStringLiteral("%1 — %2").arg(name, m_publication->variable(name)));
+                // Composed, like Insert ▸ User Detail's rows above: one row per
+                // variable the publication happens to hold, each differing only
+                // in a word the label already shows. The sentence says the part
+                // the label cannot — that this puts a *field* in, which follows
+                // the variable if its value is edited later.
+                item->setToolTip(QStringLiteral("Put %1 into the text as a field, so it follows "
+                                                "the variable if you change its value")
+                                         .arg(name));
                 connect(item, &QAction::triggered, this,
                         [this, name] { insertVariable(name); });
             }
             if (!names.isEmpty())
                 menu->addSeparator();
         }
-        connect(menu->addAction(QStringLiteral("New Variable…")), &QAction::triggered, this,
+        QAction *newVariable = menu->addAction(QStringLiteral("New Variable…"));
+        newVariable->setToolTip(Hints::forMenu(QStringLiteral("insert.variable.new-variable"),
+                                               newVariable->text()));
+        connect(newVariable, &QAction::triggered, this,
                 [this] {
                     const QString name =
                         AppDialogs::newVariable(this, m_publication, m_undo);

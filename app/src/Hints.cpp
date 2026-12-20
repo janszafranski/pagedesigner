@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMenu>
 #include <QSet>
 #include <QWidget>
 
@@ -170,6 +171,11 @@ QString forMenu(const QString &id, const QString &label)
     return authored;
 }
 
+QString forMenuItem(const QString &owner, const QString &label)
+{
+    return forMenu(QStringLiteral("%1 \u25b8 %2").arg(owner, label), label);
+}
+
 QString tipForMember(const QString &run, const QString &member)
 {
     const QString qualified = QStringLiteral("%1 \u25b8 %2").arg(run, member);
@@ -205,6 +211,11 @@ void seat(QWidget *widget, const QString &label, const QString &hint)
     widget->setToolTip(hint);
     widget->setProperty(labelProperty(), label);
     widget->setProperty(hintProperty(), hint);
+}
+
+void showOnHover(QMenu *menu)
+{
+    menu->setToolTipsVisible(true);
 }
 
 void reseat(QWidget *widget, const QString &hint)

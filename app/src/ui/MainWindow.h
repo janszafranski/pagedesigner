@@ -183,6 +183,15 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    /** The toolbar area's own right-click menu — Qt's, built from this
+     *  window's toolbars and docks, and the fourteenth menu off §4's bar.
+     *
+     *  Overridden only to hint it (JAN-770). QMainWindow makes this one, so
+     *  nothing in `app/src` had ever touched it: its items are our toolbars'
+     *  and panels' own titles, and it carried neither a sentence per item nor
+     *  the flag that would let one appear. Found by the guardrail rather than
+     *  by reading the code — `grep "new QMenu"` cannot see a menu Qt builds. */
+    QMenu *createPopupMenu() override;
 
 private:
     void buildMenus();

@@ -37,6 +37,29 @@
 // about it.
 using Doc::PageObject;
 
+namespace {
+
+/** Hint one item on a toolbar button's dropdown, under the path that names the
+ *  button it hangs off (JAN-770).
+ *
+ *  These five menus are not on §4's bar, so their items have no specification
+ *  id and `Hints::forMenuItem()` is keyed on *Crop ▸ Remove Crop* instead. The
+ *  common case still falls through to the item's own `byLabel` row, so an item
+ *  that is the same command as a menu-bar one gets the same sentence rather
+ *  than a second one to keep in step. Nothing is set when there is no row — a
+ *  yellow box repeating the item's own name over the menu is worse than no box
+ *  at all — and the gap comes back out of `Hints::unhintedMenuItems()`, which
+ *  is what turns it into a failure naming the row to write. */
+QAction *hintItem(QAction *a, const QString &button)
+{
+    const QString hint = Hints::forMenuItem(button, a->text());
+    if (!hint.isEmpty())
+        a->setToolTip(hint);
+    return a;
+}
+
+} // namespace
+
 QStringList MainWindow::colourTargets() const
 {
     return m_canvas ? m_canvas->selection() : QStringList();
@@ -198,17 +221,18 @@ void MainWindow::connectAttributeControls()
         fill->setEnabled(true);
         fill->setPopupMode(QToolButton::MenuButtonPopup);
         auto *menu = new QMenu(fill);
+        Hints::showOnHover(menu);
         // The swatch half applies the last colour; the arrow opens the
         // gallery, which here is the Swatches panel and the Fill dialog.
-        menu->addAction(QStringLiteral("Fill…"), this, [this] {
+        hintItem(menu->addAction(QStringLiteral("Fill…"), this, [this] {
             ColourDialogs::fill(this, m_publication, m_undo, colourTargets());
-        });
-        menu->addAction(QStringLiteral("Swatches Panel"), this, [this] {
+        }), QStringLiteral("Fill"));
+        hintItem(menu->addAction(QStringLiteral("Swatches Panel"), this, [this] {
             if (QWidget *panel = m_panels.value(QStringLiteral("swatches")))
                 showPanel(panel);
-        });
+        }), QStringLiteral("Fill"));
         menu->addSeparator();
-        menu->addAction(QStringLiteral("No Fill"), this, [this] {
+        hintItem(menu->addAction(QStringLiteral("No Fill"), this, [this] {
             const QStringList ids = colourTargets();
             if (ids.isEmpty() || !m_publication || !m_undo)
                 return;
@@ -219,7 +243,7 @@ void MainWindow::connectAttributeControls()
             } else {
                 m_undo->abandon();
             }
-        });
+        }), QStringLiteral("Fill"));
         fill->setMenu(menu);
         connect(fill, &QToolButton::clicked, this, [this] { setTool(QStringLiteral("fill")); });
         m_implemented.insert(QStringLiteral("attributes.fill"));
@@ -330,13 +354,14 @@ void MainWindow::connectAttributeControls()
         transparency->setEnabled(true);
         transparency->setPopupMode(QToolButton::MenuButtonPopup);
         auto *menu = new QMenu(transparency);
-        menu->addAction(QStringLiteral("Transparency…"), this, [this] {
+        Hints::showOnHover(menu);
+        hintItem(menu->addAction(QStringLiteral("Transparency…"), this, [this] {
             ColourDialogs::transparency(this, m_publication, m_undo, colourTargets());
-        });
-        menu->addAction(QStringLiteral("Transparency Panel"), this, [this] {
+        }), QStringLiteral("Transparency"));
+        hintItem(menu->addAction(QStringLiteral("Transparency Panel"), this, [this] {
             if (QWidget *panel = m_panels.value(QStringLiteral("transparency")))
                 showPanel(panel);
-        });
+        }), QStringLiteral("Transparency"));
         transparency->setMenu(menu);
         connect(transparency, &QToolButton::clicked, this,
                 [this] { setTool(QStringLiteral("transparency")); });
@@ -358,19 +383,20 @@ void MainWindow::connectAttributeControls()
         style->setEnabled(true);
         style->setPopupMode(QToolButton::MenuButtonPopup);
         auto *menu = new QMenu(style);
-        menu->addAction(QStringLiteral("Styles Panel"), this, [this] {
+        Hints::showOnHover(menu);
+        hintItem(menu->addAction(QStringLiteral("Styles Panel"), this, [this] {
             if (QWidget *panel = m_panels.value(QStringLiteral("styles")))
                 showPanel(panel);
-        });
-        menu->addAction(QStringLiteral("Save as Style…"), this, [this] {
+        }), QStringLiteral("Object Style"));
+        hintItem(menu->addAction(QStringLiteral("Save as Style…"), this, [this] {
             const QStringList ids = colourTargets();
             if (!ids.isEmpty())
                 ColourDialogs::saveObjectStyle(this, m_publication, m_undo, ids.first());
-        });
-        menu->addAction(QStringLiteral("Clear Style"), this, [this] {
+        }), QStringLiteral("Object Style"));
+        hintItem(menu->addAction(QStringLiteral("Clear Style"), this, [this] {
             if (QAction *a = m_actions.value(QStringLiteral("format.object-style.clear")))
                 a->trigger();
-        });
+        }), QStringLiteral("Object Style"));
         style->setMenu(menu);
         connect(style, &QToolButton::clicked, this, [this] {
             if (QWidget *panel = m_panels.value(QStringLiteral("styles")))
@@ -388,19 +414,25 @@ void MainWindow::connectAttributeControls()
         crop->setEnabled(true);
         crop->setPopupMode(QToolButton::MenuButtonPopup);
         auto *menu = new QMenu(crop);
-        menu->addAction(QStringLiteral("Square Crop"), this,
-                        [this] { setTool(QStringLiteral("square-crop")); });
-        menu->addAction(QStringLiteral("Irregular Crop"), this,
-                        [this] { setTool(QStringLiteral("irregular-crop")); });
+        Hints::showOnHover(menu);
+        hintItem(menu->addAction(QStringLiteral("Square Crop"), this,
+                                 [this] { setTool(QStringLiteral("square-crop")); }),
+                 QStringLiteral("Crop"));
+        hintItem(menu->addAction(QStringLiteral("Irregular Crop"), this,
+                                 [this] { setTool(QStringLiteral("irregular-crop")); }),
+                 QStringLiteral("Crop"));
         menu->addSeparator();
+        // Crop to Shape is §4's own action, lifted off the Arrange menu rather
+        // than copied — so it arrives carrying the sentence buildMenus() put on
+        // it, and hinting it again here would be a second copy to keep in step.
         if (QAction *a = m_actions.value(QStringLiteral("arrange.crop-to-shape")))
             menu->addAction(a);
         // Remove Crop has no menu item of its own — it is §9.17's control —
         // so it is an action of this menu's own.
-        menu->addAction(QStringLiteral("Remove Crop"), this, [this] {
+        hintItem(menu->addAction(QStringLiteral("Remove Crop"), this, [this] {
             if (!m_canvas->removeCrop())
                 showHint(QStringLiteral("Select a cropped picture first."));
-        });
+        }), QStringLiteral("Crop"));
         crop->setMenu(menu);
         connect(crop, &QToolButton::clicked, this,
                 [this] { setTool(QStringLiteral("square-crop")); });
@@ -410,24 +442,32 @@ void MainWindow::connectAttributeControls()
         warp->setEnabled(true);
         warp->setPopupMode(QToolButton::MenuButtonPopup);
         auto *menu = new QMenu(warp);
+        Hints::showOnHover(menu);
         // The preset envelopes are the Mesh Warp tool's own (§9.29), read
         // from the warp model rather than written out again here.
         for (const QString &preset : Doc::Mesh::presets()) {
-            menu->addAction(Doc::Mesh::presetName(preset), this, [this, preset] {
+            QAction *a = menu->addAction(Doc::Mesh::presetName(preset), this, [this, preset] {
                 setTool(QStringLiteral("mesh-warp"));
                 if (!m_canvas->applyWarpPreset(preset))
                     showHint(QStringLiteral("Select an object to warp first."));
             });
+            // Composed, not authored: these labels are the warp model's preset
+            // list, so a row each would be a second copy of a list that lives
+            // in Mesh.cpp. The sentence says what picking one *does*, which is
+            // the part the envelope's name does not.
+            a->setToolTip(QStringLiteral("Bend the selection into the %1 envelope, which you can "
+                                         "then pull about by its mesh")
+                                  .arg(Doc::Mesh::presetName(preset)));
         }
         menu->addSeparator();
-        menu->addAction(QStringLiteral("Reset Mesh"), this, [this] {
+        hintItem(menu->addAction(QStringLiteral("Reset Mesh"), this, [this] {
             if (!m_canvas->resetWarpMesh())
                 showHint(QStringLiteral("Select a warped object first."));
-        });
-        menu->addAction(QStringLiteral("Remove Warp"), this, [this] {
+        }), QStringLiteral("Warp"));
+        hintItem(menu->addAction(QStringLiteral("Remove Warp"), this, [this] {
             if (!m_canvas->removeWarp())
                 showHint(QStringLiteral("Select a warped object first."));
-        });
+        }), QStringLiteral("Warp"));
         warp->setMenu(menu);
         connect(warp, &QToolButton::clicked, this,
                 [this] { setTool(QStringLiteral("mesh-warp")); });

@@ -5,6 +5,7 @@
 #include "ContentPanels.h"
 #include "MergeDialogs.h"
 #include "TextEditor.h"
+#include "../Hints.h"
 #include "../Tokens.h"
 #include "../doc/PagcFile.h"
 
@@ -812,6 +813,35 @@ void MainWindow::runMerge(MergeDialogs::Action action)
 
 // ---------------------------------------------------- the context toolbars ---
 
+
+namespace {
+
+/** Hint one item on a toolbar button's dropdown, under the path that names the
+ *  button it hangs off. See Hints::forMenuItem() (JAN-770). */
+QAction *hintItem(QAction *a, const QString &button)
+{
+    const QString hint = Hints::forMenuItem(button, a->text());
+    if (!hint.isEmpty())
+        a->setToolTip(hint);
+    return a;
+}
+
+/** Hint one item whose label is the control's *value* rather than a command —
+ *  a border pattern, a legend position, a calendar layout, a connector kind.
+ *
+ *  Composed from the button's own authored sentence rather than given a row
+ *  each, for the reason `Hints::forMenuItem()` sets out: five rows that differ
+ *  only in the word the label already prints are five rows to keep in step
+ *  with a `values` cell that already says it. The value first, because the
+ *  value is what the reader is pointing at. */
+QAction *hintValue(QAction *a, const QString &button)
+{
+    a->setToolTip(QStringLiteral("%1 — %2").arg(a->text(), Hints::tipFor(button)));
+    return a;
+}
+
+} // namespace
+
 bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
                                     QWidget *widget)
 {
@@ -968,16 +998,17 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             if (!b || !cell)
                 return false;
             auto *menu = new QMenu(b);
+            Hints::showOnHover(menu);
             for (int i = 0; i <= int(Content::BorderEdges::None); ++i) {
                 const auto edges = Content::BorderEdges(i);
-                menu->addAction(Content::borderEdgesName(edges), this, [this, edges] {
+                hintValue(menu->addAction(Content::borderEdgesName(edges), this, [this, edges] {
                     const Ink::Stroke stroke = edges == Content::BorderEdges::None
                         ? Ink::Stroke::none()
                         : Ink::Stroke::solid(Ink::Colour::defaultInk(), 0.5);
                     m_canvas->editCells(
                         [edges, stroke](Content::Cell &c) { c.setBorder(edges, stroke); },
                         QStringLiteral("Cell Border"));
-                });
+                }), label);
             }
             b->setMenu(menu);
             b->setPopupMode(QToolButton::InstantPopup);
@@ -1081,14 +1112,23 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             if (!b || !cell)
                 return false;
             auto *menu = new QMenu(b);
+            Hints::showOnHover(menu);
             // The nine §9.13 names, then More… for the rest.
             const QStringList all = Formula::functionNames();
             for (int i = 0; i < qMin(9, int(all.size())); ++i) {
                 const QString name = all.at(i);
-                menu->addAction(name, this, [this, name] { insertNamedFunction(name); });
+                QAction *a =
+                    menu->addAction(name, this, [this, name] { insertNamedFunction(name); });
+                // Composed from the formula engine's own description rather
+                // than authored, because the list of functions is Formula.cpp's
+                // and a row each here would be a second copy of it.
+                a->setToolTip(QStringLiteral("Put =%1() into the cell — %2")
+                                  .arg(name, Formula::functionHelp(name)));
             }
             menu->addSeparator();
-            menu->addAction(QStringLiteral("More…"), this, [this] { insertFunction(); });
+            hintItem(menu->addAction(QStringLiteral("More…"), this,
+                                     [this] { insertFunction(); }),
+                     QStringLiteral("Insert Function"));
             b->setMenu(menu);
             b->setPopupMode(QToolButton::MenuButtonPopup);
             connect(b, &QToolButton::clicked, this, [this] { insertFunction(); });
@@ -1206,12 +1246,14 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             if (!b)
                 return false;
             auto *menu = new QMenu(b);
+            Hints::showOnHover(menu);
             for (int i = 0; i <= int(Content::LegendPosition::Right); ++i) {
                 const auto where = Content::LegendPosition(i);
-                menu->addAction(Content::legendPositionName(where), this, [edit, where] {
+                hintValue(menu->addAction(Content::legendPositionName(where), this,
+                                          [edit, where] {
                     edit([where](Content::Chart &chart) { chart.legend = where; },
                          QStringLiteral("Chart Legend"));
-                });
+                }), label);
             }
             b->setMenu(menu);
             b->setPopupMode(QToolButton::InstantPopup);
@@ -1326,12 +1368,14 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             if (!b)
                 return false;
             auto *menu = new QMenu(b);
+            Hints::showOnHover(menu);
             for (int i = 0; i <= int(Content::CalendarLayout::YearToView); ++i) {
                 const auto which = Content::CalendarLayout(i);
-                menu->addAction(Content::calendarLayoutName(which), this, [edit, which] {
+                hintValue(menu->addAction(Content::calendarLayoutName(which), this,
+                                          [edit, which] {
                     edit([which](Content::CalendarSettings &one) { one.layout = which; },
                          QStringLiteral("Calendar Layout"));
-                });
+                }), label);
             }
             b->setMenu(menu);
             b->setPopupMode(QToolButton::InstantPopup);
@@ -1394,12 +1438,19 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             if (!b)
                 return false;
             auto *menu = new QMenu(b);
+            Hints::showOnHover(menu);
             // Each type, with a tick for whether this publication shows it —
             // §9.15 row 13's "switchable per publication".
             for (const Content::EventType &type : m_publication->events().types()) {
                 QAction *a = menu->addAction(type.name);
                 a->setCheckable(true);
                 a->setChecked(type.visible);
+                // The event types are the *publication's* — a person adds and
+                // renames them — so the label is content and the sentence is
+                // composed from it rather than looked up.
+                a->setToolTip(QStringLiteral("Show or hide this publication's %1 events on the "
+                                             "calendar")
+                                      .arg(type.name.toLower()));
                 const QString name = type.name;
                 connect(a, &QAction::toggled, this, [this, name](bool on) {
                     Content::EventStore store = m_publication->events();
@@ -1442,14 +1493,15 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
             if (!b)
                 return false;
             auto *menu = new QMenu(b);
+            Hints::showOnHover(menu);
             for (int i = 0; i <= int(Content::ConnectorKind::Curved); ++i) {
                 const auto kind = Content::ConnectorKind(i);
-                menu->addAction(Content::connectorKindName(kind), this, [this, kind] {
+                hintValue(menu->addAction(Content::connectorKindName(kind), this, [this, kind] {
                     m_canvas->setConnectorKind(kind);
                     m_canvas->editConnector(
                         [kind](Content::Connector &c) { c.kind = kind; },
                         QStringLiteral("Connector Type"));
-                });
+                }), label);
             }
             b->setMenu(menu);
             b->setPopupMode(QToolButton::InstantPopup);
