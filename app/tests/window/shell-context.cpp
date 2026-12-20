@@ -19,8 +19,8 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
 {
     // JAN-617. `parityAsOwnNotesAreStillTrue` above proves §4 and §5 and that
     // all 22 Studio panels are real panels. Neither statement reaches §8-§10 —
-    // the 35 tool and selection states of the context toolbar, 432 controls
-    // (`counts.contextControls` in the specification, which is the 497 entries
+    // the 35 tool and selection states of the context toolbar, 433 controls
+    // (`counts.contextControls` in the specification, which is the 498 entries
     // of §9 less its 65 separators) — and that is the window's primary control
     // surface (§2).
     //
@@ -244,7 +244,7 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // One entry per row, and the map is checked against the specification so a
     // new row in §9 cannot be added without a line here: a row with no entry is
     // a row nobody is counting.
-    // 24 of §9's 432 controls, in 9 of its 35 rows. Twenty-six rows are clean.
+    // 24 of §9's 433 controls, in 9 of its 35 rows. Twenty-six rows are clean.
     // It was 35 when JAN-662 settled what a claim means; JAN-644 took eleven
     // of §9.9's twelve off, leaving the one that is a missing feature.
     // These are not a backlog this case invented: each is a control the window

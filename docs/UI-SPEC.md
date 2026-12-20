@@ -163,7 +163,7 @@ tool rail v.ruler                                                 Studio dock
 | --- | --- | --- | --- | --- |
 | Title bar | 30 h | — | — | frameless; grows to 56 to host the Publications tab strip when more than one publication is open |
 | Menu bar | 48 h | — | — | double height (JAN-461); items centred in it |
-| Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | §4's default set, not all twenty-one of its controls (§4.1, JAN-476) |
+| Standard toolbar | 32 h | — | yes (View ▸ Toolbars) | §4's default set, not all twenty-two of its controls (§4.1, JAN-476) |
 | Attributes toolbar | 32 h | — | yes | shares row 2 with Arrange, left-aligned; **off by default** (§5, JAN-476) |
 | Arrange toolbar | 32 h | — | yes | shares row 2 with Attributes, right-aligned; **off by default** (§6, JAN-476) |
 | Context toolbar | 32 h | — | yes (View ▸ Toolbars) | the primary control surface, and the only row on by default beside Standard; hidden while it would be §9.1's publication bar (§8.1, JAN-476) |
