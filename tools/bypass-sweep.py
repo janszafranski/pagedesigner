@@ -22,13 +22,25 @@ having: a record nobody queries is the same silence in a different place.
 Exit status is the answer, so this works as a sweep step:
 
     0   every repository was read and none has a bypass on record
-    1   at least one bypass is on record — report it, with the rows below
+    1   a check that had actually run was overridden — the serious one
     2   the sweep could not run, so nothing was read and nothing is proven
+    3   bypass rows exist, but every one is a check that had not run yet
 
 `1` is not a failure and not an accusation. Jan bypassing his own gate
 deliberately is allowed, and the agents push as him; the point of the row is
 that it exists at all, where before there was nothing to find. What `1` asks
 for is that the row reaches the board, not that somebody is in trouble.
+
+`3` is the distinction that keeps this worth reading, and it was not obvious
+until the sweep produced its first real rows. **A required status check cannot
+have run on a commit that does not exist yet, so every direct push to `main`
+is a bypass row by construction** — and one such push is mandated, since
+JAN-715 requires the committed guide refresh to be a single-parent commit on
+`main` rather than a pull request. Grading that identically to a merge over a
+red run would put a benign row in front of the reader every day, and a report
+that cries wolf daily is skimmed. Being skimmed is precisely how JAN-841's
+twelve merges went unnoticed. So `3` still reports every row, in full, and
+says what it is. Report `3`, but do not chase it.
 
 `2` matters more than it looks. The rule-suites endpoint needs admin on the
 repository, so an unauthenticated run gets 404 — indistinguishable, to a
@@ -114,30 +126,96 @@ def landed_on(repo, sha):
     try:
         pulls = gh(f"/repos/{repo}/commits/{sha}/pulls") or []
     except Unreadable:
-        return "?"
-    if not pulls:
-        return "direct push"
-    return ", ".join(
+        pulls = []
+    where = ", ".join(
         f"#{p['number']} {p.get('head', {}).get('ref', '?')}" for p in pulls
-    )
+    ) or "direct push"
+    on_main = reachable_from_default(repo, sha)
+    if on_main is None:
+        return f"{where} (could not check whether it is on the branch)"
+    if not on_main:
+        return f"{where}, NOT on the branch -- the push did not land"
+    return where
 
 
 def rules_matching(repo, suite_id, result):
-    """Which rules came out `result`, from the suite's per-rule detail.
+    """Which rules did not pass, from the suite's per-rule detail, with reasons.
 
     The list row says only `result: bypass` for the suite as a whole. Which
-    rule was bypassed is the difference between "merged over a red check" and
-    "force-pushed over history", and only the detail read knows.
+    rule was walked past is the difference between "merged over a red check"
+    and "force-pushed over history", and only the detail read knows.
+
+    **The per-rule result of a bypassed rule is `fail`, not `bypass`.** Only
+    the suite says `bypass`. Selecting evaluations whose result equalled the
+    suite's reported every bypass as `?` -- measured against suite 5967583106
+    on 20 December 2026, the first real row this sweep ever produced. So the
+    selection is "did not pass", which is what is actually being asked.
+
+    `details` comes back too, because it carries the distinction the whole
+    report turns on -- see `is_merely_unrun`.
     """
     try:
         suite = gh(f"/repos/{repo}/rulesets/rule-suites/{suite_id}") or {}
     except Unreadable:
         return []
-    return sorted({
-        ev.get("rule_type", "?")
-        for ev in suite.get("rule_evaluations") or []
-        if ev.get("result") == result
-    })
+    out = []
+    for ev in suite.get("rule_evaluations") or []:
+        if ev.get("result") == "pass":
+            continue
+        out.append({
+            "rule_type": ev.get("rule_type", "?"),
+            "result": ev.get("result", "?"),
+            "details": ev.get("details", ""),
+        })
+    return sorted(out, key=lambda e: e["rule_type"])
+
+
+# "Required status check "x" is expected." -- the check never ran, because the
+# commit did not exist until this push. Distinct from a check that ran and was
+# red, which is the thing JAN-841 was about.
+_EXPECTED = re.compile(r"Required status check .* is expected", re.IGNORECASE)
+
+
+def is_merely_unrun(rules):
+    """True when the only thing bypassed was a check that had not run yet.
+
+    This is the difference between a daily false alarm and a usable sweep. A
+    required status check cannot have run on a commit that does not exist yet,
+    so **every direct push to `main` is a bypass row by construction** -- and
+    one of those is mandated: JAN-715 requires the committed guide refresh to
+    be a single-parent commit on `main` rather than a pull request, so it can
+    never be anything else. Reporting that identically to a merge over a red
+    run would train the reader to skim the report, which is how JAN-841's
+    twelve merges went unnoticed in the first place. Measured on the two rows
+    of 20 December 2026: both read `Required status check "tools/check-all.py"
+    is expected`, i.e. nothing was overridden, only unrun.
+
+    A red check that was then bypassed says something else in `details`, so it
+    does not match here and is reported at full weight.
+    """
+    return bool(rules) and all(
+        r["rule_type"] == "required_status_checks" and _EXPECTED.search(r["details"])
+        for r in rules
+    )
+
+
+def reachable_from_default(repo, sha):
+    """Is `sha` actually on the default branch now?
+
+    A rule-suite row is an *evaluated push*, not necessarily a push that
+    landed. Measured 20 December 2026: suite 5967583106 recorded
+    `76c6173ba -> 438128934` as a bypass, and `438128934` is on no ref at all
+    -- the ref update lost a race with pull request #129's merge and was
+    refused after the ruleset had already been evaluated and logged. A report
+    that called that "a direct push to main" would send its reader looking for
+    a commit that was never there.
+    """
+    try:
+        cmp = gh(f"/repos/{repo}/compare/{sha}...HEAD")
+    except Unreadable:
+        return None
+    # base=sha, head=default: "ahead" or "identical" means sha is an ancestor.
+    return (cmp or {}).get("status") in ("ahead", "identical")
 
 
 def sweep(since, result="bypass"):
@@ -157,6 +235,7 @@ def sweep(since, result="bypass"):
             pushed_at = s.get("pushed_at") or ""
             if since and pushed_at < since:
                 continue
+            rules = rules_matching(repo, s.get("id"), result)
             rows.append({
                 "repo": repo,
                 "ruleset": ruleset_id,
@@ -167,11 +246,20 @@ def sweep(since, result="bypass"):
                 "ref": s.get("ref") or "",
                 "after_sha": s.get("after_sha") or "",
                 "result": s.get("result") or result,
-                "rules_bypassed": rules_matching(repo, s.get("id"), result),
+                "rules_bypassed": rules,
+                "merely_unrun": is_merely_unrun(rules),
                 "landed_on": landed_on(repo, s.get("after_sha") or ""),
             })
     rows.sort(key=lambda r: (r["pushed_at"], r["repo"]))
     return rows, unreadable
+
+
+def rules_summary(row):
+    """The rules not passed, and whether that amounts to anything."""
+    if not row["rules_bypassed"]:
+        return "?"
+    names = ", ".join(sorted({r["rule_type"] for r in row["rules_bypassed"]}))
+    return f"{names} (not run yet)" if row["merely_unrun"] else names
 
 
 def as_markdown(rows, unreadable, since, result):
@@ -182,13 +270,28 @@ def as_markdown(rows, unreadable, since, result):
     )
     out.append("")
     if rows:
-        out.append(f"| repo | actor | pushed_at | sha | landed on | rules {result} |")
+        out.append(f"| repo | actor | pushed_at | sha | landed on | rules not passed |")
         out.append("| --- | --- | --- | --- | --- | --- |")
         for r in rows:
             out.append(
                 f"| {r['repo'].split('/')[-1]} | {r['actor']} | {r['pushed_at']} "
                 f"| `{r['after_sha'][:9]}` | {r['landed_on']} "
-                f"| {', '.join(r['rules_bypassed']) or '?'} |"
+                f"| {rules_summary(r)} |"
+            )
+        graded = [r for r in rows if not r["merely_unrun"]]
+        out.append("")
+        if graded:
+            out.append(
+                f"**{len(graded)} of {len(rows)} overrode a check that had "
+                "actually run.** Those are the ones worth a second look."
+            )
+        else:
+            out.append(
+                "Every row above is a check that had *not run yet*, not one "
+                "that was overridden: a required status check cannot run on a "
+                "commit that does not exist, so every direct push to the "
+                "branch is a bypass row by construction. Nothing here was "
+                "merged over a red run."
             )
     elif len(unreadable) == len(REPOS):
         out.append(
@@ -220,9 +323,12 @@ def as_text(rows, unreadable, since, result):
         out.append(f"      ref        {r['ref']}  {r['after_sha'][:9]}")
         out.append(f"      landed on  {r['landed_on']}")
         out.append(
-            f"      {result:<9}  {', '.join(r['rules_bypassed']) or '?'}"
+            f"      not passed {rules_summary(r)}"
             f"   (ruleset {r['ruleset']}, requires {r['required_context']})"
         )
+        for rule in r["rules_bypassed"]:
+            if rule["details"]:
+                out.append(f"                 {rule['details']}")
         out.append(f"      detail     /repos/{r['repo']}/rulesets/"
                    f"rule-suites/{r['suite_id']}")
         out.append("")
@@ -270,7 +376,9 @@ def main():
     if unreadable:
         # Even with rows found: a partial read cannot say how many there are.
         return 2
-    return 1 if rows else 0
+    if not rows:
+        return 0
+    return 3 if all(r["merely_unrun"] for r in rows) else 1
 
 
 if __name__ == "__main__":
