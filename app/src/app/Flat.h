@@ -271,6 +271,54 @@ double lstar(const QColor &col);
 /** How far apart two colours are in CIE L*. See `lstar`. */
 double dl(const QColor &a, const QColor &b);
 
+/** The WCAG 2.1 contrast floor a label or an icon has to clear against the fill
+ *  it is drawn on.
+ *
+ *  4.5 is the AA figure for text, and an icon in this window is held to it
+ *  rather than to the 3.0 WCAG allows a graphical object: a Studio panel's
+ *  buttons carry no text at all, so the icon *is* the label. */
+constexpr double InkMinContrast = 4.5;
+
+/** The same floor for the *detail* tone of a two-tone icon: WCAG 1.4.11's 3.0
+ *  for a non-text indicator, which this one genuinely is — `docs/ICONS.md` §2
+ *  rule 6 forbids two icons differing only by where the accent sits, so the
+ *  detail tone never carries meaning on its own. The outline it sits in is held
+ *  to `InkMinContrast`. */
+constexpr double DetailMinContrast = 3.0;
+
+/** The WCAG 2.1 contrast ratio between two colours — 1.0 against itself, 21.0
+ *  for black against white.
+ *
+ *  This is the twin of `ratio()` in `tools/specgen/Tokens.cpp`, which recomputes
+ *  the token table's own audit; the two have to agree, because §8 of
+ *  `docs/DESIGN-TOKENS.md` is the static claim and this is the one the live
+ *  desktop scheme is measured against.
+ *
+ *  **Not `dl`.** Every *separation* in this look is L\*, because a tone step is
+ *  about two large flat fields meeting. Legibility is not that question: a
+ *  glyph on a fill is a small mark on a large field, which is what the ratio's
+ *  +0.05 flare term is for. `dl` and `contrast` disagree most exactly where
+ *  this fault lives — a saturated mid accent and a near-black ink are dL\* 29
+ *  apart, which reads as plenty of separation, and 2.6:1, which is a block. */
+double contrast(const QColor &a, const QColor &b);
+
+/** Whichever of @a first and @a second is read more easily on @a fill.
+ *
+ *  The *selected* fill is the one surface in this window that is not a rung of
+ *  the ladder: `--surface-active` is the live scheme's own `Highlight`, which a
+ *  wallpaper is free to hand back saturated and dark on a light scheme and pale
+ *  on a dark one. So the ink on it cannot be the window's ink and cannot be
+ *  picked by which side of the range the scheme is on either — JAN-775 is a
+ *  light scheme (window L* 94) whose highlight is L* 40, below every one of its
+ *  own four chrome rungs, where "light theme, therefore dark ink" put a
+ *  near-black icon on a near-black band and Jan read the result as a block
+ *  rather than as an icon.
+ *
+ *  Ties go to @a first, which is the window's own ink: a scheme where both
+ *  candidates read equally is a scheme that has said nothing, and the rest of
+ *  the window already agrees with its ink. */
+QColor inkOn(const QColor &fill, const QColor &first, const QColor &second);
+
 /** The desk a document floats on.
  *
  *  The document is the constraint, not the window:

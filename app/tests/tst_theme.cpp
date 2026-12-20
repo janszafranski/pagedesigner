@@ -28,6 +28,7 @@
 // never produces.
 
 #include "Hints.h"
+#include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "app/DesktopTheme.h"
@@ -43,6 +44,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -204,6 +206,9 @@ private slots:
     void theIconBarsAreTheirOwnSurface_data();
     void theIconBarsAreTheirOwnSurface();
     void theRestOfTheChromeJanNamedIsTheSameGrey();
+    void theSelectedFillCarriesInkThatReadsOnIt_data();
+    void theSelectedFillCarriesInkThatReadsOnIt();
+    void theSelectedInkIsNotPickedByLightness();
     void aPillIsAsRoundAsItsBoxGoes();
     void theThreeBuildsShareOneRadiusVocabulary();
     void listsAreOneColourTheirWholeLength();
@@ -220,6 +225,8 @@ private slots:
     void theMenuBarFollowsTheScheme();
     void appearanceOffersThreeModes();
     void theBarsToggleIsAtTheEndOfTheMenuBar();
+    void aCheckedToolIsAnIconAndNotABlock_data();
+    void aCheckedToolIsAnIconAndNotABlock();
     void theChromeTextIsTheSpecsSizeAndNotTheDesktops();
     void theMenuBarsItemsAreCentredInIt();
     void theScaleReachesTheWindowsOwnRegions();
@@ -1654,6 +1661,137 @@ void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
                             .arg(status)));
 }
 
+void TestTheme::theSelectedFillCarriesInkThatReadsOnIt_data()
+{
+    QTest::addColumn<QString>("fixtureName");
+    QTest::addColumn<bool>("mirrored");
+
+    // Both fixtures through both arms of the Appearance control, because
+    // `mirrorPalette` is a different palette and the highlight goes through it
+    // with everything else — a mirrored light scheme is a dark window still
+    // carrying a light scheme's `Highlight`, which is the shape of this fault
+    // with the polarity swapped.
+    for (const char *name : {"scheme-dark.json", "scheme-light.json"}) {
+        for (const bool mirror : {false, true}) {
+            QTest::newRow(qPrintable(QStringLiteral("%1%2").arg(
+                              QLatin1String(name), mirror ? QStringLiteral(", mirrored")
+                                                          : QString())))
+                << QString::fromLatin1(name) << mirror;
+        }
+    }
+}
+
+void TestTheme::theSelectedFillCarriesInkThatReadsOnIt()
+{
+    // JAN-775. `--surface-active` is the one chrome surface that is not a rung
+    // of the ladder: `overridesFor` fills it with the live scheme's own
+    // `Highlight`, which a wallpaper may hand back saturated and dark on a
+    // light scheme. So everything drawn on it has to be measured against *it*,
+    // and the thing this case exists to stop coming back is measuring against
+    // the window instead — which is what `--icon-base-active: ink` and
+    // `color: @text` were, and which on the light fixture put #221a14 on
+    // #88511d: dL* 29, which the ladder reads as ample separation, and 2.64:1,
+    // which Jan read as "3 icons everywhere are blocks".
+    QFETCH(QString, fixtureName);
+    QFETCH(bool, mirrored);
+    bool ok = false;
+    QPalette pal = DesktopTheme::paletteFromScheme(
+        DesktopTheme::readScheme(fixture(fixtureName)), &ok);
+    QVERIFY(ok);
+    if (mirrored)
+        pal = DesktopTheme::mirrorPalette(pal);
+
+    const QHash<QString, QColor> over = DesktopTheme::overridesFor(pal);
+    const QColor fill = over.value(QStringLiteral("surface-active"));
+    QVERIFY(fill.isValid());
+
+    // The label and the icon's outline are what a person reads, so both are
+    // held to the text floor; the icon's detail tone is 1.4.11's non-text 3.0.
+    const struct
+    {
+        const char *token;
+        double floor;
+    } rows[] = {
+        {"text-on-active", Flat::InkMinContrast},
+        {"icon-base-on-active", Flat::InkMinContrast},
+        {"icon-accent-on-active", Flat::DetailMinContrast},
+    };
+    for (const auto &row : rows) {
+        const QColor inkColour = over.value(QLatin1String(row.token));
+        QVERIFY2(inkColour.isValid(),
+                 qPrintable(QStringLiteral("the override table has no --%1")
+                                .arg(QLatin1String(row.token))));
+        const double ratio = Flat::contrast(inkColour, fill);
+        QVERIFY2(ratio >= row.floor,
+                 qPrintable(QStringLiteral("--%1 is %2 on --surface-active %3: %4:1, under "
+                                           "the %5:1 floor. The selected fill is the live "
+                                           "scheme's Highlight, so its ink has to be picked "
+                                           "against that fill and not off the window.")
+                                .arg(QLatin1String(row.token), inkColour.name(), fill.name())
+                                .arg(ratio, 0, 'f', 2)
+                                .arg(row.floor, 0, 'f', 1)));
+    }
+
+    // And the two icon tones stay told apart, or the glyph *is* the block: an
+    // outline that reads with no detail inside it is a filled shape.
+    QVERIFY(over.value(QStringLiteral("icon-base-on-active"))
+            != over.value(QStringLiteral("icon-accent-on-active")));
+}
+
+void TestTheme::theSelectedInkIsNotPickedByLightness()
+{
+    // The negative control: the rule this guard exists to stop coming back is
+    // **"the window's ink, because of what polarity the window is"** — which is
+    // what `--icon-base-active: ink` and `color: @text` were, and which every
+    // tone-step floor in this file passes. The two fixtures are what says it is
+    // not a light-theme bug and not a dark-theme bug but a *this is not the
+    // question* bug: the window's own ink is unreadable on the highlight on
+    // **both** of them, from opposite ends of the range.
+    //
+    //   light fixture  #221a14 on #88511d  dL* 29, and 2.64:1 — a near-black
+    //                                      icon on a saturated mid brown
+    //   dark fixture   #e5e1e7 on #c2c1ff  dL* 10, and 1.32:1 — a near-white
+    //                                      icon on a pale lavender
+    //
+    // The dark row is Jan's own catppuccin-mocha, so this is live on the
+    // machine the screenshots come from in whichever mode he is sitting in.
+    bool ok = false;
+    for (const char *name : {"scheme-light.json", "scheme-dark.json"}) {
+        const QPalette pal = DesktopTheme::paletteFromScheme(
+            DesktopTheme::readScheme(fixture(QString::fromLatin1(name))), &ok);
+        QVERIFY(ok);
+        const QColor ink = pal.color(QPalette::WindowText);
+        const QColor fill = pal.color(QPalette::Highlight);
+        const QColor onFill = pal.color(QPalette::HighlightedText);
+
+        QVERIFY2(Flat::contrast(ink, fill) < Flat::InkMinContrast,
+                 qPrintable(QStringLiteral("%1 no longer has a highlight the window's own "
+                                           "ink fails on, so it has stopped being the "
+                                           "negative control this case needs")
+                                .arg(QLatin1String(name))));
+        // The scheme already carries the pair it means, and it is the one that
+        // has to come back. Both fixtures land on `HighlightedText` here, from
+        // opposite ends of the range and through the same line — which is the
+        // point: there is no branch on polarity for either of them to take.
+        QCOMPARE(Flat::inkOn(fill, ink, onFill), onFill);
+        QCOMPARE(DesktopTheme::overridesFor(pal).value(QStringLiteral("text-on-active")),
+                 onFill);
+    }
+
+    // And it measures rather than simply always inverting. A scheme is free to
+    // get its own pair wrong — `HighlightedText` is a role a theme file may
+    // leave at its default while setting `Highlight` — so a palette whose
+    // knocked-out ink is the unreadable one has to come back with the window's.
+    QPalette confused;
+    confused.setColor(QPalette::Highlight, QColor(Qt::white));
+    confused.setColor(QPalette::HighlightedText, QColor(Qt::white));
+    confused.setColor(QPalette::WindowText, QColor(Qt::black));
+    QCOMPARE(Flat::inkOn(confused.color(QPalette::Highlight),
+                         confused.color(QPalette::WindowText),
+                         confused.color(QPalette::HighlightedText)),
+             QColor(Qt::black));
+}
+
 void TestTheme::aPillIsAsRoundAsItsBoxGoes()
 {
     // JAN-216. A browser clamps an over-large border-radius to half the box and
@@ -2120,6 +2258,143 @@ void TestTheme::theBarsToggleIsAtTheEndOfTheMenuBar()
     // Rebuilding the menus must not leave a second button behind.
     QCOMPARE(window.menuBar()->findChildren<QToolButton *>(
                  QStringLiteral("appearanceToggle")).size(), 1);
+}
+
+void TestTheme::aCheckedToolIsAnIconAndNotABlock_data()
+{
+    QTest::addColumn<QString>("fixtureName");
+    QTest::addColumn<int>("mode");
+    QTest::newRow("a light desktop") << QStringLiteral("scheme-light.json")
+                                     << int(DesktopTheme::Mode::Light);
+    QTest::newRow("mocha, Jan's own") << QStringLiteral("scheme-dark.json")
+                                      << int(DesktopTheme::Mode::Dark);
+}
+
+void TestTheme::aCheckedToolIsAnIconAndNotABlock()
+{
+    // JAN-775's acceptance, read off the pixels of a real window rather than
+    // off the token table: *"each of the three icons Jan identifies reads as an
+    // icon rather than a block"*. `theSelectedFillCarriesInkThatReadsOnIt` is
+    // the arithmetic; this is the picture, and it is the half that would have
+    // caught the fault, because the arithmetic was never wrong about the
+    // numbers it was given — it was given the window's ink for a surface that
+    // is not the window.
+    QFETCH(QString, fixtureName);
+    QFETCH(int, mode);
+
+    stage(fixtureName);
+    DesktopTheme::setMode(DesktopTheme::Mode(mode));
+    DesktopTheme::install();
+    const DesktopTheme::Resolved r = DesktopTheme::resolve(DesktopTheme::Mode(mode));
+    QVERIFY(r.havePalette);
+    qApp->setPalette(r.palette);
+    Tokens::setTheme(r.dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+    Tokens::setOverrides(DesktopTheme::overridesFor(r.palette));
+    qApp->setStyleSheet(Tokens::stylesheet());
+    Icons::themeChanged(); // the tones are baked into the pixmaps
+
+    MainWindow window;
+    window.resize(1280, 820);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    // A tool is the plainest checked control in the window and the one Jan
+    // named — "selected highlight dark over dark icon" — and the rail is the
+    // bar his *"not elsewhere"* points at.
+    window.setTool(QStringLiteral("guide"));
+    qApp->processEvents();
+
+    QToolButton *checked = nullptr;
+    for (QToolButton *b : window.findChildren<QToolButton *>()) {
+        if (b->isChecked() && b->isVisible() && b->isEnabled() && !b->icon().isNull()) {
+            checked = b;
+            break;
+        }
+    }
+    QVERIFY2(checked, "no checked tool button with an icon in the window");
+
+    const QImage shot = window.grab().toImage();
+    // The **icon's own rect**, centred, and not the button's. A first pass read
+    // the whole button inset by 3px and reported a false pass on the mocha row:
+    // its brightest-against-the-fill pixel was #323233, which is
+    // `--surface-toolbar` — the rail showing through the radius at the corner —
+    // so the case was measuring the bar behind the button rather than the glyph
+    // on it, and would have gone on passing with the ink unreadable.
+    QRect box(QPoint(), checked->iconSize());
+    box.moveCenter(checked->rect().center());
+    box.moveTopLeft(checked->mapTo(&window, box.topLeft()));
+    QVERIFY(shot.rect().contains(box));
+
+    // The fill is whatever the icon's box has most of, and it has to *be* the
+    // checked fill — read rather than assumed, because `darkly` is polishing
+    // this window and the question is what it actually painted.
+    QHash<QRgb, int> tally;
+    for (int y = box.top(); y <= box.bottom(); ++y)
+        for (int x = box.left(); x <= box.right(); ++x)
+            ++tally[shot.pixel(x, y)];
+    QRgb fill = 0;
+    int most = 0;
+    for (auto it = tally.cbegin(); it != tally.cend(); ++it) {
+        if (it.value() > most) {
+            most = it.value();
+            fill = it.key();
+        }
+    }
+    QVERIFY(most > 0);
+    QCOMPARE(QColor(fill).rgb(),
+             Tokens::colour(QStringLiteral("surface-active")).rgb());
+
+    double best = 1.0;
+    QRgb ink = fill;
+    for (auto it = tally.cbegin(); it != tally.cend(); ++it) {
+        const double c = Flat::contrast(QColor(it.key()), QColor(fill));
+        if (c > best) {
+            best = c;
+            ink = it.key();
+        }
+    }
+
+    const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/jan775-checked-tool-%1.png")
+                            .arg(r.dark ? QStringLiteral("dark") : QStringLiteral("light"));
+    QVERIFY2(shot.save(out), qPrintable(out));
+    qInfo("the %s window's checked tool was rendered to %s; fill %s, ink %s, %.2f:1",
+          r.dark ? "dark" : "light", qPrintable(out), qPrintable(QColor(fill).name()),
+          qPrintable(QColor(ink).name()), best);
+
+    QVERIFY2(best >= Flat::InkMinContrast,
+             qPrintable(QStringLiteral("the checked tool's fill is %1 and the most "
+                                       "contrasting thing drawn on it is %2, at %3:1 — "
+                                       "under the %4:1 floor. That is a block and not an "
+                                       "icon (JAN-775); the shot is at %5")
+                            .arg(QColor(fill).name(), QColor(ink).name())
+                            .arg(best, 0, 'f', 2)
+                            .arg(Flat::InkMinContrast, 0, 'f', 1)
+                            .arg(out)));
+
+    // The one place the knocked-out tones could land somewhere there is no
+    // fill: Qt draws a **checked menu item**'s icon with `QIcon::On` as well,
+    // and a menu's check is an indicator beside the words rather than a band
+    // under them — so an `On` pixmap meant for `--surface-active` would be
+    // knocked out against `--surface-raised`, which is a rung of the ladder.
+    //
+    // The window is built so that this cannot arise: `MainWindow::buildToolBars`
+    // only ever puts an icon on an action so that a *toolbar button* adopting it
+    // comes out with one — "a menu shows words" — and no action that is
+    // checkable is given one. Asserted rather than trusted, because it is a
+    // property of 400-odd controls and nothing else would notice it changing.
+    for (QAction *a : window.findChildren<QAction *>()) {
+        if (!a->isCheckable() || a->icon().isNull() || !a->isIconVisibleInMenu())
+            continue;
+        QFAIL(qPrintable(QStringLiteral("the checkable action \"%1\" carries an icon a "
+                                        "menu would show: Qt draws a checked item's icon "
+                                        "with QIcon::On, which is the tone knocked out of "
+                                        "--surface-active, and a menu row has no such "
+                                        "fill. Either leave the icon off the action or "
+                                        "setIconVisibleInMenu(false) (JAN-775).")
+                             .arg(a->text().remove(QLatin1Char('&')))));
+    }
+
+    Tokens::clearOverrides();
+    Icons::themeChanged();
 }
 
 void TestTheme::theChromeTextIsTheSpecsSizeAndNotTheDesktops()

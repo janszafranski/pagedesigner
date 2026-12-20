@@ -21,6 +21,14 @@ double linearise(int channel)
     return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
 }
 
+/** CIE relative luminance Y, which is both halves of this file's arithmetic:
+ *  `lstar` is its perceptual curve and `contrast` is its ratio. */
+double luminance(const QColor &col)
+{
+    return 0.2126 * linearise(col.red()) + 0.7152 * linearise(col.green())
+         + 0.0722 * linearise(col.blue());
+}
+
 /** Which way is away from @a paperColour, as a sign for `step`'s @a n.
  *
  *  A step toward the text goes the wrong way exactly when the text and the page
@@ -125,14 +133,25 @@ QColor tone(const QPalette &pal, int n)
 
 double lstar(const QColor &col)
 {
-    const double y = 0.2126 * linearise(col.red()) + 0.7152 * linearise(col.green())
-                   + 0.0722 * linearise(col.blue());
+    const double y = luminance(col);
     return y > 0.008856 ? 116.0 * std::cbrt(y) - 16.0 : 903.3 * y;
 }
 
 double dl(const QColor &a, const QColor &b)
 {
     return std::fabs(lstar(a) - lstar(b));
+}
+
+double contrast(const QColor &a, const QColor &b)
+{
+    const double la = luminance(a);
+    const double lb = luminance(b);
+    return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+}
+
+QColor inkOn(const QColor &fill, const QColor &first, const QColor &second)
+{
+    return contrast(fill, second) > contrast(fill, first) ? second : first;
 }
 
 QColor seamColour(const QPalette &pal, const QColor &paperColour)

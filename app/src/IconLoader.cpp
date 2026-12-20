@@ -33,6 +33,9 @@ Tones tonesFor(Icons::Tone tone)
     case Icons::Tone::Active:
         return {Tokens::colour(QStringLiteral("icon-base-active")),
                 Tokens::colour(QStringLiteral("icon-accent-active"))};
+    case Icons::Tone::OnActive:
+        return {Tokens::colour(QStringLiteral("icon-base-on-active")),
+                Tokens::colour(QStringLiteral("icon-accent-on-active"))};
     case Icons::Tone::Disabled: {
         const QColor off = Tokens::colour(QStringLiteral("icon-disabled"));
         return {off, off};
@@ -132,7 +135,11 @@ QPixmap pixmap(const QString &id, int size, Tone tone)
     return pm;
 }
 
-QIcon icon(const QString &id)
+namespace {
+
+/** The four states every icon in this window carries, with the one that differs
+ *  — what `QIcon::On` is drawn on — handed in. */
+QIcon assemble(const QString &id, Tone on)
 {
     const int size = Tokens::px(QStringLiteral("icon"), 16);
     QIcon out;
@@ -142,11 +149,25 @@ QIcon icon(const QString &id)
 
     const QPixmap active = pixmap(id, size, Tone::Active);
     out.addPixmap(normal, QIcon::Normal, QIcon::Off);
-    out.addPixmap(active, QIcon::Normal, QIcon::On);
+    out.addPixmap(pixmap(id, size, on), QIcon::Normal, QIcon::On);
+    // Hover and a selected row are both drawn on a rung of the ladder —
+    // `--surface-hover` and `--accent-wash` — so both keep the full-ink tones.
     out.addPixmap(active, QIcon::Active, QIcon::Off);
     out.addPixmap(active, QIcon::Selected, QIcon::Off);
     out.addPixmap(pixmap(id, size, Tone::Disabled), QIcon::Disabled, QIcon::Off);
     return out;
+}
+
+} // namespace
+
+QIcon icon(const QString &id)
+{
+    return assemble(id, Tone::OnActive);
+}
+
+QIcon tabIcon(const QString &id)
+{
+    return assemble(id, Tone::Active);
 }
 
 void themeChanged()

@@ -351,6 +351,10 @@ MainWindow::MainWindow(QWidget *parent)
     // After both, because a control's tooltip is only a lie once its wiring
     // has made it live and `markUnimplemented()` has had its say.
     tidyToolbarTooltips();
+    // And after everything that can make an action checkable, which is every
+    // builder above: this reads the finished set rather than each site's own
+    // intention, so a tenth place that makes one checkable cannot miss it.
+    keepCheckedIconsOffTheMenus();
 
     // The arrangement "Default" restores, taken before anything can have been
     // dragged: a built-in layout is a preset and not a stored blob
@@ -2832,7 +2836,7 @@ void MainWindow::buildStudio()
             scroll->setFrameShape(QFrame::NoFrame);
             const int index = tabs->addTab(scroll, name);
             if (panel && !panel->tabIcon.isEmpty()) {
-                const QIcon icon = Icons::icon(panel->tabIcon);
+                const QIcon icon = Icons::tabIcon(panel->tabIcon);
                 if (!icon.isNull())
                     tabs->setTabIcon(index, icon);
             }
@@ -2995,7 +2999,7 @@ void MainWindow::buildBottomDock()
             }
             const int index = tabs->addTab(built, name);
             if (panel && !panel->tabIcon.isEmpty()) {
-                const QIcon icon = Icons::icon(panel->tabIcon);
+                const QIcon icon = Icons::tabIcon(panel->tabIcon);
                 if (!icon.isNull())
                     tabs->setTabIcon(index, icon);
             }
@@ -3496,6 +3500,28 @@ QString MainWindow::hintText() const
     return m_hintBar ? m_hintBar->text() : QString();
 }
 
+void MainWindow::keepCheckedIconsOffTheMenus()
+{
+    // JAN-775. A checked tool button is filled with `--surface-active` — the
+    // live scheme's own `Highlight` — so its icon's `QIcon::On` pixmap is the
+    // tone knocked out of that fill. Qt reaches for the same pixmap for a
+    // **checked menu item**, where the check is an indicator beside the words
+    // and the row behind it is `--surface-raised`, a rung of the ladder: the
+    // knocked-out tone there is a white glyph on a light menu.
+    //
+    // The icon is not wanted in the menu in the first place — `buildToolbars()`
+    // puts it on the action only so a toolbar button adopting it comes out with
+    // one, and says so: *a menu shows words*. So this is the stated intention
+    // being carried out rather than a workaround for it. What it reaches in
+    // this window is View ▸ Studio's panel toggles — the checkable actions that
+    // happen to have a toolbar twin — which is a set nobody wrote down, and the
+    // reason this reads the finished window instead of naming them.
+    for (QAction *a : findChildren<QAction *>()) {
+        if (a->isCheckable() && !a->icon().isNull())
+            a->setIconVisibleInMenu(false);
+    }
+}
+
 void MainWindow::tidyToolbarTooltips()
 {
     // `buildToolbars()` gives a control with nothing behind it a tooltip
@@ -3707,7 +3733,7 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
         const int where = qMin(site.index, site.tabs->count());
         const int index = site.tabs->insertTab(where, site.page, site.name);
         if (!site.icon.isEmpty()) {
-            const QIcon icon = Icons::icon(site.icon);
+            const QIcon icon = Icons::tabIcon(site.icon);
             if (!icon.isNull())
                 site.tabs->setTabIcon(index, icon);
         }

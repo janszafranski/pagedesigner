@@ -370,7 +370,9 @@ void TestSpec::bothThemesDefineEverySemanticSurface()
 void TestSpec::contrastAuditIsComputed()
 {
     const QJsonArray audit = tokens_["contrastAudit"].toArray();
-    QCOMPARE(audit.size(), 14);
+    // 16 since JAN-775 added the two `-on-active` rows: what is drawn on the
+    // checked fill is now audited against that fill in both themes.
+    QCOMPARE(audit.size(), 16);
     int belowFloor = 0;
     for (const QJsonValue& v : audit) {
         const QJsonObject row = v.toObject();

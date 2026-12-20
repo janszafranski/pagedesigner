@@ -153,10 +153,21 @@ QToolButton:hover {
     background: @surface-hover;
 }
 
+/* `--text-on-active` and not `--text`, which is what §6's matrix says and what
+ * this said until JAN-775. The matrix is right about the *static* themes, where
+ * `--surface-active` is a wash a rung off the panel; it is wrong about a live
+ * desktop scheme, where `DesktopTheme::overridesFor` fills this with the
+ * scheme's saturated `Highlight` — which is nowhere near a rung, and may be
+ * darker than the window on a light scheme and lighter on a dark one. Both of
+ * those are measured: 2.61:1 and 1.32:1, and both read as "3 icons everywhere
+ * are blocks ✗ ie selected highlight dark over dark icon". The token
+ * resolves to `--text` under either static theme, so this costs the themes the
+ * matrix describes nothing at all. */
 QToolButton:pressed,
 QToolButton:checked {
     background: @surface-active;
     border-color: @accent;
+    color: @text-on-active;
 }
 
 QToolButton:disabled {
@@ -319,14 +330,17 @@ QPushButton:hover {
 
 QPushButton:pressed {
     background: @surface-active;
+    color: @text-on-active;
 }
 
 /* A checked push button is the mode the application is in rather than a thing
  * being pointed at, so it keeps the accent — the same split QToolButton makes,
- * for the same reason. */
+ * for the same reason. Its ink comes off that fill for the reason the tool
+ * button's does (JAN-775). */
 QPushButton:checked {
     background: @surface-active;
     border-color: @accent;
+    color: @text-on-active;
 }
 
 QPushButton:focus {
