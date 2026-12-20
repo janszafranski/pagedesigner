@@ -74,6 +74,7 @@ may appear on a toolbar.
 | `strip` | horizontal scrolling list of numbered thumbnails | 64px cells, 8px gutter, horizontal scroll only |
 | `sheet` | spreadsheet grid: editable cells, row and column headers, formula entry | 20px rows, 64px default column, headers 20px |
 | `curve` | editable 2-D curve: draggable points over a grid with a numeric readout | ≥96 tall, full panel width, 8px margin |
+| `spectrum` | 2-D colour field: hue across, white along the top edge and black along the foot; click or drag picks the colour under the pointer | ≥140 tall, full panel width, 1px border |
 | `anchor` | 3×3 radio grid picking a bounding-box or page reference point | 48×48, 16px cells |
 | `check` | labelled checkbox | 16px box, 20px row |
 | `seg` | segmented run of text buttons — a `radio` whose members are words, not glyphs | 22 tall, 20px label padding |
@@ -1654,6 +1655,7 @@ the body's controls change with the model.
 | Add to Palette | `btn` | |
 | None | `btn` | |
 | Pick from Screen | `btn` | the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h` |
+| Spectrum | `spectrum` | the rainbow block: hue across, white at the top, black at the foot. Dragging moves the panel's readout; releasing applies the colour, so a drag is one undo entry |
 | Picked Colours | `grid` | 20px cells, the last 20 colours used |
 
 #### Swatches — group 3
@@ -1661,7 +1663,7 @@ the body's controls change with the model.
 | Control | Type | Values |
 | --- | --- | --- |
 | Palette | `drop` | Publication Palette, Standard RGB, Standard CMYK, the installed spot libraries, the current scheme |
-| Swatches | `grid` | 20px cells; spot colours marked, global colours marked |
+| Swatches | `grid` | 28px cells; spot colours marked, global colours marked |
 | Category | `seg` ×4 | Solid, Gradient, Bitmap, Scheme |
 | Apply to Fill | `btn` | |
 | Apply to Line | `btn` | |

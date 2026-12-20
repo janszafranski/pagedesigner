@@ -21,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSignalBlocker>
@@ -315,6 +316,77 @@ QIcon ColourPanelBase::fillSwatch(const Ink::Fill &fill, int size) const
     return QIcon(pixmap);
 }
 
+// -------------------------------------------------------- the rainbow block ---
+
+SpectrumBlock::SpectrumBlock(QWidget *parent)
+    : QWidget(parent)
+{
+    // Tall enough to aim at. Below about this the bottom half is a few pixels
+    // of near-black and the block stops being a way to reach a colour.
+    setMinimumHeight(140);
+    setCursor(Qt::CrossCursor);
+    Hints::seat(this, QStringLiteral("Spectrum"),
+                Hints::tipFor(QStringLiteral("Spectrum")));
+}
+
+QColor SpectrumBlock::colourAt(const QPoint &point) const
+{
+    const double across = qBound(0.0, double(point.x()) / qMax(1, width() - 1), 1.0);
+    const double down = qBound(0.0, double(point.y()) / qMax(1, height() - 1), 1.0);
+    // The hue gradient ends on the red it began with, so the right-hand edge
+    // wraps to 0 rather than being a 360 no colour model accepts.
+    const int hue = qRound(across * 360.0) % 360;
+    // White is laid over the top half and black under the bottom, so above the
+    // middle the saturation comes in and below it the value goes out. The
+    // middle row is the pure hue, which is what both overlays reach zero on.
+    const double saturation = qMin(1.0, 2.0 * down);
+    const double value = qMin(1.0, 2.0 - 2.0 * down);
+    return QColor::fromHsvF(hue / 360.0, saturation, value);
+}
+
+void SpectrumBlock::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    const QRect box = rect();
+    QLinearGradient hue(box.topLeft(), box.topRight());
+    for (int i = 0; i <= 6; ++i)
+        hue.setColorAt(i / 6.0, QColor::fromHsv((i * 60) % 360, 255, 255));
+    p.fillRect(box, hue);
+    QLinearGradient white(box.topLeft(), box.bottomLeft());
+    white.setColorAt(0.0, QColor(255, 255, 255, 255));
+    white.setColorAt(0.5, QColor(255, 255, 255, 0));
+    p.fillRect(box, white);
+    QLinearGradient black(box.topLeft(), box.bottomLeft());
+    black.setColorAt(0.5, QColor(0, 0, 0, 0));
+    black.setColorAt(1.0, QColor(0, 0, 0, 255));
+    p.fillRect(box, black);
+    p.setPen(QPen(palette().color(QPalette::Mid), 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(box.adjusted(0, 0, -1, -1));
+}
+
+void SpectrumBlock::mousePressEvent(QMouseEvent *event)
+{
+    m_last = colourAt(event->position().toPoint());
+    Q_EMIT moved(m_last);
+}
+
+void SpectrumBlock::mouseMoveEvent(QMouseEvent *event)
+{
+    if (event->buttons() == Qt::NoButton)
+        return;
+    m_last = colourAt(event->position().toPoint());
+    Q_EMIT moved(m_last);
+}
+
+void SpectrumBlock::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (!m_last.isValid()) // a release that began somewhere else
+        return;
+    m_last = colourAt(event->position().toPoint());
+    Q_EMIT chosen(m_last);
+}
+
 // ----------------------------------------------------------------- Colour ---
 
 QVector<Ink::Colour> InkColourPanel::s_picked;
@@ -575,6 +647,23 @@ void InkColourPanel::build()
     PanelCensus::wire(m_none, kColour, QStringLiteral("None"), &QToolButton::clicked, this,
                       [this] { applyColour(Ink::Colour::none()); });
 
+    // The rainbow block. It takes the slack at the foot of the panel rather
+    // than a stretch doing it, because a spectrum is worth more the bigger it
+    // is and whitespace is worth nothing: the same decision the Python
+    // application's Colour tab made.
+    m_spectrum = new SpectrumBlock(this);
+    layout->addWidget(m_spectrum, 1);
+    // Dragging moves the readout only; the document changes once, on release,
+    // so a drag across the block is one undo entry.
+    connect(m_spectrum, &SpectrumBlock::moved, this,
+            [this](const QColor &c) { setColour(Ink::Colour::fromQColor(c)); });
+    PanelCensus::wire(m_spectrum, kColour, QStringLiteral("Spectrum"),
+                      &SpectrumBlock::chosen, this, [this](const QColor &c) {
+                          setColour(Ink::Colour::fromQColor(c));
+                          applyColour(m_colour);
+                          Q_EMIT colourPicked(m_colour);
+                      });
+
     m_picked = new QListWidget(this);
     m_picked->setViewMode(QListView::IconMode);
     m_picked->setFlow(QListView::LeftToRight);
@@ -590,8 +679,6 @@ void InkColourPanel::build()
                               applyColour(m_colour);
                           }
                       });
-
-    layout->addStretch(1);
 }
 
 void InkColourPanel::showModel(Ink::Space space)
@@ -792,6 +879,18 @@ void InkColourPanel::refresh()
 
 // --------------------------------------------------------------- Swatches ---
 
+namespace {
+
+/** The swatch grid's cell, in pixels. 20 was the width of a scrollbar handle
+ *  and Jan asked on 18 December for the swatches box icons to be larger
+ *  (JAN-745); 28 is what the Python application's Swatches panel uses, so the
+ *  two apps now show a colour at the same size. Eight of them still fit across
+ *  the Studio at the width it docks at, and four across a panel floated down
+ *  to its 180px minimum. */
+constexpr int kSwatchCell = 28;
+
+} // namespace
+
 SwatchesPanel::SwatchesPanel(QWidget *parent)
     : ColourPanelBase(parent)
 {
@@ -820,7 +919,7 @@ void SwatchesPanel::build()
     m_swatches->setViewMode(QListView::IconMode);
     m_swatches->setFlow(QListView::LeftToRight);
     m_swatches->setWrapping(true);
-    m_swatches->setIconSize(QSize(20, 20));
+    m_swatches->setIconSize(QSize(kSwatchCell, kSwatchCell));
     m_swatches->setMinimumHeight(90);
     layout->addWidget(m_swatches);
     // One click applies, as it does in X9: the panel is a palette, not a form.
@@ -1002,7 +1101,8 @@ void SwatchesPanel::fillGrid()
         // the call directly would walk a destroyed temporary.
         const Ink::Palette palette = currentPalette();
         for (const Ink::Swatch &s : palette.swatches()) {
-            auto *item = new QListWidgetItem(swatch(s.colour), QString(), m_swatches);
+            auto *item = new QListWidgetItem(swatch(s.colour, kSwatchCell), QString(),
+                                             m_swatches);
             QString tip = s.name;
             if (tip.isEmpty())
                 tip = Ink::spaceName(s.colour.space);
@@ -1019,7 +1119,8 @@ void SwatchesPanel::fillGrid()
                                    Ink::FillType::FourColour, Ink::FillType::Plasma}) {
             const Ink::Colour from = Ink::Colour::cmykPercent(0, 0, 0, 90);
             const Ink::Fill fill = Ink::Fill::gradient(type, from, Ink::Colour::grey(0));
-            auto *item = new QListWidgetItem(fillSwatch(fill), QString(), m_swatches);
+            auto *item = new QListWidgetItem(fillSwatch(fill, kSwatchCell), QString(),
+                                             m_swatches);
             item->setToolTip(Ink::fillTypeName(type));
             item->setData(Qt::UserRole, int(type));
         }
@@ -1027,7 +1128,8 @@ void SwatchesPanel::fillGrid()
     }
     if (m_shown == 2) {
         for (const Pic::Texture &t : Pic::fillTextures()) {
-            auto *item = new QListWidgetItem(fillSwatch(Ink::Fill::bitmapFill(t.key)),
+            auto *item = new QListWidgetItem(fillSwatch(Ink::Fill::bitmapFill(t.key),
+                                                        kSwatchCell),
                                              QString(), m_swatches);
             item->setToolTip(QStringLiteral("%1 — %2").arg(t.category, t.name));
             item->setData(Qt::UserRole, t.key);
@@ -1035,8 +1137,8 @@ void SwatchesPanel::fillGrid()
         return;
     }
     for (int slot = 1; slot <= Ink::Scheme::Slots; ++slot) {
-        auto *item = new QListWidgetItem(swatch(Ink::Colour::schemeSlot(slot)), QString(),
-                                         m_swatches);
+        auto *item = new QListWidgetItem(swatch(Ink::Colour::schemeSlot(slot), kSwatchCell),
+                                         QString(), m_swatches);
         item->setToolTip(QStringLiteral("Scheme Colour %1").arg(slot));
     }
 }

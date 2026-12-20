@@ -326,6 +326,15 @@ void AssistantRouteRow::theStartupAssistantOffersEveryRoute()
     QCOMPARE(StartupAssistant::routes().size(), 6);
     QCOMPARE(StartupAssistant::routes().first(), QStringLiteral("Open"));
     QCOMPARE(StartupAssistant::routes().at(3), QStringLiteral("My Templates"));
+
+    // It opens on Templates, not on the first route in that list. Jan's review
+    // of 18 December reads "no templates on welcome screen (like it should as
+    // in WEB's welcome)" — the route was there and the Assistant opened three
+    // rows above it, which is the same thing as not having it (JAN-745). The
+    // list keeps §14.1's order; only the landing page moves.
+    QCOMPARE(assistant.route(), QStringLiteral("Templates"));
+    QVERIFY(assistant.templateCount() > 0);
+
     for (const QString &route : StartupAssistant::routes()) {
         assistant.showRoute(route);
         QCOMPARE(assistant.route(), route);
