@@ -1055,7 +1055,12 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
         return base;
     };
     out.insert(QStringLiteral("surface-field"), fieldFill());
-    out.insert(QStringLiteral("surface-active"), pal.color(QPalette::Highlight));
+    // The one surface here that is **not** a rung of the ladder: what a checked
+    // control is filled with is the scheme's own `Highlight`, straight through.
+    // Everything drawn on it therefore has to be measured against it rather than
+    // against the window — see `activeInk` below, which is JAN-775.
+    const QColor activeFill = pal.color(QPalette::Highlight);
+    out.insert(QStringLiteral("surface-active"), activeFill);
 
     // Borders are a *tone* in this look, not a drawn line: spec R1 says
     // surfaces are told apart by tone alone, and the suite spells that
@@ -1097,6 +1102,34 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("text-faint"), pal.color(QPalette::Mid));
     out.insert(QStringLiteral("text-on-accent"), pal.color(QPalette::HighlightedText));
 
+    // JAN-775, and the whole of it: **what is drawn on the selected fill is
+    // measured against the selected fill.**
+    //
+    // The static token tables make `--surface-active` a *wash* — `#cfdef5` on
+    // the light theme, `#24374f` on the dark — so §6's state matrix can say
+    // "checked: background `--surface-active`, text `--text`" and be right on
+    // both polarities. This table replaced that wash with the scheme's
+    // saturated `Highlight` and left the inks where they were, so the premise
+    // the matrix rests on stopped holding and nothing noticed: on the light
+    // fixture a checked control is `#88511d` carrying `#221a14`, which is 2.6:1
+    // and dL* 29 — separation the ladder reads as ample and a person reads as
+    // one dark block. That is Jan's "3 icons everywhere are blocks ✗ ie selected
+    // highlight dark over dark icon", and his "highlighted icons text should be
+    // light" is this line.
+    //
+    // Which way it goes is not a property of the theme. A wallpaper can hand
+    // back a dark saturated `Highlight` on a light scheme and a pale one on a
+    // dark scheme — `scheme-light.json`'s `primary` is L* 40 under a window at
+    // 94, below every one of its own four chrome rungs, and `scheme-dark.json`'s
+    // is L* 80 under a window at 4 — so "light theme, therefore dark ink" is the
+    // bug and not the fix. The scheme already carries the pair it intends:
+    // `HighlightedText` is what it wants read on `Highlight`. Both are offered
+    // to `Flat::inkOn` and the fill decides, so a scheme that gets its own pair
+    // wrong is still readable.
+    const QColor activeInk = Flat::inkOn(activeFill, ink,
+                                         pal.color(QPalette::HighlightedText));
+    out.insert(QStringLiteral("text-on-active"), activeInk);
+
     // The accent is the scheme's own `primary`, and its three states are tone
     // steps off it rather than three more literals — so an accent follows a
     // wallpaper change together with the surface it sits on.
@@ -1121,6 +1154,21 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     out.insert(QStringLiteral("icon-accent"), accent);
     out.insert(QStringLiteral("icon-accent-active"), Flat::step(accent, 1, ink));
     out.insert(QStringLiteral("icon-disabled"), pal.color(QPalette::Mid));
+
+    // The same ink again for the two-tone icon knocked out of that fill, and
+    // the accent tone taken *off the ink* rather than off the accent. On a
+    // checked control the fill already is the accent, so an accent-derived
+    // detail tone is the one thing in the icon guaranteed to be invisible —
+    // which is the other half of reading as a block: a glyph whose outline
+    // survives and whose detail does not is a filled shape.
+    //
+    // One tone step and not two: the two tones have to stay told apart, and
+    // they have to stay on the same side of the fill (`docs/ICONS.md` §2 rule
+    // 6 — no two icons differ only by where the accent sits, so the detail
+    // tone is never load-bearing on its own).
+    out.insert(QStringLiteral("icon-base-on-active"), activeInk);
+    out.insert(QStringLiteral("icon-accent-on-active"),
+               Flat::step(activeInk, 1, activeFill));
 
     // The desk, measured against the page rather than against the rung above it
     // — JAN-217. This is the only token here that is not simply a rung.

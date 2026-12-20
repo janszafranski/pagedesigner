@@ -370,6 +370,17 @@ the scheme, so a warm wallpaper gets warm joinery.
 | `--text-muted` | `--grey-600` | `--grey-300` | secondary labels, units, hint bar |
 | `--text-faint` | `--grey-400` | `--grey-500` | disabled, placeholders, ruler numerals |
 | `--text-on-accent` | `#ffffff` | `#0d1217` | text on an accent fill |
+| `--text-on-active` | `--text` | `--text` | text on `--surface-active` |
+
+`--text-on-active` is `--text` in both themes here and is still its own token,
+because `--surface-active` is the one surface a live desktop scheme does not get
+to be a rung of the ladder: `DesktopTheme::overridesFor` fills it with the
+scheme's own `Highlight`, which a wallpaper may hand back saturated and dark on
+a light scheme. The override picks this ink by WCAG contrast against that fill
+(`Flat::inkOn`) rather than off the window, which is JAN-775 — Jan's *"selected
+highlight dark over dark icon"*. In the two static themes above the fill is a
+wash a rung off the panel, so the window's own ink is the right answer and this
+resolves to it byte for byte.
 
 ### 3.7 Icon tones (two-tone)
 
@@ -379,9 +390,21 @@ Every icon has exactly two tones. Chrome icons inherit these:
 | --- | --- | --- | --- |
 | `--icon-base` | `--grey-600` | `--grey-200` | the structural outline — the shape you read |
 | `--icon-accent` | `#3d7ad6` | `#79aef8` | the one part that says *what this tool does* |
-| `--icon-base-active` | `--accent-strong` | `#cfe2ff` | on a checked/active button |
+| `--icon-base-active` | `--accent-strong` | `#cfe2ff` | hovered, or the selected tab of a group |
 | `--icon-accent-active` | `--accent` | `--accent` | |
+| `--icon-base-on-active` | `--icon-base-active` | `--icon-base-active` | knocked out of `--surface-active`, on a checked button |
+| `--icon-accent-on-active` | `--icon-accent-active` | `--icon-accent-active` | |
 | `--icon-disabled` | `--grey-300` | `--grey-600` | both tones collapse to this |
+
+The `-on-active` pair exists for the reason `--text-on-active` does, and takes
+its detail tone **off the ink rather than off the accent**: on a checked control
+the fill already is the accent, so an accent-derived detail tone is the one part
+of the icon certain to be invisible. A glyph whose outline survives and whose
+detail does not is a filled shape, which is the other half of Jan's *"3 icons
+everywhere are blocks"*. Qt spells "checked button" and "selected tab" with the
+same `QIcon::On`, so a tab strip asks `Icons::tabIcon` for the full-ink pair
+instead — a tab is an underline and a label over the panel's own surface, not a
+fill.
 
 `--icon-base` is at least 4.5:1 against `--surface-chrome` in both themes, so an
 icon stays legible with the accent tone dropped. High-contrast mode sets
@@ -747,8 +770,8 @@ nothing else. There are no per-widget exceptions.
 | rest | transparent | none | `--icon-base` / `--icon-accent` | `--text` |
 | hover | `--surface-hover` | `--border-subtle` | unchanged | `--text` |
 | press | `--surface-sunken` | `--border` | unchanged | `--text` |
-| checked | `--surface-active` | `--border` | `--icon-base-active` / `--icon-accent-active` | `--text` |
-| checked + hover | `--surface-active` over `--surface-hover` | `--border` | active tones | `--text` |
+| checked | `--surface-active` | `--border` | `--icon-base-on-active` / `--icon-accent-on-active` | `--text-on-active` |
+| checked + hover | `--surface-active` over `--surface-hover` | `--border` | the `-on-active` tones | `--text-on-active` |
 | focus | as the state beneath | `--border-focus` | unchanged | `--text` |
 | disabled | transparent | none | `--icon-disabled` | `--text-faint` |
 | field rest | `--surface-field` | `--border` | — | `--text` |
@@ -792,6 +815,8 @@ body text, 3:1 for large text and non-text indicators (1.4.11).
 | `--text-muted` on `--surface-panel` | 5.5:1 | 6.4:1 | 4.5 | pass |
 | `--text-faint` on `--surface-field` | 2.8:1 | 3.8:1 | 3.0 | **light theme misses** |
 | `--text-on-accent` on `--accent` | 4.9:1 | 6.7:1 | 4.5 | pass |
+| `--text-on-active` on `--surface-active` | 12.0:1 | 10.0:1 | 4.5 | pass |
+| `--icon-base-on-active` on `--surface-active` | 4.9:1 | 9.2:1 | 3.0 | pass |
 | `--icon-base` on `--surface-chrome` | 5.0:1 | 9.3:1 | 3.0 | pass |
 | `--icon-base` on `--surface-raised` | 6.0:1 | 5.8:1 | 3.0 | pass |
 | `--icon-accent` on `--surface-chrome` | 3.5:1 | 6.1:1 | 3.0 | pass |
@@ -822,6 +847,16 @@ Tools ▸ Options ▸ Accessibility ▸ High contrast guides.
 `tools/specgen --check` recomputes every ratio in this table from §3 and fails
 the build if a stated number drifts by more than 0.05. So the three exemptions
 above stay the only three: move a grey and the build tells you.
+
+This table can only audit the two themes in §3, and a machine with a desktop
+scheme to follow runs neither of them: `DesktopTheme::overridesFor` recolours
+every chrome token off the live palette. The two `-on-active` rows are therefore
+the *static* half of the claim; the live half is
+`TestTheme::theSelectedFillCarriesInkThatReadsOnIt`, which measures the same
+floors against each scheme fixture and both mirrorings, and which exists because
+JAN-775 is a light scheme (window L\* 94) whose `Highlight` is L\* 40, below
+every one of its own four chrome rungs — a case no table of two polarities can
+contain.
 
 ---
 

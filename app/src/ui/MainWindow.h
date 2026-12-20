@@ -212,6 +212,14 @@ private:
      *  keeps it unless it is taken off, and a live control claiming to be
      *  waiting for a phase is a lie. */
     void tidyToolbarTooltips();
+    /** Keep a checkable action's icon off the menus.
+     *
+     *  An action gets an icon so that a *toolbar button* adopting it comes out
+     *  with one — "a menu shows words", `buildToolbars()`. Qt draws a checked
+     *  menu item's icon with `QIcon::On`, which since JAN-775 is the tone
+     *  knocked out of `--surface-active`, and a menu row has no such fill
+     *  behind it. `TestTheme::aCheckedToolIsAnIconAndNotABlock` is the guard. */
+    void keepCheckedIconsOffTheMenus();
     /** §4's Find field: the first match for @a what anywhere in the
      *  publication, turned to and selected. Returns false, having said so in
      *  the hint bar, when there is none. */
