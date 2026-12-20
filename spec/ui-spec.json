@@ -150,7 +150,7 @@
       "size": "32 h",
       "resizable": "",
       "collapsible": "yes (View ▸ Toolbars)",
-      "notes": "§4's default set, not all twenty-one of its controls (§4.1, JAN-476)"
+      "notes": "§4's default set, not all twenty-two of its controls (§4.1, JAN-476)"
     },
     {
       "region": "Attributes toolbar",
@@ -743,6 +743,12 @@
           "kind": "item",
           "label": "Bleed Guides",
           "id": "bleed-guides",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
+          "label": "Clean Design",
+          "id": "clean-design",
           "shortcut": null
         },
         {
@@ -2718,6 +2724,16 @@
     {
       "kind": "control",
       "n": 19,
+      "label": "Clean Design",
+      "type": "tgl",
+      "icon": "std-clean-design",
+      "shortcut": null,
+      "notes": null,
+      "default": true
+    },
+    {
+      "kind": "control",
+      "n": 20,
       "label": "Studio",
       "type": "split",
       "icon": "std-studio",
@@ -2727,7 +2743,7 @@
     },
     {
       "kind": "control",
-      "n": 20,
+      "n": 21,
       "label": "Workspace",
       "type": "drop",
       "icon": null,
@@ -2737,7 +2753,7 @@
     },
     {
       "kind": "control",
-      "n": 21,
+      "n": 22,
       "label": "Find",
       "type": "text",
       "icon": "std-find",
@@ -7420,7 +7436,7 @@
       "id": "picture",
       "iconPrefix": "pic",
       "extendsPrevious": false,
-      "intro": "`Icons: pic`. A placed picture (x9. 80).",
+      "intro": "`Icons: pic`. A placed picture (x9. 80). Controls 7 and 8 are the one-click half of X9's adjustments (`XwASjhI7g8I`: \"use the controls on this toolbar to increase and decrease brightness and to apply auto levels, auto contrast adjustments\"). Both write a **Levels** filter into the stack §14.16 edits — not a second, parallel adjustment — so what they did is visible as three numbers afterwards and is one undo entry. Auto Levels sets black point, white point *and* gamma; Auto Contrast sets the two end points and leaves gamma at 1, which is the difference between the two commands and the only difference a single tone curve can carry.",
       "controls": [
         {
           "kind": "control",
@@ -7515,11 +7531,43 @@
           ]
         },
         {
+          "kind": "control",
+          "n": 7,
+          "label": "Auto Levels",
+          "type": "btn",
+          "count": 1,
+          "zone": "B",
+          "values": null,
+          "default": null,
+          "notes": "sets the Levels filter's three values from the picture",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-auto-levels"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 8,
+          "label": "Auto Contrast",
+          "type": "btn",
+          "count": 1,
+          "zone": "B",
+          "values": null,
+          "default": null,
+          "notes": "the same stretch with the midtone left alone",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-auto-contrast"
+          ]
+        },
+        {
           "kind": "sep"
         },
         {
           "kind": "control",
-          "n": 7,
+          "n": 9,
           "label": "Pan Within Frame",
           "type": "tgl",
           "count": 1,
@@ -7535,7 +7583,7 @@
         },
         {
           "kind": "control",
-          "n": 8,
+          "n": 10,
           "label": "Zoom Within Frame",
           "type": "slide",
           "count": 1,
@@ -7549,7 +7597,7 @@
         },
         {
           "kind": "control",
-          "n": 9,
+          "n": 11,
           "label": "Replace Picture",
           "type": "btn",
           "count": 1,
@@ -7565,7 +7613,7 @@
         },
         {
           "kind": "control",
-          "n": 10,
+          "n": 12,
           "label": "Relink",
           "type": "btn",
           "count": 1,
@@ -7584,7 +7632,7 @@
         },
         {
           "kind": "control",
-          "n": 11,
+          "n": 13,
           "label": "Square Crop",
           "type": "btn",
           "count": 1,
@@ -7600,7 +7648,7 @@
         },
         {
           "kind": "control",
-          "n": 12,
+          "n": 14,
           "label": "Irregular Crop",
           "type": "btn",
           "count": 1,
@@ -7616,7 +7664,7 @@
         },
         {
           "kind": "control",
-          "n": 13,
+          "n": 15,
           "label": "Crop to Shape",
           "type": "split",
           "count": 1,
@@ -7632,7 +7680,7 @@
         },
         {
           "kind": "control",
-          "n": 14,
+          "n": 16,
           "label": "Remove Crop",
           "type": "btn",
           "count": 1,
@@ -7648,7 +7696,7 @@
         },
         {
           "kind": "control",
-          "n": 15,
+          "n": 17,
           "label": "Straighten",
           "type": "slide",
           "count": 1,
@@ -7662,7 +7710,7 @@
         },
         {
           "kind": "control",
-          "n": 16,
+          "n": 18,
           "label": "Red-eye",
           "type": "btn",
           "count": 1,
@@ -7678,7 +7726,7 @@
         },
         {
           "kind": "control",
-          "n": 17,
+          "n": 19,
           "label": "Spot Repair",
           "type": "tgl",
           "count": 1,
@@ -7697,7 +7745,7 @@
         },
         {
           "kind": "control",
-          "n": 18,
+          "n": 20,
           "label": "Cutout",
           "type": "btn",
           "count": 1,
@@ -7713,7 +7761,7 @@
         },
         {
           "kind": "control",
-          "n": 19,
+          "n": 21,
           "label": "Photo Filters",
           "type": "btn",
           "count": 1,
@@ -7729,7 +7777,7 @@
         },
         {
           "kind": "control",
-          "n": 20,
+          "n": 22,
           "label": "Edit in PAINTcanvas",
           "type": "btn",
           "count": 1,
@@ -7745,7 +7793,7 @@
         },
         {
           "kind": "control",
-          "n": 21,
+          "n": 23,
           "label": "Export as Picture",
           "type": "btn",
           "count": 1,
@@ -13254,10 +13302,10 @@
     }
   ],
   "counts": {
-    "menuItems": 298,
+    "menuItems": 299,
     "contextToolbars": 35,
-    "contextControls": 431,
+    "contextControls": 433,
     "toolsRailSlots": 19,
-    "iconsNamed": 405
+    "iconsNamed": 408
   }
 }

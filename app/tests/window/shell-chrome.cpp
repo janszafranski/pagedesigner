@@ -1238,9 +1238,9 @@ void WindowMenuHintRow::everyMenuItemSaysWhatItDoesAndQtWillShowIt()
 {
     // The companion to everyControlInTheWindowHasAHintThatSaysSomething, for
     // the one surface that case cannot see. JAN-726 gave all 838 controls an
-    // authored sentence and left §4's menu bar exactly as it was: buildMenus()
+    // authored sentence and left §3's menu bar exactly as it was: buildMenus()
     // added every item with `makeAction(id, label, shortcut, {})` and set no
-    // tooltip at all, so all 326 items over eleven menus had nothing to show.
+    // tooltip at all, so all 330 items over eleven menus had nothing to show.
     // markUnimplemented() set one on the disabled ones, which made the hover
     // text of a command that *works* strictly worse than one that does not.
     //
@@ -1324,7 +1324,7 @@ void WindowMenuHintRow::everyMenuItemSaysWhatItDoesAndQtWillShowIt()
 
     // And the walk reached the bar. Without this the case passes an empty
     // window, which is the failure mode of every "for each" assertion. The
-    // specification has 326 items over eleven menus; the floor is low enough
+    // specification has 330 items over eleven menus; the floor is low enough
     // that adding one costs nobody an edit here and high enough that a menu bar
     // which failed to build fails on this line instead of silently proving
     // nothing.

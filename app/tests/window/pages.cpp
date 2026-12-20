@@ -314,10 +314,11 @@ class GuideRow : public WindowTest
 private Q_SLOTS:
     void draggingFromARulerMakesAGuide();
     void theGuideToolSelectsMovesAndDeletesGuides();
+    void theGuideBarPlacesAndSpacesGuidesWithoutADialog();
     void objectsSnapToGuidesMarginsAndObjects();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(GuideRow, "pages/GuideRow", 630, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(GuideRow, "pages/GuideRow", 630, 4);
 
 void GuideRow::draggingFromARulerMakesAGuide()
 {
@@ -420,7 +421,8 @@ void GuideRow::theGuideToolSelectsMovesAndDeletesGuides()
              qPrintable(QString::number(w.publication()->guide(id)->position)));
     QCOMPARE(w.undoStack()->count(), before + 1);
 
-    // Duplicate, then Space Evenly across three of them.
+    // Duplicate makes a second one, offset far enough to be grabbed separately.
+    // Space Evenly is the case below, which needs three.
     QWidget *duplicate = w.findChild<QWidget *>(QStringLiteral("context:Duplicate Guide"));
     QVERIFY(duplicate);
     QVERIFY(duplicate->isEnabled());
@@ -446,6 +448,115 @@ void GuideRow::theGuideToolSelectsMovesAndDeletesGuides()
     const double was = w.publication()->guides().first().position;
     dragOnCanvas(w.canvas(), QPointF(was, 400), QPointF(was + 100, 400));
     QCOMPARE(w.publication()->guides().first().position, was);
+}
+
+void GuideRow::theGuideBarPlacesAndSpacesGuidesWithoutADialog()
+{
+    // JAN-804 declined X9's Ruler Guides dialog in docs/FEATURE-PARITY.md §D,
+    // and this is the evidence the decline rests on — driven, rather than read
+    // off the source, because "we already have that" is the one claim a
+    // checklist is worst at.
+    //
+    // `6d1h64D-Uq4`'s last third types five positions a centimetre apart into
+    // that dialog, five Adds. The same grid here is five guides **pulled off
+    // the ruler roughly**, two typed positions and one button — which is what
+    // makes the dialog a workflow gap rather than a missing capability.
+    //
+    // Roughly is the load-bearing word and the reason this case drops them at
+    // 30, 52, 95, 118 and 140 points rather than at the answer.
+    // `distributeGuides()` spaces the set *between its own outermost two*, so
+    // the two that are typed have to be the ends — which they are when the
+    // guides were dragged into the band they are wanted in, and that is how a
+    // guide gets onto a page (§9.8, x9. 10).
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+    // Snapping off: a guide dropped near a margin would land on the margin, and
+    // this case is about the spacing rather than about the snap.
+    w.action(QStringLiteral("view.snapping"))->setChecked(false);
+    QToolButton *rail = railButton(&w, QStringLiteral("guide"));
+    QVERIFY(rail);
+    rail->click();
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("guide"));
+
+    // Found again each click: the bar is rebuilt whenever the guide selection
+    // changes, and these clicks change it every time.
+    const auto press = [&w](const char *label) {
+        auto *b = w.findChild<QToolButton *>(
+            QStringLiteral("context:%1").arg(QLatin1String(label)));
+        QVERIFY2(b, label);
+        QVERIFY2(b->isEnabled(), label);
+        b->click();
+        QApplication::processEvents();
+    };
+
+    QStringList made;
+    for (double at : {30.0, 52.0, 95.0, 118.0, 140.0}) {
+        w.canvas()->beginRulerGuide(Qt::Horizontal, at);
+        w.canvas()->updateRulerGuide(at);
+        w.canvas()->finishRulerGuide(false);
+        QApplication::processEvents();
+        QCOMPARE(w.canvas()->guideSelection().size(), 1);
+        made.append(w.canvas()->guideSelection().first());
+    }
+    QCOMPARE(w.publication()->guides().size(), 5);
+
+    // Only the two ends are typed, through §9.8 control 3 in ruler units.
+    const Units::Unit unit = w.publication()->unit();
+    const double scale = w.publication()->scale();
+    const auto typePosition = [&](const QString &id, double centimetres) {
+        w.canvas()->setGuideSelection({id});
+        QApplication::processEvents();
+        auto *spin = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Position"));
+        QVERIFY2(spin, "§9.8's Position spin is not live with one guide selected");
+        QVERIFY(spin->isEnabled());
+        const double points = Units::pointsFrom(centimetres, Units::Unit::Centimetres);
+        spin->setValue(Units::fromPoints(points, unit, scale));
+        Q_EMIT spin->editingFinished();
+        QApplication::processEvents();
+        QVERIFY2(qAbs(w.publication()->guide(id)->position - points) < 0.5,
+                 qPrintable(QStringLiteral("typed %1 cm, the guide is at %2 pt not %3 pt")
+                                .arg(centimetres)
+                                .arg(w.publication()->guide(id)->position)
+                                .arg(points)));
+    };
+    typePosition(made.first(), 1.0);
+    typePosition(made.last(), 5.0);
+
+    // And one button spaces the other three between them. Space Evenly needs
+    // three or more, so it is disabled until the whole set is selected — which
+    // is also why the inert census in shell-context.cpp lists it: that case
+    // reaches this row with one guide.
+    w.canvas()->setGuideSelection(made);
+    QApplication::processEvents();
+    press("Space Evenly");
+
+    const double cm = Units::pointsFrom(1.0, Units::Unit::Centimetres);
+    QVector<double> positions;
+    for (const QString &id : made) {
+        QVERIFY2(w.publication()->guide(id), qPrintable(id));
+        positions.append(w.publication()->guide(id)->position);
+    }
+    std::sort(positions.begin(), positions.end());
+    for (int i = 0; i < positions.size(); ++i) {
+        QVERIFY2(qAbs(positions.at(i) - (i + 1) * cm) < 0.5,
+                 qPrintable(QStringLiteral("guide %1 of 5 is at %2 pt, wanted %3 pt")
+                                .arg(i + 1)
+                                .arg(positions.at(i))
+                                .arg((i + 1) * cm)));
+    }
+
+    // One undo entry for the spacing: the middle guide goes back to where it
+    // was dropped, and the typed ends stay typed.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(qAbs(w.publication()->guide(made.at(2))->position - 95.0) < 0.5,
+             qPrintable(QStringLiteral("undo left the middle guide at %1 pt, not 95")
+                            .arg(w.publication()->guide(made.at(2))->position)));
+    QVERIFY2(qAbs(w.publication()->guide(made.first())->position - cm) < 0.5,
+             "undoing Space Evenly also undid the position that was typed before it");
 }
 
 void GuideRow::objectsSnapToGuidesMarginsAndObjects()
@@ -521,9 +632,10 @@ class ViewMenuRow : public WindowTest
 private Q_SLOTS:
     void theViewMenuDrawsAndSnapsWhatItSays();
     void theDotGridAndGuidesAreDrawn();
+    void cleanDesignHidesTheGuidesTogetherAndPutsBackWhatWasShowing();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ViewMenuRow, "pages/ViewMenuRow", 640, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ViewMenuRow, "pages/ViewMenuRow", 640, 3);
 
 void ViewMenuRow::theViewMenuDrawsAndSnapsWhatItSays()
 {
@@ -640,6 +752,85 @@ void ViewMenuRow::theDotGridAndGuidesAreDrawn()
     const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/guides-and-grid.png");
     QVERIFY2(shot.save(out), qPrintable(out));
     qInfo("the page furniture was rendered to %s", qPrintable(out));
+}
+
+void ViewMenuRow::cleanDesignHidesTheGuidesTogetherAndPutsBackWhatWasShowing()
+{
+    // JAN-804. X9 has one standard-toolbar button over the whole set — "at the
+    // moment clean design is switched on and we can see this on the standard
+    // toolbar where the button is highlighted; this means that the page margins
+    // and guides are not currently displayed" (`6d1h64D-Uq4`) — and this window
+    // had eleven separate toggles and nothing combining them.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // What it covers: §13.3's four kinds of layout guide, and nothing else. The
+    // two grids and the crosshair are drawing aids rather than the layout's own
+    // furniture, and X9 leaves them where they are.
+    const QStringList covered = CanvasView::cleanDesignOptionNames();
+    QCOMPARE(covered,
+             QStringList({QStringLiteral("ruler-guides"), QStringLiteral("margin-guides"),
+                          QStringLiteral("row-and-column-guides"),
+                          QStringLiteral("bleed-guides")}));
+    for (const QString &name : covered)
+        QVERIFY2(CanvasView::viewOptionNames().contains(name), qPrintable(name));
+
+    QAction *clean = w.action(QStringLiteral("view.clean-design"));
+    QVERIFY2(clean, "no View ▸ Clean Design");
+    QVERIFY(clean->isEnabled());
+    QVERIFY(clean->isCheckable());
+    QVERIFY(!clean->isChecked());
+
+    // It is on the default standard-toolbar row as well as on the menu, because
+    // its state is half of what it is for — and the two are *one* action, so a
+    // lit button and an unticked menu item cannot happen.
+    auto *button =
+        w.findChild<QToolButton *>(QStringLiteral("standardToolbar:Clean Design"));
+    QVERIFY2(button, "Clean Design is not on the default standard-toolbar row");
+    QCOMPARE(button->defaultAction(), clean);
+
+    // One of the four off before it is switched on, so that "put back what was
+    // showing" can be told apart from "turn all four on".
+    w.action(QStringLiteral("view.row-and-column-guides"))->setChecked(false);
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("row-and-column-guides")));
+
+    button->click();
+    QVERIFY(w.canvas()->cleanDesign());
+    QVERIFY(clean->isChecked());
+    for (const QString &name : covered) {
+        QVERIFY2(!w.canvas()->viewOption(name), qPrintable(name));
+        QAction *a = w.action(QStringLiteral("view.%1").arg(name));
+        QVERIFY2(a && !a->isChecked(),
+                 qPrintable(QStringLiteral("%1 still ticked").arg(name)));
+    }
+
+    clean->trigger();
+    QVERIFY(!w.canvas()->cleanDesign());
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("ruler-guides")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("margin-guides")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("bleed-guides")));
+    QVERIFY2(!w.canvas()->viewOption(QStringLiteral("row-and-column-guides")),
+             "Clean Design switched on a guide that was off before it");
+
+    // And it does not lie about what the page is showing: turning one of the
+    // four back on by hand switches it off, on both surfaces.
+    clean->trigger();
+    QVERIFY(w.canvas()->cleanDesign());
+    w.action(QStringLiteral("view.margin-guides"))->setChecked(true);
+    QVERIFY(!w.canvas()->cleanDesign());
+    QVERIFY(!clean->isChecked());
+    QVERIFY(!button->isChecked());
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("ruler-guides")));
+
+    // The set it would restore is the set that is showing *now* — the stash it
+    // was carrying went with it.
+    clean->trigger();
+    clean->trigger();
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("margin-guides")));
+    QVERIFY2(!w.canvas()->viewOption(QStringLiteral("ruler-guides")),
+             "Clean Design restored a stash it should have dropped");
 }
 
 // the multi-page, spread and booklet views
