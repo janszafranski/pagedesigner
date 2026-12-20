@@ -523,7 +523,7 @@ void MainWindow::buildMenus()
         // JAN-724. Without this line none of the hints set below can appear:
         // QMenu::toolTipsVisible() is false by default, and with it false
         // QMenu::event() throws a ToolTip event away without so much as
-        // reading the action under the pointer. So every one of §4's 326 items
+        // reading the action under the pointer. So every one of §3's 327 items
         // could carry the right sentence and a person hovering one would still
         // see nothing — which is the state this window shipped in, and the
         // reason the guardrail asserts the menu as well as the action.
