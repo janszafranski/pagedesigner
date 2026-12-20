@@ -498,6 +498,26 @@ public:
     /** Every option name, for the window that wires them to the menu. */
     static QStringList viewOptionNames();
 
+    /** The four names Clean Design covers — the four kinds of layout guide
+     *  (§13.3). A subset of `viewOptionNames()`, named here so the window and
+     *  the test ask the canvas rather than repeating the list. */
+    static QStringList cleanDesignOptionNames();
+    /** §4 control 19, View ▸ Clean Design: the page margins and all the guides
+     *  hidden together, and put back as they were.
+     *
+     *  Not a view option of its own, because it draws nothing — it *is* the
+     *  four above, all at once, and a twelfth flag nothing paints from would
+     *  be a second place for the answer to live. Switching it on remembers
+     *  which of the four were on; switching it off restores exactly those, so
+     *  a publication with no bleed does not come back with bleed guides it
+     *  never had.
+     *
+     *  Turning one of the four back on by hand switches this off: a lit button
+     *  over a page that is showing guides again is the kind of control this
+     *  codebase calls a lie. */
+    bool cleanDesign() const { return m_cleanDesign; }
+    void setCleanDesign(bool on);
+
     /** How near, in screen pixels, a snap takes effect. Pixels and not points
      *  so the feel does not change with zoom (§13.3). */
     int snapTolerance() const { return m_snapTolerance; }
@@ -772,6 +792,10 @@ private:
     mutable QRectF m_layoutRect;
     mutable QPointF m_currentOrigin;
     QHash<QString, bool> m_viewOptions;
+    bool m_cleanDesign = false;
+    /** Which of the four guide options were on when Clean Design was switched
+     *  on, so switching it off puts back what was there rather than all four. */
+    QStringList m_cleanDesignWere;
     int m_snapTolerance = 6;
 
     QStringList m_selection;

@@ -75,6 +75,7 @@
   <file>std-zoom-out.svg</file>
   <file>std-zoom-in.svg</file>
   <file>std-fit-page.svg</file>
+  <file>std-clean-design.svg</file>
   <file>std-studio.svg</file>
   <file>std-find.svg</file>
   <file>attr-line-colour.svg</file>
@@ -283,6 +284,8 @@
   <file>pic-pan-within-frame.svg</file>
   <file>pic-remove-crop.svg</file>
   <file>pic-greyscale.svg</file>
+  <file>pic-auto-levels.svg</file>
+  <file>pic-auto-contrast.svg</file>
   <file>pic-red-eye.svg</file>
   <file>pic-spot-repair.svg</file>
   <file>pic-autoflow-pictures.svg</file>

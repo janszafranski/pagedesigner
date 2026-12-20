@@ -161,6 +161,51 @@ struct Stack
  *  Brightness and Contrast sliders take. */
 QImage applyFilter(const QImage &image, const Filter &filter);
 
+/** §9.17's Auto Levels: the `Levels` filter that stretches @a image's tone
+ *  range to fill black-to-white and puts its median luminance at mid grey.
+ *
+ *  This is a *filter*, not an edited picture, which is the whole point —
+ *  X9's one-click adjustment arrives in the same non-destructive stack
+ *  §14.16 edits, so what it did is three numbers to go back and change and
+ *  one undo entry rather than a second copy of the photograph.
+ *
+ *  Black and white come from the 0.5% clip points of the luminance
+ *  histogram rather than its outright extremes: one stuck pixel at 0 and one
+ *  at 255 are enough to make an outright-extremes stretch do nothing at all,
+ *  and that is the common case in a photograph rather than the rare one.
+ *  Fully transparent pixels are not counted — a straightened or cut-out
+ *  picture has transparent corners, and counting them pins the black point
+ *  at whatever those corners happen to hold.
+ *
+ *  Returns an identity `Levels` filter (`isIdentity()`) when there is nothing
+ *  to measure: a null image, an image with no opaque pixels, or a *flat* one —
+ *  a single tone, or two adjacent ones, where stretching the range out is a
+ *  posterise and not an adjustment. The caller can then leave the stack alone
+ *  rather than adding a filter that does nothing.
+ *
+ *  A picture whose range *already* fills the span is not one of those: its
+ *  clip points come back 0 and 255 and its median still sets a gamma, which
+ *  is the half of this command a full-range photograph is asking for.
+ *  `autoContrast()` does come out the identity on that picture, having put
+ *  gamma back to 1 — the two commands differ there and nowhere else.
+ *
+ *  The stretch is one tone curve over all three channels, because that is
+ *  what `FilterKind::Levels` is. Per-channel levels would also take out a
+ *  colour cast, and X9's Auto Levels does; expressing that needs a
+ *  three-channel Levels filter, and a `.pagc` already written with the
+ *  one-channel kind would have to keep reading. See docs/FEATURE-PARITY.md
+ *  §G (JAN-804). */
+Filter autoLevels(const QImage &image);
+
+/** §9.17's Auto Contrast: the same stretch with **gamma left at 1**.
+ *
+ *  The two commands differ by exactly that, and the difference is the one a
+ *  person can see: Auto Contrast opens the range out and keeps the picture's
+ *  own distribution of light and dark within it, Auto Levels additionally
+ *  moves the midtone, which lightens a dark photograph and not merely a flat
+ *  one. */
+Filter autoContrast(const QImage &image);
+
 /** Savable favourite combinations (`X9` p. 86: "save your favourite filter
  *  combinations"). They are a user preference rather than part of a
  *  publication, so they live in QSettings beside the window layout and are

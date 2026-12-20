@@ -87,6 +87,17 @@ void addStandard(Table& t)
       {frame("b"), r("af", 5.5, 4.5, 5, 7),
        p("a", "M2.5 6V2.5H6M10 13.5h3.5V10")});
 
+    // The guides are the *base* tone here and the cross is the accent, which is
+    // the opposite way round from the `guide-show-*` family: those say "show
+    // this one kind of guide" and their guide is the accent. This one's subject
+    // is the whole set going away at once, so the set is what the silhouette
+    // has to carry.
+    I(t, "std-clean-design", "std", "Clean Design",
+      "Hide the page margins and the guides together, and bring them back.",
+      {r("b", 1.6, 1.5, 8, 11, 0.5), l("b", 5.5, 1.5, 5.5, 12.5, DASH),
+       l("b", 1.6, 7.5, 9.6, 7.5, DASH),
+       p("a", "M9.4 9.4 14.4 14.4M14.4 9.4 9.4 14.4")});
+
     I(t, "std-studio", "std", "Studio", "Show or hide the Studio panels.",
       {r("b", 1.6, 2.5, 12.8, 11, 0.5), l("b", 9.5, 2.5, 9.5, 13.5),
        r("af", 9.5, 2.5, 4.9, 3.5)});

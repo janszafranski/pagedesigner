@@ -210,6 +210,17 @@ QStringList CanvasView::viewOptionNames()
             QStringLiteral("snap-dynamic-guides")};
 }
 
+QStringList CanvasView::cleanDesignOptionNames()
+{
+    // §13.3's four kinds of layout guide, which is what X9's Clean Design
+    // hides: "the page margins and guides are not currently displayed"
+    // (`6d1h64D-Uq4`). Not the two grids and not the crosshair — those are
+    // drawing aids rather than the layout's own furniture, and X9 leaves them
+    // alone.
+    return {QStringLiteral("ruler-guides"), QStringLiteral("margin-guides"),
+            QStringLiteral("row-and-column-guides"), QStringLiteral("bleed-guides")};
+}
+
 bool CanvasView::viewOption(const QString &name) const
 {
     return m_viewOptions.value(name, false);
@@ -231,7 +242,39 @@ void CanvasView::setViewOption(const QString &name, bool on)
     if (m_viewOptions.value(name) == on)
         return;
     m_viewOptions.insert(name, on);
+    // Showing one of the four by hand is a decision that Clean Design is over.
+    // Leaving it lit would be a button claiming the guides are hidden over a
+    // page that is drawing them.
+    if (on && m_cleanDesign && cleanDesignOptionNames().contains(name)) {
+        m_cleanDesign = false;
+        m_cleanDesignWere.clear();
+    }
     applyCursor();
+    viewport()->update();
+}
+
+void CanvasView::setCleanDesign(bool on)
+{
+    if (m_cleanDesign == on)
+        return;
+    const QStringList names = cleanDesignOptionNames();
+    if (on) {
+        m_cleanDesignWere.clear();
+        for (const QString &name : names)
+            if (viewOption(name))
+                m_cleanDesignWere.append(name);
+        // Set the flag first: `setViewOption` clears it on the way *on*, and
+        // these four calls are going the other way.
+        m_cleanDesign = true;
+        for (const QString &name : names)
+            setViewOption(name, false);
+    } else {
+        m_cleanDesign = false;
+        const QStringList were = m_cleanDesignWere;
+        m_cleanDesignWere.clear();
+        for (const QString &name : were)
+            setViewOption(name, true);
+    }
     viewport()->update();
 }
 

@@ -1056,10 +1056,66 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     };
     out.insert(QStringLiteral("surface-field"), fieldFill());
     // The one surface here that is **not** a rung of the ladder: what a checked
-    // control is filled with is the scheme's own `Highlight`, straight through.
-    // Everything drawn on it therefore has to be measured against it rather than
-    // against the window — see `activeInk` below, which is JAN-775.
-    const QColor activeFill = pal.color(QPalette::Highlight);
+    // control is filled with. Everything drawn on it therefore has to be
+    // measured against it rather than against the window — see `activeInk`
+    // below, which is JAN-775.
+    //
+    // JAN-775 took the scheme's `Highlight` straight through and measured only
+    // the *ink* against it. **JAN-886 is the half that was left: the fill
+    // itself has to be measured against the bar it is cut into.** Jan, twice on
+    // 20 December, *"the black boxes in the white tabs is still a problem"* —
+    // and in light mode, which on his machine is `mirrorPalette`'s turn of
+    // catppuccin-mocha, `Highlight` comes back `#252c5d` at L* 20 under a
+    // toolbar at L* 87. `inkOn` then does exactly its job and knocks a pale
+    // `#c8beff` glyph out of that, which at a 16px icon is a few percent of the
+    // control: measured off the installed binary, the plate is 71% of a checked
+    // toolbar toggle and the glyph 6% of it, with three more controls in the
+    // same window reading the same. The ink was *readable* — 7.68:1, well past
+    // JAN-775's floor — and the control was still a block, because what a person
+    // sees first is the plate.
+    //
+    // It is not a light-theme bug and has no light-theme fix. The same scheme
+    // unmirrored hands back `#c2c1ff` at L* 80 over a bar at L* 21, which reads:
+    // a pale chip carrying a full-ink glyph is what JAN-883 measured and what
+    // Jan accepted. A dark block in a light field is a hole; a light chip in a
+    // dark field is lit. So the rule is one-sided on purpose and says nothing
+    // about polarity — `Flat::PlateMaxDrop` carries the argument.
+    //
+    // Where the scheme's own `Highlight` clears it, it is used byte for byte and
+    // nothing here moves, which is every dark scheme including Jan's. Where it
+    // does not, the fill becomes a **tint** of the accent instead — the same
+    // construction `--accent-wash` below uses, walked out from the ladder's base
+    // until it clears `DeskMinDL` off both surfaces a checked control actually
+    // sits on (a toolbar at L2, a Studio panel at L1), and no further than
+    // leaves the window's own ink readable on it. `activeInk` then picks that
+    // ink by itself, with no second branch and no polarity test: the plate is
+    // now near the window, so the window's ink is what reads on it. That is dark
+    // mode's shape — pale plate, full-ink glyph — arrived at from the other side.
+    const QColor highlight = pal.color(QPalette::Highlight);
+    const auto plateFill = [&]() -> QColor {
+        // L2 is the deepest chrome a checked control is cut into — the main
+        // toolbar, the status bar, the panel mini-toolbars and the tool rail are
+        // all `--surface-toolbar`. Clearing the bar clears the panel too, since
+        // L1 sits between it and the window.
+        const QColor bar = L(2);
+        if (Flat::lstar(bar) - Flat::lstar(highlight) <= Flat::PlateMaxDrop)
+            return highlight;
+        // At least one rung, unconditionally: a checked control the exact colour
+        // of the bar is not checked. Beyond that, as far as it takes to read as
+        // a plate and no further than the ink can follow.
+        QColor tint = Flat::step(base, 1, highlight);
+        for (int n = 2; n <= Flat::PlateMaxSteps; ++n) {
+            if (Flat::dl(tint, L(1)) >= Flat::DeskMinDL
+                && Flat::dl(tint, bar) >= Flat::DeskMinDL)
+                break;
+            const QColor rung = Flat::step(base, n, highlight);
+            if (Flat::contrast(rung, ink) < Flat::InkMinContrast)
+                break;
+            tint = rung;
+        }
+        return tint;
+    };
+    const QColor activeFill = plateFill();
     out.insert(QStringLiteral("surface-active"), activeFill);
 
     // Borders are a *tone* in this look, not a drawn line: spec R1 says
@@ -1126,6 +1182,17 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     // `HighlightedText` is what it wants read on `Highlight`. Both are offered
     // to `Flat::inkOn` and the fill decides, so a scheme that gets its own pair
     // wrong is still readable.
+    //
+    // JAN-886 narrows what this line is *for* without changing a character of
+    // it. `plateFill` above now keeps the fill off the far side of the bar, so
+    // on a light window the fill is a tint near the window and this picks the
+    // window's own ink — the same answer "light theme, therefore dark ink" would
+    // have given, reached by measuring instead of by guessing, which is why it
+    // is still right on the dark scheme where that guess is wrong. The figures
+    // in the paragraph above are the *old* fill on the light fixture, kept
+    // because they are what the branch this line replaced was doing: the fill a
+    // light scheme gets now is `#d2b49a`, and the window's ink reads on it at
+    // 8.8:1.
     const QColor activeInk = Flat::inkOn(activeFill, ink,
                                          pal.color(QPalette::HighlightedText));
     out.insert(QStringLiteral("text-on-active"), activeInk);
@@ -1133,7 +1200,14 @@ QHash<QString, QColor> overridesFor(const QPalette &pal)
     // The accent is the scheme's own `primary`, and its three states are tone
     // steps off it rather than three more literals — so an accent follows a
     // wallpaper change together with the surface it sits on.
-    const QColor accent = pal.color(QPalette::Highlight);
+    //
+    // Deliberately the *raw* `Highlight` and not `activeFill`: JAN-886 tints the
+    // checked **fill** and nothing else, and the checked control keeps
+    // `border-color: @accent` (app.qss), so what a light window now shows is a
+    // pale plate inside a crisp saturated edge with a full-ink glyph on it —
+    // which is the static light theme's own design, and three statements of the
+    // accent rather than one block of it.
+    const QColor accent = highlight;
     out.insert(QStringLiteral("accent"), accent);
     out.insert(QStringLiteral("accent-hover"), Flat::step(accent, 1, ink));
     out.insert(QStringLiteral("accent-press"), Flat::step(accent, 2, ink));

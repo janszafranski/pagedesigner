@@ -217,6 +217,24 @@ void addContent(Table& t)
     I(t, "pic-greyscale", "pic", "Greyscale", "Drop the picture's colour.",
       {frame(), p("af", "M2.5 2.5h5.5v11H2.5z"), p("bf", "M8 2.5h5.5v11H8z")});
 
+    // The pair of one-click adjustments, drawn as the histogram each of them
+    // reads. They are a pair and they must not be a pair that differs only in
+    // its accent, so the *bars* say which is which: Auto Levels shows a full
+    // spread with the three handles the Levels filter has under it, Auto
+    // Contrast shows a range too narrow and the arrows that open it out.
+    I(t, "pic-auto-levels", "pic", "Auto Levels",
+      "Set the black point, the white point and the midtone from the picture itself.",
+      {l("b", 1.6, 11.5, 14.4, 11.5), r("bf", 2.6, 8.5, 1.4, 3), r("bf", 4.8, 5.5, 1.4, 6),
+       r("bf", 7, 3.5, 1.4, 8), r("bf", 9.2, 6.5, 1.4, 5), r("bf", 11.4, 9.5, 1.4, 2),
+       p("af", "M1.8 12.4h2.2l-1.1 1.9z"), p("af", "M6.9 12.4h2.2l-1.1 1.9z"),
+       p("af", "M12 12.4h2.2l-1.1 1.9z")});
+
+    I(t, "pic-auto-contrast", "pic", "Auto Contrast",
+      "Stretch the picture's tones so the darkest goes black and the lightest white.",
+      {l("b", 1.6, 11.5, 14.4, 11.5), r("bf", 6.3, 8, 1.4, 3.5), r("bf", 8.3, 5.5, 1.4, 6),
+       p("a", "M5.2 8.5H2.2M2.2 8.5 3.2 7.5M2.2 8.5 3.2 9.5"),
+       p("a", "M10.8 8.5h3M13.8 8.5 12.8 7.5M13.8 8.5 12.8 9.5")});
+
     I(t, "pic-red-eye", "pic", "Red-eye", "Take the red out of the eyes.",
       {p("b", "M1.6 8c2.1-3 4.3-4.5 6.4-4.5S12.3 5 14.4 8c-2.1 3-4.3 4.5-6.4 4.5S3.7 11 1.6 8z"),
        c("af", 8, 8, 2.2)});
