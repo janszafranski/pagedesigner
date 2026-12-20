@@ -178,9 +178,16 @@ QImage applyFilter(const QImage &image, const Filter &filter);
  *  at whatever those corners happen to hold.
  *
  *  Returns an identity `Levels` filter (`isIdentity()`) when there is nothing
- *  to do: a null image, an image with no opaque pixels, or one whose range
- *  already fills the span. The caller can then leave the stack alone rather
- *  than adding a filter that does nothing.
+ *  to measure: a null image, an image with no opaque pixels, or a *flat* one —
+ *  a single tone, or two adjacent ones, where stretching the range out is a
+ *  posterise and not an adjustment. The caller can then leave the stack alone
+ *  rather than adding a filter that does nothing.
+ *
+ *  A picture whose range *already* fills the span is not one of those: its
+ *  clip points come back 0 and 255 and its median still sets a gamma, which
+ *  is the half of this command a full-range photograph is asking for.
+ *  `autoContrast()` does come out the identity on that picture, having put
+ *  gamma back to 1 — the two commands differ there and nowhere else.
  *
  *  The stretch is one tone curve over all three channels, because that is
  *  what `FilterKind::Levels` is. Per-channel levels would also take out a
