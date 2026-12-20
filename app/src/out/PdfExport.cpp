@@ -699,7 +699,11 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     struct Annotated
     {
         int sheet = 0;
-        const Doc::PageObject *object = nullptr;
+        /** By value rather than by pointer because not every annotation has an
+         *  object behind it: a footnote reference mark is a *character*, and
+         *  the entry for it is a synthetic object carrying the link the mark
+         *  stands for (§14.43). */
+        Doc::PageObject object;
         QRectF inPdf;
         int targetPage = -1;
     };
@@ -796,11 +800,51 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
                 // PDF measures up from the foot of the media.
                 Annotated entry;
                 entry.sheet = i;
-                entry.object = &object;
+                entry.object = object;
                 entry.inPdf = QRectF(onSheet.left(),
                                      geometry.size.height() - onSheet.bottom(),
                                      onSheet.width(), onSheet.height());
                 annotated.append(entry);
+            }
+
+            // Note reference marks as live links (§14.43). Only where the note
+            // is not on the mark's own page: an endnote collected at the back
+            // of the document is somewhere a reader wants taking to, while a
+            // link from a footnote mark to the foot of the page it is already
+            // looking at is an annotation nobody will ever press.
+            if (!options.links)
+                continue;
+            for (const Doc::PageObject &object : source->objectsOfPage(place.page)) {
+                if (object.storyId.isEmpty() || object.path.isOn())
+                    continue;
+                const Text::Result &flow = source->layoutFor(object.storyId);
+                const Text::FrameResult *mine = flow.frame(object.id);
+                if (!mine)
+                    continue;
+                for (const Text::Line &line : mine->lines) {
+                    for (const Text::Item &item : line.items) {
+                        if (item.noteId.isEmpty())
+                            continue;
+                        const Text::NotePlacement *note = flow.note(item.noteId);
+                        if (!note || note->page == place.page)
+                            continue;
+                        const QRectF mark(item.x, line.top, qMax(1.0, item.width), line.height);
+                        const QRectF onSheet(sheet.sheetRect.topLeft()
+                                                 + (place.rect.topLeft() + mark.topLeft()) * scale,
+                                             mark.size() * scale);
+                        Annotated entry;
+                        entry.sheet = i;
+                        entry.object.id = item.noteId;
+                        entry.object.link =
+                            Doc::makeLink(Doc::LinkKind::Page, QString::number(note->page + 1));
+                        entry.object.linkTooltip =
+                            QStringLiteral("Note %1").arg(note->number);
+                        entry.inPdf = QRectF(onSheet.left(),
+                                             geometry.size.height() - onSheet.bottom(),
+                                             onSheet.width(), onSheet.height());
+                        annotated.append(entry);
+                    }
+                }
             }
         }
     }
@@ -921,7 +965,7 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     QList<Pdf::Value> allFields;
     QHash<int, QList<Pdf::Value>> annotationsPerPage;
     for (const Annotated &entry : annotated) {
-        const Doc::PageObject &object = *entry.object;
+        const Doc::PageObject &object = entry.object;
         Pdf::Ref ref = 0;
         if (options.forms && object.form.isSet()) {
             ref = writeFormField(writer, object, entry.inPdf, pageRefs.value(entry.sheet), 0);

@@ -222,6 +222,17 @@ struct CharFormat
      *  entry is about a word rather than about a position, which is what lets
      *  "Cats" be found again when the text around it is edited. */
     std::optional<QString> indexEntry;
+    /** The note this run's reference mark belongs to, by `Text::Note::id`
+     *  (§14.43). Set on the single `Text::noteMark()` character and nowhere
+     *  else, and never by a style.
+     *
+     *  A mark on a run for the same reason `indexEntry` is one: it is a
+     *  position in the text that survives the text around it being edited.
+     *  Unlike `indexEntry` it *is* drawn — the layout pass substitutes the
+     *  number it derives for the mark character — but the number is not stored
+     *  here, because under per-page numbering it is a property of where the
+     *  mark landed rather than of the run. */
+    std::optional<QString> noteId;
 
     bool isEmpty() const;
     /** Fields set in @a over replace ours; ours survive where @a over says
@@ -267,6 +278,8 @@ struct ResolvedChar
     Position position = Position::Normal;
     QString language = QStringLiteral("en_GB");
     QString anchoredObject;
+    /** The note this character is the reference mark for, or empty. */
+    QString noteId;
 
     /** The font this resolves to at @a scale device units per point.
      *  Superscript and subscript are folded in, so the caller does not have to

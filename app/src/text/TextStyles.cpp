@@ -164,6 +164,36 @@ StyleSheet StyleSheet::withDefaults()
                                              QStringLiteral("Numbered List")));
     }
 
+    // The note area's own styles (§14.43). Named styles rather than six fields
+    // on the footnote options, so that "the note area's font and size are
+    // stylable" is the Text Styles palette doing its job: a publication that
+    // wants its notes set in 7.5pt Minion says so by editing Footnote Text,
+    // and every note in it follows.
+    {
+        CharFormat character;
+        character.size = 8.5;
+        ParaFormat paragraph;
+        paragraph.spaceAfter = 0.0;
+        paragraph.hyphenate = true;
+        // A note is short and sits in a shallow strip: an orphan rule that
+        // tries to keep two lines together has nothing to keep them in.
+        paragraph.orphanLines = 1;
+        paragraph.widowLines = 1;
+        sheet.m_styles.append(paragraphStyle(QStringLiteral("Footnote Text"),
+                                             QStringLiteral("Normal"), character, paragraph,
+                                             QStringLiteral("Footnote Text")));
+    }
+    {
+        CharFormat character;
+        character.size = 9.0;
+        ParaFormat paragraph;
+        paragraph.spaceAfter = 3.0;
+        paragraph.hyphenate = true;
+        sheet.m_styles.append(paragraphStyle(QStringLiteral("Endnote Text"),
+                                             QStringLiteral("Normal"), character, paragraph,
+                                             QStringLiteral("Endnote Text")));
+    }
+
     const auto characterStyle = [](const QString &name, const CharFormat &character) {
         Style style;
         style.name = name;

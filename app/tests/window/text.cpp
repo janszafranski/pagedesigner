@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include "ui/Render.h"
+
 // §9.9, §9.12: the frame, the story and the caret
 class TextFrameRow : public WindowTest
 {
@@ -190,6 +192,140 @@ void TextFrameRow::theCaretWalksFromOneFrameToTheNext()
     // Ctrl+End goes to the end of the story, wherever that is.
     QTest::keyClick(w.canvas(), Qt::Key_End, Qt::ControlModifier);
     QCOMPARE(editor->caret(), w.publication()->story(storyId)->end());
+}
+
+// §9.12's Insert Note, §14.43: the note at the foot of the page its mark is on
+class NotesRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aFootnoteGoesInAtTheCaretAndMovesWithItsMark();
+    void theTextRowOffersInsertNoteAndItIsNotInert();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(NotesRow, "text/NotesRow", 716, 2);
+
+void NotesRow::aFootnoteGoesInAtTheCaretAndMovesWithItsMark()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    // Two linked frames on one page, the second short, so that text added at
+    // the top of the first pushes the end of the story into the second.
+    const QString first = w.publication()->addTextFrame(QRectF(40, 40, 220, 240));
+    const QString second = w.publication()->addTextFrame(QRectF(300, 40, 220, 400));
+    QVERIFY(w.publication()->linkFrames(first, second));
+    const QString storyId = w.publication()->object(first)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), Text::Placeholder::text(2, 4, 0));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        w.publication()->setStory(story);
+    }
+
+    w.canvas()->beginTextEdit(first);
+    TextEditor *editor = w.canvas()->textEditor();
+    QVERIFY(editor);
+    // The caret at the end of the story, which is in the second frame.
+    editor->setCaret(w.publication()->story(storyId)->end());
+
+    Text::Paragraph text;
+    text.text = QStringLiteral("The note itself, a sentence long.");
+    text.style = QStringLiteral("Footnote Text");
+    const QString noteId = editor->insertNote(false, {text});
+    QVERIFY(!noteId.isEmpty());
+
+    const auto placement = [&] {
+        return w.publication()->layoutFor(storyId).note(noteId);
+    };
+    const auto frameOfMark = [&] {
+        const Text::Result &flow = w.publication()->layoutFor(storyId);
+        for (const Text::FrameResult &frame : flow.frames)
+            for (const Text::Line &line : frame.lines)
+                for (const Text::Item &item : line.items)
+                    if (item.noteId == noteId)
+                        return frame.frameId;
+        return QString();
+    };
+
+    QVERIFY(placement());
+    QCOMPARE(placement()->number, QStringLiteral("1"));
+    // The note is at the foot of the frame its mark is in, and nowhere else.
+    QCOMPARE(placement()->frameId, frameOfMark());
+    QCOMPARE(placement()->frameId, second);
+    QVERIFY(!placement()->lines.isEmpty());
+
+    // And the caret is already past the mark, so the next thing typed is text
+    // and not a second mark for the same note.
+    QTest::keyClicks(w.canvas(), QStringLiteral("after"));
+    QCOMPARE(w.publication()->story(storyId)->noteIdsInFlowOrder(), QStringList({noteId}));
+
+    // --- the whole point: edit above the mark and the note comes with it ---
+    editor->setCaret(Text::Caret{0, 0});
+    for (int i = 0; i < 6; ++i) {
+        QTest::keyClicks(w.canvas(), QStringLiteral("Words pushed in above the mark."));
+        QTest::keyClick(w.canvas(), Qt::Key_Return);
+    }
+    // The mark was never touched, and the note is still under it.
+    QVERIFY(placement());
+    QCOMPARE(placement()->frameId, frameOfMark());
+
+    // A picture of the page, for a person rather than for an assertion.
+    // Written only when a session asks for one — `PAGEDESIGNER_SHOT_DIR` is
+    // how `tools/shoot-on-session.sh` asks — because a test that writes files
+    // into somebody's home on every run is a test that has to be cleaned up
+    // after. The render is `Render::paintPage()`'s, the same one the canvas and
+    // the PDF use, so it is a photograph of the feature and not a mock-up.
+    const QString shotDir = qEnvironmentVariable("PAGEDESIGNER_SHOT_DIR");
+    if (!shotDir.isEmpty()) {
+        const QImage shot = Render::thumbnail(w.publication(), 0, QSize(1000, 1414));
+        QVERIFY(!shot.isNull());
+        QVERIFY(shot.save(shotDir + QStringLiteral("/jan701-footnote-on-the-page.png")));
+    }
+
+    // Undo puts the note back where it was, because the note never moved on
+    // its own: the text did, and the note is a function of the text.
+    while (w.publication()->story(storyId)->paragraphs.first().text.startsWith(
+        QLatin1String("Words")))
+        w.undoStack()->undo();
+    QVERIFY(placement());
+    QCOMPARE(placement()->frameId, frameOfMark());
+    QCOMPARE(placement()->frameId, second);
+}
+
+void NotesRow::theTextRowOffersInsertNoteAndItIsNotInert()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    const QString frame = w.publication()->addTextFrame(QRectF(60, 60, 300, 120));
+    {
+        Text::Story story = *w.publication()->storyForFrame(frame);
+        story.insert(story.begin(), QStringLiteral("A sentence to put a note on."));
+        w.publication()->setStory(story);
+    }
+    w.canvas()->setSelection({frame});
+    w.canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+    QVERIFY2(w.contextRowsBuilt().contains(QStringLiteral("text-caret-or-range-in-text")),
+             "never built the §9.12 row");
+
+    // The specification's row 34. A control the window builds, shows, and then
+    // disables because nothing claimed it is exactly what §9's census counts,
+    // so this asserts the other thing: that it claimed.
+    const QStringList inert =
+        w.contextInertLabels(QStringLiteral("text-caret-or-range-in-text"));
+    QVERIFY2(!inert.contains(QStringLiteral("Insert Note")),
+             qPrintable(QStringLiteral("Insert Note is inert; the row's inert set is %1")
+                            .arg(inert.join(QStringLiteral(", ")))));
 }
 
 // the soft return, Shift+Return

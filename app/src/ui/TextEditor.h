@@ -135,6 +135,19 @@ public:
 
     // --- the operations the menus, panels and toolbars call ---------------
     void insertText(const QString &text);
+    /** Put a reference mark for a new footnote or endnote at the caret, with
+     *  @a paragraphs as the note's own text (§14.43). Returns the note's id, or
+     *  an empty string when there was nothing to insert into.
+     *
+     *  The note goes in the story the mark is in, because that is what it is
+     *  about: a story that is cut from one publication and pasted into another
+     *  takes its notes with it without anything having to collect them. */
+    QString insertNote(bool endnote, const QVector<Text::Paragraph> &paragraphs);
+    /** Replace @a noteId's text. True when the story held that note. */
+    bool setNoteText(const QString &noteId, const QVector<Text::Paragraph> &paragraphs);
+    /** The note whose reference mark the caret is on or just after, or empty —
+     *  what Insert ▸ Footnote offers to edit rather than add. */
+    QString noteAtCaret() const;
     /** Insert a character that is a position rather than a letter: a column,
      *  frame or page break, an optional hyphen, a non-breaking space. */
     void insertSpecial(QChar character);

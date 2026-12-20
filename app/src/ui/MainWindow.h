@@ -738,6 +738,10 @@ private:
     void insertDateAndTime();
     void insertUserDetail(const QString &field);
     void insertVariable(const QString &name);
+    /** Insert ▸ Footnote… and Insert ▸ Endnote… (§14.43), and §9.12's Insert
+     *  Note. Edits the note the caret is already on rather than adding a
+     *  second mark beside it. */
+    void insertNote(bool endnote);
     void insertSymbol();
     void insertCrossReference();
     /** Tools ▸ Update Object Default and Save Defaults: the selected object's

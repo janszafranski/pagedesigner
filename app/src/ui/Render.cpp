@@ -217,6 +217,29 @@ void paintStory(QPainter &p, const Doc::Publication *publication, const PageObje
     for (const Text::Line &line : mine->lines)
         paintLine(p, line, options);
 
+    // The footnotes and endnotes that landed in this frame (§14.43). Their
+    // lines are ordinary `Text::Line`s in page coordinates, so the same
+    // function draws them — which is why they reach the PDF, the print job,
+    // the EPS and the page thumbnail without any of those four knowing that
+    // notes exist. The rule above them is the one piece of ink the flow does
+    // not express as a line of text.
+    for (const Text::NoteColumn &strip : result.noteColumns) {
+        if (strip.frameId != frame.id || strip.separator.isNull())
+            continue;
+        QPen rule(Ink::display(Ink::Colour::defaultInk(), options.ink));
+        rule.setWidthF(qMax(0.3, strip.separatorThickness * options.scale));
+        p.setPen(rule);
+        p.setBrush(Qt::NoBrush);
+        p.drawLine(QLineF(options.map(strip.separator.p1()),
+                          options.map(strip.separator.p2())));
+    }
+    for (const Text::NotePlacement &note : result.notes) {
+        if (note.frameId != frame.id)
+            continue;
+        for (const Text::Line &line : note.lines)
+            paintLine(p, line, options);
+    }
+
     // Spell-as-you-type. The caller does the checking and passes the ranges,
     // so drawing a page never runs a spell check — which matters at the scale
     // of a hundred-page book.

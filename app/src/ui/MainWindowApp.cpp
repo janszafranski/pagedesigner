@@ -9,6 +9,7 @@
 #include "AssetPanels.h"
 #include "CanvasView.h"
 #include "Dialogs.h"
+#include "TextDialogs.h"
 #include "TextEditor.h"
 #include "MainWindow.h"
 #include "StartupAssistant.h"
@@ -1165,6 +1166,13 @@ void MainWindow::connectAppActions()
     wire(QStringLiteral("insert.date-and-time"), [this] { insertDateAndTime(); });
     wire(QStringLiteral("insert.symbol"), [this] { insertSymbol(); });
     wire(QStringLiteral("insert.cross-reference"), [this] { insertCrossReference(); });
+    // §14.43. Two items for the two kinds and one for the numbering, because
+    // the numbering is a property of the publication and a person who has
+    // already written his notes should not have to open one to change it.
+    wire(QStringLiteral("insert.footnote"), [this] { insertNote(false); });
+    wire(QStringLiteral("insert.endnote"), [this] { insertNote(true); });
+    wire(QStringLiteral("insert.footnote-and-endnote-options"),
+         [this] { TextDialogs::noteOptions(this, m_publication, m_undo); });
 
     // --- Edit: the two paste forms the specification names beyond Paste ---
     wire(QStringLiteral("edit.paste-special"), [this] {
@@ -1570,6 +1578,34 @@ void MainWindow::insertVariable(const QString &name)
     insertTextHere(value.isEmpty() ? QStringLiteral("«%1»").arg(name) : value,
                    QStringLiteral("Insert Variable"));
     showHint(QStringLiteral("Inserted the %1 variable.").arg(name));
+}
+
+void MainWindow::insertNote(bool endnote)
+{
+    if (!m_canvas || !m_publication)
+        return;
+    TextEditor *editor = m_canvas->textEditor();
+    if (!editor || !editor->isActive()) {
+        // Unlike Insert ▸ Symbol this one cannot fall back to a new artistic
+        // text object: a reference mark with no story to be in is a mark with
+        // nothing to refer to.
+        showHint(QStringLiteral("Click into some text first — a note's mark goes where the "
+                                "caret is."));
+        return;
+    }
+    // A caret already on a mark edits that note rather than adding a second
+    // one beside it, which is what pressing the same key twice should mean.
+    const QString existing = editor->noteAtCaret();
+    if (!TextDialogs::note(this, m_canvas, endnote, existing))
+        return;
+    if (!existing.isEmpty()) {
+        showHint(QStringLiteral("Note changed."));
+        return;
+    }
+    showHint(endnote ? QStringLiteral("Endnote inserted — it collects at the end of the "
+                                      "document.")
+                     : QStringLiteral("Footnote inserted — it sits at the foot of the page its "
+                                      "mark lands on, and moves with it."));
 }
 
 void MainWindow::insertSymbol()

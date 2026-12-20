@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Notes.h"
 #include "TextFormat.h"
 
 #include <QJsonObject>
@@ -40,6 +41,13 @@ struct Run
  *  OBJECT REPLACEMENT CHARACTER, which is what Unicode is for. The run
  *  covering it carries `CharFormat::anchoredObject`. */
 QChar objectReplacement();
+/** The character a footnote or endnote reference mark occupies in the text.
+ *  U+FFF9, INTERLINEAR ANNOTATION ANCHOR — which is what it is: the place an
+ *  annotation is anchored to. The run covering it carries
+ *  `CharFormat::noteId`, and the layout pass draws the derived number in its
+ *  place rather than the character itself, exactly as it draws a list marker
+ *  nobody typed. */
+QChar noteMark();
 /** U+00AD SOFT HYPHEN — an optional hyphen the user inserted by hand, which
  *  the layout engine may break at and otherwise does not draw. */
 QChar softHyphen();
@@ -151,6 +159,10 @@ public:
     /** The story's base paragraph style — the one every paragraph that names
      *  no style of its own inherits. */
     QString baseStyle = QStringLiteral("Normal");
+    /** The footnotes and endnotes this story's text refers to, in no
+     *  particular order: the order that matters is the order of the reference
+     *  marks, which `noteIdsInFlowOrder()` reads out of the text itself. */
+    QVector<Note> notes;
 
     bool isEmpty() const;
     int paragraphCount() const { return paragraphs.size(); }
@@ -218,6 +230,31 @@ public:
     QStringList anchoredObjects() const;
     /** Where @a objectId is anchored, or an invalid caret (paragraph -1). */
     Caret anchorOf(const QString &objectId) const;
+
+    // --- footnotes and endnotes -------------------------------------------
+    /** Put @a note's reference mark at @a at and the note itself in the story.
+     *  Gives the note an id if it has none. Returns the caret after the mark.
+     *
+     *  The mark's run is set superscript, which is what a reference mark is;
+     *  it is ordinary local formatting and the user may change it. */
+    Caret insertNote(const Caret &at, Note note);
+    /** Take @a noteId and its reference mark out. True when there was one. */
+    bool removeNote(const QString &noteId);
+    const Note *note(const QString &noteId) const;
+    /** Replace @a note, matched by id. True when it was there. */
+    bool setNote(const Note &note);
+    /** Where @a noteId's mark is, or an invalid caret (paragraph -1). */
+    Caret noteMarkOf(const QString &noteId) const;
+    /** The note ids whose marks appear in the text, in reading order — the
+     *  order the numbering pass counts in. A note with no mark left in the
+     *  text is not in this list, and nor is a mark naming a note the story has
+     *  not got. */
+    QStringList noteIdsInFlowOrder() const;
+    /** An id no note in this story holds. */
+    QString nextNoteId() const;
+    /** Notes whose marks the text no longer holds — what a deletion leaves
+     *  behind. Taking them out is `pruneNotes()`. */
+    int pruneNotes();
 
     // --- the frame chain ---------------------------------------------------
     int frameCount() const { return frames.size(); }

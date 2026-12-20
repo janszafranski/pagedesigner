@@ -1021,6 +1021,8 @@ QJsonObject PageSetup::toJson() const
         o[QStringLiteral("baselineSpacing")] = baselineSpacing;
         o[QStringLiteral("baselineStart")] = baselineStart;
     }
+    if (notes != Text::NoteOptions())
+        o[QStringLiteral("notes")] = notes.toJson();
 
     if (kind != Impose::Kind::Regular || imposition != Impose::Mode::None
         || !stockId.isEmpty()) {
@@ -1075,6 +1077,7 @@ PageSetup PageSetup::fromJson(const QJsonObject &o)
     s.baselineSpacing =
         o.value(QStringLiteral("baselineSpacing")).toDouble(fallback.baselineSpacing);
     s.baselineStart = o.value(QStringLiteral("baselineStart")).toDouble(s.marginTop);
+    s.notes = Text::NoteOptions::fromJson(o.value(QStringLiteral("notes")).toObject());
 
     const QJsonObject i = o.value(QStringLiteral("imposition")).toObject();
     s.kind = Impose::kindFromToken(i.value(QStringLiteral("kind")).toString());

@@ -7,6 +7,7 @@
 #include "text/PathText.h"
 #include "text/Placeholder.h"
 #include "text/SpellChecker.h"
+#include "text/Notes.h"
 #include "text/Story.h"
 #include "text/TextFormat.h"
 #include "text/TextLayout.h"
@@ -114,6 +115,17 @@ private Q_SLOTS:
     void convertToCurvesFollowsThePathTheTextIsSetOn();
     void convertToCurvesRefusesRatherThanLoseOrDoubleTheWords();
 
+    // --- footnotes and endnotes (§14.43) ---
+    void aFootnoteLandsAtTheFootOfThePageItsMarkIsOn();
+    void aPageWithNoNotesGivesUpNoRoom();
+    void theNoteMovesWithTheMarkWhenTheTextReflows();
+    void aColumnGivesUpOnlyTheRoomItsOwnNotesNeed();
+    void numberingRestartsPerPageWhenAskedAndIsContinuousOtherwise();
+    void symbolSequencesAreAFormatAndNotADifferentCount();
+    void endnotesCollectAfterTheStoryRatherThanOnThePage();
+    void notesSurviveTheFileAndAnEditToTheTextAroundThem();
+    void aThousandFootnotesLayOutWithoutAStall();
+
     void fontSubstitutionNamesSomethingInstalled();
     void aPublicationNamingOneOfJansOwnFacesIsSetInIt();
     void spellCheckSaysWhenItHasNoDictionary();
@@ -125,6 +137,11 @@ private:
                         int columns = 1);
     /** A story of @a paragraphs paragraphs of placeholder copy, set in Body. */
     static Story bodyStory(int paragraphs, const QString &id = QStringLiteral("s1"));
+    /** `bodyStory()` with a reference mark at each (paragraph, offset) in
+     *  @a marks, each one note of @a kind with a sentence of text in it. The
+     *  ids come back in flow order. */
+    static Story storyWithNotes(int paragraphs, const QVector<QPair<int, int>> &marks,
+                                NoteKind kind, QStringList *ids = nullptr);
     /** The options every flow test uses: the default styles and nothing else. */
     LayoutOptions plain() const;
 
@@ -1740,6 +1757,469 @@ void TestText::convertToCurvesFollowsThePathTheTextIsSetOn()
     const QRectF ink = o->outline().boundingRect();
     QVERIFY2(ink.width() > 150.0 && ink.height() > 60.0,
              qPrintable(QStringLiteral("outline is %1×%2").arg(ink.width()).arg(ink.height())));
+}
+
+// ------------------------------------------------ footnotes and endnotes ---
+
+Story TestText::storyWithNotes(int paragraphs, const QVector<QPair<int, int>> &marks,
+                               NoteKind kind, QStringList *ids)
+{
+    Story story = bodyStory(paragraphs, QStringLiteral("notes"));
+    // Back to front, so that inserting a mark does not move the ones after it.
+    for (int i = marks.size() - 1; i >= 0; --i) {
+        Note note;
+        note.kind = kind;
+        Paragraph text;
+        text.text = QStringLiteral("A note on the passage above, long enough to take a line.");
+        note.paragraphs = {text};
+        const Caret at = story.clamp({marks.at(i).first, marks.at(i).second});
+        story.insertNote(at, note);
+    }
+    if (ids)
+        *ids = story.noteIdsInFlowOrder();
+    return story;
+}
+
+void TestText::aFootnoteLandsAtTheFootOfThePageItsMarkIsOn()
+{
+    QStringList ids;
+    Story story = storyWithNotes(6, {{1, 10}}, NoteKind::Footnote, &ids);
+    QCOMPARE(ids.size(), 1);
+
+    FrameBox frame = box(QStringLiteral("f0"), 50, 50, 360, 420);
+    frame.page = 3;
+    story.addFrame(frame.id);
+    const Result result = layout(story, {frame}, plain());
+
+    QCOMPARE(result.notes.size(), 1);
+    const NotePlacement &note = result.notes.first();
+    QCOMPARE(note.noteId, ids.first());
+    QCOMPARE(note.kind, NoteKind::Footnote);
+    QCOMPARE(note.number, QStringLiteral("1"));
+    QCOMPARE(note.frameId, frame.id);
+    QCOMPARE(note.page, 3);
+    QVERIFY(!note.lines.isEmpty());
+
+    // At the foot: below every line of body text, and inside the frame.
+    const FrameResult *laid = result.frame(frame.id);
+    QVERIFY(laid);
+    double bodyBottom = 0;
+    for (const Line &line : laid->lines)
+        bodyBottom = qMax(bodyBottom, line.top + line.height);
+    QVERIFY2(note.bounds().top() >= bodyBottom,
+             qPrintable(QStringLiteral("note top %1, body bottom %2")
+                            .arg(note.bounds().top())
+                            .arg(bodyBottom)));
+    QVERIFY(note.bounds().bottom() <= frame.rect.bottom() + 0.5);
+
+    // And the mark in the text draws the number, not the mark character.
+    bool sawMark = false;
+    for (const Line &line : laid->lines)
+        for (const Item &item : line.items)
+            if (item.noteId == ids.first()) {
+                sawMark = true;
+                QCOMPARE(item.text, QStringLiteral("1"));
+                QVERIFY(item.width > 0);
+            }
+    QVERIFY(sawMark);
+
+    // The strip, with its rule, is a layout decision and is reported as one.
+    QCOMPARE(result.noteColumns.size(), 1);
+    QVERIFY(result.noteColumns.first().reserved > 0);
+    QVERIFY(!result.noteColumns.first().separator.isNull());
+}
+
+void TestText::aPageWithNoNotesGivesUpNoRoom()
+{
+    // The thing not to do is reserve a fixed slab: a page with no notes on it
+    // has to be laid out exactly as it would be with the feature switched off.
+    Story bare = bodyStory(8, QStringLiteral("bare"));
+    QStringList ids;
+    Story noted = storyWithNotes(8, {{7, 0}}, NoteKind::Footnote, &ids);
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 4; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 50, 50, 360, 300);
+        frame.page = page;
+        frames.append(frame);
+        bare.addFrame(frame.id);
+        noted.addFrame(frame.id);
+    }
+
+    const Result plainResult = layout(bare, frames, plain());
+    const Result notedResult = layout(noted, frames, plain());
+    QCOMPARE(notedResult.notes.size(), 1);
+
+    // Every column before the one the mark landed in is identical.
+    const int markedPage = notedResult.notes.first().page;
+    QVERIFY(markedPage > 0);
+    for (int page = 0; page < markedPage; ++page) {
+        const FrameResult *a = plainResult.frame(frames.at(page).id);
+        const FrameResult *b = notedResult.frame(frames.at(page).id);
+        QVERIFY(a && b);
+        QCOMPARE(b->lines.size(), a->lines.size());
+    }
+    for (const NoteColumn &strip : notedResult.noteColumns)
+        QCOMPARE(strip.page, markedPage);
+}
+
+void TestText::theNoteMovesWithTheMarkWhenTheTextReflows()
+{
+    // The acceptance test of the whole card: edit a paragraph *above* the mark
+    // and the note changes page with it. Nothing about the note was touched.
+    QStringList ids;
+    Story story = storyWithNotes(10, {{9, 0}}, NoteKind::Footnote, &ids);
+    const QString noteId = ids.first();
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 24; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 50, 50, 300, 200);
+        frame.page = page;
+        frames.append(frame);
+        story.addFrame(frame.id);
+    }
+
+    const auto pageOfMark = [&](const Result &result) {
+        for (const FrameResult &frame : result.frames)
+            for (const Line &line : frame.lines)
+                for (const Item &item : line.items)
+                    if (item.noteId == noteId)
+                        return frame.page;
+        return -1;
+    };
+
+    const Result before = layout(story, frames, plain());
+    QCOMPARE(before.notes.size(), 1);
+    const int firstPage = before.notes.first().page;
+    QCOMPARE(firstPage, pageOfMark(before));
+
+    // Three more paragraphs at the top. The mark is nine paragraphs below them
+    // and has not been edited.
+    story.insert(story.begin(), Placeholder::text(3, 4, 2) + QStringLiteral("\n"));
+    const Result after = layout(story, frames, plain());
+    QCOMPARE(after.notes.size(), 1);
+    const int secondPage = after.notes.first().page;
+
+    QCOMPARE(secondPage, pageOfMark(after));
+    QVERIFY2(secondPage > firstPage,
+             qPrintable(QStringLiteral("the note did not move: page %1 then %2")
+                            .arg(firstPage)
+                            .arg(secondPage)));
+    // And it is still at the foot of that page rather than wherever it was.
+    const FrameResult *laid = after.frame(frames.at(secondPage).id);
+    QVERIFY(laid);
+    double bodyBottom = 0;
+    for (const Line &line : laid->lines)
+        bodyBottom = qMax(bodyBottom, line.top + line.height);
+    QVERIFY(after.notes.first().bounds().top() >= bodyBottom);
+}
+
+void TestText::aColumnGivesUpOnlyTheRoomItsOwnNotesNeed()
+{
+    // The fixpoint: two notes on one page take more room off the text than one
+    // does, and the text that no longer fits goes on to the next page rather
+    // than printing over the notes.
+    QStringList one;
+    QStringList two;
+    Story withOne = storyWithNotes(6, {{0, 5}}, NoteKind::Footnote, &one);
+    Story withTwo = storyWithNotes(6, {{0, 5}, {1, 5}}, NoteKind::Footnote, &two);
+    QCOMPARE(two.size(), 2);
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 6; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 50, 50, 300, 260);
+        frame.page = page;
+        frames.append(frame);
+        withOne.addFrame(frame.id);
+        withTwo.addFrame(frame.id);
+    }
+
+    const Result a = layout(withOne, frames, plain());
+    const Result b = layout(withTwo, frames, plain());
+    QCOMPARE(a.notes.size(), 1);
+    QCOMPARE(b.notes.size(), 2);
+
+    const NoteColumn *stripA = nullptr;
+    const NoteColumn *stripB = nullptr;
+    for (const NoteColumn &strip : a.noteColumns)
+        if (strip.page == 0)
+            stripA = &strip;
+    for (const NoteColumn &strip : b.noteColumns)
+        if (strip.page == 0)
+            stripB = &strip;
+    QVERIFY(stripA && stripB);
+    QVERIFY2(stripB->reserved > stripA->reserved,
+             qPrintable(QStringLiteral("one note %1, two notes %2")
+                            .arg(stripA->reserved)
+                            .arg(stripB->reserved)));
+
+    // Two notes, less text on the page.
+    const FrameResult *textA = a.frame(frames.first().id);
+    const FrameResult *textB = b.frame(frames.first().id);
+    QVERIFY(textA && textB);
+    QVERIFY(textB->lines.size() <= textA->lines.size());
+
+    // And no body line reaches into the strip.
+    for (const Line &line : textB->lines)
+        QVERIFY2(line.top + line.height
+                     <= stripB->columnRect.bottom() - stripB->reserved + 0.5,
+                 "a body line ran into the note strip");
+    // The notes are in flow order and numbered in it.
+    QCOMPARE(b.notes.at(0).number, QStringLiteral("1"));
+    QCOMPARE(b.notes.at(1).number, QStringLiteral("2"));
+    QVERIFY(b.notes.at(0).bounds().top() <= b.notes.at(1).bounds().top());
+}
+
+void TestText::numberingRestartsPerPageWhenAskedAndIsContinuousOtherwise()
+{
+    QStringList ids;
+    Story story = storyWithNotes(12, {{1, 0}, {3, 0}, {5, 0}, {7, 0}, {9, 0}},
+                                NoteKind::Footnote, &ids);
+    QCOMPARE(ids.size(), 5);
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 10; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 50, 50, 300, 190);
+        frame.page = page;
+        frames.append(frame);
+        story.addFrame(frame.id);
+    }
+
+    LayoutOptions options = plain();
+    const Result continuous = layout(story, frames, options);
+    QCOMPARE(continuous.notes.size(), 5);
+    for (int i = 0; i < 5; ++i)
+        QCOMPARE(continuous.notes.at(i).number, QString::number(i + 1));
+
+    // Per page: the number is the note's index among the notes on its own page,
+    // which is only knowable once the flow has put the mark somewhere.
+    options.notes.footnoteScope = NoteScope::PerPage;
+    const Result perPage = layout(story, frames, options);
+    QCOMPARE(perPage.notes.size(), 5);
+    QHash<int, int> seen;
+    for (const NotePlacement &note : perPage.notes)
+        QCOMPARE(note.number, QString::number(++seen[note.page]));
+    // The marks really did spread over more than one page, or this proves
+    // nothing.
+    QVERIFY2(seen.size() > 1, "every note landed on one page");
+
+    // Per section, with every page in one section, counts like continuous —
+    // and the point is that adding per-chapter later is one more case in
+    // noteScopeKey() and not a change to any of this.
+    options.notes.footnoteScope = NoteScope::PerSection;
+    for (int page = 0; page < frames.size(); ++page)
+        options.notes.sectionOfPage.insert(page, 0);
+    const Result oneSection = layout(story, frames, options);
+    for (int i = 0; i < 5; ++i)
+        QCOMPARE(oneSection.notes.at(i).number, QString::number(i + 1));
+
+    // Two sections, and the second restarts.
+    for (int page = 0; page < frames.size(); ++page)
+        options.notes.sectionOfPage.insert(page, page < 3 ? 0 : 3);
+    const Result twoSections = layout(story, frames, options);
+    QHash<int, int> perSection;
+    for (const NotePlacement &note : twoSections.notes) {
+        const int section = note.page < 3 ? 0 : 3;
+        QCOMPARE(note.number, QString::number(++perSection[section]));
+    }
+    QVERIFY(perSection.size() > 1);
+}
+
+void TestText::symbolSequencesAreAFormatAndNotADifferentCount()
+{
+    QCOMPARE(formatNoteNumber(1, NoteFormat::Symbols), QStringLiteral("*"));
+    QCOMPARE(formatNoteNumber(2, NoteFormat::Symbols), QString(QChar(0x2020)));
+    QCOMPARE(formatNoteNumber(5, NoteFormat::Symbols), QString(QChar(0x00B6)));
+    QCOMPARE(formatNoteNumber(6, NoteFormat::Symbols), QStringLiteral("**"));
+    QCOMPARE(formatNoteNumber(7, NoteFormat::Symbols), QString(2, QChar(0x2020)));
+    QCOMPARE(formatNoteNumber(4, NoteFormat::LowerRoman), QStringLiteral("iv"));
+    QCOMPARE(formatNoteNumber(9, NoteFormat::UpperRoman), QStringLiteral("IX"));
+    QCOMPARE(formatNoteNumber(27, NoteFormat::LowerAlpha), QStringLiteral("aa"));
+    QCOMPARE(formatNoteNumber(2, NoteFormat::UpperAlpha), QStringLiteral("B"));
+
+    // The same flow, written two ways. The notes land in the same places; only
+    // what the mark says changes.
+    QStringList ids;
+    Story story = storyWithNotes(6, {{0, 5}, {1, 5}}, NoteKind::Footnote, &ids);
+    FrameBox frame = box(QStringLiteral("f0"), 50, 50, 320, 500);
+    story.addFrame(frame.id);
+
+    LayoutOptions options = plain();
+    options.notes.footnoteFormat = NoteFormat::Symbols;
+    const Result result = layout(story, {frame}, options);
+    QCOMPARE(result.notes.size(), 2);
+    QCOMPARE(result.notes.at(0).number, QStringLiteral("*"));
+    QCOMPARE(result.notes.at(1).number, QString(QChar(0x2020)));
+
+    // The reference mark in the text says the same thing as the note does.
+    const FrameResult *laid = result.frame(frame.id);
+    QVERIFY(laid);
+    QStringList drawn;
+    for (const Line &line : laid->lines)
+        for (const Item &item : line.items)
+            if (!item.noteId.isEmpty())
+                drawn << item.text;
+    QCOMPARE(drawn, QStringList({QStringLiteral("*"), QString(QChar(0x2020))}));
+}
+
+void TestText::endnotesCollectAfterTheStoryRatherThanOnThePage()
+{
+    QStringList ids;
+    Story story = storyWithNotes(8, {{0, 5}, {4, 5}}, NoteKind::Endnote, &ids);
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 6; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 50, 50, 300, 240);
+        frame.page = page;
+        frames.append(frame);
+        story.addFrame(frame.id);
+    }
+
+    const Result result = layout(story, frames, plain());
+    QVERIFY(!result.overflows);
+    QVERIFY2(result.notes.size() >= 2,
+             qPrintable(QStringLiteral("%1 endnote placements").arg(result.notes.size())));
+
+    // The last page the story itself reaches.
+    int lastTextPage = 0;
+    for (const FrameResult &frame : result.frames)
+        if (!frame.lines.isEmpty())
+            lastTextPage = qMax(lastTextPage, frame.page);
+
+    for (const NotePlacement &note : result.notes) {
+        QCOMPARE(note.kind, NoteKind::Endnote);
+        QVERIFY2(note.page >= lastTextPage, "an endnote landed before the story ended");
+    }
+    // Endnotes take what is left; they do not reserve room off the body.
+    for (const NoteColumn &strip : result.noteColumns)
+        QCOMPARE(strip.reserved, 0.0);
+
+    // Numbered in flow order, like footnotes, by the same pass.
+    QCOMPARE(result.notes.at(0).number, QStringLiteral("1"));
+    const NotePlacement *second = nullptr;
+    for (const NotePlacement &note : result.notes)
+        if (note.noteId == ids.at(1))
+            second = &note;
+    QVERIFY(second);
+    QCOMPARE(second->number, QStringLiteral("2"));
+}
+
+void TestText::notesSurviveTheFileAndAnEditToTheTextAroundThem()
+{
+    QStringList ids;
+    Story story = storyWithNotes(4, {{1, 4}}, NoteKind::Footnote, &ids);
+    QCOMPARE(story.notes.size(), 1);
+
+    const Story reopened = Story::fromJson(story.toJson());
+    QCOMPARE(reopened.notes.size(), 1);
+    QCOMPARE(reopened.notes.first().id, story.notes.first().id);
+    QCOMPARE(reopened.notes.first().kind, NoteKind::Footnote);
+    QCOMPARE(reopened.notes.first().paragraphs.size(), 1);
+    QCOMPARE(reopened.notes.first().paragraphs.first().text,
+             story.notes.first().paragraphs.first().text);
+    QCOMPARE(reopened.noteMarkOf(ids.first()), story.noteMarkOf(ids.first()));
+
+    // Typing beside a mark does not make a second mark for the same note —
+    // and is not superscript either. A mark is raised by the act of inserting
+    // one, so the sentence that carries on after it is ordinary text; a word
+    // the *author* set superscript still carries on superscript, which is the
+    // distinction the two halves below are.
+    Story edited = story;
+    const Caret mark = edited.noteMarkOf(ids.first());
+    edited.insert({mark.paragraph, mark.offset + 1}, QStringLiteral("xyz"));
+    QCOMPARE(edited.noteIdsInFlowOrder().size(), 1);
+    const CharFormat after =
+        edited.paragraphs.at(mark.paragraph).formatAt(mark.offset + 1);
+    QVERIFY(!after.noteId);
+    QVERIFY(!after.position || *after.position == Position::Normal);
+
+    Story raised = Story::fromPlainText(QStringLiteral("raised"), QStringLiteral("up"));
+    CharFormat superscript;
+    superscript.position = Position::Superscript;
+    raised.applyCharFormat(Range(raised.begin(), raised.end()), superscript);
+    const Caret typed = raised.insert(raised.end(), QStringLiteral("x"));
+    QCOMPARE(raised.paragraphs.at(0).formatAt(typed.offset - 1)
+                 .position.value_or(Position::Normal),
+             Position::Superscript);
+
+    // Clear Formatting leaves the mark alone: it is a position, not styling.
+    Story cleared = story;
+    cleared.clearCharFormat(Range(cleared.begin(), cleared.end()));
+    QCOMPARE(cleared.noteIdsInFlowOrder().size(), 1);
+
+    // Deleting the mark leaves the note orphaned, and pruning takes it out.
+    Story deleted = story;
+    const Caret at = deleted.noteMarkOf(ids.first());
+    deleted.remove(Range(at, Caret{at.paragraph, at.offset + 1}));
+    QCOMPARE(deleted.noteIdsInFlowOrder().size(), 0);
+    QCOMPARE(deleted.pruneNotes(), 1);
+    QCOMPARE(deleted.notes.size(), 0);
+}
+
+void TestText::aThousandFootnotesLayOutWithoutAStall()
+{
+    // The register's own number (§X-9): one forum user has run 1,000+ real
+    // footnotes through a single project, so that is what is measured rather
+    // than a document with three.
+    Story story = bodyStory(1000, QStringLiteral("long"));
+    for (int i = story.paragraphs.size() - 1; i >= 0; --i) {
+        Note note;
+        note.kind = NoteKind::Footnote;
+        Paragraph text;
+        text.text = QStringLiteral("Note %1, with a sentence of real text in it.").arg(i + 1);
+        note.paragraphs = {text};
+        story.insertNote(story.clamp({i, 12}), note);
+    }
+    QCOMPARE(story.notes.size(), 1000);
+
+    QVector<FrameBox> frames;
+    for (int page = 0; page < 400; ++page) {
+        FrameBox frame = box(QStringLiteral("f%1").arg(page), 56, 56, 483, 729);
+        frame.page = page;
+        story.addFrame(frame.id);
+        frames.append(frame);
+    }
+
+    QElapsedTimer timer;
+    timer.start();
+    const Result result = layout(story, frames, plain());
+    const qint64 elapsed = timer.elapsed();
+
+    QVERIFY2(!result.overflows, "the thousand-note story did not fit");
+    QCOMPARE(result.notes.size(), 1000);
+    // Numbered 1 to 1,000 in flow order, with no gap and no repeat.
+    for (int i = 0; i < result.notes.size(); ++i)
+        QCOMPARE(result.notes.at(i).number, QString::number(i + 1));
+    // Every note on the page its own mark is on.
+    QHash<QString, int> markPage;
+    for (const FrameResult &frame : result.frames)
+        for (const Line &line : frame.lines)
+            for (const Item &item : line.items)
+                if (!item.noteId.isEmpty())
+                    markPage.insert(item.noteId, frame.page);
+    for (const NotePlacement &note : result.notes)
+        QCOMPARE(markPage.value(note.noteId, -1), note.page);
+    // No body line in the strip its own notes asked for.
+    for (const NoteColumn &strip : result.noteColumns) {
+        const FrameResult *laid = result.frame(strip.frameId);
+        QVERIFY(laid);
+        for (const Line &line : laid->lines) {
+            if (line.column != strip.column)
+                continue;
+            QVERIFY2(line.top + line.height
+                         <= strip.columnRect.bottom() - strip.reserved + 0.5,
+                     qPrintable(QStringLiteral("page %1: a body line ran into the notes")
+                                    .arg(strip.page)));
+        }
+    }
+
+    // The engine is a pure function measured at a fixed oversample, so this is
+    // a number and not a feeling. The bound is generous — the machine this runs
+    // on is shared — and it is there to catch an order of magnitude, which is
+    // what "a visible stall" is.
+    QVERIFY2(elapsed < 30000, qPrintable(QStringLiteral("%1 ms for 1,000 footnotes")
+                                             .arg(elapsed)));
+    qInfo("1,000 footnotes over %lld pages in %lld ms", qint64(frames.size()), elapsed);
 }
 
 void TestText::fontSubstitutionNamesSomethingInstalled()

@@ -1,6 +1,7 @@
 #include "Story.h"
 
 #include <QJsonArray>
+#include <QSet>
 
 #include <algorithm>
 
@@ -8,13 +9,23 @@ namespace Text {
 
 namespace {
 
-/** The formatting a newly typed character takes, which is never an anchor:
- *  an object-replacement character's run names the object it stands for, and
- *  copying that onto the character typed beside it would give the publication
- *  two anchors for one object. */
-CharFormat withoutAnchor(CharFormat format)
+/** The formatting a newly typed character takes, which is never one of the two
+ *  marks that name something: an object-replacement character's run names the
+ *  object it stands for and a reference mark's run names its note, and copying
+ *  either onto the character typed beside it would give the publication two
+ *  anchors for one object, or two marks for one footnote. */
+CharFormat withoutMarks(CharFormat format)
 {
     format.anchoredObject.reset();
+    if (format.noteId) {
+        format.noteId.reset();
+        // And the superscript with it. A reference mark is raised by the act
+        // of inserting one and not by the author, so the character typed
+        // straight after a footnote mark is ordinary text — which is not true
+        // of the character typed after a word the author set superscript
+        // himself, and is why this is conditional on there having been a mark.
+        format.position.reset();
+    }
     return format;
 }
 
@@ -46,6 +57,7 @@ int splitRunsAt(Paragraph &paragraph, int offset)
 } // namespace
 
 QChar objectReplacement() { return QChar(0xFFFC); }
+QChar noteMark() { return QChar(0xFFF9); }
 QChar softHyphen() { return QChar(0x00AD); }
 QChar columnBreak() { return QChar(0x000B); }
 QChar frameBreak() { return QChar(0x001C); }
@@ -141,7 +153,7 @@ void Paragraph::normalise()
         Run tail;
         tail.length = text.size() - total;
         if (!out.isEmpty())
-            tail.format = withoutAnchor(out.last().format);
+            tail.format = withoutMarks(out.last().format);
         if (!out.isEmpty() && out.last().format == tail.format)
             out.last().length += tail.length;
         else
@@ -152,7 +164,7 @@ void Paragraph::normalise()
 
 void Paragraph::flatten()
 {
-    const CharFormat format = withoutAnchor(formatAt(0));
+    const CharFormat format = withoutMarks(formatAt(0));
     runs.clear();
     if (!text.isEmpty()) {
         Run run;
@@ -293,8 +305,8 @@ Caret Story::insert(const Caret &at, const QString &text, const CharFormat *form
     normalised.replace(QLatin1Char('\r'), QLatin1Char('\n'));
 
     const CharFormat typed = format
-        ? withoutAnchor(*format)
-        : withoutAnchor(paragraphs.at(caret.paragraph).formatAt(caret.offset));
+        ? withoutMarks(*format)
+        : withoutMarks(paragraphs.at(caret.paragraph).formatAt(caret.offset));
 
     const QStringList lines = normalised.split(QLatin1Char('\n'));
     for (int i = 0; i < lines.size(); ++i) {
@@ -413,7 +425,7 @@ void Story::applyCharFormat(const Range &range, const CharFormat &format)
 {
     // An anchor is placed by anchorObject() and nowhere else; applying one
     // over a range would give several characters the same anchored object.
-    const CharFormat applied = withoutAnchor(format);
+    const CharFormat applied = withoutMarks(format);
     if (applied.isEmpty())
         return;
 
@@ -450,10 +462,14 @@ void Story::clearCharFormat(const Range &range)
         const int first = splitRunsAt(paragraph, start);
         const int last = splitRunsAt(paragraph, end);
         for (int i = first; i < last; ++i) {
-            // An anchored object survives Clear Formatting: the character is
-            // the object's position in the text, not a piece of styling.
+            // An anchored object, a reference mark and an index entry survive
+            // Clear Formatting: each is a position in the text rather than a
+            // piece of styling, and clearing one would delete a footnote or an
+            // index entry from a gesture that says nothing about either.
             CharFormat kept;
             kept.anchoredObject = paragraph.runs.at(i).format.anchoredObject;
+            kept.noteId = paragraph.runs.at(i).format.noteId;
+            kept.indexEntry = paragraph.runs.at(i).format.indexEntry;
             paragraph.runs[i].format = kept;
         }
         paragraph.normalise();
@@ -480,7 +496,7 @@ CharFormat Story::charFormatOf(const Range &range) const
         return {};
     if (range.isEmpty()) {
         const Caret at = clamp(range.from);
-        return withoutAnchor(paragraphs.at(at.paragraph).formatAt(at.offset));
+        return withoutMarks(paragraphs.at(at.paragraph).formatAt(at.offset));
     }
 
     bool first = true;
@@ -497,7 +513,7 @@ CharFormat Story::charFormatOf(const Range &range) const
         for (const Run &run : paragraph.runs) {
             const int runEnd = at + run.length;
             if (runEnd > start && at < end) {
-                const CharFormat format = withoutAnchor(run.format);
+                const CharFormat format = withoutMarks(run.format);
                 common = first ? format : CharFormat::common(common, format);
                 first = false;
             }
@@ -538,7 +554,7 @@ Caret Story::anchorObject(const Caret &at, const QString &objectId)
 {
     ensureParagraph();
     const Caret caret = clamp(at);
-    CharFormat format = withoutAnchor(paragraphs.at(caret.paragraph).formatAt(caret.offset));
+    CharFormat format = withoutMarks(paragraphs.at(caret.paragraph).formatAt(caret.offset));
     format.anchoredObject = objectId;
     insertInParagraph(caret.paragraph, caret.offset, QString(objectReplacement()), format);
     return {caret.paragraph, caret.offset + 1};
@@ -574,6 +590,124 @@ Caret Story::anchorOf(const QString &objectId) const
         }
     }
     return {-1, 0};
+}
+
+Caret Story::insertNote(const Caret &at, Note note)
+{
+    ensureParagraph();
+    if (note.id.isEmpty())
+        note.id = nextNoteId();
+    if (note.paragraphs.isEmpty())
+        note.paragraphs.append(Paragraph());
+    const Caret caret = clamp(at);
+    CharFormat format = withoutMarks(paragraphs.at(caret.paragraph).formatAt(caret.offset));
+    format.noteId = note.id;
+    // A reference mark is superscript. Set as local formatting rather than
+    // forced by the renderer, because a publication that wants its marks set
+    // on the line — some do — must be able to say so by selecting the mark and
+    // turning it off, which is the same gesture as for any other character.
+    format.position = Position::Superscript;
+    insertInParagraph(caret.paragraph, caret.offset, QString(noteMark()), format);
+    notes.append(note);
+    return {caret.paragraph, caret.offset + 1};
+}
+
+bool Story::removeNote(const QString &noteId)
+{
+    bool found = false;
+    for (int i = notes.size() - 1; i >= 0; --i)
+        if (notes.at(i).id == noteId) {
+            notes.removeAt(i);
+            found = true;
+        }
+    const Caret at = noteMarkOf(noteId);
+    if (at.paragraph >= 0) {
+        remove(Range(at, Caret{at.paragraph, at.offset + 1}));
+        found = true;
+    }
+    return found;
+}
+
+const Note *Story::note(const QString &noteId) const
+{
+    for (const Note &note : notes)
+        if (note.id == noteId)
+            return &note;
+    return nullptr;
+}
+
+bool Story::setNote(const Note &note)
+{
+    for (Note &existing : notes)
+        if (existing.id == note.id) {
+            existing = note;
+            if (existing.paragraphs.isEmpty())
+                existing.paragraphs.append(Paragraph());
+            return true;
+        }
+    return false;
+}
+
+Caret Story::noteMarkOf(const QString &noteId) const
+{
+    for (int index = 0; index < paragraphs.size(); ++index) {
+        int at = 0;
+        for (const Run &run : paragraphs.at(index).runs) {
+            if (run.format.noteId && *run.format.noteId == noteId)
+                return {index, at};
+            at += run.length;
+        }
+    }
+    return {-1, 0};
+}
+
+QStringList Story::noteIdsInFlowOrder() const
+{
+    QStringList ids;
+    for (const Paragraph &paragraph : paragraphs)
+        for (const Run &run : paragraph.runs) {
+            if (!run.format.noteId || run.format.noteId->isEmpty())
+                continue;
+            if (!note(*run.format.noteId))
+                continue; // a mark whose note has gone: not a note
+            ids << *run.format.noteId;
+        }
+    return ids;
+}
+
+QString Story::nextNoteId() const
+{
+    // The number rather than a UUID: a note id goes into the file and into
+    // every run that marks it, and "note-7" is something a person reading a
+    // `.pagc` can follow back to the seventh note.
+    int next = notes.size() + 1;
+    const auto taken = [this](const QString &candidate) {
+        for (const Note &note : notes)
+            if (note.id == candidate)
+                return true;
+        return false;
+    };
+    QString candidate = QStringLiteral("note-%1").arg(next);
+    while (taken(candidate))
+        candidate = QStringLiteral("note-%1").arg(++next);
+    return candidate;
+}
+
+int Story::pruneNotes()
+{
+    QSet<QString> marked;
+    for (const Paragraph &paragraph : paragraphs)
+        for (const Run &run : paragraph.runs)
+            if (run.format.noteId && !run.format.noteId->isEmpty())
+                marked.insert(*run.format.noteId);
+    int removed = 0;
+    for (int i = notes.size() - 1; i >= 0; --i) {
+        if (marked.contains(notes.at(i).id))
+            continue;
+        notes.removeAt(i);
+        ++removed;
+    }
+    return removed;
 }
 
 void Story::addFrame(const QString &frameId, int position)
@@ -634,6 +768,12 @@ QJsonObject Story::toJson() const
         o[QStringLiteral("fitScale")] = fitScale;
     if (baseStyle != QLatin1String("Normal"))
         o[QStringLiteral("baseStyle")] = baseStyle;
+    if (!notes.isEmpty()) {
+        QJsonArray written;
+        for (const Note &note : notes)
+            written.append(note.toJson());
+        o[QStringLiteral("notes")] = written;
+    }
     QJsonArray array;
     for (const Paragraph &paragraph : paragraphs)
         array.append(paragraph.toJson());
@@ -651,6 +791,9 @@ Story Story::fromJson(const QJsonObject &o)
     story.autofit = autofitFromToken(o.value(QStringLiteral("autofit")).toString());
     story.fitScale = o.value(QStringLiteral("fitScale")).toDouble(100.0);
     story.baseStyle = o.value(QStringLiteral("baseStyle")).toString(QStringLiteral("Normal"));
+    const QJsonArray notes = o.value(QStringLiteral("notes")).toArray();
+    for (const QJsonValue &value : notes)
+        story.notes.append(Note::fromJson(value.toObject()));
     const QJsonArray array = o.value(QStringLiteral("paragraphs")).toArray();
     for (const QJsonValue &value : array)
         story.paragraphs.append(Paragraph::fromJson(value.toObject()));

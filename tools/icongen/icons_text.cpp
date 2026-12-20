@@ -126,6 +126,15 @@ void addText(Table& t)
       "Insert a page number, a date, a user detail or a variable.",
       {r("b", 2.5, 4.5, 11, 7, 0.5, DASH), p("af", "M6 6.5h4v1.4H8.7v3.1H7.3V7.9H6z")});
 
+    // A footnote, drawn as what one is: body lines with a raised mark at the
+    // end of one, a rule across part of the measure, and the note's own two
+    // shorter lines under it (docs/ICONS.md §2 -- geometry, never letterforms).
+    I(t, "text-insert-note", "text", "Insert Note",
+      "Insert a footnote or an endnote at the caret.",
+      {lines("b", 2.5, 4, {8}, 2), p("af", "M11.4 2.9h1.3v1.3h-1.3z"),
+       lines("b", 2.5, 6.3, {11, 9}, 2.1), l("a", 2.5, 11.2, 7.5, 11.2),
+       lines("b", 2.5, 12.9, {10, 6}, 1.8)});
+
     I(t, "text-path-text", "text", "Path Text", "Run the text along a path.",
       {p("a", "M2.5 12C5 6 11 6 13.5 12"), lines("b", 5, 5.4, {6}, 2.5),
        c("af", 2.5, 12, 1.2), c("af", 13.5, 12, 1.2)});

@@ -1201,6 +1201,27 @@
         },
         {
           "kind": "item",
+          "label": "Footnote…",
+          "id": "footnote",
+          "shortcut": "Ctrl+Alt+F"
+        },
+        {
+          "kind": "item",
+          "label": "Endnote…",
+          "id": "endnote",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
+          "label": "Footnote and Endnote Options…",
+          "id": "footnote-and-endnote-options",
+          "shortcut": null
+        },
+        {
+          "kind": "sep"
+        },
+        {
+          "kind": "item",
           "label": "Cross-reference…",
           "id": "cross-reference",
           "shortcut": null
@@ -6327,6 +6348,22 @@
           "subSelectionOnly": false,
           "icons": [
             "text-insert-field"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 34,
+          "label": "Insert Note",
+          "type": "split",
+          "count": 1,
+          "zone": "D",
+          "values": "Footnote…, Endnote…, Footnote and Endnote Options…",
+          "default": "Footnote…",
+          "notes": "opens §14.43; the mark goes in at the caret and the note at the foot of the page that mark lands on, and it moves with the mark when the text reflows (JAN-701)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "text-insert-note"
           ]
         }
       ]
@@ -13207,13 +13244,20 @@
       "openedFrom": "§9.32",
       "phase": "M",
       "shape": "every hyperlink in the publication in page order, with Edit, Remove and a Go To that turns to the object (parity §I)"
+    },
+    {
+      "section": "14.43",
+      "window": "Footnotes and Endnotes",
+      "openedFrom": "Insert menu, §9.12",
+      "phase": "M",
+      "shape": "the note's own text, and the publication's numbering: Continuous / every page / every section, the number format including the `*`, `†`, `‡`, `§`, `¶` sequence, the number to start at, and the separator rule's length, weight and the air above it. One window for both halves because they are one question a person asks once. A note carries **no number** — it is derived from the page the reference mark landed on, which is why `Footnote Text` and `Endnote Text` are paragraph styles and the note area's font and size are the Text Styles palette's business rather than this window's (JAN-701)"
     }
   ],
   "counts": {
-    "menuItems": 295,
+    "menuItems": 298,
     "contextToolbars": 35,
-    "contextControls": 430,
+    "contextControls": 431,
     "toolsRailSlots": 19,
-    "iconsNamed": 404
+    "iconsNamed": 405
   }
 }

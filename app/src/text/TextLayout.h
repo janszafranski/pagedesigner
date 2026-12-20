@@ -5,6 +5,7 @@
 #include "TextStyles.h"
 
 #include <QHash>
+#include <QLineF>
 #include <QPainterPath>
 #include <QRectF>
 #include <QVector>
@@ -126,6 +127,8 @@ struct LayoutOptions
     /** The size of an anchored object, by id, for the inline ones that take
      *  up room on a line. */
     QHash<QString, QSizeF> anchoredSizes;
+    /** How footnotes and endnotes are numbered and set (§14.43). */
+    NoteOptions notes;
 };
 
 /** One drawn piece of a line: a word, a run of spaces, a tab, or the place an
@@ -149,6 +152,11 @@ struct Item
     bool isTab = false;
     /** Non-empty when this item is an object anchored inline in the text. */
     QString anchoredObject;
+    /** Non-empty when this item is a note's reference mark. `text` is then the
+     *  number the numbering pass derived, not the mark character — the mark
+     *  character is never drawn, in the same way a list marker is drawn from
+     *  `Line::marker` and not from the paragraph's text. */
+    QString noteId;
 };
 
 struct Line
@@ -223,6 +231,50 @@ struct FrameResult
     double usedBottom = 0;
 };
 
+/** A note, laid out where it ended up.
+ *
+ *  The lines are in page coordinates and are ordinary `Line`s, because the
+ *  note's text went through the same `Text::layout()` the body did: it has real
+ *  styles, real hyphenation and real line breaking, and the painter draws it
+ *  with the same function it draws a body line with. */
+struct NotePlacement
+{
+    QString noteId;
+    NoteKind kind = NoteKind::Footnote;
+    /** The number the numbering pass derived, already formatted — what the
+     *  reference mark in the text shows, and what the note is labelled with. */
+    QString number;
+    /** Where the *mark* landed, which is what decides where the note goes. */
+    QString frameId;
+    int page = 0;
+    int column = 0;
+    QVector<Line> lines;
+
+    /** The box the note's own text occupies. */
+    QRectF bounds() const;
+};
+
+/** One column's reserved note strip: the room the text gave up, and the rule
+ *  drawn above the notes in it.
+ *
+ *  Carried in the result rather than worked out by the painter because it is a
+ *  layout decision — `reserved` is exactly what came off `column.bottom()`
+ *  while the lines above it were being broken, and a painter re-deriving it
+ *  could not get the same answer without re-running the flow. */
+struct NoteColumn
+{
+    QString frameId;
+    int page = 0;
+    int column = 0;
+    /** The column's full rectangle, before the strip came off it. */
+    QRectF columnRect;
+    /** How much of the column's height the notes took. */
+    double reserved = 0;
+    /** The rule between the text and the notes. A null line means none. */
+    QLineF separator;
+    double separatorThickness = 0;
+};
+
 struct Result
 {
     QVector<FrameResult> frames;
@@ -234,10 +286,23 @@ struct Result
     Caret overflow;
     QVector<AnchorPlacement> anchors;
     int lineCount = 0;
+    /** Every note whose mark was placed, in flow order — footnotes at the foot
+     *  of the column their mark landed in, endnotes after the story. A note
+     *  whose mark did not fit anywhere is not here, because it has no page to
+     *  be on. */
+    QVector<NotePlacement> notes;
+    /** The columns that gave room up to footnotes. */
+    QVector<NoteColumn> noteColumns;
 
     const FrameResult *frame(const QString &frameId) const;
     /** Every line in flow order, across frames. */
     QVector<const Line *> allLines() const;
+    /** @a noteId's placement, or null when its mark did not land. */
+    const NotePlacement *note(const QString &noteId) const;
+    /** The number @a noteId's reference mark shows, or empty. */
+    QString noteNumber(const QString &noteId) const;
+    /** The notes placed in @a frameId, optionally in one column only. */
+    QVector<const NotePlacement *> notesIn(const QString &frameId, int column = -1) const;
 };
 
 /** Flow @a story through @a frames. */
