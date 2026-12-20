@@ -79,10 +79,19 @@ add_custom_target(spec ALL DEPENDS ${SPEC_DIR}/ui-spec.json)
 option(PAGEDESIGNER_BUILD_APP "Build the Qt application (needs Qt 6)" ON)
 
 if(PAGEDESIGNER_BUILD_APP)
-    find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Svg PrintSupport Pdf Test)
+    # 6.9 and not 6.5: `QImage::flipped(Qt::Orientations)` arrived in 6.9, and
+    # app/src/ui/Paint.cpp and app/src/ui/Filters.cpp call it in four places --
+    # so 6.5 was a floor this tree had not been able to meet for some time, and
+    # nothing said so because it is only ever built against the 6.12 on Jan's
+    # box. Measured on 2026-12-20 by the Hints workflow's first run, which
+    # pinned 6.8.3 and got four `'class QImage' has no member named 'flipped'`
+    # (JAN-866). Stating the real floor is the difference between a clone on
+    # 6.8 configuring and then failing to compile, and being told at configure
+    # time what it needs.
+    find_package(Qt6 6.9 QUIET COMPONENTS Core Gui Widgets Network Svg PrintSupport Pdf Test)
     if(NOT Qt6_FOUND)
         message(FATAL_ERROR
-            "Qt 6.5 or newer with the Widgets, Network, Svg, PrintSupport, Pdf and Test "
+            "Qt 6.9 or newer with the Widgets, Network, Svg, PrintSupport, Pdf and Test "
             "modules "
             "is needed to build the application.\n"
             "  Arch/CachyOS:       sudo pacman -S --needed qt6-base qt6-svg\n"
