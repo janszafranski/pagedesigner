@@ -16,7 +16,7 @@ namespace Text {
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
     F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
     F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(charStyle)          \
-    F(anchoredObject) F(indexEntry) F(features)
+    F(anchoredObject) F(indexEntry) F(noteId) F(features)
 
 // The subset ResolvedChar also has — everything but the style name, which is a
 // reference to a style rather than a property of the text.
@@ -24,7 +24,7 @@ namespace Text {
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
     F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
     F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(anchoredObject)   \
-    F(features)
+    F(noteId) F(features)
 
 #define PARA_FIELDS(F)                                                                            \
     F(align) F(indentLeft) F(indentRight) F(indentFirst) F(spaceBefore) F(spaceAfter)             \
@@ -592,6 +592,7 @@ QJsonObject CharFormat::toJson() const
     put(o, "charStyle", charStyle);
     put(o, "anchor", anchoredObject);
     put(o, "index", indexEntry);
+    put(o, "note", noteId);
     put(o, "features", features);
     return o;
 }
@@ -620,6 +621,7 @@ CharFormat CharFormat::fromJson(const QJsonObject &o)
     take(o, "charStyle", f.charStyle);
     take(o, "anchor", f.anchoredObject);
     take(o, "index", f.indexEntry);
+    take(o, "note", f.noteId);
     take(o, "features", f.features);
     return f;
 }

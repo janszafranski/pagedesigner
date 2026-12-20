@@ -193,6 +193,8 @@ set(APP_SOURCES
     src/text/FontCatalogue.h
     src/text/Hyphenator.cpp
     src/text/Hyphenator.h
+    src/text/Notes.cpp
+    src/text/Notes.h
     src/text/OpenType.cpp
     src/text/OpenType.h
     src/text/PathText.cpp

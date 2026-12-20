@@ -484,6 +484,12 @@ struct PageSetup
     double baselineSpacing = 0;
     double baselineStart = 0;
 
+    /** How footnotes and endnotes are numbered and set (§14.43). A property of
+     *  the publication and not of a story: "numbering restarts per page" is an
+     *  answer about the whole document, and a book whose chapters disagreed
+     *  about it would be a book nobody could read. */
+    Text::NoteOptions notes;
+
     // --- auto-imposition (parity C) ---
     Impose::Kind kind = Impose::Kind::Regular;
     Impose::Mode imposition = Impose::Mode::None;

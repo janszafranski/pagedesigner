@@ -668,6 +668,16 @@ Text::LayoutOptions Publication::layoutOptions(const QString &storyId) const
     options.styles = &m_textStyles;
     options.baselineSpacing = m_setup.baselineSpacing;
     options.baselineStart = m_setup.baselineStart;
+    options.notes = m_setup.notes;
+    // Which section each page is in, so that per-section note numbering can be
+    // answered without the layout pass knowing what a publication is. Only
+    // filled when something asks for it: it is a walk of every page, and the
+    // common case is Continuous.
+    if (m_setup.notes.footnoteScope == Text::NoteScope::PerSection
+        || m_setup.notes.endnoteScope == Text::NoteScope::PerSection) {
+        for (int index = 0; index < m_pages.size(); ++index)
+            options.notes.sectionOfPage.insert(index, sectionStartOfPage(index));
+    }
 
     const Text::Story *story = this->story(storyId);
     if (story) {

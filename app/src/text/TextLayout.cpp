@@ -98,6 +98,41 @@ const FrameResult *Result::frame(const QString &frameId) const
     return nullptr;
 }
 
+QRectF NotePlacement::bounds() const
+{
+    QRectF box;
+    for (const Line &line : lines)
+        box = box.isNull() ? line.rect() : box.united(line.rect());
+    return box;
+}
+
+const NotePlacement *Result::note(const QString &noteId) const
+{
+    for (const NotePlacement &placement : notes)
+        if (placement.noteId == noteId)
+            return &placement;
+    return nullptr;
+}
+
+QString Result::noteNumber(const QString &noteId) const
+{
+    const NotePlacement *placement = note(noteId);
+    return placement ? placement->number : QString();
+}
+
+QVector<const NotePlacement *> Result::notesIn(const QString &frameId, int column) const
+{
+    QVector<const NotePlacement *> out;
+    for (const NotePlacement &placement : notes) {
+        if (placement.frameId != frameId)
+            continue;
+        if (column >= 0 && placement.column != column)
+            continue;
+        out.append(&placement);
+    }
+    return out;
+}
+
 QVector<const Line *> Result::allLines() const
 {
     QVector<const Line *> out;
@@ -206,6 +241,12 @@ struct Atom
     bool softBreak = false;
     QString anchor;
     QSizeF anchorSize;
+    /** A footnote or endnote reference mark. Its `text` and `width` are left
+     *  empty here and filled in at line-build time, because the number it draws
+     *  depends on which page the line lands on and the plan is deliberately
+     *  frame-independent. */
+    QString noteId;
+    NoteKind noteKind = NoteKind::Footnote;
     /** Offsets into `text` after which a hyphen may be placed. */
     QVector<int> hyphens;
 };
@@ -215,7 +256,7 @@ struct Atom
  *  inside it would be wrong. */
 struct Unit
 {
-    enum class Kind { Word, Space, Tab, Break, SoftBreak, Anchor };
+    enum class Kind { Word, Space, Tab, Break, SoftBreak, Anchor, Note };
     Kind kind = Kind::Word;
     int first = 0; //!< index of its first atom
     int last = 0;  //!< index one past its last atom
@@ -322,6 +363,12 @@ public:
         m_plans.resize(story.paragraphCount());
         m_planned.resize(story.paragraphCount());
         m_planned.fill(false);
+        m_hasNotes = !story.notes.isEmpty();
+        // By id, because a thousand-note story asks "which note is this mark
+        // for" once per mark per pass and a linear search would make that a
+        // million comparisons.
+        for (const Note &note : story.notes)
+            m_noteById.insert(note.id, &note);
     }
 
     Result run(const QVector<FrameBox> &frames);
@@ -357,6 +404,79 @@ private:
     LineBuild buildLine(int index, int unit, int offset, const QRectF &column,
                         const QVector<Obstacle> &obstacles, double top, bool firstInColumn);
 
+    // --- footnotes and endnotes -------------------------------------------
+    /** Lay one column's lines, from wherever the flow has got to, into
+     *  @a column. Everything the column loop used to do inline — it is a method
+     *  so that a column can be laid *again* with a shorter bottom once it is
+     *  known which reference marks broke into it. */
+    void layoutColumn(const FrameBox &frame, int columnIndex, const QRectF &column,
+                      FrameResult &frameResult);
+
+    /** Where we are in the story, the counters, and how much of the frame has
+     *  been filled: everything the fixpoint has to be able to put back. */
+    struct FlowState
+    {
+        int para = 0;
+        int unit = 0;
+        int offset = 0;
+        double pendingSpaceAfter = 0;
+        QString previousStyle;
+        bool previousValid = false;
+        int consecutiveHyphens = 0;
+        QChar pendingBreak;
+        int breakPage = -1;
+        int anchors = 0;
+        int marks = 0;
+        QHash<QString, int> counters;
+        int lines = 0;
+        double usedBottom = 0;
+    };
+    FlowState save(const FrameResult &frameResult) const;
+    void restore(const FlowState &state, FrameResult &frameResult);
+
+    /** The number @a noteId's mark would take if it were placed on the page
+     *  now being filled, with @a ahead marks of the same scope already placed
+     *  on the line being built. Reads the counters; never writes them. */
+    QString prospectiveNumber(const Atom &atom, int ahead) const;
+    /** The numbering scope @a atom's mark would be counted in, were it placed
+     *  on the page now being filled. */
+    QString noteScopeKeyOf(const Atom &atom) const;
+    /** The number @a noteId's mark was given when it was kept, or empty. */
+    QString placedNumber(const QString &noteId) const;
+    /** Count @a line's reference marks against the counters and record where
+     *  they landed. Called once, when the line is kept. */
+    void commitLineMarks(const Line &line, const QString &frameId, int page, int column);
+    /** Put the counters back to @a counters and @a marks, then count the marks
+     *  on the lines from @a fromLine on again — what a keep or a widow has left
+     *  standing. Lines are kept in order and marks are counted in order, so
+     *  replaying gives each surviving mark the number it already carries. */
+    void rewindMarks(const QHash<QString, int> &counters, int marks,
+                     const FrameResult &frameResult, int fromLine, const QString &frameId,
+                     int page, int column);
+
+    /** One note's text, laid out to @a width, with its lines at (0, 0). Cached
+     *  by (note, number, width): a 1,000-note document lays each note out once
+     *  however many times the column fixpoint goes round. */
+    struct NoteLayout
+    {
+        QVector<Line> lines;
+        double height = 0;
+    };
+    const NoteLayout &noteLayout(const Note &note, const QString &number, double width);
+    /** How much room the notes for @a marks need at the foot of a column
+     *  @a width wide, rule and air included. Zero for no marks. */
+    double noteBlockHeight(const QStringList &noteIds, double width);
+    /** Put the footnote block for @a noteIds at the foot of @a columnRect, and
+     *  append the placements and the column's strip to @a result. */
+    void placeFootnotes(const QStringList &noteIds, const FrameBox &frame, int columnIndex,
+                        const QRectF &columnRect, Result &result);
+    /** Collect the endnotes after the story, in whatever room the frames have
+     *  left (§14.43). */
+    void placeEndnotes(const QVector<FrameBox> &frames, Result &result);
+    /** The ids, in flow order, of the notes of @a kind whose marks were placed
+     *  in @a frameId's column @a column. */
+    QStringList marksIn(NoteKind kind, const QString &frameId, int column) const;
+
     /** How many lines the rest of paragraph @a index would take in a column of
      *  this width, with no height limit — what widow control needs to know. */
     int remainingLines(int index, int unit, int offset, const QRectF &column);
@@ -389,6 +509,39 @@ private:
      *  frame or page loop to act on it. */
     QChar m_pendingBreak;
     int m_breakPage = -1;
+
+    // --- notes ------------------------------------------------------------
+    /** One counter per numbering scope — `noteScopeKey()`'s answer. Bumped as
+     *  a reference mark is *kept*, which is what makes the numbering a function
+     *  of the flow rather than of the model. */
+    QHash<QString, int> m_noteCounters;
+    /** Every mark that has been kept, in flow order. */
+    struct PlacedMark
+    {
+        QString noteId;
+        NoteKind kind = NoteKind::Footnote;
+        QString number;
+        QString frameId;
+        int page = 0;
+        int column = 0;
+    };
+    QVector<PlacedMark> m_marks;
+    // Shared pointers for the same reason FontCache uses them: a caller holds
+    // the reference across the next lookup, and a rehash would otherwise leave
+    // it dangling.
+    QHash<QString, std::shared_ptr<NoteLayout>> m_noteLayouts;
+    /** The page the column now being filled is on — what per-page numbering
+     *  groups by, and the reason a mark's number cannot be worked out before
+     *  the flow reaches it. */
+    int m_page = 0;
+    /** True when the story holds no notes at all, which is nearly every story:
+     *  it turns the whole of the below into one comparison per column. */
+    bool m_hasNotes = false;
+    /** The story's notes by id. The story outlives the flow — `m_story` is a
+     *  reference — so these pointers are safe for as long as this object is. */
+    QHash<QString, const Note *> m_noteById;
+
+    const Note *noteById(const QString &id) const { return m_noteById.value(id, nullptr); }
 };
 
 const Hyphenator *Flow::hyphenatorFor(const QString &language) const
@@ -455,6 +608,26 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
                 ++i;
                 continue;
             }
+            if (c == noteMark()) {
+                // A reference mark, whose number is not known until the line
+                // it is on has a page. A mark naming a note the story has not
+                // got still takes its character — drawing nothing rather than
+                // the mark character itself, and never the note's text, which
+                // is what stops a note pasted into a note from recursing.
+                Atom atom;
+                atom.start = i;
+                atom.length = 1;
+                atom.format = format;
+                if (run.format.noteId) {
+                    if (const Note *note = noteById(*run.format.noteId)) {
+                        atom.noteId = note->id;
+                        atom.noteKind = note->kind;
+                    }
+                }
+                out.atoms.append(atom);
+                ++i;
+                continue;
+            }
             if (isBreak(c)) {
                 Atom atom;
                 atom.start = i;
@@ -507,7 +680,8 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
             const int from = i;
             while (i < runEnd) {
                 const QChar w = text.at(i);
-                if (w.isSpace() || isBreak(w) || w == lineBreak() || w == objectReplacement())
+                if (w.isSpace() || isBreak(w) || w == lineBreak() || w == objectReplacement()
+                    || w == noteMark())
                     break;
                 ++i;
                 // A hyphen or a slash already in the text is a break
@@ -553,7 +727,7 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
     if (out.para.hyphenate) {
         for (Atom &atom : out.atoms) {
             if (atom.space || atom.tab || atom.softBreak || !atom.anchor.isEmpty()
-                || !atom.breakChar.isNull())
+                || !atom.noteId.isEmpty() || !atom.breakChar.isNull())
                 continue;
             if (!atom.hyphens.isEmpty())
                 continue; // the author's own soft hyphens win outright
@@ -590,13 +764,16 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
         } else if (!atom.anchor.isEmpty()) {
             unit.kind = Unit::Kind::Anchor;
             unit.last = i + 1;
+        } else if (!atom.noteId.isEmpty()) {
+            unit.kind = Unit::Kind::Note;
+            unit.last = i + 1;
         } else {
             unit.kind = Unit::Kind::Word;
             int j = i;
             while (j < out.atoms.size()) {
                 const Atom &next = out.atoms.at(j);
                 if (next.space || next.tab || next.softBreak || !next.breakChar.isNull()
-                    || !next.anchor.isEmpty())
+                    || !next.anchor.isEmpty() || !next.noteId.isEmpty())
                     break;
                 ++j;
                 // An atom that ends on a hyphen or a slash is a place a line
@@ -761,6 +938,11 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
     int offset = startOffset;
     bool hyphenated = false;
     bool anyWord = false;
+    /** Marks already taken on this line, per numbering scope, so that two
+     *  notes referred to in one sentence are numbered 4 and 5 rather than both
+     *  4 — and so that a footnote and an endnote on one line do not count
+     *  against each other. */
+    QHash<QString, int> marksOnLine;
 
     const auto appendUnit = [&](const Unit &u, double width) {
         for (int k = u.first; k < u.last; ++k) {
@@ -798,6 +980,27 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
             // measured to its last word, and a right-aligned one would
             // otherwise sit a space short of the margin.
             appendUnit(u, u.width);
+            ++unit;
+            offset = 0;
+            continue;
+        }
+
+        if (u.kind == Unit::Kind::Note) {
+            // A reference mark is drawn as the number this pass derives, and
+            // the number is as wide as it is — "1" and "127" are not the same
+            // piece of text, so the width has to be measured here rather than
+            // in the frame-independent plan. The mark never starts a line on
+            // its own: it belongs to the word it follows.
+            const Atom &atom = p.atoms.at(u.first);
+            const QString scope = noteScopeKeyOf(atom);
+            const QString number = prospectiveNumber(atom, marksOnLine.value(scope, 0));
+            const double width = m_fonts.width(atom.format, number);
+            if (x + width > available + kSlack && anyWord)
+                break;
+            placed.append({number, width, atom.start, atom.length, &atom});
+            x += width;
+            ++marksOnLine[scope];
+            anyWord = true;
             ++unit;
             offset = 0;
             continue;
@@ -969,6 +1172,7 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
         item.isSpace = source.source->space;
         item.isTab = source.source->tab;
         item.anchoredObject = source.source->anchor;
+        item.noteId = source.source->noteId;
         item.text = source.text;
         item.width = source.width;
         if (item.isSpace && i < lastInk)
@@ -1034,6 +1238,743 @@ int Flow::remainingLines(int index, int unit, int offset, const QRectF &column)
     return lines;
 }
 
+// ------------------------------------------------- footnotes and endnotes ---
+
+/** How many times a column may be laid again to settle its note strip.
+ *
+ *  The iteration terminates on its own — the reserve only grows and the mark
+ *  set only shrinks — so this is not the termination condition, it is a cap on
+ *  a pathological document. Eight is far past anything a real page reaches: a
+ *  column with twelve notes in it settles in two passes, because the second
+ *  pass is already the answer and the third only confirms it. */
+constexpr int kNoteFixpointPasses = 8;
+
+/** @a lines moved to (@a dx, @a dy), items and all — a note's text is laid out
+ *  at the origin and then put where the strip is. */
+QVector<Line> translatedLines(const QVector<Line> &lines, double dx, double dy)
+{
+    QVector<Line> out = lines;
+    for (Line &line : out) {
+        line.x += dx;
+        line.top += dy;
+        line.baseline += dy;
+        line.markerX += dx;
+        for (Item &item : line.items)
+            item.x += dx;
+    }
+    return out;
+}
+
+Flow::FlowState Flow::save(const FrameResult &frameResult) const
+{
+    FlowState state;
+    state.para = m_para;
+    state.unit = m_unit;
+    state.offset = m_offset;
+    state.pendingSpaceAfter = m_pendingSpaceAfter;
+    state.previousStyle = m_previousStyle;
+    state.previousValid = m_previousValid;
+    state.consecutiveHyphens = m_consecutiveHyphens;
+    state.pendingBreak = m_pendingBreak;
+    state.breakPage = m_breakPage;
+    state.anchors = m_anchors.size();
+    state.marks = m_marks.size();
+    state.counters = m_noteCounters;
+    state.lines = frameResult.lines.size();
+    state.usedBottom = frameResult.usedBottom;
+    return state;
+}
+
+void Flow::restore(const FlowState &state, FrameResult &frameResult)
+{
+    m_para = state.para;
+    m_unit = state.unit;
+    m_offset = state.offset;
+    m_pendingSpaceAfter = state.pendingSpaceAfter;
+    m_previousStyle = state.previousStyle;
+    m_previousValid = state.previousValid;
+    m_consecutiveHyphens = state.consecutiveHyphens;
+    m_pendingBreak = state.pendingBreak;
+    m_breakPage = state.breakPage;
+    m_anchors.resize(qMin(state.anchors, m_anchors.size()));
+    m_marks.resize(qMin(state.marks, m_marks.size()));
+    m_noteCounters = state.counters;
+    frameResult.lines.resize(qMin(state.lines, frameResult.lines.size()));
+    frameResult.usedBottom = state.usedBottom;
+}
+
+QString Flow::noteScopeKeyOf(const Atom &atom) const
+{
+    return noteScopeKey(atom.noteKind, m_page, m_options.notes);
+}
+
+QString Flow::prospectiveNumber(const Atom &atom, int ahead) const
+{
+    const NoteOptions &notes = m_options.notes;
+    const bool endnote = atom.noteKind == NoteKind::Endnote;
+    const int from = endnote ? notes.endnoteStart : notes.footnoteStart;
+    const int index = m_noteCounters.value(noteScopeKeyOf(atom), 0) + ahead;
+    return formatNoteNumber(index + qMax(1, from), endnote ? notes.endnoteFormat
+                                                           : notes.footnoteFormat);
+}
+
+void Flow::commitLineMarks(const Line &line, const QString &frameId, int page, int column)
+{
+    if (!m_hasNotes)
+        return;
+    for (const Item &item : line.items) {
+        if (item.noteId.isEmpty())
+            continue;
+        const Note *note = noteById(item.noteId);
+        if (!note)
+            continue;
+        ++m_noteCounters[noteScopeKey(note->kind, page, m_options.notes)];
+        PlacedMark mark;
+        mark.noteId = item.noteId;
+        mark.kind = note->kind;
+        // The number the line was *measured* with, which is the number the
+        // reader sees. Taking it off the item rather than deriving it again is
+        // what guarantees the two cannot disagree.
+        mark.number = item.text;
+        mark.frameId = frameId;
+        mark.page = page;
+        mark.column = column;
+        m_marks.append(mark);
+    }
+}
+
+void Flow::rewindMarks(const QHash<QString, int> &counters, int marks,
+                       const FrameResult &frameResult, int fromLine, const QString &frameId,
+                       int page, int column)
+{
+    if (!m_hasNotes)
+        return;
+    m_noteCounters = counters;
+    m_marks.resize(qMin(marks, m_marks.size()));
+    for (int i = qMax(0, fromLine); i < frameResult.lines.size(); ++i)
+        commitLineMarks(frameResult.lines.at(i), frameId, page, column);
+}
+
+QString Flow::placedNumber(const QString &noteId) const
+{
+    // Backwards: the only notes anybody asks about are the ones in the column
+    // being settled, and those are the marks most recently kept. Forwards this
+    // would be a thousand comparisons per note on page 100.
+    for (int i = m_marks.size() - 1; i >= 0; --i)
+        if (m_marks.at(i).noteId == noteId)
+            return m_marks.at(i).number;
+    return QString();
+}
+
+QStringList Flow::marksIn(NoteKind kind, const QString &frameId, int column) const
+{
+    QStringList ids;
+    for (const PlacedMark &mark : m_marks) {
+        if (mark.kind != kind || mark.frameId != frameId || mark.column != column)
+            continue;
+        ids << mark.noteId;
+    }
+    return ids;
+}
+
+const Flow::NoteLayout &Flow::noteLayout(const Note &note, const QString &number, double width)
+{
+    const QString key = note.id + QLatin1Char('\x1f') + number + QLatin1Char('\x1f')
+        + QString::number(width, 'f', 3);
+    const auto found = m_noteLayouts.constFind(key);
+    if (found != m_noteLayouts.cend())
+        return **found;
+
+    // The note's text is a story in miniature, laid out by the same function
+    // the body is laid out by. That is the whole of "no second text engine":
+    // the note gets the style named for it, the publication's hyphenators, the
+    // autofit scale, and real line breaking, and this function knows nothing
+    // about any of them.
+    Story text;
+    text.id = note.id;
+    text.baseStyle = note.kind == NoteKind::Endnote ? m_options.notes.endnoteStyle
+                                                    : m_options.notes.footnoteStyle;
+    text.paragraphs = note.paragraphs;
+    if (text.paragraphs.isEmpty())
+        text.paragraphs.append(Paragraph());
+    if (!number.isEmpty()) {
+        // The number goes into the note's first paragraph rather than being
+        // drawn beside it, so that the first line is broken and justified
+        // around it — a `***` in a symbol sequence is three characters wide and
+        // has to push the words along, not print over them.
+        Paragraph &first = text.paragraphs[0];
+        const QString label = number + QChar(0x2002); // EN SPACE
+        first.text.prepend(label);
+        Run run;
+        run.length = label.size();
+        run.format.position = Position::Superscript;
+        first.runs.prepend(run);
+        first.normalise();
+    }
+
+    FrameBox box;
+    box.id = QStringLiteral("note");
+    // No height limit: how *tall* the note is is the question being asked, and
+    // the answer is what the column then has to give up.
+    box.rect = QRectF(0, 0, qMax(1.0, width), 1.0e6);
+
+    LayoutOptions options = m_options;
+    // A note has no notes of its own. Clearing them is belt and braces — a mark
+    // inside a note names a note the note's story has not got, and
+    // `buildPlan()` already draws nothing for one — but it also says plainly
+    // that this recursion is one level deep and cannot be more.
+    options.notes = NoteOptions();
+    options.anchoredSizes.clear();
+
+    auto laid = std::make_shared<NoteLayout>();
+    const Result flowed = layout(text, {box}, options);
+    if (!flowed.frames.isEmpty()) {
+        laid->lines = flowed.frames.first().lines;
+        laid->height = qMax(0.0, flowed.frames.first().usedBottom);
+    }
+    return **m_noteLayouts.insert(key, laid);
+}
+
+double Flow::noteBlockHeight(const QStringList &noteIds, double width)
+{
+    if (noteIds.isEmpty())
+        return 0;
+    const NoteOptions &notes = m_options.notes;
+    double height = notes.separatorSpaceAbove;
+    if (!qFuzzyIsNull(notes.separatorLength) && notes.separatorThickness > 0)
+        height += notes.separatorThickness + notes.separatorSpaceBelow;
+    for (int i = 0; i < noteIds.size(); ++i) {
+        const Note *note = noteById(noteIds.at(i));
+        if (!note)
+            continue;
+        height += noteLayout(*note, placedNumber(noteIds.at(i)), width).height;
+        if (i + 1 < noteIds.size())
+            height += notes.noteSpacing;
+    }
+    return height;
+}
+
+void Flow::placeFootnotes(const QStringList &noteIds, const FrameBox &frame, int columnIndex,
+                          const QRectF &columnRect, Result &result)
+{
+    if (noteIds.isEmpty())
+        return;
+    const NoteOptions &notes = m_options.notes;
+
+    NoteColumn strip;
+    strip.frameId = frame.id;
+    strip.page = frame.page;
+    strip.column = columnIndex;
+    strip.columnRect = columnRect;
+    strip.reserved = noteBlockHeight(noteIds, columnRect.width());
+
+    // Against the bottom of the column. Where the reserve ended up a shade
+    // larger than the notes need, the slack is above the rule — air between
+    // the text and the notes, which is what air there belongs to anyway.
+    double y = columnRect.bottom() - strip.reserved + notes.separatorSpaceAbove;
+    if (!qFuzzyIsNull(notes.separatorLength) && notes.separatorThickness > 0) {
+        const double length = notes.separatorLength < 0
+            ? columnRect.width()
+            : qMin(notes.separatorLength, columnRect.width());
+        const double rule = y + notes.separatorThickness / 2.0;
+        strip.separator = QLineF(columnRect.left(), rule, columnRect.left() + length, rule);
+        strip.separatorThickness = notes.separatorThickness;
+        y += notes.separatorThickness + notes.separatorSpaceBelow;
+    }
+
+    for (int i = 0; i < noteIds.size(); ++i) {
+        const Note *note = noteById(noteIds.at(i));
+        if (!note)
+            continue;
+        const QString number = placedNumber(noteIds.at(i));
+        const NoteLayout &laid = noteLayout(*note, number, columnRect.width());
+        NotePlacement placement;
+        placement.noteId = note->id;
+        placement.kind = note->kind;
+        placement.number = number;
+        placement.frameId = frame.id;
+        placement.page = frame.page;
+        placement.column = columnIndex;
+        placement.lines = translatedLines(laid.lines, columnRect.left(), y);
+        result.notes.append(placement);
+        y += laid.height;
+        if (i + 1 < noteIds.size())
+            y += notes.noteSpacing;
+    }
+    result.noteColumns.append(strip);
+}
+
+void Flow::placeEndnotes(const QVector<FrameBox> &frames, Result &result)
+{
+    QVector<PlacedMark> endnotes;
+    for (const PlacedMark &mark : m_marks)
+        if (mark.kind == NoteKind::Endnote)
+            endnotes.append(mark);
+    if (endnotes.isEmpty())
+        return;
+
+    // --- the room left after the story -----------------------------------
+    // Endnotes go after the end of the document, so the first room they may
+    // use is what is left in the column the story ran out in, and then every
+    // column after it. A column that footnotes have already taken room from
+    // offers what is left over, which is why this reads `result.noteColumns`
+    // rather than the frame rectangles alone.
+    struct Room
+    {
+        QString frameId;
+        int page = 0;
+        int column = 0;
+        QRectF rect;
+    };
+    // Where the story ran out: the last frame holding a line, and the last of
+    // its columns to hold one. A column *before* that is full of the story and
+    // is not room, however many points are left under its last line — putting
+    // an endnote in one would put it in the middle of the document.
+    int lastFrame = -1;
+    int lastColumn = 0;
+    for (int f = 0; f < frames.size(); ++f) {
+        const FrameResult *laid = result.frame(frames.at(f).id);
+        if (!laid || laid->lines.isEmpty())
+            continue;
+        lastFrame = f;
+        lastColumn = 0;
+        for (const Line &line : laid->lines)
+            lastColumn = qMax(lastColumn, line.column);
+    }
+    if (lastFrame < 0)
+        return; // no story on any page: there is no "after the story"
+
+    QVector<Room> room;
+    for (int f = lastFrame; f < frames.size(); ++f) {
+        const FrameBox &frame = frames.at(f);
+        const FrameResult *laid = result.frame(frame.id);
+        const QVector<QRectF> columns = frame.columnRects();
+        for (int c = (f == lastFrame ? lastColumn : 0); c < columns.size(); ++c) {
+            QRectF rect = columns.at(c);
+            for (const NoteColumn &strip : result.noteColumns)
+                if (strip.frameId == frame.id && strip.column == c)
+                    rect.setBottom(rect.bottom() - strip.reserved);
+
+            double used = rect.top();
+            if (laid) {
+                for (const Line &line : laid->lines)
+                    if (line.column == c)
+                        used = qMax(used, line.top + line.height);
+            }
+            if (used > rect.top() + kSlack)
+                rect.setTop(used + m_options.notes.separatorSpaceAbove);
+            if (rect.height() <= kSlack)
+                continue;
+            room.append({frame.id, frame.page, c, rect});
+        }
+    }
+    if (room.isEmpty())
+        return;
+
+    // --- one story of every endnote --------------------------------------
+    // Laid out in a single pass so that a note too long for the room left on
+    // one page carries on to the next, which is what any other block of text in
+    // this engine does and is not worth a second mechanism.
+    Story text;
+    text.id = QStringLiteral("endnotes");
+    text.baseStyle = m_options.notes.endnoteStyle;
+    QVector<QPair<int, int>> ranges; // per endnote: first paragraph, count
+    for (const PlacedMark &mark : endnotes) {
+        const Note *note = noteById(mark.noteId);
+        if (!note)
+            continue;
+        QVector<Paragraph> paragraphs = note->paragraphs;
+        if (paragraphs.isEmpty())
+            paragraphs.append(Paragraph());
+        Paragraph &first = paragraphs[0];
+        const QString label = mark.number + QChar(0x2002);
+        first.text.prepend(label);
+        Run run;
+        run.length = label.size();
+        run.format.position = Position::Superscript;
+        first.runs.prepend(run);
+        first.normalise();
+        ranges.append({text.paragraphs.size(), paragraphs.size()});
+        text.paragraphs += paragraphs;
+    }
+    if (text.paragraphs.isEmpty())
+        return;
+
+    QVector<FrameBox> boxes;
+    for (const Room &one : room) {
+        FrameBox box;
+        // One synthetic single-column frame per column of room, so that the
+        // flow's own column and frame handling does the carrying-on. The id is
+        // the index into `room`, which is how the lines find their way back to
+        // the page they are on.
+        box.id = QString::number(boxes.size());
+        box.rect = one.rect;
+        box.page = one.page;
+        boxes.append(box);
+    }
+
+    LayoutOptions options = m_options;
+    options.notes = NoteOptions();
+    options.anchoredSizes.clear();
+    const Result flowed = layout(text, boxes, options);
+
+    // --- back to placements ----------------------------------------------
+    // One placement per note per column it occupies: a note continued on the
+    // next page is two placements with one number, because the painter draws a
+    // page at a time and has to be able to ask what is on this one.
+    for (int r = 0; r < ranges.size() && r < endnotes.size(); ++r) {
+        const int firstParagraph = ranges.at(r).first;
+        const int lastParagraph = firstParagraph + ranges.at(r).second - 1;
+        for (int b = 0; b < flowed.frames.size() && b < room.size(); ++b) {
+            const FrameResult &frame = flowed.frames.at(b);
+            QVector<Line> mine;
+            for (const Line &line : frame.lines)
+                if (line.paragraph >= firstParagraph && line.paragraph <= lastParagraph)
+                    mine.append(line);
+            if (mine.isEmpty())
+                continue;
+            NotePlacement placement;
+            placement.noteId = endnotes.at(r).noteId;
+            placement.kind = NoteKind::Endnote;
+            placement.number = endnotes.at(r).number;
+            placement.frameId = room.at(b).frameId;
+            placement.page = room.at(b).page;
+            placement.column = room.at(b).column;
+            placement.lines = mine;
+            result.notes.append(placement);
+        }
+    }
+
+    // The rule above the collected endnotes, in the first column they use.
+    const NoteOptions &notes = m_options.notes;
+    if (qFuzzyIsNull(notes.separatorLength) || notes.separatorThickness <= 0)
+        return;
+    for (int b = 0; b < flowed.frames.size() && b < room.size(); ++b) {
+        if (flowed.frames.at(b).lines.isEmpty())
+            continue;
+        const Room &one = room.at(b);
+        NoteColumn strip;
+        strip.frameId = one.frameId;
+        strip.page = one.page;
+        strip.column = one.column;
+        strip.columnRect = one.rect;
+        strip.reserved = 0; // endnotes take what is left, they do not reserve
+        const double length = notes.separatorLength < 0
+            ? one.rect.width()
+            : qMin(notes.separatorLength, one.rect.width());
+        const double rule = one.rect.top() - notes.separatorSpaceBelow;
+        strip.separator = QLineF(one.rect.left(), rule, one.rect.left() + length, rule);
+        strip.separatorThickness = notes.separatorThickness;
+        result.noteColumns.append(strip);
+        break;
+    }
+}
+
+/** One column of the flow, from wherever the story has got to.
+ *
+ *  Lifted out of `run()` whole when footnotes arrived, because a column with
+ *  notes in it has to be laid **again** with a shorter bottom: the height of a
+ *  column depends on which notes landed in it, and which notes landed in it
+ *  depends on where the column broke. Nothing else about it changed. */
+void Flow::layoutColumn(const FrameBox &frame, int columnIndex, const QRectF &column,
+                        FrameResult &frameResult)
+{
+    m_consecutiveHyphens = 0;
+    double y = column.top();
+    int linesInColumn = 0;
+    bool columnFirst = true;
+
+    while (m_para < m_story.paragraphCount()) {
+        const ParagraphPlan &p = plan(m_para);
+        const Paragraph &paragraph = m_story.paragraphs.at(m_para);
+        const bool paragraphStart = m_unit == 0 && m_offset == 0;
+
+        // --- the gap above the paragraph -------------------
+        double gap = 0;
+        if (paragraphStart) {
+            if (!columnFirst && m_previousValid) {
+                gap = p.para.combineSpacing
+                    ? m_pendingSpaceAfter + p.para.spaceBefore
+                    : qMax(m_pendingSpaceAfter, p.para.spaceBefore);
+                // X9's first spacing option: two paragraphs of the
+                // same style sit tight against one another.
+                if (p.para.suppressSpaceSameStyle && m_previousStyle == paragraph.style)
+                    gap = 0;
+            } else if (columnFirst && p.para.spaceBeforeAtFrameStart) {
+                // X9's second: "space before" is normally dropped
+                // at the top of a frame or column, and this is
+                // the option to stop dropping it.
+                gap = p.para.spaceBefore;
+            }
+        }
+
+        // Marks, so that a keep can put the paragraph back and
+        // start it in the next column instead.
+        const int paragraphFirstLine = frameResult.lines.size();
+        const double yAtParagraph = y;
+        const int unitAtParagraph = m_unit;
+        const int offsetAtParagraph = m_offset;
+        const int paragraphIndex = m_para;
+        const bool paragraphStartedColumn = columnFirst;
+        // The note counters as they stood before this paragraph. A keep or a
+        // widow can put lines back, and a mark that is put back has not been
+        // numbered: the number belongs to where the mark is kept, not to where
+        // it was tried.
+        const QHash<QString, int> countersAtParagraph = m_noteCounters;
+        const int marksAtParagraph = m_marks.size();
+
+        if (paragraphStart)
+            y += gap;
+
+        // --- the paragraph's lines --------------------------
+        bool columnFull = false;
+        bool brokeExplicitly = false;
+        int linesThisParagraph = 0;
+        const bool empty = p.units.isEmpty();
+        bool done = false;
+
+        while (!done) {
+            if (frame.columnLineLimit > 0 && linesInColumn >= frame.columnLineLimit) {
+                columnFull = true;
+                break;
+            }
+
+            Flow::LineBuild build;
+            if (empty) {
+                // An empty paragraph is one empty line: the caret
+                // has to have somewhere to sit in it.
+                build.valid = true;
+                build.line.paragraph = m_para;
+                build.line.firstOfParagraph = true;
+                build.line.lastOfParagraph = true;
+                build.line.ascent = m_fonts.ascent(p.markerFormat);
+                build.line.descent = m_fonts.descent(p.markerFormat);
+                build.line.x = column.left() + p.para.indentLeft;
+                build.line.width = 0;
+                build.nextUnit = 0;
+                build.nextOffset = 0;
+            } else {
+                build = buildLine(m_para, m_unit, m_offset, column, frame.obstacles, y,
+                                  linesInColumn == 0);
+            }
+            if (!build.valid) {
+                if (empty)
+                    break;
+                // The band is blocked by an obstacle: step down
+                // past it rather than giving up on the column.
+                const double step = p.para.baselineStep(p.naturalHeight, p.dominantSize);
+                if (y + step >= column.bottom()) {
+                    columnFull = true;
+                    break;
+                }
+                y += step;
+                continue;
+            }
+
+            Line line = build.line;
+            double baseline = y + line.ascent;
+            if (p.para.lockToBaseline && m_options.baselineSpacing > 0) {
+                // Lock to baseline: the baseline goes to the next
+                // grid line at or below where it naturally fell,
+                // which is what keeps facing columns in register.
+                const double spacing = m_options.baselineSpacing;
+                const double grid = m_options.baselineStart;
+                const double steps = std::ceil((baseline - grid) / spacing - 1e-9);
+                baseline = grid + qMax(0.0, steps) * spacing;
+                line.lockedToBaseline = true;
+            }
+            line.baseline = baseline;
+            line.top = baseline - line.ascent;
+            line.height = line.ascent + line.descent;
+            line.column = columnIndex;
+
+            if (baseline + line.descent > column.bottom() + kSlack) {
+                columnFull = true;
+                break;
+            }
+
+            // Place it. A line holding nothing but a column, frame
+            // or page break is dropped: that break moves the text
+            // on, it does not take a line of its own. A line
+            // holding nothing but a soft return is a blank line
+            // and stays, which is the difference between the two.
+            const bool breakOnly =
+                line.items.isEmpty() && !build.consumedBreak.isNull();
+            if (!breakOnly) {
+                for (Item &item : line.items) {
+                    if (item.anchoredObject.isEmpty())
+                        continue;
+                    AnchorPlacement placement;
+                    placement.objectId = item.anchoredObject;
+                    placement.frameId = frame.id;
+                    placement.page = frame.page;
+                    placement.baseline = QPointF(item.x, baseline);
+                    placement.lineRect =
+                        QRectF(line.x, line.top, line.width, line.height);
+                    m_anchors.append(placement);
+                }
+                frameResult.lines.append(line);
+                commitLineMarks(line, frame.id, frame.page, columnIndex);
+                frameResult.usedBottom =
+                    qMax(frameResult.usedBottom, baseline + line.descent);
+                ++linesInColumn;
+                ++linesThisParagraph;
+                columnFirst = false;
+                m_consecutiveHyphens = line.hyphenated ? m_consecutiveHyphens + 1 : 0;
+                y = line.top + p.para.baselineStep(p.naturalHeight, p.dominantSize);
+            }
+
+            if (!build.consumedBreak.isNull() && !empty) {
+                m_pendingBreak = build.consumedBreak;
+                m_breakPage = frame.page;
+                columnFull = true;
+                brokeExplicitly = true;
+                m_unit = build.nextUnit;
+                m_offset = build.nextOffset;
+                if (m_unit >= p.units.size()) {
+                    m_unit = 0;
+                    m_offset = 0;
+                    m_previousValid = true;
+                    m_previousStyle = paragraph.style;
+                    m_pendingSpaceAfter = p.para.spaceAfter;
+                    ++m_para;
+                }
+                break;
+            }
+
+            if (empty) {
+                done = true;
+                break;
+            }
+            if (build.nextUnit == m_unit && build.nextOffset == m_offset) {
+                // A line that consumed nothing. The blank line
+                // after a paragraph's closing soft return is one
+                // on purpose, and it has been placed above; any
+                // other would be a bug, and the publication
+                // should not hang on it either way.
+                done = true;
+                break;
+            }
+            m_unit = build.nextUnit;
+            m_offset = build.nextOffset;
+
+            // The text is used up — unless it ended on a soft
+            // return, which asks for one more, blank, line.
+            if (m_unit >= p.units.size() && !build.consumedSoftBreak) {
+                done = true;
+                break;
+            }
+        }
+
+        if (done) {
+            // The paragraph finished. Keep-with-next is checked
+            // when the next one cannot start here.
+            m_unit = 0;
+            m_offset = 0;
+            m_previousValid = true;
+            m_previousStyle = paragraph.style;
+            m_pendingSpaceAfter = p.para.spaceAfter;
+            ++m_para;
+
+            const bool more = m_para < m_story.paragraphCount();
+            if (more && p.para.keepWithNext && !paragraphStartedColumn) {
+                const ParagraphPlan &next = plan(m_para);
+                const double needed =
+                    next.para.baselineStep(next.naturalHeight, next.dominantSize);
+                if (y + needed > column.bottom() + kSlack) {
+                    // Put this paragraph back and let it start the
+                    // next column with the one it belongs to.
+                    frameResult.lines.resize(paragraphFirstLine);
+                    rewindMarks(countersAtParagraph, marksAtParagraph, frameResult,
+                                paragraphFirstLine, frame.id, frame.page, columnIndex);
+                    y = yAtParagraph;
+                    m_para = paragraphIndex;
+                    m_unit = unitAtParagraph;
+                    m_offset = offsetAtParagraph;
+                    linesInColumn -= linesThisParagraph;
+                    frameResult.usedBottom = frame.rect.top();
+                    for (const Line &kept : frameResult.lines)
+                        frameResult.usedBottom =
+                            qMax(frameResult.usedBottom, kept.baseline + kept.descent);
+                    break; // the column is finished
+                }
+            }
+            continue;
+        }
+
+        if (columnFull && !brokeExplicitly) {
+            // The column filled part way through a paragraph.
+            // Orphans, widows and keep-together decide whether
+            // what we placed may stay. An author's own break is
+            // not a shortage of room and none of that applies.
+            const bool startedHere = paragraphFirstLine == 0 && paragraphStartedColumn;
+            if (!startedHere && linesThisParagraph > 0) {
+                bool rollBackAll = p.para.keepTogether
+                    || linesThisParagraph < p.para.orphanLines;
+                if (!rollBackAll && p.para.widowLines > 1) {
+                    const int left = remainingLines(m_para, m_unit, m_offset, column);
+                    if (left > 0 && left < p.para.widowLines) {
+                        const int move = p.para.widowLines - left;
+                        if (linesThisParagraph - move < p.para.orphanLines) {
+                            rollBackAll = true;
+                        } else {
+                            // Push the last few lines over, so the
+                            // next column gets a run of lines
+                            // rather than one stray.
+                            const int keep = linesThisParagraph - move;
+                            const Line &boundary =
+                                frameResult.lines.at(paragraphFirstLine + keep);
+                            m_unit = 0;
+                            m_offset = 0;
+                            // Re-walk the paragraph to the line we
+                            // are keeping up to, so the position
+                            // is exact rather than estimated.
+                            int unit = unitAtParagraph;
+                            int offset = offsetAtParagraph;
+                            double walkY = yAtParagraph;
+                            for (int i = 0; i < keep; ++i) {
+                                const LineBuild step =
+                                    buildLine(m_para, unit, offset, column,
+                                              frame.obstacles, walkY, false);
+                                if (!step.valid)
+                                    break;
+                                walkY = step.line.top
+                                    + p.para.baselineStep(p.naturalHeight,
+                                                          p.dominantSize);
+                                unit = step.nextUnit;
+                                offset = step.nextOffset;
+                            }
+                            m_unit = unit;
+                            m_offset = offset;
+                            frameResult.lines.resize(paragraphFirstLine + keep);
+                            rewindMarks(countersAtParagraph, marksAtParagraph, frameResult,
+                                        paragraphFirstLine, frame.id, frame.page, columnIndex);
+                            linesInColumn -= move;
+                            Q_UNUSED(boundary);
+                        }
+                    }
+                }
+                if (rollBackAll) {
+                    frameResult.lines.resize(paragraphFirstLine);
+                    rewindMarks(countersAtParagraph, marksAtParagraph, frameResult,
+                                paragraphFirstLine, frame.id, frame.page, columnIndex);
+                    m_para = paragraphIndex;
+                    m_unit = unitAtParagraph;
+                    m_offset = offsetAtParagraph;
+                    linesInColumn -= linesThisParagraph;
+                }
+                frameResult.usedBottom = frame.rect.top();
+                for (const Line &kept : frameResult.lines)
+                    frameResult.usedBottom =
+                        qMax(frameResult.usedBottom, kept.baseline + kept.descent);
+            }
+            break; // next column
+        }
+
+        break;
+    }
+}
+
 Result Flow::run(const QVector<FrameBox> &frames)
 {
     Result result;
@@ -1069,288 +2010,52 @@ Result Flow::run(const QVector<FrameBox> &frames)
                     else
                         break; // a frame or page break: leave this frame
                 }
-                const QRectF column = columns.at(columnIndex);
-                m_consecutiveHyphens = 0;
-                double y = column.top();
-                int linesInColumn = 0;
-                bool columnFirst = true;
+                const QRectF full = columns.at(columnIndex);
+                m_page = frame.page;
 
-                while (m_para < m_story.paragraphCount()) {
-                    const ParagraphPlan &p = plan(m_para);
-                    const Paragraph &paragraph = m_story.paragraphs.at(m_para);
-                    const bool paragraphStart = m_unit == 0 && m_offset == 0;
-
-                    // --- the gap above the paragraph -------------------
-                    double gap = 0;
-                    if (paragraphStart) {
-                        if (!columnFirst && m_previousValid) {
-                            gap = p.para.combineSpacing
-                                ? m_pendingSpaceAfter + p.para.spaceBefore
-                                : qMax(m_pendingSpaceAfter, p.para.spaceBefore);
-                            // X9's first spacing option: two paragraphs of the
-                            // same style sit tight against one another.
-                            if (p.para.suppressSpaceSameStyle && m_previousStyle == paragraph.style)
-                                gap = 0;
-                        } else if (columnFirst && p.para.spaceBeforeAtFrameStart) {
-                            // X9's second: "space before" is normally dropped
-                            // at the top of a frame or column, and this is
-                            // the option to stop dropping it.
-                            gap = p.para.spaceBefore;
-                        }
-                    }
-
-                    // Marks, so that a keep can put the paragraph back and
-                    // start it in the next column instead.
-                    const int paragraphFirstLine = frameResult.lines.size();
-                    const double yAtParagraph = y;
-                    const int unitAtParagraph = m_unit;
-                    const int offsetAtParagraph = m_offset;
-                    const int paragraphIndex = m_para;
-                    const bool paragraphStartedColumn = columnFirst;
-
-                    if (paragraphStart)
-                        y += gap;
-
-                    // --- the paragraph's lines --------------------------
-                    bool columnFull = false;
-                    bool brokeExplicitly = false;
-                    int linesThisParagraph = 0;
-                    const bool empty = p.units.isEmpty();
-                    bool done = false;
-
-                    while (!done) {
-                        if (frame.columnLineLimit > 0 && linesInColumn >= frame.columnLineLimit) {
-                            columnFull = true;
-                            break;
-                        }
-
-                        Flow::LineBuild build;
-                        if (empty) {
-                            // An empty paragraph is one empty line: the caret
-                            // has to have somewhere to sit in it.
-                            build.valid = true;
-                            build.line.paragraph = m_para;
-                            build.line.firstOfParagraph = true;
-                            build.line.lastOfParagraph = true;
-                            build.line.ascent = m_fonts.ascent(p.markerFormat);
-                            build.line.descent = m_fonts.descent(p.markerFormat);
-                            build.line.x = column.left() + p.para.indentLeft;
-                            build.line.width = 0;
-                            build.nextUnit = 0;
-                            build.nextOffset = 0;
-                        } else {
-                            build = buildLine(m_para, m_unit, m_offset, column, frame.obstacles, y,
-                                              linesInColumn == 0);
-                        }
-                        if (!build.valid) {
-                            if (empty)
-                                break;
-                            // The band is blocked by an obstacle: step down
-                            // past it rather than giving up on the column.
-                            const double step = p.para.baselineStep(p.naturalHeight, p.dominantSize);
-                            if (y + step >= column.bottom()) {
-                                columnFull = true;
-                                break;
-                            }
-                            y += step;
-                            continue;
-                        }
-
-                        Line line = build.line;
-                        double baseline = y + line.ascent;
-                        if (p.para.lockToBaseline && m_options.baselineSpacing > 0) {
-                            // Lock to baseline: the baseline goes to the next
-                            // grid line at or below where it naturally fell,
-                            // which is what keeps facing columns in register.
-                            const double spacing = m_options.baselineSpacing;
-                            const double grid = m_options.baselineStart;
-                            const double steps = std::ceil((baseline - grid) / spacing - 1e-9);
-                            baseline = grid + qMax(0.0, steps) * spacing;
-                            line.lockedToBaseline = true;
-                        }
-                        line.baseline = baseline;
-                        line.top = baseline - line.ascent;
-                        line.height = line.ascent + line.descent;
-                        line.column = columnIndex;
-
-                        if (baseline + line.descent > column.bottom() + kSlack) {
-                            columnFull = true;
-                            break;
-                        }
-
-                        // Place it. A line holding nothing but a column, frame
-                        // or page break is dropped: that break moves the text
-                        // on, it does not take a line of its own. A line
-                        // holding nothing but a soft return is a blank line
-                        // and stays, which is the difference between the two.
-                        const bool breakOnly =
-                            line.items.isEmpty() && !build.consumedBreak.isNull();
-                        if (!breakOnly) {
-                            for (Item &item : line.items) {
-                                if (item.anchoredObject.isEmpty())
-                                    continue;
-                                AnchorPlacement placement;
-                                placement.objectId = item.anchoredObject;
-                                placement.frameId = frame.id;
-                                placement.page = frame.page;
-                                placement.baseline = QPointF(item.x, baseline);
-                                placement.lineRect =
-                                    QRectF(line.x, line.top, line.width, line.height);
-                                m_anchors.append(placement);
-                            }
-                            frameResult.lines.append(line);
-                            frameResult.usedBottom =
-                                qMax(frameResult.usedBottom, baseline + line.descent);
-                            ++linesInColumn;
-                            ++linesThisParagraph;
-                            columnFirst = false;
-                            m_consecutiveHyphens = line.hyphenated ? m_consecutiveHyphens + 1 : 0;
-                            y = line.top + p.para.baselineStep(p.naturalHeight, p.dominantSize);
-                        }
-
-                        if (!build.consumedBreak.isNull() && !empty) {
-                            m_pendingBreak = build.consumedBreak;
-                            m_breakPage = frame.page;
-                            columnFull = true;
-                            brokeExplicitly = true;
-                            m_unit = build.nextUnit;
-                            m_offset = build.nextOffset;
-                            if (m_unit >= p.units.size()) {
-                                m_unit = 0;
-                                m_offset = 0;
-                                m_previousValid = true;
-                                m_previousStyle = paragraph.style;
-                                m_pendingSpaceAfter = p.para.spaceAfter;
-                                ++m_para;
-                            }
-                            break;
-                        }
-
-                        if (empty) {
-                            done = true;
-                            break;
-                        }
-                        if (build.nextUnit == m_unit && build.nextOffset == m_offset) {
-                            // A line that consumed nothing. The blank line
-                            // after a paragraph's closing soft return is one
-                            // on purpose, and it has been placed above; any
-                            // other would be a bug, and the publication
-                            // should not hang on it either way.
-                            done = true;
-                            break;
-                        }
-                        m_unit = build.nextUnit;
-                        m_offset = build.nextOffset;
-
-                        // The text is used up — unless it ended on a soft
-                        // return, which asks for one more, blank, line.
-                        if (m_unit >= p.units.size() && !build.consumedSoftBreak) {
-                            done = true;
-                            break;
-                        }
-                    }
-
-                    if (done) {
-                        // The paragraph finished. Keep-with-next is checked
-                        // when the next one cannot start here.
-                        m_unit = 0;
-                        m_offset = 0;
-                        m_previousValid = true;
-                        m_previousStyle = paragraph.style;
-                        m_pendingSpaceAfter = p.para.spaceAfter;
-                        ++m_para;
-
-                        const bool more = m_para < m_story.paragraphCount();
-                        if (more && p.para.keepWithNext && !paragraphStartedColumn) {
-                            const ParagraphPlan &next = plan(m_para);
-                            const double needed =
-                                next.para.baselineStep(next.naturalHeight, next.dominantSize);
-                            if (y + needed > column.bottom() + kSlack) {
-                                // Put this paragraph back and let it start the
-                                // next column with the one it belongs to.
-                                frameResult.lines.resize(paragraphFirstLine);
-                                y = yAtParagraph;
-                                m_para = paragraphIndex;
-                                m_unit = unitAtParagraph;
-                                m_offset = offsetAtParagraph;
-                                linesInColumn -= linesThisParagraph;
-                                frameResult.usedBottom = frame.rect.top();
-                                for (const Line &kept : frameResult.lines)
-                                    frameResult.usedBottom =
-                                        qMax(frameResult.usedBottom, kept.baseline + kept.descent);
-                                break; // the column is finished
-                            }
-                        }
-                        continue;
-                    }
-
-                    if (columnFull && !brokeExplicitly) {
-                        // The column filled part way through a paragraph.
-                        // Orphans, widows and keep-together decide whether
-                        // what we placed may stay. An author's own break is
-                        // not a shortage of room and none of that applies.
-                        const bool startedHere = paragraphFirstLine == 0 && paragraphStartedColumn;
-                        if (!startedHere && linesThisParagraph > 0) {
-                            bool rollBackAll = p.para.keepTogether
-                                || linesThisParagraph < p.para.orphanLines;
-                            if (!rollBackAll && p.para.widowLines > 1) {
-                                const int left = remainingLines(m_para, m_unit, m_offset, column);
-                                if (left > 0 && left < p.para.widowLines) {
-                                    const int move = p.para.widowLines - left;
-                                    if (linesThisParagraph - move < p.para.orphanLines) {
-                                        rollBackAll = true;
-                                    } else {
-                                        // Push the last few lines over, so the
-                                        // next column gets a run of lines
-                                        // rather than one stray.
-                                        const int keep = linesThisParagraph - move;
-                                        const Line &boundary =
-                                            frameResult.lines.at(paragraphFirstLine + keep);
-                                        m_unit = 0;
-                                        m_offset = 0;
-                                        // Re-walk the paragraph to the line we
-                                        // are keeping up to, so the position
-                                        // is exact rather than estimated.
-                                        int unit = unitAtParagraph;
-                                        int offset = offsetAtParagraph;
-                                        double walkY = yAtParagraph;
-                                        for (int i = 0; i < keep; ++i) {
-                                            const LineBuild step =
-                                                buildLine(m_para, unit, offset, column,
-                                                          frame.obstacles, walkY, false);
-                                            if (!step.valid)
-                                                break;
-                                            walkY = step.line.top
-                                                + p.para.baselineStep(p.naturalHeight,
-                                                                      p.dominantSize);
-                                            unit = step.nextUnit;
-                                            offset = step.nextOffset;
-                                        }
-                                        m_unit = unit;
-                                        m_offset = offset;
-                                        frameResult.lines.resize(paragraphFirstLine + keep);
-                                        linesInColumn -= move;
-                                        Q_UNUSED(boundary);
-                                    }
-                                }
-                            }
-                            if (rollBackAll) {
-                                frameResult.lines.resize(paragraphFirstLine);
-                                m_para = paragraphIndex;
-                                m_unit = unitAtParagraph;
-                                m_offset = offsetAtParagraph;
-                                linesInColumn -= linesThisParagraph;
-                            }
-                            frameResult.usedBottom = frame.rect.top();
-                            for (const Line &kept : frameResult.lines)
-                                frameResult.usedBottom =
-                                    qMax(frameResult.usedBottom, kept.baseline + kept.descent);
-                        }
-                        break; // next column
-                    }
-
-                    break;
+                if (!m_hasNotes) {
+                    layoutColumn(frame, columnIndex, full, frameResult);
+                    continue;
                 }
+
+                // --- the fixpoint ------------------------------------
+                // Lay the column, see which reference marks broke into it,
+                // reserve room for their notes at its foot, lay it again.
+                // It terminates because the reserve only ever grows and a
+                // taller reserve can only take lines *off* the column, so
+                // the set of marks shrinks monotonically and is bounded by
+                // the number of notes in the story.
+                //
+                // The reserve is accepted as soon as the notes fit inside
+                // it. It can end a hair larger than they need — the pass
+                // that found three marks reserved for three and the next
+                // found only two — and the strip is then drawn against the
+                // bottom of the column, so the slack falls above the rule
+                // where a reader reads it as air rather than as a gap.
+                const FlowState before = save(frameResult);
+                // One line of text has to survive, or a note taller than the
+                // page would reserve the whole column, place no mark, need
+                // no reserve, and oscillate. Here the note is clipped and the
+                // text keeps its line, which is the error a reader can see
+                // and recover from.
+                const double cap = qMax(0.0, full.height() - 1.0);
+                double reserve = 0;
+                QStringList marks;
+                for (int pass = 0; pass < kNoteFixpointPasses; ++pass) {
+                    restore(before, frameResult);
+                    QRectF text = full;
+                    text.setBottom(full.bottom() - reserve);
+                    layoutColumn(frame, columnIndex, text, frameResult);
+                    marks = marksIn(NoteKind::Footnote, frame.id, columnIndex);
+                    const double needed = noteBlockHeight(marks, full.width());
+                    if (needed <= reserve + kSlack)
+                        break;
+                    const double grown = qMin(needed, cap);
+                    if (grown <= reserve + kSlack)
+                        break; // capped: the notes are clipped, the text stays
+                    reserve = grown;
+                }
+                placeFootnotes(marks, frame, columnIndex, full, result);
             }
         }
 
@@ -1359,6 +2064,8 @@ Result Flow::run(const QVector<FrameBox> &frames)
         result.lineCount += frameResult.lines.size();
     }
 
+    if (m_hasNotes)
+        placeEndnotes(frames, result);
     result.anchors = m_anchors;
     result.overflow = caretHere();
     // A paragraph is only counted as finished when its last line is placed,
@@ -1421,7 +2128,14 @@ void alignVertically(Result &result, const QVector<FrameBox> &boxes,
             }
             if (lines.isEmpty())
                 continue;
-            const double room = columns.at(index).bottom() - bottom;
+            // The column's bottom is the text's bottom, which is not the
+            // frame's when a footnote strip has taken room off it: centring
+            // against the full column would push the last lines into the notes.
+            double floor = columns.at(index).bottom();
+            for (const NoteColumn &strip : result.noteColumns)
+                if (strip.frameId == box.id && strip.column == index)
+                    floor -= strip.reserved;
+            const double room = floor - bottom;
             if (room <= kSlack)
                 continue;
 
