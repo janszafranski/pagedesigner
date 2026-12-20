@@ -495,6 +495,36 @@ set_target_properties(pagedesigner PROPERTIES
     MACOSX_BUNDLE OFF
     OUTPUT_NAME pagedesigner)
 
+# What is on the machine, now that this build has moved on from it.
+#
+# `install.sh --check` had no caller anywhere in this tree, so the only way the
+# question got asked was a person remembering to type it — and on 20 December
+# 2026 `~/.local/bin/pagedesigner` was seven commits behind `origin/main`, with
+# the whole of JAN-804 marked done on the board and absent from Jan's disk
+# (JAN-204, JAN-900). tools/report-install-drift.sh is the caller and carries
+# the rest of the reasoning, including why it warns rather than fails.
+#
+# POST_BUILD on this target, and the alternatives were both considered:
+#
+#   * an `ALL` custom target would also run on a no-op build, which is 26s of
+#     --check on a 2s rebuild of nothing. The event this is about is a NEW
+#     binary existing, and that is exactly when POST_BUILD runs.
+#   * a workflow or a git hook cannot answer it at all: the question is about
+#     this machine's ~/.local, which a runner does not have, and a commit is
+#     not an install.
+#
+# `bash <script>`, not the script alone, for the reason CLAUDE.md gives about
+# guarded-build.sh: a source tree exported without its exec bits still works.
+# `USES_TERMINAL` so the warning reaches the person watching the build rather
+# than being buffered into ninja's output after the fact.
+add_custom_command(TARGET pagedesigner POST_BUILD
+    COMMAND bash ${CMAKE_SOURCE_DIR}/tools/report-install-drift.sh
+            ${CMAKE_BINARY_DIR}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "install.sh --check: is the installed pagedesigner this build?"
+    USES_TERMINAL
+    VERBATIM)
+
 # ----------------------------------------------------------------- guidegen
 # The User Guide and the Quick Start, generated — docs/CARRY-OVER.md §1 asks
 # for the documentation that already exists to be *regenerated against this

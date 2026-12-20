@@ -38,6 +38,30 @@ command *name* and dies at exit **127 before the guard is ever reached**.
    is the design and not a hang. `bash "$SKILLDIR/box-fit.sh" --builders` says
    who is compiling and who holds the lock.
 
+## What the build tells you about the machine when it finishes
+
+A build that produces a new `app/pagedesigner` ends by running
+`tools/report-install-drift.sh`, which is `install.sh --check` and about ten
+seconds. It is **silent when the install is current** and prints a `!!` block
+naming the findings when it is not. It never fails the build: not installing is
+a legitimate state, and most builds here are a build and a test suite with no
+intention of touching Jan's menu.
+
+It exists because `install.sh --check` had no caller anywhere in this tree, so
+the only way the question got asked was somebody remembering to type it — and
+on 20 December 2026 `~/.local/bin/pagedesigner` was **seven commits behind
+`origin/main`**, those seven being the whole of JAN-804 (Add All, Clean Design,
+Auto Levels, Auto Contrast and their icons). The card was `done` on the board
+and none of it was on his disk (JAN-204, JAN-900). If you see that block, the
+answer is `./install.sh`.
+
+The same card closed the other half: **`install.sh` now refuses a binary older
+than the tracked files it is built from.** `--check` could not see that on its
+own — its reference install copies the same `$BUILD` binary, so a stale one is
+compared against itself and matches, and the install would stamp the checkout's
+commit onto bytes that predate it. If it refuses, build again; `ctest -R
+install-destinations` is the test that holds both halves down.
+
 ## Three things that look like compliance and are not
 
 - **`flock app/build.lock …` is not a lock.** The path is inside the worktree,
