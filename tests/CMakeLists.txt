@@ -13,6 +13,22 @@ add_test(NAME resolver-not-forked
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/resolver-drift-test.sh
                  ${CMAKE_SOURCE_DIR})
 
+# Whether this build tree can still see a header change. An object ninja has
+# recorded `#deps 0` for is one it will never rebuild again, and it goes on
+# being linked: on JAN-878 eight objects from 5 December held a `Doc::TextStyle`
+# from before `df8180d` added `verticalAlign`, so `sizeof(Doc::PageObject)` was
+# 3248 bytes in their `QList<Doc::PageObject>` and 3256 everywhere else, and
+# `tst_model`, `tst_publish` and `tst_window` crashed in the document destructor
+# over a reorder path that was correct. Neither the compiler nor the linker can
+# say that — the two layouts never meet in one translation unit — and a `git
+# stash` back to a pristine commit does not clear it, because what is stale is
+# in the build tree and not in git. This test asks the one question that does
+# reach it, and it has to run against the tree it is configured in, which is why
+# it takes CMAKE_BINARY_DIR rather than the source root.
+add_test(NAME no-stale-objects
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/stale-objects-test.sh
+                 ${CMAKE_BINARY_DIR})
+
 # Which remote the merge audit asks, and about what. `merge-audit.py` is board
 # tooling rather than application code, but the question it answers is only as
 # good as the repository it asks it of, and on 2026-12-14 it asked the wrong
