@@ -1,3 +1,5 @@
+#include "SerifCorpus.h"
+
 #include "asset/Assets.h"
 #include "asset/Design.h"
 #include "asset/Packs.h"
@@ -31,9 +33,13 @@ using namespace Asset;
  *  lookup, the embedding of a pack's bitmaps into a publication — is tested on
  *  every machine, with no Serif artwork anywhere near the repository.
  *
- *  Two things still have to be here and are skipped for rather than faked:
- *  `serif-linux`, which holds the container reader, and Jan's archive, which
- *  the last test measures when it is mounted.
+ *  Two things still have to be here and cannot be faked: `serif-linux`, which
+ *  holds the container reader, and Jan's archive, which the last two tests
+ *  measure. A run without the reader **fails in `initTestCase()`** rather than
+ *  skipping twelve cases and reporting a pass; a run without the archive skips
+ *  its two cases and says so out loud. `SerifCorpus.h` has the measurement
+ *  behind that split and `PAGEDESIGNER_ALLOW_SKIPPED_CORPUS`, which is how a
+ *  machine with neither says so.
  */
 class TestPpack : public QObject
 {
@@ -75,6 +81,10 @@ private:
 
     QTemporaryDir m_dir;
     bool m_haveReader = false;
+    /** Jan's `pageplus-x8` disc directory, or empty: the artwork the last two
+     *  tests count. Resolved once, because `$HOME` is not where it is under a
+     *  harness that rewrites `$HOME` (JAN-838). */
+    QString m_discs;
 };
 
 QByteArray TestPpack::utf16(const QString &text)
@@ -280,17 +290,33 @@ void TestPpack::initTestCase()
     qputenv("XDG_CACHE_HOME", m_dir.filePath(QStringLiteral("cache")).toUtf8());
 
     // The container reader. Without it the helper can say nothing about any
-    // pack, synthetic or Jan's, so every reading test skips rather than fails.
-    for (const QString &candidate :
-         {qEnvironmentVariable("PAGEDESIGNER_SERIF_LINUX"),
-          QDir::homePath() + QStringLiteral("/Documents/Development/serif-linux"),
-          QStringLiteral("/usr/share/pagedesigner/serif-linux")}) {
-        if (!candidate.isEmpty()
-            && QFileInfo::exists(candidate + QStringLiteral("/serif/serifxml.py"))) {
-            m_haveReader = true;
-            break;
-        }
-    }
+    // pack, synthetic or Jan's, so not one reading test can run.
+    const QString reader = SerifCorpus::rootHolding(SerifCorpus::readerRoots(),
+                                                    {QStringLiteral("serif/serifxml.py")});
+    m_haveReader = !reader.isEmpty();
+    SerifCorpus::useReader(reader);
+    const QString discs = SerifCorpus::filePath(SerifCorpus::archiveRoots(),
+                                                QStringLiteral("installers/pageplus-x8-disc"));
+    if (QFileInfo(discs).isDir())
+        m_discs = discs;
+
+    // And the guard (JAN-838): twelve of the thirteen cases in this file need
+    // the reader, and two of those twelve need the discs as well. Without the
+    // reader this suite is three cases and a pass, which is not a measurement
+    // of anything, so that is a failure here rather than twelve quiet skips.
+    QStringList required;
+    QStringList announced;
+    if (!m_haveReader)
+        required << QStringLiteral(
+            "a serif-linux checkout with serif/serifxml.py, which reads the containers — "
+            "without it the helper can say nothing about any pack, including the ones this "
+            "test writes itself (12 cases)");
+    if (m_discs.isEmpty())
+        announced << QStringLiteral(
+            "installers/pageplus-x8-disc under Jan's archive, which is where the 600-odd "
+            "assets JAN-505 measured and the thumbnails JAN-245 reads are (2 cases)");
+    const QByteArray verdict = SerifCorpus::verdict("tst_ppack", required, announced);
+    QVERIFY2(verdict.isEmpty(), verdict.constData());
 }
 
 void TestPpack::cleanup()
@@ -669,7 +695,9 @@ void TestPpack::thePackIsNotTouched()
 void TestPpack::jansOwnPacksRead()
 {
     // The measurement JAN-505 made and this reader has to keep making. Skips
-    // where the archive is not mounted, which is every machine but Jan's.
+    // where the archive is not mounted, which is every machine but Jan's —
+    // and `initTestCase()` has already said so in as many words, which is the
+    // half of JAN-838 that applies to a skip nothing can remove.
     qunsetenv("PAGEDESIGNER_SERIF_PACKS");
     Packs::forget();
     const auto restore = qScopeGuard([this] {
@@ -679,10 +707,8 @@ void TestPpack::jansOwnPacksRead()
 
     if (!m_haveReader)
         QSKIP("serif-linux is not on this machine, so no pack can be read");
-    const QString discs =
-        QDir::homePath() + QStringLiteral("/serif-archive/installers/pageplus-x8-disc");
-    if (!QFileInfo(discs).isDir())
-        QSKIP("~/serif-archive is not on this machine: no Serif packs to read");
+    if (m_discs.isEmpty())
+        QSKIP("Jan's archive is not on this machine: no Serif packs to read");
 
     const QVector<Packs::Entry> all = Packs::entries();
     QVERIFY2(all.size() > 600,
@@ -732,10 +758,8 @@ void TestPpack::theGridIsDrawnFromSerifsOwnThumbnails()
 
     if (!m_haveReader)
         QSKIP("serif-linux is not on this machine, so no pack can be read");
-    if (!QFileInfo(QDir::homePath()
-                   + QStringLiteral("/serif-archive/installers/pageplus-x8-disc"))
-             .isDir())
-        QSKIP("~/serif-archive is not on this machine: no Serif packs to read");
+    if (m_discs.isEmpty())
+        QSKIP("Jan's archive is not on this machine: no Serif packs to read");
 
     const QVector<Packs::Entry> all = Packs::entries();
     QVERIFY(!all.isEmpty());

@@ -149,6 +149,60 @@ set_tests_properties(tst_hintline PROPERTIES DEPENDS spec-lint)
 target_compile_definitions(tst_ppp PRIVATE
     PAGEDESIGNER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
+# ------------------------------------------------- the Serif corpus (JAN-838)
+# Where `serif-linux` was on the machine this build tree was configured on.
+#
+# `tst_ppp` and `tst_ppack` read a corpus that is not in this repository and
+# find it at `$PAGEDESIGNER_SERIF_LINUX`, then under `$HOME`. An agent harness
+# rewrites `$HOME`, so neither resolved, every case that needed the corpus
+# skipped one at a time, and `ctest` reported `Passed` over **18 untested cases
+# of 26** — app/tests/SerifCorpus.h carries the measurement, and that is now a
+# failure of `initTestCase()` rather than a pass.
+#
+# This is what keeps it from being a failure on every agent run: the path
+# `cmake` found, which is the real `$HOME` because a person configures the
+# tree. It is a *candidate* and not an answer — the tests still check that the
+# files they need are under it — so a path that goes stale fails the guard
+# exactly as an absent one does, and re-running `cmake -S . -B build` is the fix.
+#
+# And the *account's* home as well as `$HOME`, because an agent configures this
+# tree as often as a person does and its `$HOME` is a sandbox. `getent passwd`
+# is the same move `tools/session-paths.sh` makes, for the same reason and with
+# the same comment on it.
+#
+# `-DPAGEDESIGNER_SERIF_LINUX_DIR=<path>` pins it and `-DPAGEDESIGNER_SERIF_LINUX_DIR=`
+# builds a tree that has to be told where the corpus is at run time — which is
+# what a machine without a checkout gets anyway, and the only way to *see* the
+# guard fire on a machine that has one.
+if(NOT DEFINED PAGEDESIGNER_SERIF_LINUX_DIR)
+    execute_process(
+        COMMAND sh -c "getent passwd \"$(id -un)\" | cut -d: -f6"
+        OUTPUT_VARIABLE pagedesigner_account_home
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    set(PAGEDESIGNER_SERIF_LINUX_DIR "")
+    foreach(candidate "$ENV{PAGEDESIGNER_SERIF_LINUX}"
+                      "$ENV{HOME}/Documents/Development/serif-linux"
+                      "${pagedesigner_account_home}/Documents/Development/serif-linux"
+                      "/usr/share/pagedesigner/serif-linux")
+        if(IS_DIRECTORY "${candidate}")
+            set(PAGEDESIGNER_SERIF_LINUX_DIR "${candidate}")
+            break()
+        endif()
+    endforeach()
+endif()
+if(PAGEDESIGNER_SERIF_LINUX_DIR)
+    message(STATUS "Serif reader for tst_ppp/tst_ppack: ${PAGEDESIGNER_SERIF_LINUX_DIR}")
+else()
+    message(STATUS "Serif reader for tst_ppp/tst_ppack: none found — they will fail "
+                   "unless PAGEDESIGNER_SERIF_LINUX or PAGEDESIGNER_ALLOW_SKIPPED_CORPUS "
+                   "is set (docs/FORMATS.md §4.5)")
+endif()
+foreach(test tst_ppp tst_ppack)
+    target_compile_definitions(${test} PRIVATE
+        PAGEDESIGNER_SERIF_LINUX_DIR="${PAGEDESIGNER_SERIF_LINUX_DIR}")
+endforeach()
+
 # ----------------------------------------------------------------- the look
 # The theme guard and the flat guard (JAN-245), which are this repository's
 # `tools/check-theme.py` and `tools/check-flat.py`. Registered apart from the

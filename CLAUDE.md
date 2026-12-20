@@ -60,3 +60,20 @@ command-in-a-variable trap above, not an absent guard. Re-run as
 precise bypass this file exists to prevent, and because it never enters the
 guard it leaves no trace for the next measurement to find. If the guard is
 genuinely gone, stop and say so rather than building around it.
+
+## The other thing that fabricates evidence: a corpus a run cannot reach
+
+`tst_ppp` and `tst_ppack` read a Serif corpus that is **not in this
+repository**, and they used to `QSKIP` every case they could not reach — so
+under an agent harness, which rewrites `HOME`, `ctest` reported *100% tests
+passed* over **18 untested cases of 26** (JAN-838). That is this file's failure
+mode again, one layer up: the suite does not refuse, it agrees with you.
+
+It now **fails** instead. `cmake -S . -B build` builds the reader's path in, out
+of the account's home rather than `$HOME`, so a configured tree needs nothing
+from you — but if one of those two suites fails naming JAN-838, the corpus is
+what is wrong and not the code. Point it somewhere with
+`PAGEDESIGNER_SERIF_LINUX=/path/to/serif-linux`, or re-run `cmake` if the
+checkout moved. `PAGEDESIGNER_ALLOW_SKIPPED_CORPUS=1` is the opt-out for a
+machine that genuinely has no checkout, and it buys a pass over cases that did
+not run — do not reach for it to make a red suite green. docs/FORMATS.md §4.5.

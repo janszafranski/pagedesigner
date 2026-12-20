@@ -1,3 +1,5 @@
+#include "SerifCorpus.h"
+
 #include "doc/PagcFile.h"
 #include "doc/PppImport.h"
 #include "doc/Publication.h"
@@ -21,10 +23,12 @@ using namespace Doc;
  *  (parity C; docs/CLEAN-ROOM.md's `.ppp` exception).
  *
  *  These tests need two things that are Jan's own and not in this repository:
- *  the `serif-linux` reader and a `.ppp` to read. They skip rather than fail
- *  when either is absent, so the suite still runs on a machine without the
- *  archive — but they do not skip quietly, because a silent skip is how a
- *  feature stops being tested.
+ *  the `serif-linux` reader and a `.ppp` to read. A run that cannot reach
+ *  either **fails in `initTestCase()`** rather than skipping, because a silent
+ *  skip is how a feature stops being tested and this file had six of them:
+ *  see `SerifCorpus.h` for the measurement and for
+ *  `PAGEDESIGNER_ALLOW_SKIPPED_CORPUS`, which is how a machine that genuinely
+ *  has neither says so and gets the old skipping behaviour.
  */
 class TestPpp : public QObject
 {
@@ -54,43 +58,42 @@ private:
 
 void TestPpp::initTestCase()
 {
-    for (const QString &root : {qEnvironmentVariable("PAGEDESIGNER_SERIF_LINUX"),
-                                QDir::homePath()
-                                    + QStringLiteral("/Documents/Development/serif-linux"),
-                                QStringLiteral("/usr/share/pagedesigner/serif-linux")}) {
-        const QString fixture =
-            root + QStringLiteral("/corpus/synthetic/fixture-publication.ppp");
-        // The two modules this test is about, as well as the fixture: an older
-        // checkout of the reader has `pageplus.py` and not these.
-        if (!root.isEmpty() && QFileInfo::exists(fixture)
-            && QFileInfo::exists(root + QStringLiteral("/serif/themeassets.py"))
-            && QFileInfo::exists(root + QStringLiteral("/serif/metafile.py"))) {
-            m_synthetic = fixture;
-            break;
-        }
-    }
+    const QString fixtureInCorpus =
+        QStringLiteral("corpus/synthetic/fixture-publication.ppp");
 
-    // The reader's own corpus first — wherever the loop above found it, so that
-    // `PAGEDESIGNER_SERIF_LINUX` moves every test in this file and not only the
-    // two that read it directly. A run under a harness that rewrites `HOME`
-    // otherwise skips all five of them and reports a pass. Then the same
-    // location under the real home, for an older checkout the loop above
-    // rejects, and then Jan's archive. Any of the three will do.
+    // The two modules this test is about, as well as the fixture: an older
+    // checkout of the reader has `pageplus.py` and not these.
+    const QString reader = SerifCorpus::rootHolding(
+        SerifCorpus::readerRoots(),
+        {fixtureInCorpus, QStringLiteral("serif/themeassets.py"),
+         QStringLiteral("serif/metafile.py")});
+    if (!reader.isEmpty())
+        m_synthetic = reader + QLatin1Char('/') + fixtureInCorpus;
+
+    // The reader's own corpus first — wherever the search above found it, so
+    // that `PAGEDESIGNER_SERIF_LINUX` moves every test in this file and not
+    // only the two that read it directly. Then the same file under a checkout
+    // the module test above rejects, and then Jan's archive. Any of the three
+    // will do.
+    const QString older = SerifCorpus::rootHolding(SerifCorpus::readerRoots(),
+                                                   {fixtureInCorpus});
     const QStringList candidates = {
         m_synthetic,
-        QDir::homePath()
-            + QStringLiteral("/Documents/Development/serif-linux/corpus/synthetic/"
-                             "fixture-publication.ppp"),
-        QDir::homePath()
-            + QStringLiteral("/serif-archive/documents/pagepublisher/untitled-publications/"
-                             "Publication1a.ppp"),
+        older.isEmpty() ? QString() : older + QLatin1Char('/') + fixtureInCorpus,
+        SerifCorpus::filePath(
+            SerifCorpus::archiveRoots(),
+            QStringLiteral("documents/pagepublisher/untitled-publications/Publication1a.ppp")),
     };
     for (const QString &c : candidates) {
-        if (!c.isEmpty() && QFileInfo::exists(c)) {
+        if (!c.isEmpty()) {
             m_fixture = c;
             break;
         }
     }
+
+    // And whichever checkout that was is the one the helper processes below
+    // must read through as well.
+    SerifCorpus::useReader(reader.isEmpty() ? older : reader);
 
     // Serif's own install-tree pictures. They are committed — the one
     // exception to docs/CLEAN-ROOM.md's "no Serif content ships" — so the
@@ -111,6 +114,27 @@ void TestPpp::initTestCase()
             break;
         }
     }
+
+    // And the guard (JAN-838). Said here, once, for the whole binary: the six
+    // cases below that need one of these two used to skip one at a time, which
+    // is how this suite came to report `5 passed, 6 skipped` and a pass with
+    // `everyEmbeddedPictureOfTheFixtureDraws` — JAN-483's own regression test —
+    // among the six.
+    //
+    // Both are required rather than announced: each is satisfied by a
+    // `serif-linux` checkout, which is not Jan's private media and which
+    // `PAGEDESIGNER_SERIF_LINUX_DIR` reaches whatever the run's `$HOME` is.
+    QStringList required;
+    if (m_fixture.isEmpty())
+        required << QStringLiteral(
+            "a .ppp to read — serif-linux's corpus/synthetic/fixture-publication.ppp, or "
+            "Publication1a.ppp under Jan's archive (4 cases)");
+    if (m_synthetic.isEmpty())
+        required << QStringLiteral(
+            "a serif-linux checkout with serif/themeassets.py and serif/metafile.py, whose "
+            "corpus publication the theme-asset cases rewrite a copy of (2 cases)");
+    const QByteArray verdict = SerifCorpus::verdict("tst_ppp", required);
+    QVERIFY2(verdict.isEmpty(), verdict.constData());
 }
 
 void TestPpp::theHelperShipsWithTheApplication()

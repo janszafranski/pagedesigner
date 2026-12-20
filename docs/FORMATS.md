@@ -938,6 +938,59 @@ first run ever      1,607 ms     273 ms
 every run after       292 ms     270 ms
 ```
 
+### 4.5 Running the tests that read Serif files
+
+`tst_ppp` and `tst_ppack` are the two suites that need something this
+repository does not carry, so they are the two that have to say whether they
+got it. **An unreachable corpus fails `initTestCase()`** and so fails the
+binary and `ctest` — it does not skip (JAN-838).
+
+What each of them needs, and where it looks:
+
+| | what | looked for at |
+|---|---|---|
+| **the reader** | a `serif-linux` checkout — `serif/serifxml.py` for the packs, `serif/themeassets.py` and `serif/metafile.py` and `corpus/synthetic/fixture-publication.ppp` for the publications | `$PAGEDESIGNER_SERIF_LINUX`, then the path `cmake` built in, then `~/Documents/Development/serif-linux`, then `/usr/share/pagedesigner/serif-linux` |
+| **Jan's archive** | `installers/pageplus-x8-disc`, for the two cases that measure the 600-odd assets JAN-505 counted | `~/serif-archive` only |
+
+**The reader is required; the archive is announced.** The reader is a checkout
+rather than private media and sixteen of the eighteen cases that used to skip
+needed it, so a run without it is a failure. The archive is on "every machine
+but Jan's", and `Packs::packRoots()` expands `~/serif-archive` out of
+`QDir::homePath()` with no variable that moves it — so a run that cannot reach
+it skips those two cases, reports a pass, and prints a banner naming them.
+`app/tests/SerifCorpus.h` is where that split is argued.
+
+So, to run them:
+
+```bash
+# Normally nothing. `cmake -S . -B build` builds the reader's path in -- out of
+# the account's home rather than $HOME, so this holds under an agent harness
+# too -- and says which path it found. Check that line if a run surprises you.
+bash "$SKILLDIR/guarded-build.sh" --cmd ctest --test-dir build -R 'tst_ppp$|tst_ppack'
+
+# A checkout somewhere else, or one that has moved since the tree was configured:
+PAGEDESIGNER_SERIF_LINUX=/path/to/serif-linux ctest --test-dir build -R tst_ppp
+
+# A machine that genuinely has no checkout. Both suites then skip as they did
+# before JAN-838 and report a pass -- and say in their output that they did.
+PAGEDESIGNER_ALLOW_SKIPPED_CORPUS=1 ctest --test-dir build
+```
+
+`cmake -S . -B build -DPAGEDESIGNER_SERIF_LINUX_DIR=` pins the built-in path
+empty, which is what a tree configured on a machine without a checkout gets —
+and the only way to watch the guard fire on a machine that has one.
+`-UPAGEDESIGNER_SERIF_LINUX_DIR` puts the search back.
+
+**Why it is a failure and not a skip.** On `3e91ee1` the same two binaries, on
+the same commit, were `11 passed, 0 skipped` and `15 passed, 0 skipped` with
+the corpus in reach — and `5 passed, 6 skipped` and `3 passed, 12 skipped`
+under a harness that rewrites `HOME`, where `ctest` said *100% tests passed*
+and exited 0. **Eighteen of twenty-six cases did not run and the suite called
+it a pass**, one of them `everyEmbeddedPictureOfTheFixtureDraws`, which is the
+regression test over JAN-483. The 0.19 s against 0.90 s was the only hint, and
+nobody reads test durations. It is the failure `CLAUDE.md` is about: the run
+does not refuse, it *fabricates evidence*.
+
 ## 5. PDF
 
 A placed PDF is an object of type `pdf` whose `source` is the path to the file
