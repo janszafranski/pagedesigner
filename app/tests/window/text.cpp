@@ -192,6 +192,223 @@ void TextFrameRow::theCaretWalksFromOneFrameToTheNext()
     QCOMPARE(editor->caret(), w.publication()->story(storyId)->end());
 }
 
+// the soft return, Shift+Return
+class SoftReturnRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void fiveSoftReturnedLinesAreOneParagraph();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(SoftReturnRow, "text/SoftReturnRow", 715, 1);
+
+void SoftReturnRow::fiveSoftReturnedLinesAreOneParagraph()
+{
+    // Serif demonstrate this one directly (`6VBwxLD1l28`, the PagePlus X9
+    // Quick Start, laying out an address): "if we press backspace and this
+    // time we hold shift whilst pressing return we'll enter a soft return" —
+    // then a soft return between every line of the address and a paragraph
+    // return only after the last of them.
+    //
+    // That is the whole feature and the whole reason for it: five lines, one
+    // paragraph. The paragraph's space before and after, and its first-line
+    // indent, are spent once on the address and not once per line of it.
+    const QStringList address{QStringLiteral("Flat 2"), QStringLiteral("14 Ladywell Road"),
+                              QStringLiteral("Nottingham"), QStringLiteral("NG11 7EP"),
+                              QStringLiteral("United Kingdom")};
+    const double indentFirst = 24.0;
+    const double space = 18.0;
+    const QString file = m_dir.filePath(QStringLiteral("address.pagc"));
+    QString storyId;
+    QString frameId;
+    QVector<double> baselines;
+
+    {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.canvas()->zoomToFitPage();
+
+        frameId = w.publication()->addTextFrame(QRectF(40, 40, 320, 500));
+        storyId = w.publication()->object(frameId)->storyId;
+        {
+            Text::Story story = *w.publication()->story(storyId);
+            story.paragraphs[0].style = QStringLiteral("Body");
+            Text::ParaFormat format;
+            format.spaceBefore = space;
+            format.spaceAfter = space;
+            format.indentFirst = indentFirst;
+            format.hyphenate = false;
+            story.applyParaFormat(Text::Range(story.begin(), story.end()), format);
+            w.publication()->setStory(story);
+        }
+
+        // Typed as a person types it: Shift+Return between the lines of the
+        // address, a plain Return after it, and the e-mail address under it.
+        w.canvas()->beginTextEdit(frameId);
+        QVERIFY(w.canvas()->isEditingText());
+        for (int i = 0; i < address.size(); ++i) {
+            if (i > 0)
+                QTest::keyClick(w.canvas(), Qt::Key_Return, Qt::ShiftModifier);
+            QTest::keyClicks(w.canvas(), address.at(i));
+        }
+        QTest::keyClick(w.canvas(), Qt::Key_Return);
+        QTest::keyClicks(w.canvas(), QStringLiteral("jan@example.com"));
+        QApplication::processEvents();
+
+        // --- the model: one paragraph, four line breaks inside it ---------
+        const Text::Story *story = w.publication()->story(storyId);
+        QVERIFY(story);
+        QCOMPARE(story->paragraphCount(), 2);
+        QCOMPARE(story->paragraphs.at(0).text, address.join(Text::lineBreak()));
+        QCOMPARE(story->paragraphs.at(0).text.count(Text::lineBreak()), 4);
+        // Word Count agrees: the address is one paragraph, not five.
+        QCOMPARE(Text::count(*story).paragraphs, 2);
+
+        // --- the layout: five lines, one paragraph ------------------------
+        const Text::FrameResult *laid = w.publication()->layoutFor(storyId).frame(frameId);
+        QVERIFY(laid);
+        QVector<const Text::Line *> lines;
+        QVector<const Text::Line *> email;
+        for (const Text::Line &line : laid->lines)
+            (line.paragraph == 0 ? lines : email).append(&line);
+        QCOMPARE(lines.size(), 5);
+        QCOMPARE(email.size(), 1);
+
+        // Only the first of the five begins the paragraph, and only the last
+        // of them ends it: the four in between are soft returns.
+        for (int i = 0; i < lines.size(); ++i) {
+            QCOMPARE(lines.at(i)->firstOfParagraph, i == 0);
+            QCOMPARE(lines.at(i)->lastOfParagraph, i == lines.size() - 1);
+            QCOMPARE(lines.at(i)->softBreak, i < lines.size() - 1);
+        }
+
+        // The first-line indent is the *paragraph's* first line and nobody
+        // else's — a soft return does not start the indent again.
+        for (int i = 2; i < lines.size(); ++i)
+            QCOMPARE(lines.at(i)->x, lines.at(1)->x);
+        QCOMPARE(lines.at(0)->x - lines.at(1)->x, indentFirst);
+        // And the next paragraph does get it back.
+        QCOMPARE(email.at(0)->x, lines.at(0)->x);
+
+        // The paragraph spacing likewise. Between two soft-returned lines
+        // there is a line's step and nothing else; between the address and
+        // the e-mail there is that step plus the paragraph spacing.
+        const double step = lines.at(1)->baseline - lines.at(0)->baseline;
+        QVERIFY(step > 0);
+        for (int i = 2; i < lines.size(); ++i)
+            QCOMPARE(lines.at(i)->baseline - lines.at(i - 1)->baseline, step);
+        QCOMPARE(email.at(0)->baseline - lines.at(4)->baseline - step, space);
+
+        // --- the formatting marks ----------------------------------------
+        // View ▸ Formatting Marks draws a soft return, and draws it as
+        // something other than a paragraph mark.
+        const auto painted = [](const Text::Line &line, bool marks) {
+            QImage image(260, 80, QImage::Format_ARGB32);
+            image.fill(Qt::white);
+            Render::Options options;
+            options.formattingMarks = marks;
+            options.origin = QPointF(8 - line.x, 8 - line.top);
+            QPainter painter(&image);
+            Render::paintLine(painter, line, options);
+            painter.end();
+            return image;
+        };
+        Text::Line soft = *lines.at(0);
+        Text::Line hard = soft;
+        hard.softBreak = false;
+        hard.lastOfParagraph = true;
+        QVERIFY2(painted(soft, true) != painted(soft, false),
+                 "a soft return should draw a formatting mark of its own");
+        QVERIFY2(painted(soft, true) != painted(hard, true),
+                 "a soft return's mark should not be the paragraph mark");
+
+        for (const Text::Line &line : laid->lines)
+            baselines.append(line.baseline);
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+    }
+
+    {
+        // Saved and reopened: the line breaks are still line breaks, and the
+        // address still lays out in exactly the same places.
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+
+        const Text::Story *story = w.publication()->story(storyId);
+        QVERIFY(story);
+        QCOMPARE(story->paragraphCount(), 2);
+        QCOMPARE(story->paragraphs.at(0).text, address.join(Text::lineBreak()));
+
+        const Text::FrameResult *laid = w.publication()->layoutFor(storyId).frame(frameId);
+        QVERIFY(laid);
+        QCOMPARE(laid->lines.size(), baselines.size());
+        for (int i = 0; i < laid->lines.size(); ++i)
+            QCOMPARE(laid->lines.at(i).baseline, baselines.at(i));
+
+        // A paragraph style applied over the lot leaves them one paragraph of
+        // five lines: a soft return is text, not a paragraph boundary, so
+        // there is nothing for the style to be applied to five times.
+        {
+            Text::Story edited = *story;
+            edited.setParagraphStyle(Text::Range(edited.begin(), edited.end()),
+                                     QStringLiteral("Heading 2"));
+            w.publication()->setStory(edited);
+        }
+        const Text::Story *restyled = w.publication()->story(storyId);
+        QCOMPARE(restyled->paragraphCount(), 2);
+        QCOMPARE(restyled->paragraphs.at(0).text.count(Text::lineBreak()), 4);
+        QCOMPARE(restyled->paragraphs.at(0).style, QStringLiteral("Heading 2"));
+
+        const Text::FrameResult *after = w.publication()->layoutFor(storyId).frame(frameId);
+        QVERIFY(after);
+        int addressLines = 0;
+        for (const Text::Line &line : after->lines)
+            if (line.paragraph == 0)
+                ++addressLines;
+        QCOMPARE(addressLines, 5);
+    }
+
+    {
+        // And a soft return at the *end* of a paragraph gives the caret the
+        // blank line it has just made, rather than leaving it where it was.
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.canvas()->zoomToFitPage();
+
+        const QString id = w.publication()->addTextFrame(QRectF(40, 40, 320, 300));
+        const QString newStory = w.publication()->object(id)->storyId;
+        w.canvas()->beginTextEdit(id);
+        QTest::keyClicks(w.canvas(), QStringLiteral("Flat 2"));
+        QTest::keyClick(w.canvas(), Qt::Key_Return, Qt::ShiftModifier);
+        QApplication::processEvents();
+
+        QCOMPARE(w.publication()->story(newStory)->paragraphCount(), 1);
+        const Text::Result &laid = w.publication()->layoutFor(newStory);
+        const Text::FrameResult *only = laid.frame(id);
+        QVERIFY(only);
+        QCOMPARE(only->lines.size(), 2);
+        QVERIFY(only->lines.at(0).softBreak);
+        QVERIFY(!only->lines.at(0).lastOfParagraph);
+        QVERIFY(only->lines.at(1).items.isEmpty());
+        QVERIFY(only->lines.at(1).lastOfParagraph);
+        // The paragraph mark is on the blank line, which is where it belongs.
+        QVERIFY(!only->lines.at(1).softBreak);
+
+        const Text::Line *caretLine =
+            Text::lineFor(laid, w.canvas()->textEditor()->caret());
+        QVERIFY(caretLine);
+        QCOMPARE(caretLine->baseline, only->lines.at(1).baseline);
+    }
+}
+
 // the Story Editor and the Story panel
 class StoryEditorRow : public WindowTest
 {

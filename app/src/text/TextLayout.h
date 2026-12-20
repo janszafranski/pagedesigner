@@ -181,6 +181,11 @@ struct Line
      *  leave the *last* line ragged. */
     bool firstOfParagraph = false;
     bool lastOfParagraph = false;
+    /** This line ends at a soft return the author typed, rather than at a wrap
+     *  or at the end of the paragraph. Justification leaves it ragged as it
+     *  would a last line, and the formatting marks draw it as a soft return
+     *  rather than as a paragraph mark. */
+    bool softBreak = false;
     /** This line's baseline was snapped to the publication's baseline grid —
      *  its paragraph asked to be locked *and* there was a grid to lock it to.
      *  Vertical alignment reads it to tell a column that has to stay in

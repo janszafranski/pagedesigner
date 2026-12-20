@@ -856,6 +856,14 @@ bool TextEditor::keyPress(QKeyEvent *event)
             insertSpecial(Text::pageBreak());
             return true;
         }
+        if (shift) {
+            // A soft return: the line ends, the paragraph does not. Serif
+            // demonstrate it on an address — a return between the house
+            // number and the street would make each line its own paragraph
+            // and pay the paragraph spacing again on every one of them.
+            insertSpecial(Text::lineBreak());
+            return true;
+        }
         const Text::Range range = selection();
         Doc::Publication *doc = publication();
         // The style the next paragraph takes: pressing Return at the end of a
