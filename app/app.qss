@@ -595,7 +595,7 @@ QAbstractItemView {
 QAbstractItemView::item {
     min-height: @@row;
     border: 0;
-    border-radius: @@radius;
+    border-radius: @@radius-sm;
 }
 
 QAbstractItemView::item:hover {
@@ -679,8 +679,13 @@ QHeaderView::section:hover {
 /* ------------------------------------------------------------------ sliders */
 
 /* Flat is the whole point of a slider: a line, a run of accent behind the thumb
- * and a thumb. @@radius on a @@slider-thumb box is a rounded square rather than
- * a disc, and that is §2.4 — one small radius, everywhere, including here. */
+ * and a thumb. All three are pills (JAN-871), which is what DIGITALartist draws
+ * for the same sub-controls and off the same two numbers — a 4px track and a
+ * 12px thumb, so 2 and 6. @@radius on a @@slider-thumb box was a rounded square
+ * rather than a disc, and the comment here used to defend that as "one small
+ * radius, everywhere". It stopped being defensible when @@radius became 6: a 6
+ * on a 12px thumb is not a rounder square, it is a square one, because Qt drops
+ * a radius above half the box rather than clamping it. */
 /* `@border-subtle` and not `@surface-sunken`: a groove is a line on a panel
  * rather than a well in it, and on Jan's scheme sunken and the panel body are
  * within a tone step of each other — the first cut of this rule drew a groove
@@ -690,14 +695,14 @@ QSlider::groove:horizontal {
     height: @@slider-track;
     background: @border-subtle;
     border: 0;
-    border-radius: @@radius;
+    border-radius: @@pill-slider-track;
 }
 
 /* The run behind the thumb carries the value, so the number is readable without
  * looking at the field beside it. */
 QSlider::sub-page:horizontal {
     background: @accent;
-    border-radius: @@radius;
+    border-radius: @@pill-slider-track;
 }
 
 QSlider::add-page:horizontal {
@@ -712,7 +717,7 @@ QSlider::handle:horizontal {
     margin: -@@space-2 0;
     background: @accent;
     border: 0;
-    border-radius: @@radius;
+    border-radius: @@pill-slider-thumb;
 }
 
 QSlider::handle:horizontal:hover {
@@ -881,7 +886,7 @@ QScrollBar:horizontal:hover {
 
 QScrollBar::handle {
     background: @border-strong;
-    border-radius: @@radius;
+    border-radius: @@pill-scroll-rest;
     min-height: 24px;
     min-width: 24px;
 }

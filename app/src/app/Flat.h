@@ -70,9 +70,18 @@
 
 namespace Flat {
 
-/** Three radii and no others. Flush for anything full-bleed — panels, docks,
- *  list rows, bars; card for what sits on top of something — cards, fields,
- *  menus, buttons; pill for pills and avatars. */
+/** The three radii this header states. Flush for anything full-bleed — panels,
+ *  docks, bars; card for what sits on top of something — cards, fields, menus,
+ *  buttons, and floating surfaces, which take the same 6 on purpose; pill for
+ *  pills and avatars, through `pill()` below and never written out.
+ *
+ *  Not "three and no others", which this said until JAN-871 and which was never
+ *  quite true of the window: a box too small for 6 takes `--radius-sm` (3) — a
+ *  tick box, a spin button, a list row — because Qt drops a radius above half
+ *  the box rather than clamping it, so 6 on a 10px indicator is a *square*
+ *  corner and not a rounder one. That one lives in the token spec rather than
+ *  here because it is also GRAPHICartist's, and the four of them together are
+ *  `spec/shared-metrics.json`, which all three builds carry byte-identical. */
 constexpr int RadiusFlush = 0;
 constexpr int RadiusCard = 6;
 constexpr int RadiusPill = 999;

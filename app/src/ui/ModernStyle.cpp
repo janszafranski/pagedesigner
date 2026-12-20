@@ -150,7 +150,12 @@ void ModernStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
         p->save();
         p->setRenderHint(QPainter::Antialiasing, true);
         const QRectF box = glyphBox(opt->rect, tk("indicator", 14));
-        const qreal radius = qMax(1, tk("radius", 3));
+        // `radius-sm` and not `radius`, which is the whole reason the shared
+        // table carries a small radius at all (JAN-871). `radius` became 6 when
+        // the three builds converged, and 6 on a 16px tick box is a squircle
+        // rather than a tick box. GRAPHICartist draws this same glyph at
+        // `radius-sm`, so the two windows agree about what a tick box is.
+        const qreal radius = qMax(1, tk("radius-sm", 3));
         const bool on = state & (State_On | State_NoChange);
 
         p->setPen(QPen(on ? accentFor(state)
@@ -231,7 +236,10 @@ void ModernStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
         // platform's dotted rectangle.
         p->save();
         p->setRenderHint(QPainter::Antialiasing, true);
-        const qreal radius = qMax(1, tk("radius", 3));
+        // The ring hugs whatever it is drawn round, and most of those are
+        // smaller than a button — `radius-sm`, as in GRAPHICartist's own
+        // PE_FrameFocusRect, and unchanged at 3 by JAN-871.
+        const qreal radius = qMax(1, tk("radius-sm", 3));
         p->setPen(QPen(tone("border-focus"), 1.5));
         p->setBrush(Qt::NoBrush);
         p->drawRoundedRect(QRectF(opt->rect).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
