@@ -122,8 +122,49 @@ private:
     static Target s_target;
 };
 
+/** The rainbow block: a two-dimensional spectrum — hue across, white along the
+ *  top edge and black along the foot — that the Python application and
+ *  WEBcreator both carry at the foot of their Colour tab, and this one did
+ *  not. Jan asked for it by that name (JAN-745): with it a colour is reached
+ *  by eye, and without it the only way to a colour that is not already in the
+ *  palette is to type three numbers.
+ *
+ *  Dragging keeps the panel's readout under the pointer; the document is
+ *  changed once, when the gesture ends, so a drag across the block is one
+ *  undo entry and not one per pixel. */
+class SpectrumBlock : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit SpectrumBlock(QWidget *parent = nullptr);
+
+    /** The colour at @a point, by the same mapping the paint uses: hue runs
+     *  left to right and wraps, saturation comes in over the top half and
+     *  value goes out over the bottom. Public because it is the widget's whole
+     *  contract, and a mapping that can be asserted is one that cannot drift
+     *  from the gradients beside it. */
+    QColor colourAt(const QPoint &point) const;
+
+Q_SIGNALS:
+    /** The colour under the pointer, while the gesture is still running. */
+    void moved(const QColor &colour);
+    /** The gesture ended on this colour: the one that reaches the document. */
+    void chosen(const QColor &colour);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+
+private:
+    QColor m_last;
+};
+
 /** Colour — group 3 (§11.3). The line/fill pair, a model-dependent body, the
- *  tint, the spot box, the out-of-gamut mark and the last twenty colours. */
+ *  tint, the spot box, the out-of-gamut mark, the rainbow block and the last
+ *  twenty colours. */
 class InkColourPanel : public ColourPanelBase
 {
     Q_OBJECT
@@ -168,6 +209,7 @@ private:
     /** The eyedropper (G6). Disabled, with the reason on it, where the session
      *  cannot sample the screen — see `ScreenColour.h`. */
     QToolButton *m_fromScreen = nullptr;
+    SpectrumBlock *m_spectrum = nullptr;
     QListWidget *m_picked = nullptr;
     /** The last twenty colours used, newest first — the panel's own history
      *  rather than the publication's, so it survives closing a file. */

@@ -261,7 +261,14 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
         accept(chosen);
     });
 
-    m_routes->setCurrentRow(0);
+    // Templates, and not the first route in the list. Jan's review of 18
+    // December reads "no templates on welcome screen (like it should as in
+    // WEB's welcome)" — and WEBcreator's welcome opens on its template
+    // gallery, so its templates are the first thing there (JAN-745). The
+    // routes keep §14.1's order, which the user guide is written from; what
+    // changes is which of them the Assistant opens on, because a route three
+    // rows down that nobody clicks is a route nobody has.
+    m_routes->setCurrentRow(routes().indexOf(kTemplates));
 }
 
 void StartupAssistant::layOutBanner()

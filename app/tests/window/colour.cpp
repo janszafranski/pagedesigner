@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include "ui/ColourPanels.h" // SpectrumBlock, whose mapping is asserted below
+
 // §7: the colour tools on the rail
 class ColourToolRow : public WindowTest
 {
@@ -400,10 +402,56 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
         QVERIFY(back == was);
     }
 
-    // --- Swatches: one click applies ---
-    showPanel(QStringLiteral("swatches"));
+    // --- The rainbow block (JAN-745) ---
+    // Jan's review of 18 December: "in WEB there is a colour block 'rainbow'
+    // but it isn't in PAGE … where it should be". What is asserted is the
+    // mapping and what a gesture does with it, not the painting: a block that
+    // looks right and hands back a colour from somewhere else is the failure
+    // worth catching, and it is invisible to the eye.
+    auto *spectrum = w.findChild<SpectrumBlock *>(QStringLiteral("panel:colour:Spectrum"));
+    QVERIFY(spectrum);
+    QVERIFY(spectrum->isVisible());
+    QVERIFY2(spectrum->height() >= 140,
+             qPrintable(QStringLiteral("the block is %1px tall").arg(spectrum->height())));
+    const int sw = spectrum->width();
+    const int sh = spectrum->height();
+    // The corners are the two ends of the vertical ramp and are exact: white
+    // along the top edge, black along the foot, whatever the hue there.
+    // `.rgb()` on both sides: a QColor carries the space it was made in, and
+    // one built from HSV is not `operator==` to the same colour built from RGB.
+    QCOMPARE(spectrum->colourAt(QPoint(0, 0)).rgb(), QColor(Qt::white).rgb());
+    QCOMPARE(spectrum->colourAt(QPoint(sw - 1, sh - 1)).rgb(), QColor(Qt::black).rgb());
+    // Hue runs left to right and wraps, so both edges are the same red.
+    QCOMPARE(spectrum->colourAt(QPoint(0, sh / 2)).hue(), 0);
+    QCOMPARE(spectrum->colourAt(QPoint(sw - 1, sh / 2)).hue(), 0);
+    // A third across is green and two thirds blue, to within the rounding a
+    // pixel of width buys.
+    QVERIFY2(qAbs(spectrum->colourAt(QPoint(sw / 3, sh / 2)).hue() - 120) <= 2,
+             qPrintable(QStringLiteral("a third across is hue %1")
+                            .arg(spectrum->colourAt(QPoint(sw / 3, sh / 2)).hue())));
+    QVERIFY2(qAbs(spectrum->colourAt(QPoint(2 * sw / 3, sh / 2)).hue() - 240) <= 2,
+             qPrintable(QStringLiteral("two thirds across is hue %1")
+                            .arg(spectrum->colourAt(QPoint(2 * sw / 3, sh / 2)).hue())));
+
+    // And a click on it applies that colour to the armed target, as one undo
+    // entry — the point of the block is reaching a colour that is in no
+    // palette without typing three numbers for it.
     auto *fillTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Fill"));
     QVERIFY(fillTarget);
+    fillTarget->click();
+    QApplication::processEvents();
+    w.undoStack()->clear();
+    const QPoint aimedAt(sw / 3, sh / 2);
+    const QColor wanted = spectrum->colourAt(aimedAt);
+    QTest::mouseClick(spectrum, Qt::LeftButton, Qt::NoModifier, aimedAt);
+    QApplication::processEvents();
+    const Ink::Colour landed = w.publication()->object(id)->fill.colour();
+    QCOMPARE(QColor::fromRgbF(landed.red(), landed.green(), landed.blue()).rgb(),
+             wanted.rgb());
+    QCOMPARE(w.undoStack()->count(), 1);
+
+    // --- Swatches: one click applies ---
+    showPanel(QStringLiteral("swatches"));
     fillTarget->click();
     auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
     auto *swatches = w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
@@ -411,6 +459,11 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     palette->setCurrentIndex(palette->findData(QStringLiteral("standard-cmyk")));
     QApplication::processEvents();
     QVERIFY(swatches->count() > 5);
+    // "Make swatches box icons larger" (JAN-745). The cell *and* the pixmap in
+    // it: a grid told to show 28px icons that is still handed 20px ones shows
+    // the same swatch blown up, which is larger and worse.
+    QCOMPARE(swatches->iconSize(), QSize(28, 28));
+    QCOMPARE(swatches->item(1)->icon().availableSizes().value(0), QSize(28, 28));
     swatches->setCurrentRow(1); // Cyan, the first ink in the standard palette
     Q_EMIT swatches->itemClicked(swatches->item(1));
     QApplication::processEvents();

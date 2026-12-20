@@ -368,8 +368,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     QCOMPARE(showsClaims, 3);
 
     // The headline, which has to be edited by hand as each panel lands — that
-    // is the point of writing it down. **All 22 panels are walked**: 211 of 211
-    // specified controls reached and 191 claimed, so twenty are not. Every one
+    // is the point of writing it down. **All 22 panels are walked**: 212 of 212
+    // specified controls reached and 192 claimed, so twenty are not. Every one
     // of the twenty is named in `walked` above, which is where to read them.
     //
     // Two of the twenty are built and not driven — Images' Filter, and Colour's
@@ -412,7 +412,10 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // 58 of 208 until JAN-683, which added §11.3's Story panel and its three
     // controls. Growth of the specified total is the one kind that is not a
     // regression, and it has to be named or the next reader reads 208 becoming
-    // 211 as three controls appearing from nowhere.
+    // 211 as three controls appearing from nowhere. 211 became 212 on JAN-745,
+    // which added the Colour panel's Spectrum — the rainbow block WEBcreator
+    // had and this application did not — and claimed it in the same breath, so
+    // both totals moved by one and the twenty unclaimed are the same twenty.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -421,9 +424,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 191);
-    QCOMPARE(specified, 211);
-    QCOMPARE(specified + remaining, 211);
+    QCOMPARE(claimed, 192);
+    QCOMPARE(specified, 212);
+    QCOMPARE(specified + remaining, 212);
 }
 
 // §10: what a panel asks for and what it gets

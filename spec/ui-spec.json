@@ -104,6 +104,11 @@
       "metrics": "≥96 tall, full panel width, 8px margin",
       "surface": "panel"
     },
+    "spectrum": {
+      "control": "2-D colour field: hue across, white along the top edge and black along the foot; click or drag picks the colour under the pointer",
+      "metrics": "≥140 tall, full panel width, 1px border",
+      "surface": "panel"
+    },
     "anchor": {
       "control": "3×3 radio grid picking a bounding-box or page reference point",
       "metrics": "48×48, 16px cells",
@@ -11846,6 +11851,13 @@
             ]
           },
           {
+            "label": "Spectrum",
+            "type": "spectrum",
+            "count": 1,
+            "values": "the rainbow block: hue across, white at the top, black at the foot. Dragging moves the panel's readout; releasing applies the colour, so a drag is one undo entry",
+            "icons": []
+          },
+          {
             "label": "Picked Colours",
             "type": "grid",
             "count": 1,
@@ -11871,7 +11883,7 @@
             "label": "Swatches",
             "type": "grid",
             "count": 1,
-            "values": "20px cells; spot colours marked, global colours marked",
+            "values": "28px cells; spot colours marked, global colours marked",
             "icons": []
           },
           {
@@ -12681,7 +12693,7 @@
   },
   "panelCounts": {
     "panels": 22,
-    "panelControls": 211
+    "panelControls": 212
   },
   "statusBar": [
     {
