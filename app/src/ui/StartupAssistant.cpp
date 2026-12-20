@@ -403,8 +403,19 @@ QWidget *StartupAssistant::buildOpen(const QStringList &recentFiles)
     auto *browse = new QPushButton(Icons::icon(QStringLiteral("act-browse")),
                                    QStringLiteral("Browse…"), page);
     browse->setObjectName(QStringLiteral("startupBrowse"));
+    // `File ▸ Import ▸ From Canva…` has been there since the bridge landed, and
+    // Jan asked for it again on JAN-895 — he had not found it, which is a
+    // discoverability fault and not a missing feature. So it is offered on the
+    // way in as well, where somebody arriving with a Canva export is actually
+    // looking. No icon: the menu item it mirrors carries none either, and there
+    // is no Canva mark in `assets/icons/` to carry (JAN-896).
+    auto *canva = new QPushButton(QStringLiteral("From Canva…"), page);
+    canva->setObjectName(QStringLiteral("startupImportCanva"));
+    canva->setToolTip(QStringLiteral("Import a Canva export — a .pptx, a picture "
+                                     "or a PDF."));
     buttons->addWidget(open);
     buttons->addWidget(browse);
+    buttons->addWidget(canva);
     buttons->addStretch(1);
     layout->addLayout(buttons);
 
@@ -424,6 +435,13 @@ QWidget *StartupAssistant::buildOpen(const QStringList &recentFiles)
         // knows every format it can read.
         Choice chosen;
         chosen.kind = Choice::Kind::OpenFile;
+        accept(chosen);
+    });
+    connect(canva, &QPushButton::clicked, this, [this] {
+        // No file dialog here. The window's own importer asks which file, and
+        // asking twice would mean two Canva filters to keep in step.
+        Choice chosen;
+        chosen.kind = Choice::Kind::ImportFromCanva;
         accept(chosen);
     });
     return page;

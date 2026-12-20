@@ -93,6 +93,11 @@ public:
              *  is new and unsaved: a template is a starting point, and the
              *  first Ctrl+S must ask where rather than write over it. */
             TemplateFile,
+            /** Import a Canva export, through `File ▸ Import ▸ From Canva…`'s
+             *  own path. `path` is not set and must not be: the window asks
+             *  which file, so there stays one Canva filter and one PDF reroute
+             *  rather than a second pair here that would drift (JAN-896). */
+            ImportFromCanva,
         };
         Kind kind = Kind::Nothing;
         QString path;

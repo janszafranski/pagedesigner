@@ -756,6 +756,14 @@ bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
                      .arg(file.completeBaseName()));
         return true;
     }
+
+    case Choice::Kind::ImportFromCanva:
+        // One call, and deliberately the same one the File menu wires: it does
+        // its own `maybeSave()`, asks for the path behind `Out::canvaOpenFilter()`,
+        // reroutes a PDF to the PDF reader and `adopt()`s what comes out
+        // (JAN-896).
+        importFromCanvaDialog();
+        return true;
     }
     return false;
 }
