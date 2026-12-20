@@ -503,19 +503,29 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
 - **Not built: X9's Ruler Guides dialog, and the guide *pattern* typed into
   it.** `6d1h64D-Uq4`'s last third types five positions a centimetre apart into
   one dialog with separate horizontal and vertical sections. That dialog is not
-  here and is not planned, and the reason is that the thing it is used for is
-  already shorter without it. §9.8's Guide bar gives a numeric **Position**
-  spin in ruler units, New Horizontal and New Vertical Guide, Duplicate Guide,
-  and **Space Evenly** over three or more selected guides — so five guides a
-  centimetre apart is five guides, two typed positions and one button, against
-  five typed positions and five Adds in X9. Equally spaced guides are the case
-  the pattern exists for, and `Publication::distributeGuides()` does it per
-  axis, which is what X9's two sections amount to.
+  here and is not planned, because the thing it is used for is already shorter
+  without it. §9.8's Guide bar gives a numeric **Position** spin in ruler units,
+  New Horizontal and New Vertical Guide, Duplicate Guide, and **Space Evenly**
+  over three or more selected guides — so five guides a centimetre apart is
+  five guides pulled off the ruler roughly, **two** typed positions and one
+  button, against five typed positions and five Adds in X9. Equally spaced
+  guides are the case the pattern exists for, and `distributeGuides()` does it
+  per axis, which is what X9's two sections amount to.
+  <br>*Roughly* is load-bearing and is stated rather than glossed:
+  `Publication::distributeGuides()` spaces a set **between its own outermost
+  two**, so the two positions that get typed have to be the ends — which they
+  are when the guides were dragged into the band they are wanted in, and that
+  is how a guide gets onto a page. Guides all still sitting where New Guide put
+  them, down the middle of the page, are *not* that case, and there the saving
+  is nil.
   <br>Looked at and declined on [JAN-804](/JAN/issues/JAN-804) rather than left
-  out by nobody having looked, which is what that card asked for. What would
-  reopen it is a *different* complaint from the one the caption makes — guides
-  at positions that are not evenly spaced, typed in one go — and that is a
-  dialog, not a missing capability.
+  out by nobody having looked, which is what that card asked for — and the walk
+  is driven rather than asserted from the source, because "we already have
+  that" is the claim a checklist is worst at:
+  `tst_window::pages/GuideRow::theGuideBarPlacesAndSpacesGuidesWithoutADialog`.
+  What would reopen it is a *different* complaint from the one the caption
+  makes — guides at positions that are **not** evenly spaced, typed in one go —
+  and that is a dialog, not a missing capability.
 - [x] **Page numbering**: fields, sections, restart numbering, formats; headers and footers
 - [x] Navigating pages: first/previous/next/last, go-to-page, page/spread view, facing pages
 - [x] Booklet / imposed preview of the page order
