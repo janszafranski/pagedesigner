@@ -638,6 +638,123 @@ QImage applyFilter(const QImage &source, const Filter &filter)
     return image;
 }
 
+// --------------------------------------------------- the one-click two
+//
+// §9.17 controls 7 and 8. Both measure the same thing and both answer with a
+// `Levels` filter; the whole difference between them is whether the gamma
+// comes with it.
+
+namespace {
+
+struct ToneRange
+{
+    bool valid = false;
+    /** The `Levels` filter's three parameters, in its own units. */
+    double black = 0.0;
+    double white = 1.0;
+    double gamma = 1.0;
+};
+
+/** Where @a source's tones actually start, stop and sit in the middle.
+ *
+ *  Luminance rather than per-channel, because `FilterKind::Levels` is one
+ *  tone curve over all three channels — see the header.
+ */
+ToneRange measureTones(const QImage &source)
+{
+    if (source.isNull())
+        return {};
+
+    const QImage image = asArgb(source);
+    std::array<qint64, 256> bins{};
+    qint64 total = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb p = line[x];
+            // A straightened picture has transparent corners and a cut-out one
+            // has a transparent background. Counting them pins the black point
+            // at whatever `qGray` makes of a transparent pixel, which is a fact
+            // about the corner and not about the photograph.
+            if (qAlpha(p) == 0)
+                continue;
+            ++bins[std::size_t(qGray(p))];
+            ++total;
+        }
+    }
+    if (total == 0)
+        return {};
+
+    // Half a percent off each end. A photograph reaches 0 and 255 in a handful
+    // of pixels far more often than it does not — one blown highlight is
+    // enough — and a stretch measured from the outright extremes is then the
+    // identity on exactly the pictures this button exists for.
+    const qint64 clip = qMax<qint64>(1, total / 200);
+    int low = 0;
+    for (qint64 seen = 0; low < 255; ++low) {
+        seen += bins[std::size_t(low)];
+        if (seen >= clip)
+            break;
+    }
+    int high = 255;
+    for (qint64 seen = 0; high > 0; --high) {
+        seen += bins[std::size_t(high)];
+        if (seen >= clip)
+            break;
+    }
+    // A flat picture — one tone, or two next to each other. Stretching that
+    // over the whole range is a posterise and not an adjustment.
+    if (high - low < 2)
+        return {};
+
+    // The median of what is left. `Levels` raises the stretched value to
+    // 1/gamma, so the gamma that lands the median on mid grey is
+    // log(t) / log(0.5).
+    qint64 half = 0;
+    for (int i = low; i <= high; ++i)
+        half += bins[std::size_t(i)];
+    half /= 2;
+    int median = low;
+    for (qint64 seen = 0; median < high; ++median) {
+        seen += bins[std::size_t(median)];
+        if (seen >= half)
+            break;
+    }
+
+    ToneRange out;
+    out.valid = true;
+    out.black = low / 255.0;
+    out.white = high / 255.0;
+    const double t = double(median - low) / double(high - low);
+    out.gamma = (t > 0.01 && t < 0.99)
+        ? qBound(0.1, std::log(t) / std::log(0.5), 4.0)
+        : 1.0;
+    return out;
+}
+
+} // namespace
+
+Filter autoLevels(const QImage &image)
+{
+    // An identity `Levels` when there is nothing to measure, so that the
+    // caller's "did this do anything" is `isIdentity()` and not a second rule.
+    Filter filter = Filter::make(FilterKind::Levels);
+    const ToneRange tones = measureTones(image);
+    if (!tones.valid)
+        return filter;
+    filter.setValue(0, tones.black);
+    filter.setValue(1, tones.white);
+    filter.setValue(2, tones.gamma);
+    return filter;
+}
+
+Filter autoContrast(const QImage &image)
+{
+    Filter filter = autoLevels(image);
+    filter.setValue(2, 1.0); // the one difference between the two (§9.17)
+    return filter;
+}
+
 // --------------------------------------------------------------- the stack
 
 bool Stack::isIdentity() const

@@ -115,9 +115,10 @@ class PictureToolRow : public WindowTest
 private Q_SLOTS:
     void theToolsRailOffersThePictureTools();
     void theContextToolbarSwapsToThePictureBars();
+    void autoLevelsAndAutoContrastSetTheLevelsFilterFromThePicture();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PictureToolRow, "pictures/PictureToolRow", 1310, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureToolRow, "pictures/PictureToolRow", 1310, 3);
 
 void PictureToolRow::theToolsRailOffersThePictureTools()
 {
@@ -202,6 +203,152 @@ void PictureToolRow::theContextToolbarSwapsToThePictureBars()
         QVERIFY2(spec, qPrintable(row));
         QVERIFY2(!spec->controls.isEmpty(), qPrintable(row));
     }
+}
+
+void PictureToolRow::autoLevelsAndAutoContrastSetTheLevelsFilterFromThePicture()
+{
+    // JAN-804. §9.17 controls 7 and 8: "you can also use the controls on this
+    // toolbar to increase and decrease brightness and to apply auto levels,
+    // auto contrast adjustments" (`XwASjhI7g8I`). The bar carried the two
+    // sliders and no one-click anything.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+
+    // A deliberately flat picture — the greys 96 to 144 only — so the right
+    // answer is a pair of numbers this case can state rather than a change it
+    // merely approves of. The ramp is **quadratic** and not linear: a linear
+    // ramp's median sits exactly in the middle of its own range, so its gamma
+    // comes out at 1 and the two commands would be indistinguishable on it,
+    // which would make the one assertion that tells them apart vacuous.
+    const QString path = m_dir.filePath(QStringLiteral("flat-ramp.png"));
+    {
+        QImage image(64, 64, QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y) {
+            const double t = double(y) / double(image.height() - 1);
+            const int grey = 96 + int(qRound(48.0 * t * t));
+            for (int x = 0; x < image.width(); ++x)
+                image.setPixel(x, y, qRgb(grey, grey, grey));
+        }
+        QVERIFY(image.save(path));
+    }
+
+    const QString id = scene.picture(path, QRectF(60, 60, 200, 200));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    const auto levelsOf = [p, &id] {
+        QVector<Pic::Filter> out;
+        const PageObject *object = p->object(id);
+        if (!object)
+            return out;
+        for (const Pic::Filter &filter : object->picture.filters.filters)
+            if (filter.kind == Pic::FilterKind::Levels)
+                out.append(filter);
+        return out;
+    };
+    // Found again each time: undo, redo and a selection change all rebuild the
+    // context toolbar, so a pointer taken once goes stale part way through.
+    const auto button = [&w](const char *label) {
+        return w.findChild<QToolButton *>(
+            QStringLiteral("context:%1").arg(QLatin1String(label)));
+    };
+
+    QVERIFY2(button("Auto Levels"), "§9.17 has no Auto Levels button");
+    QVERIFY2(button("Auto Contrast"), "§9.17 has no Auto Contrast button");
+    QVERIFY(button("Auto Levels")->isEnabled());
+    QVERIFY(button("Auto Contrast")->isEnabled());
+    QVERIFY(levelsOf().isEmpty());
+
+    // Auto Levels: the Levels filter §14.16 edits, not a second adjustment of
+    // its own and not pixels rewritten on disk.
+    button("Auto Levels")->click();
+    QApplication::processEvents();
+    QCOMPARE(levelsOf().size(), 1);
+    const Pic::Filter withGamma = levelsOf().first();
+    QVERIFY2(withGamma.value(0) > 0.33 && withGamma.value(0) < 0.42,
+             qPrintable(QStringLiteral("black point %1, expected about 96/255")
+                            .arg(withGamma.value(0))));
+    QVERIFY2(withGamma.value(1) > 0.52 && withGamma.value(1) < 0.60,
+             qPrintable(QStringLiteral("white point %1, expected about 144/255")
+                            .arg(withGamma.value(1))));
+    QVERIFY2(withGamma.value(2) > 1.2,
+             qPrintable(QStringLiteral("gamma %1: a ramp weighted to the shadows should "
+                                       "have the midtone lifted")
+                            .arg(withGamma.value(2))));
+    QVERIFY(!withGamma.isIdentity());
+
+    // And it is one undo entry, which is the whole reason it is a filter.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(levelsOf().isEmpty(), "Auto Levels took more than one undo to put back");
+    w.action(QStringLiteral("edit.redo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(levelsOf().size(), 1);
+
+    // Clicking it again replaces the filter rather than stacking a second one
+    // on top of a picture it has already stretched.
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    button("Auto Levels")->click();
+    QApplication::processEvents();
+    QCOMPARE(levelsOf().size(), 1);
+    QVERIFY(qFuzzyCompare(levelsOf().first().value(0), withGamma.value(0)));
+    QVERIFY(qFuzzyCompare(levelsOf().first().value(1), withGamma.value(1)));
+
+    // Auto Contrast is the same stretch with the midtone left alone — that is
+    // the entire difference between the two commands (§9.17).
+    button("Auto Contrast")->click();
+    QApplication::processEvents();
+    QCOMPARE(levelsOf().size(), 1);
+    const Pic::Filter noGamma = levelsOf().first();
+    QVERIFY(qFuzzyCompare(noGamma.value(0), withGamma.value(0)));
+    QVERIFY(qFuzzyCompare(noGamma.value(1), withGamma.value(1)));
+    QVERIFY(qFuzzyCompare(noGamma.value(2), 1.0));
+
+    // What it does to the picture, and not only to the document: the flat ramp
+    // comes out running from black to white.
+    const QImage adjusted = Doc::pictureImage(p, *p->object(id));
+    QVERIFY(!adjusted.isNull());
+    int lowest = 255;
+    int highest = 0;
+    for (int y = 0; y < adjusted.height(); ++y) {
+        for (int x = 0; x < adjusted.width(); ++x) {
+            const int grey = qGray(adjusted.pixel(x, y));
+            lowest = qMin(lowest, grey);
+            highest = qMax(highest, grey);
+        }
+    }
+    QVERIFY2(lowest < 24 && highest > 231,
+             qPrintable(QStringLiteral("the adjusted ramp runs %1 to %2, not black to white")
+                            .arg(lowest)
+                            .arg(highest)));
+
+    // A picture that already fills the range is left alone rather than given a
+    // filter that does nothing.
+    const QString flat = m_dir.filePath(QStringLiteral("already-full.png"));
+    {
+        QImage image(64, 64, QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y) {
+            const int grey = (y * 255) / (image.height() - 1);
+            for (int x = 0; x < image.width(); ++x)
+                image.setPixel(x, y, qRgb(grey, grey, grey));
+        }
+        QVERIFY(image.save(flat));
+    }
+    const QString full = scene.picture(flat, QRectF(300, 60, 200, 200));
+    w.canvas()->setSelection({full});
+    QApplication::processEvents();
+    QVERIFY(button("Auto Contrast"));
+    button("Auto Contrast")->click();
+    QApplication::processEvents();
+    bool any = false;
+    for (const Pic::Filter &filter : p->object(full)->picture.filters.filters)
+        if (filter.kind == Pic::FilterKind::Levels)
+            any = true;
+    QVERIFY2(!any, "Auto Contrast added a Levels filter to a picture that was already full");
 }
 
 // a frame, drawn and then filled

@@ -213,7 +213,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 | --- | --- |
 | **File** | New… `[Ctrl+N]` · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Properties… · — · Exit `[Ctrl+Q]` |
 | **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit in PAINTcanvas… · Edit Story… `[Ctrl+Shift+W]` |
-| **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
+| **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Clean Design · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
 | **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Create with AI…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break · Frame Break · Page Break `[Ctrl+Return]` · — · Footnote… `[Ctrl+Alt+F]` · Endnote… · Footnote and Endnote Options… · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
 | **Format** | Character… `[Ctrl+Alt+C]` · Paragraph… `[Ctrl+Alt+M]` · Bullets and Numbering… · Tabs… · — · Text Styles ▸ · Text Style Palette… · Clear Formatting · Reapply Style · — · Bold `[Ctrl+B]` · Italic `[Ctrl+I]` · Underline `[Ctrl+U]` · Strikethrough · Case ▸ (Sentence, lower, UPPER, Title, tOGGLE, Small Caps) · Superscript `[Ctrl+Shift+=]` · Subscript `[Ctrl+Shift+-]` · OpenType Features ▸ · — · Align Left `[Ctrl+Shift+L]` · Align Centre `[Ctrl+Shift+E]` · Align Right `[Ctrl+Shift+R]` · Justify `[Ctrl+Shift+J]` · — · Line and Border… · Fill… · Transparency… · Filter Effects… · Instant 3D… · — · Object Style ▸ (Apply, Save as Style…, Clear) · Format Painter `[Ctrl+Shift+F]` · — · Colour Schemes… · Replace Colour… · — · Page Number Format… |
 | **Table** | Insert Table… · — · Insert ▸ (Rows Above, Rows Below, Columns Left, Columns Right) · Delete ▸ (Rows, Columns, Table) · Select ▸ (Cell, Row, Column, Table) · — · Merge Cells · Split Cells… · — · Row Height… · Column Width… · Distribute Rows Evenly · Distribute Columns Evenly · AutoFit to Contents · — · Cell Properties… · Borders and Fills… · Table Format… · Save Format… · — · Sort… · Insert Function… · Recalculate `[F9]` · — · Convert Text to Table… · Convert Table to Text… |
@@ -283,9 +283,10 @@ search box is right-aligned and takes the remaining width to a maximum of 220.
 | 17 | Zoom In | `btn` | `std-zoom-in` | `Ctrl+=` | |
 | 18 | Fit Page | `btn` | `std-fit-page` | `Ctrl+0` | ● |
 | | `sep` | `sep` | | | |
-| 19 | Studio | `split` | `std-studio` | — | ● |
-| 20 | Workspace | `drop` | — | — | |
-| 21 | Find | `text` | `std-find` | `Ctrl+H` | ● |
+| 19 | Clean Design | `tgl` | `std-clean-design` | — | ● |
+| 20 | Studio | `split` | `std-studio` | — | ● |
+| 21 | Workspace | `drop` | — | — | |
+| 22 | Find | `text` | `std-find` | `Ctrl+H` | ● |
 
 The `split` arrows: New opens the page-setup gallery, Open the recent list,
 Publish PDF the PDF profile list, Paste the Paste Special menu, Undo and Redo
@@ -294,13 +295,22 @@ the named undo history (parity §I), Studio the panel show/hide list.
 `Format Painter` is a toggle rather than a button because X9's copies object
 *and* text formatting and stays armed until dismissed (x9. 66).
 
+`Clean Design` is on this toolbar and not only on the View menu because its
+*state* is half of what it is for — PagePlus's own tutorial reads it off the
+row rather than off a menu ("we can see this on the standard toolbar where the
+button is highlighted; this means that the page margins and guides are not
+currently displayed", `6d1h64D-Uq4`). It is the same command as View ▸ Clean
+Design and takes that item's action, so the tick and the pressed button cannot
+disagree. What it hides is the four kinds of layout guide §13.3 names, saved
+and put back — not a twelfth view option with a paint of its own (JAN-804).
+
 ### 4.1 The default set
 
-The **Default** column is the row a window opens with: the thirteen marked ●,
+The **Default** column is the row a window opens with: the fourteen marked ●,
 with the separators between them closed up. The other eight are specified
 controls of this toolbar and nothing here unspecifies them — they are what a
 later customise-the-toolbar card has to offer — but they are not on the row by
-default, because a strip of twenty-one small glyphs reads as a wall rather
+default, because a strip of twenty-two small glyphs reads as a wall rather
 than as a set of commands (JAN-476, Jan's own words on JAN-450: "two dense
 rows of ~40 tiny icons across the top").
 
@@ -993,24 +1003,35 @@ selected (x9. 74).
 | 4 | Contrast | `slide` | B | −100 … 100 | 0 | |
 | 5 | Opacity | `slide` | B | 0 … 100% | 100% | |
 | 6 | Greyscale | `tgl` | B | | off | |
+| 7 | Auto Levels | `btn` | B | | | sets the Levels filter's three values from the picture |
+| 8 | Auto Contrast | `btn` | B | | | the same stretch with the midtone left alone |
 | | `sep` | `sep` | | | | |
-| 7 | Pan Within Frame | `tgl` | B2 | | off | sel |
-| 8 | Zoom Within Frame | `slide` | B2 | 100 … 800% | 100% | sel |
-| 9 | Replace Picture | `btn` | B2 | | | sel |
-| 10 | Relink | `btn` | B2 | | | sel, linked only |
+| 9 | Pan Within Frame | `tgl` | B2 | | off | sel |
+| 10 | Zoom Within Frame | `slide` | B2 | 100 … 800% | 100% | sel |
+| 11 | Replace Picture | `btn` | B2 | | | sel |
+| 12 | Relink | `btn` | B2 | | | sel, linked only |
 | | `sep` | `sep` | | | | |
-| 11 | Square Crop | `btn` | C | | | sel, `tool-square-crop`, arms §9.18 |
-| 12 | Irregular Crop | `btn` | C | | | sel, `tool-irregular-crop`, arms §9.19 |
-| 13 | Crop to Shape | `split` | C | the Smart Shape set | — | sel, `obj-crop-to-shape` |
-| 14 | Remove Crop | `btn` | C | | | sel |
-| 15 | Straighten | `slide` | C | −45 … 45 | 0 | sel, degrees |
-| 16 | Red-eye | `btn` | C | | | sel |
-| 17 | Spot Repair | `tgl` | C | | off | sel |
+| 13 | Square Crop | `btn` | C | | | sel, `tool-square-crop`, arms §9.18 |
+| 14 | Irregular Crop | `btn` | C | | | sel, `tool-irregular-crop`, arms §9.19 |
+| 15 | Crop to Shape | `split` | C | the Smart Shape set | — | sel, `obj-crop-to-shape` |
+| 16 | Remove Crop | `btn` | C | | | sel |
+| 17 | Straighten | `slide` | C | −45 … 45 | 0 | sel, degrees |
+| 18 | Red-eye | `btn` | C | | | sel |
+| 19 | Spot Repair | `tgl` | C | | off | sel |
 | | `sep` | `sep` | | | | |
-| 18 | Cutout | `btn` | D | | | sel, opens §14.15 |
-| 19 | Photo Filters | `btn` | D | | | sel, opens §14.16 |
-| 20 | Edit in PAINTcanvas | `btn` | D | | | sel, hands the picture to the editor §14.26 names and takes the saved result back |
-| 21 | Export as Picture | `btn` | D | | | sel |
+| 20 | Cutout | `btn` | D | | | sel, opens §14.15 |
+| 21 | Photo Filters | `btn` | D | | | sel, opens §14.16 |
+| 22 | Edit in PAINTcanvas | `btn` | D | | | sel, hands the picture to the editor §14.26 names and takes the saved result back |
+| 23 | Export as Picture | `btn` | D | | | sel |
+
+Controls 7 and 8 are the one-click half of X9's adjustments (`XwASjhI7g8I`:
+"use the controls on this toolbar to increase and decrease brightness and to
+apply auto levels, auto contrast adjustments"). Both write a **Levels** filter
+into the stack §14.16 edits — not a second, parallel adjustment — so what they
+did is visible as three numbers afterwards and is one undo entry. Auto Levels
+sets black point, white point *and* gamma; Auto Contrast sets the two end
+points and leaves gamma at 1, which is the difference between the two commands
+and the only difference a single tone curve can carry.
 
 ### 9.18 Square Crop
 
@@ -2125,6 +2146,16 @@ Snapping is one master toggle (`Ctrl+;`) over five independent targets: grid,
 guides, margins, objects and dynamic guides. Tolerance is a preference in
 pixels, default 6, and is measured in screen pixels rather than document units
 so it does not change with zoom.
+
+**Clean Design** (§4 control 19, View ▸ Clean Design) is one switch over the
+four guide rows above — margin, row and column, bleed, ruler. Switching it on
+remembers which of the four were on and turns all four off; switching it off
+puts exactly those back, so a publication with no bleed does not acquire bleed
+guides by having been tidied. The four stay individually toggleable while it is
+on, and turning one of them on by hand switches Clean Design off rather than
+leaving a lit button over a page that is showing guides again. It owns no
+colour token of its own because it draws nothing: it is the other four, all at
+once.
 
 ### 13.4 On-canvas furniture
 

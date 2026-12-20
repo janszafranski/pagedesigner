@@ -788,6 +788,64 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
         });
         return true;
     };
+    /** §9.17's Auto Levels and Auto Contrast, which differ by whether the
+     *  gamma comes with the stretch and by nothing else.
+     *
+     *  Both write a `Levels` filter into the same stack the sliders beside them
+     *  and §14.16's dialog use, so one click is one undo entry and three
+     *  numbers to go back and change — not a second, destructive adjustment.
+     *  The measurement is taken from the picture's own pixels with the stack
+     *  applied *except* its Levels filter, and the new filter replaces that
+     *  one: otherwise a second click would stretch an already-stretched
+     *  picture and the button would mean something different each time. */
+    const auto autoLevelsButton = [&](bool withGamma, const QString &name) {
+        QToolButton *b = asButton();
+        if (!b)
+            return false;
+        // Looked up here rather than read off the `picture` the other arms
+        // use: that is declared after these lambdas, and `filterToggle` and
+        // `filterSlider` above do the same.
+        b->setEnabled(!pictureTarget().isEmpty());
+        connect(b, &QToolButton::clicked, this, [this, withGamma, name] {
+            const QString id = pictureTarget();
+            const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+            if (!object)
+                return;
+            // A megapixel is plenty for a histogram, and decoding a
+            // twenty-four-megapixel photograph to read one would stall the
+            // window for as long as it took.
+            const Pic::Bits bits =
+                Doc::pictureBits(m_publication, *object, QSize(1024, 1024));
+            if (bits.isNull()) {
+                showHint(QStringLiteral("There is no picture here to measure."));
+                return;
+            }
+            Pic::Stack without = object->picture.filters;
+            for (int i = without.filters.size() - 1; i >= 0; --i)
+                if (without.filters.at(i).kind == Pic::FilterKind::Levels)
+                    without.filters.removeAt(i);
+            const QImage measured = without.apply(bits.image);
+            const Pic::Filter levels = withGamma ? Pic::autoLevels(measured)
+                                                 : Pic::autoContrast(measured);
+            if (levels.isIdentity()) {
+                showHint(QStringLiteral("Nothing to do — this picture already runs from "
+                                        "black to white."));
+                return;
+            }
+            m_canvas->editPicture(
+                [levels](Pic::Settings &settings) {
+                    for (int i = settings.filters.filters.size() - 1; i >= 0; --i)
+                        if (settings.filters.filters.at(i).kind == Pic::FilterKind::Levels)
+                            settings.filters.filters.removeAt(i);
+                    settings.filters.filters.append(levels);
+                },
+                name);
+            showHint(QStringLiteral("%1. Photo Filters shows it as a Levels filter you can "
+                                    "adjust; Ctrl+Z takes it off.")
+                         .arg(name));
+        });
+        return true;
+    };
     /** One of §9.18's four Crop spin boxes. */
     const auto cropSpin = [&](Qt::Edge edge) {
         QDoubleSpinBox *s = asSpin();
@@ -1068,6 +1126,10 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
             return filterSlider(Pic::FilterKind::Contrast, QStringLiteral("Contrast"));
         if (label == QLatin1String("Greyscale"))
             return filterToggle(Pic::FilterKind::Greyscale, QStringLiteral("Greyscale"));
+        if (label == QLatin1String("Auto Levels"))
+            return autoLevelsButton(true, QStringLiteral("Auto Levels"));
+        if (label == QLatin1String("Auto Contrast"))
+            return autoLevelsButton(false, QStringLiteral("Auto Contrast"));
         if (label == QLatin1String("Opacity")) {
             QDoubleSpinBox *s = asSpin();
             if (!s)

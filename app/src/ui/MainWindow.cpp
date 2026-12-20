@@ -449,6 +449,7 @@ QAction *MainWindow::actionForControl(const QString &label) const
         {QStringLiteral("Zoom Out"), QStringLiteral("view.zoom-out")},
         {QStringLiteral("Zoom In"), QStringLiteral("view.zoom-in")},
         {QStringLiteral("Fit Page"), QStringLiteral("view.fit-page")},
+        {QStringLiteral("Clean Design"), QStringLiteral("view.clean-design")},
         {QStringLiteral("Studio"), QStringLiteral("view.studio")},
         {QStringLiteral("Filter Effects"), QStringLiteral("format.filter-effects")},
         // Text ▸ Text Wrap… and not `format.text-wrap`, which is not an id
@@ -679,7 +680,7 @@ void MainWindow::buildToolbars()
         return bar;
     };
 
-    // §4.1's default set rather than all twenty-one of §4's controls: the
+    // §4.1's default set rather than all twenty-two of §4's controls: the
     // eight left off are each a command on a menu, with its shortcut, and
     // `specgen` fails the build if one of them is not (JAN-476).
     m_standardBar = build(QStringLiteral("standardToolbar"), QStringLiteral("Standard"),
@@ -4108,6 +4109,10 @@ void MainWindow::refreshViewActions()
         const QSignalBlocker block(a);
         a->setChecked(m_canvas->viewOption(name));
     }
+    if (QAction *clean = m_actions.value(QStringLiteral("view.clean-design"))) {
+        const QSignalBlocker block(clean);
+        clean->setChecked(m_canvas->cleanDesign());
+    }
     if (QAction *booklet = m_actions.value(QStringLiteral("view.booklet-view"))) {
         const QSignalBlocker block(booklet);
         booklet->setChecked(m_canvas->viewMode() == CanvasView::ViewMode::Booklet);
@@ -4173,6 +4178,28 @@ void MainWindow::connectViewOptions()
             refreshContextToolbar();
         });
         m_implemented.insert(id);
+    }
+
+    // Clean Design sits with these on the View menu and is wired here beside
+    // them rather than among `connectActions`'s commands — but it is not one of
+    // them: it draws nothing and *sets* four of them instead (§13.3). The four
+    // menu items it moves are put back in tick by `refreshViewActions()` below,
+    // which is the same call every other toggle in this loop makes.
+    if (QAction *clean = m_actions.value(QStringLiteral("view.clean-design"))) {
+        clean->setCheckable(true);
+        clean->setChecked(m_canvas->cleanDesign());
+        connect(clean, &QAction::toggled, this, [this](bool on) {
+            m_canvas->setCleanDesign(on);
+            refreshViewActions();
+            refreshContextToolbar();
+            showHint(on ? QStringLiteral("Clean Design: the margins and the guides are "
+                                         "hidden. Click it again to bring them back.")
+                        : QStringLiteral("The margins and the guides are back, as they "
+                                         "were."));
+        });
+        m_implemented.insert(QStringLiteral("view.clean-design"));
+    } else {
+        qWarning("no View menu item for Clean Design");
     }
 }
 

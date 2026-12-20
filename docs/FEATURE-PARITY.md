@@ -66,7 +66,7 @@ or the running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 22 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (413: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**, `panel-story` with `act-open-in-story-editor` for §14.5's Story Editor and its panel, JAN-683, and `text-insert-note` with §9.12's Insert Note for §14.43's footnotes, JAN-701).
+> and `docs/ICONS.md` the icon set it names (416: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**, `panel-story` with `act-open-in-story-editor` for §14.5's Story Editor and its panel (JAN-683), `text-insert-note` with §9.12's Insert Note for §14.43's footnotes (JAN-701), and `std-clean-design`, `pic-auto-levels` and `pic-auto-contrast` with the three commands the PagePlus captions found, JAN-804).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
@@ -471,6 +471,18 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
 - [x] **Layers** per page: create, reorder, lock, hide, move objects between layers
 - [x] Guides: ruler guides, sticky guides (snapped objects follow the guide), dynamic guides
 - [x] Ruler guides viewable independently of margin, row/column and bleed guides (X9 new feature)
+- [x] **Clean Design**: one button that hides the margins and all the guides together, and brings back the ones that were showing
+      <br>Found by [JAN-804](/JAN/issues/JAN-804) in the captions of
+      `6d1h64D-Uq4` — "clean design is switched on and we can see this on the
+      standard toolbar where the button is highlighted" — against eleven
+      separate toggles here and nothing combining them. It is §4 control 19 and
+      View ▸ Clean Design, one action on two surfaces, over §13.3's four kinds
+      of layout guide. It **saves and restores the set** rather than turning all
+      four on afterwards, so a publication with no bleed does not acquire bleed
+      guides by having been tidied; and showing one of the four by hand
+      switches it off, because a lit button over a page that is drawing guides
+      again is the kind of control this tree calls a lie.
+      `tst_window::pages/ViewMenuRow::cleanDesignHidesTheGuidesTogetherAndPutsBackWhatWasShowing`.
 - [ ] **Position a guide from the Transform panel** (X9 new feature: "for precision
       placement, use the Transform tab to position guides")
       <br>**The behaviour is built and has no test, so the box is open rather than
@@ -488,6 +500,22 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
       it was *done*, which is the one case a checklist cannot catch. The tick comes
       with the test.
 - [x] Dot grid; snap to grid, guides, margins and objects
+- **Not built: X9's Ruler Guides dialog, and the guide *pattern* typed into
+  it.** `6d1h64D-Uq4`'s last third types five positions a centimetre apart into
+  one dialog with separate horizontal and vertical sections. That dialog is not
+  here and is not planned, and the reason is that the thing it is used for is
+  already shorter without it. §9.8's Guide bar gives a numeric **Position**
+  spin in ruler units, New Horizontal and New Vertical Guide, Duplicate Guide,
+  and **Space Evenly** over three or more selected guides — so five guides a
+  centimetre apart is five guides, two typed positions and one button, against
+  five typed positions and five Adds in X9. Equally spaced guides are the case
+  the pattern exists for, and `Publication::distributeGuides()` does it per
+  axis, which is what X9's two sections amount to.
+  <br>Looked at and declined on [JAN-804](/JAN/issues/JAN-804) rather than left
+  out by nobody having looked, which is what that card asked for. What would
+  reopen it is a *different* complaint from the one the caption makes — guides
+  at positions that are not evenly spaced, typed in one go — and that is a
+  dialog, not a missing capability.
 - [x] **Page numbering**: fields, sections, restart numbering, formats; headers and footers
 - [x] Navigating pages: first/previous/next/last, go-to-page, page/spread view, facing pages
 - [x] Booklet / imposed preview of the page order
@@ -704,6 +732,30 @@ window.
 - [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
 - [x] Retouching: straighten, crop, red-eye, spot repair
 - [x] Image adjustments on the context toolbar for the common cases
+- [x] **Auto Levels and Auto Contrast** on the picture context toolbar, one click each
+      <br>Found by [JAN-804](/JAN/issues/JAN-804) in the captions of
+      `XwASjhI7g8I` — "use the controls on this toolbar to increase and
+      decrease brightness and to apply auto levels, auto contrast adjustments"
+      — against a bar that had the two sliders and no one-click anything. Both
+      write a **`Levels` filter** into the stack §14.16 edits rather than a
+      second, parallel adjustment: one undo entry, and three numbers to go back
+      and change afterwards. The measurement is taken from the picture's own
+      pixels with the stack applied *except* its Levels filter, and the new
+      filter replaces that one — so clicking twice is the same answer twice and
+      not a stretch of an already-stretched picture. Black and white come from
+      the 0.5% clip points of the luminance histogram over the **opaque** pixels
+      only, because one blown highlight is enough to make an outright-extremes
+      stretch the identity and a straightened picture's transparent corners
+      would otherwise set the black point.
+      <br>Auto Levels sets black point, white point *and* gamma; Auto Contrast
+      sets the two end points and leaves gamma at 1. That is the whole
+      difference between them, and it is the whole difference a single tone
+      curve can carry: `FilterKind::Levels` applies one LUT to all three
+      channels, so the per-channel stretch that would also take out a colour
+      cast is **not** expressible — it needs a three-channel Levels filter that
+      an already-written `.pagc` would still have to read. Named here rather
+      than left as a surprise.
+      `tst_window::pictures/PictureToolRow::autoLevelsAndAutoContrastSetTheLevelsFilterFromThePicture`.
 - [x] **QR codes**: text, URL, email, telephone, SMS, VCard, VEvent (X9 new feature)
 - [x] Export any object or selection as a picture
 
@@ -954,6 +1006,27 @@ no pack items rather than a grid of cells it cannot draw.
       the moment it is on the page; its tags are what the search box reaches;
       and the grid is drawn from Serif's own 100 × 100 thumbnails, so browsing
       828 assets reads no object trees at all. `docs/FORMATS.md` §4.4.
+- **Not built: the Asset Browser's Add All button.** `_HmMAJw2fqQ` uses it
+  twice — "we can click the add all button and that will add all the assets
+  within a particular category", for the grunge backgrounds and then for the
+  aperture theme's graphics — and there is no `Add All` here.
+  <br>What Add All does in X9 is cross a boundary this application does not
+  have. X9's Asset Browser is a **modal dialog** and the Assets **tab** is a
+  separate shortlist: you browse in the dialog, check the assets you want, close
+  it, and drag from the tab. Add All checks a whole category at once, so that
+  forty assets reach the tab in one click instead of forty. `AssetsPanel` *is*
+  both — the browser and the tab in one panel, with the grid itself draggable
+  onto the page (§11.3, parity K's own line above) — so the shortlist Add All
+  fills does not exist, and the step it saves is a step nobody here takes. The
+  caption's own job, "graphics from a particular theme called aperture", is the
+  **Pack** drop-down: set it to the pack and the grid is those graphics and
+  nothing else, with no adding at all.
+  <br>Looked at and declined on [JAN-804](/JAN/issues/JAN-804). The reading that
+  would make it buildable — Add All *inserts* a category onto the page — is not
+  what X9's button does and not what the caption shows, and forty graphics
+  stacked in the middle of the page is not a workflow. What would reopen it is
+  X9's two-stage model arriving here for some other reason; the shortlist would
+  then want a way to be filled a category at a time, and this is that way.
 - [x] **Gallery**: ready-made logos, flashes and picture frames; add your own designs
       <br>Eight logos, eight flashes and six decorative frames, each several
       objects that arrive grouped — a logo should be a logo, not three loose

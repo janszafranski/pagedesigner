@@ -521,9 +521,10 @@ class ViewMenuRow : public WindowTest
 private Q_SLOTS:
     void theViewMenuDrawsAndSnapsWhatItSays();
     void theDotGridAndGuidesAreDrawn();
+    void cleanDesignHidesTheGuidesTogetherAndPutsBackWhatWasShowing();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ViewMenuRow, "pages/ViewMenuRow", 640, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ViewMenuRow, "pages/ViewMenuRow", 640, 3);
 
 void ViewMenuRow::theViewMenuDrawsAndSnapsWhatItSays()
 {
@@ -640,6 +641,85 @@ void ViewMenuRow::theDotGridAndGuidesAreDrawn()
     const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/guides-and-grid.png");
     QVERIFY2(shot.save(out), qPrintable(out));
     qInfo("the page furniture was rendered to %s", qPrintable(out));
+}
+
+void ViewMenuRow::cleanDesignHidesTheGuidesTogetherAndPutsBackWhatWasShowing()
+{
+    // JAN-804. X9 has one standard-toolbar button over the whole set — "at the
+    // moment clean design is switched on and we can see this on the standard
+    // toolbar where the button is highlighted; this means that the page margins
+    // and guides are not currently displayed" (`6d1h64D-Uq4`) — and this window
+    // had eleven separate toggles and nothing combining them.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    // What it covers: §13.3's four kinds of layout guide, and nothing else. The
+    // two grids and the crosshair are drawing aids rather than the layout's own
+    // furniture, and X9 leaves them where they are.
+    const QStringList covered = CanvasView::cleanDesignOptionNames();
+    QCOMPARE(covered,
+             QStringList({QStringLiteral("ruler-guides"), QStringLiteral("margin-guides"),
+                          QStringLiteral("row-and-column-guides"),
+                          QStringLiteral("bleed-guides")}));
+    for (const QString &name : covered)
+        QVERIFY2(CanvasView::viewOptionNames().contains(name), qPrintable(name));
+
+    QAction *clean = w.action(QStringLiteral("view.clean-design"));
+    QVERIFY2(clean, "no View ▸ Clean Design");
+    QVERIFY(clean->isEnabled());
+    QVERIFY(clean->isCheckable());
+    QVERIFY(!clean->isChecked());
+
+    // It is on the default standard-toolbar row as well as on the menu, because
+    // its state is half of what it is for — and the two are *one* action, so a
+    // lit button and an unticked menu item cannot happen.
+    auto *button =
+        w.findChild<QToolButton *>(QStringLiteral("standardToolbar:Clean Design"));
+    QVERIFY2(button, "Clean Design is not on the default standard-toolbar row");
+    QCOMPARE(button->defaultAction(), clean);
+
+    // One of the four off before it is switched on, so that "put back what was
+    // showing" can be told apart from "turn all four on".
+    w.action(QStringLiteral("view.row-and-column-guides"))->setChecked(false);
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("row-and-column-guides")));
+
+    button->click();
+    QVERIFY(w.canvas()->cleanDesign());
+    QVERIFY(clean->isChecked());
+    for (const QString &name : covered) {
+        QVERIFY2(!w.canvas()->viewOption(name), qPrintable(name));
+        QAction *a = w.action(QStringLiteral("view.%1").arg(name));
+        QVERIFY2(a && !a->isChecked(),
+                 qPrintable(QStringLiteral("%1 still ticked").arg(name)));
+    }
+
+    clean->trigger();
+    QVERIFY(!w.canvas()->cleanDesign());
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("ruler-guides")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("margin-guides")));
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("bleed-guides")));
+    QVERIFY2(!w.canvas()->viewOption(QStringLiteral("row-and-column-guides")),
+             "Clean Design switched on a guide that was off before it");
+
+    // And it does not lie about what the page is showing: turning one of the
+    // four back on by hand switches it off, on both surfaces.
+    clean->trigger();
+    QVERIFY(w.canvas()->cleanDesign());
+    w.action(QStringLiteral("view.margin-guides"))->setChecked(true);
+    QVERIFY(!w.canvas()->cleanDesign());
+    QVERIFY(!clean->isChecked());
+    QVERIFY(!button->isChecked());
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("ruler-guides")));
+
+    // The set it would restore is the set that is showing *now* — the stash it
+    // was carrying went with it.
+    clean->trigger();
+    clean->trigger();
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("margin-guides")));
+    QVERIFY2(!w.canvas()->viewOption(QStringLiteral("ruler-guides")),
+             "Clean Design restored a stash it should have dropped");
 }
 
 // the multi-page, spread and booklet views
