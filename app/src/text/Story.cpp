@@ -17,7 +17,15 @@ namespace {
 CharFormat withoutMarks(CharFormat format)
 {
     format.anchoredObject.reset();
-    format.noteId.reset();
+    if (format.noteId) {
+        format.noteId.reset();
+        // And the superscript with it. A reference mark is raised by the act
+        // of inserting one and not by the author, so the character typed
+        // straight after a footnote mark is ordinary text — which is not true
+        // of the character typed after a word the author set superscript
+        // himself, and is why this is conditional on there having been a mark.
+        format.position.reset();
+    }
     return format;
 }
 

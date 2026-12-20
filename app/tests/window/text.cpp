@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include "ui/Render.h"
+
 // §9.9, §9.12: the frame, the story and the caret
 class TextFrameRow : public WindowTest
 {
@@ -272,6 +274,19 @@ void NotesRow::aFootnoteGoesInAtTheCaretAndMovesWithItsMark()
     // The mark was never touched, and the note is still under it.
     QVERIFY(placement());
     QCOMPARE(placement()->frameId, frameOfMark());
+
+    // A picture of the page, for a person rather than for an assertion.
+    // Written only when a session asks for one — `PAGEDESIGNER_SHOT_DIR` is
+    // how `tools/shoot-on-session.sh` asks — because a test that writes files
+    // into somebody's home on every run is a test that has to be cleaned up
+    // after. The render is `Render::paintPage()`'s, the same one the canvas and
+    // the PDF use, so it is a photograph of the feature and not a mock-up.
+    const QString shotDir = qEnvironmentVariable("PAGEDESIGNER_SHOT_DIR");
+    if (!shotDir.isEmpty()) {
+        const QImage shot = Render::thumbnail(w.publication(), 0, QSize(1000, 1414));
+        QVERIFY(!shot.isNull());
+        QVERIFY(shot.save(shotDir + QStringLiteral("/jan701-footnote-on-the-page.png")));
+    }
 
     // Undo puts the note back where it was, because the note never moved on
     // its own: the text did, and the note is a function of the text.

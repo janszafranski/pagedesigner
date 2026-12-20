@@ -2119,11 +2119,28 @@ void TestText::notesSurviveTheFileAndAnEditToTheTextAroundThem()
              story.notes.first().paragraphs.first().text);
     QCOMPARE(reopened.noteMarkOf(ids.first()), story.noteMarkOf(ids.first()));
 
-    // Typing beside a mark does not make a second mark for the same note.
+    // Typing beside a mark does not make a second mark for the same note —
+    // and is not superscript either. A mark is raised by the act of inserting
+    // one, so the sentence that carries on after it is ordinary text; a word
+    // the *author* set superscript still carries on superscript, which is the
+    // distinction the two halves below are.
     Story edited = story;
     const Caret mark = edited.noteMarkOf(ids.first());
     edited.insert({mark.paragraph, mark.offset + 1}, QStringLiteral("xyz"));
     QCOMPARE(edited.noteIdsInFlowOrder().size(), 1);
+    const CharFormat after =
+        edited.paragraphs.at(mark.paragraph).formatAt(mark.offset + 1);
+    QVERIFY(!after.noteId);
+    QVERIFY(!after.position || *after.position == Position::Normal);
+
+    Story raised = Story::fromPlainText(QStringLiteral("raised"), QStringLiteral("up"));
+    CharFormat superscript;
+    superscript.position = Position::Superscript;
+    raised.applyCharFormat(Range(raised.begin(), raised.end()), superscript);
+    const Caret typed = raised.insert(raised.end(), QStringLiteral("x"));
+    QCOMPARE(raised.paragraphs.at(0).formatAt(typed.offset - 1)
+                 .position.value_or(Position::Normal),
+             Position::Superscript);
 
     // Clear Formatting leaves the mark alone: it is a position, not styling.
     Story cleared = story;
