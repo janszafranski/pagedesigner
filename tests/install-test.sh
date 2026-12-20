@@ -312,6 +312,55 @@ grep -qxF "Fix it with:  bash $SRC/install.sh" "$WORK/stale-default.log" \
     || { cat "$WORK/stale-default.log" >&2; fail "--check offered the wrong mode on a default install"; }
 ok "--check catches a stale entry on a default install and says how to fix it"
 
+# ------------------------------------------------------ a build from elsewhere
+#
+# The half of "is the install current" that compares the BUILD to the checkout
+# rather than the install to the build (JAN-900). --check cannot see this on its
+# own: its reference install runs the installer over this same binary, so a
+# stale one is compared against itself and matches, and the install then stamps
+# the checkout's commit onto bytes that predate it. That is how JAN-804 was
+# `done` on the board with none of it on Jan's disk.
+#
+# Driven by the binary's mtime rather than by editing a tracked file, because
+# `git status` has to stay clean and the tree has to be left exactly as found.
+# The original timestamp is saved and put back, so nothing is rebuilt either.
+STAMP="$WORK/exe-mtime"
+touch -r "$BUILD/app/pagedesigner" "$STAMP"
+touch -d '2001-01-01 00:00:00' "$BUILD/app/pagedesigner"
+
+if PAGEDESIGNER_COLLECTION="$WORK/no-collection" \
+   bash "$SRC/install.sh" >"$WORK/stale-build.log" 2>&1; then
+    touch -r "$STAMP" "$BUILD/app/pagedesigner"
+    fail "install accepted a binary older than the files it is built from"
+fi
+grep -q 'refusing to install a binary this checkout did not produce' "$WORK/stale-build.log" \
+    || { cat "$WORK/stale-build.log" >&2
+         touch -r "$STAMP" "$BUILD/app/pagedesigner"
+         fail "install refused a stale binary without saying why"; }
+ok "install refuses a binary older than the files it is built from"
+
+if check_as stale-build-check.log; then
+    touch -r "$STAMP" "$BUILD/app/pagedesigner"
+    fail "--check passed against a binary older than the files it is built from"
+fi
+grep -q 'it is built from' "$WORK/stale-build-check.log" \
+    || { cat "$WORK/stale-build-check.log" >&2
+         touch -r "$STAMP" "$BUILD/app/pagedesigner"
+         fail "--check did not name the stale build"; }
+ok "--check counts a stale build among its problems"
+
+# The positive control, and it is the case that matters: a script that refuses
+# every install would have passed both assertions above. Same binary, original
+# timestamp, nothing else changed.
+touch -r "$STAMP" "$BUILD/app/pagedesigner"
+install_as   # which fails the test itself if the installer still refuses
+if check_as restored-build.log; then
+    ok "install and --check accept the same binary with its own timestamp back"
+else
+    cat "$WORK/restored-build.log" >&2
+    fail "--check still reports a problem once the binary's timestamp is back"
+fi
+
 # Back to a clean default install for the uninstall checks that follow.
 install_as
 

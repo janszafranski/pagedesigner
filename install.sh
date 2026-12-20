@@ -150,6 +150,69 @@ SIZES=(32 48 64 128 256)
 VERSION="$(cat "$SRC/VERSION")"
 EXE="$BUILD/app/$ID"
 
+# ------------------------------------------------------- is the build this tree
+#
+# Which tracked files `$EXE` is older than, into $BUILD_STALE. Empty is the
+# answer "the build is this checkout".
+#
+# Why this exists, when --check already compares every installed byte: because
+# the two sentences a reader hears as one are not. `install.sh` stamps the
+# CHECKOUT's commit beside the payload, while the bytes it copies are whatever
+# was last compiled into $BUILD — and until JAN-900 nothing asked whether those
+# were the same thing. --check is blind to it by construction: its reference
+# install runs this same script over this same $EXE, so a stale binary is
+# compared against itself and matches. The byte comparison can only ever answer
+# "the install is what $BUILD holds"; this answers "$BUILD is what the checkout
+# holds", which is the other half of the sentence. Ported from GRAPHICartist,
+# where it is the second half of JAN-243.
+#
+# Asked of mtimes and of `git ls-files`, and the obvious alternative was
+# measured first: `ninja -C build -n pagedesigner` reports the icongen and
+# specgen regeneration edges and nothing else, on a build with real work
+# pending and on one with none, because in a dry run ninja cannot restat what
+# it did not do. A detector that always says yes is not one. `ninja -t inputs`
+# lists declared inputs only; discovered header dependencies live per-output in
+# .ninja_deps, so an edited `.h` would pass it.
+#
+# git rewrites the mtime of every file a pull, a merge or a checkout changes,
+# which is exactly the event this is for — landed work the binary predates —
+# and an uncommitted edit is caught for the same reason.
+#
+# Those four paths are what the binary embeds. `docs/` and `tools/` are
+# deliberately not among them, although specgen reads docs/UI-SPEC.md and
+# icongen's geometry table is tools/icongen/icons_*.cpp: what the application
+# compiles in is the TRACKED `spec/*.json` and `assets/icons/` those two write,
+# and both of those are in the list. A docs edit that has not been through a
+# build therefore shows up here as the spec file it has not yet changed, which
+# is the honest answer — and `ctest -R guides` is what asks the other direction.
+#
+# What it over-reports, said plainly because a guard that cries wolf gets
+# ignored along with its real findings: a tracked file rewritten with identical
+# content is newer without being different, and this build's own icongen and
+# specgen steps rewrite spec/ and assets/icons/ on every build. They run before
+# the compile, so the binary ends up the newest thing and this stays quiet —
+# but configuring and regenerating WITHOUT compiling, then installing, is a
+# refusal this cannot tell from a real one. The answer to it is the same
+# command as the answer to a real one.
+build_stale_inputs() {
+    BUILD_STALE=()
+    local file
+    [ -f "$EXE" ] || return 0
+    git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1 || return 0
+    while IFS= read -r file; do
+        if [ "$SRC/$file" -nt "$EXE" ]; then
+            BUILD_STALE+=("$file")
+        fi
+    done < <(git -C "$SRC" ls-files -- app spec assets VERSION)
+    # An `if` and an explicit `return 0`, rather than `[ ... ] && BUILD_STALE+=`.
+    # A while loop's status is its body's last command, so with the test in tail
+    # position this whole function returns 1 whenever the last file compared was
+    # NOT stale — which is the ordinary case — and `set -e` then kills the script
+    # from a bare call, having printed nothing. Measured in GRAPHICartist on
+    # 2026-12-20, before that one shipped.
+    return 0
+}
+
 # The mode is part of what is installed, not only of the command line. It is the
 # one thing that changes a file --check compares — the entry's `Name` — so a
 # --check that always built its reference without `--replace` reported exactly
@@ -394,6 +457,17 @@ if [ "$CHECK" = 1 ]; then
     install_source_check "$SRC" "$DATA" STALE
     NOTE="$(install_source_check_note "$DATA")"
 
+    # --- and the thing "matches this checkout" quietly leaves out -------------
+    # Was the binary it compared even compiled from here. See
+    # build_stale_inputs for why the comparison itself cannot see this. Counted
+    # as a problem and not printed as a note, because it makes every line above
+    # meaningless — the install matches a binary that is not this tree — and
+    # because one command fixes it from wherever you are standing.
+    build_stale_inputs
+    if [ "${#BUILD_STALE[@]}" -gt 0 ]; then
+        STALE+=("$EXE is older than ${#BUILD_STALE[@]} file(s) it is built from, the first being ${BUILD_STALE[0]} — so everything above compares the install against a binary that is not this checkout; build it again")
+    fi
+
     if [ "${#STALE[@]}" -eq 0 ]; then
         printf '%s %s matches this checkout and is where your session looks:\n' "$LABEL" "$VERSION"
         xdg_session_paths_report
@@ -446,6 +520,36 @@ fi
      cmake -S $SRC -B $BUILD
      flock /var/tmp/paperclip-build.lock cmake --build $BUILD -j2
    or point this at the build tree you have:  --build-dir <dir>"
+
+# Built, and built from HERE. The guard above compares commits; this compares
+# the binary to the source it is supposed to have come from, which is the one
+# thing that stops the stamp this install is about to write from being a claim
+# about bytes that predate it (JAN-900).
+#
+# Not in a reference build: --check runs this same script over this same
+# $BUILD, so the answer would be the same twice and a refusal would surface as
+# "could not build a reference install" instead of as the sentence below — the
+# same reasoning as the ancestry guard's, a few lines up.
+if [ -z "$REFERENCE" ]; then
+    build_stale_inputs
+    if [ "${#BUILD_STALE[@]}" -gt 0 ]; then
+        warn "$EXE is not compiled from this checkout."
+        warn ""
+        warn "  it is older than ${#BUILD_STALE[@]} of the files it is built from:"
+        printf '%s\n' "${BUILD_STALE[@]}" | head -5 | sed 's/^/      /' >&2
+        [ "${#BUILD_STALE[@]}" -gt 5 ] && warn "      ...and $(( ${#BUILD_STALE[@]} - 5 )) more"
+        warn ""
+        warn "Installing it would stamp this commit onto a binary built before it,"
+        warn "and --check would then compare that binary against itself and pass."
+        warn "That is how JAN-804's Add All, Clean Design, Auto Levels and Auto"
+        warn "Contrast sat off this machine for five days with the card marked done"
+        warn "and every guard in the tree green (JAN-204, JAN-900)."
+        warn ""
+        warn "Build it first:"
+        warn "  bash \"\$SKILLDIR/guarded-build.sh\" $BUILD        # see CLAUDE.md"
+        die  "refusing to install a binary this checkout did not produce."
+    fi
+fi
 
 if [ -z "$REFERENCE" ]; then
     printf '%s %s — installing for your session:\n' "$LABEL" "$VERSION"
