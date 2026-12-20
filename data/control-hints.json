@@ -764,6 +764,7 @@
     "insert.user-detail": "Put one of your saved details — name, address, telephone — into the text",
     "insert.user-detail.edit-details": "Fill in the name, address and telephone the fields above read from",
     "insert.variable": "Put a named value into the text, set once and used throughout",
+    "insert.variable.new-variable": "Name a value here and set it once, then put it anywhere in the publication",
     "table.borders-and-fills": "Set the lines between the cells and the colour behind them",
     "table.cell-properties": "Set the selected cells' insets, alignment and how text sits in them",
     "table.convert-text-to-table": "Turn tabbed or separated paragraphs into a table",
