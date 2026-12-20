@@ -29,9 +29,17 @@ truth; the JSON is a build output and is never hand-edited.
 2. **Two tones, no gradients.** Chrome is flat. Surfaces are told apart by tone;
    *regions* are told apart by a flat seam (`--border-hard`, §3.5), which is a
    band and not an outline, and which is a tone like everything else here — the
-   darkest the scheme has, not a literal black. One elevation shadow for
-   floating things (flyouts, floating panels, popups). No bevels, no inner
-   glows, no fake glass, and no control outlined at rest.
+   darkest the scheme has, not a literal black. No bevels, no inner glows, no
+   fake glass, and no control outlined at rest.
+
+   This used to end *"One elevation shadow for floating things (flyouts,
+   floating panels, popups)"*, and there is no such shadow and never was: a Qt
+   stylesheet has no `box-shadow`, nothing here calls
+   `QGraphicsDropShadowEffect`, and unlike GRAPHICartist this document does not
+   even carry an `--elev-*` token for one to be drawn from. A float is told from
+   what it floats over by its own hairline in `--border`. Struck rather than
+   reconciled, for the same reason GRAPHICartist's matching sentence was
+   (JAN-871): this is the paragraph the guards and the next reader start from.
 3. **The page is the only colourful thing.** Chrome is desaturated so the
    publication is never competing with the UI. The accent blue is reserved for
    selection, focus and active state — never decoration.
@@ -600,16 +608,18 @@ sheet on its own. `tst_theme`'s
 | `--indent` | 12 | one `tree` indent level |
 | `--toggle-col` | 16 | a per-row toggle column in a `tree` |
 | `--indicator` | 16 | the tick box of a `check`, a menu check and an item-view check |
-| `--scrollbar` | 10 | the room a scroll bar takes, at rest and hovered alike |
-| `--scrollbar-inset` | 3 | the strip either side of the thumb at rest, so the thumb is 4px |
+| `--scrollbar` | 8 | the room a scroll bar takes, at rest and hovered alike |
+| `--scrollbar-inset` | 2 | the strip either side of the thumb at rest, so the thumb is 4px |
 | `--slider-track` | 4 | |
 | `--slider-thumb` | 12 | |
 | `--handle` | 7 | an on-canvas resize handle |
 | `--handle-hit` | 11 | its hit area |
 | `--hairline` | 1 | 2 at 150% and above |
 | `--seam` | 2 | a flat `--border-hard` edge between two chrome regions |
-| `--radius` | 3 | buttons, fields, panels |
+| `--radius-sm` | 3 | a box too small for 6: a list or tree row, a spin button |
+| `--radius` | 6 | buttons, fields, panels |
 | `--radius-lg` | 6 | floating panels, dialogs, popups |
+| `--radius-pill` | 999 | as round as the box goes — never written out; see below |
 | `--type-base` | 14 | the chrome text size, set on `QApplication`; §4's `--type-md` in pixels |
 | `--type-fine` | 12 | ruler numerals and swatch captions; §4's `--type-xs` in pixels |
 
@@ -620,11 +630,83 @@ it is as wide as it is because it has to read as a deliberate black band at any
 size, and it never thins to a hairline at 100%. `--region-seam` (§5.3) is the
 wider one, round a Studio group and a float.
 
+#### The radius and scroll-bar rows are not ours alone (JAN-871)
+
+`--radius-sm`, `--radius`, `--radius-lg`, `--radius-pill`, `--scrollbar` and
+`--scrollbar-inset` are **`spec/shared-metrics.json`**, one table committed
+byte-identical to this repository, `graphicartist` and
+`just-a-collection-of-apps`. `tst_theme`'s
+`theThreeBuildsShareOneRadiusVocabulary` fails a value in this table or in
+`spec/tokens.json` that disagrees with it, and
+`just-a-collection-of-apps`' `tools/check-metrics.py --ga DIR --pd DIR` fails
+when the three copies of the table are not the same bytes.
+
+It exists because the three had drifted with nothing comparing them. A control
+was 6 in the Python suite, **3 here** and 4 in GRAPHICartist; a dialog was 6, 6
+and 8. So the same button was three shapes across three applications Jan runs
+side by side — while the colour half of JAN-204 had already converged on twenty
+identical `QPalette` roles and one 6% ladder. Three green guards in three
+repositories is exactly how that survived.
+
+The scale adopted is the Python suite's: it is the build Jan has had installed
+since 4 December without objecting to it, and the only one of the three that had
+a pill at all. What moved here is `--radius` 3 → 6, `--scrollbar` 10 → 8 and
+`--scrollbar-inset` 3 → 2; `--radius-lg` was already 6, and `--radius-sm` and
+`--radius-pill` are new.
+
+`--radius-sm` is new rather than inherited, and it is a correction to the
+*"one small radius, everywhere"* the slider rule used to cite: at 3 that was one
+number doing two jobs, and at 6 it stops being able to. On anything under 12 a 6
+is not a rounder corner but most of a circle — and in a stylesheet a *square*
+one, because Qt drops a radius above half the box instead of clamping it. Three
+things moved onto it rather than following `--radius` up: a `tree` or list row
+(`QAbstractItemView::item`, 24px), and `ModernStyle`'s **tick box** (16px) and
+**focus ring**, both of which drew at `--radius` and would otherwise have become
+squircles. All three are 3 today and were 3 yesterday, which is the point: the
+small radius did not change, it stopped sharing a name with the one that did.
+GRAPHICartist draws the same tick box and the same ring at its own
+`--radius-sm`, so the two windows agree about what a tick box is.
+
+`--radius-lg` being the same 6 as `--radius` is the suite's reading and not two
+tokens quietly merged: a menu is a card that happens to be above the window.
+Both names stay, because they are two different questions and a future answer
+may differ again.
+
+#### `--radius-pill`, and why it is never written out
+
+999 is the CSS idiom: a browser clamps an over-large radius to half the box and
+gives you a pill. **Qt does not clamp — it drops the rounding entirely.**
+Measured on a 24px button, 12 rounds and 13 is already a square corner, so a
+literal `999px` in a stylesheet draws a rectangle (JAN-216, in the Python suite,
+where it cost four sites).
+
+`Flat::RadiusPill` has been in this build since JAN-511 and had **no uses**, so
+the token existed and the shape did not. It has them now, and `app.qss` reaches
+them through **`@@pill-<metric>`**, which `Tokens::stylesheet` resolves to
+`Flat::pill()` of that metric — the clamp, applied to the box the pill is
+actually drawn on. There are three, and they are the three sub-controls the
+Python suite makes pills of:
+
+| reference | box | drawn |
+| --- | --- | --- |
+| `@@pill-scroll-rest` | `--scrollbar` − 2 × `--scrollbar-inset` = 4 | 2 |
+| `@@pill-slider-track` | `--slider-track` = 4 | 2 |
+| `@@pill-slider-thumb` | `--slider-thumb` = 12 | 6 |
+
+`scroll-rest` is the one box that is not itself a token, because the thumb at
+rest is a derivation and the shared table checks it as one. It is computed from
+the two scroll-bar tokens, so moving `--scrollbar` moves the pill with it.
+
+The suite's segmented tab strip is **not** a pill, which is worth saying because
+it is easy to assume from JAN-204's screenshot: `QTabBar::tab` there is
+`FLAT_R_CARD`, a 6px card, and a Studio tab here is the same 6px card. The pill
+is a scroll thumb and a slider, in all three builds.
+
 A scroll bar is a line until it is pointed at. `--scrollbar` is the room it
 takes and does not change with state — a bar that grew under the pointer would
 reflow the view it is scrolling — and `--scrollbar-inset` is how much of that
 room is left empty either side of the thumb at rest, which leaves a 4px line.
-Hovering the bar drops the inset and the thumb fills the 10px. Jan, 5 December,
+Hovering the bar drops the inset and the thumb fills the 8px. Jan, 5 December,
 across all three code bases: *"The scroll bars throughout the new apps seems too
 wide. Make them narrower (possibly practically just lines that grow when hovered
 over)."* This application was the widest of the three and the one he will have

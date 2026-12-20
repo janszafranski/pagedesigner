@@ -210,6 +210,7 @@ private slots:
     void theSelectedFillCarriesInkThatReadsOnIt();
     void theSelectedInkIsNotPickedByLightness();
     void aPillIsAsRoundAsItsBoxGoes();
+    void theThreeBuildsShareOneRadiusVocabulary();
     void listsAreOneColourTheirWholeLength();
 
     // --- the scale: §14.26's two metrics, and whether they reach a pixel
@@ -1815,6 +1816,107 @@ void TestTheme::aPillIsAsRoundAsItsBoxGoes()
 
     // The published site CSS keeps its 999px and is right to — that is read by
     // a browser, which does clamp. Flatten the window, never the work.
+
+    // `Flat::RadiusPill` and the spec's `--radius-pill` are the same 999 and
+    // must stay so: `@@pill-*` resolves through `Flat::pill`, whose cap is the
+    // constant, while the shared table and the two sibling builds are checked
+    // against the metric. Two spellings of one number is fine; two numbers is
+    // a pill that clamps at one size in the sheet and another in the code.
+    QCOMPARE(Tokens::px(QStringLiteral("radius-pill")), Flat::RadiusPill);
+
+    // And every `@@pill-<box>` in the sheet resolves to the clamp of a real
+    // box. An unresolved one is reported by `Tokens::stylesheet` rather than
+    // silently dropped, so this is the whole of the wiring.
+    QString error;
+    const QString resolved = Tokens::stylesheet(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(!resolved.contains(QStringLiteral("@@pill-")),
+             "an @@pill-* reference survived substitution");
+
+    // And the one box that is not a token comes out of its own two tokens, so
+    // narrowing the bar narrows its cap rather than leaving a stale radius on a
+    // thinner thumb.
+    const int rest = Tokens::px(QStringLiteral("scrollbar"))
+                     - 2 * Tokens::px(QStringLiteral("scrollbar-inset"));
+    QVERIFY2(resolved.contains(QStringLiteral("border-radius: %1px")
+                                   .arg(Flat::pill(rest))),
+             qPrintable(QStringLiteral("no rule resolved to the %1px cap of the "
+                                       "%2px thumb at rest")
+                            .arg(Flat::pill(rest)).arg(rest)));
+}
+
+/** The radius and scroll-bar metrics are `spec/shared-metrics.json`'s, which is
+ *  one table committed byte-identical to this repository, `graphicartist` and
+ *  `just-a-collection-of-apps` (JAN-871).
+ *
+ *  Each of the three had grown its own scale while all three guards stayed
+ *  green: a control was 6 in the Python suite, **3 here** and 4 in
+ *  GRAPHICartist, and a dialog 6, 6 and 8 — so one button was three shapes
+ *  across three applications Jan runs beside each other, with the colour half
+ *  of JAN-204 already converged on twenty identical `QPalette` roles. Three
+ *  checks in three places is what let that happen, so this one deliberately
+ *  states **no radius of its own**: every number it compares against is read
+ *  out of the shared file.
+ *
+ *  What this cannot see is whether the other two still carry the same table —
+ *  nothing in one checkout can read another. That is
+ *  `just-a-collection-of-apps`' `tools/check-metrics.py --ga DIR --pd DIR`,
+ *  and it is the half that catches the table being edited in one place only. */
+void TestTheme::theThreeBuildsShareOneRadiusVocabulary()
+{
+    QFile f(QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/spec/shared-metrics.json"));
+    QVERIFY2(f.open(QIODevice::ReadOnly),
+             "spec/shared-metrics.json is missing — it is the one table the "
+             "three builds share, and it is committed to all three");
+    QJsonParseError parse{};
+    const QJsonObject table =
+        QJsonDocument::fromJson(f.readAll(), &parse).object();
+    QVERIFY2(parse.error == QJsonParseError::NoError,
+             qPrintable(parse.errorString()));
+
+    const QJsonObject metrics = table.value(QStringLiteral("metrics")).toObject();
+    const QJsonObject mine = table.value(QStringLiteral("spellings")).toObject()
+                                 .value(QStringLiteral("pagedesigner")).toObject();
+    QVERIFY2(!mine.isEmpty(), "the shared table has no `pagedesigner` column");
+
+    // The derived row, checked as the derivation it is rather than as a fourth
+    // number somebody has to keep in step by hand.
+    const int room = metrics.value(QStringLiteral("scrollbar-room"))
+                         .toObject().value(QStringLiteral("px")).toInt();
+    const int inset = metrics.value(QStringLiteral("scrollbar-inset"))
+                          .toObject().value(QStringLiteral("px")).toInt();
+    const int thumb = metrics.value(QStringLiteral("scrollbar-thumb"))
+                          .toObject().value(QStringLiteral("px")).toInt();
+    QCOMPARE(room - 2 * inset, thumb);
+
+    // At 100% and nowhere else: these are the authored values, and `px()`
+    // multiplies by the interface scale. initTestCase leaves it at 1.
+    QCOMPARE(Tokens::scale(), 1.0);
+
+    for (auto it = mine.constBegin(); it != mine.constEnd(); ++it) {
+        const QString name = it.value().toString();          // e.g. "--radius"
+        const int want = metrics.value(it.key()).toObject()
+                             .value(QStringLiteral("px")).toInt(-1);
+        QVERIFY2(want >= 0, qPrintable(QStringLiteral(
+                     "the shared table names %1 as %2 and then states no px for it")
+                     .arg(name, it.key())));
+        const int got = Tokens::px(name, -1);
+        QVERIFY2(got == want, qPrintable(QStringLiteral(
+                     "spec/tokens.json states %1 = %2, and spec/shared-metrics.json "
+                     "says %3 is %4. The table is the one all three builds are held "
+                     "to; docs/DESIGN-TOKENS.md is what specgen reads, so that is "
+                     "where this is fixed.")
+                     .arg(name).arg(got).arg(it.key()).arg(want)));
+    }
+
+    // `Flat::`'s own constants are the same vocabulary seen from the code, and
+    // DesktopTheme's menu bar is painted from them rather than from the sheet.
+    QCOMPARE(Flat::RadiusFlush, metrics.value(QStringLiteral("radius-flush"))
+                                    .toObject().value(QStringLiteral("px")).toInt());
+    QCOMPARE(Flat::RadiusCard, metrics.value(QStringLiteral("radius-control"))
+                                   .toObject().value(QStringLiteral("px")).toInt());
+    QCOMPARE(Flat::RadiusPill, metrics.value(QStringLiteral("radius-pill"))
+                                   .toObject().value(QStringLiteral("px")).toInt());
 }
 
 void TestTheme::listsAreOneColourTheirWholeLength()
