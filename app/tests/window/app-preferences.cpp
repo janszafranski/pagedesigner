@@ -245,9 +245,10 @@ class OptionsDialogRow : public WindowTest
 private Q_SLOTS:
     void theOptionsDialogEditsACopyAndCancelIsCancel();
     void theWheelDoesNotRewriteAFieldThePointerIsOnlyPassingOver();
+    void theLayoutPagesTwoCanvasPreferencesReachTheCanvas();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(OptionsDialogRow, "app-preferences/OptionsDialogRow", 1830, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(OptionsDialogRow, "app-preferences/OptionsDialogRow", 1830, 3);
 
 void OptionsDialogRow::theOptionsDialogEditsACopyAndCancelIsCancel()
 {
@@ -468,6 +469,63 @@ void OptionsDialogRow::theWheelDoesNotRewriteAFieldThePointerIsOnlyPassingOver()
     QCOMPARE(slider->value(), sliderWas);
 
     App::setPreferences(defaults);
+}
+
+// JAN-880. The Layout page's two canvas preferences, as a pair, because only
+// one of them was wrong and the other sat beside it working — which is what
+// made the dead line read as live code.
+//
+// `applyPreferences()` spelled dynamic guides `snap-to.dynamic-guides`, the
+// *menu* id; the canvas option is `snap-dynamic-guides`, and
+// `CanvasView::setViewOption()` returns without a word on a name it does not
+// hold. So the preference did nothing, every time, and could not be caught by
+// asking whether dynamic guides were on: §13.3 opens them on, so the broken
+// preference and a working one agree until somebody turns it off.
+void OptionsDialogRow::theLayoutPagesTwoCanvasPreferencesReachTheCanvas()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const App::Preferences before = App::preferences();
+
+    // §13.3's opening state, which is the half of the fault that hid it.
+    QVERIFY(w.canvas()->viewOption(QStringLiteral("snap-dynamic-guides")));
+    QVERIFY(!w.canvas()->viewOption(QStringLiteral("crosshair")));
+
+    // Through the dialog, because the dialog is what claimed to own these: both
+    // controls are moved away from their defaults, OK is pressed, and the
+    // canvas is asked.
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (auto *dynamic =
+                dialog->findChild<QCheckBox *>(QStringLiteral("optionsDynamicGuides")))
+            dynamic->setChecked(false);
+        if (auto *crosshair = dialog->findChild<QCheckBox *>(QStringLiteral("optionsCrosshair")))
+            crosshair->setChecked(true);
+        dialog->accept();
+    });
+    w.action(QStringLiteral("tools.options"))->trigger();
+
+    QCOMPARE(App::preferences().dynamicGuides, false);
+    QCOMPARE(App::preferences().crosshairCursor, true);
+    QCOMPARE(w.canvas()->viewOption(QStringLiteral("snap-dynamic-guides")), false);
+    QCOMPARE(w.canvas()->viewOption(QStringLiteral("crosshair")), true);
+
+    // And back the other way, which is the direction a reopened application
+    // takes: `applyPreferences()` runs at construction too, so the pair has to
+    // follow the preference rather than merely be moved once by the dialog.
+    App::Preferences p = App::preferences();
+    p.dynamicGuides = true;
+    p.crosshairCursor = false;
+    App::setPreferences(p);
+    w.applyPreferences();
+    QCOMPARE(w.canvas()->viewOption(QStringLiteral("snap-dynamic-guides")), true);
+    QCOMPARE(w.canvas()->viewOption(QStringLiteral("crosshair")), false);
+
+    App::setPreferences(before);
 }
 
 // the Insert items that read a preference or a variable

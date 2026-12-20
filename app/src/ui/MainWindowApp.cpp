@@ -815,7 +815,11 @@ void MainWindow::applyPreferences()
 
     if (m_canvas) {
         m_canvas->setViewOption(QStringLiteral("crosshair"), p.crosshairCursor);
-        m_canvas->setViewOption(QStringLiteral("snap-to.dynamic-guides"), p.dynamicGuides);
+        // `snap-dynamic-guides`, not the View menu's `view.snap-to.dynamic-guides`:
+        // the canvas option names dropped the `snap-to.` prefix that
+        // `connectViewOptions()` puts back, and the setter ignores a name it does
+        // not hold — so the menu id spelled here did nothing at all (JAN-880).
+        m_canvas->setViewOption(QStringLiteral("snap-dynamic-guides"), p.dynamicGuides);
         m_canvas->setSnapTolerance(qRound(p.snapTolerance));
     }
     if (m_hintBar)
