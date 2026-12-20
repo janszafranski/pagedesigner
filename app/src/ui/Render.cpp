@@ -179,6 +179,23 @@ void paintLine(QPainter &p, const Text::Line &line, const Options &options)
         p.drawLine(at + QPointF(1, -2), at + QPointF(1, 2));
     }
 
+    if (options.formattingMarks && line.softBreak) {
+        // A soft return: an arrow turning back on itself, which is the mark
+        // for it. Drawn rather than set, so that it does not depend on the
+        // line's own face having U+21B5 — the same reason the hyphenator's
+        // mark above is two strokes and not a character. A person looking at
+        // a multi-line address has to be able to see which of the breaks in
+        // it started a new paragraph and which did not, and this is the half
+        // of that distinction the pilcrow below is not.
+        p.setPen(token("formatting-mark", QColor(120, 150, 190, 170)));
+        const QPointF at = options.map(QPointF(line.x + line.width + 2, line.baseline));
+        const double arm = qMax(3.0, line.ascent * 0.4 * scale);
+        p.drawLine(at + QPointF(arm, -arm * 1.4), at + QPointF(arm, 0));
+        p.drawLine(at + QPointF(arm, 0), at);
+        p.drawLine(at, at + QPointF(arm * 0.45, -arm * 0.45));
+        p.drawLine(at, at + QPointF(arm * 0.45, arm * 0.45));
+    }
+
     if (options.formattingMarks && line.lastOfParagraph) {
         p.setPen(token("formatting-mark", QColor(120, 150, 190, 170)));
         p.setFont(line.markerFormat.font(scale));

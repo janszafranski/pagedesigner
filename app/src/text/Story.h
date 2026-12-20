@@ -50,6 +50,16 @@ QChar columnBreak(); //!< U+000B
 QChar frameBreak();  //!< U+001C
 QChar pageBreak();   //!< U+001D
 bool isBreak(QChar c);
+/** U+2028 LINE SEPARATOR: the soft return Shift+Return inserts — a line break
+ *  that is *not* a paragraph break.
+ *
+ *  Deliberately not one of `isBreak()`'s three. Those move the text on to the
+ *  next column, frame or page and are acted on by the frame loop; this one
+ *  only ends the line, and the paragraph it is in carries on around it. That
+ *  is the whole distinction a multi-line address in one paragraph depends on:
+ *  the spacing above and below, and the first-line indent, belong to the
+ *  paragraph and are not spent again on the line after a soft return. */
+QChar lineBreak();
 
 struct Paragraph
 {

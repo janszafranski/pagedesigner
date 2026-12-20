@@ -56,6 +56,8 @@ bool isBreak(QChar c)
     return c == columnBreak() || c == frameBreak() || c == pageBreak();
 }
 
+QChar lineBreak() { return QChar(0x2028); }
+
 QString autofitToken(Autofit value)
 {
     switch (value) {

@@ -200,6 +200,10 @@ struct Atom
     bool space = false;
     bool tab = false;
     QChar breakChar;
+    /** A soft return. Kept apart from `breakChar` because the two are acted on
+     *  in different places: a break character is handed to the column, frame
+     *  and page loop, a soft return only ends the line it is on. */
+    bool softBreak = false;
     QString anchor;
     QSizeF anchorSize;
     /** Offsets into `text` after which a hyphen may be placed. */
@@ -211,7 +215,7 @@ struct Atom
  *  inside it would be wrong. */
 struct Unit
 {
-    enum class Kind { Word, Space, Tab, Break, Anchor };
+    enum class Kind { Word, Space, Tab, Break, SoftBreak, Anchor };
     Kind kind = Kind::Word;
     int first = 0; //!< index of its first atom
     int last = 0;  //!< index one past its last atom
@@ -345,6 +349,10 @@ private:
         int nextOffset = 0;
         /** The break character this line stopped on, consumed. */
         QChar consumedBreak;
+        /** This line stopped on a soft return, consumed. Unlike a break
+         *  character that is the end of it: the next line carries on in the
+         *  same paragraph, in the same column. */
+        bool consumedSoftBreak = false;
     };
     LineBuild buildLine(int index, int unit, int offset, const QRectF &column,
                         const QVector<Obstacle> &obstacles, double top, bool firstInColumn);
@@ -457,6 +465,16 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
                 ++i;
                 continue;
             }
+            if (c == lineBreak()) {
+                Atom atom;
+                atom.start = i;
+                atom.length = 1;
+                atom.format = format;
+                atom.softBreak = true;
+                out.atoms.append(atom);
+                ++i;
+                continue;
+            }
             if (c == QLatin1Char('\t')) {
                 Atom atom;
                 atom.start = i;
@@ -469,7 +487,11 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
             }
             if (c.isSpace()) {
                 const int from = i;
-                while (i < runEnd && text.at(i).isSpace() && text.at(i) != QLatin1Char('\t'))
+                // U+000B and U+2028 answer isSpace() and are not spaces: a
+                // run of blanks must stop at one rather than swallow it, or
+                // the break it stands for is never seen again.
+                while (i < runEnd && text.at(i).isSpace() && text.at(i) != QLatin1Char('\t')
+                       && !isBreak(text.at(i)) && text.at(i) != lineBreak())
                     ++i;
                 Atom atom;
                 atom.start = from;
@@ -485,7 +507,7 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
             const int from = i;
             while (i < runEnd) {
                 const QChar w = text.at(i);
-                if (w.isSpace() || isBreak(w) || w == objectReplacement())
+                if (w.isSpace() || isBreak(w) || w == lineBreak() || w == objectReplacement())
                     break;
                 ++i;
                 // A hyphen or a slash already in the text is a break
@@ -530,7 +552,8 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
     // Hyphenation, once per word rather than once per line it is tried on.
     if (out.para.hyphenate) {
         for (Atom &atom : out.atoms) {
-            if (atom.space || atom.tab || !atom.anchor.isEmpty() || !atom.breakChar.isNull())
+            if (atom.space || atom.tab || atom.softBreak || !atom.anchor.isEmpty()
+                || !atom.breakChar.isNull())
                 continue;
             if (!atom.hyphens.isEmpty())
                 continue; // the author's own soft hyphens win outright
@@ -561,6 +584,9 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
         } else if (!atom.breakChar.isNull()) {
             unit.kind = Unit::Kind::Break;
             unit.last = i + 1;
+        } else if (atom.softBreak) {
+            unit.kind = Unit::Kind::SoftBreak;
+            unit.last = i + 1;
         } else if (!atom.anchor.isEmpty()) {
             unit.kind = Unit::Kind::Anchor;
             unit.last = i + 1;
@@ -569,7 +595,8 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
             int j = i;
             while (j < out.atoms.size()) {
                 const Atom &next = out.atoms.at(j);
-                if (next.space || next.tab || !next.breakChar.isNull() || !next.anchor.isEmpty())
+                if (next.space || next.tab || next.softBreak || !next.breakChar.isNull()
+                    || !next.anchor.isEmpty())
                     break;
                 ++j;
                 // An atom that ends on a hyphen or a slash is a place a line
@@ -677,6 +704,12 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
     LineBuild build;
 
     const bool first = startUnit == 0 && startOffset == 0;
+    // A paragraph that ends on a soft return has one line more than it has
+    // text: the blank one the caret sits on after Shift+Return at the end of
+    // it. We are on it when the units are all used up and the last of them
+    // was the soft return.
+    const bool trailingBlank = startUnit == p.units.size() && startUnit > 0 && startOffset == 0
+        && p.units.at(startUnit - 1).kind == Unit::Kind::SoftBreak;
     double indentLeft = p.para.indentLeft;
     const double indentRight = p.para.indentRight;
     if (first)
@@ -744,6 +777,17 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
             if (anyWord)
                 break; // the break starts the next line, not this one
             build.consumedBreak = p.atoms.at(u.first).breakChar;
+            ++unit;
+            offset = 0;
+            break;
+        }
+
+        if (u.kind == Unit::Kind::SoftBreak) {
+            // A soft return ends this line and nothing else. It is taken on
+            // the line it ends — the caret after it belongs to the line
+            // below — and two in a row therefore leave a blank line between
+            // them, which is what makes it usable for an address.
+            build.consumedSoftBreak = true;
             ++unit;
             offset = 0;
             break;
@@ -844,7 +888,8 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
         break;
     }
 
-    if (placed.isEmpty() && build.consumedBreak.isNull())
+    if (placed.isEmpty() && build.consumedBreak.isNull() && !build.consumedSoftBreak
+        && !trailingBlank)
         return build; // the paragraph is finished
 
     // --- turn what was placed into a line -------------------------------
@@ -852,7 +897,11 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
     line.paragraph = index;
     line.column = 0;
     line.firstOfParagraph = first;
-    line.lastOfParagraph = unit >= p.units.size();
+    // A line that ends on a soft return is not the paragraph's last, even when
+    // it has used the last of its text: the blank line after the soft return
+    // is, and that is where the paragraph mark belongs.
+    line.lastOfParagraph = unit >= p.units.size() && !build.consumedSoftBreak;
+    line.softBreak = build.consumedSoftBreak;
     line.hyphenated = hyphenated;
 
     // Trailing spaces belong to this line but are not part of its measured
@@ -889,10 +938,10 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
     // alignment is the force-justify one.
     // The last line of a paragraph is left ragged — that is what justified
     // text means — unless the alignment is the force-justify one. A line that
-    // ends on an explicit break is a last line too.
+    // ends on an explicit break, or on a soft return, is a last line too.
     const bool justify = p.para.align == Align::JustifyAll
         || (p.para.align == Align::Justify && !line.lastOfParagraph
-            && build.consumedBreak.isNull());
+            && build.consumedBreak.isNull() && !build.consumedSoftBreak);
     double extraPerSpace = 0;
     if (justify && lastInk >= 0) {
         int gaps = 0;
@@ -1129,10 +1178,14 @@ Result Flow::run(const QVector<FrameBox> &frames)
                             break;
                         }
 
-                        // Place it. A line holding nothing but an explicit
-                        // break is dropped: the break moves the text on, it
-                        // does not take a line of its own.
-                        if (!line.items.isEmpty() || empty) {
+                        // Place it. A line holding nothing but a column, frame
+                        // or page break is dropped: that break moves the text
+                        // on, it does not take a line of its own. A line
+                        // holding nothing but a soft return is a blank line
+                        // and stays, which is the difference between the two.
+                        const bool breakOnly =
+                            line.items.isEmpty() && !build.consumedBreak.isNull();
+                        if (!breakOnly) {
                             for (Item &item : line.items) {
                                 if (item.anchoredObject.isEmpty())
                                     continue;
@@ -1178,16 +1231,20 @@ Result Flow::run(const QVector<FrameBox> &frames)
                             break;
                         }
                         if (build.nextUnit == m_unit && build.nextOffset == m_offset) {
-                            // Guard against a line that consumed nothing. It
-                            // cannot happen with the rules above, and if it
-                            // ever does the publication should not hang.
+                            // A line that consumed nothing. The blank line
+                            // after a paragraph's closing soft return is one
+                            // on purpose, and it has been placed above; any
+                            // other would be a bug, and the publication
+                            // should not hang on it either way.
                             done = true;
                             break;
                         }
                         m_unit = build.nextUnit;
                         m_offset = build.nextOffset;
 
-                        if (m_unit >= p.units.size()) {
+                        // The text is used up — unless it ended on a soft
+                        // return, which asks for one more, blank, line.
+                        if (m_unit >= p.units.size() && !build.consumedSoftBreak) {
                             done = true;
                             break;
                         }
