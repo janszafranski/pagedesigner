@@ -3,7 +3,8 @@
 # it, without putting anything on a screen he is looking at.
 #
 #   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config]
-#                             [--click X,Y] [--cases] [--suite NAME] [-- ARG...]
+#                             [--mode light|dark|auto] [--click X,Y] [--cases]
+#                             [--suite NAME] [-- ARG...]
 #
 #   --bin PATH     which binary to photograph. Default: the INSTALLED one in
 #                  the session's bin directory — the point of this script is
@@ -18,6 +19,20 @@
 #                  saved geometry — the only reason the window can land on his
 #                  monitor — and keeps the kill at the end of this script out
 #                  of his own files. See below.
+#   --mode M       which Appearance arm to photograph — `light`, `dark` or
+#                  `auto` (View ▸ Appearance ▸ Follow desktop). Sets
+#                  `PAGEDESIGNER_THEME`, which `DesktopTheme::mode()` reads
+#                  before anything else and which calls
+#                  `SuiteTheme::pinForThisRun()`, so the launch cannot write
+#                  its arm back to `~/.local/share/justapps/theme.json` —
+#                  the one file seven other applications read. Without this
+#                  the only way to a non-default arm was `--click` on the bar
+#                  toggle, and that is not reliable: the window's width varies
+#                  between launches, so a fixed coordinate misses, and a miss
+#                  produces a shot that looks fine and is of the arm you
+#                  already had. Two JAN-773 attempts to reach Light that way
+#                  both failed and the Light shot was written off as
+#                  untakeable (JAN-860).
 #   --click X,Y    click the left button at X,Y in the WINDOW's own coordinates
 #                  before shooting; repeatable, applied in order. Added on
 #                  JAN-504, which asks for a shot of a Studio block moved to
@@ -106,6 +121,8 @@ OUT=""
 CFG=""
 SAFE_CFG=""
 SUITE=""
+MODE=""
+MODE_GIVEN=""
 CASES=()
 ARGS=()
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -122,6 +139,7 @@ while [ $# -gt 0 ]; do
         --config) CFG="$2"; shift 2 ;;
         --safe-config) SAFE_CFG=1; shift ;;
         --bin)    BIN="$2"; shift 2 ;;
+        --mode)   MODE="$2"; MODE_GIVEN=1; shift 2 ;;
         --click)  CLICKS+=("$2"); shift 2 ;;
         --cases)  SUITE="$here/build/app/tests/tst_window"
                   CASES=(aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
@@ -129,11 +147,26 @@ while [ $# -gt 0 ]; do
                   shift ;;
         --suite)  SUITE="$here/build/app/tests/$2"; CASES=(); shift 2 ;;
         --)       shift; ARGS=("$@"); break ;;
-        -h|--help) sed -n '2,46p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,61p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) OUT="$1"; shift ;;
     esac
 done
-[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--click X,Y] [--cases] [--suite NAME] [-- ARG...]" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--mode light|dark|auto] [--click X,Y] [--cases] [--suite NAME] [-- ARG...]" >&2; exit 2; }
+# Spelled out rather than passed through: `DesktopTheme::mode()` accepts only
+# the three `modeKey` spellings and falls back to the file for anything else, so
+# a typo here would silently photograph whichever arm the collection was already
+# in and the shot would look exactly as expected.
+#
+# An EMPTY --mode is refused too, which is why the flag being given is tracked
+# apart from its value. `--mode "$arm"` with `arm` unset is the one call that
+# both asks for an arm and names none, and letting it mean "his own choice"
+# would be the silent wrong answer this check exists to stop.
+if [ -n "$MODE_GIVEN" ]; then
+    case "$MODE" in
+        light|dark|auto) ;;
+        *) echo "--mode takes light, dark or auto, not '$MODE'" >&2; exit 2 ;;
+    esac
+fi
 [ -x "$BIN" ] || { echo "no such binary: $BIN" >&2; exit 2; }
 command -v grim >/dev/null || { echo "grim is not installed; no way to capture the output" >&2; exit 2; }
 if [ ${#CLICKS[@]} -gt 0 ]; then
@@ -364,13 +397,19 @@ fi
 # it because QT_FORCE_STDERR_LOGGING is exported at the top of the file — on its
 # own it collects an empty file. Do not drop one without the other.
 echo "=== app log: $OUT.log"
-echo "=== $BIN${ARGS[0]+ }${ARGS[*]-}, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}"
+echo "=== $BIN${ARGS[0]+ }${ARGS[*]-}, HOME=$XDGS_HOME, XDG_CONFIG_HOME=${CFG:-$XDGS_CONFIG_HOME}${MODE:+, Appearance=$MODE}"
 cp -f "$XDGS_DATA_HOME/justapps/theme.json" "$SHOT_TMP/theme.json" 2>/dev/null || true
+# PAGEDESIGNER_THEME appears only when --mode asked for an arm. Setting it
+# unconditionally — to "auto", say — would be a different photograph, because it
+# PINS: it would outrank the theme.json copied above instead of letting his own
+# choice resolve, and every shot would be of Follow desktop whatever the
+# collection says.
 env HOME="$XDGS_HOME" \
     XDG_CONFIG_HOME="${CFG:-$XDGS_CONFIG_HOME}" \
     XDG_DATA_HOME="${DATA:-$XDGS_DATA_HOME}" \
     XDG_STATE_HOME="$XDGS_STATE_HOME" \
     JUSTA_THEME_FILE="$SHOT_TMP/theme.json" \
+    ${MODE:+PAGEDESIGNER_THEME=$MODE} \
     QT_QPA_PLATFORM=wayland "$BIN" "${ARGS[@]}" >"$OUT.log" 2>&1 &
 APP_PID=$!
 # Waiting on OUR window and not on the count, so that a window Jan already has
