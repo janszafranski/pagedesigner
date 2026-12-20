@@ -217,7 +217,18 @@ bool CanvasView::viewOption(const QString &name) const
 
 void CanvasView::setViewOption(const QString &name, bool on)
 {
-    if (!m_viewOptions.contains(name) || m_viewOptions.value(name) == on)
+    // A name this canvas does not hold is a caller bug, not a no-op worth
+    // keeping quiet about: the view options and the View menu's ids are one
+    // `snap-to.` apart, and a silent return let the Options dialog's
+    // dynamic-guides preference do nothing for as long as it existed
+    // (JAN-880). Said the way connectViewOptions() says it for a missing menu
+    // item, and with qWarning rather than Q_ASSERT so the build people run is
+    // the one that says it.
+    if (!m_viewOptions.contains(name)) {
+        qWarning("no canvas view option \"%s\"", qPrintable(name));
+        return;
+    }
+    if (m_viewOptions.value(name) == on)
         return;
     m_viewOptions.insert(name, on);
     applyCursor();
