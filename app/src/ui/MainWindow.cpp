@@ -1548,6 +1548,14 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         if (label == QLatin1String("Insert Field")) {
             return button([this] { insertField(Doc::Field::PageNumber); });
         }
+        if (label == QLatin1String("Insert Note")) {
+            // The split's default half, which is the one a reader of §9.12
+            // reaches for: a footnote. The arrow's other two items are the
+            // same two menu actions, so there is one behaviour and not three.
+            if (!caret)
+                return false;
+            return button([this] { insertNote(false); });
+        }
     }
 
     // --- §9.11, the Frame Text bar ---

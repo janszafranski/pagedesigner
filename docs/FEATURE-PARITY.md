@@ -66,7 +66,7 @@ or the running model — `ctest` fails if one stops being true.
 > (§7), the context toolbar for all 35 tool and selection states (§8–§10),
 > the 22 Studio panels and the docking rules (§11–§12), and the status and
 > hint bars (§13). `docs/DESIGN-TOKENS.md` holds the metrics it is stated in
-> and `docs/ICONS.md` the icon set it names (412: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**, and `panel-story` with `act-open-in-story-editor` for §14.5's Story Editor and its panel, JAN-683).
+> and `docs/ICONS.md` the icon set it names (413: 402 came with section **M**'s four Publications-toolbar icons, `act-pick-from-screen` with the eyedropper of audit gap **G6**, `pic-edit-in-paintcanvas` with the round trip of audit gap **G8**, `panel-story` with `act-open-in-story-editor` for §14.5's Story Editor and its panel, JAN-683, and `text-insert-note` with §9.12's Insert Note for §14.43's footnotes, JAN-701).
 >
 > **The spec is the thing you build against, not evidence that it is built.**
 > A box below is ticked only where the behaviour works in the running window,
@@ -527,6 +527,49 @@ pages, saves, reopens, and compares every line's start and baseline.
       the canvas** before and after, adds an Outer Glow from Format ▸ Filter
       Effects, and reopens the saved file with both still on it.
 - [x] **Text on a path**, with intelligent text fitting
+- [x] **Footnotes and endnotes** — §14.43: a mark at the caret, the note at the
+      foot of the page **the mark lands on**, and it moves with the mark when
+      the text reflows. Numbering continuous, per page or per section; digits,
+      roman, letters or the `*` `†` `‡` `§` `¶` sequence; a separator rule above
+      the note area, which is styled by the `Footnote Text` and `Endnote Text`
+      paragraph styles. Endnotes collect after the story.
+      <br>JAN-701, off the forum register's §1a — *"has still failed to produce
+      a solution for footnotes/endnotes and cannot match the convenience of
+      PagePlus's WritePlus"*, and another user who has run **1,000+ real
+      footnotes** through one project.
+      <br>This is a **layout** feature and not a text-model one, and the hard
+      part is one sentence long: **the height of a column depends on which notes
+      landed in it, and which notes landed in it depends on where the column
+      broke.** So `run()`'s column body is now `Flow::layoutColumn()`, lifted
+      out whole so that a column can be laid *again* with a shorter bottom —
+      lay it, see which marks broke in, reserve their notes, lay it again. It
+      terminates without a guard: the reserve only ever grows, and a taller
+      reserve can only take lines *off* a column, so the mark set shrinks
+      monotonically and is bounded by the note count. Reserving a fixed slab, or
+      room for every note in the story, would both be wrong on the first page
+      that has no notes — and `tst_text::aPageWithNoNotesGivesUpNoRoom` is the
+      assertion that they are not what happens.
+      <br>A note carries **no number**. It carries an identity, a kind and its
+      own paragraphs, and the number is derived by a pass over the flow, because
+      under per-page numbering the number is a function of where the mark landed
+      and a model that stored it would be storing a conclusion it cannot keep
+      true. `Text::noteScopeKey()` is the whole extension point: `PerChapter` is
+      already a value in the enum and answers like Continuous, so the book
+      facility adds a case and not a file-format change.
+      <br>The note's text is a story in miniature laid out by the same
+      `Text::layout()` — real styles, real hyphenation, real line breaking, no
+      second engine and no note-text renderer — and the lines come back as
+      ordinary `Text::Line`s in page coordinates, so `Render::paintLine()` draws
+      them and the canvas, the PDF, the print job, the EPS and the page
+      thumbnail carry notes without any of them knowing notes exist. In the PDF
+      a reference mark is a live link wherever its note is not on the mark's own
+      page.
+      <br>`tst_text::theNoteMovesWithTheMarkWhenTheTextReflows` edits a paragraph
+      *above* a mark and asserts the note changed page, which is the whole
+      feature in one case; `aThousandFootnotesLayOutWithoutAStall` runs the
+      register's own number — **1,000 footnotes over 400 pages in 3.1 s**,
+      numbered 1 to 1,000 with no gap and no repeat, every note on its own
+      mark's page, and no body line inside a strip its notes asked for.
 - [x] Editing on the page: caret, selection, drag-and-drop text, Find and Replace
 - [x] **The Story Editor** (WritePlus) — §14.5: the whole story as flowing text,
       independent of the frames showing it

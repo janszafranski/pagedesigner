@@ -6,11 +6,13 @@
 #include "../text/FindReplace.h"
 #include "../text/Hyphenator.h"
 #include "../text/SpellChecker.h"
+#include "../text/Notes.h"
 #include "../text/TextLayout.h"
 #include "CanvasView.h"
 #include "TextEditor.h"
 #include "TextPanels.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -21,11 +23,13 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -595,6 +599,248 @@ bool baselineGrid(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
     undo->begin();
     publication->setSetup(setup);
     undo->commit(QStringLiteral("Baseline Grid"));
+    undo->breakMerge();
+    return true;
+}
+
+// -------------------------------------------- footnotes and endnotes §14.43 ---
+
+namespace {
+
+/** The numbering half of §14.43, as a group box over @a options. The same
+ *  widget whether it was reached from Insert ▸ Footnote or from the options
+ *  item on its own, because it is the same setting. */
+QGroupBox *numberingGroup(QWidget *parent, Text::NoteOptions *options, bool endnote)
+{
+    auto *group = new QGroupBox(endnote ? QStringLiteral("Endnote numbering")
+                                        : QStringLiteral("Footnote numbering"),
+                               parent);
+    auto *form = new QFormLayout(group);
+
+    auto *scope = new QComboBox(group);
+    scope->setObjectName(QStringLiteral("note:scope"));
+    scope->addItem(QStringLiteral("Continuous"), int(Text::NoteScope::Continuous));
+    scope->addItem(QStringLiteral("Restart every page"), int(Text::NoteScope::PerPage));
+    scope->addItem(QStringLiteral("Restart every section"), int(Text::NoteScope::PerSection));
+    // PerChapter is deliberately not offered: the book facility is a separate
+    // card, and an option that cannot do anything yet is worse than one that is
+    // not there. The *value* exists so that adding the row later is a row.
+    const Text::NoteScope was = endnote ? options->endnoteScope : options->footnoteScope;
+    scope->setCurrentIndex(qMax(0, scope->findData(int(was))));
+    form->addRow(QStringLiteral("Numbering"), scope);
+
+    auto *format = new QComboBox(group);
+    format->setObjectName(QStringLiteral("note:format"));
+    format->addItem(QStringLiteral("1, 2, 3"), int(Text::NoteFormat::Decimal));
+    format->addItem(QStringLiteral("i, ii, iii"), int(Text::NoteFormat::LowerRoman));
+    format->addItem(QStringLiteral("I, II, III"), int(Text::NoteFormat::UpperRoman));
+    format->addItem(QStringLiteral("a, b, c"), int(Text::NoteFormat::LowerAlpha));
+    format->addItem(QStringLiteral("A, B, C"), int(Text::NoteFormat::UpperAlpha));
+    format->addItem(QStringLiteral("*, †, ‡, §, ¶"),
+                    int(Text::NoteFormat::Symbols));
+    const Text::NoteFormat wasFormat = endnote ? options->endnoteFormat : options->footnoteFormat;
+    format->setCurrentIndex(qMax(0, format->findData(int(wasFormat))));
+    form->addRow(QStringLiteral("Format"), format);
+
+    auto *start = new QSpinBox(group);
+    start->setObjectName(QStringLiteral("note:start"));
+    start->setRange(1, 9999);
+    start->setValue(endnote ? options->endnoteStart : options->footnoteStart);
+    form->addRow(QStringLiteral("Start at"), start);
+
+    auto *rule = new QCheckBox(QStringLiteral("Rule above the notes"), group);
+    rule->setObjectName(QStringLiteral("note:rule"));
+    rule->setChecked(!qFuzzyIsNull(options->separatorLength)
+                     && options->separatorThickness > 0);
+    form->addRow(QString(), rule);
+
+    auto *length = points(group, 0, 2000, qMax(0.0, options->separatorLength));
+    length->setObjectName(QStringLiteral("note:rule-length"));
+    length->setSpecialValueText(QStringLiteral("the column width"));
+    form->addRow(QStringLiteral("Rule length"), length);
+    auto *thickness = points(group, 0.1, 12, qMax(0.1, options->separatorThickness));
+    thickness->setObjectName(QStringLiteral("note:rule-thickness"));
+    form->addRow(QStringLiteral("Rule weight"), thickness);
+    QObject::connect(rule, &QCheckBox::toggled, length, &QWidget::setEnabled);
+    QObject::connect(rule, &QCheckBox::toggled, thickness, &QWidget::setEnabled);
+    length->setEnabled(rule->isChecked());
+    thickness->setEnabled(rule->isChecked());
+
+    auto *above = points(group, 0, 200, options->separatorSpaceAbove);
+    above->setObjectName(QStringLiteral("note:space-above"));
+    form->addRow(QStringLiteral("Space above"), above);
+
+    // The read-back, as an action on the group rather than a pile of
+    // out-parameters: the caller wants one call and one answer, and the
+    // window's own Ok is the only thing that triggers it.
+    auto *apply = new QAction(group);
+    apply->setObjectName(QStringLiteral("note:apply"));
+    QObject::connect(apply, &QAction::triggered, group,
+                     [options, endnote, scope, format, start, rule, length, thickness, above] {
+                         const auto chosenScope =
+                             Text::NoteScope(scope->currentData().toInt());
+                         const auto chosenFormat =
+                             Text::NoteFormat(format->currentData().toInt());
+                         if (endnote) {
+                             options->endnoteScope = chosenScope;
+                             options->endnoteFormat = chosenFormat;
+                             options->endnoteStart = start->value();
+                         } else {
+                             options->footnoteScope = chosenScope;
+                             options->footnoteFormat = chosenFormat;
+                             options->footnoteStart = start->value();
+                         }
+                         // A length of 0 in the box means "the column width",
+                         // which the model says with a negative number so that
+                         // zero can go on meaning "no rule at all".
+                         options->separatorLength = !rule->isChecked() ? 0.0
+                             : (qFuzzyIsNull(length->value()) ? -1.0 : length->value());
+                         options->separatorThickness = thickness->value();
+                         options->separatorSpaceAbove = above->value();
+                     });
+    return group;
+}
+
+/** @a text as paragraphs, one per line, in the note's own style. */
+QVector<Text::Paragraph> noteParagraphs(const QString &text, const QString &style)
+{
+    QVector<Text::Paragraph> out;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        Text::Paragraph paragraph;
+        paragraph.text = line;
+        paragraph.style = style;
+        paragraph.normalise();
+        out.append(paragraph);
+    }
+    if (out.isEmpty())
+        out.append(Text::Paragraph());
+    return out;
+}
+
+QString noteText(const Text::Note &note)
+{
+    QStringList lines;
+    for (const Text::Paragraph &paragraph : note.paragraphs)
+        lines << paragraph.text;
+    return lines.join(QLatin1Char('\n'));
+}
+
+} // namespace
+
+bool note(QWidget *parent, CanvasView *canvas, bool endnote, const QString &noteId)
+{
+    TextEditor *editor = canvas ? canvas->textEditor() : nullptr;
+    Doc::Publication *publication = canvas ? canvas->publication() : nullptr;
+    Doc::UndoStack *undo = canvas ? canvas->undoStack() : nullptr;
+    if (!publication || !undo || !editor || !editor->isActive())
+        return false;
+    const Text::Story *story = publication->story(editor->storyId());
+    if (!story)
+        return false;
+
+    const Text::Note *existing = noteId.isEmpty() ? nullptr : story->note(noteId);
+    if (!noteId.isEmpty() && !existing)
+        return false;
+    const bool isEndnote = existing ? existing->kind == Text::NoteKind::Endnote : endnote;
+
+    QDialog *dialog = makeDialog(parent,
+                                 isEndnote ? QStringLiteral("Endnote")
+                                           : QStringLiteral("Footnote"),
+                                 QStringLiteral("dialog:note"));
+    auto *layout = new QVBoxLayout(dialog);
+
+    auto *label = new QLabel(existing
+                                 ? QStringLiteral("The note's text. Its number is worked out "
+                                                  "from where the mark lands.")
+                                 : QStringLiteral("The note's text. A reference mark goes in "
+                                                  "at the caret, and the note goes at the "
+                                                  "foot of the page that mark lands on."),
+                             dialog);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+
+    auto *text = new QPlainTextEdit(dialog);
+    text->setObjectName(QStringLiteral("note:text"));
+    text->setPlainText(existing ? noteText(*existing) : QString());
+    text->setMinimumHeight(90);
+    layout->addWidget(text);
+
+    Doc::PageSetup setup = publication->setup();
+    layout->addWidget(numberingGroup(dialog, &setup.notes, isEndnote));
+    layout->addWidget(buttons(dialog));
+    text->setFocus();
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    const QString written = text->toPlainText();
+    if (accepted) {
+        if (QAction *apply = dialog->findChild<QAction *>(QStringLiteral("note:apply")))
+            apply->trigger();
+    }
+    dialog->deleteLater();
+    if (!accepted)
+        return false;
+
+    // One undo entry for the whole sitting: the note and the numbering it is
+    // numbered by went in together, and undoing half of that would leave a
+    // publication nobody asked for.
+    undo->begin();
+    if (setup.notes != publication->setup().notes)
+        publication->setSetup(setup);
+    const QString style = isEndnote ? QStringLiteral("Endnote Text")
+                                    : QStringLiteral("Footnote Text");
+    if (existing)
+        editor->setNoteText(noteId, noteParagraphs(written, style));
+    else
+        editor->insertNote(isEndnote, noteParagraphs(written, style));
+    undo->commit(existing ? QStringLiteral("Edit Note")
+                          : (isEndnote ? QStringLiteral("Insert Endnote")
+                                       : QStringLiteral("Insert Footnote")));
+    undo->breakMerge();
+    return true;
+}
+
+bool noteOptions(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (!publication || !undo)
+        return false;
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Footnote and Endnote Options"),
+                                 QStringLiteral("dialog:note-options"));
+    auto *layout = new QVBoxLayout(dialog);
+    Doc::PageSetup setup = publication->setup();
+    layout->addWidget(numberingGroup(dialog, &setup.notes, false));
+    QGroupBox *endGroup = numberingGroup(dialog, &setup.notes, true);
+    // The separator belongs to the page and not to one kind of note, so the
+    // endnote half of the window does not ask about it twice.
+    for (const char *name : {"note:rule", "note:rule-length", "note:rule-thickness",
+                             "note:space-above"}) {
+        if (QWidget *widget = endGroup->findChild<QWidget *>(QLatin1String(name)))
+            widget->setVisible(false);
+        if (auto *form = qobject_cast<QFormLayout *>(endGroup->layout())) {
+            if (QWidget *widget = endGroup->findChild<QWidget *>(QLatin1String(name))) {
+                if (QWidget *label = form->labelForField(widget))
+                    label->setVisible(false);
+            }
+        }
+    }
+    layout->addWidget(endGroup);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    if (accepted) {
+        // The footnote group first, then the endnote group: the second writes
+        // only the endnote fields, so the order does not matter, and saying so
+        // is cheaper than making it matter.
+        for (QAction *apply : dialog->findChildren<QAction *>(QStringLiteral("note:apply")))
+            apply->trigger();
+    }
+    dialog->deleteLater();
+    if (!accepted || setup.notes == publication->setup().notes)
+        return false;
+
+    undo->begin();
+    publication->setSetup(setup);
+    undo->commit(QStringLiteral("Footnote and Endnote Options"));
     undo->breakMerge();
     return true;
 }

@@ -70,6 +70,22 @@ bool findAndReplace(QWidget *parent, CanvasView *canvas);
 /** Text ▸ Word Count… */
 void wordCount(QWidget *parent, CanvasView *canvas);
 
+/** §14.43 Footnotes and Endnotes: the note's own text, and the publication's
+ *  numbering.
+ *
+ *  One window for both halves, because they are one question a person asks
+ *  once: writing the note and deciding whether the numbering restarts on every
+ *  page are the same sitting. @a noteId empty inserts a new note at the caret;
+ *  naming one edits it.
+ *
+ *  `endnote` rather than a `Text::NoteKind` so that this header does not have
+ *  to know what a note is — every other entry here takes a publication, a
+ *  canvas and plain types, and this one is not the exception. */
+bool note(QWidget *parent, CanvasView *canvas, bool endnote, const QString &noteId = {});
+/** The numbering and the separator on their own — Insert ▸ Footnote and
+ *  Endnote Options…, for a publication whose notes are already written. */
+bool noteOptions(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
 /** Text ▸ Anchor Properties… */
 bool anchorProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
                       const QString &objectId);

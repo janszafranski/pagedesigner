@@ -731,6 +731,9 @@
     "insert.anchor": "Mark this spot so links and references can point at it",
     "insert.asset": "Pick something from the asset browser and place it",
     "insert.column-break": "Push the text that follows into the next column",
+    "insert.footnote": "Put a note at the foot of the page this spot lands on; it moves with the mark",
+    "insert.endnote": "Put a note at the end of the document, numbered with the rest",
+    "insert.footnote-and-endnote-options": "How notes are numbered, and the rule drawn above them",
     "insert.cross-reference": "Refer to another page or heading, with the number kept up to date",
     "insert.date-and-time": "Put the date or the time here, fixed or kept up to date",
     "insert.frame-break": "Push the text that follows into the next linked frame",
@@ -873,7 +876,6 @@
     "window.open-publications": "Bring one of the open publications to the front",
     "window.tile-horizontally": "Lay the open windows out one above another",
     "window.tile-vertically": "Lay the open windows out side by side",
-
     "$offBar": "JAN-770: the menus that are **not** on §4's bar — §5's and §9's toolbar dropdowns, and §11.3's right-click. Keyed \"<owner> ▸ <item>\" rather than by a specification id because these items have no id: they are not in the menu tree, so makeAction() never saw them and m_actions does not hold them. The owner is the specification label of the control the menu hangs off, which is the one name they do have and the one a reader names them by. Items whose label is the control's *value* — a border pattern, a legend position, a warp envelope, an event type — compose their sentence at the build site instead, because a row each would be a second copy of a Values cell. Items lifted off the menu bar (Crop ▸ Crop to Shape, the five Multi-page View items) arrive with their own row and want none here.",
     "panel:pages:pageProperties": "Rename this page, and set what it carries over from its master",
     "Fill ▸ Fill…": "Open the full fill settings — solid, gradient, bitmap and the colour itself",

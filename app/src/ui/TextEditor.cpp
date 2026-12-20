@@ -367,6 +367,73 @@ void TextEditor::insertText(const QString &text)
         QStringLiteral("Type Text"), QStringLiteral("type:") + m_storyId);
 }
 
+QString TextEditor::insertNote(bool endnote, const QVector<Text::Paragraph> &paragraphs)
+{
+    if (!isActive())
+        return QString();
+    const Text::Story *current = story();
+    if (!current)
+        return QString();
+
+    Text::Note note;
+    note.id = current->nextNoteId();
+    note.kind = endnote ? Text::NoteKind::Endnote : Text::NoteKind::Footnote;
+    note.paragraphs = paragraphs;
+    if (note.paragraphs.isEmpty())
+        note.paragraphs.append(Text::Paragraph());
+
+    const Text::Range range = selection();
+    edit(
+        [&](Text::Story &story) {
+            // A selection is replaced, as every other insertion replaces one:
+            // the mark goes where the text the user was pointing at was.
+            Text::Caret at = range.isEmpty() ? story.clamp(range.from) : story.remove(range);
+            return story.insertNote(at, note);
+        },
+        endnote ? QStringLiteral("Insert Endnote") : QStringLiteral("Insert Footnote"));
+    return note.id;
+}
+
+bool TextEditor::setNoteText(const QString &noteId, const QVector<Text::Paragraph> &paragraphs)
+{
+    const Text::Story *current = story();
+    if (!current || !current->note(noteId))
+        return false;
+    Text::Note note = *current->note(noteId);
+    note.paragraphs = paragraphs;
+    if (note.paragraphs.isEmpty())
+        note.paragraphs.append(Text::Paragraph());
+    const Text::Caret where = m_caret;
+    edit([&](Text::Story &story) {
+            story.setNote(note);
+            return story.clamp(where);
+        },
+        QStringLiteral("Edit Note"));
+    return true;
+}
+
+QString TextEditor::noteAtCaret() const
+{
+    const Text::Story *current = story();
+    if (!current || current->notes.isEmpty())
+        return QString();
+    const Text::Caret at = current->clamp(m_caret);
+    const Text::Paragraph &paragraph = current->paragraphs.at(at.paragraph);
+    // The character the caret is on, and the one before it: a caret typed
+    // straight after a mark is "on" that mark as far as Edit Note is
+    // concerned, which is the same rule Ctrl+B follows for bold.
+    for (const int offset : {at.offset, at.offset - 1}) {
+        if (offset < 0 || offset >= paragraph.length())
+            continue;
+        if (paragraph.text.at(offset) != Text::noteMark())
+            continue;
+        const Text::CharFormat format = paragraph.formatAt(offset);
+        if (format.noteId && current->note(*format.noteId))
+            return *format.noteId;
+    }
+    return QString();
+}
+
 void TextEditor::insertSpecial(QChar character)
 {
     insertText(QString(character));

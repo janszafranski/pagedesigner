@@ -162,6 +162,7 @@
   {"name": "text-reapply-style", "category": "text", "label": "Reapply Style", "hint": "Clear local overrides back to the named style, not to Normal."},
   {"name": "text-spell-check", "category": "text", "label": "Spell Check", "hint": "Check the spelling."},
   {"name": "text-insert-field", "category": "text", "label": "Insert Field", "hint": "Insert a page number, a date, a user detail or a variable."},
+  {"name": "text-insert-note", "category": "text", "label": "Insert Note", "hint": "Insert a footnote or an endnote at the caret."},
   {"name": "text-path-text", "category": "text", "label": "Path Text", "hint": "Run the text along a path."},
   {"name": "text-path-none", "category": "text", "label": "Path - None", "hint": "Remove the path and leave the text straight."},
   {"name": "text-flip-path", "category": "text", "label": "Flip Path", "hint": "Move the text to the other side of the path."},
