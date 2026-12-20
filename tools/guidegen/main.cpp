@@ -857,7 +857,10 @@ int main(int argc, char *argv[])
     for (const QString &route : QStringList{
              QStringLiteral("<b>Open</b> — what you were working on, and Browse for "
                             "anything else. A file that has moved is shown and greyed "
-                            "rather than quietly dropped."),
+                            "rather than quietly dropped. <i>From Canva…</i> is here "
+                            "too: it is the same import as <b>File ▸ Import ▸ From "
+                            "Canva…</b>, offered where you arrive rather than only in "
+                            "the menu."),
              QStringLiteral("<b>New Publication</b> — the page before the publication: "
                             "a type, a size from the stock table, and an orientation."),
              QStringLiteral("<b>Templates</b> — the design templates by family and "

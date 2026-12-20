@@ -312,10 +312,11 @@ class AssistantRouteRow : public WindowTest
 
 private Q_SLOTS:
     void theStartupAssistantOffersEveryRoute();
+    void theOpenRouteOffersTheCanvaImport();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(AssistantRouteRow, "assets-assistant/AssistantRouteRow", 1630, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssistantRouteRow, "assets-assistant/AssistantRouteRow", 1630, 3);
 
 void AssistantRouteRow::theStartupAssistantOffersEveryRoute()
 {
@@ -355,6 +356,38 @@ void AssistantRouteRow::theStartupAssistantOffersEveryRoute()
     auto *show = assistant.findChild<QCheckBox *>(QStringLiteral("startupShowOnLaunch"));
     QVERIFY(show);
     QCOMPARE(show->isChecked(), App::preferences().showStartupAssistant);
+}
+
+void AssistantRouteRow::theOpenRouteOffersTheCanvaImport()
+{
+    // JAN-895: Jan asked for an import from Canva "as there already is an
+    // 'export to Canva' option under 'file'" — and there already was an import
+    // too, in the same menu, which he had not found. The menu item is not the
+    // fix; being offered it on the way in is, because that is where somebody
+    // holding a Canva export starts (JAN-896).
+    StartupAssistant assistant(nullptr, {});
+    assistant.showRoute(QStringLiteral("Open"));
+    QCOMPARE(assistant.route(), QStringLiteral("Open"));
+
+    auto *canva =
+        assistant.findChild<QPushButton *>(QStringLiteral("startupImportCanva"));
+    QVERIFY2(canva, "the Open route offers no way in from Canva");
+    QCOMPARE(canva->text(), QStringLiteral("From Canva…"));
+    // Beside the other two ways in, not on a route of its own.
+    QVERIFY(assistant.findChild<QPushButton *>(QStringLiteral("startupOpenRecent")));
+    QVERIFY(assistant.findChild<QPushButton *>(QStringLiteral("startupBrowse")));
+    // Live with no recent publications: it does not read the list.
+    QVERIFY(canva->isEnabled());
+
+    canva->click();
+
+    QCOMPARE(assistant.result(), int(QDialog::Accepted));
+    const StartupAssistant::Choice chosen = assistant.choice();
+    QCOMPARE(chosen.kind, StartupAssistant::Choice::Kind::ImportFromCanva);
+    // And it carries no path. The window's importer asks which file, behind the
+    // one `Out::canvaOpenFilter()`; a path set here would mean a second file
+    // dialog and a second filter to keep in step with it.
+    QVERIFY(chosen.path.isEmpty());
 }
 
 void AssistantRouteRow::theStartupAssistantSearchesNamesSizesAndTemplates()
