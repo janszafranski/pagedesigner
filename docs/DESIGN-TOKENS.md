@@ -382,13 +382,31 @@ the scheme, so a warm wallpaper gets warm joinery.
 
 `--text-on-active` is `--text` in both themes here and is still its own token,
 because `--surface-active` is the one surface a live desktop scheme does not get
-to be a rung of the ladder: `DesktopTheme::overridesFor` fills it with the
-scheme's own `Highlight`, which a wallpaper may hand back saturated and dark on
-a light scheme. The override picks this ink by WCAG contrast against that fill
-(`Flat::inkOn`) rather than off the window, which is JAN-775 — Jan's *"selected
-highlight dark over dark icon"*. In the two static themes above the fill is a
-wash a rung off the panel, so the window's own ink is the right answer and this
-resolves to it byte for byte.
+to be a rung of the ladder. The override picks this ink by WCAG contrast against
+that fill (`Flat::inkOn`) rather than off the window, which is JAN-775 — Jan's
+*"selected highlight dark over dark icon"*. In the two static themes above the
+fill is a wash a rung off the panel, so the window's own ink is the right answer
+and this resolves to it byte for byte.
+
+**And the fill itself is held to the bar it is cut into (JAN-886).** A wallpaper
+may hand back a `Highlight` far darker than its own chrome — Jan's light mode is
+`mirrorPalette`'s turn of catppuccin-mocha and comes out `#252c5d` at L\* 20
+under a toolbar at L\* 87. Knocking a pale glyph out of that is *readable* and is
+still a solid block to look at, because the plate is the large mark and a 16px
+glyph is the small one: measured off the installed binary, the plate was 71% of a
+checked toolbar toggle and the glyph 6% of it. So where the scheme's highlight
+drops more than `Flat::PlateMaxDrop` below `--surface-toolbar`, the override
+fills this token with a *tint* of that highlight instead — walked out from the
+ladder's base until it clears `Flat::DeskMinDL` off both the toolbar and the
+panel, and no further than leaves the window's ink readable on it. `Flat::inkOn`
+then returns the window's own ink with no second branch, which is the shape a
+dark scheme already had: a pale plate carrying a full-ink glyph, inside the
+saturated `--accent` edge `app.qss` draws round a checked control. The rule is
+deliberately one-sided — a light chip in a dark field is lit, a dark block in a
+light field is a hole — and `tst_theme`'s `aCheckedPlateIsNotAHoleInTheBar`,
+`aPlateTheSchemesOwnHighlightCanCarryIsLeftAlone` and
+`aCheckedToolIsAnIconAndNotABlock` hold all three halves of it, the last on the
+pixels of a real window.
 
 ### 3.7 Icon tones (two-tone)
 

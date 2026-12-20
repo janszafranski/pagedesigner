@@ -166,6 +166,39 @@ constexpr int DeskMaxSteps = 4;
  *  which is pinned near the paper by DeskMinDL — does not have to. */
 constexpr double SeamMinDL = 24.0;
 
+/** How far *below* the bar it is cut into a checked plate may sit (JAN-886).
+ *
+ *  `SeamMinDL`, and the argument is the seam's own: that is how far the window
+ *  goes from its chrome to draw the darkest mark it draws at all. A plate
+ *  darker than the window's own joinery has left the chrome's vocabulary — it is
+ *  no longer a *lift* of the bar it sits in but a hole cut through it, and at a
+ *  16px glyph a hole reads as a solid block whatever is knocked out of it. Jan's
+ *  own light window had the plate **67 L\* below** the bar and the warm light
+ *  fixture has it 45 below; a plate tinted to clear `DeskMinDL` off that bar
+ *  lands at 10–12, so this sits with roughly a factor of two either side of it
+ *  rather than being fitted to the fix.
+ *
+ *  Note the two figures are in the same direction and must not be confused: a
+ *  plate has to be **at least** `DeskMinDL` off the bar to read as checked at
+ *  all, and **at most** this far off it to read as a lift. The band between them
+ *  is where a checked control lives.
+ *
+ *  One-sided, and that is the whole of it. The same scheme's dark mode puts its
+ *  plate 59 L\* **above** its bar and reads correctly — JAN-883 measured it and
+ *  Jan accepted it. A light chip in a dark field is lit; a dark block in a light
+ *  field is a hole. There is no symmetric ceiling here because there is no
+ *  symmetric fault, and inventing one would undo the half that works. */
+constexpr double PlateMaxDrop = SeamMinDL;
+
+/** How many tone-steps a tinted plate may take out from the ladder's base.
+ *
+ *  Twice the ladder, which is as far as a *tint* can go and still be one: at
+ *  48% of the way to the accent what is on the control is the accent, and the
+ *  plate is the block again. Both reference schemes clear `DeskMinDL` off the
+ *  two surfaces a checked control actually sits on well inside it — the
+ *  mirrored mocha light window at five steps, the warm light fixture at six. */
+constexpr int PlateMaxSteps = 8;
+
 /** The floor that holds on *every* scheme: how far apart the desk and the seam
  *  drawn across it end up, once SeamMinDL has been spent wherever the headroom
  *  was. Half of it, and it is a floor rather than a target — the number that

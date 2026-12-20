@@ -91,6 +91,17 @@ QColor barPixel(QWidget *window, QMenuBar *bar)
  *  colour this guard knows by heart, because it is the one it is watching for. */
 const QColor darklyBar(0x1d, 0x20, 0x27);
 
+/** The least of a checked control that may be glyph rather than plate.
+ *
+ *  JAN-886's floor, and it is the *absent icon* trip and not a judgement on the
+ *  shape — which of the two marks is the dark one is what says block or icon,
+ *  and `aCheckedToolIsAnIconAndNotABlock` asks that directly. A 16px two-tone
+ *  glyph in a 26px control measures well clear of this on both polarities; the
+ *  thing it catches is a pixmap that failed to load, where the control is one
+ *  flat plate and every ratio in the case is computed off a single antialiased
+ *  pixel at the radius. */
+constexpr double MinGlyphShare = 0.04;
+
 /** The rows of @a band in @a shot that have ink on them, as `[first, last]`.
  *
  *  "Ink" is any pixel far enough from @a background to be a glyph rather than
@@ -209,6 +220,9 @@ private slots:
     void theSelectedFillCarriesInkThatReadsOnIt_data();
     void theSelectedFillCarriesInkThatReadsOnIt();
     void theSelectedInkIsNotPickedByLightness();
+    void aCheckedPlateIsNotAHoleInTheBar_data();
+    void aCheckedPlateIsNotAHoleInTheBar();
+    void aPlateTheSchemesOwnHighlightCanCarryIsLeftAlone();
     void aPillIsAsRoundAsItsBoxGoes();
     void theThreeBuildsShareOneRadiusVocabulary();
     void listsAreOneColourTheirWholeLength();
@@ -1774,8 +1788,17 @@ void TestTheme::theSelectedInkIsNotPickedByLightness()
         // opposite ends of the range and through the same line — which is the
         // point: there is no branch on polarity for either of them to take.
         QCOMPARE(Flat::inkOn(fill, ink, onFill), onFill);
-        QCOMPARE(DesktopTheme::overridesFor(pal).value(QStringLiteral("text-on-active")),
-                 onFill);
+
+        // And through the table, against whatever fill the table settled on.
+        // JAN-886 is why that is no longer the raw `Highlight` on every scheme —
+        // a highlight too dark for the bar it is cut into is replaced by a tint
+        // of itself, and the window's own ink is then what reads on that tint.
+        // The claim this case makes survives the change unaltered, because it
+        // was never about which colour came back: **the ink is measured against
+        // the fill it is drawn on, and never read off the window's polarity.**
+        const QHash<QString, QColor> over = DesktopTheme::overridesFor(pal);
+        QCOMPARE(over.value(QStringLiteral("text-on-active")),
+                 Flat::inkOn(over.value(QStringLiteral("surface-active")), ink, onFill));
     }
 
     // And it measures rather than simply always inverting. A scheme is free to
@@ -1790,6 +1813,176 @@ void TestTheme::theSelectedInkIsNotPickedByLightness()
                          confused.color(QPalette::WindowText),
                          confused.color(QPalette::HighlightedText)),
              QColor(Qt::black));
+}
+
+void TestTheme::aCheckedPlateIsNotAHoleInTheBar_data()
+{
+    QTest::addColumn<QString>("fixtureName");
+    QTest::addColumn<bool>("mirrored");
+
+    // Both fixtures through both arms of the Appearance control, as
+    // `theSelectedFillCarriesInkThatReadsOnIt` does and for the same reason: a
+    // mirrored palette is a different palette and the highlight travels through
+    // the mirror with everything else. **"scheme-dark.json, mirrored" is Jan's
+    // own machine in light mode** — the window he photographed is mocha turned
+    // over, and its `Highlight` comes out `#252c5d` at L* 20.
+    for (const char *name : {"scheme-dark.json", "scheme-light.json"}) {
+        for (const bool mirror : {false, true}) {
+            QTest::newRow(qPrintable(QStringLiteral("%1%2").arg(
+                              QLatin1String(name), mirror ? QStringLiteral(", mirrored")
+                                                          : QString())))
+                << QString::fromLatin1(name) << mirror;
+        }
+    }
+}
+
+void TestTheme::aCheckedPlateIsNotAHoleInTheBar()
+{
+    // JAN-886, the arithmetic half. `aCheckedToolIsAnIconAndNotABlock` is the
+    // picture.
+    //
+    // JAN-775 settled what is drawn *on* the checked fill and left the fill
+    // itself alone, so a scheme whose `Highlight` is far darker than its own
+    // chrome went on painting a saturated plate with a pale glyph knocked out of
+    // it — readable by contrast, and a solid block to look at, because the plate
+    // is the large mark and the glyph is the small one. Jan said so twice in one
+    // day: *"the black boxes in the white tabs is still a problem"*.
+    //
+    // So the fill is held to the bar it is cut into, one-sidedly:
+    // `Flat::PlateMaxDrop` carries why there is no matching ceiling.
+    QFETCH(QString, fixtureName);
+    QFETCH(bool, mirrored);
+    bool ok = false;
+    QPalette pal = DesktopTheme::paletteFromScheme(
+        DesktopTheme::readScheme(fixture(fixtureName)), &ok);
+    QVERIFY(ok);
+    if (mirrored)
+        pal = DesktopTheme::mirrorPalette(pal);
+
+    const QHash<QString, QColor> over = DesktopTheme::overridesFor(pal);
+    const QColor plate = over.value(QStringLiteral("surface-active"));
+    QVERIFY(plate.isValid());
+
+    // The two surfaces a checked control is actually cut into: the main toolbar,
+    // the status bar, the panel mini-toolbars and the tool rail are all
+    // `--surface-toolbar`; a checked push button on a Studio panel is on
+    // `--surface-panel`. Read out of the table rather than recomputed, so the
+    // case is measuring what the window will wear.
+    for (const char *token : {"surface-toolbar", "surface-panel"}) {
+        const QColor bar = over.value(QLatin1String(token));
+        QVERIFY(bar.isValid());
+        const double drop = Flat::lstar(bar) - Flat::lstar(plate);
+        qInfo("%s: plate %s L*%.1f on --%s %s L*%.1f — drop %+.1f",
+              qPrintable(QTest::currentDataTag()), qPrintable(plate.name()),
+              Flat::lstar(plate), token, qPrintable(bar.name()), Flat::lstar(bar), drop);
+        QVERIFY2(drop <= Flat::PlateMaxDrop,
+                 qPrintable(QStringLiteral("the checked plate is %1 at L* %2 and --%3 is "
+                                           "%4 at L* %5 — the plate sits %6 L* *below* the "
+                                           "surface it is cut into, past the %7 L* a lift "
+                                           "may drop (the window's own seam, Flat.h). That "
+                                           "is not a highlight, it is a hole in the bar, "
+                                           "and at a 16px glyph a hole reads as a solid "
+                                           "block whatever is knocked out of it "
+                                           "(JAN-886).")
+                                .arg(plate.name())
+                                .arg(Flat::lstar(plate), 0, 'f', 1)
+                                .arg(QLatin1String(token), bar.name())
+                                .arg(Flat::lstar(bar), 0, 'f', 1)
+                                .arg(drop, 0, 'f', 1)
+                                .arg(Flat::PlateMaxDrop, 0, 'f', 1)));
+    }
+}
+
+void TestTheme::aPlateTheSchemesOwnHighlightCanCarryIsLeftAlone()
+{
+    // The other two halves of JAN-886, and the pair has to be read together:
+    // the rule above is only worth anything if the fixtures still *reproduce*
+    // the fault, and it is only safe if it leaves the arm that already works
+    // untouched. Jan's dark mode is that arm — JAN-883 measured the selected
+    // tool there going to 138px of solid dark ink on a pale plate and he
+    // accepted it — so "do not touch the dark scheme" is asserted here rather
+    // than hoped for.
+    bool ok = false;
+    const QPalette mocha = DesktopTheme::paletteFromScheme(
+        DesktopTheme::readScheme(fixture(QStringLiteral("scheme-dark.json"))), &ok);
+    QVERIFY(ok);
+    const QHash<QString, QColor> dark = DesktopTheme::overridesFor(mocha);
+    // Byte for byte, and `#c2c1ff` named as well as derived: the one thing this
+    // case is for is noticing if a later edit starts tinting both polarities.
+    QCOMPARE(dark.value(QStringLiteral("surface-active")), mocha.color(QPalette::Highlight));
+    QCOMPARE(dark.value(QStringLiteral("surface-active")), QColor(0xc2, 0xc1, 0xff));
+    QCOMPARE(dark.value(QStringLiteral("text-on-active")),
+             mocha.color(QPalette::HighlightedText));
+
+    // And the negative control: on the two palettes that *do* carry the fault,
+    // the raw highlight really is past the floor — so these rows are testing
+    // something — and what replaced it is a tint of that same highlight off the
+    // ladder's base, not a colour this table invented.
+    for (const bool mirrored : {false, true}) {
+        QPalette pal = DesktopTheme::paletteFromScheme(
+            DesktopTheme::readScheme(fixture(mirrored ? QStringLiteral("scheme-dark.json")
+                                                      : QStringLiteral("scheme-light.json"))),
+            &ok);
+        QVERIFY(ok);
+        if (mirrored)
+            pal = DesktopTheme::mirrorPalette(pal);
+
+        const QHash<QString, QColor> over = DesktopTheme::overridesFor(pal);
+        const QColor highlight = pal.color(QPalette::Highlight);
+        const QColor plate = over.value(QStringLiteral("surface-active"));
+        const QColor bar = over.value(QStringLiteral("surface-toolbar"));
+
+        QVERIFY2(Flat::lstar(bar) - Flat::lstar(highlight) > Flat::PlateMaxDrop,
+                 qPrintable(QStringLiteral("%1's own Highlight %2 no longer sits past the "
+                                           "floor under --surface-toolbar %3, so it has "
+                                           "stopped being the fault this guard is for")
+                                .arg(mirrored ? QStringLiteral("mirrored mocha")
+                                              : QStringLiteral("the light fixture"),
+                                     highlight.name(), bar.name())));
+        QVERIFY2(plate != highlight, "the plate was left at the scheme's own Highlight");
+
+        // A tint and not an invention: one of the eight rungs `plateFill` is
+        // allowed to take from the ladder's base toward that highlight.
+        const QColor base = Flat::ladderBase(pal);
+        bool isARung = false;
+        for (int n = 1; n <= Flat::PlateMaxSteps && !isARung; ++n)
+            isARung = Flat::step(base, n, highlight).rgb() == plate.rgb();
+        QVERIFY2(isARung,
+                 qPrintable(QStringLiteral("the plate %1 is not a tone step from the "
+                                           "ladder's base %2 toward the scheme's highlight "
+                                           "%3 — it is a colour this table made up")
+                                .arg(plate.name(), base.name(), highlight.name())));
+
+        // The lower bound of the band `Flat::PlateMaxDrop` describes, and the
+        // reason the tint is a *search* rather than a fixed step: a plate that
+        // clears the hole guard by sitting on the bar is not checked at all.
+        // Both surfaces, because the walk stops at the first rung clearing both.
+        for (const char *token : {"surface-toolbar", "surface-panel"}) {
+            const double apart = Flat::dl(plate, over.value(QLatin1String(token)));
+            QVERIFY2(apart >= Flat::DeskMinDL,
+                     qPrintable(QStringLiteral("the tinted plate %1 is only %2 L* off --%3 "
+                                               "%4 — under the %5 L* that makes a plate "
+                                               "visible, so the control does not read as "
+                                               "checked (JAN-886)")
+                                    .arg(plate.name())
+                                    .arg(apart, 0, 'f', 1)
+                                    .arg(QLatin1String(token),
+                                         over.value(QLatin1String(token)).name())
+                                    .arg(Flat::DeskMinDL, 0, 'f', 1)));
+        }
+
+        // And the consequence the whole card is about: the glyph on it is the
+        // window's own full ink, which is what dark mode already does.
+        QCOMPARE(over.value(QStringLiteral("text-on-active")),
+                 pal.color(QPalette::WindowText));
+        QCOMPARE(over.value(QStringLiteral("icon-base-on-active")),
+                 pal.color(QPalette::WindowText));
+        qInfo("%s: highlight %s -> plate %s, glyph %s at %.2f:1",
+              mirrored ? "mirrored mocha" : "light fixture", qPrintable(highlight.name()),
+              qPrintable(plate.name()),
+              qPrintable(over.value(QStringLiteral("text-on-active")).name()),
+              Flat::contrast(plate, over.value(QStringLiteral("text-on-active"))));
+    }
 }
 
 void TestTheme::aPillIsAsRoundAsItsBoxGoes()
@@ -2368,6 +2561,72 @@ void TestTheme::aCheckedToolIsAnIconAndNotABlock()
                             .arg(QColor(fill).name(), QColor(ink).name())
                             .arg(best, 0, 'f', 2)
                             .arg(Flat::InkMinContrast, 0, 'f', 1)
+                            .arg(out)));
+
+    // ------------------------------------------------------------- JAN-886
+    //
+    // Everything above passed on the window Jan called *"the black boxes in the
+    // white tabs"* — the plate was `#252c5d`, the glyph `#c8beff`, and 7.68:1
+    // between them. A ratio cannot see a block, because a block and an icon
+    // differ in *which of the two marks is the big one*, and both readings are
+    // the same pair of colours.
+    //
+    // So read the whole control rather than the glyph's box, and ask the
+    // question a person's eye asks first: **is the plate the dark thing, or is
+    // the glyph?** In this look a checked control is always a pale plate
+    // carrying dark ink — which is what the dark row has always drawn, and what
+    // the light row now draws too. A dark plate with a pale glyph knocked out of
+    // it is the inverse, and it is the fault, on either polarity.
+    const QRect control(checked->mapTo(&window, QPoint()), checked->size());
+    QVERIFY(shot.rect().contains(control));
+
+    int plateCount = 0;
+    int glyphCount = 0;
+    for (int y = control.top(); y <= control.bottom(); ++y) {
+        for (int x = control.left(); x <= control.right(); ++x) {
+            const QColor px = QColor(shot.pixel(x, y));
+            if (px.rgb() == QColor(fill).rgb())
+                ++plateCount;
+            else if (Flat::contrast(px, QColor(fill)) >= Flat::InkMinContrast)
+                ++glyphCount;
+        }
+    }
+    const double area = control.width() * control.height();
+    QVERIFY(area > 0);
+    qInfo("  the control is %dx%d: plate %s is %.1f%% of it, ink at or past %.1f:1 is "
+          "%.1f%%; plate L* %.1f, glyph L* %.1f",
+          control.width(), control.height(), qPrintable(QColor(fill).name()),
+          100.0 * plateCount / area, Flat::InkMinContrast, 100.0 * glyphCount / area,
+          Flat::lstar(QColor(fill)), Flat::lstar(QColor(ink)));
+
+    QVERIFY2(Flat::lstar(QColor(ink)) < Flat::lstar(QColor(fill)),
+             qPrintable(QStringLiteral("the checked tool's plate is %1 at L* %2 and the "
+                                       "glyph knocked out of it is %3 at L* %4 — the glyph "
+                                       "is the *lighter* mark, so the plate is the dark one "
+                                       "and the control reads as a filled block with a "
+                                       "highlight in it rather than as an icon. A checked "
+                                       "control in this look is a pale plate carrying dark "
+                                       "ink, on both polarities (JAN-886). The shot is at "
+                                       "%5, and the plate is %6% of the control against "
+                                       "the glyph's %7%.")
+                            .arg(QColor(fill).name())
+                            .arg(Flat::lstar(QColor(fill)), 0, 'f', 1)
+                            .arg(QColor(ink).name())
+                            .arg(Flat::lstar(QColor(ink)), 0, 'f', 1)
+                            .arg(out)
+                            .arg(100.0 * plateCount / area, 0, 'f', 1)
+                            .arg(100.0 * glyphCount / area, 0, 'f', 1)));
+
+    // And a floor under the glyph itself, so an icon that stops being drawn at
+    // all cannot pass the test above by default. Deliberately well under what
+    // either row measures — this is the "there is nothing there" trip, not a
+    // second opinion on the shape.
+    QVERIFY2(glyphCount >= int(MinGlyphShare * area),
+             qPrintable(QStringLiteral("only %1% of the checked control carries ink that "
+                                       "reads on its plate, under the %2% floor — there is "
+                                       "no glyph on it to read (JAN-886). The shot is at %3")
+                            .arg(100.0 * glyphCount / area, 0, 'f', 1)
+                            .arg(100.0 * MinGlyphShare, 0, 'f', 1)
                             .arg(out)));
 
     // The one place the knocked-out tones could land somewhere there is no
