@@ -77,3 +77,36 @@ what is wrong and not the code. Point it somewhere with
 checkout moved. `PAGEDESIGNER_ALLOW_SKIPPED_CORPUS=1` is the opt-out for a
 machine that genuinely has no checkout, and it buys a pass over cases that did
 not run — do not reach for it to make a red suite green. docs/FORMATS.md §4.5.
+
+## And a third: an object file this tree will never rebuild
+
+`ninja` rebuilds an object when one of the headers it *recorded* for that object
+changes. An object recorded as `#deps 0 … (VALID)` has no headers recorded at
+all, so every header it includes can change under it for weeks while the tree
+reports itself up to date — and the object goes on being linked.
+
+That is not a tidiness problem, it is **two layouts of one type in one binary**.
+On JAN-878 eight objects under `app/src/doc/` dated 5 December held a
+`Doc::TextStyle` from before `df8180d` added `verticalAlign`, so
+`sizeof(Doc::PageObject)` was 3248 bytes inside their
+`QList<Doc::PageObject>` — the instantiation the linker happened to keep — and
+3256 in the rest of the program. The second object on a page landed eight bytes
+short of where every reader looked for it. `tst_model`, `tst_publish` and
+`tst_window` all took SIGSEGV unwinding the document, which reads precisely like
+a use-after-free in `Publication`'s reorder path. The reorder path was correct.
+Neither the compiler nor the linker can say any of this: the two layouts never
+meet in one translation unit.
+
+```bash
+bash "$SKILLDIR/guarded-build.sh" --cmd ctest --test-dir build -R no-stale-objects
+```
+
+is the question that reaches it, and it is worth asking before believing a
+crash. Two things that follow:
+
+- **Stashing back to a pristine commit does not clear it.** What is stale lives
+  in `build/`, not in git — which is exactly what makes it read as a fault on
+  `main`. Delete the objects the test names and build again; that is what makes
+  `ninja` record the dependencies properly.
+- **`#deps 0 … (STALE)` is fine** and the test ignores it. A stale record is
+  `ninja` about to rebuild that object, which is the mechanism working.
