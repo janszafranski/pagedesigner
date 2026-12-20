@@ -1,5 +1,7 @@
 #include "Tokens.h"
 
+#include "app/Flat.h"
+
 #include <QFile>
 #include <QGuiApplication>
 #include <QHash>
@@ -284,6 +286,49 @@ QStringList metricNames()
     return out;
 }
 
+namespace {
+
+/** `@@pill-<metric>`: `--radius-pill` clamped to half the box `<metric>` names.
+ *
+ *  Not a metric of its own, which is why it is resolved here rather than put in
+ *  the spec as a number. A pill is a *function of the box* — `@@pill-slider-thumb`
+ *  and `@@pill-scroll-rest` are different lengths off the one token — and the
+ *  token itself must never reach Qt, which drops a radius above half the box
+ *  instead of clamping it and so draws a literal 999 as a rectangle (JAN-216).
+ *
+ *  Through `Flat::pill` and not a second copy of the arithmetic: that function
+ *  is the clamp this build already had, it is `flat_pill()` in the Python suite
+ *  and `Tokens::pill()` in GRAPHICartist, and one pill in three builds is what
+ *  `spec/shared-metrics.json` means (JAN-871).
+ *
+ *  `scroll-rest` is the one box that is not a token. The thumb at rest is the
+ *  bar's room less the inset either side of it, which the shared table states
+ *  and checks as a derivation; computing it from the two tokens here is what
+ *  keeps it following `--scrollbar` rather than being a third number to move.
+ */
+bool pillRef(const QString &name, int *out)
+{
+    if (!name.startsWith(QLatin1String("pill-")))
+        return false;
+    const QString box = name.mid(5);
+    int boxPx = 0;
+    if (box == QLatin1String("scroll-rest")) {
+        boxPx = qMax(0, px(QStringLiteral("scrollbar"))
+                            - 2 * px(QStringLiteral("scrollbar-inset")));
+    } else if (g_metrics.contains(box)) {
+        boxPx = px(box);
+    } else {
+        return false;   // reported as an unresolved @@ reference, like any typo
+    }
+    // `Flat::pill` takes the box in the pixels it is laid out in, which is what
+    // `px()` returns — already scaled. Half a scaled box is the scaled half, so
+    // scaling the answer again would square the factor.
+    *out = Flat::pill(boxPx);
+    return true;
+}
+
+} // namespace
+
 QString stylesheet(QString *error)
 {
     QFile f(QStringLiteral(":/app.qss"));
@@ -317,7 +362,9 @@ QString stylesheet(QString *error)
             out += qss.mid(last, m.capturedStart() - last);
             const QString name = m.captured(1);
             if (isMetric) {
-                if (g_metrics.contains(name))
+                if (int r = 0; pillRef(name, &r))
+                    out += QStringLiteral("%1px").arg(r);
+                else if (g_metrics.contains(name))
                     out += QStringLiteral("%1px").arg(px(name));
                 else {
                     unresolved.append(QStringLiteral("@@") + name);
