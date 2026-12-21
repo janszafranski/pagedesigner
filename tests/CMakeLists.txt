@@ -169,9 +169,10 @@ if(PAGEDESIGNER_BUILD_APP)
     add_test(NAME windowless-options
              COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/windowless-options-test.sh
                      ${CMAKE_BINARY_DIR})
-    # Five options that each answer in under a second, so the budget is not
-    # about how long the work takes. It is the second bound under the script's
-    # own `timeout 120`: one of these cases fails by *not returning*, and an
+    # Four options that each answer in under a second, and four real
+    # screenshots at about two seconds each, so the budget is not about how
+    # long the work takes. It is the second bound under the script's own
+    # `timeout 120`: several of these cases fail by *not returning*, and an
     # unbounded hang in a test is how one stuck child stops a whole suite —
     # and, when the suite is run under the machine-wide build lock, every
     # build on the box with it (JAN-474).

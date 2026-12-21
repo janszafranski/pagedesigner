@@ -8,6 +8,7 @@
 #include "app/Options.h"
 #include "app/Session.h"
 #include "app/SuiteTheme.h"
+#include "app/Watchdog.h"
 #include "asset/Assets.h"
 #include "app/DesktopTheme.h"
 #include "asset/Templates.h"
@@ -54,6 +55,21 @@ void identify()
     QGuiApplication::setDesktopFileName(QStringLiteral("pagedesigner"));
 }
 
+/** Whether the command line names @a option, before any parser exists to ask.
+ *
+ *  `--write-icon 48:x` and `--write-icon=48:x` are the same request, and
+ *  QCommandLineParser accepts both — so anything reading argv by hand has to
+ *  accept both as well. */
+bool namesOption(int argc, char *argv[], const char *option)
+{
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray arg(argv[i]);
+        if (arg == option || arg.startsWith(QByteArray(option) + '='))
+            return true;
+    }
+    return false;
+}
+
 /** The options that answer a question rather than open a window, and the one
  *  thing they all needed and did not have: somewhere to draw.
  *
@@ -86,15 +102,10 @@ void platformForWindowlessOptions(int argc, char *argv[])
         "--version", "-v", "--help", "-h", "--help-all",
         "--paths",   "--write-icon", "--screenshot",
     };
-    for (int i = 1; i < argc; ++i) {
-        const QByteArray arg(argv[i]);
-        for (const char *option : kWindowless) {
-            // `--write-icon 48:x` and `--write-icon=48:x` are the same
-            // request, and QCommandLineParser accepts both.
-            if (arg == option || arg.startsWith(QByteArray(option) + '=')) {
-                qputenv("QT_QPA_PLATFORM", "offscreen");
-                return;
-            }
+    for (const char *option : kWindowless) {
+        if (namesOption(argc, argv, option)) {
+            qputenv("QT_QPA_PLATFORM", "offscreen");
+            return;
         }
     }
 }
@@ -121,6 +132,15 @@ int main(int argc, char *argv[])
 {
     // Before QApplication, because QApplication is what aborts.
     platformForWindowlessOptions(argc, argv);
+
+    // And before it as well, for the opposite failure: the deadline on the one
+    // mode that opens a window and promises to come back. Armed from argv
+    // rather than from the parser below because a QApplication constructor is
+    // itself something that has failed to return on this machine, and a
+    // deadline the parser arms is a deadline that never starts.
+    // app/src/app/Watchdog.h has the measurement.
+    if (namesOption(argc, argv, "--screenshot"))
+        App::Watchdog::arm("--screenshot");
 
     QApplication app(argc, argv);
     identify();
@@ -163,7 +183,9 @@ int main(int argc, char *argv[])
         QStringLiteral("screenshot"),
         QStringLiteral("Write a PNG of <surface> to <path>, given as "
                        "<surface>:<path>. Surfaces: window, startup, assets, gallery, "
-                       "howto, publications."),
+                       "howto, publications. Gives up after "
+                       "$PAGEDESIGNER_SCREENSHOT_TIMEOUT seconds (default 300) rather "
+                       "than waiting for ever."),
         QStringLiteral("surface:path"));
     parser.addOption(shotOption);
     parser.process(app);
