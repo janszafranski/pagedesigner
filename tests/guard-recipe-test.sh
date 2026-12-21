@@ -27,9 +27,11 @@
 # outside the repository and may not be on the machine at all, and what went
 # wrong was never the wrapper but the sentence describing it.
 #
-# Only **fenced code blocks** are checked in Markdown. Prose that quotes the
-# broken form in order to warn against it — CLAUDE.md and README.md both do —
-# is the point of this test, not a violation of it.
+# What is checked is the *command a reader copies*: fenced code blocks in
+# Markdown, and everything in a script that is not a comment. Text that quotes
+# the broken form in order to warn against it is the point of this test and not
+# a violation of it — CLAUDE.md and README.md both do, and so does the `DO NOT`
+# example above, which is how this test first failed its own suite.
 #
 # Run as:  bash tests/guard-recipe-test.sh <repository root>
 set -euo pipefail
@@ -55,7 +57,7 @@ for f in "${FILES[@]}"; do
     [ -r "$f" ] || continue
     case "$f" in
         *.md) fenced=0 ;;   # Markdown: only what is inside ``` … ```
-        *)    fenced=1 ;;   # a script is copyable all the way down
+        *)    fenced=1 ;;   # a script: everything but its comments
     esac
     n=0
     while IFS= read -r line; do
@@ -64,6 +66,9 @@ for f in "${FILES[@]}"; do
             *.md) case "$line" in '```'*) fenced=$((1 - fenced)); continue ;; esac ;;
         esac
         [ "$fenced" -eq 1 ] || continue
+        # A comment is prose, the same as Markdown outside a fence — and the
+        # only reason this test can document the form it rejects.
+        case "${line#"${line%%[![:space:]]*}"}" in '#'*) continue ;; esac
 
         # A variable holding `bash <path>` instead of the path alone.
         if [[ $line =~ $COMMAND_IN_VARIABLE ]]; then
