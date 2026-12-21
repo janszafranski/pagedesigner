@@ -1,7 +1,7 @@
 name: Hints
 
-# Builds app/tests/tst_window and tests/tst_spec and runs the hint cases out of
-# them.
+# Builds the tree and runs the suites, the lints and the hint cases out of
+# app/tests/tst_window.
 #
 # This is the half of JAN-726 that was missing, and the same hole JAN-765 and
 # JAN-842 closed on the collection: the guardrails were written, registered
@@ -51,9 +51,80 @@ name: Hints
 # reaches the board instead of one terminal.
 #
 # ---------------------------------------------------------------------------
+# What this job used to be able to see, and what it could not (JAN-888, JAN-915)
+#
+# Until 21 December this job built `tst_window` and `tst_spec`, ran three lints
+# and six named hint cases, and nothing else -- and two thirds of that was
+# unable to fail. Both halves were measured rather than argued, on throwaway
+# branches dispatched at this workflow:
+#
+#   * `jan888-probe-vacuous-gate`, run 50752078212, carried three deliberately
+#     stale generated artefacts -- `spec/ui-spec.json` with its `scale` key
+#     replaced, `assets/icons/index.json` with an icon's label replaced, and a
+#     marker injected into `docs/guide/manual.html`. **The job passed, every
+#     step green, in 1m52s.**
+#
+#     For the icons and the spec the reason is in the log, two lines above the
+#     lints that were supposed to catch them:
+#
+#       [25/205] icongen: generating the icon set from the geometry table
+#       [26/205] specgen: generating spec/ui-spec.json and spec/tokens.json
+#       ...
+#       1/3 Test #24: icons-lint ....  Passed  0.06 sec
+#       2/3 Test #25: spec-lint  ....  Passed  0.27 sec
+#
+#     Both generators write into the *source* tree, and `pagedesigner-core`
+#     depends on them, so building anything at all regenerates the artefacts the
+#     lints then read. `icongen --check` compared the file icongen had written
+#     thirty seconds earlier against itself. `spec-json` goes with them:
+#     `tst_spec` reads `spec/ui-spec.json` out of the source tree too.
+#
+#     So `git status --porcelain` over the generated paths after the build,
+#     below, and not the lints, is what makes a stale icon set or a stale spec
+#     red here. It is the one form of the question the overwrite cannot answer
+#     for itself -- the generators have run, so the tree has to be clean.
+#
+#     The lints still run, because they are not the same question: they check
+#     that what the generators produce is *internally* well formed, which is
+#     worth having and is all they were ever able to say in this environment.
+#
+#   * `docs/guide/` was the other half, and the simpler one: `guides-lint`,
+#     `guides-portable` and `guides-populated` are the only things in the tree
+#     that compare `manual.html`, `manual.pdf`, `quickstart.html` and
+#     `quickstart.pdf` against what `guidegen` would write, and no step asked
+#     them. Measured on JAN-804: a one-cell edit to docs/UI-SPEC.md §2 landed
+#     with the guide not regenerated, `ctest` on Jan's box went 34/38, and three
+#     of the four failures were tests this job does not run.
+#
+#     These three are the opposite case to the lints and must stay that way.
+#     `guides` is deliberately not in ALL (app/CMakeLists.txt), so nothing on
+#     the runner overwrites `docs/guide/` and `guidegen --check` is comparing
+#     the committed bytes. Do not add `--target guides` to the build step: that
+#     would make these three vacuous in exactly the way the spec lint was.
+#
+#     What runs here is `guides-html`, which is the half of them that is not a
+#     measurement of the fonts. The `-E` list below says why, at length, and
+#     what it costs.
+#
+#   * `tst_window` ran six cases out of 199 (JAN-915). The job's `name:` is the
+#     required context, so the gate was green whenever those six were, whatever
+#     the rest of the tree did -- and JAN-868 measured three tests red on clean
+#     `origin/main` while every `Hints` run over that period reported success.
+#     The gate did not fail to notice; it was never looking.
+#
+#     It now runs the suites, by exclusion rather than by allowlist. That
+#     polarity is the point: a case or a suite added tomorrow is gated by
+#     default, and shrinking this gate means deleting a name from the `-E`
+#     list below, in a diff, with a reason next to it.
+#
+# ---------------------------------------------------------------------------
 # What this covers, and what it does not
 #
-# Covered -- the cases named in the last two steps:
+# Covered -- the named cases in the last step, which stay named for a reason of
+# their own: `ctest` running the whole of `tst_window` does not notice a hint
+# case being *deleted*, and `WindowSuite::run` exits 1 saying "no row group has
+# a case called ..." when one of these names stops existing. Two seconds for an
+# anti-deletion guard on the six cases this job is named after.
 #
 #   everyControlInTheWindowHasAHintThatSaysSomething   (shell-chrome)
 #       every control built into the window carries a hint from
@@ -73,24 +144,75 @@ name: Hints
 #   theHintBarSaysWhatTheToolDoes
 #       §13.6's Hint bar, which is the other surface the authored hints feed.
 #   spec-lint, icons-lint, spec-json
-#       and the generated half: docs/UI-SPEC.md -> spec/ui-spec.json has to
-#       regenerate to what is committed, and every icon in it needs a label and
-#       a `hint` (tst_spec::everyIconHasALabelAndAHint). These are seconds, and
-#       they need neither the window nor Qt Widgets.
+#       and the generated half: every icon in the spec needs a label and a
+#       `hint` (tst_spec::everyIconHasALabelAndAHint), and what the generators
+#       produce has to be internally well formed. These are seconds, and they
+#       need neither the window nor Qt Widgets. What they *cannot* say here is
+#       whether the committed bytes are current -- see the top of this file;
+#       that is the `git status` step's question.
 #
-# Not covered, deliberately:
+# Covered as well, since 21 December, and the larger half of what this job now
+# is: the whole of `tst_window` (199 cases in 113 row groups, one skipped by
+# name) and every other registered test bar the nine below. Both measured to be
+# answerable here rather than assumed to be -- and both nearly free, because
+# compiling `pagedesigner-core` is the whole of the cost and was already being
+# paid.
 #
-#   * The other 20 row groups' worth of tst_window, and the twelve model tests.
-#     Compiling pagedesigner-core is the expensive part here (136 translation
-#     units), so the extra cases would be nearly free -- but they are not all
-#     answerable on a runner. tst_theme skips or fails unless Jan's own
-#     `darkly6.so` style is on the machine; `install-destinations` performs
-#     sixteen real installs and is budgeted at 2400s; several canvas cases
-#     assert layout against the fonts and rasteriser of the machine they run
-#     on. A check that is red by construction is a check nobody reads. All of
-#     them stay with `ctest` on Jan's box. The build step below still compiles
-#     everything tst_window depends on, so a change that breaks the application
-#     does fail here.
+# Not covered -- the `-E` list in the suites step, every name measured on
+# `jan888-ci-survey` (runs 50752184455 and 50752927969) rather than assumed:
+#
+#   * `tst_ppp`, `tst_ppack`. `initTestCase()` fails naming JAN-838: the Serif
+#     corpus is not in this repository and cannot be on a runner. The one
+#     genuinely unanswerable pair, and the opt-out that would quieten them
+#     (`PAGEDESIGNER_ALLOW_SKIPPED_CORPUS`) buys a pass over cases that did not
+#     run, which is the thing CLAUDE.md says not to reach for.
+#   * `tst_theme`. Needs Jan's own `darkly6.so` and skips with a reason without
+#     it -- so on a runner it is a green that tested nothing, which is worse
+#     than an exclusion because it reads as coverage.
+#   * `install-destinations`. Sixteen real installs, budgeted at 2400s, each
+#     rebuilding a whole reference install. The cheap half of what it guards is
+#     `install-scope`, which does run here.
+#   * `resolver-not-forked`. Compares against the collection's working tree,
+#     which is another repository on Jan's machine. A failure has to read as
+#     "the collection moved" (JAN-423) and on a runner there is nothing to move.
+#   * `guides-lint`, `guides-portable`, `guides-populated` -- and this is the
+#     one exclusion that costs something, so read it before deleting it.
+#     `guidegen --check` compares `manual.pdf` **byte for byte**, and
+#     `writePdf()`'s own doc comment calls itself "a pure function of `html`,
+#     `title` and the fonts". The committed PDFs embed subsets of Arch's
+#     `noto-fonts 1:2026.10.01-1`; Ubuntu's build of the same families is not the
+#     same bytes. Measured both ends on 21 December: all three red on the runner
+#     over `manual.pdf` *alone*, with `manual.html`, `quickstart.html` and
+#     `quickstart.pdf` all matching, and all four green on Jan's box at the same
+#     tip -- so the guide is current and the comparison is machine-bound.
+#     Installing the Noto families did not move it.
+#
+#     What runs in their place is `guides-html` (`guidegen --check-html`), which
+#     compares the HTML, requires both PDFs to exist, and says in its own output
+#     that it did not compare them. That is not the whole guard, and it is the
+#     part of it that catches the fault this card was filed over: a one-cell
+#     docs/UI-SPEC.md §2 edit committed without the guide regenerated (JAN-804)
+#     changes `manual.html`. The byte-exact PDF half stays with `ctest` on Jan's
+#     box, which is the only machine that can answer it.
+#   * `tst_window::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading`, via
+#     `-skip`. One case of 199, and the only one of the six that survived
+#     installing the fonts: it asserts that a template preview does not overlap
+#     its caption, and the caption's height is a line count, which is a font
+#     metric. Measured: 84px tall with only DejaVu on the runner, 85px with Noto
+#     beside it, neither matching Jan's box. JAN-918 carries the underlying
+#     question of whether a caption one line taller *should* overlap.
+#
+# What is deliberately *not* on that list any more: the other 20 row groups and
+# the twelve model tests. The claim that they were "not all answerable on a
+# runner" was never checked and was wrong. `cmake --build build` and the whole
+# suite bar `install-destinations` is **100s of `ctest`** after a build that was
+# already being paid for. Nine of those tests failed on the first survey and two
+# on the second: `fonts-noto-core fonts-noto-mono` took `tst_publish` to green
+# and `tst_window` from six failures to one, and `libjxr-dev` took the last of
+# `tst_pictures`. The environment was what was not answerable, not the tests.
+#
+# And still not covered, for the reason it never was:
+#
 #   * Anything about how a hint *reads*. The guard is mechanical: a hint
 #     exists, and it is not a copy of the label. Whether it is any good is a
 #     judgement, and docs/UI-SPEC.md is where that argument belongs.
@@ -105,12 +227,16 @@ name: Hints
 #   jammy 22.04   6.2.4      resolute 26.04  6.10.2
 #   noble 24.04   6.4.2      plucky   25.04  6.8.3
 #
-# -- and the root `find_package` is QUIET, so a Qt that is too old does not
-# fail here: it falls through to the -DPAGEDESIGNER_BUILD_APP=OFF path, skips
-# the window, skips tst_spec with it (tests/CMakeLists.txt has a QUIET
-# find_package of its own), and reports a green run that tested nothing. A gate
-# whose redness moves when GitHub rolls an image is not a gate, so the Qt it
-# builds against is said here and nowhere else.
+# -- and a gate whose redness moves when GitHub rolls an image is not a gate, so
+# the Qt it builds against is said here and nowhere else.
+#
+# The root `find_package` is still QUIET but no longer silent about failing: it
+# is followed by a FATAL_ERROR naming the version and the packages, which is
+# what JAN-866 left behind. Before that it fell through to the
+# -DPAGEDESIGNER_BUILD_APP=OFF path, skipped the window, skipped tst_spec with
+# it, and reported a green run that tested nothing -- which is the same fault as
+# everything else on this page and is why the paragraph is kept rather than
+# deleted.
 #
 # 6.9.3 is the newest desktop build download.qt.io carries, and it is also the
 # floor: this job's first run pinned 6.8.3 and found that Paint.cpp and
@@ -159,10 +285,30 @@ jobs:
           # freetype and libGL are not optional; libcups2 is QtPrintSupport,
           # which the application links. The xkbcommon and dbus pair are what
           # the plugin itself asks for.
+          # The fonts are not cosmetic and they are not a guess: the suites below
+          # measure text. `docs/guide/manual.pdf` embeds NotoSerif Regular, Bold
+          # and Italic, NotoSans-Regular, NotoSansMono-Regular and DejaVuSerif,
+          # and with only `fonts-dejavu-core` on the runner nine cases failed on
+          # substituted metrics -- a hundred-page book flowing to 93 pages
+          # instead of 95, text not pushing into the next linked frame, a
+          # press-ready PDF comparing unequal, and a preflight reporting
+          # `text.missing-font` for Noto Serif on a publication that is clean.
+          # Installing the two families below took tst_publish to green and
+          # tst_window from six failures to one (runs 50752184455 and
+          # 50752927969). They are the floor for believing anything this job
+          # says about text.
+          #
+          # libjxr-dev so that `Pic::JxrDecode::isSupported()` is true here, as
+          # it is on Jan's box: without it tst_pictures' broken-.wdp case gets
+          # the "install jxrlib" message where it expects one naming the file,
+          # and the JPEG XR path is a build configuration this job otherwise
+          # never compiles.
           sudo apt-get install -y --no-install-recommends \
             ninja-build \
             libgl1 libegl1 libglib2.0-0 \
             libfontconfig1 libfreetype6 fontconfig fonts-dejavu-core \
+            fonts-noto-core fonts-noto-mono \
+            libjxr-dev \
             libxkbcommon0 libxkbcommon-x11-0 libdbus-1-3 \
             libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
@@ -194,17 +340,107 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
-      - name: Build tst_window and tst_spec
-        # The two test targets only. tst_window pulls pagedesigner-core, and
-        # the core target depends on the `icons` and `spec` generators, so
-        # assets/icons/ and spec/*.json are regenerated on the way -- which is
-        # what makes the lint step below mean anything.
-        run: cmake --build build --target tst_window tst_spec
+      - name: Build
+        # Everything, not two named targets. The suites below need their own
+        # binaries, `guides-lint` needs `guidegen`, and `pagedesigner-core` --
+        # which is all of the 136 translation units and the whole of the cost --
+        # was already being compiled for `tst_window`. Measured on
+        # `jan888-ci-survey`, run 50752184455: the eighteen extra test binaries
+        # and the four instruments add their own translation units and the
+        # links, and nothing in the tree fails to build on a runner.
+        #
+        # Not `--target guides`. See the header: `guides` staying out of the
+        # build is exactly what keeps the three `guides-*` tests able to fail.
+        run: cmake --build build
 
-      - name: The generated spec, and every icon's label and hint
+      - name: The committed generated artefacts are what the generators write
+        # The step above ran `icongen` and `specgen`, both of which write into
+        # the *source* tree. That is why `icons-lint` and `spec-lint` cannot
+        # fail here -- they read back the files the build has just rewritten
+        # (run 50752078212: three stale artefacts, all green). This asks the
+        # same question where the overwrite cannot answer it for itself: after
+        # the generators have run, the working tree has to be clean.
+        #
+        # A diff is a stale artefact on the branch -- somebody edited
+        # tools/icongen's geometry table or docs/UI-SPEC.md and committed
+        # without building. The fix is `cmake --build build` and commit what
+        # changes, which is the same sentence CLAUDE.md opens with.
+        #
+        # `--porcelain` rather than `diff` alone because an icon added to the
+        # table and never committed is an untracked file and not a diff.
+        # `docs/guide/` is deliberately absent: nothing here writes it, so the
+        # `guides-*` tests below are the ones that can speak for it.
+        run: |
+          if [ -n "$(git status --porcelain -- assets/icons spec)" ]; then
+            git status --porcelain -- assets/icons spec
+            git --no-pager diff --stat -- assets/icons spec
+            git --no-pager diff -- assets/icons spec
+            echo "::error::assets/icons/ or spec/ is stale -- the generators in this"
+            echo "::error::build do not write the bytes this branch committed. Run"
+            echo "::error::'cmake --build build' and commit what changes."
+            exit 1
+          fi
+          echo "assets/icons/ and spec/ match what icongen and specgen write."
+
+      - name: The generated artefacts, the lints and the guide
+        # The fast half, and the half JAN-888 is about, so it runs before the
+        # suites rather than after them: four tests, under a second together.
+        #
+        # `guides-html` and not `guides-lint`: the three byte-exact guides tests
+        # compare `manual.pdf` against a PDF this runner's fonts cannot
+        # reproduce, and the `-E` list in the suites step says so at length.
+        # `--check-html` is the half with no font in it, and it is the half that
+        # catches the fault that opened JAN-888 -- a docs/UI-SPEC.md §2 edit
+        # committed without `--target guides` changes `manual.html`, which did
+        # match on the runner. It also still fails on a *missing* PDF.
         run: |
           ctest --test-dir build --output-on-failure \
-                -R '^(icons-lint|spec-lint|spec-json)$'
+                -R '^(icons-lint|spec-lint|spec-json|guides-html)$'
+
+      - name: The suites
+        # Everything `ctest` knows about, minus nine names. By exclusion and not
+        # by allowlist: a test added to CMakeLists tomorrow is gated here
+        # without anybody remembering to add it, and taking one out of this gate
+        # is a deletion from the line below with a reason in the header beside
+        # it. That polarity is the whole of JAN-915 -- the gate was green over
+        # six named cases of 199 while three suites were red on `main`, and it
+        # was not failing to notice, it was never looking.
+        #
+        # `tst_window` is excluded here and run in the step after this one,
+        # because it is the one that needs `-skip` and `ctest` cannot pass a
+        # case name through. Everything else, including the model tests and
+        # `tst_publish`, runs as `ctest` registers it -- same budgets, same
+        # per-test environment, so a failure here is reproducible on Jan's box
+        # with `ctest -R <name>` and nothing else.
+        #
+        # 100 s on the survey run, for 36 tests. `--timeout` is left to each
+        # test's own TIMEOUT property for the same reason.
+        run: |
+          ctest --test-dir build --output-on-failure \
+                -E '^(tst_window|tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated)$'
+
+      - name: The running window, all 199 cases bar one
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_LOGGING_RULES: qt.qpa.*=false
+          JUSTA_THEME_FILE: ${{ github.workspace }}/build/suite-theme/ci-window.json
+        # The whole suite, not six cases of it, and run as the binary rather
+        # than through `ctest` only because `-skip` is the suite's own option and
+        # `ctest` has nowhere to put it.
+        #
+        # The one name below is measured and not assumed -- see the header. The
+        # binary prints its own census on the way out, `199 cases in 113 row
+        # groups; 113 groups run, 1 skipped by name, N failures`, so a run that
+        # stopped early or skipped more than it was told to says so in the log
+        # rather than in its exit code. And `-skip` takes a case name the same
+        # way a selector does: when this case is renamed, the suite exits 1
+        # saying no row group has it, instead of quietly running it again.
+        #
+        # 40 s with DejaVu alone, 77 s with the Noto families beside it, against
+        # 451 s on Jan's box.
+        run: |
+          ./build/app/tests/tst_window \
+            -skip hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading
 
       - name: The hint cases in the running window
         env:

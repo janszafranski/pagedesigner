@@ -815,11 +815,32 @@ int main(int argc, char *argv[])
 
     const QStringList args = QCoreApplication::arguments();
     if (args.size() < 2) {
-        QTextStream(stderr) << "usage: guidegen <repository root> [--check]\n";
+        QTextStream(stderr)
+            << "usage: guidegen <repository root> [--check | --check-html]\n";
         return 2;
     }
     const QString root = args.at(1);
-    const bool check = args.contains(QStringLiteral("--check"));
+    // `--check-html` is `--check` without the two PDF comparisons, for a machine
+    // that cannot answer them. The PDF is byte-compared, and `writePdf()` says
+    // in its own doc comment that it is a pure function of the HTML, the title
+    // *and the fonts* -- so the committed `manual.pdf`, whose subsets are
+    // Arch's `noto-fonts 1:2026.10.01-1`, is not reproducible on a runner
+    // carrying Ubuntu's build of the same families. Measured on JAN-888: three
+    // guides tests red on a GitHub runner over `manual.pdf` alone, with
+    // `manual.html`, `quickstart.html` and `quickstart.pdf` all matching, and
+    // all four green on Jan's box at the same tip. Installing
+    // `fonts-noto-core fonts-noto-mono` moved nine other cases to green and did
+    // not move this one.
+    //
+    // The HTML is the half with no font in it, and it is the half that catches
+    // what opened that card: a docs/UI-SPEC.md §2 edit committed without the
+    // guide regenerated (JAN-804) changes `manual.html`. So CI asks this
+    // question and Jan's box asks the whole one -- `guides-html` beside
+    // `guides-lint` in app/tests/CMakeLists.txt. It says which half it checked
+    // on the way out, because a lint that reports less than its name suggests
+    // is how this repository gets gates that agree with it.
+    const bool checkHtmlOnly = args.contains(QStringLiteral("--check-html"));
+    const bool check = checkHtmlOnly || args.contains(QStringLiteral("--check"));
 
     QString error;
     if (!UiSpec::load(&error)) {
@@ -992,10 +1013,15 @@ int main(int argc, char *argv[])
 
             const QString pdf = QStringLiteral("%1/%2.pdf").arg(directory, document.stem);
             const std::optional<QByteArray> committedPdf = contents(pdf);
+            // The PDF has to *be there* either way: the two files `install.sh`
+            // installs are not optional, and a missing one needs no fonts to
+            // notice.
             if (!committedPdf) {
                 QTextStream(stderr) << "guidegen --check: " << pdf << missing;
                 return 1;
             }
+            if (checkHtmlOnly)
+                continue;
             const QString fresh =
                 scratch.filePath(QStringLiteral("%1.pdf").arg(document.stem));
             if (!writePdf(fresh, document.html, document.title, &error)) {
@@ -1007,7 +1033,11 @@ int main(int argc, char *argv[])
                 return 1;
             }
         }
-        QTextStream(stdout) << "guidegen: both guides are current, HTML and PDF\n";
+        QTextStream(stdout)
+            << (checkHtmlOnly
+                    ? "guidegen: both guides' HTML is current, and both PDFs are "
+                      "present; the PDFs were NOT compared (--check-html)\n"
+                    : "guidegen: both guides are current, HTML and PDF\n");
         return 0;
     }
 

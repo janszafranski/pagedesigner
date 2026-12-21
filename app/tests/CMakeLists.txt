@@ -255,6 +255,29 @@ set_tests_properties(guides-lint PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
     DEPENDS spec-lint)
 
+# The same lint with the two PDF comparisons left out, which is the half a
+# machine other than this one can answer -- and so the one the CI gate runs
+# (.github/workflows/hints.yml, JAN-888).
+#
+# `writePdf()` is a pure function of the HTML, the title and *the fonts*, and the
+# comparison is byte for byte: the committed PDFs embed subsets of Arch's
+# `noto-fonts 1:2026.10.01-1`, which Ubuntu's build of the same families does not
+# reproduce. Measured on a GitHub runner at this tip -- `guides-lint`,
+# `guides-portable` and `guides-populated` red over `manual.pdf` *alone*, both
+# HTML files and `quickstart.pdf` matching, and all four green here on the same
+# commit. Installing `fonts-noto-core fonts-noto-mono` on the runner moved nine
+# other cases to green and did not move that one.
+#
+# Redundant on Jan's box, where `guides-lint` above says everything this says and
+# more, and it costs 0.3s. Registered as a test rather than written into the
+# workflow so that what CI runs is a test of this repository, run the same way
+# here -- and so that `--check-html`'s narrower promise is visible to anyone
+# reading `ctest -N` rather than only to a reader of the YAML.
+add_test(NAME guides-html COMMAND guidegen ${CMAKE_SOURCE_DIR} --check-html)
+set_tests_properties(guides-html PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=qt.qpa.*=false"
+    DEPENDS spec-lint)
+
 # The same lint again, under a different $HOME and different XDG directories:
 # the guide has to be a function of the repository and not of the session that
 # generated it (JAN-211). The committed guide once named the build machine's
