@@ -135,10 +135,29 @@ int run(int argc, char *argv[])
     // test-case name that no row group has is the error this suite exists to
     // make loud -- it is said once, here, rather than by each of the 112 groups
     // in turn.
+    //
+    // `-skip <case>` is the one option of this suite's own, and it exists so
+    // that a caller which cannot answer one case does not have to name the other
+    // 198 to say so (JAN-915). An allowlist is how a gate quietly shrinks: the
+    // cases added after it was written are simply not in it, and nothing says
+    // so. A denylist of one name is a line in a diff with a reason next to it,
+    // and every case added tomorrow is run. Repeatable, and -- like a selector
+    // -- a name no row group has is an error rather than a no-op, so a case
+    // renamed out from under a `-skip` stops the run instead of silently
+    // widening it back.
     QByteArrayList options;
     QByteArrayList selectors;
+    QByteArrayList skipped;
     for (int i = 1; i < argc; ++i) {
         const QByteArray arg(argv[i]);
+        if (arg == "-skip") {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "tst_window: -skip needs a case name.\n");
+                return 1;
+            }
+            skipped.append(QByteArray(argv[++i]));
+            continue;
+        }
         if (arg.startsWith('-')) {
             options.append(arg);
             if (takesAValue(arg) && i + 1 < argc)
@@ -152,7 +171,7 @@ int run(int argc, char *argv[])
     for (const Registered &g : groups)
         known.append(caseNames(g.meta));
     bool found = true;
-    for (const QByteArray &selector : selectors) {
+    for (const QByteArray &selector : selectors + skipped) {
         if (known.contains(selector.split(':').first()))
             continue;
         std::fprintf(stderr, "tst_window: no row group has a case called \"%s\".\n",
@@ -167,6 +186,7 @@ int run(int argc, char *argv[])
 
     int failures = 0;
     int ran = 0;
+    int left = 0;
     for (const Registered &g : groups) {
         const QByteArrayList names = caseNames(g.meta);
         QByteArrayList args;
@@ -181,6 +201,31 @@ int run(int argc, char *argv[])
         }
         if (!mine)
             continue;
+        // A group holding a skipped case is run by naming the cases that are
+        // *not* skipped: QTestLib has no exclusion of its own, and the choice is
+        // between naming the rest of this one group and losing the group whole.
+        const QByteArrayList mineSkipped = [&] {
+            QByteArrayList out;
+            for (const QByteArray &name : skipped) {
+                if (names.contains(name) && !out.contains(name))
+                    out.append(name);
+            }
+            return out;
+        }();
+        if (!mineSkipped.isEmpty()) {
+            left += int(mineSkipped.size());
+            QByteArrayList wanted;
+            for (const QByteArray &name : names) {
+                if (!mineSkipped.contains(name))
+                    wanted.append(name);
+            }
+            if (wanted.isEmpty())
+                continue;
+            // An explicit selector replaces whatever selection was there: a
+            // group reached by a selector *and* holding a skipped case would
+            // otherwise be asked for both.
+            args = QByteArrayList{QByteArray(argv[0])} + options + wanted;
+        }
         std::vector<char *> argvForGroup;
         for (QByteArray &a : args)
             argvForGroup.push_back(a.data());
@@ -190,8 +235,12 @@ int run(int argc, char *argv[])
         ++ran;
     }
 
-    std::printf("tst_window: %d cases in %d row groups; %d groups run, %d failures\n",
-                total, int(groups.size()), ran, failures);
+    // The census says what was left out as well as what was found, so a `-skip`
+    // cannot make a run look like a whole one. Nothing reads this but a person,
+    // and a person is who it is for.
+    std::printf("tst_window: %d cases in %d row groups; %d groups run, "
+                "%d skipped by name, %d failures\n",
+                total, int(groups.size()), ran, left, failures);
     return failures;
 }
 

@@ -56,6 +56,12 @@ struct Group
  *
  *  Returns the number of failures, summed, which is what `main` returns and
  *  therefore what `ctest` reads.
+ *
+ *  Bare names are QTestLib selectors and run only those cases. `-skip <case>`,
+ *  repeatable, is this suite's own and runs everything *but* that case -- for a
+ *  caller which cannot answer one of them and should not have to name the other
+ *  198 to say so (JAN-915). Every other `-option` is handed to `QTest::qExec`
+ *  untouched. A name no row group has is an error either way, selector or skip.
  */
 int run(int argc, char *argv[]);
 
