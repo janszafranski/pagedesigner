@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "colour/Pipeline.h"
 #include "doc/Publication.h"
 #include "doc/Units.h"
@@ -42,6 +44,8 @@ using namespace Doc;
 class TestPublish : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     // ------------------------------------------------------- preflight

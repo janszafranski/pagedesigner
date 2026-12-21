@@ -8,6 +8,7 @@
 // One known limit of several test objects in one binary: `-o <file>` is written
 // once per group, so the last group wins. `ctest` runs this unadorned and reads
 // the exit status, which is the sum of the failures.
+#include "../TestEnvironment.h"
 #include "WindowSuite.h"
 
 #include <QApplication>
@@ -15,6 +16,11 @@
 
 int main(int argc, char *argv[])
 {
+    // Before the QApplication, because QT_QPA_PLATFORM is read in its
+    // constructor and a run with no display aborts there with nothing printed
+    // (JAN-544). This is the position QTEST_MAIN gives initMain().
+    TestEnvironment::adopt();
+
     QApplication app(argc, argv);
     app.setAttribute(Qt::AA_Use96Dpi, true);
     QTEST_SET_MAIN_SOURCE_PATH

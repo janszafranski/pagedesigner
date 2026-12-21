@@ -1,4 +1,5 @@
 #include "SerifCorpus.h"
+#include "TestEnvironment.h"
 
 #include "asset/Assets.h"
 #include "asset/Design.h"
@@ -44,6 +45,8 @@ using namespace Asset;
 class TestPpack : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

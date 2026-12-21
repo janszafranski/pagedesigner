@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "doc/Publication.h"
 #include "doc/UndoStack.h"
 
@@ -13,6 +15,8 @@ using namespace Doc;
 class TestModel : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void aNewPublicationIsOnePageOfA4();

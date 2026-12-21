@@ -23,6 +23,8 @@
 // is over is its own fault. Whichever of the two spoke last holds the line, and
 // the last case here is why that is not a priority ordering.
 
+#include "TestEnvironment.h"
+
 #include "Tokens.h"
 #include "UiSpec.h"
 #include "doc/Publication.h"
@@ -73,6 +75,8 @@ bool looksLikeAnAngle(const QString &text)
 class TestHintline : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private slots:
     void initTestCase();

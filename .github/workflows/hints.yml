@@ -207,14 +207,16 @@ jobs:
                 -R '^(icons-lint|spec-lint|spec-json)$'
 
       - name: The hint cases in the running window
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_LOGGING_RULES: qt.qpa.*=false
-          # The colour-scheme mode lives in a file this application shares with
-          # the rest of the collection and resolves from $HOME, so the suite
-          # redirects it (app/tests/CMakeLists.txt says why). Running the
-          # binary outside ctest means setting it here.
-          JUSTA_THEME_FILE: ${{ github.workspace }}/build/suite-theme/ci-hints.json
+        # No `env:` here, and that is the point of JAN-544 rather than an
+        # omission. This step used to carry QT_QPA_PLATFORM, QT_LOGGING_RULES
+        # and a JUSTA_THEME_FILE of its own, copied out of
+        # app/tests/CMakeLists.txt's ENVIRONMENT property because running the
+        # binary outside `ctest` meant setting them by hand -- and a runner has
+        # no display, so forgetting one of them is exit 134 with no output at
+        # all. The test now defaults each of them for itself where the caller
+        # has given it none (app/tests/TestEnvironment.h), so this step is the
+        # one measurement of that which is not on Jan's box.
+        #
         # Named cases rather than `ctest -R tst_window`, for the reason in the
         # header: the rest of the suite is not all answerable here.
         # WindowSuite::run takes case names, and -- usefully -- exits 1 saying

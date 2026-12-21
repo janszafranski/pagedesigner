@@ -176,6 +176,25 @@ if(PAGEDESIGNER_BUILD_APP)
     # and, when the suite is run under the machine-wide build lock, every
     # build on the box with it (JAN-474).
     set_tests_properties(windowless-options PROPERTIES TIMEOUT 300)
+
+    # The same fault one layer down: the *test* binaries, run by hand with one
+    # case named rather than by `ctest` with its ENVIRONMENT property, aborted
+    # on SIGABRT and printed nothing (JAN-544). Here for the reason above —
+    # app/tests runs with QT_QPA_PLATFORM=offscreen in the environment, and
+    # this is about its absence.
+    #
+    # It depends on the test binaries existing rather than on the application,
+    # so it is the one test here that needs the whole of app/tests built; a
+    # build of this directory alone has nothing for it to sweep and it says so
+    # rather than passing over nothing.
+    add_test(NAME bare-test-invocation
+             COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/bare-test-invocation-test.sh
+                     ${CMAKE_BINARY_DIR})
+    # Nineteen processes that each list their cases and exit, so this is the
+    # same kind of budget as the one above rather than a measurement: the
+    # script bounds each child at 60s itself, and this is the bound on the
+    # sweep in case a child is stopped rather than slow.
+    set_tests_properties(bare-test-invocation PROPERTIES TIMEOUT 600)
 endif()
 
 # What the install stamp's `state:` is asked about: the files this installer

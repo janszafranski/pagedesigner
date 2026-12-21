@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "doc/Imposition.h"
 #include "doc/Publication.h"
 #include "doc/Units.h"
@@ -19,6 +21,8 @@ using namespace Doc::Impose;
 class TestImposition : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void aThirtyTwoPageBookletImposesForPrint();
