@@ -189,14 +189,16 @@ int run(int argc, char *argv[])
     int left = 0;
     for (const Registered &g : groups) {
         const QByteArrayList names = caseNames(g.meta);
-        QByteArrayList args;
-        args.append(QByteArray(argv[0]));
-        args.append(options);
+        // What this group was asked for. Empty means "all of it", which is
+        // QTestLib's own default and is left alone rather than spelled out:
+        // naming every case would be a second way of saying the same thing, and
+        // the two could come apart.
+        QByteArrayList asked;
         bool mine = selectors.isEmpty();
         for (const QByteArray &selector : selectors) {
             if (!names.contains(selector.split(':').first()))
                 continue;
-            args.append(selector);
+            asked.append(selector);
             mine = true;
         }
         if (!mine)
@@ -204,28 +206,28 @@ int run(int argc, char *argv[])
         // A group holding a skipped case is run by naming the cases that are
         // *not* skipped: QTestLib has no exclusion of its own, and the choice is
         // between naming the rest of this one group and losing the group whole.
-        const QByteArrayList mineSkipped = [&] {
-            QByteArrayList out;
-            for (const QByteArray &name : skipped) {
-                if (names.contains(name) && !out.contains(name))
-                    out.append(name);
-            }
-            return out;
-        }();
-        if (!mineSkipped.isEmpty()) {
-            left += int(mineSkipped.size());
-            QByteArrayList wanted;
-            for (const QByteArray &name : names) {
-                if (!mineSkipped.contains(name))
-                    wanted.append(name);
-            }
-            if (wanted.isEmpty())
+        //
+        // Subtracted from what was asked for and not from the group, so a
+        // selector and a `-skip` in one group narrow each other instead of the
+        // skip quietly widening the run back to everything-but-one.
+        const QByteArrayList base = asked.isEmpty() ? names : asked;
+        QByteArrayList wanted;
+        int skippedHere = 0;
+        for (const QByteArray &candidate : base) {
+            if (skipped.contains(candidate.split(':').first())) {
+                ++skippedHere;
                 continue;
-            // An explicit selector replaces whatever selection was there: a
-            // group reached by a selector *and* holding a skipped case would
-            // otherwise be asked for both.
-            args = QByteArrayList{QByteArray(argv[0])} + options + wanted;
+            }
+            wanted.append(candidate);
         }
+        left += skippedHere;
+        if (wanted.isEmpty())
+            continue;
+        QByteArrayList args;
+        args.append(QByteArray(argv[0]));
+        args.append(options);
+        if (skippedHere > 0 || !asked.isEmpty())
+            args.append(wanted);
         std::vector<char *> argvForGroup;
         for (QByteArray &a : args)
             argvForGroup.push_back(a.data());
