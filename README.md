@@ -359,10 +359,20 @@ takes the same lock, hardcodes `-j2`, and refuses to start while the box is in
 swap so that a timing it produces is evidence:
 
 ```sh
-GUARD="bash ~/.paperclip/instances/default/skills/<company>/machine-capacity-and-measurement-trust/guarded-build.sh"
-$GUARD build --target tst_spec       # cmake --build build -j2 --target tst_spec
-$GUARD --cmd ./build/tests/tst_spec  # a test binary, under the same lock
+SKILLDIR=/home/jan/.paperclip/instances/default/skills/e09016e9-2b96-4f9b-896a-4228c50f893c/machine-capacity-and-measurement-trust
+
+bash "$SKILLDIR/guarded-build.sh" build --target tst_spec       # cmake --build build -j2 --target tst_spec
+bash "$SKILLDIR/guarded-build.sh" --cmd ./build/tests/tst_spec  # a test binary, under the same lock
 ```
+
+`bash <path>`, not the path alone: the skill files are materialized mode `0644`,
+so executing one directly is exit **126**. And put **only the path** in the
+variable — the common agent shell is zsh, which does not word-split an unquoted
+expansion, so `GUARD="bash $SKILLDIR/guarded-build.sh"; $GUARD …` is parsed as a
+single command *name* and dies at exit **127 before the guard is ever reached**
+(and `~` does not expand inside the quotes either). A 127 naming
+`guarded-build.sh` is that trap, not a missing guard, and is never a reason to
+fall back to a bare `cmake --build` — see `CLAUDE.md` for the full rules.
 
 **One case by name.** `./build/app/tests/tst_window <caseName>` runs a single
 case, which is how you iterate without paying four minutes for the whole of

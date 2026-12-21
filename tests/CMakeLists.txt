@@ -3,6 +3,19 @@
 add_test(NAME icons-lint COMMAND icongen ${CMAKE_SOURCE_DIR}/assets/icons --check)
 add_test(NAME spec-lint COMMAND specgen ${CMAKE_SOURCE_DIR} --check)
 
+# The documents lint themselves too, for the one command that must survive a
+# copy-paste. README.md gave the guarded-build recipe as `GUARD="bash ~/…"; $GUARD
+# …` for as long as CLAUDE.md carried the warning against it: the agent shell is
+# zsh, which does not word-split an unquoted expansion, and `~` does not expand
+# inside quotes either, so the paste dies at exit 127 *naming guarded-build.sh*
+# — which reads as "no guard on this box" and invites the bare `cmake --build`
+# that JAN-529 exists to stop (JAN-923). A lint and not a behavioural test: the
+# guard lives outside this repository and need not be on the machine, and what
+# was broken was the sentence, not the wrapper.
+add_test(NAME guard-recipe
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/guard-recipe-test.sh
+                 ${CMAKE_SOURCE_DIR})
+
 # The vendored XDG resolver against the collection's, when the collection is on
 # this machine. Its own test and not an assertion inside install-destinations:
 # the collection is another repository's working tree, so this compares against
