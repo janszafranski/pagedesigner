@@ -536,8 +536,22 @@ if [ -z "$REFERENCE" ]; then
         warn "$EXE is not compiled from this checkout."
         warn ""
         warn "  it is older than ${#BUILD_STALE[@]} of the files it is built from:"
-        printf '%s\n' "${BUILD_STALE[@]}" | head -5 | sed 's/^/      /' >&2
-        [ "${#BUILD_STALE[@]}" -gt 5 ] && warn "      ...and $(( ${#BUILD_STALE[@]} - 5 )) more"
+        # `${BUILD_STALE[@]:0:5}` and NOT `printf ... | head -5`. `head` closes
+        # the pipe at its fifth line, `printf` dies of SIGPIPE, and under
+        # `set -o pipefail` the pipeline then reports 141 — which errexit takes
+        # for a failure and kills this script with, on the ordinary case,
+        # everything below this line unprinted. So the refusal exited 141
+        # having said "it is older than 822 of the files it is built from" and
+        # five filenames, and never reached the sentence that says what to do
+        # or the `die` that says it is refusing. Caught the day this shipped by
+        # tests/install-test.sh, whose case reads 822 stale files; five or
+        # fewer never reaches the fifth line and so never fires, which is why
+        # it is a bug that waits. GRAPHICartist's copy of this (JAN-243) had it
+        # too and is fixed in the same breath.
+        printf '%s\n' "${BUILD_STALE[@]:0:5}" | sed 's/^/      /' >&2
+        if [ "${#BUILD_STALE[@]}" -gt 5 ]; then
+            warn "      ...and $(( ${#BUILD_STALE[@]} - 5 )) more"
+        fi
         warn ""
         warn "Installing it would stamp this commit onto a binary built before it,"
         warn "and --check would then compare that binary against itself and pass."
