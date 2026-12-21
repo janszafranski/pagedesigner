@@ -1,7 +1,7 @@
 name: Hints
 
-# Builds app/tests/tst_window and tests/tst_spec and runs the hint cases out of
-# them.
+# Builds the tree and runs the suites, the lints and the hint cases out of
+# app/tests/tst_window.
 #
 # This is the half of JAN-726 that was missing, and the same hole JAN-765 and
 # JAN-842 closed on the collection: the guardrails were written, registered
@@ -79,9 +79,10 @@ name: Hints
 #     thirty seconds earlier against itself. `spec-json` goes with them:
 #     `tst_spec` reads `spec/ui-spec.json` out of the source tree too.
 #
-#     So `git diff --exit-code` over the generated paths, below, and not the
-#     lints, is what makes a stale icon set or a stale spec red here. It is the
-#     one form of the question the overwrite cannot answer for itself.
+#     So `git status --porcelain` over the generated paths after the build,
+#     below, and not the lints, is what makes a stale icon set or a stale spec
+#     red here. It is the one form of the question the overwrite cannot answer
+#     for itself -- the generators have run, so the tree has to be clean.
 #
 #     The lints still run, because they are not the same question: they check
 #     that what the generators produce is *internally* well formed, which is
@@ -100,6 +101,10 @@ name: Hints
 #     the runner overwrites `docs/guide/` and `guidegen --check` is comparing
 #     the committed bytes. Do not add `--target guides` to the build step: that
 #     would make these three vacuous in exactly the way the spec lint was.
+#
+#     What runs here is `guides-html`, which is the half of them that is not a
+#     measurement of the fonts. The `-E` list below says why, at length, and
+#     what it costs.
 #
 #   * `tst_window` ran six cases out of 199 (JAN-915). The job's `name:` is the
 #     required context, so the gate was green whenever those six were, whatever
@@ -139,10 +144,19 @@ name: Hints
 #   theHintBarSaysWhatTheToolDoes
 #       §13.6's Hint bar, which is the other surface the authored hints feed.
 #   spec-lint, icons-lint, spec-json
-#       and the generated half: docs/UI-SPEC.md -> spec/ui-spec.json has to
-#       regenerate to what is committed, and every icon in it needs a label and
-#       a `hint` (tst_spec::everyIconHasALabelAndAHint). These are seconds, and
-#       they need neither the window nor Qt Widgets.
+#       and the generated half: every icon in the spec needs a label and a
+#       `hint` (tst_spec::everyIconHasALabelAndAHint), and what the generators
+#       produce has to be internally well formed. These are seconds, and they
+#       need neither the window nor Qt Widgets. What they *cannot* say here is
+#       whether the committed bytes are current -- see the top of this file;
+#       that is the `git status` step's question.
+#
+# Covered as well, since 21 December, and the larger half of what this job now
+# is: the whole of `tst_window` (199 cases in 113 row groups, one skipped by
+# name) and every other registered test bar the nine below. Both measured to be
+# answerable here rather than assumed to be -- and both nearly free, because
+# compiling `pagedesigner-core` is the whole of the cost and was already being
+# paid.
 #
 # Not covered -- the `-E` list in the suites step, every name measured on
 # `jan888-ci-survey` (runs 50752184455 and 50752927969) rather than assumed:
@@ -185,16 +199,17 @@ name: Hints
 #     installing the fonts: it asserts that a template preview does not overlap
 #     its caption, and the caption's height is a line count, which is a font
 #     metric. Measured: 84px tall with only DejaVu on the runner, 85px with Noto
-#     beside it, neither matching Jan's box. JAN-916 carries the underlying
+#     beside it, neither matching Jan's box. JAN-918 carries the underlying
 #     question of whether a caption one line taller *should* overlap.
 #
 # What is deliberately *not* on that list any more: the other 20 row groups and
 # the twelve model tests. The claim that they were "not all answerable on a
 # runner" was never checked and was wrong. `cmake --build build` and the whole
 # suite bar `install-destinations` is **100s of `ctest`** after a build that was
-# already being paid for, and with `fonts-noto-core fonts-noto-mono` installed
-# it is nine failures fewer: `tst_publish` green, `tst_window` from six failures
-# to one. The fonts were the environment, not the tests.
+# already being paid for. Nine of those tests failed on the first survey and two
+# on the second: `fonts-noto-core fonts-noto-mono` took `tst_publish` to green
+# and `tst_window` from six failures to one, and `libjxr-dev` took the last of
+# `tst_pictures`. The environment was what was not answerable, not the tests.
 #
 # And still not covered, for the reason it never was:
 #
