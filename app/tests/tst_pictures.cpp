@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "doc/Publication.h"
 #include "pic/AiImage.h"
 #include "pic/Cutout.h"
@@ -59,6 +61,8 @@ using namespace Pic;
 class TestPictures : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

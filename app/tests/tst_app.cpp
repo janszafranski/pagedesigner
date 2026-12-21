@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "app/Collection.h"
 #include "app/Fonts.h"
 #include "app/Migrate.h"
@@ -33,6 +35,8 @@ using namespace App;
 class TestApp : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

@@ -49,6 +49,8 @@
 // and — for the repaint — *both* of the release path's two `update()` calls
 // removed at once, because either one alone covers for the other.
 
+#include "TestEnvironment.h"
+
 #include "Hints.h"
 #include "Tokens.h"
 #include "UiSpec.h"
@@ -144,6 +146,8 @@ QRectF movableBox()
 class TestReadout : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private slots:
     void initTestCase();

@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "content/Calendar.h"
 #include "content/Chart.h"
 #include "content/Connector.h"
@@ -28,6 +30,8 @@ using namespace Content;
 class TestContent : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     // --- the spreadsheet ---

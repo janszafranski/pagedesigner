@@ -1,4 +1,5 @@
 #include "SerifCorpus.h"
+#include "TestEnvironment.h"
 
 #include "doc/PagcFile.h"
 #include "doc/PppImport.h"
@@ -33,6 +34,8 @@ using namespace Doc;
 class TestPpp : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

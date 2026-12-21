@@ -27,6 +27,8 @@
 // from JAN-217 only shows up on a genuinely light palette, which his machine
 // never produces.
 
+#include "TestEnvironment.h"
+
 #include "Hints.h"
 #include "IconLoader.h"
 #include "Tokens.h"
@@ -177,6 +179,21 @@ int pxCell(const QString &cell)
 class TestTheme : public QObject
 {
     Q_OBJECT
+
+    // This test's `ENVIRONMENT` is not the shared one — the style overrides are
+    // the point of it rather than an inconvenience (app/tests/CMakeLists.txt) —
+    // so its default for a bare run is not the shared one either. Without the
+    // two below, `./build/app/tests/tst_theme <case>` would come up under Fusion
+    // and `theStyleIsDarklyInThisTest` would QSKIP, taking the menu-bar checks
+    // it stands in front of with it: better than the silent abort JAN-544 is
+    // about, but still not the test `ctest` runs.
+public:
+    static void initMain()
+    {
+        TestEnvironment::adopt();
+        TestEnvironment::offerDefault("QT_QPA_PLATFORMTHEME", "kde");
+        TestEnvironment::offerDefault("QT_STYLE_OVERRIDE", "darkly");
+    }
 
 private slots:
     void initTestCase();

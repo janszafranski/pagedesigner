@@ -364,6 +364,20 @@ $GUARD build --target tst_spec       # cmake --build build -j2 --target tst_spec
 $GUARD --cmd ./build/tests/tst_spec  # a test binary, under the same lock
 ```
 
+**One case by name.** `./build/app/tests/tst_window <caseName>` runs a single
+case, which is how you iterate without paying four minutes for the whole of
+`tst_window`; `-functions` lists them all. It needs nothing in the environment.
+That is worth saying because it was not true until JAN-544: `ctest` gives every
+test the platform plugin and the theme-file override it needs through an
+`ENVIRONMENT` property, a bare invocation got none of it, and with no display to
+fall back on the run aborted with **exit 134 and not one line of output** —
+inside `QApplication`'s constructor, before QTestLib's banner, so a core dump
+with nothing in it was the whole of the report. Each test now defaults that
+environment for itself where the caller has given it none
+(`app/tests/TestEnvironment.h`), and `ctest -R bare-test-invocation` is the run
+that proves it still does — every test binary, with the variables stripped and
+no display, asked to list its cases.
+
 **The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
 Python build. Two entries with one name is worse than no entry at all, so this
 one installs as *"(rebuild)"* and leaves the Python one exactly as it is until

@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "colour/Cms.h"
 #include "colour/Colour.h"
 #include "colour/Fill.h"
@@ -37,6 +39,8 @@ using Ink::Space;
 class TestColour : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void theDefaultInkSeparatesOntoBlackAlone();

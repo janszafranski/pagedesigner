@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "app/Fonts.h"
 #include "doc/Publication.h"
 #include "text/FindReplace.h"
@@ -38,6 +40,8 @@ using namespace Text;
 class TestText : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

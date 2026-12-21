@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "asset/Assets.h"
 #include "asset/Design.h"
 #include "asset/Gallery.h"
@@ -29,6 +31,8 @@ using namespace Asset;
 class TestAssets : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

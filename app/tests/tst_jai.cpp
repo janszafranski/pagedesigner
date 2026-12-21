@@ -1,3 +1,5 @@
+#include "TestEnvironment.h"
+
 #include "doc/Publication.h"
 #include "out/Zip.h"
 #include "pic/ImageStore.h"
@@ -35,6 +37,8 @@ using namespace Pic;
 class TestJai : public QObject
 {
     Q_OBJECT
+
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void initTestCase();

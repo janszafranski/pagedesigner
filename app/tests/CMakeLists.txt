@@ -70,8 +70,12 @@ foreach(test ${APP_TESTS})
         qt_add_executable(${test} ${test}.cpp)
     endif()
     target_link_libraries(${test} PRIVATE pagedesigner-core Qt6::Test)
+    # PAGEDESIGNER_TEST_NAME so that a test can default its own JUSTA_THEME_FILE
+    # to the very path the ENVIRONMENT property below gives it —
+    # app/tests/TestEnvironment.h, and JAN-544 for why a bare run needs to.
     target_compile_definitions(${test} PRIVATE
-        PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+        PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+        PAGEDESIGNER_TEST_NAME="${test}")
     add_test(NAME ${test} COMMAND ${test})
     # Offscreen, so the suite runs over ssh and in CI with no display, and so a
     # test cannot be affected by whatever window manager is running.
@@ -239,7 +243,8 @@ endforeach()
 qt_add_executable(tst_theme tst_theme.cpp)
 target_link_libraries(tst_theme PRIVATE pagedesigner-core Qt6::Test)
 target_compile_definitions(tst_theme PRIVATE
-    PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    PAGEDESIGNER_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+    PAGEDESIGNER_TEST_NAME="tst_theme")
 add_test(NAME tst_theme COMMAND tst_theme)
 set_tests_properties(tst_theme PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=kde;QT_STYLE_OVERRIDE=darkly;QT_LOGGING_RULES=qt.qpa.*=false"
