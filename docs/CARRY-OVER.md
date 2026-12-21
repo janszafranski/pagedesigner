@@ -466,6 +466,30 @@ set made `--screenshot` select the offscreen platform for itself. Before that
 a run with no display aborted in QApplication's constructor and never got far
 enough to hang. Reaching the dialog is the fix working.
 
+### 4.3 And a deadline, for the call site nobody thought of
+
+§4.2 is a rule about call sites, and `AppDialogs::problem()` keeps it at the
+two that were known to break it. There are around seventy blocking `exec()`
+calls under `app/src/ui/`, and the one that hangs a screenshot next will be the
+one nobody expected a screenshot to reach — so `--screenshot` also carries a
+hard deadline, `App::Watchdog` (`app/src/app/Watchdog.h`).
+
+It is a sleeping thread rather than a `QTimer`, because a timer fires from an
+event loop and so is answerable to the very thing it is watching. After
+`$PAGEDESIGNER_SCREENSHOT_TIMEOUT` seconds — 300 by default, against a real
+screenshot of 1.9s empty and 4.2s with a poster imported — it says what was
+being done, that nothing was written and how to change the number, and exits
+**124**, the status GNU `timeout` would have used. `0` removes the deadline,
+for a run under a debugger.
+
+JAN-479 is why: the hang in §4.2 was reported a second time, from a stale
+installed binary, nine days after it was fixed. The import was never a suspect
+— `Doc::PppImport::read` bounds its reader at ten seconds to start and sixty to
+finish — but a caller who gets no output and no exit status cannot tell a hung
+dialog from a slow import, and spent a run's budget finding out. The deadline
+is what makes that question answerable from the exit status alone.
+`ctest -R windowless` holds both halves down.
+
 ## 5. The current app is not deleted and not frozen
 
 It works, Jan uses it, and it stays installable and updatable until the

@@ -78,6 +78,8 @@ set(APP_SOURCES
     src/app/SuiteTheme.h
     src/app/Update.cpp
     src/app/Update.h
+    src/app/Watchdog.cpp
+    src/app/Watchdog.h
     src/colour/Cms.cpp
     src/colour/Cms.h
     src/colour/Colour.cpp

@@ -130,6 +130,66 @@ set -e
     || fail "--screenshot of an unreadable file failed silently, so a caller has nothing to go on"
 ok "--screenshot of an unreadable file says why and exits, with no display"
 
+# ------------------------------------------------- --screenshot has a deadline
+# The case above fixed the one dialog that was known to block. This is the
+# deadline for the next one: `AppDialogs::problem` is one call site out of some
+# seventy blocking `exec()` calls under app/src/ui/, and the one that hangs will
+# be the one nobody expected a screenshot to reach (JAN-479).
+#
+# Proved by setting the deadline below any possible real run rather than by
+# arranging a hang: a screenshot of an empty window measures 1.9s on this
+# machine and 4.2s with a poster imported into it, so 0.05s cannot be reached by
+# a run that is working, however fast the box. What is being checked is the
+# mechanism — a non-zero status, a sentence on stderr, and no half-written PNG.
+set +e
+timeout 60 env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM \
+    XDG_CONFIG_HOME="$WORK/config" XDG_DATA_HOME="$WORK/share" \
+    PAGEDESIGNER_SCREENSHOT_TIMEOUT=0.05 \
+    "$EXE" --screenshot "window:$WORK/late.png" \
+    >"$WORK/late.out" 2>"$WORK/late.err"
+LATE_STATUS=$?
+set -e
+
+# 124 both ways round, and that is the point rather than a collision: the
+# application answers a passed deadline with the status GNU timeout would have,
+# so a caller already checking for 124 needs no second case. The outer
+# `timeout 60` is what tells the two apart — it would have taken 60s.
+[ "$LATE_STATUS" = 124 ] \
+    || fail "--screenshot with a 0.05s deadline exited $LATE_STATUS, not 124; stderr: $(cat "$WORK/late.err")"
+grep -q 'did not finish within' "$WORK/late.err" \
+    || fail "--screenshot gave up without saying so; stderr: $(cat "$WORK/late.err")"
+grep -q 'PAGEDESIGNER_SCREENSHOT_TIMEOUT' "$WORK/late.err" \
+    || fail "the deadline message does not say how to change the deadline: $(cat "$WORK/late.err")"
+[ ! -e "$WORK/late.png" ] \
+    || fail "--screenshot reported a passed deadline and wrote a PNG anyway"
+ok "--screenshot gives up on its deadline, says so, and exits 124"
+
+# And the deadline must not be a new way to fail. A real screenshot has to come
+# back inside the default, and `=0` has to mean no deadline rather than none
+# left — a zero read as "now" would turn every screenshot into the case above.
+for deadline in default 0; do
+    set +e
+    if [ "$deadline" = default ]; then
+        timeout 120 env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM \
+            XDG_CONFIG_HOME="$WORK/config" XDG_DATA_HOME="$WORK/share" \
+            "$EXE" --screenshot "window:$WORK/shot-$deadline.png" \
+            >/dev/null 2>"$WORK/shot-$deadline.err"
+    else
+        timeout 120 env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM \
+            XDG_CONFIG_HOME="$WORK/config" XDG_DATA_HOME="$WORK/share" \
+            PAGEDESIGNER_SCREENSHOT_TIMEOUT=0 \
+            "$EXE" --screenshot "window:$WORK/shot-$deadline.png" \
+            >/dev/null 2>"$WORK/shot-$deadline.err"
+    fi
+    SHOT_STATUS=$?
+    set -e
+    [ "$SHOT_STATUS" = 0 ] \
+        || fail "--screenshot of the window exited $SHOT_STATUS with the $deadline deadline; stderr: $(cat "$WORK/shot-$deadline.err")"
+    [ -s "$WORK/shot-$deadline.png" ] \
+        || fail "--screenshot wrote no PNG with the $deadline deadline"
+    ok "--screenshot of the window finishes with the $deadline deadline"
+done
+
 # An explicit platform is still obeyed. The fallback must not become an
 # override: a caller who asks for a platform has a reason, and a wrong one
 # should fail loudly rather than be quietly replaced with offscreen.
