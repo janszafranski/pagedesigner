@@ -151,11 +151,36 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/record-git-work-product-test.py
                      ${CMAKE_SOURCE_DIR})
+
+    # What a closed card is still holding on disk, and whether the reaper can
+    # be made to pass over it. JAN-953: 256 directories and 111 GB in one
+    # agent's workspace root, 255 of them on a closed card, `/home` at 83%.
+    #
+    # Registered here rather than left in tools/tests/ because that is where
+    # the other three tool tests sit, unregistered, and .github/workflows/hints.yml
+    # records what that costs in its own header: "the guardrails were written,
+    # registered with `add_test`, and merged -- and then nothing ran them"
+    # (JAN-866). A reaper whose test nobody runs is the thing it was written to
+    # replace. The other three are JAN-956.
+    #
+    # Real git in a temporary directory, with `--root`, `--board-json` and
+    # `--canonical` pointed at throwaway repositories: no network, no
+    # credentials, and it never reads a real workspace root, so it is safe to
+    # run while work is in flight. The destructive half cannot be exercised any
+    # other way — against the real board it would delete real work to prove it
+    # can.
+    add_test(NAME workspace-reap
+             COMMAND bash ${CMAKE_SOURCE_DIR}/tools/tests/workspace-reap.test.sh
+                     ${CMAKE_SOURCE_DIR}/tools/workspace-reap.py)
+    # Twenty-seven cases, most of them building or removing a small repository,
+    # and several `du` a directory tree. Seconds on an idle machine; the budget
+    # is for one that is also compiling.
+    set_tests_properties(workspace-reap PROPERTIES TIMEOUT 600)
 else()
     message(STATUS
             "Python3 not found: skipping merge-audit-repo, merge-audit-transport, "
             "merge-audit-anon, merge-audit-ladder, merge-audit-retire, "
-            "merge-audit-withdraw, record-git-work-product")
+            "merge-audit-withdraw, record-git-work-product, workspace-reap")
 endif()
 
 # P0's own behavioural test: the generated JSON has to be loadable and complete
