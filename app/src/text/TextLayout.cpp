@@ -1137,14 +1137,15 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
     line.ascent = ascent;
     line.descent = descent;
 
-    // Justification. The last line of a paragraph stays ragged unless the
-    // alignment is the force-justify one.
-    // The last line of a paragraph is left ragged — that is what justified
-    // text means — unless the alignment is the force-justify one. A line that
-    // ends on an explicit break, or on a soft return, is a last line too.
-    const bool justify = p.para.align == Align::JustifyAll
-        || (p.para.align == Align::Justify && !line.lastOfParagraph
-            && build.consumedBreak.isNull() && !build.consumedSoftBreak);
+    // Justification. Every line of a justified paragraph is stretched to both
+    // margins except its last, which is placed rather than stretched — that is
+    // what justified text means — unless the alignment is the force-justify
+    // one. A line that ends on an explicit break, or on a soft return, is a
+    // last line too.
+    const bool lastLine = line.lastOfParagraph || !build.consumedBreak.isNull()
+        || build.consumedSoftBreak;
+    const bool justify = isJustified(p.para.align)
+        && (p.para.align == Align::JustifyAll || !lastLine);
     double extraPerSpace = 0;
     if (justify && lastInk >= 0) {
         int gaps = 0;
@@ -1155,11 +1156,16 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
             extraPerSpace = (available - ink) / gaps;
     }
 
+    // Where a line that is not being stretched starts. For a justified
+    // paragraph that is its last line, and §11.3's Justification drop is which
+    // of Left, Centre and Right it gets; for everything else it is the
+    // paragraph's own alignment, which `lastLineAlign()` returns unchanged.
     double startX = left;
     if (!justify) {
-        if (p.para.align == Align::Centre)
+        const Align placedAs = lastLineAlign(p.para.align);
+        if (placedAs == Align::Centre)
             startX = left + (available - ink) / 2.0;
-        else if (p.para.align == Align::Right)
+        else if (placedAs == Align::Right)
             startX = left + (available - ink);
     }
 

@@ -95,6 +95,8 @@ constexpr Token<UnderlineStyle> kUnderlines[] = {
 constexpr Token<Align> kAligns[] = {
     {Align::Left, "left"},       {Align::Centre, "centre"},
     {Align::Right, "right"},     {Align::Justify, "justify"},
+    {Align::JustifyLastCentre, "justify-last-centre"},
+    {Align::JustifyLastRight, "justify-last-right"},
     {Align::JustifyAll, "justify-all"},
 };
 
@@ -352,6 +354,40 @@ NumberFormat numberFormatFromToken(const QString &token) { return valueOf(kNumbe
 QString tabKindToken(TabKind value) { return tokenOf(kTabKinds, value); }
 TabKind tabKindFromToken(const QString &token) { return valueOf(kTabKinds, token); }
 
+bool isJustified(Align value)
+{
+    switch (value) {
+    case Align::Justify:
+    case Align::JustifyLastCentre:
+    case Align::JustifyLastRight:
+    case Align::JustifyAll:
+        return true;
+    case Align::Left:
+    case Align::Centre:
+    case Align::Right:
+        break;
+    }
+    return false;
+}
+
+Align lastLineAlign(Align value)
+{
+    switch (value) {
+    case Align::JustifyLastCentre:
+        return Align::Centre;
+    case Align::JustifyLastRight:
+        return Align::Right;
+    case Align::Justify:
+    case Align::JustifyAll:
+        return Align::Left;
+    case Align::Left:
+    case Align::Centre:
+    case Align::Right:
+        break;
+    }
+    return value;
+}
+
 Qt::Alignment alignToQt(Align value)
 {
     switch (value) {
@@ -360,6 +396,8 @@ Qt::Alignment alignToQt(Align value)
     case Align::Right:
         return Qt::AlignRight;
     case Align::Justify:
+    case Align::JustifyLastCentre:
+    case Align::JustifyLastRight:
     case Align::JustifyAll:
         return Qt::AlignJustify;
     case Align::Left:

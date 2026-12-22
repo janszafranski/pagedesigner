@@ -137,7 +137,14 @@ Q_SIGNALS:
 private:
     void apply();
 
+    /** The alignment the Justification drop is showing — one of the four
+     *  members of `Text::Align` that justify. What the Justify button writes,
+     *  so that pressing it preserves a last-line treatment the drop is already
+     *  displaying instead of flattening it (JAN-825). */
+    Text::Align chosenJustification() const;
+
     QHash<QString, QToolButton *> m_align;
+    QComboBox *m_justification = nullptr;
     QDoubleSpinBox *m_indentLeft = nullptr;
     QDoubleSpinBox *m_indentRight = nullptr;
     QDoubleSpinBox *m_indentFirst = nullptr;

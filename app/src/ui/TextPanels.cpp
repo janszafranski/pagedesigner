@@ -647,12 +647,36 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
             if (updating())
                 return;
             Text::ParaFormat format;
-            format.align = value;
+            // Justify is four alignments behind one button, and which of them
+            // this click means is the Justification drop's answer — not a flat
+            // `Align::Justify`. Writing the flat value is what silently threw
+            // away a force-justified paragraph's last line the first time
+            // anybody visited this panel and pressed the button it already
+            // showed as checked (JAN-825).
+            format.align = value == Text::Align::Justify ? chosenJustification() : value;
             if (TextEditor *text = editor())
                 text->applyParaFormat(format, QStringLiteral("Alignment"));
         });
     }
     layout->addWidget(row(QStringLiteral("Align"), alignButtons));
+
+    // §11.3's Justification: what becomes of the last line of a justified
+    // paragraph. Its four values are the four justified members of `Align`, so
+    // the drop and the Justify button above write the one field between them
+    // rather than two that could disagree.
+    m_justification = new QComboBox(this);
+    m_justification->addItem(QStringLiteral("Last Line Left"), int(Text::Align::Justify));
+    m_justification->addItem(QStringLiteral("Last Line Centre"),
+                             int(Text::Align::JustifyLastCentre));
+    m_justification->addItem(QStringLiteral("Last Line Right"),
+                             int(Text::Align::JustifyLastRight));
+    m_justification->addItem(QStringLiteral("Last Line Justified"), int(Text::Align::JustifyAll));
+    // The same device as the Line Spacing Mode box below, and for the same
+    // reason: a QComboBox insists on the width of its longest item, and "Last
+    // Line Justified" is wider than §11.1's 272px Studio has to give (JAN-450).
+    m_justification->setMinimumContentsLength(4);
+    hinted(m_justification, QStringLiteral("Justification"));
+    layout->addWidget(row(QStringLiteral("Justification"), m_justification));
 
     m_indentLeft = spin(this, -999, 999, QStringLiteral(" pt"));
     m_indentRight = spin(this, -999, 999, QStringLiteral(" pt"));
@@ -780,6 +804,18 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     }
     PanelCensus::wire(m_spacingMode, kParagraph, QStringLiteral("Line Spacing Mode"),
                       &QComboBox::currentIndexChanged, this, onChange);
+    // The drop writes `align` and nothing else, so it does not go through
+    // `apply()` — which compares every *other* field against the paragraph and
+    // would have no alignment to compare.
+    PanelCensus::wire(m_justification, kParagraph, QStringLiteral("Justification"),
+                      &QComboBox::currentIndexChanged, this, [this] {
+        if (updating())
+            return;
+        Text::ParaFormat format;
+        format.align = chosenJustification();
+        if (TextEditor *text = editor())
+            text->applyParaFormat(format, QStringLiteral("Justification"));
+    });
     PanelCensus::wire(tabs, kParagraph, QStringLiteral("Tabs"), &QToolButton::clicked, this,
                       &ParagraphPanel::tabsRequested);
 
@@ -797,15 +833,32 @@ void ParagraphPanel::refresh()
         ? text->resolvedParaFormat()
         : (publication() ? publication()->textStyles().resolveStylePara(QStringLiteral("Normal"))
                          : Text::ResolvedPara());
+    // All four justified alignments show the Justify button checked, which is
+    // true of all four — and the drop below says *which*, so nothing is hidden
+    // behind the shared button any more. It showing them identically while
+    // nothing else distinguished them is what made the next click on it a
+    // silent downgrade (JAN-825).
     const QHash<Text::Align, QString> names = {{Text::Align::Left, QStringLiteral("Left")},
                                                {Text::Align::Centre, QStringLiteral("Centre")},
                                                {Text::Align::Right, QStringLiteral("Right")},
                                                {Text::Align::Justify, QStringLiteral("Justify")},
+                                               {Text::Align::JustifyLastCentre,
+                                                QStringLiteral("Justify")},
+                                               {Text::Align::JustifyLastRight,
+                                                QStringLiteral("Justify")},
                                                {Text::Align::JustifyAll,
                                                 QStringLiteral("Justify")}};
     const QString active = names.value(para.align);
     for (auto it = m_align.cbegin(); it != m_align.cend(); ++it)
         it.value()->setChecked(it.key() == active);
+
+    // Only a justified paragraph has a last line to treat. For one that is not
+    // justified the drop keeps Last Line Left — the value the Justify button
+    // will write — rather than a stale treatment from the previous paragraph.
+    const bool justified = Text::isJustified(para.align);
+    m_justification->setCurrentIndex(
+        m_justification->findData(int(justified ? para.align : Text::Align::Justify)));
+    m_justification->setEnabled(live && justified);
 
     m_indentLeft->setValue(para.indentLeft);
     m_indentRight->setValue(para.indentRight);
@@ -824,6 +877,12 @@ void ParagraphPanel::refresh()
     m_spaceAtFrameStart->setChecked(para.spaceBeforeAtFrameStart);
     m_combineSpacing->setChecked(para.combineSpacing);
     setUpdating(false);
+}
+
+Text::Align ParagraphPanel::chosenJustification() const
+{
+    const QVariant chosen = m_justification->currentData();
+    return chosen.isValid() ? Text::Align(chosen.toInt()) : Text::Align::Justify;
 }
 
 void ParagraphPanel::apply()
