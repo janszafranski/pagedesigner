@@ -1594,6 +1594,207 @@ void ParagraphPanelReachRow::theParagraphPanelSetsAndShowsTheHyphenationZone()
     QCOMPARE(zoneNow(), 42.0);
 }
 
+// §11.3's Highlight and OpenType Features: two finished features the Character
+// panel had no way in to (JAN-824). The same shape as JAN-825's Baseline Grid
+// and Max Consecutive Hyphens — the model, the renderer and the file format
+// were all written and only the control was missing — so what these cases have
+// to prove is the part a census cannot: that the control reaches the feature,
+// in both directions, and that the Highlight's *none* reaches it too.
+class CharacterPanelReachRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theCharacterPanelSetsAndClearsAHighlight();
+    void theCharacterPanelShowsTheHighlightTheRunAlreadyCarries();
+    void theCharacterPanelTicksTheFeaturesTheFaceOffers();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CharacterPanelReachRow, "text/CharacterPanelReachRow", 738, 3);
+
+namespace {
+
+/** A frame with some text in it and the caret through all of it, which is what
+ *  every case below starts from. */
+QString editableStory(MainWindow *w)
+{
+    const QString frame = w->publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    w->canvas()->beginTextEdit(frame);
+    QTest::keyClicks(w->canvas(), QStringLiteral("Marked"));
+    QApplication::processEvents();
+    w->canvas()->textEditor()->selectAll();
+    return w->publication()->object(frame)->storyId;
+}
+
+} // namespace
+
+void CharacterPanelReachRow::theCharacterPanelSetsAndClearsAHighlight()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString storyId = editableStory(&w);
+
+    auto *swatch = w.findChild<QToolButton *>(QStringLiteral("panel:character:Highlight"));
+    QVERIFY(swatch);
+    QVERIFY(swatch->isEnabled());
+
+    // The swatch is a split button and its menu is the control's other half,
+    // so both halves are addressed here rather than only the one a click
+    // reaches. `Colour…` and the button's own face run the same code; `No
+    // Highlight` is the half a QColorDialog cannot express, and it is the half
+    // worth testing, because a dialog cannot be driven from a test without
+    // standing a modal window up in front of the suite.
+    QVERIFY(swatch->menu());
+    QCOMPARE(swatch->menu()->actions().size(), 2);
+    QAction *none = swatch->menu()->actions().at(1);
+    QCOMPARE(none->text(), QStringLiteral("No Highlight"));
+    // Hinted, like every other control a person can hover (JAN-726's rule).
+    QVERIFY(!none->toolTip().isEmpty());
+    QVERIFY(none->toolTip() != none->text());
+
+    // Nothing to clear yet, so clearing says nothing: `apply()` only sends what
+    // differs from the run's resolved format, and a run with no highlight asked
+    // to have no highlight is not a change. This is the case that would fail if
+    // the clearing half sent an unconditional override.
+    none->trigger();
+    QApplication::processEvents();
+    QVERIFY(!w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).highlight.has_value());
+
+    // Set one the way the dialog would, straight onto the control's own value,
+    // and the run carries it.
+    const Ink::Colour yellow = Ink::Colour::fromQColor(QColor(Qt::yellow));
+    {
+        Text::CharFormat format;
+        format.highlight = yellow;
+        w.canvas()->textEditor()->applyCharFormat(format, QStringLiteral("Highlight"));
+        QApplication::processEvents();
+    }
+    QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).highlight, yellow);
+
+    // And now the half the card is about. The run has a highlight, the panel is
+    // showing it, and `No Highlight` takes it off — which it can only do by
+    // sending a *set* `CharFormat::highlight` holding an unset `Ink::Colour`.
+    // `std::nullopt` there would mean "say nothing about the highlight" and the
+    // yellow would survive, which is the bug this control's shape invites and
+    // the reason this assertion is two lines and not one: the field has to be
+    // present **and** unset.
+    //
+    // The panel has to have *seen* the yellow before it can be asked to take it
+    // off: `apply()` sends only what differs from the resolved format, so a
+    // panel still showing no highlight would compare equal and send nothing,
+    // and the case would pass for the wrong reason.
+    QTRY_COMPARE(w.canvas()->textEditor()->resolvedCharFormat().highlight, yellow);
+    none->trigger();
+    QApplication::processEvents();
+    const Text::CharFormat after = w.publication()->story(storyId)->paragraphs.at(0).formatAt(0);
+    QVERIFY(after.highlight.has_value());
+    QVERIFY(!after.highlight->isSet());
+    // The resolved view, which is what the renderer reads — `Render.cpp` fills
+    // the rectangle behind the glyphs only when this is set, so an unset
+    // resolved highlight is the whole of "no wash on the page".
+    QVERIFY(!w.canvas()->textEditor()->resolvedCharFormat().highlight.isSet());
+}
+
+void CharacterPanelReachRow::theCharacterPanelShowsTheHighlightTheRunAlreadyCarries()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString storyId = editableStory(&w);
+
+    auto *swatch = w.findChild<QToolButton *>(QStringLiteral("panel:character:Highlight"));
+    QVERIFY(swatch);
+
+    // The other direction, which is the half a census cannot see at all: a
+    // highlight that arrives from the model rather than from the panel has to
+    // reach the swatch, or the control writes over values it never showed.
+    const Ink::Colour cyan = Ink::Colour::fromQColor(QColor(Qt::cyan));
+    Text::Story story = *w.publication()->story(storyId);
+    Text::CharFormat format;
+    format.highlight = cyan;
+    story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+    w.publication()->setStory(story);
+    QApplication::processEvents();
+
+    QTRY_COMPARE(w.canvas()->textEditor()->resolvedCharFormat().highlight, cyan);
+    // Read back off the control rather than off the model a second time. The
+    // icon is the swatch's whole readout, so a null one is a control showing
+    // nothing about a run that has something to show.
+    QVERIFY(!swatch->icon().isNull());
+}
+
+void CharacterPanelReachRow::theCharacterPanelTicksTheFeaturesTheFaceOffers()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString storyId = editableStory(&w);
+
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:character:OpenType Features"));
+    QVERIFY(tree);
+    QVERIFY(tree->isEnabled());
+    // Never empty, which is the rule Format ▸ OpenType Features follows: a face
+    // that offers nothing, and a build with no `QFont::setFeature`, each get a
+    // disabled row saying so. An empty tree would be indistinguishable from a
+    // tree that failed to fill.
+    QVERIFY(tree->topLevelItemCount() > 0);
+
+    // Which features are on offer is a question about the face, and the face on
+    // this machine is whatever it is — so the case asks the same question the
+    // panel asked and skips only if the honest answer is "none here". That is a
+    // property of the font set and not of this code, and failing on it would be
+    // failing on somebody else's machine.
+    const Text::ResolvedChar resolved = w.canvas()->textEditor()->resolvedCharFormat();
+    const QStringList offered = Text::featuresOffered(resolved.font());
+    if (!Text::featuresAvailable() || offered.isEmpty()) {
+        // Then the one row must be the note, and it must not be tickable — a
+        // tickable row whose tag is empty would write nothing and look as
+        // though it had.
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QVERIFY(!(tree->topLevelItem(0)->flags() & Qt::ItemIsUserCheckable));
+        QVERIFY(!tree->topLevelItem(0)->toolTip(0).isEmpty());
+        QSKIP("no OpenType features on this machine's fonts to tick");
+    }
+
+    // Every row is a feature the face actually offers, carrying its tag, and
+    // ticked iff the run asks for it. `featuresOffered` is the only source for
+    // the rows, so a row for a tag the face does not implement would be the
+    // panel offering something that does nothing.
+    QTreeWidgetItem *row = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = tree->topLevelItem(i);
+        const QString tag = item->data(0, Qt::UserRole).toString();
+        QVERIFY(!tag.isEmpty());
+        QVERIFY(offered.contains(tag));
+        QCOMPARE(item->checkState(0) == Qt::Checked, resolved.features.contains(tag));
+        if (!row)
+            row = item;
+    }
+    QVERIFY(row);
+
+    const QString tag = row->data(0, Qt::UserRole).toString();
+    const bool was = row->checkState(0) == Qt::Checked;
+    row->setCheckState(0, was ? Qt::Unchecked : Qt::Checked);
+    QApplication::processEvents();
+
+    // The run now carries an explicit feature list, and the tag is in it or out
+    // of it as the tick says. Explicit is the point: unset `features` means the
+    // font's own defaults, so turning a default-on feature *off* is only
+    // expressible as a list that does not name it — which is what
+    // `Text::toggleFeature` builds and what this asserts.
+    const Text::CharFormat after = w.publication()->story(storyId)->paragraphs.at(0).formatAt(0);
+    QVERIFY(after.features.has_value());
+    QCOMPARE(after.features->contains(tag), !was);
+    // And it reaches the QFont, which is where a feature becomes something the
+    // shaper does — the same call `ResolvedChar::font()` makes when the layout
+    // measures and when the renderer draws.
+    QCOMPARE(w.canvas()->textEditor()->resolvedCharFormat().features.contains(tag), !was);
+}
+
 // placeholder text, find and replace, the format painter
 class TextToolRow : public WindowTest
 {
