@@ -80,8 +80,24 @@ struct Entry
  *  installer copies into, then the two discs in Jan's own archive. */
 QStringList searchPath();
 
-/** The directories from `searchPath()` that are there. */
+/** The directories from `searchPath()` that are there, then the packs and
+ *  folders the person added with the Assets panel's **Browse** — unless
+ *  `$PAGEDESIGNER_SERIF_PACKS` is set, which is the whole search path and so
+ *  says "not those either". A root may be a single `.ppack`/`.wpack`. */
 QStringList roots();
+
+/** What Browse has added, as saved: packs and folders, absolute paths, in
+ *  the order they were added. Kept in the application's settings, so an added
+ *  pack is still in the browser next time. Paths that have since gone are
+ *  kept too — a drive that is not mounted today is not a pack forgotten. */
+QStringList added();
+
+/** Browse: offer @a path — a `.ppack`, a `.wpack` or a folder of them — in the
+ *  browser from now on. True when it is offered, including when it already
+ *  was (added before, or under a root the browser already reads). False, with
+ *  @a whyNot, for something that is not a pack or a folder. Reading it is
+ *  `entries()`'s business and happens on the next call. */
+bool add(const QString &path, QString *whyNot = nullptr);
 
 /** True when there is at least one readable pack **and** a helper to read it
  *  with. @a whyNot is filled in with the reason there is not. */

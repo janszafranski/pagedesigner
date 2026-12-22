@@ -7,17 +7,24 @@
 #include "doc/Publication.h"
 #include "out/Zip.h"
 #include "pic/ImageStore.h"
+#include "doc/UndoStack.h"
+#include "ui/AssetPanels.h"
+#include "ui/PanelCensus.h"
 
 #include <QBuffer>
 #include <QDateTime>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+#include <QToolButton>
 
 using namespace Asset;
 
@@ -65,6 +72,7 @@ private Q_SLOTS:
     void thePackIsNotTouched();
     void jansOwnPacksRead();
     void theGridIsDrawnFromSerifsOwnThumbnails();
+    void browseAddsAPackThatThenGoesOnThePage();
 
 private:
     /** A `.ppack` of @a parts under the scratch directory, named @a fileName.
@@ -291,6 +299,11 @@ void TestPpack::initTestCase()
     // And the catalogue `Packs::entries()` keeps between runs goes in here
     // too, rather than in the cache directory of whoever is running the test.
     qputenv("XDG_CACHE_HOME", m_dir.filePath(QStringLiteral("cache")).toUtf8());
+    // And what Browse remembers is kept in the application's settings, which
+    // for this binary are a file in here rather than anybody's own.
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       m_dir.filePath(QStringLiteral("settings")));
 
     // The container reader. Without it the helper can say nothing about any
     // pack, synthetic or Jan's, so not one reading test can run.
@@ -795,6 +808,107 @@ void TestPpack::theGridIsDrawnFromSerifsOwnThumbnails()
         QVERIFY(!cell.isNull());
         QCOMPARE(cell, serifs.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
+}
+
+void TestPpack::browseAddsAPackThatThenGoesOnThePage()
+{
+    // JAN-797. §11.3 gives the Assets panel a Browse button that "adds a pack
+    // or folder to the browser", and the panel never built one: the only way
+    // to get a pack into the browser was to have it where `searchPath()`
+    // looks. This is the person's route — press Browse, choose a pack that is
+    // somewhere else, see it, put it on the page — and it asserts the page,
+    // because a button that exists is the thing JAN-617 said proves nothing.
+    if (!m_haveReader)
+        QSKIP("serif-linux is not on this machine, so no pack can be read");
+
+    const QString elsewhere = m_dir.filePath(QStringLiteral("browsed"));
+    QVERIFY(QDir().mkpath(elsewhere));
+    const QString written = writePack(
+        QStringLiteral("Shapes.ppack"),
+        triangleParts(QStringLiteral("PAGEdesigner Browsed Shapes"),
+                      QStringLiteral("S2DCurve;SMRPolyCurve;SMetaFile")));
+    QVERIFY(!written.isEmpty());
+    const QString pack = elsewhere + QStringLiteral("/Shapes.ppack");
+    QVERIFY(QFile::rename(written, pack));
+
+    // The variable is the whole search path and would hide what Browse adds,
+    // so it goes for this case — and `$HOME` and the data directory with it,
+    // pointed at empty ones, so Jan's archive cannot be what the grid shows.
+    const QByteArray home = qgetenv("HOME");
+    const QByteArray data = qgetenv("XDG_DATA_HOME");
+    const bool hadData = qEnvironmentVariableIsSet("XDG_DATA_HOME");
+    qunsetenv("PAGEDESIGNER_SERIF_PACKS");
+    qputenv("HOME", m_dir.filePath(QStringLiteral("home")).toUtf8());
+    qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("data")).toUtf8());
+    const auto restore = qScopeGuard([&] {
+        qputenv("PAGEDESIGNER_SERIF_PACKS", m_dir.path().toUtf8());
+        qputenv("HOME", home);
+        if (hadData)
+            qputenv("XDG_DATA_HOME", data);
+        else
+            qunsetenv("XDG_DATA_HOME");
+        QSettings().clear();
+        QDir(elsewhere).removeRecursively();
+        Packs::forget();
+    });
+    QSettings().clear();
+    Packs::forget();
+    QVERIFY(Packs::roots().isEmpty());
+
+    Doc::Publication publication;
+    Doc::UndoStack undo(&publication);
+    AssetsPanel panel;
+    panel.setPublication(&publication, &undo);
+    panel.resize(420, 700);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    auto *browse = panel.findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("assets"), QStringLiteral("Browse")));
+    QVERIFY2(browse, "the Assets panel has no Browse button");
+    QVERIFY(PanelCensus::isWired(browse));
+
+    bool chose = false;
+    QTimer::singleShot(0, &panel, [&] {
+        auto *chooser = panel.findChild<QFileDialog *>();
+        QVERIFY(chooser);
+        chooser->selectFile(pack);
+        chose = true;
+        // accept() is protected on QFileDialog and still the slot QDialog
+        // declares, so this is the call pressing Open makes.
+        QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+    });
+    QTest::mouseClick(browse, Qt::LeftButton);
+    QVERIFY2(chose, "Browse never opened a file chooser");
+
+    // Offered, and shown: the grid is the pack that arrived and nothing else.
+    QCOMPARE(Packs::added(), QStringList{QFileInfo(pack).canonicalFilePath()});
+    QCOMPARE(panel.category(), Category::Graphics);
+    QCOMPARE(panel.shownCount(), 1);
+    QCOMPARE(panel.currentItem().pack, QStringLiteral("PAGEdesigner Browsed Shapes"));
+
+    // And it goes on the page, by the panel's own Insert button.
+    auto *insert = panel.findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("assets"), QStringLiteral("Insert")));
+    QVERIFY(insert);
+    QVERIFY(insert->isEnabled());
+    const int before = publication.objects().size();
+    QTest::mouseClick(insert, Qt::LeftButton);
+    QVERIFY(publication.objects().size() > before);
+    QCOMPARE(undo.undoText(), QStringLiteral("Insert Asset"));
+
+    // Kept: the next run of the application still has it.
+    Packs::forget();
+    QCOMPARE(Packs::items(Category::Graphics).size(), 1);
+
+    // Browsing to it again is not a second copy of it.
+    QVERIFY(Packs::add(pack));
+    QCOMPARE(Packs::added().size(), 1);
+    // And something that is not a pack is refused, with the reason.
+    QString why;
+    QVERIFY(!Packs::add(m_dir.filePath(QStringLiteral("settings")) + QStringLiteral("/no.txt"),
+                        &why));
+    QVERIFY(!why.isEmpty());
 }
 
 QTEST_MAIN(TestPpack)

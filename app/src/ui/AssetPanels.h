@@ -24,8 +24,8 @@ class UndoStack;
 /** The **Assets** panel — the Asset Browser (`X9` p. 36, UI spec §11.3).
  *
  *  The seven categories, a grid of 72px cells, a search box across packs and
- *  names, a pack filter, a cell size and the five buttons the specification
- *  lists. What is in it comes from `Asset::items()`; this is only a way of
+ *  names, a pack filter with Browse to add a pack, a cell size and the buttons
+ *  the specification lists. What is in it comes from `Asset::items()`; this is only a way of
  *  looking at it.
  */
 class AssetsPanel : public QWidget
@@ -56,6 +56,10 @@ public:
      *  it styled. Public because Insert ▸ Asset is the same operation from a
      *  menu. */
     QStringList insertCurrent();
+    /** Browse: choose Serif packs on disk and offer them in the browser from
+     *  now on (`Asset::Packs::add()`). Shows the first new asset's category
+     *  and pack, and returns the keys of the assets that arrived. */
+    QStringList browse();
 
 public Q_SLOTS:
     void refresh();

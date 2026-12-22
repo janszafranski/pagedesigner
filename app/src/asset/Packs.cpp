@@ -14,6 +14,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 
 namespace Asset {
@@ -36,6 +37,26 @@ QString expand(const QString &path)
     if (path.startsWith(QLatin1Char('~')))
         return QDir::homePath() + path.mid(1);
     return path;
+}
+
+/** Where Browse's additions are kept, in the application's own settings. */
+const QLatin1String kAddedKey("assets/addedPacks");
+
+bool isPackFile(const QFileInfo &info)
+{
+    const QString suffix = info.suffix().toLower();
+    return suffix == QLatin1String("ppack") || suffix == QLatin1String("wpack");
+}
+
+/** True when @a path is one of @a roots or lies under a directory among them,
+ *  so it is already being read and adding it again would list it twice. */
+bool within(const QString &path, const QStringList &roots)
+{
+    for (const QString &root : roots) {
+        if (path == root || path.startsWith(root + QLatin1Char('/')))
+            return true;
+    }
+    return false;
 }
 
 QString python()
@@ -279,6 +300,15 @@ QJsonArray packStamp(const QStringList &roots)
 {
     QStringList seen;
     for (const QString &root : roots) {
+        const QFileInfo single(root);
+        if (single.isFile()) {
+            // A pack Browse added on its own.
+            seen.append(QStringLiteral("%1\t%2\t%3")
+                            .arg(single.absoluteFilePath())
+                            .arg(single.size())
+                            .arg(single.lastModified().toMSecsSinceEpoch()));
+            continue;
+        }
         QDirIterator walk(root, {QStringLiteral("*.ppack"), QStringLiteral("*.wpack")},
                           QDir::Files, QDirIterator::Subdirectories);
         while (walk.hasNext()) {
@@ -470,7 +500,48 @@ QStringList roots()
         if (info.isDir())
             out.append(info.canonicalFilePath());
     }
+    // The variable is the whole search path, Browse's additions included:
+    // `guidegen` sets it so that the user guide cannot count what is on the
+    // machine generating it, and a pack somebody browsed to is exactly that.
+    if (!qEnvironmentVariableIsSet("PAGEDESIGNER_SERIF_PACKS")) {
+        for (const QString &candidate : added()) {
+            const QFileInfo info(candidate);
+            const bool pack = info.isFile() && isPackFile(info);
+            if (!info.isDir() && !pack)
+                continue;
+            const QString path = info.canonicalFilePath();
+            if (!within(path, out))
+                out.append(path);
+        }
+    }
     return out;
+}
+
+QStringList added()
+{
+    return QSettings().value(kAddedKey).toStringList();
+}
+
+bool add(const QString &path, QString *whyNot)
+{
+    const QFileInfo info(expand(path));
+    if (!info.isDir() && !(info.isFile() && isPackFile(info))) {
+        if (whyNot) {
+            *whyNot = info.exists()
+                ? QStringLiteral("%1 is not a Serif asset pack (.ppack or .wpack).")
+                      .arg(info.fileName())
+                : QStringLiteral("%1 is not there.").arg(path);
+        }
+        return false;
+    }
+    const QString canonical = info.canonicalFilePath();
+    if (within(canonical, roots()))
+        return true;
+    QSettings settings;
+    QStringList list = settings.value(kAddedKey).toStringList();
+    list.append(canonical);
+    settings.setValue(kAddedKey, list);
+    return true;
 }
 
 QString helperPath()
