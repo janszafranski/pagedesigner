@@ -265,34 +265,36 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("character"),
          {QStringLiteral("Highlight"), QStringLiteral("OpenType Features"),
           QStringLiteral("No Break")}},
-        // Paragraph: five absences that are four different repairs, which is
-        // why they are one card and not five.
+        // Paragraph: four absences that are three different repairs, which is
+        // why they are one card and not four.
         //   - Baseline Grid and Max Consecutive Hyphens are *built and
         //     reachable*, just not from here: `TextDialogs::baselineGrid()` is
         //     on the Format menu, and "Hyphens in a row, at most" is in the
         //     Hyphenation dialog and is honoured by `TextLayout`. The panel is
         //     the only thing missing.
-        //   - Justification is the Highlight's shape, and the worst of the
-        //     five, because the panel does not merely lack it — it *discards*
-        //     it. `Align::JustifyAll` is force-justify and is finished:
-        //     `TextLayout` honours it (it is what makes a last line justify),
-        //     `TextFormat` round-trips it as "justify-all" and `Epub` exports
-        //     it. No widget anywhere sets it. Worse, `refresh()` maps both
-        //     `Justify` and `JustifyAll` onto the one Justify button, so a
-        //     force-justified paragraph read from a file displays as plain
-        //     justified with nothing to say otherwise, and the next click on
-        //     that button writes `Justify` back over it. A finished feature
-        //     with no way in and a way out.
         //   - Page Break Before exists in a different form — a page break is a
         //     character in the story (U+001D), not a paragraph property, so the
         //     check §11.3 asks for has no field to drive and the repair is a
         //     model decision before it is a widget.
         //   - Hyphenation Zone alone has nothing anywhere.
+        //
+        // **Justification was the fifth, and left this list on JAN-825** — the
+        // one repair of the five that could not wait, because the panel did not
+        // merely lack the control, it *discarded* the value. `refresh()` mapped
+        // `Justify` and `JustifyAll` onto the one Justify button, so a
+        // force-justified paragraph read from a file showed as plain justified
+        // with nothing to say otherwise, and the next click on the button it
+        // already showed as checked wrote the weaker value back. The Format
+        // menu's Justify item and the context row's Align cycle lost it two
+        // further ways. §11.3's drop is now built, carrying the four justified
+        // members of `Align` — `JustifyLastCentre` and `JustifyLastRight` were
+        // added to complete the set the specification's Values cell names, so
+        // the control reaches a model that can hold all four of its values
+        // rather than two of them.
         // JAN-825.
         {QStringLiteral("paragraph"),
-         {QStringLiteral("Justification"), QStringLiteral("Baseline Grid"),
-          QStringLiteral("Page Break Before"), QStringLiteral("Hyphenation Zone"),
-          QStringLiteral("Max Consecutive Hyphens")}},
+         {QStringLiteral("Baseline Grid"), QStringLiteral("Page Break Before"),
+          QStringLiteral("Hyphenation Zone"), QStringLiteral("Max Consecutive Hyphens")}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -367,38 +369,42 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 193 claimed, so nineteen are not. Every one
-    // of the nineteen is named in `walked` above, which is where to read them.
+    // specified controls reached and 194 claimed, so eighteen are not. Every one
+    // of the eighteen is named in `walked` above, which is where to read them.
     //
-    // **One** of the nineteen is built and not driven — Images' Filter. It was
+    // **One** of the eighteen is built and not driven — Images' Filter. It was
     // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **eighteen are not built
+    // pair for being read as well as built. The other **seventeen are not built
     // at all**: Assets' Browse, three of Fonts' nine, six of Text Styles'
-    // twelve, three of Character's sixteen and five of Paragraph's twenty-two.
+    // twelve, three of Character's sixteen and four of Paragraph's twenty-two.
     //
-    // That eighteen-to-one is the census's finding, and it is not the one JAN-617
-    // expected. Its thesis was that the suite proves the behaviour *behind* a
-    // control and never proves the control reaches it — which is exactly what
-    // the context-row half found, 79 inert controls of that shape. The panels
-    // fail the other way round: the wiring that exists is almost all sound, and
-    // what is missing is the widgets. Different repair, different kind of card.
+    // That seventeen-to-one is the census's finding, and it is not the one
+    // JAN-617 expected. Its thesis was that the suite proves the behaviour
+    // *behind* a control and never proves the control reaches it — which is
+    // exactly what the context-row half found, 79 inert controls of that shape.
+    // The panels fail the other way round: the wiring that exists is almost all
+    // sound, and what is missing is the widgets. Different repair, different
+    // kind of card.
     //
     // Sharper still, and the reason the last two panels' cards are worth
-    // reading: of the eighteen, at least five have everything *except* the
+    // reading: of the seventeen, at least four have everything *except* the
     // control. Character's Highlight is painted, inked, swapped and saved;
     // its OpenType Features are applied to the font and round-trip; Paragraph's
-    // Baseline Grid is a working dialog on the Format menu; its Max Consecutive
-    // Hyphens is a working field in the Hyphenation dialog that `TextLayout`
-    // obeys; and its Justification is `Align::JustifyAll`, which the layout
-    // honours and the file format round-trips while no widget can set it.
-    // Those are finished features with no way in from their own panel.
+    // Baseline Grid is a working dialog on the Format menu; and its Max
+    // Consecutive Hyphens is a working field in the Hyphenation dialog that
+    // `TextLayout` obeys. Those are finished features with no way in from their
+    // own panel.
     //
-    // Justification goes one worse and is the only one of the nineteen that
-    // *loses* work: `ParagraphPanel::refresh()` shows `JustifyAll` on the plain
-    // Justify button, so a force-justified paragraph is indistinguishable from
-    // a justified one, and clicking that button writes the weaker value back.
-    // An absent control that silently downgrades the document is a different
-    // severity from an absent control, which is why JAN-825 leads with it.
+    // Paragraph's Justification was the fifth of those and was worse than the
+    // other four, because it was the only control on the board whose absence
+    // *lost* work rather than withholding it: `Align::JustifyAll` was honoured
+    // by the layout and round-tripped by the file format, and
+    // `ParagraphPanel::refresh()` showed it on the plain Justify button, so a
+    // force-justified paragraph was indistinguishable from a justified one and
+    // the next click wrote the weaker value back. An absent control that
+    // silently downgrades the document is a different severity from an absent
+    // control, which is why JAN-825 repaired it first and why `claimed` moved
+    // 193 to 194 without `specified` moving at all.
     //
     // Two earlier readings of this paragraph were wrong and are corrected here.
     // At 173 of 211 it said "three are defects of their own" while naming two,
@@ -415,7 +421,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // had and this application did not — and claimed it in the same breath, so
     // both totals moved by one and the unclaimed were the same twenty. JAN-805
     // then moved `claimed` alone, 192 to 193: a repair takes one off the
-    // unclaimed without touching what the specification asks for.
+    // unclaimed without touching what the specification asks for. JAN-825 moved
+    // it the same way again, 193 to 194, for Paragraph's Justification.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -424,7 +431,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 193);
+    QCOMPARE(claimed, 194);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }

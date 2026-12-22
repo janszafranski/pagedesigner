@@ -60,11 +60,26 @@ enum class UnderlineStyle {
     Wavy,
 };
 
+/** How a paragraph's lines are set across the column.
+ *
+ *  Four of the six justify, and differ only in what becomes of the **last**
+ *  line — which is what §11.3's Justification drop chooses between: "Last Line
+ *  Left, Centre, Right, Justified". That treatment lives here, on the field the
+ *  alignment already travels in, rather than on a `justification` field of its
+ *  own. Two fields could disagree about a paragraph PagePlus describes with
+ *  one, and then the file, the layout and the EPUB export would each have to
+ *  decide which of the two won. */
 enum class Align {
     Left,
     Centre,
     Right,
+    /** Justified, with the last line left ragged — what justified text means
+     *  unless one of the two below says otherwise. */
     Justify,
+    /** Justified, with the last line centred. */
+    JustifyLastCentre,
+    /** Justified, with the last line pushed out to the right margin. */
+    JustifyLastRight,
     /** Justify every line including the last — PagePlus's "force justify". */
     JustifyAll,
 };
@@ -412,6 +427,23 @@ Align alignFromToken(const QString &token);
 /** The Qt alignment flag @a value paints as. */
 Qt::Alignment alignToQt(Align value);
 Align alignFromQt(Qt::Alignment flags);
+
+/** True for the four alignments that justify, whatever each does with the last
+ *  line. This is the question nearly every caller of `Align` actually has — a
+ *  Justify button shows checked, the Format menu ticks its item, and a line
+ *  that is not the paragraph's last is stretched, for all four alike. Written
+ *  once because spelling it out per site is how `JustifyAll` came to be left
+ *  out of three of them (JAN-825). */
+bool isJustified(Align value);
+
+/** Where the last line of a justified paragraph sits — `Left`, `Centre` or
+ *  `Right`.
+ *
+ *  `JustifyAll` answers `Left`: its last line is stretched to both margins and
+ *  so is never placed by this, and a caller asking the question has already
+ *  decided not to justify the line. An alignment that is not justified answers
+ *  itself, so a caller need not test first. */
+Align lastLineAlign(Align value);
 QString lineSpacingToken(LineSpacing value);
 LineSpacing lineSpacingFromToken(const QString &token);
 QString listKindToken(ListKind value);

@@ -1148,6 +1148,238 @@ void TextStyleRow::listsNumberThemselvesThroughTheMenu()
                                    QStringLiteral("2.")}));
 }
 
+// §11.3's Justification: what becomes of the last line of a justified
+// paragraph, and the value the Paragraph panel used to throw away (JAN-825)
+class JustificationRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theLastLineOfAJustifiedParagraphIsSetFourWays();
+    void visitingTheParagraphPanelDoesNotDowngradeAForceJustifiedParagraph();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JustificationRow, "text/JustificationRow", 735, 2);
+
+/** The story id of a frame filled with enough words to wrap several times, so
+ *  that a paragraph has a last line distinct from the ones above it. */
+namespace {
+QString wrappedParagraph(MainWindow *w, const QRectF &box)
+{
+    const QString frame = w->publication()->addTextFrame(box);
+    const QString storyId = w->publication()->object(frame)->storyId;
+    Text::Story story = Text::Story::fromPlainText(
+        storyId,
+        QStringLiteral("The last line of a justified paragraph is the one line that is not "
+                       "stretched out to both margins, and what happens to it instead is "
+                       "the thing this control chooses. Short tail."));
+    story.addFrame(frame);
+    w->publication()->setStory(story);
+    return storyId;
+}
+} // namespace
+
+void JustificationRow::theLastLineOfAJustifiedParagraphIsSetFourWays()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QRectF box(40, 40, 300, 260);
+    const QString storyId = wrappedParagraph(&w, box);
+
+    // The four justified alignments differ in the last line and in nothing
+    // else, so each is measured against the same paragraph: the line above the
+    // last is stretched the same way by all four, and only the last moves.
+    const auto setAlign = [&](Text::Align align) {
+        Text::Story story = *w.publication()->story(storyId);
+        Text::ParaFormat format;
+        format.align = align;
+        story.applyParaFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+        QApplication::processEvents();
+    };
+    struct Measured {
+        double firstX;
+        double firstWidth;
+        double lastX;
+        double lastWidth;
+        /** Spaces on the last line with ink still to come after them — the gaps
+         *  force-justify has to widen. Counted because a last line with none
+         *  cannot be stretched however it is aligned, and a width assertion
+         *  against such a line would be measuring the sentence rather than the
+         *  code. */
+        int lastGaps;
+    };
+    const auto measure = [&]() {
+        const QVector<const Text::Line *> lines = w.publication()->layoutFor(storyId).allLines();
+        Measured out{0, 0, 0, 0, 0};
+        bool haveFirst = false;
+        for (const Text::Line *line : lines) {
+            if (!haveFirst && !line->lastOfParagraph) {
+                out.firstX = line->x;
+                out.firstWidth = line->width;
+                haveFirst = true;
+            }
+            if (!line->lastOfParagraph)
+                continue;
+            out.lastX = line->x;
+            out.lastWidth = line->width;
+            out.lastGaps = 0;
+            int lastInk = -1;
+            for (int i = 0; i < line->items.size(); ++i)
+                if (!line->items.at(i).isSpace)
+                    lastInk = i;
+            for (int i = 0; i < lastInk; ++i)
+                if (line->items.at(i).isSpace)
+                    ++out.lastGaps;
+        }
+        return out;
+    };
+
+    setAlign(Text::Align::Justify);
+    const Measured ragged = measure();
+    // The paragraph really does wrap, or none of what follows means anything:
+    // a one-line paragraph is all last line and would pass every comparison
+    // below by having nothing to compare.
+    QVERIFY2(ragged.firstWidth > 0,
+             "the paragraph did not wrap, so it has no line that is not its last");
+    const double column = ragged.firstWidth;
+    // Plain Justify: the last line starts at the left margin like every other
+    // line, and is shorter than the column because it is not stretched.
+    QCOMPARE(ragged.lastX, ragged.firstX);
+    QVERIFY2(ragged.lastWidth < column - 1.0,
+             qPrintable(QStringLiteral("last line %1px of a %2px column — it was stretched")
+                            .arg(ragged.lastWidth)
+                            .arg(column)));
+    const double slack = column - ragged.lastWidth;
+
+    // Last Line Centre: the same line, moved right by half the slack.
+    setAlign(Text::Align::JustifyLastCentre);
+    const Measured centred = measure();
+    QCOMPARE(centred.firstX, ragged.firstX);
+    QCOMPARE(centred.firstWidth, ragged.firstWidth);
+    QVERIFY(qAbs(centred.lastWidth - ragged.lastWidth) < 0.01);
+    QVERIFY2(qAbs(centred.lastX - (ragged.lastX + slack / 2.0)) < 0.01,
+             qPrintable(QStringLiteral("last line at %1, expected %2")
+                            .arg(centred.lastX)
+                            .arg(ragged.lastX + slack / 2.0)));
+
+    // Last Line Right: moved right by all of it, so it ends at the margin the
+    // stretched lines end at.
+    setAlign(Text::Align::JustifyLastRight);
+    const Measured flushed = measure();
+    QVERIFY2(qAbs(flushed.lastX - (ragged.lastX + slack)) < 0.01,
+             qPrintable(QStringLiteral("last line at %1, expected %2")
+                            .arg(flushed.lastX)
+                            .arg(ragged.lastX + slack)));
+    QVERIFY(qAbs((flushed.lastX + flushed.lastWidth)
+                 - (flushed.firstX + flushed.firstWidth)) < 0.01);
+
+    // Last Line Justified — force justify. Now the last line is stretched too,
+    // so it is as wide as the column rather than short of it.
+    setAlign(Text::Align::JustifyAll);
+    const Measured forced = measure();
+    QCOMPARE(forced.lastX, ragged.firstX);
+    QVERIFY2(ragged.lastGaps > 0,
+             "the last line is one word, so there is no gap for force-justify to widen");
+    QVERIFY2(qAbs(forced.lastWidth - column) < 0.01,
+             qPrintable(QStringLiteral("forced last line %1px of a %2px column")
+                            .arg(forced.lastWidth)
+                            .arg(column)));
+
+    // And all four survive a trip through the file, which is what makes them a
+    // property of the document rather than of this session.
+    for (Text::Align align : {Text::Align::Justify, Text::Align::JustifyLastCentre,
+                              Text::Align::JustifyLastRight, Text::Align::JustifyAll}) {
+        QCOMPARE(Text::alignFromToken(Text::alignToken(align)), align);
+        QVERIFY(Text::isJustified(align));
+    }
+}
+
+void JustificationRow::visitingTheParagraphPanelDoesNotDowngradeAForceJustifiedParagraph()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString storyId = wrappedParagraph(&w, QRectF(40, 40, 300, 260));
+    const QString frame = w.publication()->story(storyId)->frames.first();
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        Text::ParaFormat format;
+        format.align = Text::Align::JustifyAll;
+        story.applyParaFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+    }
+    w.canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+
+    const auto alignNow = [&] {
+        return w.canvas()->textEditor()->resolvedParaFormat().align;
+    };
+    QCOMPARE(alignNow(), Text::Align::JustifyAll);
+
+    auto *justify =
+        w.findChild<QToolButton *>(QStringLiteral("panel:paragraph:Alignment:Justify"));
+    auto *drop = w.findChild<QComboBox *>(QStringLiteral("panel:paragraph:Justification"));
+    QVERIFY(justify);
+    QVERIFY(drop);
+
+    // The panel says which of the four justifications is in force, rather than
+    // showing the plain Justify button and nothing else. That it *is* checked
+    // stays true — all four are justified.
+    QVERIFY(justify->isChecked());
+    QVERIFY(drop->isEnabled());
+    QCOMPARE(drop->currentText(), QStringLiteral("Last Line Justified"));
+
+    // The regression itself: pressing the button the panel already shows as
+    // checked used to write `Align::Justify` over the force-justify, with
+    // nothing on screen to say it had happened and no way to put it back.
+    justify->click();
+    QApplication::processEvents();
+    QCOMPARE(alignNow(), Text::Align::JustifyAll);
+
+    // Format ▸ Justify did the same thing by its own route, and the menu has no
+    // drop to restore it from.
+    QAction *menuJustify = w.action(QStringLiteral("format.justify"));
+    QVERIFY(menuJustify);
+    QVERIFY(menuJustify->isChecked());
+    menuJustify->trigger();
+    QApplication::processEvents();
+    QCOMPARE(alignNow(), Text::Align::JustifyAll);
+    // And the tick survived it. Triggering a checkable action unchecks it, so
+    // the write back through `applyParaFormat()` is what restores the tick —
+    // an early return would have left the run of four showing none.
+    QVERIFY(menuJustify->isChecked());
+
+    // The drop is how the treatment is *changed*, and it reaches the document.
+    drop->setCurrentIndex(drop->findData(int(Text::Align::JustifyLastCentre)));
+    QApplication::processEvents();
+    QCOMPARE(alignNow(), Text::Align::JustifyLastCentre);
+    QVERIFY(justify->isChecked());
+
+    // Leaving the justified family empties the drop's meaning, so it goes
+    // insensitive rather than offering a last-line treatment for a paragraph
+    // that has no stretched lines to treat.
+    auto *left = w.findChild<QToolButton *>(QStringLiteral("panel:paragraph:Alignment:Left"));
+    QVERIFY(left);
+    left->click();
+    QApplication::processEvents();
+    QCOMPARE(alignNow(), Text::Align::Left);
+    QVERIFY(!drop->isEnabled());
+
+    // And coming back to Justify from outside the family is plain Justify —
+    // the drop has no treatment to preserve, so it must not invent one.
+    justify->click();
+    QApplication::processEvents();
+    QCOMPARE(alignNow(), Text::Align::Justify);
+    QVERIFY(drop->isEnabled());
+    QCOMPARE(drop->currentText(), QStringLiteral("Last Line Left"));
+}
+
 // placeholder text, find and replace, the format painter
 class TextToolRow : public WindowTest
 {

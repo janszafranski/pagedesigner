@@ -96,11 +96,26 @@ QByteArray stylesheet(const Doc::Publication *publication)
         if (paragraph.indentFirst > 0)
             rules << QStringLiteral("text-indent: %1em")
                          .arg(paragraph.indentFirst / base, 0, 'f', 2);
+        // All four justified alignments are `text-align: justify`; what tells
+        // them apart is the last line, which CSS spells `text-align-last`. Plain
+        // Justify needs no rule — a ragged last line is the default — so only
+        // the three that differ from it say anything (JAN-825).
         switch (paragraph.align) {
         case Text::Align::Centre: rules << QStringLiteral("text-align: center"); break;
         case Text::Align::Right: rules << QStringLiteral("text-align: right"); break;
-        case Text::Align::Justify:
-        case Text::Align::JustifyAll: rules << QStringLiteral("text-align: justify"); break;
+        case Text::Align::Justify: rules << QStringLiteral("text-align: justify"); break;
+        case Text::Align::JustifyLastCentre:
+            rules << QStringLiteral("text-align: justify")
+                  << QStringLiteral("text-align-last: center");
+            break;
+        case Text::Align::JustifyLastRight:
+            rules << QStringLiteral("text-align: justify")
+                  << QStringLiteral("text-align-last: right");
+            break;
+        case Text::Align::JustifyAll:
+            rules << QStringLiteral("text-align: justify")
+                  << QStringLiteral("text-align-last: justify");
+            break;
         case Text::Align::Left: break;
         }
         css += QStringLiteral(".%1 { %2; }\n")

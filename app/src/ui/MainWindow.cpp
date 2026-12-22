@@ -1359,9 +1359,18 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                                                     Text::Align::Right, Text::Align::Justify};
                 const Text::Align now = shownTextPara().align;
                 int next = 0;
-                for (int i = 0; i < 4; ++i)
-                    if (order[i] == now)
+                for (int i = 0; i < 4; ++i) {
+                    // A paragraph justified with a last-line treatment stands at
+                    // the Justify stop of this cycle even though it is not
+                    // `Align::Justify` itself. Matching the value alone left all
+                    // three of those matching nothing, so `next` stayed 0 and
+                    // the one step this button offers sent them to Left — the
+                    // cycle could neither reach them nor leave them in order
+                    // (JAN-825).
+                    if (order[i] == now
+                        || (order[i] == Text::Align::Justify && Text::isJustified(now)))
                         next = (i + 1) % 4;
+                }
                 Text::ParaFormat format;
                 format.align = order[next];
                 applyTextParaFormat(format, QStringLiteral("Alignment"));
@@ -5216,8 +5225,17 @@ void MainWindow::connectTextActions()
             TextEditor *t = text();
             if (!t || !t->isActive())
                 return;
+            // Format ▸ Justify on a paragraph that is already justified asks
+            // for what it already has, so it keeps the last-line treatment
+            // rather than flattening it — the Format menu's copy of the
+            // Paragraph panel's defect, and the menu has no drop to put the
+            // value back with (JAN-825). Written through `applyParaFormat()`
+            // like every other alignment rather than returning early, because
+            // triggering a checkable action unchecks it and only the write puts
+            // the tick back.
+            const Text::Align now = t->resolvedParaFormat().align;
             Text::ParaFormat format;
-            format.align = value;
+            format.align = value == Text::Align::Justify && Text::isJustified(now) ? now : value;
             t->applyParaFormat(format, QStringLiteral("Alignment"));
         });
     }
@@ -5910,7 +5928,11 @@ void MainWindow::refreshTextActions()
             {"format.align-left", paragraph.align == Text::Align::Left},
             {"format.align-centre", paragraph.align == Text::Align::Centre},
             {"format.align-right", paragraph.align == Text::Align::Right},
-            {"format.justify", paragraph.align == Text::Align::Justify},
+            // Ticked for all four justified alignments. Comparing against
+            // `Align::Justify` alone left a force-justified paragraph with no
+            // alignment ticked at all, which reads as "none of these" on a run
+            // of four exclusive items (JAN-825).
+            {"format.justify", Text::isJustified(paragraph.align)},
             {"text.lock-to-baseline", paragraph.lockToBaseline},
         };
         for (const auto &check : checks) {
