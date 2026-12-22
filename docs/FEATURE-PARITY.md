@@ -483,22 +483,28 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
       switches it off, because a lit button over a page that is drawing guides
       again is the kind of control this tree calls a lie.
       `tst_window::pages/ViewMenuRow::cleanDesignHidesTheGuidesTogetherAndPutsBackWhatWasShowing`.
-- [ ] **Position a guide from the Transform panel** (X9 new feature: "for precision
+- [x] **Position a guide from the Transform panel** (X9 new feature: "for precision
       placement, use the Transform tab to position guides")
-      <br>**The behaviour is built and has no test, so the box is open rather than
-      ticked.** `TransformPanel`'s guide field is wired — `app/src/ui/ObjectPanels.cpp`
-      reads `CanvasView::guideSelection()`, refreshes from the selected guide in the
+      <br>`TransformPanel`'s guide field — `app/src/ui/ObjectPanels.cpp` reads
+      `CanvasView::guideSelection()`, refreshes from the selected guide in the
       publication's unit and scale, and on `editingFinished` moves *every* selected
-      guide inside one `UndoStack` entry. What drives none of it is `app/tests/`:
-      `tst_window`'s guide case covers the Guide tool's own operations (new, select,
-      drag, duplicate, space evenly) and never touches the panel's spin box, and the
-      X9 line above was written for the *visibility* half of X9's "easier ruler guide
-      control" bullet, so the positioning half was never given a line at all.
+      guide inside one `UndoStack` entry. It is the same measurement as §9.8's
+      Position spin, reached from §11.3's panel rather than from the Guide tool's
+      own context bar, and it answers to the guide selection and not to the object
+      selection the rest of that panel reads.
+      `tst_window::objects-transform/TransformPanelRow::theTransformPanelPositionsTheSelectedGuides`
+      drives it in **centimetres at 1:50**, because in the default millimetres at
+      full size a conversion that had dropped the unit or the publication scale
+      would still read right; and it presses undo **once** over a two-guide move,
+      which is the half a field like this gets wrong.
       <br>Found by [JAN-596](/JAN/issues/JAN-596) auditing this document against X9's
       own new-features list (guide p. 4-6) rather than against itself — this was the
       only one of X9's sixteen with no line here, and the reason it had none is that
-      it was *done*, which is the one case a checklist cannot catch. The tick comes
-      with the test.
+      it was *done*, which is the one case a checklist cannot catch. It was then the
+      last unticked box on this list, because the rule at the top is that a box is
+      ticked by a test and not by the source, and the behaviour was built with
+      nothing driving it. [JAN-971](/JAN/issues/JAN-971) wrote the test, and the
+      tick came with it.
 - [x] Dot grid; snap to grid, guides, margins and objects
 - **Not built: X9's Ruler Guides dialog, and the guide *pattern* typed into
   it.** `6d1h64D-Uq4`'s last third types five positions a centimetre apart into

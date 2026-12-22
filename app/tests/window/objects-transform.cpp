@@ -266,10 +266,11 @@ class TransformPanelRow : public WindowTest
 
 private Q_SLOTS:
     void theTransformPanelMovesAndSizesTheSelection();
+    void theTransformPanelPositionsTheSelectedGuides();
     void theAlignPanelAlignsTheSelection();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(TransformPanelRow, "objects-transform/TransformPanelRow", 940, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(TransformPanelRow, "objects-transform/TransformPanelRow", 940, 3);
 
 void TransformPanelRow::theTransformPanelMovesAndSizesTheSelection()
 {
@@ -318,6 +319,90 @@ void TransformPanelRow::theTransformPanelMovesAndSizesTheSelection()
     // Undo takes the whole transform back in one step.
     w.action(QStringLiteral("edit.undo"))->trigger();
     QVERIFY(qAbs(w.publication()->object(id)->box.width() - 200) < 1);
+}
+
+// X9's "for precision placement, use the Transform tab to position guides" —
+// docs/FEATURE-PARITY.md line 486, which was open because the wiring was there
+// and nothing drove it. §9.8's own Position spin is the Guide tool's; this
+// field is the same measurement reached from §11.3's panel, over whatever the
+// guide selection happens to be.
+void TransformPanelRow::theTransformPanelPositionsTheSelectedGuides()
+{
+    // No `Scene`: this case needs no objects at all, which is half of what it
+    // is checking — the Guide field is live over an empty page.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
+    QVERIFY(panel);
+    auto *guide =
+        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Guide Position"));
+    QVERIFY(guide);
+
+    // Centimetres at 1:50, because the field is read and typed through both
+    // lenses: in the default millimetres at full size a conversion that had
+    // dropped the unit or the scale would still read right.
+    Publication *p = w.publication();
+    p->setUnit(Units::Unit::Centimetres);
+    p->setScale(0.02);
+    const Units::Unit unit = p->unit();
+    const double scale = p->scale();
+
+    const QString a = p->addGuide(Qt::Horizontal, 100);
+    const QString b = p->addGuide(Qt::Horizontal, 160);
+    QVERIFY(!a.isEmpty() && !b.isEmpty());
+    QApplication::processEvents();
+
+    // Inert with nothing selected: the field answers to the *guide* selection
+    // and not to the object selection the rest of the panel reads.
+    QVERIFY(w.canvas()->guideSelection().isEmpty());
+    QVERIFY2(!guide->isEnabled(), "the Guide field is live with no guide selected");
+
+    // One guide selected: the field shows where that guide is.
+    w.canvas()->setGuideSelection({a});
+    QApplication::processEvents();
+    QVERIFY(guide->isEnabled());
+    QCOMPARE(guide->suffix().trimmed(), Units::suffix(unit));
+    QVERIFY2(qAbs(guide->value() - Units::fromPoints(100, unit, scale)) < 0.01,
+             qPrintable(QStringLiteral("the field reads %1 %2, not %3")
+                            .arg(guide->value())
+                            .arg(Units::suffix(unit))
+                            .arg(Units::fromPoints(100, unit, scale))));
+
+    // And typing one moves it, in one undo entry.
+    const int before = w.undoStack()->count();
+    guide->setValue(Units::fromPoints(240, unit, scale));
+    Q_EMIT guide->editingFinished();
+    QApplication::processEvents();
+    QVERIFY2(qAbs(p->guide(a)->position - 240) < 0.5,
+             qPrintable(QStringLiteral("typed 240 pt worth, the guide is at %1 pt")
+                            .arg(p->guide(a)->position)));
+    QCOMPARE(p->guide(b)->position, 160.0);
+    QCOMPARE(w.undoStack()->count(), before + 1);
+
+    // Two guides selected go to the typed position together, and still in one
+    // entry — a field that wrote one entry per member would be an undo the
+    // person has to press as many times as they happened to have selected.
+    w.canvas()->setGuideSelection({a, b});
+    QApplication::processEvents();
+    guide->setValue(Units::fromPoints(300, unit, scale));
+    Q_EMIT guide->editingFinished();
+    QApplication::processEvents();
+    QVERIFY2(qAbs(p->guide(a)->position - 300) < 0.5 && qAbs(p->guide(b)->position - 300) < 0.5,
+             qPrintable(QStringLiteral("the two guides are at %1 and %2 pt, not both at 300")
+                            .arg(p->guide(a)->position)
+                            .arg(p->guide(b)->position)));
+    QCOMPARE(w.undoStack()->count(), before + 2);
+
+    // So one undo puts both back where they were.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QVERIFY2(qAbs(p->guide(a)->position - 240) < 0.5 && qAbs(p->guide(b)->position - 160) < 0.5,
+             qPrintable(QStringLiteral("undo left them at %1 and %2 pt, not at 240 and 160")
+                            .arg(p->guide(a)->position)
+                            .arg(p->guide(b)->position)));
 }
 
 void TransformPanelRow::theAlignPanelAlignsTheSelection()
