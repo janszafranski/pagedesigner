@@ -509,6 +509,15 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_language->addItems(languages);
     layout->addWidget(row(QStringLiteral("Language"), m_language));
 
+    // §11.3's No Break, over `CharFormat::noBreak` — a property of the run
+    // that `TextLayout` refuses to break inside, and not U+00A0 typed into the
+    // story, for the reason Paragraph's Page Break Before is a property and not
+    // U+001D: it travels in a text style and survives the text around it being
+    // edited (JAN-972).
+    m_noBreak = new WrappingCheckBox(QStringLiteral("Keep this text together on one line"), this);
+    hinted(m_noBreak, QStringLiteral("No Break"));
+    layout->addWidget(m_noBreak);
+
     // §11.3's `tree`, over the same two calls Format ▸ OpenType Features has
     // always used: `Text::featuresOffered()` for the rows and
     // `Text::toggleFeature()` for the tick (JAN-824). No enumeration work and
@@ -569,6 +578,8 @@ CharacterPanel::CharacterPanel(QWidget *parent)
                           onChange);
     }
     connect(m_gpos, &QCheckBox::toggled, this, onChange);
+    PanelCensus::wire(m_noBreak, kCharacter, QStringLiteral("No Break"), &QCheckBox::toggled,
+                      this, onChange);
     PanelCensus::wire(m_position, kCharacter, QStringLiteral("Position"),
                       &QComboBox::currentIndexChanged, this, onChange);
     PanelCensus::wire(m_case, kCharacter, QStringLiteral("Case"),
@@ -803,6 +814,7 @@ void CharacterPanel::refresh()
     m_case->setCurrentIndex(m_case->findData(int(resolved.textCase)));
     m_underlineStyle->setCurrentIndex(m_underlineStyle->findData(int(resolved.underlineStyle)));
     m_language->setCurrentText(resolved.language);
+    m_noBreak->setChecked(resolved.noBreak);
     // Inside `setUpdating`, and that is load-bearing rather than tidy: every
     // `setCheckState` in `fillFeatures()` emits `itemChanged`, so without it
     // the panel would read its own repopulation as a person ticking every row
@@ -868,6 +880,8 @@ void CharacterPanel::apply()
         format.underlineStyle = underline;
     if (m_language->currentText() != before.language && !m_language->currentText().isEmpty())
         format.language = m_language->currentText();
+    if (m_noBreak->isChecked() != before.noBreak)
+        format.noBreak = m_noBreak->isChecked();
     if (m_featuresValue != before.features)
         format.features = m_featuresValue;
 

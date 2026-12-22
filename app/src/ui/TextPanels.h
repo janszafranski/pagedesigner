@@ -134,6 +134,7 @@ private:
     QDoubleSpinBox *m_tracking = nullptr;
     QDoubleSpinBox *m_kerning = nullptr;
     QCheckBox *m_gpos = nullptr;
+    QCheckBox *m_noBreak = nullptr;
     QComboBox *m_position = nullptr;
     QDoubleSpinBox *m_baselineShift = nullptr;
     QDoubleSpinBox *m_hScale = nullptr;

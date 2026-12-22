@@ -224,6 +224,14 @@ struct CharFormat
     /** The dictionary this run is spelled and hyphenated against — "en_GB".
      *  Per run, which is what makes X9's cross-language checking possible. */
     std::optional<QString> language;
+    /** §11.3's No Break: the line breaker may not break *inside* this run — not
+     *  at a space, not at a hyphen or slash, not at a hyphenation point — so the
+     *  run moves to the next line whole rather than splitting (JAN-972). A
+     *  property and not U+00A0, for the reason `ParaFormat::pageBreakBefore` is
+     *  one: it travels in a text style and survives the text around it being
+     *  edited. What a run too long for any line does is `TextLayout`'s to say,
+     *  and it says it in `buildLine`. */
+    std::optional<bool> noBreak;
     /** The named character style applied to this run, if any. The run's own
      *  fields win over it; it wins over the paragraph. */
     std::optional<QString> charStyle;
@@ -292,6 +300,7 @@ struct ResolvedChar
     TextCase textCase = TextCase::AsTyped;
     Position position = Position::Normal;
     QString language = QStringLiteral("en_GB");
+    bool noBreak = false;
     QString anchoredObject;
     /** The note this character is the reference mark for, or empty. */
     QString noteId;

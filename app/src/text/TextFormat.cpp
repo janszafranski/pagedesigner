@@ -15,16 +15,16 @@ namespace Text {
 #define CHAR_FIELDS(F)                                                                            \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
     F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
-    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(charStyle)          \
-    F(anchoredObject) F(indexEntry) F(noteId) F(features)
+    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(noBreak)           \
+    F(charStyle) F(anchoredObject) F(indexEntry) F(noteId) F(features)
 
 // The subset ResolvedChar also has — everything but the style name, which is a
 // reference to a style rather than a property of the text.
 #define CHAR_VALUE_FIELDS(F)                                                                      \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
     F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
-    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(anchoredObject)   \
-    F(noteId) F(features)
+    F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(noBreak)           \
+    F(anchoredObject) F(noteId) F(features)
 
 #define PARA_FIELDS(F)                                                                            \
     F(align) F(indentLeft) F(indentRight) F(indentFirst) F(spaceBefore) F(spaceAfter)             \
@@ -628,6 +628,7 @@ QJsonObject CharFormat::toJson() const
     put(o, "case", textCase);
     put(o, "position", position);
     put(o, "language", language);
+    put(o, "noBreak", noBreak);
     put(o, "charStyle", charStyle);
     put(o, "anchor", anchoredObject);
     put(o, "index", indexEntry);
@@ -657,6 +658,7 @@ CharFormat CharFormat::fromJson(const QJsonObject &o)
     take(o, "case", f.textCase);
     take(o, "position", f.position);
     take(o, "language", f.language);
+    take(o, "noBreak", f.noBreak);
     take(o, "charStyle", f.charStyle);
     take(o, "anchor", f.anchoredObject);
     take(o, "index", f.indexEntry);

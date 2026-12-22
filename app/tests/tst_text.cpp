@@ -87,6 +87,8 @@ private Q_SLOTS:
     void justifiedLinesFillTheColumnButTheLastDoesNot();
     void hyphenationChangesWhereLinesBreak();
     void theHyphenationZoneDecidesWhetherABreakIsWorthTaking();
+    void aNoBreakRunMovesToTheNextLineWhole();
+    void aNoBreakRunTooWideForAnyLineIsBrokenNotLost();
     void lockToBaselinePutsEveryBaselineOnTheGrid();
     void spaceBeforeIsSuppressedAtTheTopOfAFrame();
     void sameStyleSpacingCanBeSuppressed();
@@ -1107,6 +1109,186 @@ void TestText::theHyphenationZoneDecidesWhetherABreakIsWorthTaking()
                                 .arg(gap)
                                 .arg(zone)));
     }
+}
+
+void TestText::aNoBreakRunMovesToTheNextLineWhole()
+{
+    // §11.3's No Break (JAN-972), measured on a real paragraph: the panel half
+    // can prove the box writes `CharFormat::noBreak` while the layout ignores
+    // it, which is the state the field would be in without this case.
+    //
+    // A sweep of column widths rather than one, so the run lands at every
+    // position on a line — near the start, across the margin, at the end —
+    // instead of at the one place a hand-picked width happens to put it.
+    const QString text = QStringLiteral(
+        "Our office moved last spring from the old mill to Upper Lower Wallop "
+        "on the Test, where the river is wide and the trains are few.");
+    const QString phrase = QStringLiteral("Upper Lower Wallop on the Test");
+    const int runStart = text.indexOf(phrase);
+    const int runEnd = runStart + phrase.size();
+    QVERIFY(runStart > 0);
+
+    const auto lay = [&](bool marked, double width) {
+        Story story = Story::fromPlainText(QStringLiteral("s1"), text);
+        story.paragraphs[0].style = QStringLiteral("Body");
+        if (marked) {
+            CharFormat keep;
+            keep.noBreak = true;
+            story.applyCharFormat(Range(Caret{0, runStart}, Caret{0, runEnd}), keep);
+        }
+        return layout(story, {box(QStringLiteral("f1"), 0, 0, width, 800)}, plain());
+    };
+    /** The line the run starts on and the line it ends on. */
+    const auto linesOfRun = [&](const Result &result) {
+        int first = -1;
+        int last = -1;
+        const QVector<Line> &lines = result.frames.at(0).lines;
+        for (int i = 0; i < lines.size(); ++i) {
+            const Line &line = lines.at(i);
+            if (line.start <= runStart && runStart < line.start + line.length)
+                first = i;
+            if (line.start < runEnd && runEnd <= line.start + line.length)
+                last = i;
+        }
+        return qMakePair(first, last);
+    };
+
+    int splitUnmarked = 0;
+    for (double width = 200; width <= 420; width += 6) {
+        const Result plainResult = lay(false, width);
+        const Result kept = lay(true, width);
+        const QVector<Line> &lines = kept.frames.at(0).lines;
+        QVERIFY(!lines.isEmpty());
+        const auto [first, last] = linesOfRun(kept);
+        QVERIFY2(first >= 0 && first == last,
+                 qPrintable(QStringLiteral("at %1 pt the No Break run spans lines %2 to %3")
+                                .arg(width)
+                                .arg(first)
+                                .arg(last)));
+
+        // Every character is still set, once: the run moved, nothing vanished.
+        int covered = 0;
+        for (const Line &line : lines)
+            covered += line.length;
+        QCOMPARE(covered, text.size());
+
+        const auto [plainFirst, plainLast] = linesOfRun(plainResult);
+        if (plainFirst == plainLast)
+            continue;
+        ++splitUnmarked;
+        // Where the unmarked paragraph split the run, the marked one broke
+        // *before* it instead: the line ahead of the run ends at the space in
+        // front of it, so the text either side still breaks where it would.
+        QVERIFY(first > 0);
+        const Line &before = lines.at(first - 1);
+        QCOMPARE(before.start + before.length, runStart);
+        QCOMPARE(lines.at(first).start, runStart);
+        // And the line it moved to holds it inside the column.
+        QVERIFY(lines.at(first).x + lines.at(first).width <= width + 0.01);
+    }
+    // Without this the loop above could pass by never once having a run to
+    // keep together, which is a test of nothing.
+    QVERIFY2(splitUnmarked > 3,
+             qPrintable(QStringLiteral("the unmarked run split at only %1 widths")
+                            .arg(splitUnmarked)));
+
+    // A No Break word is not hyphenated either. The same paragraph as
+    // `hyphenationChangesWhereLinesBreak`, which proves the hyphenator breaks
+    // it — so the hyphens disappearing here is the mark and nothing else.
+    Story words = Story::fromPlainText(
+        QStringLiteral("s2"), QStringLiteral("consideration consideration consideration"));
+    words.paragraphs[0].style = QStringLiteral("Body");
+    ParaFormat hyphenate;
+    hyphenate.hyphenate = true;
+    hyphenate.hyphenMinWord = 5;
+    words.applyParaFormat(Range(Caret{0, 0}, words.end()), hyphenate);
+    CharFormat keep;
+    keep.noBreak = true;
+    words.applyCharFormat(Range(Caret{0, 0}, Caret{0, 13}), keep);
+    LayoutOptions options = plain();
+    options.hyphenators.insert(QStringLiteral("en_GB"), &m_hyphenator);
+    const QVector<Line> &narrow =
+        layout(words, {box(QStringLiteral("f1"), 0, 0, 55, 400)}, options).frames.at(0).lines;
+    QVERIFY(narrow.size() > 1);
+    QVERIFY2(!narrow.first().hyphenated, "the marked word was hyphenated");
+    // The whole word, unbroken. Its space starts the next line, which is what
+    // the breaker has always done after a word too wide for the column.
+    QCOMPARE(narrow.first().start, 0);
+    QCOMPARE(narrow.first().length, 13);
+    bool otherHyphenated = false;
+    for (int i = 1; i < narrow.size(); ++i)
+        otherHyphenated = otherHyphenated || narrow.at(i).hyphenated;
+    QVERIFY2(otherHyphenated, "the unmarked words should still hyphenate");
+
+    // The property itself: it survives the file, and a run that says nothing
+    // about it says nothing rather than "false".
+    CharFormat on;
+    on.noBreak = true;
+    QCOMPARE(CharFormat::fromJson(on.toJson()).noBreak, std::optional<bool>(true));
+    CharFormat off;
+    off.noBreak = false;
+    QCOMPARE(CharFormat::fromJson(off.toJson()).noBreak, std::optional<bool>(false));
+    QVERIFY(!CharFormat::fromJson(CharFormat().toJson()).noBreak.has_value());
+    QVERIFY(!CharFormat::common(on, off).noBreak.has_value());
+}
+
+void TestText::aNoBreakRunTooWideForAnyLineIsBrokenNotLost()
+{
+    // The judgement JAN-972 carried: a No Break run wider than the column has
+    // no line that can hold it. The layout breaks it at its ordinary break
+    // points — spaces, hyphens, slashes — rather than overhanging several words
+    // past the frame edge, and rather than looping or dropping text, both of
+    // which a "never break here" rule taken literally would do. It is still
+    // not hyphenated, and whatever is left of it is tried whole on the next
+    // line.
+    const QString text = QStringLiteral(
+        "See the Upper Lower Wallop and District Amateur Dramatic Society tonight.");
+    const QString phrase =
+        QStringLiteral("Upper Lower Wallop and District Amateur Dramatic Society");
+    const int runStart = text.indexOf(phrase);
+    const int runEnd = runStart + phrase.size();
+
+    Story story = Story::fromPlainText(QStringLiteral("s1"), text);
+    story.paragraphs[0].style = QStringLiteral("Body");
+    ParaFormat hyphenate;
+    hyphenate.hyphenate = true;
+    hyphenate.hyphenMinWord = 5;
+    story.applyParaFormat(Range(Caret{0, 0}, story.end()), hyphenate);
+    CharFormat keep;
+    keep.noBreak = true;
+    story.applyCharFormat(Range(Caret{0, runStart}, Caret{0, runEnd}), keep);
+    LayoutOptions options = plain();
+    options.hyphenators.insert(QStringLiteral("en_GB"), &m_hyphenator);
+
+    const double width = 150;
+    const Result result = layout(story, {box(QStringLiteral("f1"), 0, 0, width, 800)}, options);
+    const QVector<Line> &lines = result.frames.at(0).lines;
+    QVERIFY(!result.overflows);
+
+    // Nothing lost and nothing doubled.
+    int covered = 0;
+    for (const Line &line : lines)
+        covered += line.length;
+    QCOMPARE(covered, text.size());
+
+    // It did have to break, and it broke inside the column: no line overhangs.
+    int linesInRun = 0;
+    for (const Line &line : lines) {
+        QVERIFY2(line.x + line.width <= width + 0.01,
+                 qPrintable(QStringLiteral("a line reaches %1 in a %2 pt column")
+                                .arg(line.x + line.width)
+                                .arg(width)));
+        QVERIFY(!line.hyphenated);
+        if (line.start < runEnd && line.start + line.length > runStart)
+            ++linesInRun;
+    }
+    QVERIFY2(linesInRun > 1, "the run fitted, so this case tested nothing");
+
+    // The run still starts a line, as a run that fits would: the breaker
+    // cannot know the next line will be no wider — an obstacle or an indent
+    // can change it — so it does what No Break says first, and breaks the run
+    // only once it is at the start of a line and still does not fit there.
+    QCOMPARE(lines.first().start + lines.first().length, runStart);
 }
 
 void TestText::lockToBaselinePutsEveryBaselineOnTheGrid()
