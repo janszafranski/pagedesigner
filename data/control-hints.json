@@ -884,6 +884,8 @@
     "Fill ▸ Fill…": "Open the full fill settings — solid, gradient, bitmap and the colour itself",
     "Fill ▸ Swatches Panel": "Show the Swatches panel, where this publication's colours live",
     "Fill ▸ No Fill": "Leave the selection's inside empty, so what is behind it shows through",
+    "Highlight ▸ Colour…": "Choose the colour to wash behind the selected text",
+    "Highlight ▸ No Highlight": "Take the wash off the selected text, leaving the page showing through",
     "Transparency ▸ Transparency…": "Open the full transparency settings — how see-through, and in what pattern",
     "Transparency ▸ Transparency Panel": "Show the Transparency panel, with the gradients and patterns to drag on",
     "Object Style ▸ Styles Panel": "Show the Styles panel, where the saved looks are kept",

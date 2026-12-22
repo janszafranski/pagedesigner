@@ -97,6 +97,11 @@ protected:
 private:
     void apply();
     void fillFontList();
+    /** Refill the OpenType tree with the features @a font offers, keeping the
+     *  ticks @a on asks for. Called from `refresh()`, because which features
+     *  are on offer is a question about the face under the caret and the face
+     *  changes as the caret moves. */
+    void fillFeatures(const QFont &font, const QStringList &on);
     bool m_fontsFilled = false;
 
     QComboBox *m_font = nullptr;
@@ -107,6 +112,23 @@ private:
     QToolButton *m_strikethrough = nullptr;
     QToolButton *m_colour = nullptr;
     Ink::Colour m_colourValue;
+    QToolButton *m_highlight = nullptr;
+    /** The highlight the panel is showing. Unset is a value here and not an
+     *  absence — `ResolvedChar::highlight` is a plain `Ink::Colour` whose unset
+     *  state *means* no highlight — which is why this is not an
+     *  `std::optional`: the panel always knows what it is showing, and "none"
+     *  is one of the things it can show. */
+    Ink::Colour m_highlightValue;
+    QTreeWidget *m_features = nullptr;
+    /** The feature tags the tree is showing as ticked. Held beside the tree
+     *  because `apply()` sends the panel's whole state at once and has to
+     *  compare against the run's, and reading check states back out of the
+     *  tree would ask the widget a question the panel already knows. */
+    QStringList m_featuresValue;
+    /** The face the tree's rows were built for — family, weight and slant, the
+     *  same three `Text::featuresOffered()` keys its cache on. `refresh()` runs
+     *  on every keystroke and the rows can only change when this does. */
+    QString m_featuresFace;
     QDoubleSpinBox *m_tracking = nullptr;
     QDoubleSpinBox *m_kerning = nullptr;
     QCheckBox *m_gpos = nullptr;

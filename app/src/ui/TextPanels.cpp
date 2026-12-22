@@ -5,6 +5,7 @@
 #include "../Tokens.h"
 #include "../doc/Publication.h"
 #include "../text/Hyphenator.h"
+#include "../text/OpenType.h"
 #include "../text/SpellChecker.h"
 #include "CanvasView.h"
 #include "ElidingLabel.h"
@@ -23,12 +24,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QSpinBox>
 #include <QStyleOptionButton>
 #include <QStylePainter>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 namespace {
@@ -95,6 +98,32 @@ QIcon swatchIcon(const QColor &colour)
     p.setPen(QPen(QColor(0, 0, 0, 60), 1));
     p.setBrush(colour.isValid() ? colour : QColor(Qt::white));
     p.drawRect(0, 0, 15, 15);
+    return QIcon(pixmap);
+}
+
+/** A swatch for a control whose value can be *none*, drawn as an empty box with
+ *  a diagonal through it when it is.
+ *
+ *  Separate from `swatchIcon()` above rather than a flag on it, because the two
+ *  answer different questions about the same invalid QColor. For `Text Colour`
+ *  an unset colour is text whose colour nobody has said, and a white box is the
+ *  honest drawing of that. For `Highlight` an unset colour is *the* common
+ *  value and means no wash at all — so a white box would read as a white
+ *  highlight, which is a different thing the control can also be set to. The
+ *  diagonal is `ColourDialogs.cpp`'s own idiom for "no colour" and is borrowed
+ *  rather than invented. */
+QIcon noneSwatchIcon(const QColor &colour)
+{
+    if (colour.isValid())
+        return swatchIcon(colour);
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setPen(QPen(QColor(0, 0, 0, 60), 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(0, 0, 15, 15);
+    p.setPen(QPen(QColor(200, 60, 60), 1.5));
+    p.drawLine(1, 14, 14, 1);
     return QIcon(pixmap);
 }
 
@@ -376,6 +405,42 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_colour->setToolTip(Hints::tipFor(QStringLiteral("Text Colour")));
     layout->addWidget(row(QStringLiteral("Colour"), m_colour));
 
+    // §11.3's second swatch, and the one `CharFormat::highlight`'s own comment
+    // has been naming since before it existed (JAN-824). Everything behind it
+    // was already built — painted by `Render.cpp`, counted among the
+    // publication's inks by `Colours.cpp`, round-tripped by `TextFormat.cpp`,
+    // carried through a text style — so this control is the whole of the
+    // repair.
+    //
+    // It is a split button where `Text Colour` is a plain one, which is the
+    // one place the two swatches have to differ. A highlight's commonest value
+    // is *none*, and `QColorDialog` has no none: every colour it can return is
+    // a highlight, so a dialog alone can set one and never take one away. The
+    // arrow carries that second verb. Both halves write the same field, so the
+    // menu is not a second control — it is the half of this one that a colour
+    // dialog cannot express.
+    m_highlight = new QToolButton(this);
+    m_highlight->setAutoRaise(true);
+    m_highlight->setPopupMode(QToolButton::MenuButtonPopup);
+    m_highlight->setToolTip(Hints::tipFor(QStringLiteral("Highlight")));
+    // Named and hinted as the Fill control's menu is — `Fill ▸ No Fill` is the
+    // same two verbs over the same kind of value, and a second convention
+    // beside it would be a second thing to look up.
+    auto *highlightMenu = new QMenu(m_highlight);
+    // A hint on an action is only half of a hint: `QMenu` drops tool tips
+    // unless the menu is told to show them, so without this the two below are
+    // seated and invisible. `everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt`
+    // caught exactly that here.
+    Hints::showOnHover(highlightMenu);
+    QAction *highlightColour = highlightMenu->addAction(QStringLiteral("Colour…"));
+    highlightColour->setToolTip(
+        Hints::forMenuItem(QStringLiteral("Highlight"), QStringLiteral("Colour…")));
+    QAction *highlightNone = highlightMenu->addAction(QStringLiteral("No Highlight"));
+    highlightNone->setToolTip(
+        Hints::forMenuItem(QStringLiteral("Highlight"), QStringLiteral("No Highlight")));
+    m_highlight->setMenu(highlightMenu);
+    layout->addWidget(row(QStringLiteral("Highlight"), m_highlight));
+
     m_underlineStyle = new QComboBox(this);
     m_underlineStyle->addItem(QStringLiteral("None"), int(Text::UnderlineStyle::None));
     m_underlineStyle->addItem(QStringLiteral("Single"), int(Text::UnderlineStyle::Single));
@@ -444,6 +509,31 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     m_language->addItems(languages);
     layout->addWidget(row(QStringLiteral("Language"), m_language));
 
+    // §11.3's `tree`, over the same two calls Format ▸ OpenType Features has
+    // always used: `Text::featuresOffered()` for the rows and
+    // `Text::toggleFeature()` for the tick (JAN-824). No enumeration work and
+    // no new model — `CharFormat::features` is applied to the QFont by
+    // `Text::applyFeatures()` and round-trips already, so the features a run
+    // asks for have always been honoured by the shaper with nothing in the
+    // Studio able to ask.
+    //
+    // Rows and not a flat list because the specification types it `tree`, and
+    // because what is on offer is a property of the *face*: the tree is refilled
+    // from `refresh()` as the caret moves between runs, so it is always the
+    // current font's features and never the last font's.
+    m_features = new QTreeWidget(this);
+    m_features->setToolTip(Hints::tipFor(QStringLiteral("OpenType Features")));
+    m_features->setHeaderHidden(true);
+    m_features->setRootIsDecorated(false);
+    m_features->setUniformRowHeights(true);
+    m_features->setSelectionMode(QAbstractItemView::NoSelection);
+    // A Studio panel is §11.1's 272px and the panel already scrolls; a tree
+    // that sizes itself to its contents would push every control below it off
+    // the page on a face that offers a dozen features. Six rows and then its
+    // own scroll bar.
+    m_features->setMaximumHeight(6 * m_features->fontMetrics().height() + 2 * pad());
+    layout->addWidget(row(QStringLiteral("OpenType"), m_features));
+
     layout->addStretch(1);
 
     const auto onChange = [this] {
@@ -506,6 +596,53 @@ CharacterPanel::CharacterPanel(QWidget *parent)
         apply();
     });
 
+    // The swatch's own half: pick a colour. `clicked` and not the menu, because
+    // `MenuButtonPopup` emits it from the button's face while the arrow opens
+    // the menu — so this is the claim for the control, and the two menu items
+    // below are the same verb reached a second way.
+    const auto pickHighlight = [this] {
+        const QColor chosen = QColorDialog::getColor(
+            m_highlightValue.isSet() ? Ink::display(m_highlightValue, inkContext())
+                                     : QColor(Qt::yellow),
+            this,
+            QStringLiteral("Highlight"));
+        if (!chosen.isValid())
+            return;
+        m_highlightValue = Ink::Colour::fromQColor(chosen);
+        m_highlight->setIcon(noneSwatchIcon(chosen));
+        apply();
+    };
+    PanelCensus::wire(m_highlight, kCharacter, QStringLiteral("Highlight"),
+                      &QToolButton::clicked, this, pickHighlight);
+    connect(highlightColour, &QAction::triggered, this, pickHighlight);
+    connect(highlightNone, &QAction::triggered, this, [this] {
+        // An unset Ink::Colour, which `ResolvedChar::highlight` reads as no
+        // highlight. `apply()` sends it as a *set* `CharFormat::highlight`
+        // holding an unset colour — "this run has no highlight" — which is a
+        // different statement from `std::nullopt`'s "say nothing about the
+        // highlight", and is the only one of the two that can take an inherited
+        // highlight off a run.
+        m_highlightValue = Ink::Colour();
+        m_highlight->setIcon(noneSwatchIcon(QColor()));
+        apply();
+    });
+
+    // One connection for the whole tree. The census claims the control, and
+    // `itemChanged` is the only signal a check box in a tree has — Qt reports
+    // the tick as a change to the item rather than as a signal of its own.
+    PanelCensus::wire(m_features, kCharacter, QStringLiteral("OpenType Features"),
+                      &QTreeWidget::itemChanged, this,
+                      [this](QTreeWidgetItem *item, int column) {
+        if (updating() || !item || column != 0)
+            return;
+        const QString tag = item->data(0, Qt::UserRole).toString();
+        if (tag.isEmpty())
+            return;
+        m_featuresValue = Text::toggleFeature(m_featuresValue, tag,
+                                              item->checkState(0) == Qt::Checked);
+        apply();
+    });
+
     refresh();
 }
 
@@ -528,6 +665,95 @@ void CharacterPanel::fillFontList()
         m_font->setItemData(i, fontRowHint(base, face, family), Qt::SizeHintRole);
     }
     m_font->setCurrentText(was);
+}
+
+void CharacterPanel::fillFeatures(const QFont &font, const QStringList &on)
+{
+    // `refresh()` is connected to `Publication::changed`, so this runs on every
+    // keystroke — and which features are on offer cannot change between two
+    // keystrokes, because it is a question about the face. So the rows are
+    // rebuilt only when the face changes and otherwise only re-ticked. Without
+    // this the panel would clear and refill a tree under the reader's cursor
+    // once per character typed, which is both wasted work and a visible flicker.
+    //
+    // Keyed on exactly what `Text::featuresOffered()` keys its own cache on —
+    // family, weight and slant, and deliberately not size — so the two can
+    // never disagree about whether this is the same question.
+    const QString face = QStringLiteral("%1/%2/%3")
+                                 .arg(font.family())
+                                 .arg(font.weight())
+                                 .arg(font.italic() ? 1 : 0);
+    if (face == m_featuresFace && m_features->topLevelItemCount() > 0) {
+        for (int i = 0; i < m_features->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = m_features->topLevelItem(i);
+            const QString tag = item->data(0, Qt::UserRole).toString();
+            if (tag.isEmpty())
+                continue;
+            item->setCheckState(0, on.contains(tag) ? Qt::Checked : Qt::Unchecked);
+        }
+        return;
+    }
+    m_featuresFace = face;
+    m_features->clear();
+
+    // Never absent, and never present and silently doing nothing — the rule
+    // Format ▸ OpenType Features follows, for the same two reasons it has to.
+    // A disabled row saying why is the honest answer; an empty tree is not,
+    // because an empty tree is indistinguishable from one that failed to fill.
+    // One column for these, so the note reads as a sentence across the panel
+    // rather than as a feature with an empty preview beside it.
+    const auto note = [this](const QString &text, const QString &tip) {
+        m_features->setColumnCount(1);
+        auto *item = new QTreeWidgetItem(m_features, {text});
+        item->setFlags(Qt::NoItemFlags);
+        item->setToolTip(0, tip);
+    };
+
+    if (!Text::featuresAvailable()) {
+        note(QStringLiteral("Not in this build"),
+             QStringLiteral("Applying a feature is Qt 6.7's QFont::setFeature, and this "
+                            "build has an older Qt"));
+        return;
+    }
+
+    const QStringList offered = Text::featuresOffered(font);
+    if (offered.isEmpty()) {
+        // §9.12's control 27: "empty and disabled when the font offers none".
+        // Which font, because the answer is about the font and not about the
+        // application.
+        note(QStringLiteral("%1 offers none").arg(font.family()),
+             QStringLiteral("Another face may; the list is read out of the font itself "
+                            "and not out of the application"));
+        return;
+    }
+
+    // The name, and the sample drawn in the face that offers it with the
+    // feature on — the "each previewed" half of §11.3's cell, which a menu
+    // action could not show and a tree row can.
+    m_features->setColumnCount(2);
+    for (const Text::OpenTypeFeature &feature : Text::openTypeFeatures()) {
+        if (!offered.contains(feature.tag))
+            continue;
+        auto *item = new QTreeWidgetItem(m_features, {feature.name});
+        item->setData(0, Qt::UserRole, feature.tag);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(0, on.contains(feature.tag) ? Qt::Checked : Qt::Unchecked);
+        // The hover preview §9.12 asks for, said the way the menu says it.
+        item->setToolTip(0, QStringLiteral("Set the selected text with %1, as in %2")
+                                 .arg(feature.name.toLower(), feature.sample));
+        QFont shown = font;
+        shown.setPointSize(m_features->font().pointSize());
+        // This feature over the face's *defaults*, and not over whatever the
+        // run currently asks for. "What does this feature do" is a question
+        // about the feature and the face, so the answer must not change when a
+        // different row is ticked — which is also what lets the rebuild above
+        // be skipped on a re-tick.
+        Text::applyFeatures(&shown,
+                            Text::toggleFeature(Text::defaultFeatures(), feature.tag, true));
+        item->setText(1, feature.sample);
+        item->setFont(1, shown);
+    }
+    m_features->resizeColumnToContents(0);
 }
 
 void CharacterPanel::showEvent(QShowEvent *event)
@@ -563,6 +789,10 @@ void CharacterPanel::refresh()
     m_strikethrough->setChecked(resolved.strikethrough);
     m_colourValue = resolved.colour;
     m_colour->setIcon(swatchIcon(Ink::display(resolved.colour, inkContext())));
+    m_highlightValue = resolved.highlight;
+    m_highlight->setIcon(noneSwatchIcon(resolved.highlight.isSet()
+                                                ? Ink::display(resolved.highlight, inkContext())
+                                                : QColor()));
     m_tracking->setValue(resolved.tracking);
     m_kerning->setValue(resolved.kerning);
     m_gpos->setChecked(resolved.gposKerning);
@@ -573,6 +803,12 @@ void CharacterPanel::refresh()
     m_case->setCurrentIndex(m_case->findData(int(resolved.textCase)));
     m_underlineStyle->setCurrentIndex(m_underlineStyle->findData(int(resolved.underlineStyle)));
     m_language->setCurrentText(resolved.language);
+    // Inside `setUpdating`, and that is load-bearing rather than tidy: every
+    // `setCheckState` in `fillFeatures()` emits `itemChanged`, so without it
+    // the panel would read its own repopulation as a person ticking every row
+    // and write the result back to the story.
+    m_featuresValue = resolved.features;
+    fillFeatures(resolved.font(), m_featuresValue);
     setUpdating(false);
 }
 
@@ -601,6 +837,14 @@ void CharacterPanel::apply()
         format.strikethrough = m_strikethrough->isChecked();
     if (m_colourValue.isSet() && m_colourValue != before.colour)
         format.colour = m_colourValue;
+    // No `isSet()` guard, unlike the colour above, and that is the whole
+    // difference between the two swatches: an unset highlight is a value this
+    // control can be *set to*, so sending it is how a run gets its highlight
+    // taken off. The guard on `colour` is there because `Text Colour` has no
+    // such value — an unset one there would be the panel having nothing to say,
+    // not the person asking for colourless text.
+    if (m_highlightValue != before.highlight)
+        format.highlight = m_highlightValue;
     if (!qFuzzyCompare(m_tracking->value() + 1.0, before.tracking + 1.0))
         format.tracking = m_tracking->value();
     if (!qFuzzyCompare(m_kerning->value() + 1.0, before.kerning + 1.0))
@@ -624,6 +868,8 @@ void CharacterPanel::apply()
         format.underlineStyle = underline;
     if (m_language->currentText() != before.language && !m_language->currentText().isEmpty())
         format.language = m_language->currentText();
+    if (m_featuresValue != before.features)
+        format.features = m_featuresValue;
 
     text->applyCharFormat(format, QStringLiteral("Character Formatting"));
 }

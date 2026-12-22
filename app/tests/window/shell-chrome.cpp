@@ -1650,6 +1650,14 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("Object Style"),         // §5 — the styles panel and saving
         QStringLiteral("Transparency"),         // §5 — the dialog and the panel
         QStringLiteral("Warp"),                 // §5 — §9.29's preset envelopes
+        // §11.3's Highlight swatch, whose arrow carries the `No Highlight` a
+        // colour dialog cannot express (JAN-824). Named as an objectName and
+        // not as the bare label `Highlight` the convention below prefers,
+        // because the owner is a *hand-written* panel's control: `wire()` sets
+        // its objectName to the census name and seats no label property, so
+        // that is what menuOrigin() reaches for. §5's and §9's dropdowns read
+        // as labels because those bars are generated and seat one.
+        QStringLiteral("panel:character:Highlight"),
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
         // The rail's eight flyouts, one name each, because each is its own

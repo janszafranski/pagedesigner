@@ -270,23 +270,47 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
          {QStringLiteral("Current Format"), QStringLiteral("Apply To"),
           QStringLiteral("Modify Style"), QStringLiteral("Clear Formatting"),
           QStringLiteral("Reapply Style"), QStringLiteral("Text Style Palette")}},
-        // The last two panels, and the last file. Both are absences again, and
-        // both are sharper than the gaps above because the thing behind the
-        // missing control is already built and already works.
+        // Character: **one absence left of the three**, and it is the only one
+        // of them that was ever a feature rather than a control.
         //
-        // Character: the Highlight is the one worth reading. `CharFormat` has a
-        // `highlight`, `Render.cpp` paints it behind the glyphs, `Colours.cpp`
-        // counts it among the publication's inks and swaps it with the rest,
-        // and `TextFormat.cpp` writes it to the file — the comment on the field
-        // even calls it "the Character panel's second swatch". Everything but
-        // the swatch exists, so there is no way to set a highlight from the
-        // application at all. OpenType Features is the same shape one step
-        // down: `features` is applied to the QFont and round-trips, and there
-        // is no tree to choose them in. No Break alone has nothing behind it.
-        // JAN-824.
-        {QStringLiteral("character"),
-         {QStringLiteral("Highlight"), QStringLiteral("OpenType Features"),
-          QStringLiteral("No Break")}},
+        // **Highlight and OpenType Features left this list on JAN-824**, and
+        // the pair are worth reading together because the card opened them as
+        // two sizes and they turned out to be one. Highlight was the sharp
+        // kind of absence: `CharFormat::highlight` existed, `Render.cpp:110`
+        // painted it behind the glyphs, `Colours.cpp` counted it among the
+        // publication's inks and swapped it on a colour replace,
+        // `TextFormat.cpp` wrote it to the file and `TextStyles.cpp` carried it
+        // through a style — the comment on the field even called it "the
+        // Character panel's second swatch" — so a highlight set by any other
+        // route rendered, printed, preflighted and saved, and there was no way
+        // to set one. The swatch was the whole repair, and the one judgement in
+        // it is the one the card asked for rather than assumed: a highlight's
+        // commonest value is *none* and `QColorDialog` has no none, so the
+        // control is a split button whose arrow carries the second verb. Both
+        // halves write `highlight`, so it is one control and not two — and the
+        // clearing half sends a *set* `CharFormat::highlight` holding an unset
+        // `Ink::Colour`, which is the model's own spelling of "no highlight"
+        // and the only thing that can take an inherited one off a run.
+        // `std::nullopt` there means "say nothing", which is the bug that
+        // shape invites.
+        //
+        // OpenType Features was the same shape with its hard half already
+        // written. The card budgeted for enumerating the current face's tags
+        // "which is the part that needs `QRawFont`/HarfBuzz" — but
+        // `Text::featuresOffered()` has always answered it, by sample-rendering
+        // each feature on and off and reporting the ones the face draws
+        // differently, and Format ▸ OpenType Features has always driven it. So
+        // the repair is §11.3's `tree` over the two calls that menu uses, and
+        // it touched no model: the tree is refilled from `refresh()` because
+        // what is on offer belongs to the face under the caret and the face
+        // changes as the caret moves.
+        //
+        // **No Break is the one that stays**, and the card was right that it is
+        // a different size: there is no `noBreak` on `CharFormat` and
+        // `TextLayout` has no notion of a run that refuses to break, so it is a
+        // model-and-layout feature and not a control to add. Sized on its own
+        // rather than bundled behind the two above. JAN-824.
+        {QStringLiteral("character"), {QStringLiteral("No Break")}},
         // Paragraph: **no absences left**. All five of §11.3's labels this
         // census opened against are reached, and the five were not one repair
         // repeated five times — they are five different shapes, which is the
@@ -431,17 +455,18 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 201 claimed, so eleven are not. Every one
-    // of the eleven is named in `walked` above, which is where to read them.
+    // specified controls reached and 203 claimed, so nine are not. Every one
+    // of the nine is named in `walked` above, which is where to read them.
     //
-    // **One** of the eleven is built and not driven — Images' Filter. It was
+    // **One** of the nine is built and not driven — Images' Filter. It was
     // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **ten are not built
-    // at all**: Assets' Browse, six of Text Styles' twelve and three of
-    // Character's sixteen. Paragraph is off this list entirely as of JAN-970
-    // and Fonts as of JAN-822 — every one of their controls is reached.
+    // pair for being read as well as built. The other **eight are not built
+    // at all**: Assets' Browse, six of Text Styles' twelve and Character's No
+    // Break. Paragraph is off this list entirely as of JAN-970 — all
+    // twenty-two of its controls are reached — Fonts as of JAN-822, all nine
+    // of its, and Character is down to its last as of JAN-824.
     //
-    // That ten-to-one is the census's finding, and it is not the one
+    // That eight-to-one is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
     // *behind* a control and never proves the control reaches it — which is
     // exactly what the context-row half found, 79 inert controls of that shape.
@@ -449,13 +474,17 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // sound, and what is missing is the widgets. Different repair, different
     // kind of card.
     //
-    // Sharper still, and the reason the last two panels' cards are worth
-    // reading: of the ten, at least two have everything *except* the
-    // control. Character's Highlight is painted, inked, swapped and saved, and
-    // its OpenType Features are applied to the font and round-trip. Those are
-    // finished features with no way in from their own panel.
+    // Sharper still, and the reason the last two panels' cards were worth
+    // reading: the census found four controls that had everything *except* the
+    // control — Character's Highlight, painted, inked, swapped and saved, and
+    // its OpenType Features, applied to the font and round-tripping, beside
+    // Paragraph's Baseline Grid and Max Consecutive Hyphens. Finished features
+    // with no way in from their own panel. **All four have been repaired**, the
+    // Paragraph pair on JAN-825 and the Character pair on JAN-824, and none of
+    // the four cost a model change: the thing that already worked was called
+    // rather than copied.
     //
-    // It was four until JAN-825's second tranche, which took the other two —
+    // It was four until JAN-825's second tranche, which took two of them —
     // Paragraph's Baseline Grid and Max Consecutive Hyphens — by giving each
     // the one widget it lacked. Both repairs are worth keeping in mind as the
     // cheap shape: no model change, no layout change, and the dialog that
@@ -506,10 +535,14 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // also the first where `claimed` moving is a change to the model and not
     // only to the panel. JAN-970 took it 197 to 198 for Paragraph's Hyphenation
     // Zone, which needed a new field *and* a change to the layout, and finished
-    // the panel. JAN-822 took it 198 to 201 — three at once, and the first card
-    // to close a whole panel's gap rather than the last of a run: the Fonts
-    // panel's Preview Text, Preview Size and Substitutions, none of which
-    // needed a new field, because `FontCatalogue::substitutions()` and
+    // the panel. JAN-824 took it 198 to 200 — **two in one card**, Character's
+    // Highlight and its OpenType Features, and the first time this number had
+    // moved by two for one card. Both were the JAN-825 shape and neither
+    // touched the model or the layout, so the +2 is two widgets and nothing
+    // else. JAN-822 then took it 200 to 203 — **three**, and the first card to
+    // close a whole panel's gap rather than take the last of a run: the Fonts
+    // panel's Preview Text, Preview Size and Substitutions. None of the three
+    // needed a new field either, because `FontCatalogue::substitutions()` and
     // `Publication::replaceFont()` were already there and already called from
     // the open path.
     //
@@ -520,7 +553,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 201);
+    QCOMPARE(claimed, 203);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }
