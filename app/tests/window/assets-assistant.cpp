@@ -896,10 +896,15 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
     // numbers by the check below rather than as a lambda that returned false.
     // Its answer is discarded rather than asserted on for that reason: running
     // out is not the failure, overlapping after it is.
+    // The caption's own height is waited on here too, for the reason spelled
+    // out at the enlarged-font copy of this wait below: the hint reaches the
+    // column as a posted event, and a predicate that is already true on entry
+    // makes `qWaitFor` return without delivering any.
     (void)QTest::qWaitFor(
         [&] {
-            return !rectOf(preview).intersects(rectOf(caption))
-                && !rectOf(caption).intersects(rectOf(start));
+            const QRect c = rectOf(caption);
+            return !rectOf(preview).intersects(c) && !c.intersects(rectOf(start))
+                && c.height() >= caption->heightForWidth(c.width());
         },
         5000);
     const QRect previewRect = rectOf(preview);
@@ -925,6 +930,24 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
              qPrintable(QStringLiteral("caption %1 high, needs %2")
                             .arg(captionRect.height())
                             .arg(caption->heightForWidth(captionRect.width()))));
+    // And it got it by asking for it. JAN-949: the number the column is told is
+    // `sizeHint().height()`, and a plain wrapped `QLabel` computes that at a
+    // heuristic width roughly twice the one it is given here -- so the two
+    // numbers below disagreeing is the whole fault, stated at the one place it
+    // starts, before any geometry has had a chance to absorb it. Font-free on
+    // purpose: it compares the label's own two answers rather than either
+    // against a pixel count a runner's fonts would make wrong.
+    qInfo("the caption is %dx%d, hints %d high and needs %d at that width, in a "
+          "%dx%d dialog",
+          caption->width(), caption->height(), caption->sizeHint().height(),
+          caption->heightForWidth(caption->width()), assistant.width(),
+          assistant.height());
+    QVERIFY2(caption->sizeHint().height() == caption->heightForWidth(caption->width()),
+             qPrintable(QStringLiteral("the caption is %1 wide and needs %2 there, "
+                                       "but its hint says %3")
+                            .arg(caption->width())
+                            .arg(caption->heightForWidth(caption->width()))
+                            .arg(caption->sizeHint().height())));
 
     // Again with a caption that needs more lines, which is JAN-918 and is the
     // half of this that Jan's box cannot answer on its own. The three
@@ -991,28 +1014,33 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
     assistant.layout()->activate();
     assistant.resize(1000, 1);
     assistant.grab();
+    // The caption's own height is part of what this waits for, and that is
+    // JAN-949 rather than a tidier predicate. Growing the font invalidates the
+    // caption's hint, which reaches the column as a *posted* `LayoutRequest`;
+    // `grab()` does not deliver posted events and `qWaitFor` returns without
+    // pumping any if its predicate is already true on entry. It was: nothing
+    // overlaps while the caption is still its old 85px, so the wait returned
+    // instantly and every number below was read one layout pass too early --
+    // measured, the caption read 85 where it needed 182, and pumping the event
+    // loop for 100ms with nothing else changed settled it at exactly 182.
+    // Waiting on the height as well means the wait ends when the layout has
+    // finished, not when it has merely not yet started.
     (void)QTest::qWaitFor(
         [&] {
-            return !rectOf(preview).intersects(rectOf(caption))
-                && !rectOf(caption).intersects(rectOf(start));
+            const QRect c = rectOf(caption);
+            return !rectOf(preview).intersects(c) && !c.intersects(rectOf(start))
+                && c.height() >= caption->heightForWidth(c.width());
         },
         5000);
     const QRect grownPreview = rectOf(preview);
     const QRect grownCaption = rectOf(caption);
-    // Overlap only, and *not* `grownCaption.height() >= heightForWidth()` the
-    // way the normal-font check above does. That assertion is deliberately not
-    // here, because at this font it is false and the reason is a second fault
-    // this card is not fixing. Measured at 14.4pt: the caption is given 452px
-    // wide and needs 176-182px of height there, but its `sizeHint()` is 110-130
-    // computed at a *heuristic* 792-852px width it never gets, and 130 is the
-    // only number the column is ever told. `QSizePolicy::setHeightForWidth` is
-    // the lever for that and it does nothing here -- measured, not assumed --
-    // because this label reaches the dialog through a `QSplitter` and a
-    // `QStackedWidget`, and neither carries height-for-width. So a caption
-    // asked for far more lines than the column was built for comes out *short*,
-    // which is a clipped path rather than a path drawn through the picture.
-    // Worth its own card; it is not what JAN-918 measured, and asserting it
-    // here would mean a red suite pointing at the wrong thing.
+    qInfo("at %s the caption is %dx%d, hints %d high and needs %d at that width, "
+          "beside a %dx%d preview in a %dx%d dialog whose own minimum is %dx%d",
+          qPrintable(fontSaid), grownCaption.width(), grownCaption.height(),
+          caption->sizeHint().height(), caption->heightForWidth(grownCaption.width()),
+          grownPreview.width(), grownPreview.height(), assistant.width(),
+          assistant.height(), assistant.minimumSizeHint().width(),
+          assistant.minimumSizeHint().height());
     QVERIFY2(!grownPreview.intersects(grownCaption),
              qPrintable(QStringLiteral("at %1 in a %2x%3 dialog, preview %4 overlaps "
                                        "caption %5")
@@ -1021,6 +1049,33 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
                             .arg(assistant.height())
                             .arg(rectText(grownPreview), rectText(grownCaption))));
     QVERIFY(!grownCaption.intersects(rectOf(start)));
+    // And the caption still got the height its own text needs, which is the
+    // same assertion as the normal-font one above and is **JAN-949**. It was
+    // deliberately absent here until that card: at this font it was false, and
+    // for a reason that is a second fault rather than a loose assertion. The
+    // caption is given 452px of width and needs 176-182px of height in it, but
+    // `QLabel::sizeHint()` computed its height at a *heuristic* 792-852px width
+    // the label never gets and answered 110-130 -- and 130 was the only number
+    // the column was ever told, so the path came out *short*. Clipped text,
+    // where JAN-918's fault next door was text drawn through the picture.
+    //
+    // `QSizePolicy::setHeightForWidth` is the documented lever for that and it
+    // changed nothing here, measured twice: this label reaches the dialog
+    // through a `QSplitter` and a `QStackedWidget`, and neither carries
+    // height-for-width. `WrappedCaption` in `StartupAssistant.cpp` answers
+    // `sizeHint()` from the width the label actually has instead, which is the
+    // one channel those two containers do propagate.
+    //
+    // So this assertion is here *because* the enlarged font is the hard case:
+    // the normal-font copy above passes on a column with room to spare, and
+    // only this one is read off a dialog pinned at its own minimum height.
+    QVERIFY2(grownCaption.height() >= caption->heightForWidth(grownCaption.width()),
+             qPrintable(QStringLiteral("at %1 the caption is %2 high and %3 wide, "
+                                       "and needs %4 high at that width")
+                            .arg(fontSaid)
+                            .arg(grownCaption.height())
+                            .arg(grownCaption.width())
+                            .arg(caption->heightForWidth(grownCaption.width()))));
     assistant.close();
 
     // And a search for the band finds it, because there is no tree in a

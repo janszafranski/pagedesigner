@@ -79,6 +79,87 @@ QLabel *banner(QWidget *parent)
     return label;
 }
 
+/** A wrapped caption that answers `sizeHint()` for the width it actually has,
+ *  instead of for the one `QLabel` guesses it will be given.
+ *
+ *  `QLabel::sizeHint()` on a word-wrapped label calls `sizeForWidth(-1)`, which
+ *  picks a width out of a heuristic — roughly "a square-ish block of this much
+ *  text, bounded by the screen" — and reports the height the text needs *there*.
+ *  Inside a `QSplitter`'s right-hand pane that number is a work of fiction:
+ *  measured on JAN-918 at 14.4pt, this caption is handed **452px** and needs
+ *  **176–182px** of height in it, while its hint says **110–130**, computed at a
+ *  heuristic **792–852px** it never gets. The column is told 130 and lays out
+ *  for 130, so the path is **clipped**.
+ *
+ *  `QSizePolicy::setHeightForWidth(true)` is the documented lever for exactly
+ *  this and it **does nothing here** — measured twice on JAN-918, identical
+ *  geometry to the byte with the flag and without it. Height-for-width has to
+ *  propagate from the item to the window through every container in between, and
+ *  this label reaches the dialog through a `QSplitter` and a `QStackedWidget`:
+ *  the splitter is not a layout at all and lays its children out itself, and
+ *  `QStackedLayout` does not reimplement `heightForWidth()`. The chain is broken
+ *  two links above the one the flag sets.
+ *
+ *  What those two containers *do* carry is `sizeHint()` — a splitter sums its
+ *  children's, a stack takes the maximum over its pages, and the dialog's own
+ *  layout minimum follows from theirs. So the hint is the lever that still
+ *  reaches, and this class is that one lever pulled: the height reported is the
+ *  height the text needs at the width the label has, and `resizeEvent()` asks
+ *  for a fresh layout pass whenever that width changes, since the first pass is
+ *  necessarily computed from a width the label did not have yet. Two passes, and
+ *  the second is the right one.
+ *
+ *  The vertical policy is the caller's business and deliberately so: with
+ *  `QSizePolicy::Minimum`, `qSmartMinSize()` takes `sizeHint().height()` as the
+ *  column's floor for this item, which is what makes a true hint bind rather
+ *  than merely be preferred. It is a floor on *text*, which is the one thing in
+ *  that column where being made smaller means being made unreadable — the
+ *  picture above it carries `Ignored` and no height floor of its own (JAN-918)
+ *  precisely so that it is the thing that yields. */
+class WrappedCaption : public QLabel
+{
+public:
+    explicit WrappedCaption(QWidget *parent)
+        : QLabel(parent)
+    {
+    }
+
+    QSize sizeHint() const override
+    {
+        const QSize guessed = QLabel::sizeHint();
+        // **Until a layout has actually given this label a width, `width()` is
+        // not a width — it is `QWidget`'s default 100**, and a wrapped path
+        // measured at 100px is twenty lines. Answering with that would inflate
+        // the minimum height of the pane, of the `QStackedWidget` (which takes
+        // the maximum over *every* route, including the five not on screen) and
+        // so of the dialog, and the Assistant would open hundreds of pixels
+        // taller than it should on every route — a worse fault than the clipped
+        // caption, and in the other direction. The first pass therefore answers
+        // exactly what it answered before this class existed; it is the second
+        // pass, the one `resizeEvent()` asks for, that knows anything.
+        if (!m_everLaidOut)
+            return guessed;
+        return QSize(guessed.width(), heightForWidth(width()));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QLabel::resizeEvent(event);
+        const bool firstWidth = !m_everLaidOut;
+        m_everLaidOut = true;
+        // Width only, plus the first pass whatever it carried. A height change
+        // is the layout having already acted on the hint, and invalidating on it
+        // would be this widget answering its own answer — the width is the
+        // input, and nothing above needs to re-read the hint unless it changes.
+        if (firstWidth || event->oldSize().width() != event->size().width())
+            updateGeometry();
+    }
+
+private:
+    bool m_everLaidOut = false;
+};
+
 /** The air left round a welcome surface placed beside the page, so it reads as
  *  laid over the canvas rather than wedged against its edge. */
 constexpr int kPlaceMargin = 12;
@@ -911,7 +992,14 @@ QWidget *StartupAssistant::buildMyTemplates()
     m_myPreview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     rightLayout->addWidget(m_myPreview, 1);
 
-    m_myCaption = new QLabel(right);
+    // `WrappedCaption` and not a plain `QLabel`, which is JAN-949: a wrapped
+    // label's own `sizeHint()` is computed at a heuristic width, and in this
+    // pane that width is roughly twice the 452px the label is actually given,
+    // so the column is told to lay out for 130px where the path needs 176–182
+    // and the text is **clipped**. The class comment at the top of this file has
+    // the numbers and says why `setHeightForWidth` cannot reach through the
+    // `QSplitter` and `QStackedWidget` in between.
+    m_myCaption = new WrappedCaption(right);
     m_myCaption->setObjectName(QStringLiteral("startupMyCaption"));
     m_myCaption->setWordWrap(true);
     m_myCaption->setAlignment(Qt::AlignTop);
@@ -921,7 +1009,11 @@ QWidget *StartupAssistant::buildMyTemplates()
     // is one. Given 48 and needing 85, the label did not grow and the
     // preview's own 300 did not shrink — the two *overlapped*, and the path
     // was drawn straight through the picture. A wrapped label knows its own
-    // height for the width it is given, and it has to be believed.
+    // height for the width it is given, and it has to be believed. `Minimum` is
+    // how it gets believed: `qSmartMinSize()` reads `sizeHint().height()` as
+    // this item's floor, so a hint that is true for the real width is a floor
+    // that is true for the real width — which is the other half of JAN-949 and
+    // the reason the policy stays exactly as it was.
     m_myCaption->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     rightLayout->addWidget(m_myCaption);
 
