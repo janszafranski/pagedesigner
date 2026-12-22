@@ -170,12 +170,13 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("pages"), {}},
         {QStringLiteral("layers"), {}},
         {QStringLiteral("preflight"), {}},
-        // The census's first finding. §11.3 specifies a Filter for the Images
-        // panel and `ImagesPanel` builds one, but nothing drives it: `refresh()`
-        // reads the box and refresh is only reached from the publication
-        // changing, so typing in it does nothing. Present and inert, which is
-        // the question JAN-617 said presence could not answer. JAN-658 has it.
-        {QStringLiteral("images"), {QStringLiteral("Filter")}},
+        // Was the census's first finding. §11.3 specifies a Filter for the
+        // Images panel and `ImagesPanel` built one that nothing drove:
+        // `refresh()` read the box and refresh was only reached from the
+        // publication changing, so typing in it did nothing. Present and inert,
+        // which is the question JAN-617 said presence could not answer.
+        // Repaired by JAN-658 with the one missing connection. 8/8.
+        {QStringLiteral("images"), {}},
         // The first two panels with controls the specification counts as one
         // and the panel builds as several — Position and Size is four fields
         // and the aspect lock, Reference Point is nine buttons, and each of
@@ -493,19 +494,20 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 209 claimed, so three are not. All three
-    // are named in `walked` above, which is where to read them.
+    // specified controls reached and 210 claimed, so two are not. Both are
+    // named in `walked` above, which is where to read them.
     //
-    // **One** of the three is built and not driven — Images' Filter. It was
-    // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **two are not built at
-    // all**: Assets' Browse and Character's No Break. Paragraph came off this
+    // **None** is built and not driven any more. There were two of that kind:
+    // Colour's Model, connected by JAN-805 and the worse of the pair for being
+    // read as well as built, and Images' Filter, connected by JAN-658. The
+    // **two left are not built at all**: Assets' Browse and Character's No
+    // Break. Paragraph came off this
     // list entirely on JAN-970, all twenty-two of its controls reached, Fonts
     // on JAN-822, all nine of its, and Text Styles on JAN-823, all twelve —
     // six in that one card, which was the largest single gap the census found;
     // Character is down to its last as of JAN-824.
     //
-    // That two-to-one is the census's finding, and it is not the one
+    // That none of what is left is built-and-inert is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
     // *behind* a control and never proves the control reaches it — which is
     // exactly what the context-row half found, 79 inert controls of that shape.
@@ -588,7 +590,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // the open path. JAN-823 then took it 203 to 209 — **six in one card**, the
     // largest move this number has made and the only one so far that needed a
     // *window* that was not there: two of Text Styles' six open §14.19 and
-    // §14.19 did not exist.
+    // §14.19 did not exist. JAN-658 took it 209 to 210 for Images' Filter,
+    // the census's first finding and the last of the built-but-inert kind: one
+    // connection and no widget, the cheapest repair on the list.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -597,7 +601,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 209);
+    QCOMPARE(claimed, 210);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }
