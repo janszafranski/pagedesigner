@@ -2412,10 +2412,9 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
                     menu->addAction(a);
             }
             b->setMenu(menu);
-            b->setPopupMode(QToolButton::MenuButtonPopup);
-            // Clicking the button itself takes the first of what it drops
-            // down, which is what §6 says a split button means.
-            connect(b, &QToolButton::clicked, this, [this] { showMultiPageGrid(2, 1); });
+            // The whole button opens the menu (JAN-976); what its face used to
+            // do, 2×1, is the first item.
+            b->setPopupMode(QToolButton::InstantPopup);
             return true;
         }
         return false;
@@ -2543,23 +2542,17 @@ void MainWindow::buildToolsRail()
                 connect(a, &QAction::triggered, this, [this, memberId] { setTool(memberId); });
             }
             b->setMenu(menu);
-            // JAN-509, and `DelayedPopup` was the whole of what was wrong. Jan
-            // has asked three times for *"the left icons that have flyouts to
-            // ACTUALLY HAVE FLYOUTS"*, and every member of every flyout has
-            // been built and wired from here the entire time — including this
-            // slot's 24 live Smart Shapes. What he could not do was open one:
-            // `DelayedPopup` shows a menu only after a press-and-hold and draws
-            // **no indicator at all**, so the button looked like the plain ones
-            // beside it and a click just picked the tool.
-            //
-            // `MenuButtonPopup` splits it in two without changing either half's
-            // behaviour: the icon keeps the `clicked` connect below and stays
-            // click-to-pick, and the arrow section is a flyout that opens on one
-            // click and can be *seen* to be there. It is also how PagePlus drew
-            // it. `ModernStyle::pixelMetric` gives the arrow the button's own
-            // padding so the icon still draws at `--icon` in a rail whose width
-            // is pinned.
-            b->setPopupMode(QToolButton::MenuButtonPopup);
+            // One click anywhere on the slot opens its flyout (JAN-976). Jan,
+            // 22 Dec: *"the left side icons that have a flyout should open the
+            // flyout on click... not by clicking the tiny v next to the icon"*.
+            // JAN-509's `MenuButtonPopup` was that tiny v: the icon picked the
+            // tool and only a strip a few pixels wide opened the menu. The
+            // slot's own tool is always reachable from here — it is a member,
+            // or (Smart Shapes, Picture Frame) its first member is what the
+            // slot draws — and the slot's shortcut still picks it directly.
+            // `ModernStyle` marks the slot with a corner triangle inside the
+            // icon, which is a mark and not a target.
+            b->setPopupMode(QToolButton::InstantPopup);
         }
 
         const QString id = slot.id;

@@ -1113,7 +1113,12 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
                 return false;
             auto *menu = new QMenu(b);
             Hints::showOnHover(menu);
-            // The nine §9.13 names, then More… for the rest.
+            // The dialog the button's face used to open, then the nine §9.13
+            // names. The whole button opens this menu (JAN-976).
+            hintItem(menu->addAction(QStringLiteral("Insert Function…"), this,
+                                     [this] { insertFunction(); }),
+                     QStringLiteral("Insert Function"));
+            menu->addSeparator();
             const QStringList all = Formula::functionNames();
             for (int i = 0; i < qMin(9, int(all.size())); ++i) {
                 const QString name = all.at(i);
@@ -1125,13 +1130,8 @@ bool MainWindow::wireContentControl(const QString &rowId, const QString &label,
                 a->setToolTip(QStringLiteral("Put =%1() into the cell — %2")
                                   .arg(name, Formula::functionHelp(name)));
             }
-            menu->addSeparator();
-            hintItem(menu->addAction(QStringLiteral("More…"), this,
-                                     [this] { insertFunction(); }),
-                     QStringLiteral("Insert Function"));
             b->setMenu(menu);
-            b->setPopupMode(QToolButton::MenuButtonPopup);
-            connect(b, &QToolButton::clicked, this, [this] { insertFunction(); });
+            b->setPopupMode(QToolButton::InstantPopup);
             return true;
         }
         return false;

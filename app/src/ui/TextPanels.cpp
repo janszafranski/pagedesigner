@@ -412,16 +412,15 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     // carried through a text style — so this control is the whole of the
     // repair.
     //
-    // It is a split button where `Text Colour` is a plain one, which is the
-    // one place the two swatches have to differ. A highlight's commonest value
-    // is *none*, and `QColorDialog` has no none: every colour it can return is
-    // a highlight, so a dialog alone can set one and never take one away. The
-    // arrow carries that second verb. Both halves write the same field, so the
-    // menu is not a second control — it is the half of this one that a colour
-    // dialog cannot express.
+    // It opens a menu where `Text Colour` is a plain button, which is the one
+    // place the two swatches have to differ. A highlight's commonest value is
+    // *none*, and `QColorDialog` has no none: every colour it can return is a
+    // highlight, so a dialog alone can set one and never take one away. The
+    // menu carries that second verb. The whole button opens it (JAN-976: the
+    // split button's arrow was too small to hit), and Colour… is first.
     m_highlight = new QToolButton(this);
     m_highlight->setAutoRaise(true);
-    m_highlight->setPopupMode(QToolButton::MenuButtonPopup);
+    m_highlight->setPopupMode(QToolButton::InstantPopup);
     m_highlight->setToolTip(Hints::tipFor(QStringLiteral("Highlight")));
     // Named and hinted as the Fill control's menu is — `Fill ▸ No Fill` is the
     // same two verbs over the same kind of value, and a second convention
@@ -607,10 +606,8 @@ CharacterPanel::CharacterPanel(QWidget *parent)
         apply();
     });
 
-    // The swatch's own half: pick a colour. `clicked` and not the menu, because
-    // `MenuButtonPopup` emits it from the button's face while the arrow opens
-    // the menu — so this is the claim for the control, and the two menu items
-    // below are the same verb reached a second way.
+    // One connection for both items, through the button's own `triggered`, so
+    // the census claims the control by what a person can actually do with it.
     const auto pickHighlight = [this] {
         const QColor chosen = QColorDialog::getColor(
             m_highlightValue.isSet() ? Ink::display(m_highlightValue, inkContext())
@@ -623,10 +620,7 @@ CharacterPanel::CharacterPanel(QWidget *parent)
         m_highlight->setIcon(noneSwatchIcon(chosen));
         apply();
     };
-    PanelCensus::wire(m_highlight, kCharacter, QStringLiteral("Highlight"),
-                      &QToolButton::clicked, this, pickHighlight);
-    connect(highlightColour, &QAction::triggered, this, pickHighlight);
-    connect(highlightNone, &QAction::triggered, this, [this] {
+    const auto clearHighlight = [this] {
         // An unset Ink::Colour, which `ResolvedChar::highlight` reads as no
         // highlight. `apply()` sends it as a *set* `CharFormat::highlight`
         // holding an unset colour — "this run has no highlight" — which is a
@@ -636,7 +630,15 @@ CharacterPanel::CharacterPanel(QWidget *parent)
         m_highlightValue = Ink::Colour();
         m_highlight->setIcon(noneSwatchIcon(QColor()));
         apply();
-    });
+    };
+    PanelCensus::wire(m_highlight, kCharacter, QStringLiteral("Highlight"),
+                      &QToolButton::triggered, this,
+                      [=](QAction *a) {
+                          if (a == highlightColour)
+                              pickHighlight();
+                          else if (a == highlightNone)
+                              clearHighlight();
+                      });
 
     // One connection for the whole tree. The census claims the control, and
     // `itemChanged` is the only signal a check box in a tree has — Qt reports

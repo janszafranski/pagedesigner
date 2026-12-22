@@ -7,6 +7,7 @@
 #include <QPainterPath>
 #include <QStyleFactory>
 #include <QStyleOption>
+#include <QToolButton>
 
 namespace {
 
@@ -178,8 +179,32 @@ void ModernStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
         return;
     }
 
-    case PE_IndicatorArrowUp:
     case PE_IndicatorArrowDown:
+        // An icon-only button whose click opens its menu — the Tools rail's
+        // flyout slots and §5's right-down buttons (JAN-976) — is marked with
+        // a small filled triangle in its own bottom-right corner, inside the
+        // icon's square, as PagePlus and Affinity mark theirs. Not a chevron
+        // beside the icon: that read as a second, tiny target, which is the
+        // thing Jan asked to have gone. Drawn against the button's rect rather
+        // than `opt->rect`, so where Qt would have put its arrow is moot.
+        if (const auto *tb = qobject_cast<const QToolButton *>(w);
+            tb && tb->menu() && tb->popupMode() == QToolButton::InstantPopup
+            && tb->toolButtonStyle() == Qt::ToolButtonIconOnly) {
+            const QRectF r = QRectF(tb->rect()).adjusted(0, 0, -2, -2);
+            const qreal side = qMax<qreal>(4, r.height() / 5);
+            QPainterPath mark;
+            mark.moveTo(r.right(), r.bottom() - side);
+            mark.lineTo(r.right(), r.bottom());
+            mark.lineTo(r.right() - side, r.bottom());
+            mark.closeSubpath();
+            p->save();
+            p->setRenderHint(QPainter::Antialiasing, true);
+            p->fillPath(mark, glyphColour(state));
+            p->restore();
+            return;
+        }
+        [[fallthrough]];
+    case PE_IndicatorArrowUp:
     case PE_IndicatorArrowLeft:
     case PE_IndicatorArrowRight:
     case PE_IndicatorSpinUp:
@@ -268,25 +293,6 @@ int ModernStyle::pixelMetric(PixelMetric metric, const QStyleOption *opt, const 
         // reserved 12 for a bar painted at 10 is the same dead strip by
         // another route.
         return tk("scrollbar", 10);
-    case PM_MenuButtonIndicator:
-        // JAN-509. The Tools rail's flyout slots are split buttons now
-        // (`MainWindow::buildToolsRail`), and a split button spends this metric
-        // out of the *icon's* side of itself: `QCommonStyle` takes
-        // `SC_ToolButtonMenu` off `SC_ToolButton` and then asks the icon for a
-        // pixmap bounded by what is left. The rail's buttons cannot answer that
-        // by growing — the rail is `setFixedWidth(--region-tools)` and
-        // `theToolsRailIsTheSpecifiedRail` measures it against that token — so
-        // Fusion's 12 came straight off the icon and the six flyout tools would
-        // have drawn at 16px in a rail of 20s.
-        //
-        // So the arrow is given the button's own padding rather than a width of
-        // its own: `--btn` less `--icon` is air that was already inside the
-        // button, which leaves the icon at exactly `--icon` and follows
-        // §14.26's Icon size preference with no second rule to keep in step.
-        // Floored at 6, because a preference that sets the icon flush to the
-        // button has no padding to lend and an indicator thinner than that is
-        // the no-arrow state this card exists to fix.
-        return qMax(6, tk("btn", 28) - tk("icon", 20));
     case PM_DockWidgetSeparatorExtent:
         // The band between two Studio groups, and the same lesson as the bar
         // above: `QMainWindow::separator` in app.qss paints a width but does
