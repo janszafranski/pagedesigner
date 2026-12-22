@@ -314,9 +314,10 @@ private Q_SLOTS:
     void theStartupAssistantOffersEveryRoute();
     void theOpenRouteOffersTheCanvaImport();
     void theStartupAssistantSearchesNamesSizesAndTemplates();
+    void theTemplatesRoutePreviewLeavesItsCaptionTheRoom();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(AssistantRouteRow, "assets-assistant/AssistantRouteRow", 1630, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssistantRouteRow, "assets-assistant/AssistantRouteRow", 1630, 4);
 
 void AssistantRouteRow::theStartupAssistantOffersEveryRoute()
 {
@@ -423,6 +424,244 @@ void AssistantRouteRow::theStartupAssistantSearchesNamesSizesAndTemplates()
     QCOMPARE(assistant.route(), QStringLiteral("Search"));
     assistant.search(QString());
     QCOMPARE(assistant.route(), QStringLiteral("Templates"));
+}
+
+void AssistantRouteRow::theTemplatesRoutePreviewLeavesItsCaptionTheRoom()
+{
+    // JAN-948, and the route this one is about is the one the Assistant opens
+    // on — `theStartupAssistantOffersEveryRoute` above asserts exactly that.
+    // Until this case nothing in `app/tests/` named `startupPreview` or
+    // `startupTemplateCaption` at all, so the preview column Jan sees first was
+    // the one with no test on it. That absence is why JAN-918 fixed the same
+    // fault next door in My Templates and deliberately left this one standing:
+    // there was nothing here to go green, and a fix with no test is a fix that
+    // comes back.
+    StartupAssistant assistant(nullptr, {});
+    assistant.showRoute(QStringLiteral("Templates"));
+
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupTemplates"));
+    auto *preview = assistant.findChild<QLabel *>(QStringLiteral("startupPreview"));
+    auto *caption = assistant.findChild<QLabel *>(QStringLiteral("startupTemplateCaption"));
+    auto *theme = assistant.findChild<QComboBox *>(QStringLiteral("startupTheme"));
+    auto *start = assistant.findChild<QPushButton *>(QStringLiteral("startupUseTemplate"));
+    QVERIFY(tree && preview && caption && theme && start);
+
+    // The pane is never empty on the way in, which is the preview's own
+    // precondition: an empty label cannot overlap anything, so a route that
+    // opened on nothing would make every assertion below vacuous.
+    QVERIFY(tree->currentItem());
+    QVERIFY2(!preview->pixmap().isNull(),
+             "the Templates route opens on a template and shows no picture of it");
+    // And the caption says *which*. The tree writes a leaf `kind — name` and
+    // the caption writes `name · kind · size`, so both halves of the label
+    // turning up in the caption is the wiring, said without hardcoding a
+    // template that ships today and may not tomorrow.
+    const QStringList label =
+        tree->currentItem()->text(0).split(QStringLiteral(" — "));
+    QCOMPARE(label.size(), 2);
+    for (const QString &half : label)
+        QVERIFY2(caption->text().contains(half),
+                 qPrintable(QStringLiteral("tree says %1, caption says %2")
+                                .arg(tree->currentItem()->text(0), caption->text())));
+
+    // Now the longest caption this route can show on a machine without Jan's
+    // 698-template archive: a theme row names the theme, counts its layouts and
+    // its two font families, and says what deleting the spare pages does. Two
+    // sentences where a design template is three words — so it is the caption
+    // that asks this column for room, which is the shape of the fault.
+    QTreeWidgetItem *themes = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i)
+        if (tree->topLevelItem(i)->text(0) == QStringLiteral("Theme Layouts"))
+            themes = tree->topLevelItem(i);
+    QVERIFY(themes && themes->childCount() > 0);
+    tree->setCurrentItem(themes->child(0));
+    QVERIFY2(caption->text().contains(themes->child(0)->text(0)),
+             qPrintable(caption->text()));
+
+    assistant.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&assistant));
+    const auto rectOf = [&assistant](QWidget *w) {
+        return QRect(w->mapTo(&assistant, QPoint()), w->size());
+    };
+
+    // First at the size the dialog opens at, before anything resizes it, which
+    // is the only size most people ever see it. Two things are asserted here
+    // and they are the pair JAN-948 turns on.
+    assistant.grab();
+    // One: the floor is gone. Said directly, because it is the defect — a
+    // `setMinimumHeight` on the stretch item of a column is a number
+    // `QWidget::setGeometry()` clamps *back up to*, so the picture is drawn
+    // over whatever is beneath it instead of giving the pixels up.
+    QCOMPARE(preview->minimumHeight(), 0);
+    // And the width floor is untouched: nothing in this column competes for
+    // width, and a preview narrower than 240 is a thumbnail of a page with
+    // nothing legible on it.
+    QCOMPARE(preview->minimumWidth(), 240);
+    // Two: taking the floor out did not quietly shrink the picture. The floor
+    // was also what held this dialog's layout minimum at 763, and
+    // `MainWindowApp.cpp` sizes the welcome surface to
+    // `m_panel->minimumSizeHint()` — so removing it dropped the minimum to 550
+    // and, until the constructor was made to *ask* for 763, opened the
+    // Assistant 143px shorter with every one of those pixels coming out of the
+    // preview: 300 tall became 157. That is the regression this assertion
+    // exists to catch, and 240 is the threshold because it is the width floor's
+    // own number — a picture this route gives less height than that is as
+    // unreadable as one given less width.
+    QVERIFY2(rectOf(preview).height() >= 240,
+             qPrintable(QStringLiteral("the Assistant opened %1x%2 and gave its preview "
+                                       "only %3 — the template picture on the route it "
+                                       "opens on")
+                            .arg(assistant.width())
+                            .arg(assistant.height())
+                            .arg(rectText(rectOf(preview)))));
+
+    // Now dragged down to the smallest this dialog can be laid out at, which is
+    // where the fault lived: at its own minimum there is nowhere else for the
+    // column to find height from, so an item that refuses to yield can only
+    // take it from its neighbour.
+    //
+    // A height of 1 rather than JAN-918's 680, and sized after showing rather
+    // than before — both measured on this route. A dialog settles its own size
+    // on the way up, so a resize before that is discarded; and 680 was under
+    // the minimum only while the 300px floor held it at 763. With the floor
+    // gone the minimum is 550, so 680 would leave 130px of slack and this block
+    // would be asserting about a dialog that is not at its minimum at all. A
+    // height no dialog can honour is clamped to whatever the minimum *is*,
+    // which is the thing this wants and does not need re-measuring when it
+    // moves again.
+    assistant.resize(1000, 1);
+    // Rendered, not merely shown. Under the offscreen platform a dialog is
+    // exposed before its nested layouts have run, and reading geometry off an
+    // unlaid-out widget measures nothing.
+    assistant.grab();
+    // The whole column, top to bottom: this route has a Theme row between the
+    // caption and the button that My Templates does not, so there are three
+    // gaps to keep and not two.
+    const auto settled = [&] {
+        return !rectOf(preview).intersects(rectOf(caption))
+            && !rectOf(caption).intersects(rectOf(theme))
+            && !rectOf(theme).intersects(rectOf(start));
+    };
+    // Read when the layout has settled rather than the moment the resize is
+    // asked for: a clamped resize lays the window out twice, and three rects
+    // taken across the two passes report an overlap that was never drawn. The
+    // wait asserts nothing on purpose — running out is not the failure, and an
+    // overlap that is real outlives it and is reported with its own numbers
+    // below.
+    (void)QTest::qWaitFor(settled, 5000);
+    const QRect previewRect = rectOf(preview);
+    const QRect captionRect = rectOf(caption);
+    QVERIFY2(!previewRect.intersects(captionRect),
+             qPrintable(QStringLiteral("in a %1x%2 dialog, preview %3 overlaps caption %4")
+                            .arg(assistant.width())
+                            .arg(assistant.height())
+                            .arg(rectText(previewRect), rectText(captionRect))));
+    QVERIFY2(!captionRect.intersects(rectOf(theme)),
+             qPrintable(QStringLiteral("caption %1 overlaps the Theme row %2")
+                            .arg(rectText(captionRect), rectText(rectOf(theme)))));
+    QVERIFY(!rectOf(theme).intersects(rectOf(start)));
+    // And the caption got the height its own wrapped text needs.
+    QVERIFY2(captionRect.height() >= caption->heightForWidth(captionRect.width()),
+             qPrintable(QStringLiteral("caption %1 high, needs %2")
+                            .arg(captionRect.height())
+                            .arg(caption->heightForWidth(captionRect.width()))));
+    // And the width floor declared above is honoured here too, where height is
+    // the thing in short supply — a column squeezed on one axis must not pay
+    // for it on the other.
+    QVERIFY2(previewRect.width() >= 240,
+             qPrintable(QStringLiteral("preview %1, under its 240px width floor")
+                            .arg(rectText(previewRect))));
+
+    // Again with a caption that needs more lines than the column was laid out
+    // for, which is the font-independent half and the reason JAN-918's fix was
+    // a real fix rather than a runner's font metric. A font set is not
+    // something this suite can choose, so it asks for the same thing an extra
+    // wrapped line asks for by enlarging the dialog's own font, which every
+    // machine can do.
+    //
+    // Pixels or points, whichever this font is carrying: chrome text here is
+    // sized in pixels (docs/DESIGN-TOKENS.md §2, JAN-461) and `pointSizeF()` on
+    // a pixel-sized font is -1, so asking for 1.6 × of it unconditionally would
+    // quietly ask for -1.6pt, change nothing, and make all of this a second
+    // copy of the assertions above.
+    const int wasNeeded = caption->heightForWidth(captionRect.width());
+    QFont larger = assistant.font();
+    if (larger.pixelSize() > 0)
+        larger.setPixelSize(qRound(larger.pixelSize() * 1.6));
+    else
+        larger.setPointSizeF(larger.pointSizeF() * 1.6);
+    const QString fontSaid = larger.pixelSize() > 0
+        ? QStringLiteral("%1px").arg(larger.pixelSize())
+        : QStringLiteral("%1pt").arg(larger.pointSizeF());
+    assistant.setFont(larger);
+    assistant.grab();
+    // Said out loud, because a caption that did not grow proves nothing.
+    QVERIFY2(caption->heightForWidth(captionRect.width()) > wasNeeded,
+             qPrintable(QStringLiteral("the larger font did not make the caption taller: "
+                                       "%1px before, %2px after, font %3")
+                            .arg(wasNeeded)
+                            .arg(caption->heightForWidth(captionRect.width()))
+                            .arg(fontSaid)));
+    // Then the dialog is put back at its own minimum, which is where the fault
+    // lives: at the minimum there is nowhere else for the column to find height
+    // from, so an item that refuses to yield can only take it from a
+    // neighbour. Three lines do that, and all three are load-bearing —
+    // `grab()` is not a substitute for any of them.
+    //
+    // **`setFont()` only invalidates a layout; it does not run it**, and a
+    // window's own minimum height is computed *from* its layout — so until the
+    // layout is activated, a `resize()` asking for less than the minimum is
+    // clamped against the *old font's* number and may not move the window at
+    // all. This was measured on `main` while writing this case, against the
+    // sibling block in `MyTemplatesRow` below, which until JAN-948 asked for
+    // 680 here and nothing else: after `setFont` that dialog stayed `1000x763`
+    // with `minimumSizeHint().height()` still 774, the resize moved nothing,
+    // and the caption was still laid out at its 9pt height while the block
+    // believed it was testing a font 1.6 × larger.
+    //
+    // The reason that goes unnoticed is the guard immediately above:
+    // `heightForWidth()` asks the font directly rather than the layout, so it
+    // reports that the ask landed while nothing on screen has moved. Both
+    // blocks therefore activate the layout first — on this route that takes the
+    // minimum from 774 to 801 and the caption from 48px to 78px — and only then
+    // ask for a height no dialog can honour, so Qt clamps to whatever the
+    // minimum now is. `680` cannot be the number asked for: once the minimum
+    // passes it, the request is indistinguishable from one the window already
+    // meets. And the offscreen platform will not grow a window to a raised
+    // minimum of its own accord — it says so, `This plugin does not support
+    // propagateSizeHints()`.
+    assistant.layout()->invalidate();
+    assistant.layout()->activate();
+    assistant.resize(1000, 1);
+    assistant.grab();
+    (void)QTest::qWaitFor(settled, 5000);
+    const QRect grownPreview = rectOf(preview);
+    const QRect grownCaption = rectOf(caption);
+    // Overlap only, and deliberately *not* `grownCaption.height() >=
+    // heightForWidth()`. At this font that is false here for the same reason
+    // JAN-918 measured next door: the caption reaches the dialog through a
+    // `QSplitter` and a `QStackedWidget`, neither of which carries
+    // height-for-width, so the only height the column is ever told is a
+    // `sizeHint()` computed at a heuristic width this label never gets. A
+    // caption asked for far more lines than the column was built for therefore
+    // comes out *short* — a clipped caption, not a caption with a picture drawn
+    // through it. That is the sibling card, and asserting it here would mean a
+    // red suite pointing at the wrong fault.
+    QVERIFY2(!grownPreview.intersects(grownCaption),
+             qPrintable(QStringLiteral("at %1 in a %2x%3 dialog, preview %4 overlaps "
+                                       "caption %5")
+                            .arg(fontSaid)
+                            .arg(assistant.width())
+                            .arg(assistant.height())
+                            .arg(rectText(grownPreview), rectText(grownCaption))));
+    QVERIFY2(!grownCaption.intersects(rectOf(theme)),
+             qPrintable(QStringLiteral("at %1, caption %2 overlaps the Theme row %3")
+                            .arg(fontSaid, rectText(grownCaption),
+                                 rectText(rectOf(theme)))));
+    QVERIFY(!rectOf(theme).intersects(rectOf(start)));
+
+
+    assistant.close();
 }
 
 // My Templates, in all four states
@@ -746,18 +985,34 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
                             .arg(wasNeeded)
                             .arg(caption->heightForWidth(captionRect.width()))
                             .arg(fontSaid)));
-    // And asked for 680 a second time, which is the whole reason this works.
-    // A bigger font raises the dialog's own minimum height, and the one thing
-    // the offscreen platform will not do is grow the window to meet it -- it
-    // says so itself, `This plugin does not support propagateSizeHints()`, so
-    // without this the window stays at the 808 the first clamp gave it and the
-    // caption is asked for 182px of a column that has 85. That is a window
-    // that was never resized, not a layout that refused to yield, and
-    // measured: the assertions below failed on exactly that before this line
-    // existed. Asking for a height below the minimum again makes Qt clamp to
-    // the *new* one, so the dialog is back where the fault lives -- at its own
-    // minimum, with nowhere left for the column to grow.
-    assistant.resize(1000, 680);
+    // And then the dialog is put back at its own minimum, which is the whole
+    // reason the block below measures anything. This was a bare
+    // `assistant.resize(1000, 680)` until JAN-948, on the reading that a bigger
+    // font raises the dialog's minimum height and asking below it makes Qt
+    // clamp to the new one. **The second half of that is not true here**, and
+    // JAN-948 measured it on `main` while writing the same block for the
+    // Templates route next door: after `setFont` alone this dialog stayed
+    // 1000x763 with `minimumSizeHint().height()` still 774, the resize moved
+    // nothing, and the caption was still laid out 85px tall -- its *9pt*
+    // height -- so every assertion below was a second copy of the ones above.
+    //
+    // The miss is that `setFont()` only *invalidates* a layout. A window's
+    // minimum height is computed from its layout, so until the layout is
+    // activated the clamp is against a stale number; and `grab()` does not
+    // activate it either. `heightForWidth()` hides this, because it asks the
+    // font directly rather than the layout: the guard above read 182 against
+    // 85 and reported that the ask had landed while nothing on screen had
+    // moved.
+    //
+    // So: activate the layout, *then* ask for a height no dialog can honour so
+    // Qt clamps to the minimum it now has. The offscreen platform will not
+    // grow a window to a raised minimum by itself -- it says so, `This plugin
+    // does not support propagateSizeHints()` -- and `680` cannot be the number
+    // asked for, because once the minimum passes it the request is
+    // indistinguishable from one the window already meets.
+    assistant.layout()->invalidate();
+    assistant.layout()->activate();
+    assistant.resize(1000, 1);
     assistant.grab();
     // The caption's own height is part of what this waits for, and that is
     // JAN-949 rather than a tidier predicate. Growing the font invalidates the

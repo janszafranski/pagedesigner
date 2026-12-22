@@ -222,7 +222,35 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     setWindowTitle(App::Build::displayName());
     // §14.1 calls it full-window. A dialog that opens at the size of the
     // window behind it is the same thing without taking the window away.
-    resize(960, 620);
+    //
+    // **The height is 763 and not the 620 this line carried until JAN-948, and
+    // that is not a cancelling-out of JAN-948's own fix.** 620 was never the
+    // height this surface opened at. The Templates preview had a hard
+    // `setMinimumHeight(300)` (see `buildTemplates()`), which held the dialog's
+    // layout minimum at 763; `MainWindowApp.cpp` sizes the welcome surface with
+    // `placeCentred(desk, want, m_panel->minimumSizeHint())`, so the minimum
+    // won and 620 was dead. Measured: the Assistant opened `960x763` with the
+    // preview 300px tall.
+    //
+    // Removing that floor is the whole of JAN-948, and on its own it would have
+    // let this open at 620 — where the preview gets 157px, because the 143 the
+    // dialog loses all come out of the one item in that column with stretch on
+    // it. That halves the template picture on the route the Assistant opens on,
+    // which is a visible change to what Jan sees and the opposite direction
+    // from JAN-745 ("no templates on welcome screen"). It is not what JAN-948
+    // asked for, so it is not taken.
+    //
+    // The two numbers are different mechanisms and only one of them was the
+    // fault. A `setMinimumHeight` on the preview is a floor `setGeometry()`
+    // clamps back up to, so the picture was *drawn through* the caption under
+    // it rather than giving the pixels up. A `resize()` here is a preference:
+    // the layout honours it when there is room and yields from the preview when
+    // there is not — measured at 14.4pt, the preview shrinks and nothing
+    // overlaps, which is exactly what the floor refused to do. So the height
+    // the dialog has in fact been opening at is now *asked for* rather than
+    // inherited from a clamp, and shrinking it is a one-line decision somebody
+    // can take on its own evidence instead of a side effect of this one.
+    resize(960, 763);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 12, 12, 12);
@@ -631,7 +659,29 @@ QWidget *StartupAssistant::buildTemplates()
     m_preview = new QLabel(right);
     m_preview->setObjectName(QStringLiteral("startupPreview"));
     m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setMinimumSize(240, 300);
+    // A width floor and **no height floor**, which is JAN-948 finishing what
+    // JAN-918 did for My Templates next door. This was `setMinimumSize(240,
+    // 300)`, directly above the comment saying the preview "fits the pane it is
+    // given" — and a minimum height is not a preference a layout can trade
+    // away, it is a floor `QWidget::setGeometry()` clamps back up to. The
+    // preview is the stretch item of this column (`addWidget(…, 1)`), so what
+    // it should get is whatever the caption, the Theme row and the button
+    // leave; what it actually got was 300 regardless, drawn straight through
+    // the caption below it.
+    //
+    // Measured on this route rather than carried over by analogy, in a dialog
+    // held at its own minimum height with nowhere else to go: at the 9pt chrome
+    // font there were 6px of clearance (preview bottom 602, caption top 608),
+    // and at 14.4pt the preview was still drawn `536,322 452x300` against a
+    // caption at `536,598 452x78` — **24px of the wrapped caption under the
+    // picture**. This route is the more exposed of the two, not the less: its
+    // column carries a Theme row that My Templates has not, so there is one
+    // more fixed-height item competing for the same height.
+    //
+    // Dropping the floor is what lets the picture give those pixels up. It does
+    // not shrink the preview anywhere it was not already being overrun —
+    // wherever the column has room for 300, the stretch item still fills it.
+    m_preview->setMinimumWidth(240);
     // Ignored both ways: the preview fits the pane it is given rather than the
     // pane growing to fit a 400px JPEG and shoving the tree out of the dialog.
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
