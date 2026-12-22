@@ -723,9 +723,42 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     hinted(m_hyphenate, QStringLiteral("Hyphenate"));
     layout->addWidget(m_hyphenate);
 
+    // The setting already worked end to end — `ResolvedPara::hyphenMaxConsecutive`
+    // is honoured by `TextLayout` and editable in the Hyphenation dialog as
+    // "Hyphens in a row, at most". Only the panel spin box §11.3 asks for was
+    // absent (JAN-825).
+    //
+    // 0…10 and not §11.3's "0 … 9": the dialog has always offered 10, so a
+    // paragraph on this machine can already hold it. A panel box capped at 9
+    // would silently clamp such a paragraph down the moment it was shown —
+    // which is the same shape of quiet downgrade as the Justification bug this
+    // card was opened for. The built range wins over the specification's, and
+    // the wording matches the dialog's so the two surfaces cannot disagree.
+    m_hyphenMaxConsecutive = new QSpinBox(this);
+    m_hyphenMaxConsecutive->setRange(0, 10);
+    m_hyphenMaxConsecutive->setSpecialValueText(QStringLiteral("no limit"));
+    hinted(m_hyphenMaxConsecutive, QStringLiteral("Max Consecutive Hyphens"));
+    // "Max hyphens" rather than the dialog's "Hyphens in a row, at most" or
+    // §11.3's own "Max Consecutive Hyphens": `row()` caps every label at 76px,
+    // and either of those elides to nothing useful there. The specification
+    // label travels on the widget through `hinted()` and `wire()`, which is
+    // where the suite reads it back from — the same way the Alignment run shows
+    // "Align" and Widow and Orphan Control shows "Widow/orphan".
+    layout->addWidget(row(QStringLiteral("Max hyphens"), {m_hyphenMaxConsecutive}));
+
     m_lockToBaseline = new WrappingCheckBox(QStringLiteral("Lock to the baseline grid"), this);
     hinted(m_lockToBaseline, QStringLiteral("Lock to Baseline"));
     layout->addWidget(m_lockToBaseline);
+
+    // §11.3 puts this button here, directly under the check box that locks to
+    // the grid, and the dialog it opens is §14.18 — which exists, works, and
+    // was reachable only from the Format menu (JAN-825). The button is the
+    // whole of the repair: it emits, and the window calls the same
+    // `TextDialogs::baselineGrid` the menu item already calls.
+    auto *baselineGrid = new QToolButton(this);
+    baselineGrid->setText(QStringLiteral("Baseline Grid…"));
+    hinted(baselineGrid, QStringLiteral("Baseline Grid"));
+    layout->addWidget(baselineGrid);
 
     // X9's three spacing options (`X9` p. 10), which are paragraph properties
     // and therefore belong in a text style — which is why they are here
@@ -816,8 +849,13 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
         if (TextEditor *text = editor())
             text->applyParaFormat(format, QStringLiteral("Justification"));
     });
+    PanelCensus::wire(m_hyphenMaxConsecutive, kParagraph,
+                      QStringLiteral("Max Consecutive Hyphens"), &QSpinBox::valueChanged, this,
+                      onChange);
     PanelCensus::wire(tabs, kParagraph, QStringLiteral("Tabs"), &QToolButton::clicked, this,
                       &ParagraphPanel::tabsRequested);
+    PanelCensus::wire(baselineGrid, kParagraph, QStringLiteral("Baseline Grid"),
+                      &QToolButton::clicked, this, &ParagraphPanel::baselineGridRequested);
 
     refresh();
 }
@@ -872,6 +910,7 @@ void ParagraphPanel::refresh()
     m_widows->setValue(para.widowLines);
     m_orphans->setValue(para.orphanLines);
     m_hyphenate->setChecked(para.hyphenate);
+    m_hyphenMaxConsecutive->setValue(para.hyphenMaxConsecutive);
     m_lockToBaseline->setChecked(para.lockToBaseline);
     m_suppressSameStyle->setChecked(para.suppressSpaceSameStyle);
     m_spaceAtFrameStart->setChecked(para.spaceBeforeAtFrameStart);
@@ -917,6 +956,8 @@ void ParagraphPanel::apply()
         format.orphanLines = m_orphans->value();
     if (m_hyphenate->isChecked() != before.hyphenate)
         format.hyphenate = m_hyphenate->isChecked();
+    if (m_hyphenMaxConsecutive->value() != before.hyphenMaxConsecutive)
+        format.hyphenMaxConsecutive = m_hyphenMaxConsecutive->value();
     if (m_lockToBaseline->isChecked() != before.lockToBaseline)
         format.lockToBaseline = m_lockToBaseline->isChecked();
     if (m_suppressSameStyle->isChecked() != before.suppressSpaceSameStyle)

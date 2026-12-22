@@ -1380,6 +1380,118 @@ void JustificationRow::visitingTheParagraphPanelDoesNotDowngradeAForceJustifiedP
     QCOMPARE(drop->currentText(), QStringLiteral("Last Line Left"));
 }
 
+// §11.3's Baseline Grid and Max Consecutive Hyphens: two finished features that
+// the Paragraph panel had no way in to (JAN-825)
+class ParagraphPanelReachRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theParagraphPanelOpensTheBaselineGridDialogTheFormatMenuOpens();
+    void theParagraphPanelSetsAndShowsTheConsecutiveHyphenLimit();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(ParagraphPanelReachRow, "text/ParagraphPanelReachRow", 737, 2);
+
+void ParagraphPanelReachRow::theParagraphPanelOpensTheBaselineGridDialogTheFormatMenuOpens()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *button = w.findChild<QToolButton *>(QStringLiteral("panel:paragraph:Baseline Grid"));
+    QVERIFY(button);
+
+    // The Paragraph panel disables itself wholesale when no text is being
+    // edited — `refresh()` calls `setEnabled(live)`, and Qt propagates that to
+    // every child — so this button is insensitive with no caret, exactly like
+    // the other twenty-one controls. That is deliberate and it costs nothing,
+    // because the grid is a publication setting and `text.baseline-grid` is
+    // wired with no gate at all: the dialog is always reachable from the Format
+    // menu. Asserted rather than argued, so "never unreachable" is a tested
+    // claim and not a comment.
+    QVERIFY(!button->isEnabled());
+    QAction *menuRoute = w.action(QStringLiteral("text.baseline-grid"));
+    QVERIFY(menuRoute);
+    QVERIFY(menuRoute->isEnabled());
+
+    const QString storyId = wrappedParagraph(&w, QRectF(40, 40, 300, 260));
+    w.canvas()->beginTextEdit(w.publication()->story(storyId)->frames.first());
+    QApplication::processEvents();
+    QTRY_VERIFY(button->isEnabled());
+
+    // That it reaches §14.18 and not merely *a* dialog: the two spin boxes are
+    // the baseline grid's own, so finding them is what distinguishes this from
+    // a button wired to the wrong dialog. Modal, so it is inspected from a
+    // timer and then cancelled — and a cancelled dialog writes nothing, which
+    // is what makes the publication safe to assert against afterwards.
+    const double spacingWas = w.publication()->setup().baselineSpacing;
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *dialog = w.findChild<QDialog *>(QStringLiteral("dialog:baseline-grid"));
+        QVERIFY(dialog);
+        QVERIFY(dialog->findChild<QDoubleSpinBox *>(QStringLiteral("baseline:spacing")));
+        QVERIFY(dialog->findChild<QDoubleSpinBox *>(QStringLiteral("baseline:start")));
+        opened = true;
+        dialog->reject();
+    });
+    button->click();
+    QTRY_VERIFY(opened);
+    QCOMPARE(w.publication()->setup().baselineSpacing, spacingWas);
+}
+
+void ParagraphPanelReachRow::theParagraphPanelSetsAndShowsTheConsecutiveHyphenLimit()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString storyId = wrappedParagraph(&w, QRectF(40, 40, 300, 260));
+    const QString frame = w.publication()->story(storyId)->frames.first();
+    w.canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+
+    auto *box = w.findChild<QSpinBox *>(
+        QStringLiteral("panel:paragraph:Max Consecutive Hyphens"));
+    QVERIFY(box);
+
+    // 0…10 and not §11.3's "0 … 9". The Hyphenation dialog has always offered
+    // 10, so a paragraph can already hold it, and a panel box that stopped at 9
+    // would clamp such a paragraph the moment the panel showed it — the quiet
+    // downgrade this card was opened for, in a second place.
+    QCOMPARE(box->minimum(), 0);
+    QCOMPARE(box->maximum(), 10);
+    // 0 is "no limit" rather than "no hyphens in a row at all", which is a
+    // reading of the field the bare number invites and the model does not mean.
+    QCOMPARE(box->specialValueText(), QStringLiteral("no limit"));
+
+    const auto limitNow = [&] {
+        return w.canvas()->textEditor()->resolvedParaFormat().hyphenMaxConsecutive;
+    };
+    QCOMPARE(limitNow(), 0);
+
+    // The panel reaches the document.
+    box->setValue(3);
+    QApplication::processEvents();
+    QCOMPARE(limitNow(), 3);
+
+    // And shows what is already there. The dialog is the other surface on this
+    // setting, so a value arriving from it has to come back up the panel rather
+    // than leaving the two disagreeing.
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        Text::ParaFormat format;
+        format.hyphenMaxConsecutive = 10;
+        story.applyParaFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+        QApplication::processEvents();
+    }
+    QTRY_COMPARE(box->value(), 10);
+    QCOMPARE(limitNow(), 10);
+}
+
 // placeholder text, find and replace, the format painter
 class TextToolRow : public WindowTest
 {

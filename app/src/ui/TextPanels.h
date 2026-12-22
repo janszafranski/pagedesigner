@@ -129,10 +129,11 @@ public:
     void refresh() override;
 
 Q_SIGNALS:
-    /** The Bullets and Numbering… and Tabs… buttons, which open dialogs the
-     *  window owns. */
+    /** The Bullets and Numbering…, Tabs… and Baseline Grid… buttons, which open
+     *  dialogs the window owns. */
     void bulletsRequested();
     void tabsRequested();
+    void baselineGridRequested();
 
 private:
     void apply();
@@ -157,6 +158,7 @@ private:
     QSpinBox *m_widows = nullptr;
     QSpinBox *m_orphans = nullptr;
     QCheckBox *m_hyphenate = nullptr;
+    QSpinBox *m_hyphenMaxConsecutive = nullptr;
     QCheckBox *m_lockToBaseline = nullptr;
     QCheckBox *m_suppressSameStyle = nullptr;
     QCheckBox *m_spaceAtFrameStart = nullptr;
