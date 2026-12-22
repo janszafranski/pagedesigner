@@ -25,6 +25,46 @@ agent shell is zsh, which does not word-split an unquoted expansion, so
 `GUARD="bash $SKILLDIR/guarded-build.sh"; $GUARD …` is parsed as a single
 command *name* and dies at exit **127 before the guard is ever reached**.
 
+## Landing a PR is not finished until it is installed
+
+Merging is half of landing. The other half is that the thing you merged reaches
+`~/.local`, and **eleven cards exist because it did not** — JAN-186, JAN-243,
+JAN-312, JAN-361, JAN-522, JAN-596, JAN-610, JAN-704, JAN-759, JAN-883 and
+JAN-932, every one of them "the installed build is N commits behind `main`". On
+20 December 2026 `~/.local/bin/pagedesigner` was seven commits behind and those
+seven were the whole of JAN-804 — Add All, Clean Design, Auto Levels, Auto
+Contrast and their icons. JAN-804 was `done` and not a line of it was on Jan's
+disk (JAN-204, JAN-900). On 22 December it was 11 behind (JAN-932).
+
+So merge with this, from the canonical clone, on `main`, clean:
+
+```bash
+~/src/just-a-collection-of-apps/tools/land.sh 129     # merge, build, install, prove it
+~/src/just-a-collection-of-apps/tools/land.sh --dry-run 129
+```
+
+It merges, fast-forwards `main`, and then — **only** if the merge touched
+something in `packaging/installed-paths`, so a test or a workflow does not cost
+anyone four minutes of the build lock — builds `cmake --build build -j2` under
+that lock, installs, and checks the result.
+
+And the question on its own, which needs no build and takes a second:
+
+```bash
+~/src/just-a-collection-of-apps/tools/installed-vs-landed.sh
+```
+
+Every application installed on this machine, its stamped commit against its
+repository's `origin/main`, non-zero if any of them differ. Run it before you
+call one of these cards done.
+
+Neither `install.sh --check` nor `tools/report-install-drift.sh` answers this
+question, and it is worth knowing why before you reach for them: both are
+**checkout-relative**, so "matches this checkout" run from a worktree `main`
+has moved past is a true sentence about a stale application; the drift report
+only fires when somebody compiles, and it always exits 0, on purpose. All three
+of those choices are right for what they are. None of them is a gate.
+
 ## The rules the guard enforces, and why they are not negotiable
 
 1. **One compile at a time, machine-wide.** The guard holds a single `flock` on
