@@ -8,6 +8,7 @@
 #include "../text/SpellChecker.h"
 #include "../text/Notes.h"
 #include "../text/TextLayout.h"
+#include "../text/TextStyles.h"
 #include "CanvasView.h"
 #include "TextEditor.h"
 #include "TextPanels.h"
@@ -25,6 +26,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -35,6 +37,7 @@
 #include <QSpinBox>
 #include <QStringDecoder>
 #include <QTableWidget>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 using Doc::PageObject;
@@ -122,6 +125,331 @@ bool paragraph(QWidget *parent, CanvasView *canvas)
 {
     return panelDialog(parent, canvas, new ParagraphPanel, QStringLiteral("Paragraph"),
                        QStringLiteral("dialog:paragraph"));
+}
+
+// ------------------------------------------------ the named styles themselves ---
+
+namespace {
+
+/** The four values the list drop offers. Unset is inherit, a set-but-empty
+ *  `ListFormat` is "no list", and the two schemes are the ones the Bulleted
+ *  and Numbered toggles apply. */
+const QLatin1String kListInherit("inherit");
+const QLatin1String kListNone("none");
+const QLatin1String kListBullets("bullets");
+const QLatin1String kListNumbers("numbers");
+
+QString listTokenOf(const Text::ParaFormat &format)
+{
+    if (!format.list)
+        return kListInherit;
+    if (format.list->isEmpty())
+        return kListNone;
+    return format.list->levels.first().kind == Text::ListKind::Number ? kListNumbers
+                                                                      : kListBullets;
+}
+
+/** Rename @a from to @a to everywhere the *text* names it, which
+ *  `StyleSheet::rename()` cannot reach: that follows the based-on and
+ *  next-style references inside the sheet, and a paragraph's `style` and a
+ *  run's `charStyle` live in the stories. Without this half, renaming a style
+ *  detaches every paragraph using it and the text falls back to the defaults —
+ *  which on the page is indistinguishable from the style having been deleted. */
+void renameInStories(Doc::Publication *publication, const QString &from, const QString &to)
+{
+    for (const QString &id : publication->storyIds()) {
+        const Text::Story *current = publication->story(id);
+        if (!current)
+            continue;
+        Text::Story story = *current;
+        bool touched = false;
+        if (story.baseStyle == from) {
+            story.baseStyle = to;
+            touched = true;
+        }
+        for (Text::Paragraph &paragraph : story.paragraphs) {
+            if (paragraph.style == from) {
+                paragraph.style = to;
+                touched = true;
+            }
+            for (Text::Run &run : paragraph.runs) {
+                if (run.format.charStyle && *run.format.charStyle == from) {
+                    run.format.charStyle = to;
+                    touched = true;
+                }
+            }
+        }
+        if (touched)
+            publication->setStory(story);
+    }
+}
+
+/** The styles @a style may be based on: the same kind, never itself, and never
+ *  one that already inherits from it — `setStyle()` refuses a cycle, and a
+ *  drop-down offering a value the model will reject is a worse answer than one
+ *  that does not list it. */
+QStringList basesFor(const Text::StyleSheet &sheet, const Text::Style &style)
+{
+    const QStringList descendants = sheet.descendants(style.name);
+    QStringList out;
+    for (const Text::Style &other : sheet.styles()) {
+        if (other.kind != style.kind || other.name == style.name
+            || descendants.contains(other.name))
+            continue;
+        out << other.name;
+    }
+    return out;
+}
+
+} // namespace
+
+bool modifyTextStyle(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                     const QString &name)
+{
+    const Text::Style *existing = publication ? publication->textStyles().style(name) : nullptr;
+    if (!existing) {
+        QMessageBox::information(parent, QStringLiteral("Modify Text Style"),
+                                 QStringLiteral("Choose a style to modify first."));
+        return false;
+    }
+    const Text::Style was = *existing;
+    const bool isParagraph = was.kind == Text::StyleKind::Paragraph;
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Modify Text Style"),
+                                 QStringLiteral("dialog:modify-text-style"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+
+    auto *field = new QLineEdit(was.name, dialog);
+    field->setObjectName(QStringLiteral("style:name"));
+    form->addRow(QStringLiteral("Name"), field);
+
+    auto *basedOn = new QComboBox(dialog);
+    basedOn->setObjectName(QStringLiteral("style:based-on"));
+    basedOn->addItem(QStringLiteral("Nothing — this is a root style"), QString());
+    for (const QString &base : basesFor(publication->textStyles(), was))
+        basedOn->addItem(base, base);
+    basedOn->setCurrentIndex(qMax(0, basedOn->findData(was.basedOn)));
+    form->addRow(QStringLiteral("Based on"), basedOn);
+
+    // Paragraph styles only. A character style applies to a run inside a
+    // paragraph, so there is no "paragraph after it" for one to name and no
+    // list for it to be — `Style::nextStyle` and `Style::paragraph` both say
+    // as much.
+    auto *nextStyle = new QComboBox(dialog);
+    nextStyle->setObjectName(QStringLiteral("style:next"));
+    auto *list = new QComboBox(dialog);
+    list->setObjectName(QStringLiteral("style:list"));
+    if (isParagraph) {
+        nextStyle->addItem(QStringLiteral("The same style again"), QString());
+        for (const Text::Style &other : publication->textStyles().styles()) {
+            if (other.kind == Text::StyleKind::Paragraph)
+                nextStyle->addItem(other.name, other.name);
+        }
+        nextStyle->setCurrentIndex(qMax(0, nextStyle->findData(was.nextStyle)));
+        form->addRow(QStringLiteral("Style of the next paragraph"), nextStyle);
+
+        list->addItem(QStringLiteral("From the style it is based on"), kListInherit);
+        list->addItem(QStringLiteral("Not a list"), kListNone);
+        list->addItem(QStringLiteral("Bulleted"), kListBullets);
+        list->addItem(QStringLiteral("Numbered"), kListNumbers);
+        list->setCurrentIndex(qMax(0, list->findData(listTokenOf(was.paragraph))));
+        form->addRow(QStringLiteral("List format"), list);
+    }
+
+    auto *note = new QLabel(
+        QStringLiteral("The formatting itself comes from Update from Selection, or from the "
+                       "Character and Paragraph panels with text in this style selected."),
+        dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addWidget(buttons(dialog));
+
+    const bool accepted = dialog->exec() == QDialog::Accepted;
+    const QString newName = field->text().trimmed();
+    const QString newBase = basedOn->currentData().toString();
+    const QString newNext = isParagraph ? nextStyle->currentData().toString() : QString();
+    const QString newList = isParagraph ? list->currentData().toString() : kListInherit;
+    dialog->deleteLater();
+    if (!accepted || newName.isEmpty())
+        return false;
+
+    Text::Style edited = was;
+    edited.basedOn = newBase;
+    edited.nextStyle = newNext;
+    if (isParagraph && newList != listTokenOf(was.paragraph)) {
+        if (newList == kListInherit)
+            edited.paragraph.list.reset();
+        else if (newList == kListNone)
+            edited.paragraph.list = Text::ListFormat();
+        else if (newList == kListBullets)
+            edited.paragraph.list = Text::ListFormat::bullets();
+        else
+            edited.paragraph.list = Text::ListFormat::numbers();
+    }
+
+    undo->begin();
+    Text::StyleSheet sheet = publication->textStyles();
+    if (!sheet.setStyle(edited)) {
+        undo->abandon();
+        QMessageBox::information(parent, QStringLiteral("Modify Text Style"),
+                                 QStringLiteral("That would make the style based on itself."));
+        return false;
+    }
+    // The rename last, and through the sheet rather than by writing the name
+    // into `edited`: `setStyle()` is keyed on the name, so renaming first
+    // would add a second style beside the one that is there rather than move
+    // it.
+    if (newName != was.name && !sheet.rename(was.name, newName)) {
+        undo->abandon();
+        QMessageBox::information(parent, QStringLiteral("Modify Text Style"),
+                                 QStringLiteral("There is already a style of that name."));
+        return false;
+    }
+    publication->setTextStyles(sheet);
+    if (newName != was.name)
+        renameInStories(publication, was.name, newName);
+    undo->commit(QStringLiteral("Modify Text Style"));
+    undo->breakMerge();
+    return true;
+}
+
+bool textStylePalette(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (!publication)
+        return false;
+
+    QDialog *dialog = makeDialog(parent, QStringLiteral("Text Style Palette"),
+                                 QStringLiteral("dialog:text-style-palette"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *body = new QHBoxLayout;
+    layout->addLayout(body, 1);
+
+    auto *tree = new QTreeWidget(dialog);
+    tree->setObjectName(QStringLiteral("palette:styles"));
+    tree->setHeaderLabels({QStringLiteral("Style"), QStringLiteral("Next paragraph")});
+    tree->setColumnWidth(0, 240);
+    body->addWidget(tree, 1);
+
+    auto *side = new QVBoxLayout;
+    auto *modify = new QPushButton(QStringLiteral("Modify…"), dialog);
+    modify->setObjectName(QStringLiteral("palette:modify"));
+    auto *remove = new QPushButton(QStringLiteral("Delete"), dialog);
+    remove->setObjectName(QStringLiteral("palette:delete"));
+    side->addWidget(modify);
+    side->addWidget(remove);
+    side->addStretch(1);
+    body->addLayout(side);
+
+    bool changed = false;
+
+    const auto selectedStyle = [tree]() -> QString {
+        QTreeWidgetItem *item = tree->currentItem();
+        return item ? item->data(0, Qt::UserRole).toString() : QString();
+    };
+
+    // Every style, both kinds, under the style it is based on — which is what
+    // makes this window worth opening over the panel's flat list. The chain is
+    // the only mechanism that lets one edit reach a family of styles, and
+    // nothing in the application drew it before.
+    const auto rebuild = [&] {
+        const QString was = selectedStyle();
+        tree->clear();
+        const Text::StyleSheet &sheet = publication->textStyles();
+        QHash<QString, QTreeWidgetItem *> placed;
+        QTreeWidgetItem *selected = nullptr;
+        for (const Text::StyleKind kind :
+             {Text::StyleKind::Paragraph, Text::StyleKind::Character}) {
+            auto *group = new QTreeWidgetItem(
+                tree, {kind == Text::StyleKind::Paragraph ? QStringLiteral("Paragraph styles")
+                                                          : QStringLiteral("Character styles")});
+            group->setFlags(Qt::ItemIsEnabled);
+            // Base before derived, whatever order the sheet holds them in, so
+            // a style whose parent has not been placed yet is not stranded at
+            // the top level.
+            QVector<Text::Style> pending;
+            for (const Text::Style &style : sheet.styles()) {
+                if (style.kind == kind)
+                    pending.append(style);
+            }
+            while (!pending.isEmpty()) {
+                const int before = pending.size();
+                for (int i = 0; i < pending.size();) {
+                    const Text::Style style = pending.at(i);
+                    QTreeWidgetItem *under =
+                        style.basedOn.isEmpty() ? group : placed.value(style.basedOn, nullptr);
+                    if (!under) {
+                        ++i;
+                        continue;
+                    }
+                    auto *item = new QTreeWidgetItem(under, {style.name, style.nextStyle});
+                    item->setData(0, Qt::UserRole, style.name);
+                    if (style.builtIn)
+                        item->setToolTip(0, QStringLiteral("Ships with the application"));
+                    placed.insert(style.name, item);
+                    if (style.name == was)
+                        selected = item;
+                    pending.remove(i);
+                }
+                // A chain that cannot be laid out — a based-on naming a style
+                // of the other kind, or one that is not in the sheet — would
+                // loop here for ever, so whatever is left goes under its group.
+                if (pending.size() == before) {
+                    for (const Text::Style &style : pending) {
+                        auto *item = new QTreeWidgetItem(group, {style.name, style.nextStyle});
+                        item->setData(0, Qt::UserRole, style.name);
+                        placed.insert(style.name, item);
+                        if (style.name == was)
+                            selected = item;
+                    }
+                    pending.clear();
+                }
+            }
+        }
+        tree->expandAll();
+        if (selected)
+            tree->setCurrentItem(selected);
+    };
+
+    const auto syncButtons = [&] {
+        const QString name = selectedStyle();
+        const Text::Style *style =
+            name.isEmpty() ? nullptr : publication->textStyles().style(name);
+        modify->setEnabled(style != nullptr);
+        remove->setEnabled(style && !style->builtIn);
+    };
+
+    QObject::connect(tree, &QTreeWidget::currentItemChanged, dialog, [&] { syncButtons(); });
+    QObject::connect(modify, &QPushButton::clicked, dialog, [&] {
+        if (modifyTextStyle(dialog, publication, undo, selectedStyle())) {
+            changed = true;
+            rebuild();
+        }
+        syncButtons();
+    });
+    QObject::connect(remove, &QPushButton::clicked, dialog, [&] {
+        Text::StyleSheet sheet = publication->textStyles();
+        undo->begin();
+        if (!sheet.remove(selectedStyle())) {
+            undo->abandon();
+            return;
+        }
+        publication->setTextStyles(sheet);
+        undo->commit(QStringLiteral("Delete Text Style"));
+        undo->breakMerge();
+        changed = true;
+        rebuild();
+        syncButtons();
+    });
+
+    rebuild();
+    syncButtons();
+    layout->addWidget(buttons(dialog, QDialogButtonBox::Close));
+    dialog->resize(520, 440);
+    dialog->exec();
+    dialog->deleteLater();
+    return changed;
 }
 
 // ------------------------------------------------------- frame properties ---

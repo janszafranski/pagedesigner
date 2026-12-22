@@ -2111,6 +2111,473 @@ void FontsPanelReachRow::theSubstitutionsButtonReachesTheSubstitutionMapping()
     QVERIFY(w.publication()->fontsUsed().contains(chosen));
 }
 
+// §11.3's Text Styles panel: the six controls that had no widget (JAN-823)
+class TextStylesPanelReachRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theCurrentFormatReadoutNamesBothStylesAndWhatIsOverThem();
+    void applyToDecidesWhichOfTheCaretsTwoStyleSlotsApplyFills();
+    void theFilterShowsAllFourOfItsValuesAndInUseMeansInUse();
+    void clearFormattingAndReapplyStyleCallWhatTheFormatMenuCalls();
+    void modifyStyleRenamesAStyleAndTheTextUsingItFollows();
+    void deletingAStyleFromThePanelCanBeTakenBack();
+    void theTextStylePaletteDrawsTheBasedOnChainFromBothItsRoutes();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(TextStylesPanelReachRow, "text/TextStylesPanelReachRow", 741, 7);
+
+namespace {
+
+/** A frame with one paragraph of plain words in it, being edited. Enough for
+ *  every case below: these are about the styles on the text rather than about
+ *  how it wraps. */
+QString editedParagraph(MainWindow *w, const QString &words)
+{
+    const QString frame = w->publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    const QString storyId = w->publication()->object(frame)->storyId;
+    Text::Story story = Text::Story::fromPlainText(storyId, words);
+    story.addFrame(frame);
+    w->publication()->setStory(story);
+    w->canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+    return storyId;
+}
+
+/** Select a style by name in the panel's list. Returns false when the filter
+ *  is not showing it, which is a real answer and not a test failure. */
+bool pickStyle(MainWindow *w, const QString &name)
+{
+    auto *list = w->findChild<QListWidget *>(QStringLiteral("panel:text-styles:Styles"));
+    if (!list)
+        return false;
+    for (int i = 0; i < list->count(); ++i) {
+        if (list->item(i)->text() == name) {
+            list->setCurrentRow(i);
+            QApplication::processEvents();
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+void TextStylesPanelReachRow::theCurrentFormatReadoutNamesBothStylesAndWhatIsOverThem()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *readout = w.findChild<QLabel *>(QStringLiteral("panel:text-styles:Current Format"));
+    QVERIFY(readout);
+    // §11.3 types it a `label`, which is why it is a `claimShows` and not a
+    // `wire` — and an ElidingLabel, because "Strong over Body + local
+    // formatting" is wider than a 240px Studio row and a plain QLabel capped
+    // below its text cuts the words off without saying so (JAN-464).
+    QVERIFY(dynamic_cast<ElidingLabel *>(readout));
+    QCOMPARE(readout->text(), QStringLiteral("No text being edited"));
+
+    const QString storyId = editedParagraph(&w, QStringLiteral("one two three"));
+    TextEditor *text = w.canvas()->textEditor();
+    QTRY_COMPARE(readout->text(), QStringLiteral("Normal"));
+
+    text->selectAll();
+    text->setParagraphStyle(QStringLiteral("Body"));
+    QApplication::processEvents();
+    QTRY_COMPARE(readout->text(), QStringLiteral("Body"));
+
+    // A character style over a paragraph style is §11.3's own example, and it
+    // is the state the panel could not previously describe at all: both names
+    // resolve onto the same run and only one of them is the paragraph's.
+    text->setCharacterStyle(QStringLiteral("Strong"));
+    QApplication::processEvents();
+    QTRY_COMPARE(readout->text(), QStringLiteral("Strong over Body"));
+
+    // And the overrides over the top of both. This is the part that matters:
+    // local formatting and a style read identically on the page, and it is the
+    // local formatting that Apply and Clear Formatting are about to throw away.
+    Text::CharFormat italic;
+    italic.italic = true;
+    text->applyCharFormat(italic, QStringLiteral("Italic"));
+    QApplication::processEvents();
+    QTRY_COMPARE(readout->text(), QStringLiteral("Strong over Body + local formatting"));
+
+    // Clearing takes the suffix off and leaves the paragraph style — and takes
+    // the *character* style with it, which is the thing worth having a readout
+    // for. `Story::clearCharFormat()` keeps an anchored object, a note mark and
+    // an index entry and resets everything else in the run, `charStyle`
+    // included, so this is "Strip the text back to Normal" as the Format menu's
+    // own hint says and as the panel's button now says too.
+    //
+    // It is **not** what `TextStyles.h`'s resolution order says — that reads
+    // "Clear Formatting empties 3 and 5 and leaves the styles alone", and the
+    // run's character style chain is layer 4. One of the comment and the code is
+    // wrong and it is older than this card, so what the panel does is held to
+    // what the Format menu has always done rather than quietly changed under a
+    // card about a missing widget. Raised separately.
+    text->clearFormatting();
+    QApplication::processEvents();
+    QTRY_COMPARE(readout->text(), QStringLiteral("Body"));
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style, QStringLiteral("Body"));
+}
+
+void TextStylesPanelReachRow::applyToDecidesWhichOfTheCaretsTwoStyleSlotsApplyFills()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *scope = w.findChild<QComboBox *>(QStringLiteral("panel:text-styles:Apply To"));
+    auto *filter = w.findChild<QComboBox *>(QStringLiteral("panel:text-styles:Filter"));
+    auto *apply = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Apply"));
+    QVERIFY(scope);
+    QVERIFY(filter);
+    QVERIFY(apply);
+    // §11.3's three values, and no fourth.
+    QCOMPARE(scope->count(), 3);
+    QCOMPARE(scope->itemData(0).toString(), QStringLiteral("both"));
+    QCOMPARE(scope->itemData(1).toString(), QStringLiteral("paragraph"));
+    QCOMPARE(scope->itemData(2).toString(), QStringLiteral("character"));
+
+    const QString storyId = editedParagraph(&w, QStringLiteral("one two three"));
+    const auto story = [&] { return w.publication()->story(storyId); };
+    w.canvas()->textEditor()->selectAll();
+    filter->setCurrentIndex(filter->findData(QStringLiteral("all")));
+    QApplication::processEvents();
+
+    // Apply To ▸ the paragraph, with a paragraph style: the paragraph slot.
+    scope->setCurrentIndex(scope->findData(QStringLiteral("paragraph")));
+    QVERIFY(pickStyle(&w, QStringLiteral("Heading 1")));
+    QVERIFY(apply->isEnabled());
+    apply->click();
+    QApplication::processEvents();
+    QCOMPARE(story()->paragraphs.at(0).style, QStringLiteral("Heading 1"));
+
+    // The same scope with a *character* style selected cannot be honoured —
+    // `charStyle` is the only slot a character style resolves through — so
+    // Apply goes grey rather than becoming a click that does nothing. That is
+    // the whole reason the scope is a control of its own: before this, the
+    // scope was Filter's `currentData()` and the mismatch was unrepresentable.
+    QVERIFY(pickStyle(&w, QStringLiteral("Strong")));
+    QVERIFY(!apply->isEnabled());
+
+    // Apply To ▸ the characters puts it in the run's slot and leaves the
+    // paragraph's alone.
+    scope->setCurrentIndex(scope->findData(QStringLiteral("character")));
+    QVERIFY(apply->isEnabled());
+    apply->click();
+    QApplication::processEvents();
+    QCOMPARE(*story()->paragraphs.at(0).formatAt(0).charStyle, QStringLiteral("Strong"));
+    QCOMPARE(story()->paragraphs.at(0).style, QStringLiteral("Heading 1"));
+
+    // Both means "this style and nothing over the top of it": the paragraph
+    // slot takes the style and the run's character slot is emptied, so what is
+    // on the page is what the list row showed. Without the second half, a
+    // paragraph style applied over text carrying a character style is masked by
+    // it and the panel appears to have done nothing.
+    const int undosBefore = w.undoStack()->count();
+    scope->setCurrentIndex(scope->findData(QStringLiteral("both")));
+    QVERIFY(pickStyle(&w, QStringLiteral("Body")));
+    apply->click();
+    QApplication::processEvents();
+    QCOMPARE(story()->paragraphs.at(0).style, QStringLiteral("Body"));
+    QVERIFY(story()->paragraphs.at(0).formatAt(0).charStyle.value_or(QString()).isEmpty());
+    // And it is one undo entry, not two. `UndoStack::begin()` counts its
+    // nesting, which is what lets the panel compose the two edits a person took
+    // as one press.
+    QCOMPARE(w.undoStack()->count(), undosBefore + 1);
+}
+
+void TextStylesPanelReachRow::theFilterShowsAllFourOfItsValuesAndInUseMeansInUse()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *filter = w.findChild<QComboBox *>(QStringLiteral("panel:text-styles:Filter"));
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("panel:text-styles:Styles"));
+    QVERIFY(filter);
+    QVERIFY(list);
+    // §11.3's "All, Paragraph, Character, In Use" — four, where this drop held
+    // the two kinds and nothing else, because Apply read its value as the scope
+    // it wrote at and All is not a scope.
+    QCOMPARE(filter->count(), 4);
+
+    const QString storyId = editedParagraph(&w, QStringLiteral("one two three"));
+
+    const auto names = [&] {
+        QStringList out;
+        for (int i = 0; i < list->count(); ++i)
+            out << list->item(i)->text();
+        return out;
+    };
+
+    filter->setCurrentIndex(filter->findData(QStringLiteral("paragraph")));
+    QApplication::processEvents();
+    const QStringList paragraphs = names();
+    QVERIFY(paragraphs.contains(QStringLiteral("Body")));
+    QVERIFY(!paragraphs.contains(QStringLiteral("Strong")));
+
+    filter->setCurrentIndex(filter->findData(QStringLiteral("character")));
+    QApplication::processEvents();
+    const QStringList characters = names();
+    QVERIFY(characters.contains(QStringLiteral("Strong")));
+    QVERIFY(!characters.contains(QStringLiteral("Body")));
+
+    filter->setCurrentIndex(filter->findData(QStringLiteral("all")));
+    QApplication::processEvents();
+    const QStringList all = names();
+    QVERIFY(all.contains(QStringLiteral("Body")));
+    QVERIFY(all.contains(QStringLiteral("Strong")));
+    QCOMPARE(all.size(), paragraphs.size() + characters.size());
+
+    // In Use is the one of the four that reads the document rather than the
+    // sheet: the styles a paragraph or a run actually names, which on a
+    // publication nobody has styled yet is the base style alone.
+    w.canvas()->textEditor()->selectAll();
+    w.canvas()->textEditor()->setParagraphStyle(QStringLiteral("Heading 2"));
+    QApplication::processEvents();
+    filter->setCurrentIndex(filter->findData(QStringLiteral("in-use")));
+    QApplication::processEvents();
+    QVERIFY(names().contains(QStringLiteral("Heading 2")));
+    QVERIFY(!names().contains(QStringLiteral("Heading 3")));
+
+    // A character style on a run counts too, which is the half a sweep of the
+    // paragraphs alone would miss.
+    w.canvas()->textEditor()->setCharacterStyle(QStringLiteral("Emphasis"));
+    QApplication::processEvents();
+    QTRY_VERIFY(names().contains(QStringLiteral("Emphasis")));
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style,
+             QStringLiteral("Heading 2"));
+}
+
+void TextStylesPanelReachRow::clearFormattingAndReapplyStyleCallWhatTheFormatMenuCalls()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *clear = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Clear Formatting"));
+    auto *reapply = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Reapply Style"));
+    QVERIFY(clear);
+    QVERIFY(reapply);
+    // Both are about a run of text, so both wait for a caret — and both stay
+    // reachable from Format ▸ Clear Formatting and Format ▸ Reapply Style,
+    // which is where they have always been. The panel calls the same two
+    // methods rather than copying them.
+    QVERIFY(!clear->isEnabled());
+    QVERIFY(!reapply->isEnabled());
+
+    const QString storyId = editedParagraph(&w, QStringLiteral("one two three"));
+    const auto story = [&] { return w.publication()->story(storyId); };
+    TextEditor *text = w.canvas()->textEditor();
+    text->selectAll();
+    QTRY_VERIFY(clear->isEnabled());
+    QVERIFY(reapply->isEnabled());
+
+    text->setParagraphStyle(QStringLiteral("Body"));
+    Text::CharFormat bold;
+    bold.bold = true;
+    text->applyCharFormat(bold, QStringLiteral("Bold"));
+    QApplication::processEvents();
+    QVERIFY(story()->paragraphs.at(0).formatAt(0).bold.value_or(false));
+
+    // Clear Formatting drops the override and keeps the style.
+    clear->click();
+    QApplication::processEvents();
+    QVERIFY(story()->paragraphs.at(0).formatAt(0).isEmpty());
+    QCOMPARE(story()->paragraphs.at(0).style, QStringLiteral("Body"));
+
+    // Reapply Style is the other one of the pair, and the difference between
+    // them is the point: it puts the paragraph's *own* style back over the
+    // whole selection rather than only emptying the overrides. Here the second
+    // paragraph has drifted onto Heading 1 and the first has not.
+    {
+        Text::Story edited = *story();
+        edited.paragraphs.append(Text::Paragraph());
+        edited.paragraphs.last().text = QStringLiteral("drifted");
+        edited.paragraphs.last().style = QStringLiteral("Heading 1");
+        edited.paragraphs.last().normalise();
+        w.publication()->setStory(edited);
+        QApplication::processEvents();
+    }
+    text->setSelection(Text::Range(Text::Caret{0, 0}, Text::Caret{1, 7}));
+    reapply->click();
+    QApplication::processEvents();
+    QCOMPARE(story()->paragraphs.at(0).style, QStringLiteral("Body"));
+    QCOMPARE(story()->paragraphs.at(1).style, QStringLiteral("Body"));
+}
+
+void TextStylesPanelReachRow::modifyStyleRenamesAStyleAndTheTextUsingItFollows()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *modify = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Modify Style"));
+    QVERIFY(modify);
+
+    const QString storyId = editedParagraph(&w, QStringLiteral("one two three"));
+    w.canvas()->textEditor()->selectAll();
+    w.canvas()->textEditor()->setParagraphStyle(QStringLiteral("Heading 1"));
+    QApplication::processEvents();
+    QVERIFY(pickStyle(&w, QStringLiteral("Heading 1")));
+    QTRY_VERIFY(modify->isEnabled());
+
+    // That it reaches the Modify Style window and not merely *a* window: the
+    // three fields are the three things about a style that cannot be taken from
+    // a selection at all, which is what distinguishes this from Update from
+    // Selection next to it.
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *dialog = w.findChild<QDialog *>(QStringLiteral("dialog:modify-text-style"));
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("style:name"));
+        auto *basedOn = dialog->findChild<QComboBox *>(QStringLiteral("style:based-on"));
+        QVERIFY(name);
+        QVERIFY(basedOn);
+        QVERIFY(dialog->findChild<QComboBox *>(QStringLiteral("style:next")));
+        QVERIFY(dialog->findChild<QComboBox *>(QStringLiteral("style:list")));
+        QCOMPARE(name->text(), QStringLiteral("Heading 1"));
+        // A style may not be based on itself or on anything already derived
+        // from it: `setStyle()` refuses the cycle, so the drop does not offer
+        // the value rather than offering one that will be rejected.
+        QCOMPARE(basedOn->findData(QStringLiteral("Heading 1")), -1);
+        name->setText(QStringLiteral("Chapter Title"));
+        basedOn->setCurrentIndex(basedOn->findData(QStringLiteral("Body")));
+        opened = true;
+        dialog->accept();
+    });
+    modify->click();
+    QTRY_VERIFY(opened);
+
+    // The rename reached the sheet — `StyleSheet::rename()` had no caller
+    // anywhere in the application before this.
+    const Text::StyleSheet &sheet = w.publication()->textStyles();
+    QVERIFY(sheet.contains(QStringLiteral("Chapter Title")));
+    QVERIFY(!sheet.contains(QStringLiteral("Heading 1")));
+    QCOMPARE(sheet.style(QStringLiteral("Chapter Title"))->basedOn, QStringLiteral("Body"));
+
+    // And it reached the *text*, which `rename()` cannot do on its own: it
+    // follows the based-on and next-style references inside the sheet, and a
+    // paragraph's style lives in the story. Without that half the paragraph
+    // would still say "Heading 1", resolve against nothing, and look exactly
+    // as though the style had been deleted.
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style,
+             QStringLiteral("Chapter Title"));
+
+    // One undo entry, and it puts both halves back.
+    w.undoStack()->undo();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->textStyles().contains(QStringLiteral("Heading 1")));
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style,
+             QStringLiteral("Heading 1"));
+}
+
+void TextStylesPanelReachRow::deletingAStyleFromThePanelCanBeTakenBack()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *remove = w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Delete Style"));
+    QVERIFY(remove);
+
+    const QString storyId = editedParagraph(&w, QStringLiteral("one two three"));
+    w.canvas()->textEditor()->selectAll();
+    QVERIFY(w.canvas()->textEditor()->defineStyleFromSelection(QStringLiteral("Deck"),
+                                                               Text::StyleKind::Paragraph));
+    QApplication::processEvents();
+    QVERIFY(pickStyle(&w, QStringLiteral("Deck")));
+    QTRY_VERIFY(remove->isEnabled());
+
+    // A shipped style cannot be deleted, and the button says so by being
+    // insensitive rather than by a message box after the click. Its enablement
+    // follows the *selection* now: before JAN-823 it was recomputed only when
+    // the document changed, so picking a built-in left it sensitive.
+    QVERIFY(pickStyle(&w, QStringLiteral("Body")));
+    QVERIFY(!remove->isEnabled());
+
+    QVERIFY(pickStyle(&w, QStringLiteral("Deck")));
+    remove->click();
+    QApplication::processEvents();
+    QVERIFY(!w.publication()->textStyles().contains(QStringLiteral("Deck")));
+
+    // And it can be taken back. This path wrote the sheet without bracketing
+    // it, so the one edit in the panel that destroys something was the one edit
+    // undo could not reach.
+    w.undoStack()->undo();
+    QApplication::processEvents();
+    QVERIFY(w.publication()->textStyles().contains(QStringLiteral("Deck")));
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style, QStringLiteral("Deck"));
+}
+
+void TextStylesPanelReachRow::theTextStylePaletteDrawsTheBasedOnChainFromBothItsRoutes()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *button =
+        w.findChild<QToolButton *>(QStringLiteral("panel:text-styles:Text Style Palette"));
+    QVERIFY(button);
+    // The sheet is a property of the publication, so this one does not wait for
+    // a caret — exactly as Format ▸ Text Style Palette… does not.
+    QVERIFY(button->isEnabled());
+
+    // §14.19's two routes open the same window. The menu item used to show the
+    // Text Styles panel instead, which left the panel's own button with nothing
+    // to open but the panel it is in.
+    QAction *menuRoute = w.action(QStringLiteral("format.text-style-palette"));
+    QVERIFY(menuRoute);
+    QVERIFY(menuRoute->isEnabled());
+
+    const auto inspect = [&w](bool *opened) {
+        auto *dialog = w.findChild<QDialog *>(QStringLiteral("dialog:text-style-palette"));
+        QVERIFY(dialog);
+        auto *tree = dialog->findChild<QTreeWidget *>(QStringLiteral("palette:styles"));
+        QVERIFY(tree);
+        // Both kinds, as the tree they actually form. The panel's list is flat
+        // and shows one kind at a time; the chain is the one mechanism that
+        // makes an edit reach a family of styles and nothing drew it before.
+        QCOMPARE(tree->topLevelItemCount(), 2);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Paragraph styles"));
+        QCOMPARE(tree->topLevelItem(1)->text(0), QStringLiteral("Character styles"));
+        QVERIFY(tree->topLevelItem(0)->childCount() > 0);
+        QVERIFY(tree->topLevelItem(1)->childCount() > 0);
+        // Normal is the root of every paragraph chain, and the styles based on
+        // it hang under it rather than beside it.
+        QTreeWidgetItem *normal = tree->topLevelItem(0)->child(0);
+        QCOMPARE(normal->text(0), QStringLiteral("Normal"));
+        QVERIFY(normal->childCount() > 0);
+        QVERIFY(dialog->findChild<QPushButton *>(QStringLiteral("palette:modify")));
+        QVERIFY(dialog->findChild<QPushButton *>(QStringLiteral("palette:delete")));
+        *opened = true;
+        dialog->reject();
+    };
+
+    bool fromPanel = false;
+    QTimer::singleShot(0, &w, [&] { inspect(&fromPanel); });
+    button->click();
+    QTRY_VERIFY(fromPanel);
+
+    bool fromMenu = false;
+    QTimer::singleShot(0, &w, [&] { inspect(&fromMenu); });
+    menuRoute->trigger();
+    QTRY_VERIFY(fromMenu);
+}
+
+
+
 // placeholder text, find and replace, the format painter
 class TextToolRow : public WindowTest
 {
