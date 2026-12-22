@@ -464,22 +464,45 @@ void InkColourPanel::build()
         });
     });
 
-    // Named for the specification and deliberately *not* claimed: this is the
-    // census's third finding. Nothing connects the Model drop-down — picking a
-    // model never reaches `showModel()`, whose only caller is `setColour()` —
-    // so the channel rows keep the labels, count and maxima of the model
-    // before, while `fromFields()` goes on reading `m_model` and reads the four
-    // boxes as the newly chosen model. Picking RGB with C/M/Y/K still on screen
-    // therefore divides percentages by 255 rather than relabelling anything.
-    // Inert as a control and worse than inert in effect; JAN-805 has it, and
-    // the claim stays off until a connection exists to make it (JAN-632).
     m_model = new QComboBox(this);
-    m_model->setObjectName(PanelCensus::name(kColour, QStringLiteral("Model")));
     for (Ink::Space space : {Ink::Space::Rgb, Ink::Space::Cmyk, Ink::Space::Hsl,
                              Ink::Space::Grey, Ink::Space::Registration})
         m_model->addItem(Ink::spaceName(space), int(space));
     m_model->setCurrentIndex(1);
     layout->addWidget(labelled(this, QStringLiteral("Model"), m_model));
+    // Picking a model **converts** the colour already held; it does not
+    // reinterpret the numbers in the boxes beside it. That distinction was the
+    // whole of JAN-805: unconnected, this drop-down left the rows reading
+    // `C M Y K` 0…100 after RGB was picked, and `fromFields()` then read the
+    // next edit of `C = 60` as `rgb(60/255, …)` — the colour applied to the
+    // selection was not the one on screen.
+    //
+    // `setColour()` is the whole handler, because it already does both halves:
+    // `showModel()` relabels, recounts and re-maxes the rows, and the refill
+    // puts the converted colour's own numbers in them. It also re-derives the
+    // drop-down from the colour's space, which is why the conversion has to
+    // happen first — hand it the unconverted colour and the drop-down snaps
+    // straight back to the model it was on.
+    PanelCensus::wire(m_model, kColour, QStringLiteral("Model"),
+                      &QComboBox::currentIndexChanged, this, [this](int) {
+                          if (updating())
+                              return;
+                          const Ink::Space space = Ink::Space(m_model->currentData().toInt());
+                          // Nothing to convert when the target has no colour:
+                          // `Ink::display()` answers `None` with an invalid
+                          // QColor, which would read as black and turn "no
+                          // fill" into solid ink. Reshape the rows and stop.
+                          if (!m_colour.isSet()) {
+                              showModel(space);
+                              return;
+                          }
+                          // Resolved through display() first: a spot ink and a
+                          // scheme slot have no channels of their own to
+                          // convert, so picking a process model for one is a
+                          // flatten to its appearance.
+                          setColour(Ink::inSpace(Ink::display(m_colour, inkContext()), space,
+                                                 m_colour.tint));
+                      });
 
     // The channels: four rows, each a spin box and a slider, shown or hidden
     // by the model.

@@ -207,4 +207,18 @@ void cmykToRgb(const double cmyk[4], double rgb[3]);
  *  most ink off the page for the same colour. */
 void rgbToCmyk(const double rgb[3], double cmyk[4]);
 
+/** @a rgb expressed in @a space, keeping @a tint.
+ *
+ *  Every Model drop-down needs exactly this: changing the model **converts**
+ *  the colour rather than reinterpreting its numbers, so the colour on screen
+ *  stays the colour on screen. Reinterpreting is the trap — picking RGB on 60%
+ *  cyan would read the 60 as a red channel and hand back a colour nobody
+ *  chose. An eyedropper needs it too: a colour sampled off the screen arrives
+ *  as sRGB and has to land in whichever model is current.
+ *
+ *  Takes a QColor rather than a Colour because both callers already have the
+ *  screen projection in hand — a spot or a scheme slot cannot be converted
+ *  without the palette, so the caller resolves through Ink::display() first. */
+Colour inSpace(const QColor &rgb, Space space, double tint);
+
 } // namespace Ink

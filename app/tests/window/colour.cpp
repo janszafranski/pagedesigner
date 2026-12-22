@@ -328,15 +328,13 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     auto *model = w.findChild<QComboBox *>(QStringLiteral("panel:colour:Model"));
     auto *cyan = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:Channels:Channel 1"));
     QVERIFY(model && cyan);
-    // This line looks as though it proves the Model drop-down works, and does
-    // not: CMYK is already the panel's default, so setting it changes nothing
-    // and the three assertions below would hold with the drop-down connected to
-    // nothing — which is what the census found it is (JAN-805). Picking any
-    // *other* model leaves the channel rows labelled, counted and ranged for
-    // this one while `fromFields()` reads them as the new one. Proving the
-    // drop-down belongs to that card, whose case has to start from a model the
-    // panel is not already on.
-    model->setCurrentIndex(model->findData(int(Ink::Space::Cmyk)));
+    // CMYK is the panel's default, so this is asserted and not set. Setting it
+    // was what this case used to do, and it proved nothing: it changed the
+    // drop-down to the value it already held, so the three assertions below
+    // held just as well with the drop-down connected to nothing — which is what
+    // it was until JAN-805. The proof that it is connected now is further down
+    // and starts from a model the panel is *not* already on.
+    QCOMPARE(model->currentData().toInt(), int(Ink::Space::Cmyk));
     cyan->setValue(60);
     QApplication::processEvents();
     const Ink::Colour fill = w.publication()->object(id)->fill.colour();
@@ -353,6 +351,40 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     QCOMPARE(w.publication()->object(id)->line.colour().cyan(), 0.2);
     // And the fill it set before is untouched.
     QCOMPARE(w.publication()->object(id)->fill.colour().cyan(), 0.6);
+
+    // --- The Model drop-down (JAN-805) ---
+    // Starting from CMYK, which is where the panel is, and picking RGB, which
+    // it is not. Unconnected, every assertion in this block failed in a way a
+    // person would have to notice: the rows stayed C/M/Y/K, four of them, 0…100,
+    // and the next channel edit was read as RGB regardless.
+    auto *fillTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Fill"));
+    QVERIFY(fillTarget);
+    fillTarget->click();
+    QApplication::processEvents();
+    model->setCurrentIndex(model->findData(int(Ink::Space::Rgb)));
+    QApplication::processEvents();
+
+    // The rows now say what they mean: three of them, R first, 0…255.
+    const auto channelRow = [&w](int n) {
+        return w.findChild<QWidget *>(QStringLiteral("panel:colour:channelRow%1").arg(n));
+    };
+    QVERIFY(channelRow(1) && channelRow(4));
+    auto *firstLabel = channelRow(1)->findChild<QLabel *>();
+    QVERIFY(firstLabel);
+    QCOMPARE(firstLabel->text(), QStringLiteral("R"));
+    QCOMPARE(cyan->maximum(), 255.0);
+    // RGB has three channels, so the fourth row is not on screen at all —
+    // the K box left editable beside three RGB ones was the visible half of
+    // the fault.
+    QVERIFY(!channelRow(4)->isVisible());
+
+    // And the colour that reaches the document is the RGB one. 128 is a red
+    // channel here; under the fault it would have been read as 128% cyan.
+    cyan->setValue(128);
+    QApplication::processEvents();
+    const Ink::Colour afterModel = w.publication()->object(id)->fill.colour();
+    QCOMPARE(afterModel.space, Ink::Space::Rgb);
+    QCOMPARE(afterModel.red(), 128.0 / 255.0);
 
     // --- The eyedropper (G6) ---
     // Pick from Screen is the one affordance of Python's colour button this
