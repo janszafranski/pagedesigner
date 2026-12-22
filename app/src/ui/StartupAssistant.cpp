@@ -710,14 +710,27 @@ QWidget *StartupAssistant::buildTemplates()
     // anyone running an accessibility font scale.
     //
     // 120 and not 240: 240 is this column's *comfortable* height, asserted at
-    // the size the dialog opens at, and a 240 floor would put the dialog's
-    // minimum back above where JAN-948 found it. 120 is half of it, within 5px
-    // of the 125 this preview actually had before JAN-948 — the last state
-    // measured with a readable thumbnail in it — and it keeps the text's floor
-    // ahead of the picture's, which is the order JAN-918 chose and this does not
-    // disturb. The cost is stated rather than hidden: at 14.4pt the dialog can
-    // no longer be dragged below roughly 796 where it reached 676, because 120
-    // of those pixels are now spoken for. A dialog 120px taller is usable; a
+    // the size the dialog opens at, and a floor there would be a floor at the
+    // preferred size, which is the JAN-918 mistake with a smaller number. 120 is
+    // half of it, within 5px of the 125 this preview actually had before
+    // JAN-948 — the last state measured with a readable thumbnail in it. It also
+    // leaves the two floors in the order JAN-918 chose, in the only sense that
+    // survives both being terms in the same layout minimum: the caption's floor
+    // is whatever its text needs and is therefore never traded away, while the
+    // picture's is a small fixed number it may sit well above whenever the
+    // column has room.
+    //
+    // The cost, measured rather than estimated, at 14.4pt with each dialog
+    // pinned at its own minimum:
+    //
+    //              preview   dialog minimum
+    //   Templates    452x120     583x660
+    //   My Templates 452x131     583x807   (was 452x0 in 583x676)
+    //
+    // So on My Templates this buys back a 131px thumbnail for 131px of dialog
+    // minimum, and that lands **6px above the 801** the route had before JAN-948
+    // rather than below it — the one number here that is worse than the state
+    // this file started from, and it is 6px. A dialog 131px taller is usable; a
     // thumbnail of zero height is not.
     m_preview->setMinimumHeight(120);
     // Ignored both ways: the preview fits the pane it is given rather than the
