@@ -39,9 +39,16 @@ disk (JAN-204, JAN-900). On 22 December it was 11 behind (JAN-932).
 So merge with this, from the canonical clone, on `main`, clean:
 
 ```bash
-~/src/just-a-collection-of-apps/tools/land.sh 129     # merge, build, install, prove it
-~/src/just-a-collection-of-apps/tools/land.sh --dry-run 129
+/home/jan/src/just-a-collection-of-apps/tools/land.sh 129     # merge, build, install, prove it
+/home/jan/src/just-a-collection-of-apps/tools/land.sh --dry-run 129
 ```
+
+**The absolute path, not `~/src/…`.** An agent run rewrites `$HOME` into a
+sandbox under `/tmp` that is deleted when the run ends, so `~/src/…` there is
+`no such file or directory` — measured on JAN-932, in the run that wrote this
+section, against the path this section first gave. Same substitution as JAN-78,
+which `tools/session-paths.sh` in this tree exists to defend against; the
+documentation walked into it one layer up.
 
 It merges, fast-forwards `main`, and then — **only** if the merge touched
 something in `packaging/installed-paths`, so a test or a workflow does not cost
@@ -51,7 +58,7 @@ that lock, installs, and checks the result.
 And the question on its own, which needs no build and takes a second:
 
 ```bash
-~/src/just-a-collection-of-apps/tools/installed-vs-landed.sh
+/home/jan/src/just-a-collection-of-apps/tools/installed-vs-landed.sh
 ```
 
 Every application installed on this machine, its stamped commit against its
