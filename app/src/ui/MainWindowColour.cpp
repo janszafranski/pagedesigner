@@ -219,11 +219,14 @@ void MainWindow::connectAttributeControls()
 
     if (auto *fill = qobject_cast<QToolButton *>(find("Fill"))) {
         fill->setEnabled(true);
-        fill->setPopupMode(QToolButton::MenuButtonPopup);
+        // The whole button opens the menu (JAN-976). What its face did — arm
+        // the Fill tool — is the first item.
+        fill->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(fill);
         Hints::showOnHover(menu);
-        // The swatch half applies the last colour; the arrow opens the
-        // gallery, which here is the Swatches panel and the Fill dialog.
+        hintItem(menu->addAction(QStringLiteral("Fill Tool"), this,
+                                 [this] { setTool(QStringLiteral("fill")); }),
+                 QStringLiteral("Fill"));
         hintItem(menu->addAction(QStringLiteral("Fill…"), this, [this] {
             ColourDialogs::fill(this, m_publication, m_undo, colourTargets());
         }), QStringLiteral("Fill"));
@@ -245,7 +248,6 @@ void MainWindow::connectAttributeControls()
             }
         }), QStringLiteral("Fill"));
         fill->setMenu(menu);
-        connect(fill, &QToolButton::clicked, this, [this] { setTool(QStringLiteral("fill")); });
         m_implemented.insert(QStringLiteral("attributes.fill"));
     }
 
@@ -352,9 +354,12 @@ void MainWindow::connectAttributeControls()
 
     if (auto *transparency = qobject_cast<QToolButton *>(find("Transparency"))) {
         transparency->setEnabled(true);
-        transparency->setPopupMode(QToolButton::MenuButtonPopup);
+        transparency->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(transparency);
         Hints::showOnHover(menu);
+        hintItem(menu->addAction(QStringLiteral("Transparency Tool"), this,
+                                 [this] { setTool(QStringLiteral("transparency")); }),
+                 QStringLiteral("Transparency"));
         hintItem(menu->addAction(QStringLiteral("Transparency…"), this, [this] {
             ColourDialogs::transparency(this, m_publication, m_undo, colourTargets());
         }), QStringLiteral("Transparency"));
@@ -363,8 +368,6 @@ void MainWindow::connectAttributeControls()
                 showPanel(panel);
         }), QStringLiteral("Transparency"));
         transparency->setMenu(menu);
-        connect(transparency, &QToolButton::clicked, this,
-                [this] { setTool(QStringLiteral("transparency")); });
     }
 
     if (auto *shadow = qobject_cast<QToolButton *>(find("Shadow"))) {
@@ -381,7 +384,7 @@ void MainWindow::connectAttributeControls()
 
     if (auto *style = qobject_cast<QToolButton *>(find("Object Style"))) {
         style->setEnabled(true);
-        style->setPopupMode(QToolButton::MenuButtonPopup);
+        style->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(style);
         Hints::showOnHover(menu);
         hintItem(menu->addAction(QStringLiteral("Styles Panel"), this, [this] {
@@ -398,21 +401,17 @@ void MainWindow::connectAttributeControls()
                 a->trigger();
         }), QStringLiteral("Object Style"));
         style->setMenu(menu);
-        connect(style, &QToolButton::clicked, this, [this] {
-            if (QWidget *panel = m_panels.value(QStringLiteral("styles")))
-                showPanel(panel);
-        });
     }
 
-    // §5's Crop and Warp split buttons. §16.3's rule is that a control which
-    // *arms a tool* takes the tool's icon and chooses the tool — so clicking
-    // Crop picks Square Crop and the arrow offers the other three, which is
-    // what `X5` p. 80 describes. Both had been disabled since `P1` with their
+    // §5's Crop and Warp buttons. §16.3's rule is that a control which *arms a
+    // tool* takes the tool's icon and chooses the tool — so the first item of
+    // Crop's menu is Square Crop, and the whole button opens the menu
+    // (JAN-976: the split button's arrow was too small to hit). Both had been disabled since `P1` with their
     // tooltips dating them to `P6`, which landed long ago: found by section
     // M's audit of parity A.
     if (auto *crop = qobject_cast<QToolButton *>(find("Crop"))) {
         crop->setEnabled(true);
-        crop->setPopupMode(QToolButton::MenuButtonPopup);
+        crop->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(crop);
         Hints::showOnHover(menu);
         hintItem(menu->addAction(QStringLiteral("Square Crop"), this,
@@ -434,15 +433,17 @@ void MainWindow::connectAttributeControls()
                 showHint(QStringLiteral("Select a cropped picture first."));
         }), QStringLiteral("Crop"));
         crop->setMenu(menu);
-        connect(crop, &QToolButton::clicked, this,
-                [this] { setTool(QStringLiteral("square-crop")); });
     }
 
     if (auto *warp = qobject_cast<QToolButton *>(find("Warp"))) {
         warp->setEnabled(true);
-        warp->setPopupMode(QToolButton::MenuButtonPopup);
+        warp->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(warp);
         Hints::showOnHover(menu);
+        hintItem(menu->addAction(QStringLiteral("Mesh Warp Tool"), this,
+                                 [this] { setTool(QStringLiteral("mesh-warp")); }),
+                 QStringLiteral("Warp"));
+        menu->addSeparator();
         // The preset envelopes are the Mesh Warp tool's own (§9.29), read
         // from the warp model rather than written out again here.
         for (const QString &preset : Doc::Mesh::presets()) {
@@ -469,8 +470,6 @@ void MainWindow::connectAttributeControls()
                 showHint(QStringLiteral("Select a warped object first."));
         }), QStringLiteral("Warp"));
         warp->setMenu(menu);
-        connect(warp, &QToolButton::clicked, this,
-                [this] { setTool(QStringLiteral("mesh-warp")); });
     }
 }
 

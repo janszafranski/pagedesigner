@@ -365,7 +365,7 @@ void CanvasPanRow::aRightDragPansAndARightPressAloneDoesNot()
 
     // The Pointer, deliberately: the point of the card is that this works in
     // every tool rather than only in the one that was already a pan.
-    railButton(&w, QStringLiteral("pointer"))->click();
+    chooseTool(&w, QStringLiteral("pointer"));
     const QPoint from(400, 300);
     QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
     QApplication::processEvents();
@@ -407,7 +407,7 @@ void CanvasPanRow::aRightPressUnderTheThresholdNeverPans()
     CanvasView *canvas = w.canvas();
     QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
     canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
-    railButton(&w, QStringLiteral("pointer"))->click();
+    chooseTool(&w, QStringLiteral("pointer"));
 
     // Written off Qt's own threshold rather than a hard-coded 10, because that
     // is the number the kit asks, and a platform theme is allowed to change it.

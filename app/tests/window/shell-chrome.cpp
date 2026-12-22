@@ -340,24 +340,14 @@ class WindowToolsRailRow : public WindowTest
 
 private Q_SLOTS:
     void theToolsRailIsTheSpecifiedRail();
+    void everyButtonWithAMenuOpensItOnOneClick();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WindowToolsRailRow, "shell-chrome/WindowToolsRailRow", 140, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowToolsRailRow, "shell-chrome/WindowToolsRailRow", 140, 2);
 
 void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
 {
-    // Under ModernStyle, for the same reason as the dock band in
-    // `theChromeRoundTheWorkHasTheAirAskedFor`: the flyout check below measures
-    // what PM_MenuButtonIndicator leaves the icon, and main() installs the
-    // style while this suite does not. Measured — without this the case asks
-    // *Fusion*, gets its 12px indicator instead of the 8 the style hands back,
-    // and reports a 20px icon squeezed to 16 in a rail that is not at fault.
-    // An assertion about our own style that is answered by the default one is
-    // worse than no assertion: it fails on correct code and would have been
-    // "fixed" by changing the code it was meant to protect.
-    ModernStyle style;
     MainWindow w;
-    w.setStyle(&style);
     auto *rail = w.findChild<QToolBar *>(QStringLiteral("toolsRail"));
     QVERIFY(rail);
     QCOMPARE(rail->width(), Tokens::px(QStringLiteral("region-tools")));
@@ -371,47 +361,36 @@ void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
         QToolButton *b = railButton(&w, slot.id);
         QVERIFY2(b != nullptr, qPrintable(slot.id));
         QVERIFY(b->isCheckable());
-        // A flyout slot has a menu with one item per member — and a way to
-        // *open* it, which is JAN-509. `DelayedPopup` showed the menu only
-        // after a press-and-hold and drew no indicator at all, so every one of
-        // these looked like the twelve plain buttons beside it and a click just
-        // picked the tool: Jan asked three times for "the left icons that have
-        // flyouts to ACTUALLY HAVE FLYOUTS" and was being refused by one enum.
         if (slot.flyout) {
+            // A flyout slot has a menu with one item per member, and one click
+            // anywhere on the slot opens it (JAN-976). JAN-509 made these split
+            // buttons, which left the icon picking the tool and a strip a few
+            // pixels wide — Jan's "tiny v" — as the only way to the flyout.
             QVERIFY2(b->menu() != nullptr, qPrintable(slot.id));
             QCOMPARE(b->menu()->actions().size(), slot.members.size());
-            QCOMPARE(b->popupMode(), QToolButton::MenuButtonPopup);
-            // And the arrow is not paid for out of the icon. The rail's width
-            // is pinned, so a split button spends PM_MenuButtonIndicator off
-            // the icon's side of itself unless the style hands back the
-            // button's own padding, which `ModernStyle::pixelMetric` does.
-            QStyleOptionToolButton opt;
-            opt.initFrom(b);
-            opt.rect = b->rect();
-            opt.subControls = QStyle::SC_ToolButton | QStyle::SC_ToolButtonMenu;
-            opt.features = QStyleOptionToolButton::MenuButtonPopup;
-            // `style` and not `b->style()`: QWidget::style() returns the
-            // widget's own style or else the *application's*, and never walks
-            // up to a parent, so `w.setStyle()` above does not reach a button
-            // the constructor already made. The band case below asks the style
-            // object directly for the same reason.
-            const QRect face = style.subControlRect(QStyle::CC_ToolButton, &opt,
-                                                    QStyle::SC_ToolButton, b);
-            QVERIFY2(face.width() >= Tokens::px(QStringLiteral("icon"), 20),
-                     qPrintable(QStringLiteral("%1 leaves the icon %2px, less than "
-                                               "the %3px it is meant to draw at, "
-                                               "so a flyout tool is smaller than a "
-                                               "plain one")
-                                    .arg(slot.id)
-                                    .arg(face.width())
-                                    .arg(Tokens::px(QStringLiteral("icon"), 20))));
+            QCOMPARE(b->popupMode(), QToolButton::InstantPopup);
+            // The slot's own tool is still reachable now that a click on the
+            // slot opens the menu instead of picking it: it is a member, or
+            // the first member is what the slot draws (Smart Shapes draws a
+            // rectangle, Picture Frame a rectangle frame).
+            QAction *first = b->menu()->actions().constFirst();
+            QAction *own = first;
+            for (QAction *a : b->menu()->actions()) {
+                if (a->text() == slot.label)
+                    own = a;
+            }
+            if (b->isEnabled()) {
+                QVERIFY2(own->isEnabled(), qPrintable(slot.id));
+                own->trigger();
+                QVERIFY2(b->isChecked(), qPrintable(slot.id));
+            }
         } else {
-            QCOMPARE(b->popupMode(), QToolButton::DelayedPopup);
+            QVERIFY(b->menu() == nullptr);
         }
     }
     QCOMPARE(railSlots, 19); // the specification's own count of rail slots
 
-    // Clicking a rail button chooses the tool, and the rail shows which.
+    // Clicking a plain rail button chooses the tool, and the rail shows which.
     QToolButton *text = railButton(&w, QStringLiteral("frame-text"));
     QVERIFY(text->isEnabled());
     text->click();
@@ -419,9 +398,64 @@ void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
     QVERIFY(text->isChecked());
     QVERIFY(!railButton(&w, QStringLiteral("pointer"))->isChecked());
 
-    railButton(&w, QStringLiteral("pointer"))->click();
+    // A flyout slot's tool is picked from its flyout, and its shortcut picks
+    // it directly.
+    QToolButton *pointer = railButton(&w, QStringLiteral("pointer"));
+    pointer->menu()->actions().constFirst()->trigger();
     QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
     QVERIFY(!text->isChecked());
+    QVERIFY(pointer->isChecked());
+    text->click();
+    QAction *pKey = nullptr;
+    for (QAction *a : w.actions()) {
+        if (a->shortcut() == QKeySequence(QStringLiteral("P")))
+            pKey = a;
+    }
+    QVERIFY(pKey);
+    pKey->trigger();
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+}
+
+void WindowToolsRailRow::everyButtonWithAMenuOpensItOnOneClick()
+{
+    // The guard JAN-976 asked for, so the tiny v cannot come back. Jan: *"the
+    // left side icons that have a flyout should open the flyout on click...
+    // not by clicking the tiny v next to the icon"*. `MenuButtonPopup` is that
+    // v, and `DelayedPopup` is press-and-hold with no mark at all (JAN-509).
+    // Every button the window builds is asked — the rail, §5's bars, and the
+    // context bar of every tool on the rail — rather than a list of the ones
+    // fixed today, so a new split button anywhere fails here.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QStringList offenders;
+    const auto sweep = [&](const QString &where) {
+        for (QToolButton *b : w.findChildren<QToolButton *>()) {
+            if (!b->menu() || b->popupMode() == QToolButton::InstantPopup)
+                continue;
+            const QString name =
+                QStringLiteral("%1 (%2, under %3)")
+                    .arg(b->objectName().isEmpty() ? b->toolTip() : b->objectName(),
+                         b->popupMode() == QToolButton::MenuButtonPopup
+                             ? QStringLiteral("MenuButtonPopup")
+                             : QStringLiteral("DelayedPopup"),
+                         where);
+            if (!offenders.contains(name))
+                offenders << name;
+        }
+    };
+    sweep(QStringLiteral("the opening window"));
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator || !railButton(&w, slot.id)->isEnabled())
+            continue;
+        chooseTool(&w, slot.id);
+        QApplication::processEvents();
+        sweep(slot.id);
+    }
+    QVERIFY2(offenders.isEmpty(),
+             qPrintable(QStringLiteral("a button with a menu that one click does not open:\n  ")
+                            + offenders.join(QStringLiteral("\n  "))));
 }
 
 // §13: the status bar and the hint bar

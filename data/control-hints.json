@@ -881,11 +881,13 @@
     "window.tile-vertically": "Lay the open windows out side by side",
     "$offBar": "JAN-770: the menus that are **not** on §4's bar — §5's and §9's toolbar dropdowns, and §11.3's right-click. Keyed \"<owner> ▸ <item>\" rather than by a specification id because these items have no id: they are not in the menu tree, so makeAction() never saw them and m_actions does not hold them. The owner is the specification label of the control the menu hangs off, which is the one name they do have and the one a reader names them by. Items whose label is the control's *value* — a border pattern, a legend position, a warp envelope, an event type — compose their sentence at the build site instead, because a row each would be a second copy of a Values cell. Items lifted off the menu bar (Crop ▸ Crop to Shape, the five Multi-page View items) arrive with their own row and want none here.",
     "panel:pages:pageProperties": "Rename this page, and set what it carries over from its master",
+    "Fill ▸ Fill Tool": "Drag a gradient fill across an object, setting its direction and length",
     "Fill ▸ Fill…": "Open the full fill settings — solid, gradient, bitmap and the colour itself",
     "Fill ▸ Swatches Panel": "Show the Swatches panel, where this publication's colours live",
     "Fill ▸ No Fill": "Leave the selection's inside empty, so what is behind it shows through",
     "Highlight ▸ Colour…": "Choose the colour to wash behind the selected text",
     "Highlight ▸ No Highlight": "Take the wash off the selected text, leaving the page showing through",
+    "Transparency ▸ Transparency Tool": "Drag a transparency gradient across an object, fading it out along the drag",
     "Transparency ▸ Transparency…": "Open the full transparency settings — how see-through, and in what pattern",
     "Transparency ▸ Transparency Panel": "Show the Transparency panel, with the gradients and patterns to drag on",
     "Object Style ▸ Styles Panel": "Show the Styles panel, where the saved looks are kept",
@@ -894,9 +896,10 @@
     "Crop ▸ Square Crop": "Trim a picture to a rectangle you drag over it",
     "Crop ▸ Irregular Crop": "Trim a picture to a free shape you draw round it",
     "Crop ▸ Remove Crop": "Put the whole picture back, undoing the trim without losing the picture",
+    "Warp ▸ Mesh Warp Tool": "Bend the selection by dragging the points of a mesh laid over it",
     "Warp ▸ Reset Mesh": "Put the warp mesh back to a flat grid, keeping the tool on",
     "Warp ▸ Remove Warp": "Take the warp off, returning the object to the shape it was",
-    "Insert Function ▸ More…": "Pick from every function the formula engine has, with what each one takes"
+    "Insert Function ▸ Insert Function…": "Pick from every function the formula engine has, with what each one takes"
   },
   "noHint": {
     "$note": "Controls that deliberately carry no authored sentence. A row here is a claim that the control explains itself, and the suite accepts it; it is not a parking space for unwritten hints. Keep it short and keep the reason honest. Empty as of JAN-726: every control the window builds has a sentence."

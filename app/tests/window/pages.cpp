@@ -966,8 +966,10 @@ void PageViewRow::multiPageViewLaysAGridOutAndEachPageIsEditable()
     QVERIFY(split->isEnabled());
     QVERIFY(split->menu());
     QCOMPARE(split->menu()->actions().size(), 5);
-    // Clicking the button itself takes the first of what it drops down (§6).
-    split->click();
+    // One click on the button opens the menu (JAN-976), and its first item
+    // is what the button's face used to do: two pages across.
+    QCOMPARE(split->popupMode(), QToolButton::InstantPopup);
+    split->menu()->actions().constFirst()->trigger();
     QApplication::processEvents();
     QCOMPARE(w.canvas()->multiPageColumns(), 2);
     QCOMPARE(w.canvas()->multiPageRows(), 1);
