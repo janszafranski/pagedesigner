@@ -545,6 +545,112 @@ void SoftReturnRow::fiveSoftReturnedLinesAreOneParagraph()
     }
 }
 
+// Insert ▸ Break's three shortcuts, JAN-862
+class BreakShortcutRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void everyModifierOnReturnInsertsWhatTheGuidesSay();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(BreakShortcutRow, "text/BreakShortcutRow", 717, 1);
+
+void BreakShortcutRow::everyModifierOnReturnInsertsWhatTheGuidesSay()
+{
+    // Both guides in one sentence (x9. 60, x5. 118): "To flow text to the next
+    // column (Column Break), frame (Frame Break) or page (Page Break): Press
+    // Ctrl+Return, Alt+Return or Ctrl+Shift+Return, respectively." With
+    // Shift+Return's soft return (JAN-803) and the plain Return that starts a
+    // paragraph, that is all five things Return does, and this case is all
+    // five — the two that were wrong were wrong in a way only the *other*
+    // combinations show up: Ctrl+Return gave the page break, and Alt+Return
+    // was not handled at all and so started a paragraph.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    // The five chords, against the story they are typed into. Each assertion
+    // is the whole paragraph rather than the last character, so a combination
+    // that inserts the *wrong* break is as visible as one that inserts none.
+    const QString column(Text::columnBreak());
+    const QString frame = column + Text::frameBreak();
+    const QString page = frame + Text::pageBreak();
+    const QString soft = page + Text::lineBreak();
+    const auto fiveChords = [&](QWidget *target, const QString &id) {
+        const auto type = [&](Qt::KeyboardModifiers modifiers) {
+            QTest::keyClick(target, Qt::Key_Return, modifiers);
+            QApplication::processEvents();
+        };
+        const auto story = [&] { return w.publication()->story(id); };
+
+        // Ctrl+Return: the column break, the mildest of the three. It gave the
+        // page break — the most disruptive — before JAN-862.
+        type(Qt::ControlModifier);
+        QCOMPARE(story()->paragraphs.at(0).text, column);
+        // Alt+Return: the frame break. Unhandled before JAN-862, so it fell
+        // through and started a paragraph; the count is as much the point as
+        // the character.
+        type(Qt::AltModifier);
+        QCOMPARE(story()->paragraphs.at(0).text, frame);
+        // Ctrl+Shift+Return: the page break, which was already right by the
+        // accident of Ctrl being asked before Shift and has to stay right now
+        // that Ctrl alone means something else.
+        type(Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(story()->paragraphs.at(0).text, page);
+        // Shift+Return: still the soft return JAN-803 added.
+        type(Qt::ShiftModifier);
+        QCOMPARE(story()->paragraphs.at(0).text, soft);
+        // All four of those are one paragraph: none of them is a return.
+        QCOMPARE(story()->paragraphCount(), 1);
+        // And a plain Return still starts one, inserting no character at all.
+        type(Qt::NoModifier);
+        QCOMPARE(story()->paragraphCount(), 2);
+        QCOMPARE(story()->paragraphs.at(1).text, QString());
+    };
+
+    // --- on the page -------------------------------------------------------
+    const QString frameId = w.publication()->addTextFrame(QRectF(40, 40, 320, 400));
+    w.canvas()->beginTextEdit(frameId);
+    QVERIFY(w.canvas()->isEditingText());
+    fiveChords(w.canvas(), w.publication()->object(frameId)->storyId);
+
+    // --- and in the Story Editor -------------------------------------------
+    // Which is not the same route and is the one that was broken. §14.5's
+    // window is a separate top-level window, so MainWindow's QAction shortcuts
+    // are out of scope in it and `TextEditor::keyPress` is the only thing a
+    // chord reaches: Ctrl+Return in here really did insert a page break, with
+    // nothing in front of it to disagree.
+    w.canvas()->endTextEdit();
+    const QString second = w.publication()->addTextFrame(QRectF(400, 40, 320, 400));
+    w.canvas()->setSelection({second});
+    QApplication::processEvents();
+    QAction *open = w.action(QStringLiteral("edit.edit-story"));
+    QVERIFY(open);
+    open->trigger();
+    QApplication::processEvents();
+    StoryEditorWindow *editor = w.storyEditorWindow();
+    QVERIFY(editor);
+    StoryGalley *galley = editor->galley();
+    QVERIFY(galley && galley->textEditor()->isActive());
+    fiveChords(galley, galley->storyId());
+
+    // --- and the menu says the same thing ----------------------------------
+    // On the page it is the menu that answers the chord: a window-level
+    // QAction shortcut is matched before the key reaches the canvas. So the
+    // specification's three bindings have to be the editor's three, or the two
+    // surfaces would disagree about what Ctrl+Return means.
+    const auto shortcutOf = [&](const char *id) {
+        QAction *action = w.action(QString::fromLatin1(id));
+        return action ? action->shortcut().toString(QKeySequence::PortableText) : QString();
+    };
+    QCOMPARE(shortcutOf("insert.column-break"), QStringLiteral("Ctrl+Return"));
+    QCOMPARE(shortcutOf("insert.frame-break"), QStringLiteral("Alt+Return"));
+    QCOMPARE(shortcutOf("insert.page-break"), QStringLiteral("Ctrl+Shift+Return"));
+}
+
 // the Story Editor and the Story panel
 class StoryEditorRow : public WindowTest
 {

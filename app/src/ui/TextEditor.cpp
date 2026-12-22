@@ -789,6 +789,7 @@ bool TextEditor::keyPress(QKeyEvent *event)
 
     const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
     const bool control = event->modifiers().testFlag(Qt::ControlModifier);
+    const bool alt = event->modifiers().testFlag(Qt::AltModifier);
 
     switch (event->key()) {
     case Qt::Key_Left: {
@@ -918,9 +919,21 @@ bool TextEditor::keyPress(QKeyEvent *event)
 
     case Qt::Key_Return:
     case Qt::Key_Enter: {
-        if (control) {
-            // Insert ▸ Page Break, which the specification gives Ctrl+Return.
+        // Insert ▸ Break, in the mapping both guides give: "To flow text to
+        // the next column (Column Break), frame (Frame Break) or page (Page
+        // Break): Press Ctrl+Return, Alt+Return or Ctrl+Shift+Return,
+        // respectively" (x9. 60, x5. 118). Ctrl+Shift is asked before Ctrl,
+        // or the page break would never be reached.
+        if (control && shift) {
             insertSpecial(Text::pageBreak());
+            return true;
+        }
+        if (control) {
+            insertSpecial(Text::columnBreak());
+            return true;
+        }
+        if (alt) {
+            insertSpecial(Text::frameBreak());
             return true;
         }
         if (shift) {

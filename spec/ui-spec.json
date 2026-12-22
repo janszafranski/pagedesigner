@@ -1188,19 +1188,19 @@
           "kind": "item",
           "label": "Column Break",
           "id": "column-break",
-          "shortcut": null
+          "shortcut": "Ctrl+Return"
         },
         {
           "kind": "item",
           "label": "Frame Break",
           "id": "frame-break",
-          "shortcut": null
+          "shortcut": "Alt+Return"
         },
         {
           "kind": "item",
           "label": "Page Break",
           "id": "page-break",
-          "shortcut": "Ctrl+Return"
+          "shortcut": "Ctrl+Shift+Return"
         },
         {
           "kind": "sep"
