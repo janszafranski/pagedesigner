@@ -736,6 +736,33 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     hinted(m_hyphenate, QStringLiteral("Hyphenate"));
     layout->addWidget(m_hyphenate);
 
+    // §11.3's Hyphenation Zone, and the one control of this panel's five that
+    // had nothing behind it anywhere: `ParaFormat` carried four hyphenation
+    // numbers and not one of them was a zone, so this spin box arrives with the
+    // field and with the break decision in `TextLayout` that reads it, rather
+    // than being the whole of the repair the way the four before it were
+    // (JAN-970).
+    //
+    // Points, carrying the same ` pt` as the indents and the space boxes above,
+    // because it is a distance from the right margin and the panel has no other
+    // unit for a distance. §11.3 names no range for it at all, so this is
+    // 0…999 — the same as Space Before and Space After, the other two one-sided
+    // distances here — and the Hyphenation dialog offers the identical range
+    // over the identical field, so neither surface can clamp the other's value.
+    m_hyphenZone = spin(this, 0, 999, QStringLiteral(" pt"));
+    // 0 is not "no hyphens": it is the absence of a zone, so every break the
+    // dictionary offers is allowed, which is what the layout did before the
+    // field existed. Said on the widget rather than left for a person to infer
+    // from a bare "0.00 pt" that reads like the opposite.
+    m_hyphenZone->setSpecialValueText(QStringLiteral("any break"));
+    hinted(m_hyphenZone, QStringLiteral("Hyphenation Zone"));
+    // "Hyphen zone" and not §11.3's "Hyphenation Zone", for the reason the box
+    // below carries "Max hyphens": `row()` caps every label at 76px and the
+    // specification's wording elides there. The specification label travels on
+    // the widget through `hinted()` and `wire()`, which is where the suite
+    // reads it back from.
+    layout->addWidget(row(QStringLiteral("Hyphen zone"), {m_hyphenZone}));
+
     // The setting already worked end to end — `ResolvedPara::hyphenMaxConsecutive`
     // is honoured by `TextLayout` and editable in the Hyphenation dialog as
     // "Hyphens in a row, at most". Only the panel spin box §11.3 asks for was
@@ -863,6 +890,8 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
         if (TextEditor *text = editor())
             text->applyParaFormat(format, QStringLiteral("Justification"));
     });
+    PanelCensus::wire(m_hyphenZone, kParagraph, QStringLiteral("Hyphenation Zone"),
+                      &QDoubleSpinBox::valueChanged, this, onChange);
     PanelCensus::wire(m_hyphenMaxConsecutive, kParagraph,
                       QStringLiteral("Max Consecutive Hyphens"), &QSpinBox::valueChanged, this,
                       onChange);
@@ -925,6 +954,7 @@ void ParagraphPanel::refresh()
     m_orphans->setValue(para.orphanLines);
     m_pageBreakBefore->setChecked(para.pageBreakBefore);
     m_hyphenate->setChecked(para.hyphenate);
+    m_hyphenZone->setValue(para.hyphenZone);
     m_hyphenMaxConsecutive->setValue(para.hyphenMaxConsecutive);
     m_lockToBaseline->setChecked(para.lockToBaseline);
     m_suppressSameStyle->setChecked(para.suppressSpaceSameStyle);
@@ -973,6 +1003,8 @@ void ParagraphPanel::apply()
         format.pageBreakBefore = m_pageBreakBefore->isChecked();
     if (m_hyphenate->isChecked() != before.hyphenate)
         format.hyphenate = m_hyphenate->isChecked();
+    if (!qFuzzyCompare(m_hyphenZone->value() + 1.0, before.hyphenZone + 1.0))
+        format.hyphenZone = m_hyphenZone->value();
     if (m_hyphenMaxConsecutive->value() != before.hyphenMaxConsecutive)
         format.hyphenMaxConsecutive = m_hyphenMaxConsecutive->value();
     if (m_lockToBaseline->isChecked() != before.lockToBaseline)

@@ -349,6 +349,14 @@ struct ParaFormat
     std::optional<int> hyphenMinWord;
     std::optional<int> hyphenMinPrefix;
     std::optional<int> hyphenMinSuffix;
+    /** How much raggedness a break has to save, in points, before it is worth
+     *  taking. A word that would leave a gap at the right margin *smaller*
+     *  than this is set whole and moved down — the line is already tight
+     *  enough that a hyphen buys nothing — and one that would leave a bigger
+     *  gap is broken. So this is the knob that trades raggedness against
+     *  hyphen frequency, and 0, the default, allows every break the
+     *  dictionary offers. */
+    std::optional<double> hyphenZone;
     /** The most consecutive lines that may end in a hyphen. 0 is no limit. */
     std::optional<int> hyphenMaxConsecutive;
     std::optional<bool> lockToBaseline;
@@ -399,6 +407,7 @@ struct ResolvedPara
     int hyphenMinWord = 5;
     int hyphenMinPrefix = 2;
     int hyphenMinSuffix = 3;
+    double hyphenZone = 0;
     int hyphenMaxConsecutive = 0;
     bool lockToBaseline = false;
     bool suppressSpaceSameStyle = false;

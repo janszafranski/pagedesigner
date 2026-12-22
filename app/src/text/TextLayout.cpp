@@ -959,6 +959,23 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
         x += width;
     };
 
+    /** What the line measures as it stands: everything placed so far less any
+     *  trailing spaces, which a line is not measured to. `x` is not that
+     *  number — it counts the spaces — and the difference is the whole of what
+     *  a hyphenation zone is about, because the zone is a distance from the
+     *  right margin and the margin is measured to the ink. The finished line's
+     *  `width` below is this same number, by construction rather than by
+     *  coincidence. */
+    const auto measured = [&] {
+        int last = placed.size() - 1;
+        while (last >= 0 && placed.at(last).source->space)
+            --last;
+        double ink = 0;
+        for (int i = 0; i <= last; ++i)
+            ink += placed.at(i).width;
+        return ink;
+    };
+
     while (unit < p.units.size()) {
         const Unit &u = p.units.at(unit);
 
@@ -1051,7 +1068,23 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
         // It does not fit. Hyphenation first — but only inside a one-atom
         // word, because a word set in two faces has no sensible place for us
         // to put a hyphen that is not also a change of face.
-        if (u.last - u.first == 1 && !atom.hyphens.isEmpty()
+        //
+        // And only if the break is worth taking. `hyphenZone` is a distance
+        // from the right margin inside which a line is deemed tight enough
+        // already: if moving this word down whole would leave a gap smaller
+        // than the zone, the hyphen buys almost no raggedness back and is not
+        // worth a broken word, so the word goes down intact. A bigger gap is
+        // worth a hyphen. That is the knob a person reaches for when a column
+        // looks over-hyphenated, and it is the one §11.3 asks for (JAN-970).
+        //
+        // 0 is the default and allows every break the dictionary offers, which
+        // is the behaviour this had before the zone existed. It is tested
+        // separately from the comparison because `kSlack` lets a placed line
+        // sit a hair over `available`, which would otherwise read as a
+        // negative gap and refuse a break the old code took.
+        const bool worthBreaking = p.para.hyphenZone <= 0
+            || available - measured() >= p.para.hyphenZone;
+        if (u.last - u.first == 1 && !atom.hyphens.isEmpty() && worthBreaking
             && (p.para.hyphenMaxConsecutive <= 0
                 || m_consecutiveHyphens < p.para.hyphenMaxConsecutive)) {
             int chosen = -1;
@@ -1120,9 +1153,7 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
     int lastInk = placed.size() - 1;
     while (lastInk >= 0 && placed.at(lastInk).source->space)
         --lastInk;
-    double ink = 0;
-    for (int i = 0; i <= lastInk; ++i)
-        ink += placed.at(i).width;
+    const double ink = measured();
 
     double ascent = 0;
     double descent = 0;

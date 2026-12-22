@@ -30,8 +30,9 @@ namespace Text {
     F(align) F(indentLeft) F(indentRight) F(indentFirst) F(spaceBefore) F(spaceAfter)             \
     F(lineSpacingMode) F(lineSpacing) F(keepWithNext) F(keepTogether) F(orphanLines)              \
     F(widowLines) F(pageBreakBefore) F(hyphenate) F(hyphenMinWord) F(hyphenMinPrefix)             \
-    F(hyphenMinSuffix) F(hyphenMaxConsecutive) F(lockToBaseline) F(suppressSpaceSameStyle)        \
-    F(spaceBeforeAtFrameStart) F(combineSpacing) F(list) F(listLevel) F(tabs) F(defaultTabWidth)
+    F(hyphenMinSuffix) F(hyphenZone) F(hyphenMaxConsecutive) F(lockToBaseline)                    \
+    F(suppressSpaceSameStyle) F(spaceBeforeAtFrameStart) F(combineSpacing) F(list)                \
+    F(listLevel) F(tabs) F(defaultTabWidth)
 
 #define F_MERGE(f) if (over.f) r.f = over.f;
 #define F_EMPTY(f) && !f.has_value()
@@ -836,6 +837,7 @@ QJsonObject ParaFormat::toJson() const
     put(o, "hyphenMinWord", hyphenMinWord);
     put(o, "hyphenMinPrefix", hyphenMinPrefix);
     put(o, "hyphenMinSuffix", hyphenMinSuffix);
+    put(o, "hyphenZone", hyphenZone);
     put(o, "hyphenMaxConsecutive", hyphenMaxConsecutive);
     put(o, "lockToBaseline", lockToBaseline);
     put(o, "suppressSpaceSameStyle", suppressSpaceSameStyle);
@@ -868,6 +870,7 @@ ParaFormat ParaFormat::fromJson(const QJsonObject &o)
     take(o, "hyphenMinWord", f.hyphenMinWord);
     take(o, "hyphenMinPrefix", f.hyphenMinPrefix);
     take(o, "hyphenMinSuffix", f.hyphenMinSuffix);
+    take(o, "hyphenZone", f.hyphenZone);
     take(o, "hyphenMaxConsecutive", f.hyphenMaxConsecutive);
     take(o, "lockToBaseline", f.lockToBaseline);
     take(o, "suppressSpaceSameStyle", f.suppressSpaceSameStyle);

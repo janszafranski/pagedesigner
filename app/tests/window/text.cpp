@@ -1392,9 +1392,10 @@ private Q_SLOTS:
     void theParagraphPanelOpensTheBaselineGridDialogTheFormatMenuOpens();
     void theParagraphPanelSetsAndShowsTheConsecutiveHyphenLimit();
     void theParagraphPanelStartsAParagraphOnANewPageWithoutTouchingTheText();
+    void theParagraphPanelSetsAndShowsTheHyphenationZone();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ParagraphPanelReachRow, "text/ParagraphPanelReachRow", 737, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ParagraphPanelReachRow, "text/ParagraphPanelReachRow", 737, 4);
 
 void ParagraphPanelReachRow::theParagraphPanelOpensTheBaselineGridDialogTheFormatMenuOpens()
 {
@@ -1538,6 +1539,59 @@ void ParagraphPanelReachRow::theParagraphPanelStartsAParagraphOnANewPageWithoutT
     }
     QTRY_VERIFY(!box->isChecked());
     QVERIFY(!breaksNow());
+}
+
+void ParagraphPanelReachRow::theParagraphPanelSetsAndShowsTheHyphenationZone()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString storyId = wrappedParagraph(&w, QRectF(40, 40, 300, 260));
+    const QString frame = w.publication()->story(storyId)->frames.first();
+    w.canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+
+    auto *box = w.findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:paragraph:Hyphenation Zone"));
+    QVERIFY(box);
+
+    // A distance, in the points this panel's other distances are in, over the
+    // range §11.3 does not name — 0…999, the same as Space Before and Space
+    // After. The Hyphenation dialog offers the identical range over the
+    // identical field, so neither surface can clamp the other's value, which is
+    // the trap JAN-825's hyphen limit nearly walked into.
+    QCOMPARE(box->suffix(), QStringLiteral(" pt"));
+    QCOMPARE(box->minimum(), 0.0);
+    QCOMPARE(box->maximum(), 999.0);
+    // 0 is the absence of a zone — every break the dictionary offers is allowed
+    // — and not "no hyphens", which is what a bare "0.00 pt" reads like.
+    QCOMPARE(box->specialValueText(), QStringLiteral("any break"));
+
+    const auto zoneNow = [&] {
+        return w.canvas()->textEditor()->resolvedParaFormat().hyphenZone;
+    };
+    QCOMPARE(zoneNow(), 0.0);
+
+    // The panel reaches the document.
+    box->setValue(18);
+    QApplication::processEvents();
+    QCOMPARE(zoneNow(), 18.0);
+
+    // And shows what is already there. The dialog is the other surface on this
+    // setting, so a value arriving from it has to come back up the panel rather
+    // than leaving the two disagreeing.
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        Text::ParaFormat format;
+        format.hyphenZone = 42;
+        story.applyParaFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+        QApplication::processEvents();
+    }
+    QTRY_COMPARE(box->value(), 42.0);
+    QCOMPARE(zoneNow(), 42.0);
 }
 
 // placeholder text, find and replace, the format painter
