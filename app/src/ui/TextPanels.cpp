@@ -410,6 +410,11 @@ CharacterPanel::CharacterPanel(QWidget *parent)
     // same two verbs over the same kind of value, and a second convention
     // beside it would be a second thing to look up.
     auto *highlightMenu = new QMenu(m_highlight);
+    // A hint on an action is only half of a hint: `QMenu` drops tool tips
+    // unless the menu is told to show them, so without this the two below are
+    // seated and invisible. `everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt`
+    // caught exactly that here.
+    Hints::showOnHover(highlightMenu);
     QAction *highlightColour = highlightMenu->addAction(QStringLiteral("Colour…"));
     highlightColour->setToolTip(
         Hints::forMenuItem(QStringLiteral("Highlight"), QStringLiteral("Colour…")));
