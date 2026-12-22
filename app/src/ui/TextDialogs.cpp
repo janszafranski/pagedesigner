@@ -879,6 +879,17 @@ bool hyphenation(QWidget *parent, CanvasView *canvas)
     suffix->setRange(1, 10);
     suffix->setValue(was.hyphenMinSuffix);
     form->addRow(QStringLiteral("Letters after the break"), suffix);
+    // The zone, in the same points and over the same 0…999 the Paragraph
+    // panel's box offers, so the two surfaces on this field cannot disagree
+    // (JAN-970). The ranges have to match: a dialog offering a value the panel
+    // could not hold would have that value clamped the moment the panel next
+    // showed the paragraph, which is the quiet downgrade JAN-825 was opened
+    // for. "Save at least" is the honest wording — the zone is how much
+    // raggedness a break has to buy back before it is worth a broken word.
+    QDoubleSpinBox *zone = points(dialog, 0, 999, was.hyphenZone);
+    zone->setSpecialValueText(QStringLiteral("any break"));
+    zone->setObjectName(QStringLiteral("hyphenation:zone"));
+    form->addRow(QStringLiteral("Break only to save at least"), zone);
     auto *consecutive = new QSpinBox(dialog);
     consecutive->setRange(0, 10);
     consecutive->setValue(was.hyphenMaxConsecutive);
@@ -915,6 +926,7 @@ bool hyphenation(QWidget *parent, CanvasView *canvas)
     format.hyphenMinWord = minWord->value();
     format.hyphenMinPrefix = prefix->value();
     format.hyphenMinSuffix = suffix->value();
+    format.hyphenZone = zone->value();
     format.hyphenMaxConsecutive = consecutive->value();
     dialog->deleteLater();
     if (!accepted || !text || !text->isActive())

@@ -86,6 +86,7 @@ private Q_SLOTS:
     void alignmentPlacesTheLine();
     void justifiedLinesFillTheColumnButTheLastDoesNot();
     void hyphenationChangesWhereLinesBreak();
+    void theHyphenationZoneDecidesWhetherABreakIsWorthTaking();
     void lockToBaselinePutsEveryBaselineOnTheGrid();
     void spaceBeforeIsSuppressedAtTheTopOfAFrame();
     void sameStyleSpacingCanBeSuppressed();
@@ -1003,6 +1004,107 @@ void TestText::hyphenationChangesWhereLinesBreak()
             continue;
         QVERIFY(!line.items.isEmpty());
         QVERIFY(line.items.last().text.endsWith(QLatin1Char('-')));
+    }
+}
+
+void TestText::theHyphenationZoneDecidesWhetherABreakIsWorthTaking()
+{
+    // §11.3's Hyphenation Zone (JAN-970). The zone is a distance from the right
+    // margin inside which a line counts as tight enough already: a word that
+    // would leave a gap *smaller* than the zone is set whole and moved down,
+    // because the hyphen would buy almost no raggedness back, and one that
+    // would leave a bigger gap is broken.
+    //
+    // Measured here rather than only in the panel, because the panel half
+    // cannot reach it: a spin box can be proved to write the field while the
+    // field does nothing at all, which is precisely the state this control was
+    // in before this card — `ParaFormat` had four hyphenation numbers and not
+    // one of them was a zone.
+    //
+    // Five different words rather than one repeated, so the gap a break would
+    // leave differs from line to line. One word repeated makes every line the
+    // same shape, and the zone then reads as a flag with a single threshold
+    // instead of the distance it is.
+    const Story base = Story::fromPlainText(
+        QStringLiteral("s1"), QStringLiteral("hyphenation consideration typography paragraph "
+                                             "description hyphenation consideration typography "
+                                             "paragraph description hyphenation consideration"));
+
+    LayoutOptions options = plain();
+    options.hyphenators.insert(QStringLiteral("en_GB"), &m_hyphenator);
+    const double width = 120;
+    const QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, width, 600)};
+
+    const auto layWithZone = [&](double zone) {
+        Story story = base;
+        story.paragraphs[0].style = QStringLiteral("Body");
+        ParaFormat on;
+        on.hyphenate = true;
+        on.hyphenMinWord = 5;
+        on.hyphenZone = zone;
+        story.applyParaFormat(Range(Caret{0, 0}, story.end()), on);
+        return layout(story, frames, options);
+    };
+    const auto hyphensIn = [](const Result &result) {
+        int found = 0;
+        for (const Line &line : result.frames.at(0).lines)
+            if (line.hyphenated)
+                ++found;
+        return found;
+    };
+
+    // No zone is the default, and it is the behaviour the layout had before the
+    // field existed: every break the dictionary offers is taken.
+    const int withoutZone = hyphensIn(layWithZone(0));
+    QVERIFY2(withoutZone > 0, "with no zone the hyphenator should have broken a word");
+
+    // A zone wider than the column forbids every break, because no gap can be
+    // as big as it. The paragraph still sets — it goes ragged instead, which is
+    // the whole point of the trade.
+    const Result refused = layWithZone(width + 10);
+    QCOMPARE(hyphensIn(refused), 0);
+    QVERIFY(refused.frames.at(0).lines.size() > 1);
+
+    // In between it behaves as a distance and not as a switch: widening the
+    // zone never adds a hyphen, and somewhere in the middle the count is
+    // strictly between the two ends, which a single threshold could not give.
+    int previous = withoutZone;
+    bool graded = false;
+    for (const double zone : {4.0, 8.0, 16.0, 32.0, 64.0}) {
+        const int now = hyphensIn(layWithZone(zone));
+        QVERIFY2(now <= previous,
+                 qPrintable(QStringLiteral("a wider zone hyphenated more: %1 pt gave %2 against "
+                                           "the narrower zone's %3")
+                                .arg(zone)
+                                .arg(now)
+                                .arg(previous)));
+        if (now > 0 && now < withoutZone)
+            graded = true;
+        previous = now;
+    }
+    QVERIFY2(graded,
+             qPrintable(QStringLiteral("the zone read as a switch, not a distance: every width "
+                                       "gave either %1 hyphens or none")
+                            .arg(withoutZone)));
+
+    // And the rule itself, as the layout states it. Every word in this
+    // paragraph has a break point the dictionary offers, so a line that ends
+    // short without a hyphen ended short because of the zone — and the gap it
+    // left is what the zone said was close enough to the margin.
+    const double zone = 32;
+    const QVector<Line> &lines = layWithZone(zone).frames.at(0).lines;
+    QVERIFY(lines.size() > 2);
+    for (int i = 0; i < lines.size() - 1; ++i) {
+        const Line &line = lines.at(i);
+        if (line.hyphenated)
+            continue;
+        const double gap = width - (line.x + line.width);
+        QVERIFY2(gap < zone,
+                 qPrintable(QStringLiteral("line %1 was left %2 pt short of the margin with no "
+                                           "hyphen, and the zone is only %3 pt")
+                                .arg(i)
+                                .arg(gap)
+                                .arg(zone)));
     }
 }
 

@@ -265,13 +265,26 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("character"),
          {QStringLiteral("Highlight"), QStringLiteral("OpenType Features"),
           QStringLiteral("No Break")}},
-        // Paragraph: two absences left of the five, and they are the two that
-        // cannot be repaired by adding a widget.
-        //   - Page Break Before exists in a different form — a page break is a
-        //     character in the story (U+001D), not a paragraph property, so the
-        //     check §11.3 asks for has no field to drive and the repair is a
-        //     model decision before it is a widget.
-        //   - Hyphenation Zone alone has nothing anywhere.
+        // Paragraph: one absence left of the five, and it is the one that
+        // cannot be repaired by adding a widget. Page Break Before exists in a
+        // different form — a page break is a character in the story (U+001D),
+        // not a paragraph property, so the check §11.3 asks for has no field to
+        // drive and the repair is a model decision before it is a widget.
+        //
+        // **Hyphenation Zone left this list on JAN-970**, and it was the
+        // opposite shape from every other repair on this panel: the other four
+        // reached features the application already had — two of them with no
+        // way in and one of them actively losing the value — and this one had
+        // nothing behind it anywhere. `ParaFormat` carried `hyphenMinWord`,
+        // `hyphenMinPrefix`, `hyphenMinSuffix` and `hyphenMaxConsecutive`, and
+        // not one of them was a zone. So the widget was the last part of the
+        // repair rather than the whole of it: `ParaFormat::hyphenZone` and
+        // `ResolvedPara::hyphenZone` are new, `TextLayout`'s break decision now
+        // consults the zone before it takes a hyphen, and the Hyphenation
+        // dialog gained the matching box over the same 0…999 points so the two
+        // surfaces cannot clamp each other. The part a census cannot prove is
+        // in `tst_text`, which measures a real paragraph hyphenating either
+        // side of the zone.
         //
         // **Baseline Grid and Max Consecutive Hyphens left this list on
         // JAN-825**, in the same card's second tranche. Both were built and
@@ -301,8 +314,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // the control reaches a model that can hold all four of its values
         // rather than two of them.
         // JAN-825.
-        {QStringLiteral("paragraph"),
-         {QStringLiteral("Page Break Before"), QStringLiteral("Hyphenation Zone")}},
+        {QStringLiteral("paragraph"), {QStringLiteral("Page Break Before")}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -377,16 +389,16 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 196 claimed, so sixteen are not. Every one
-    // of the sixteen is named in `walked` above, which is where to read them.
+    // specified controls reached and 197 claimed, so fifteen are not. Every one
+    // of the fifteen is named in `walked` above, which is where to read them.
     //
-    // **One** of the sixteen is built and not driven — Images' Filter. It was
+    // **One** of the fifteen is built and not driven — Images' Filter. It was
     // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **fifteen are not built
+    // pair for being read as well as built. The other **fourteen are not built
     // at all**: Assets' Browse, three of Fonts' nine, six of Text Styles'
-    // twelve, three of Character's sixteen and two of Paragraph's twenty-two.
+    // twelve, three of Character's sixteen and one of Paragraph's twenty-two.
     //
-    // That fifteen-to-one is the census's finding, and it is not the one
+    // That fourteen-to-one is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
     // *behind* a control and never proves the control reaches it — which is
     // exactly what the context-row half found, 79 inert controls of that shape.
@@ -395,7 +407,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // kind of card.
     //
     // Sharper still, and the reason the last two panels' cards are worth
-    // reading: of the fifteen, at least two have everything *except* the
+    // reading: of the fourteen, at least two have everything *except* the
     // control. Character's Highlight is painted, inked, swapped and saved, and
     // its OpenType Features are applied to the font and round-trip. Those are
     // finished features with no way in from their own panel.
@@ -405,6 +417,17 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // the one widget it lacked. Both repairs are worth keeping in mind as the
     // cheap shape: no model change, no layout change, and the dialog that
     // already worked is called rather than copied.
+    //
+    // **Paragraph's Hyphenation Zone, on JAN-970, was the expensive shape.** It
+    // is worth naming beside the cheap two because from here all three look
+    // identical — a spin box missing from §11.3 — and they are not. Nothing was
+    // behind this one: `ParaFormat::hyphenZone`, `TextLayout`'s break decision
+    // and the dialog's matching box were all written for it, so the widget was
+    // the last part of the repair rather than the whole. A census can see which
+    // controls are absent; it cannot see which of them is an afternoon's work
+    // and which is a feature, so when a card says a control "has nothing behind
+    // it", that is the distinction being drawn. Character's No Break is the
+    // other one on the list of that shape, and it is still absent.
     //
     // Paragraph's Justification was the fifth of those and was worse than the
     // other four, because it was the only control on the board whose absence
@@ -435,6 +458,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // unclaimed without touching what the specification asks for. JAN-825 moved
     // it the same way again, 193 to 194, for Paragraph's Justification, and
     // then 194 to 196 for its Baseline Grid and Max Consecutive Hyphens.
+    // JAN-970 took it 196 to 197 for Paragraph's Hyphenation Zone — the same
+    // one-step move, and the only one of the four that had to build the
+    // feature as well as the control.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -443,7 +469,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 196);
+    QCOMPARE(claimed, 197);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }
