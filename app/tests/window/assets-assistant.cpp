@@ -686,6 +686,86 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
              qPrintable(QStringLiteral("caption %1 high, needs %2")
                             .arg(captionRect.height())
                             .arg(caption->heightForWidth(captionRect.width()))));
+
+    // Again with a caption that needs more lines, which is JAN-918 and is the
+    // half of this that Jan's box cannot answer on its own. The three
+    // assertions above pass here because the installed fonts happen to wrap
+    // that path short enough to fit; on a runner carrying only
+    // `fonts-dejavu-core` the same caption came out 84px and the preview was
+    // drawn 8px through it. A font set is not something this suite can choose,
+    // so it asks for the same thing the extra line asked for -- more height
+    // than the column was laid out for -- by enlarging the dialog's own font,
+    // which every machine can do.
+    //
+    // Pixels or points, whichever this font is carrying: chrome text here is
+    // sized in pixels (docs/DESIGN-TOKENS.md §2, JAN-461), and `pointSizeF()`
+    // on a pixel-sized font is -1 -- so asking for 1.6 × of it would quietly
+    // ask for -1.6pt, leave the font exactly as it was, and make everything
+    // below a second copy of the assertions above. Measured on Jan's box it
+    // takes the point branch, at 9pt going to 14.4pt.
+    const int wasNeeded = caption->heightForWidth(captionRect.width());
+    QFont larger = assistant.font();
+    if (larger.pixelSize() > 0)
+        larger.setPixelSize(qRound(larger.pixelSize() * 1.6));
+    else
+        larger.setPointSizeF(larger.pointSizeF() * 1.6);
+    const QString fontSaid = larger.pixelSize() > 0
+        ? QStringLiteral("%1px").arg(larger.pixelSize())
+        : QStringLiteral("%1pt").arg(larger.pointSizeF());
+    assistant.setFont(larger);
+    assistant.grab();
+    // Said out loud, because a caption that did not grow proves nothing: the
+    // point of the larger font is to ask the column for more height than it was
+    // laid out for, and if the ask did not land there is no test here.
+    QVERIFY2(caption->heightForWidth(captionRect.width()) > wasNeeded,
+             qPrintable(QStringLiteral("the larger font did not make the caption taller: "
+                                       "%1px before, %2px after, font %3")
+                            .arg(wasNeeded)
+                            .arg(caption->heightForWidth(captionRect.width()))
+                            .arg(fontSaid)));
+    // And asked for 680 a second time, which is the whole reason this works.
+    // A bigger font raises the dialog's own minimum height, and the one thing
+    // the offscreen platform will not do is grow the window to meet it -- it
+    // says so itself, `This plugin does not support propagateSizeHints()`, so
+    // without this the window stays at the 808 the first clamp gave it and the
+    // caption is asked for 182px of a column that has 85. That is a window
+    // that was never resized, not a layout that refused to yield, and
+    // measured: the assertions below failed on exactly that before this line
+    // existed. Asking for a height below the minimum again makes Qt clamp to
+    // the *new* one, so the dialog is back where the fault lives -- at its own
+    // minimum, with nowhere left for the column to grow.
+    assistant.resize(1000, 680);
+    assistant.grab();
+    (void)QTest::qWaitFor(
+        [&] {
+            return !rectOf(preview).intersects(rectOf(caption))
+                && !rectOf(caption).intersects(rectOf(start));
+        },
+        5000);
+    const QRect grownPreview = rectOf(preview);
+    const QRect grownCaption = rectOf(caption);
+    // Overlap only, and *not* `grownCaption.height() >= heightForWidth()` the
+    // way the normal-font check above does. That assertion is deliberately not
+    // here, because at this font it is false and the reason is a second fault
+    // this card is not fixing. Measured at 14.4pt: the caption is given 452px
+    // wide and needs 176-182px of height there, but its `sizeHint()` is 110-130
+    // computed at a *heuristic* 792-852px width it never gets, and 130 is the
+    // only number the column is ever told. `QSizePolicy::setHeightForWidth` is
+    // the lever for that and it does nothing here -- measured, not assumed --
+    // because this label reaches the dialog through a `QSplitter` and a
+    // `QStackedWidget`, and neither carries height-for-width. So a caption
+    // asked for far more lines than the column was built for comes out *short*,
+    // which is a clipped path rather than a path drawn through the picture.
+    // Worth its own card; it is not what JAN-918 measured, and asserting it
+    // here would mean a red suite pointing at the wrong thing.
+    QVERIFY2(!grownPreview.intersects(grownCaption),
+             qPrintable(QStringLiteral("at %1 in a %2x%3 dialog, preview %4 overlaps "
+                                       "caption %5")
+                            .arg(fontSaid)
+                            .arg(assistant.width())
+                            .arg(assistant.height())
+                            .arg(rectText(grownPreview), rectText(grownCaption))));
+    QVERIFY(!grownCaption.intersects(rectOf(start)));
     assistant.close();
 
     // And a search for the band finds it, because there is no tree in a
