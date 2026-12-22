@@ -488,11 +488,22 @@ void AssistantRouteRow::theTemplatesRoutePreviewLeavesItsCaptionTheRoom()
     // is the only size most people ever see it. Two things are asserted here
     // and they are the pair JAN-948 turns on.
     assistant.grab();
-    // One: the floor is gone. Said directly, because it is the defect — a
-    // `setMinimumHeight` on the stretch item of a column is a number
-    // `QWidget::setGeometry()` clamps *back up to*, so the picture is drawn
-    // over whatever is beneath it instead of giving the pixels up.
-    QCOMPARE(preview->minimumHeight(), 0);
+    // One: the floor. **120 and not the 0 this asserted between JAN-948 and
+    // JAN-957, and not the 300 before it** — the number is the whole of JAN-957
+    // and the reversal is deliberate, so it is said here rather than left to be
+    // discovered as a surprise.
+    //
+    // 300 really was a defect: a `setMinimumHeight` on the stretch item of a
+    // column is a number `QWidget::setGeometry()` clamps *back up to*. But what
+    // made it overlap was not the clamp on its own, it was the clamp meeting a
+    // caption that under-reported its own height by 52px, so the column's layout
+    // minimum was short of what its contents truly needed and the picture paid
+    // the difference by being drawn through the text. `WrappedCaption` (JAN-949,
+    // and JAN-952 for this route) closed that gap, and an honest layout minimum
+    // is what lets a floor be a floor again. Taking it all the way to 0 then
+    // broke the other end: the picture became the only item with stretch and
+    // absorbed every shortfall, down to a measured 452x0.
+    QCOMPARE(preview->minimumHeight(), 120);
     // And the width floor is untouched: nothing in this column competes for
     // width, and a preview narrower than 240 is a thumbnail of a page with
     // nothing legible on it.
@@ -634,19 +645,29 @@ void AssistantRouteRow::theTemplatesRoutePreviewLeavesItsCaptionTheRoom()
     assistant.layout()->activate();
     assistant.resize(1000, 1);
     assistant.grab();
-    (void)QTest::qWaitFor(settled, 5000);
+    // The caption's own height is part of the predicate here and not just the
+    // overlaps, which is JAN-949's measurement next door applied to this route.
+    // `grab()` does not deliver posted events and `qWaitFor` returns without
+    // pumping any if its predicate is already true on entry — and it is: nothing
+    // overlaps while the caption is still its old height, so the wait would
+    // return instantly and every number below would be read one layout pass too
+    // early. Waiting on the height as well ends the wait when the layout has
+    // finished rather than when it has merely not yet started.
+    (void)QTest::qWaitFor(
+        [&] {
+            const QRect c = rectOf(caption);
+            return settled() && c.height() >= caption->heightForWidth(c.width());
+        },
+        5000);
     const QRect grownPreview = rectOf(preview);
     const QRect grownCaption = rectOf(caption);
-    // Overlap only, and deliberately *not* `grownCaption.height() >=
-    // heightForWidth()`. At this font that is false here for the same reason
-    // JAN-918 measured next door: the caption reaches the dialog through a
-    // `QSplitter` and a `QStackedWidget`, neither of which carries
-    // height-for-width, so the only height the column is ever told is a
-    // `sizeHint()` computed at a heuristic width this label never gets. A
-    // caption asked for far more lines than the column was built for therefore
-    // comes out *short* — a clipped caption, not a caption with a picture drawn
-    // through it. That is the sibling card, and asserting it here would mean a
-    // red suite pointing at the wrong fault.
+    qInfo("at %s the caption is %dx%d, hints %d high and needs %d at that width, "
+          "above a %dx%d preview in a %dx%d dialog whose own minimum is %dx%d",
+          qPrintable(fontSaid), grownCaption.width(), grownCaption.height(),
+          caption->sizeHint().height(), caption->heightForWidth(grownCaption.width()),
+          grownPreview.width(), grownPreview.height(), assistant.width(),
+          assistant.height(), assistant.minimumSizeHint().width(),
+          assistant.minimumSizeHint().height());
     QVERIFY2(!grownPreview.intersects(grownCaption),
              qPrintable(QStringLiteral("at %1 in a %2x%3 dialog, preview %4 overlaps "
                                        "caption %5")
@@ -659,7 +680,36 @@ void AssistantRouteRow::theTemplatesRoutePreviewLeavesItsCaptionTheRoom()
                             .arg(fontSaid, rectText(grownCaption),
                                  rectText(rectOf(theme)))));
     QVERIFY(!rectOf(theme).intersects(rectOf(start)));
-
+    // And the caption got the height its own wrapped text needs — **the
+    // assertion this block was written without, and JAN-952**. It was absent
+    // because at this font it was false, and false for a reason that was a
+    // second fault rather than a loose assertion: this caption reached the
+    // dialog as a plain `QLabel` whose `sizeHint()` is computed at a heuristic
+    // ~800px width, so the column was told 130 where the text needed 182 and the
+    // template's name and size came out **clipped**. The same assertion has
+    // guarded the base font a few lines up all along, which is what made the
+    // gap at the enlarged font a hole rather than a decision.
+    QVERIFY2(grownCaption.height() >= caption->heightForWidth(grownCaption.width()),
+             qPrintable(QStringLiteral("at %1 the caption is %2 high and %3 wide, "
+                                       "and needs %4 high at that width")
+                            .arg(fontSaid)
+                            .arg(grownCaption.height())
+                            .arg(grownCaption.width())
+                            .arg(caption->heightForWidth(grownCaption.width()))));
+    // And the picture is still a picture — **JAN-957**. This is the other end of
+    // the same trade and the reason it needs its own assertion: once the
+    // caption's floor is true and the preview is the only item in the column
+    // with stretch, the preview absorbs the whole of every shortfall, and with
+    // no floor at all it was measured at 452x0 on the route next door. Both
+    // numbers are the column's, so both are checked at the one size where the
+    // column has nothing spare.
+    QVERIFY2(grownPreview.height() >= 120,
+             qPrintable(QStringLiteral("at %1 in a %2x%3 dialog the preview is %4, "
+                                       "under its 120px height floor")
+                            .arg(fontSaid)
+                            .arg(assistant.width())
+                            .arg(assistant.height())
+                            .arg(rectText(grownPreview))));
 
     assistant.close();
 }
@@ -1076,6 +1126,18 @@ void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
                             .arg(grownCaption.height())
                             .arg(grownCaption.width())
                             .arg(caption->heightForWidth(grownCaption.width()))));
+    // And the picture is still a picture — **JAN-957**, measured on this route:
+    // with the caption's floor true and no floor of its own, this preview took
+    // the whole of the shortfall and came out **452x0**, a thumbnail rendering
+    // as nothing. 120 is the floor it has now and the reasoning is in
+    // `StartupAssistant.cpp` beside the number.
+    QVERIFY2(grownPreview.height() >= 120,
+             qPrintable(QStringLiteral("at %1 in a %2x%3 dialog the preview is %4, "
+                                       "under its 120px height floor")
+                            .arg(fontSaid)
+                            .arg(assistant.width())
+                            .arg(assistant.height())
+                            .arg(rectText(grownPreview))));
     assistant.close();
 
     // And a search for the band finds it, because there is no tree in a
