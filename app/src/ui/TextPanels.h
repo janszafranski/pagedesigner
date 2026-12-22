@@ -216,7 +216,8 @@ private:
 };
 
 /** Fonts — the installed set, recently used, favourites, in-situ preview on
- *  hover, and swap-all-instances. */
+ *  hover, the specimen the rows are drawn with, swap-all-instances, and the
+ *  report of what this publication names and this machine has not got. */
 class FontsPanel : public TextPanel
 {
     Q_OBJECT
@@ -240,14 +241,29 @@ private:
     void rebuild();
     void applySelected();
     void swapAllInstances();
+    void showSubstitutions();
     QString selectedFamily() const;
+    /** §11.3's Preview Text, or the family's own name where it is empty —
+     *  what every row is drawn with, at `previewSize()` points. */
+    QString specimen(const QString &family) const;
+    int previewSize() const;
+    /** The selected text in the story, which is what Preview Text defaults to,
+     *  or an empty string when nothing is being edited. */
+    QString selectionSpecimen() const;
 
     QLineEdit *m_filter = nullptr;
     QComboBox *m_scope = nullptr;
     QListWidget *m_list = nullptr;
+    QLineEdit *m_previewText = nullptr;
+    QComboBox *m_previewSize = nullptr;
     QToolButton *m_favourite = nullptr;
     QToolButton *m_apply = nullptr;
     QToolButton *m_swap = nullptr;
+    QToolButton *m_substitutions = nullptr;
     Text::FontCatalogue m_catalogue;
     bool m_filled = false;
+    /** True until the person types a specimen of their own, which is what
+     *  stops §11.3's "defaults to the selection" overwriting what they typed
+     *  on the next refresh. */
+    bool m_specimenIsTheSelection = true;
 };

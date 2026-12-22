@@ -5,6 +5,9 @@
 #include "WindowTest.h"
 
 #include "ui/Render.h"
+#include "text/FontCatalogue.h"
+
+#include <QInputDialog>
 
 // §9.9, §9.12: the frame, the story and the caret
 class TextFrameRow : public WindowTest
@@ -1793,6 +1796,319 @@ void CharacterPanelReachRow::theCharacterPanelTicksTheFeaturesTheFaceOffers()
     // shaper does — the same call `ResolvedChar::font()` makes when the layout
     // measures and when the renderer draws.
     QCOMPARE(w.canvas()->textEditor()->resolvedCharFormat().features.contains(tag), !was);
+}
+
+
+// §11.3's Preview Text, Preview Size and Substitutions: the three controls the
+// Fonts panel never built, which is what made it a list of names rather than a
+// font browser (JAN-822, from JAN-632's census).
+//
+// The second case is the one to keep. This panel deliberately does not look at
+// a face until the pointer is on it — `QFontInfo` loads a family, and seven
+// hundred of those is a second of window-open time — and a specimen is the
+// obvious way to lose that. So the preview is driven on a panel nobody has
+// looked at, and the list has to still be empty afterwards.
+class FontsPanelReachRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theRowsRenderTheSpecimenAtTheSizeAskedAndStillKnowTheirFace();
+    void thePreviewDoesNotFillAPanelNobodyHasLookedAt();
+    void thePreviewTextDefaultsToTheSelectionUntilSomebodyTypesTheirOwn();
+    void theSubstitutionsButtonReachesTheSubstitutionMapping();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(FontsPanelReachRow, "text/FontsPanelReachRow", 739, 4);
+
+namespace {
+
+/** Raise the tab @a name's panel is on, which is what gives a Studio panel its
+ *  show event. The Fonts panel needs one: everything below the first fill is
+ *  gated on having been looked at. */
+void raisePanel(MainWindow *w, const QString &name)
+{
+    QWidget *panel = w->findChild<QWidget *>(QStringLiteral("panel:%1").arg(name));
+    QVERIFY2(panel, qPrintable(name));
+    bool raised = false;
+    for (QTabWidget *tabs : w->findChildren<QTabWidget *>()) {
+        for (int i = 0; i < tabs->count() && !raised; ++i) {
+            QWidget *page = tabs->widget(i);
+            if (page == panel || page->isAncestorOf(panel)) {
+                tabs->setCurrentIndex(i);
+                raised = true;
+            }
+        }
+    }
+    QVERIFY2(raised, qPrintable(name));
+    QApplication::processEvents();
+}
+
+} // namespace
+
+void FontsPanelReachRow::theRowsRenderTheSpecimenAtTheSizeAskedAndStillKnowTheirFace()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    raisePanel(&w, QStringLiteral("fonts"));
+
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("panel:fonts:Fonts"));
+    auto *filter = w.findChild<QLineEdit *>(QStringLiteral("panel:fonts:Filter"));
+    auto *previewText = w.findChild<QLineEdit *>(QStringLiteral("panel:fonts:Preview Text"));
+    auto *previewSize = w.findChild<QComboBox *>(QStringLiteral("panel:fonts:Preview Size"));
+    QVERIFY(list && filter && previewText && previewSize);
+    QVERIFY(list->count() > 0);
+
+    // §11.3's four sizes, in its order, and the smallest of them to start —
+    // the port drew its rows at 11pt, which is not one of them.
+    QCOMPARE(previewSize->count(), 4);
+    QCOMPARE(previewSize->itemData(0).toInt(), 12);
+    QCOMPARE(previewSize->itemData(1).toInt(), 18);
+    QCOMPARE(previewSize->itemData(2).toInt(), 24);
+    QCOMPARE(previewSize->itemData(3).toInt(), 36);
+    QCOMPARE(previewSize->currentData().toInt(), 12);
+
+    // Narrowed to one family first. The specimen is *typed*, because only a
+    // person's own typing may take the field off the selection default, and a
+    // rebuild per keystroke across every installed face is not what this case
+    // is measuring.
+    const QString family = list->item(0)->data(Qt::UserRole).toString();
+    QVERIFY(!family.isEmpty());
+    filter->setText(family);
+    QApplication::processEvents();
+    QVERIFY(list->count() >= 1);
+    QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), family);
+    // With no specimen the row is the family's own name, as it always was.
+    QCOMPARE(list->item(0)->text(), family);
+    QCOMPARE(list->item(0)->font().family(), family);
+    QCOMPARE(list->item(0)->font().pointSize(), 12);
+    const int heightAt12 = list->item(0)->sizeHint().height();
+
+    QTest::keyClicks(previewText, QStringLiteral("Quick brown fox"));
+    QApplication::processEvents();
+
+    // The row renders the specimen, in its own face — which is what §11.3's
+    // "what the rows render" asks for — and the face is unchanged by it.
+    QCOMPARE(list->item(0)->text(), QStringLiteral("Quick brown fox"));
+    QCOMPARE(list->item(0)->font().family(), family);
+    // And the row still knows which family it stands for, which is the part of
+    // this change that could go quietly wrong: the label is no longer the
+    // family name, so five readers of it had to move to the data role.
+    QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), family);
+
+    // Preview Size, which is the row's own point size and so its height.
+    previewSize->setCurrentIndex(3);
+    QApplication::processEvents();
+    QCOMPARE(list->item(0)->font().pointSize(), 36);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("Quick brown fox"));
+    QVERIFY(list->item(0)->sizeHint().height() > heightAt12);
+
+    // The proof that the family survived the relabelling, rather than the
+    // assertion above restating how it is stored: Apply writes a font into the
+    // story, and with the rows labelled "Quick brown fox" a panel reading the
+    // label would write that.
+    const QString frameId = w.publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    const QString storyId = w.publication()->object(frameId)->storyId;
+    w.canvas()->beginTextEdit(frameId);
+    QTest::keyClicks(w.canvas(), QStringLiteral("Heading"));
+    w.canvas()->textEditor()->selectAll();
+    QApplication::processEvents();
+
+    list->setCurrentRow(0);
+    auto *apply = w.findChild<QToolButton *>(QStringLiteral("panel:fonts:Apply"));
+    QVERIFY(apply);
+    QTRY_VERIFY(apply->isEnabled());
+    apply->click();
+    QApplication::processEvents();
+    QCOMPARE(*w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).family, family);
+}
+
+void FontsPanelReachRow::thePreviewDoesNotFillAPanelNobodyHasLookedAt()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:fonts"));
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("panel:fonts:Fonts"));
+    auto *previewText = w.findChild<QLineEdit *>(QStringLiteral("panel:fonts:Preview Text"));
+    auto *previewSize = w.findChild<QComboBox *>(QStringLiteral("panel:fonts:Preview Size"));
+    QVERIFY(panel && list && previewText && previewSize);
+
+    // The panel exists, is built, and has not been looked at — the state the
+    // lazy fill is for. Raising another tab in its own group rather than
+    // asserting whichever tab Studio happens to open on.
+    raisePanel(&w, QStringLiteral("character"));
+    QVERIFY(!panel->isVisible());
+    QCOMPARE(list->count(), 0);
+
+    // Both new controls, driven hard. A preview that filled the list to render
+    // itself — or that asked the font database what each face was — fails here
+    // rather than in Jan's window a second after it opens.
+    QTest::keyClicks(previewText, QStringLiteral("Quick"));
+    previewSize->setCurrentIndex(3);
+    QApplication::processEvents();
+    QCOMPARE(list->count(), 0);
+
+    // And looked at, it fills once, already carrying the specimen and the size.
+    raisePanel(&w, QStringLiteral("fonts"));
+    QVERIFY(list->count() > 0);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("Quick"));
+    QCOMPARE(list->item(0)->font().pointSize(), 36);
+
+    // Filled, and still not *read*. `FontCatalogue::technology()` is the one
+    // `QFontInfo` call this panel makes and it is on hover only, so every row
+    // arrives without a tooltip; a specimen that identified each face as it
+    // drew it would show up here as a panel full of them.
+    for (int i = 0; i < list->count(); ++i)
+        QVERIFY2(list->item(i)->toolTip().isEmpty(),
+                 qPrintable(list->item(i)->data(Qt::UserRole).toString()));
+}
+
+void FontsPanelReachRow::thePreviewTextDefaultsToTheSelectionUntilSomebodyTypesTheirOwn()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    raisePanel(&w, QStringLiteral("character"));
+
+    const QString frameId = w.publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    w.canvas()->beginTextEdit(frameId);
+    QTest::keyClicks(w.canvas(), QStringLiteral("Hamburgefonstiv"));
+    w.canvas()->textEditor()->selectAll();
+    QApplication::processEvents();
+
+    // §11.3: Preview Text "defaults to the selection". Taken when the panel is
+    // looked at, which is also the only moment it can be taken without the
+    // field fighting the caret.
+    raisePanel(&w, QStringLiteral("fonts"));
+    auto *previewText = w.findChild<QLineEdit *>(QStringLiteral("panel:fonts:Preview Text"));
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("panel:fonts:Fonts"));
+    QVERIFY(previewText && list);
+    QCOMPARE(previewText->text(), QStringLiteral("Hamburgefonstiv"));
+    QVERIFY(list->count() > 0);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("Hamburgefonstiv"));
+
+    // And a specimen of their own is theirs. The selection changes underneath
+    // it and the panel is looked at again; the field is untouched, because
+    // `textEdited` fires for a person's typing and not for the default.
+    QTest::keyClicks(previewText, QStringLiteral(" 123"));
+    QApplication::processEvents();
+    QCOMPARE(previewText->text(), QStringLiteral("Hamburgefonstiv 123"));
+
+    w.canvas()->textEditor()->setSelection(Text::Range(w.canvas()->textEditor()->selection().from,
+                                                       w.canvas()->textEditor()->selection().from));
+    QApplication::processEvents();
+    raisePanel(&w, QStringLiteral("character"));
+    raisePanel(&w, QStringLiteral("fonts"));
+    QCOMPARE(previewText->text(), QStringLiteral("Hamburgefonstiv 123"));
+    QCOMPARE(list->item(0)->text(), QStringLiteral("Hamburgefonstiv 123"));
+}
+
+void FontsPanelReachRow::theSubstitutionsButtonReachesTheSubstitutionMapping()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    raisePanel(&w, QStringLiteral("fonts"));
+
+    auto *button = w.findChild<QToolButton *>(QStringLiteral("panel:fonts:Substitutions"));
+    auto *list = w.findChild<QListWidget *>(QStringLiteral("panel:fonts:Fonts"));
+    QVERIFY(button && list);
+    // Not gated on a caret, unlike Apply: what a publication names and this
+    // machine has not got is a fact about the publication.
+    QVERIFY(button->isEnabled());
+
+    // A publication naming two faces nobody has. This is the state
+    // `MainWindow::substituteMissingFonts()` repairs on *open*; a font set
+    // after that, or a substitution declined, is what leaves it standing and is
+    // the whole reason §11.3 gives the panel a button of its own.
+    const QString absentFirst = QStringLiteral("Nonesuch Grotesk PD");
+    const QString absentSecond = QStringLiteral("Nonesuch Slab PD");
+    QVERIFY(!Text::FontCatalogue::isInstalled(absentFirst));
+    QVERIFY(!Text::FontCatalogue::isInstalled(absentSecond));
+    const QString frameId = w.publication()->addTextFrame(QRectF(40, 40, 300, 200));
+    const QString storyId = w.publication()->object(frameId)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(), QStringLiteral("Hamburgefonstiv"));
+        Text::CharFormat first;
+        first.family = absentFirst;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), first);
+        Text::CharFormat second;
+        second.family = absentSecond;
+        story.applyCharFormat(Text::Range(story.begin(), Text::Caret{0, 1}), second);
+        w.publication()->setStory(story);
+    }
+    QApplication::processEvents();
+    QVERIFY(w.publication()->fontsUsed().contains(absentFirst));
+    QVERIFY(w.publication()->fontsUsed().contains(absentSecond));
+
+    // The dialogue is driven from a timer and closed from the same one: the
+    // report it puts up afterwards is modal too, so a single-shot that only
+    // answers the first would hang the case on the second.
+    QStringList offered;
+    QString labelled;
+    bool answered = false;
+    QTimer closer;
+    closer.setInterval(0);
+    QObject::connect(&closer, &QTimer::timeout, &w, [&] {
+        if (!answered) {
+            auto *dialog =
+                w.findChild<QInputDialog *>(QStringLiteral("dialog:font-substitutions"));
+            if (!dialog || !dialog->isVisible())
+                return;
+            offered = dialog->comboBoxItems();
+            labelled = dialog->labelText();
+            answered = true;
+            dialog->setTextValue(offered.value(0));
+            dialog->accept();
+            return;
+        }
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->accept();
+    });
+
+    // Round one, with nothing selected: the automatic substitution is the one
+    // offered and the one taken, which is the mapping §11.3's Values cell names.
+    list->setCurrentRow(-1);
+    const QString suggested = Text::FontCatalogue::substituteFor(absentFirst);
+    QVERIFY(Text::FontCatalogue::isInstalled(suggested));
+    closer.start();
+    button->click();
+    closer.stop();
+    QVERIFY(answered);
+    // Both missing faces are reported, each beside what it would be set in —
+    // the report the hover tooltip could only give one face at a time.
+    QCOMPARE(offered.size(), 2);
+    QVERIFY2(offered.contains(QStringLiteral("%1 → %2").arg(absentFirst, suggested)),
+             qPrintable(offered.join(QStringLiteral("; "))));
+    QVERIFY(labelled.contains(QStringLiteral("not installed")));
+    // Reached, not merely reported: the publication no longer names it.
+    QVERIFY(!w.publication()->fontsUsed().contains(absentFirst));
+    QVERIFY(w.publication()->fontsUsed().contains(suggested));
+
+    // Round two, with a face selected: the list *is* the available fonts the
+    // guide's own dialogue substitutes from (x5. 131), so the selection wins
+    // over the suggestion and the prompt says whose name it is about to use.
+    answered = false;
+    offered.clear();
+    list->setCurrentRow(0);
+    const QString chosen = list->item(0)->data(Qt::UserRole).toString();
+    QVERIFY(!chosen.isEmpty());
+    closer.start();
+    button->click();
+    closer.stop();
+    QVERIFY(answered);
+    QCOMPARE(offered.size(), 1);
+    QVERIFY2(labelled.contains(chosen), qPrintable(labelled));
+    QVERIFY(!w.publication()->fontsUsed().contains(absentSecond));
+    QVERIFY(w.publication()->fontsUsed().contains(chosen));
 }
 
 // placeholder text, find and replace, the format painter
