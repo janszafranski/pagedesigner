@@ -157,6 +157,7 @@ private:
     QCheckBox *m_keepTogether = nullptr;
     QSpinBox *m_widows = nullptr;
     QSpinBox *m_orphans = nullptr;
+    QCheckBox *m_pageBreakBefore = nullptr;
     QCheckBox *m_hyphenate = nullptr;
     QSpinBox *m_hyphenMaxConsecutive = nullptr;
     QCheckBox *m_lockToBaseline = nullptr;

@@ -118,6 +118,13 @@ QByteArray stylesheet(const Doc::Publication *publication)
             break;
         case Text::Align::Left: break;
         }
+        // §11.3's page break before. A reflowable book has no pages of its own,
+        // so this is the reader's page and not the publication's — which is the
+        // same translation `spaceBefore` above gets, and the same rule the
+        // `.page-break` class at the top of this sheet already carries for the
+        // story's own break character (JAN-969).
+        if (paragraph.pageBreakBefore)
+            rules << QStringLiteral("page-break-before: always");
         css += QStringLiteral(".%1 { %2; }\n")
                    .arg(cssClass(name), rules.join(QStringLiteral("; ")));
     }

@@ -95,6 +95,7 @@ private Q_SLOTS:
     void aTextWrapObstacleNarrowsTheLines();
     void aJumpWrapPushesTextBelowTheObject();
     void anExplicitFrameBreakMovesToTheNextFrame();
+    void pageBreakBeforeStartsTheParagraphOnANewPage();
     void autofitShrinksUntilItFits();
     void theSameInputsGiveTheSameLineBreaks();
     void aHundredPageBookFlowsWithoutDriftOnReopen();
@@ -1223,6 +1224,48 @@ void TestText::anExplicitFrameBreakMovesToTheNextFrame()
     QCOMPARE(result.frames.at(1).lines.size(), 1);
     QCOMPARE(result.frames.at(1).lines.at(0).items.first().text, QStringLiteral("after"));
     QVERIFY(!result.overflows);
+}
+
+void TestText::pageBreakBeforeStartsTheParagraphOnANewPage()
+{
+    // §11.3's paragraph property, and not the story's break character: nothing
+    // is inserted into the text, and what breaks is "before this paragraph"
+    // wherever the text around it has since moved to (JAN-969).
+    Story story = Story::fromPlainText(QStringLiteral("s1"), QStringLiteral("before\nafter"));
+    for (Paragraph &paragraph : story.paragraphs)
+        paragraph.style = QStringLiteral("Body");
+    // Two frames on page 0 and one on page 1. The second frame is what tells a
+    // page break from a frame break: a page break is satisfied only by a frame
+    // on another page, so f2 has to be skipped rather than filled.
+    QVector<FrameBox> frames = {box(QStringLiteral("f1"), 0, 0, 300, 300),
+                                box(QStringLiteral("f2"), 400, 0, 300, 300),
+                                box(QStringLiteral("f3"), 0, 400, 300, 300)};
+    frames[2].page = 1;
+
+    // Both paragraphs sit in the first frame until the property is set.
+    QCOMPARE(layout(story, frames, plain()).frames.at(0).lines.size(), 2);
+
+    ParaFormat breakBefore;
+    breakBefore.pageBreakBefore = true;
+    story.applyParaFormat(Range(Caret{1, 0}, Caret{1, 0}), breakBefore);
+
+    const Result split = layout(story, frames, plain());
+    QCOMPARE(split.frames.at(0).lines.size(), 1);
+    QCOMPARE(split.frames.at(0).lines.at(0).items.first().text, QStringLiteral("before"));
+    QVERIFY(split.frames.at(1).lines.isEmpty());
+    QCOMPARE(split.frames.at(2).lines.size(), 1);
+    QCOMPARE(split.frames.at(2).lines.at(0).items.first().text, QStringLiteral("after"));
+    QVERIFY(!split.overflows);
+
+    // A paragraph that already starts a page does not break again. Without
+    // that, the first paragraph of a story would skip the page it was asked to
+    // begin, and then every page after it, and the story would lay nowhere.
+    story.applyParaFormat(Range(Caret{0, 0}, Caret{0, 0}), breakBefore);
+    const Result both = layout(story, frames, plain());
+    QCOMPARE(both.frames.at(0).lines.size(), 1);
+    QCOMPARE(both.frames.at(0).lines.at(0).items.first().text, QStringLiteral("before"));
+    QCOMPARE(both.frames.at(2).lines.size(), 1);
+    QVERIFY(!both.overflows);
 }
 
 void TestText::autofitShrinksUntilItFits()

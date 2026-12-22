@@ -1381,7 +1381,9 @@ void JustificationRow::visitingTheParagraphPanelDoesNotDowngradeAForceJustifiedP
 }
 
 // §11.3's Baseline Grid and Max Consecutive Hyphens: two finished features that
-// the Paragraph panel had no way in to (JAN-825)
+// the Paragraph panel had no way in to (JAN-825). Page Break Before is the third
+// case and the other kind of absence — there was no finished feature to reach,
+// only a break character in the story, so it took the field (JAN-969).
 class ParagraphPanelReachRow : public WindowTest
 {
     Q_OBJECT
@@ -1389,9 +1391,10 @@ class ParagraphPanelReachRow : public WindowTest
 private Q_SLOTS:
     void theParagraphPanelOpensTheBaselineGridDialogTheFormatMenuOpens();
     void theParagraphPanelSetsAndShowsTheConsecutiveHyphenLimit();
+    void theParagraphPanelStartsAParagraphOnANewPageWithoutTouchingTheText();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ParagraphPanelReachRow, "text/ParagraphPanelReachRow", 737, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ParagraphPanelReachRow, "text/ParagraphPanelReachRow", 737, 3);
 
 void ParagraphPanelReachRow::theParagraphPanelOpensTheBaselineGridDialogTheFormatMenuOpens()
 {
@@ -1490,6 +1493,51 @@ void ParagraphPanelReachRow::theParagraphPanelSetsAndShowsTheConsecutiveHyphenLi
     }
     QTRY_COMPARE(box->value(), 10);
     QCOMPARE(limitNow(), 10);
+}
+
+void ParagraphPanelReachRow::theParagraphPanelStartsAParagraphOnANewPageWithoutTouchingTheText()
+{
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QString storyId = wrappedParagraph(&w, QRectF(40, 40, 300, 260));
+    const QString frame = w.publication()->story(storyId)->frames.first();
+    w.canvas()->beginTextEdit(frame);
+    QApplication::processEvents();
+
+    auto *box = w.findChild<QCheckBox *>(QStringLiteral("panel:paragraph:Page Break Before"));
+    QVERIFY(box);
+    QVERIFY(!box->isChecked());
+
+    const auto breaksNow = [&] {
+        return w.canvas()->textEditor()->resolvedParaFormat().pageBreakBefore;
+    };
+    QVERIFY(!breaksNow());
+
+    // The panel reaches the document, and what it writes is the paragraph
+    // property. The text is asserted unchanged because the other repair this
+    // card declined was a box that inserted `Text::pageBreak()` into the story
+    // — which would pass the first of these two and fail the second.
+    const QString textWas = w.publication()->story(storyId)->paragraphs.at(0).text;
+    box->setChecked(true);
+    QApplication::processEvents();
+    QVERIFY(breaksNow());
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).text, textWas);
+
+    // And shows what is already in the paragraph, so a value arriving from a
+    // text style does not leave the box disagreeing with the document.
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        Text::ParaFormat format;
+        format.pageBreakBefore = false;
+        story.applyParaFormat(Text::Range(story.begin(), story.end()), format);
+        w.publication()->setStory(story);
+        QApplication::processEvents();
+    }
+    QTRY_VERIFY(!box->isChecked());
+    QVERIFY(!breaksNow());
 }
 
 // placeholder text, find and replace, the format painter

@@ -719,6 +719,19 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     m_orphans->setRange(1, 10);
     layout->addWidget(row(QStringLiteral("Widow/orphan"), {m_widows, m_orphans}));
 
+    // §11.3's Page Break Before, which the application had no field for at all.
+    // What it had was the page break *character* the Insert menu writes into
+    // the story, and that is a different thing: it sits between two paragraphs
+    // and moves when the text around it is edited, and it cannot travel in a
+    // text style. So the box drives `ParaFormat::pageBreakBefore`, a paragraph
+    // property honoured by `TextLayout` and round-tripped by the file format,
+    // and deliberately not the character — a panel control that writes into the
+    // story is the shape JAN-632's census was built to find (JAN-969).
+    m_pageBreakBefore =
+        new WrappingCheckBox(QStringLiteral("Start this paragraph on a new page"), this);
+    hinted(m_pageBreakBefore, QStringLiteral("Page Break Before"));
+    layout->addWidget(m_pageBreakBefore);
+
     m_hyphenate = new WrappingCheckBox(QStringLiteral("Hyphenate this paragraph"), this);
     hinted(m_hyphenate, QStringLiteral("Hyphenate"));
     layout->addWidget(m_hyphenate);
@@ -825,6 +838,7 @@ ParagraphPanel::ParagraphPanel(QWidget *parent)
     const struct { QCheckBox *box; const char *label; } checks[] = {
         {m_keepWithNext, "Keep With Next"},
         {m_keepTogether, "Keep Lines Together"},
+        {m_pageBreakBefore, "Page Break Before"},
         {m_hyphenate, "Hyphenate"},
         {m_lockToBaseline, "Lock to Baseline"},
         {m_suppressSameStyle, "Suppress Space Between Same Style"},
@@ -909,6 +923,7 @@ void ParagraphPanel::refresh()
     m_keepTogether->setChecked(para.keepTogether);
     m_widows->setValue(para.widowLines);
     m_orphans->setValue(para.orphanLines);
+    m_pageBreakBefore->setChecked(para.pageBreakBefore);
     m_hyphenate->setChecked(para.hyphenate);
     m_hyphenMaxConsecutive->setValue(para.hyphenMaxConsecutive);
     m_lockToBaseline->setChecked(para.lockToBaseline);
@@ -954,6 +969,8 @@ void ParagraphPanel::apply()
         format.widowLines = m_widows->value();
     if (m_orphans->value() != before.orphanLines)
         format.orphanLines = m_orphans->value();
+    if (m_pageBreakBefore->isChecked() != before.pageBreakBefore)
+        format.pageBreakBefore = m_pageBreakBefore->isChecked();
     if (m_hyphenate->isChecked() != before.hyphenate)
         format.hyphenate = m_hyphenate->isChecked();
     if (m_hyphenMaxConsecutive->value() != before.hyphenMaxConsecutive)

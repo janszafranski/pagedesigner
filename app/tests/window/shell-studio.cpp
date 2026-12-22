@@ -265,13 +265,30 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("character"),
          {QStringLiteral("Highlight"), QStringLiteral("OpenType Features"),
           QStringLiteral("No Break")}},
-        // Paragraph: two absences left of the five, and they are the two that
-        // cannot be repaired by adding a widget.
-        //   - Page Break Before exists in a different form — a page break is a
-        //     character in the story (U+001D), not a paragraph property, so the
-        //     check §11.3 asks for has no field to drive and the repair is a
-        //     model decision before it is a widget.
-        //   - Hyphenation Zone alone has nothing anywhere.
+        // Paragraph: one absence left of the five — Hyphenation Zone, which
+        // alone has nothing anywhere.
+        //
+        // **Page Break Before left this list on JAN-969**, and it was the one
+        // of the five that needed a decision before it needed code. What the
+        // application had was a page break *character*: `Text::pageBreak()` is
+        // U+001D, the Insert menu writes it into the story and `TextLayout`
+        // breaks on it. That is not what §11.3 asks for — a character sits
+        // between two paragraphs and moves when the text around it is edited,
+        // and it cannot travel in a text style, which is the whole point of a
+        // paragraph property. So the field was added rather than the entry
+        // retired: `ParaFormat::pageBreakBefore`, honoured by `TextLayout`,
+        // round-tripped by `TextFormat`, carried into text styles like every
+        // other member of `PARA_FIELDS`, and exported by `Epub.cpp` as
+        // `page-break-before: always`.
+        //
+        // The cost the card weighed — two mechanisms that can disagree about
+        // where a page starts — is not one the file format or the layout has to
+        // adjudicate, because neither mechanism can say *don't* break. Both ask
+        // for the same thing, the layout raises both as the same pending break,
+        // and a paragraph carrying the character and the property breaks once.
+        // The check box drives the property and never the character: a panel
+        // control that writes into the story is the shape JAN-632's census was
+        // built to find, and that is the repair JAN-825 declined to take blind.
         //
         // **Baseline Grid and Max Consecutive Hyphens left this list on
         // JAN-825**, in the same card's second tranche. Both were built and
@@ -300,9 +317,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // added to complete the set the specification's Values cell names, so
         // the control reaches a model that can hold all four of its values
         // rather than two of them.
-        // JAN-825.
-        {QStringLiteral("paragraph"),
-         {QStringLiteral("Page Break Before"), QStringLiteral("Hyphenation Zone")}},
+        // JAN-825, JAN-969.
+        {QStringLiteral("paragraph"), {QStringLiteral("Hyphenation Zone")}},
     };
 
     // What `PanelCensus` relies on to tell a compound's parts from a control of
@@ -377,16 +393,16 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 196 claimed, so sixteen are not. Every one
-    // of the sixteen is named in `walked` above, which is where to read them.
+    // specified controls reached and 197 claimed, so fifteen are not. Every one
+    // of the fifteen is named in `walked` above, which is where to read them.
     //
-    // **One** of the sixteen is built and not driven — Images' Filter. It was
+    // **One** of the fifteen is built and not driven — Images' Filter. It was
     // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **fifteen are not built
+    // pair for being read as well as built. The other **fourteen are not built
     // at all**: Assets' Browse, three of Fonts' nine, six of Text Styles'
-    // twelve, three of Character's sixteen and two of Paragraph's twenty-two.
+    // twelve, three of Character's sixteen and one of Paragraph's twenty-two.
     //
-    // That fifteen-to-one is the census's finding, and it is not the one
+    // That fourteen-to-one is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
     // *behind* a control and never proves the control reaches it — which is
     // exactly what the context-row half found, 79 inert controls of that shape.
@@ -395,7 +411,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // kind of card.
     //
     // Sharper still, and the reason the last two panels' cards are worth
-    // reading: of the fifteen, at least two have everything *except* the
+    // reading: of the fourteen, at least two have everything *except* the
     // control. Character's Highlight is painted, inked, swapped and saved, and
     // its OpenType Features are applied to the font and round-trip. Those are
     // finished features with no way in from their own panel.
@@ -435,6 +451,10 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // unclaimed without touching what the specification asks for. JAN-825 moved
     // it the same way again, 193 to 194, for Paragraph's Justification, and
     // then 194 to 196 for its Baseline Grid and Max Consecutive Hyphens.
+    // JAN-969 moved it 196 to 197 for Paragraph's Page Break Before — the first
+    // of these repairs to need a new field rather than a new widget, so it is
+    // also the first where `claimed` moving is a change to the model and not
+    // only to the panel.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -443,7 +463,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 196);
+    QCOMPARE(claimed, 197);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }
