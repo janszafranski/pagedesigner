@@ -2719,6 +2719,11 @@ void MainWindow::buildStudio()
                         [this] { TextDialogs::bulletsAndNumbering(this, m_canvas); });
                 connect(m_paragraphPanel, &ParagraphPanel::tabsRequested, this,
                         [this] { TextDialogs::tabs(this, m_canvas); });
+                // The same call the Format menu's Baseline Grid… makes, and
+                // deliberately not a second copy of the dialog: §11.3's panel
+                // button was the only piece that was missing (JAN-825).
+                connect(m_paragraphPanel, &ParagraphPanel::baselineGridRequested, this,
+                        [this] { TextDialogs::baselineGrid(this, m_publication, m_undo); });
                 built = m_paragraphPanel;
             } else if (name == QLatin1String("Text Styles")) {
                 m_textStylesPanel = new TextStylesPanel(tabs);
