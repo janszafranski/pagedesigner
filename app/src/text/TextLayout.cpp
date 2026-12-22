@@ -425,6 +425,7 @@ private:
         int consecutiveHyphens = 0;
         QChar pendingBreak;
         int breakPage = -1;
+        int linePage = -1;
         int anchors = 0;
         int marks = 0;
         QHash<QString, int> counters;
@@ -509,6 +510,12 @@ private:
      *  frame or page loop to act on it. */
     QChar m_pendingBreak;
     int m_breakPage = -1;
+    /** The page the last line was placed on, or -1 before the first. A
+     *  paragraph that asks to start a page has nothing to do when the page it
+     *  arrives on is still empty — and, since a forced break leaves it on a
+     *  fresh page, this is also what stops it asking again and skipping every
+     *  page in the publication (JAN-969). */
+    int m_linePage = -1;
 
     // --- notes ------------------------------------------------------------
     /** One counter per numbering scope — `noteScopeKey()`'s answer. Bumped as
@@ -1283,6 +1290,7 @@ Flow::FlowState Flow::save(const FrameResult &frameResult) const
     state.consecutiveHyphens = m_consecutiveHyphens;
     state.pendingBreak = m_pendingBreak;
     state.breakPage = m_breakPage;
+    state.linePage = m_linePage;
     state.anchors = m_anchors.size();
     state.marks = m_marks.size();
     state.counters = m_noteCounters;
@@ -1302,6 +1310,7 @@ void Flow::restore(const FlowState &state, FrameResult &frameResult)
     m_consecutiveHyphens = state.consecutiveHyphens;
     m_pendingBreak = state.pendingBreak;
     m_breakPage = state.breakPage;
+    m_linePage = state.linePage;
     m_anchors.resize(qMin(state.anchors, m_anchors.size()));
     m_marks.resize(qMin(state.marks, m_marks.size()));
     m_noteCounters = state.counters;
@@ -1695,6 +1704,23 @@ void Flow::layoutColumn(const FrameBox &frame, int columnIndex, const QRectF &co
         const Paragraph &paragraph = m_story.paragraphs.at(m_para);
         const bool paragraphStart = m_unit == 0 && m_offset == 0;
 
+        // --- §11.3's page break before ---------------------
+        // The paragraph property, which is not the U+001D the Insert menu
+        // writes into the story. It asks for the same thing the character asks
+        // for, so it is raised as the same pending break and `run()` below
+        // satisfies it the same way — by skipping past every remaining frame on
+        // this page. A paragraph carrying both breaks once.
+        //
+        // Nothing to do when this page has no line on it yet: the paragraph
+        // already starts the page. That is also what makes this terminate —
+        // after the break the paragraph is tried again at the top of the next
+        // page, where the test is false and it lays (JAN-969).
+        if (paragraphStart && p.para.pageBreakBefore && m_linePage == frame.page) {
+            m_pendingBreak = pageBreak();
+            m_breakPage = frame.page;
+            break; // this column, and this frame, are finished
+        }
+
         // --- the gap above the paragraph -------------------
         double gap = 0;
         if (paragraphStart) {
@@ -1826,6 +1852,7 @@ void Flow::layoutColumn(const FrameBox &frame, int columnIndex, const QRectF &co
                 ++linesInColumn;
                 ++linesThisParagraph;
                 columnFirst = false;
+                m_linePage = frame.page;
                 m_consecutiveHyphens = line.hyphenated ? m_consecutiveHyphens + 1 : 0;
                 y = line.top + p.para.baselineStep(p.naturalHeight, p.dominantSize);
             }

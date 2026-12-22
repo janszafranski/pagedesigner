@@ -29,8 +29,8 @@ namespace Text {
 #define PARA_FIELDS(F)                                                                            \
     F(align) F(indentLeft) F(indentRight) F(indentFirst) F(spaceBefore) F(spaceAfter)             \
     F(lineSpacingMode) F(lineSpacing) F(keepWithNext) F(keepTogether) F(orphanLines)              \
-    F(widowLines) F(hyphenate) F(hyphenMinWord) F(hyphenMinPrefix) F(hyphenMinSuffix)             \
-    F(hyphenMaxConsecutive) F(lockToBaseline) F(suppressSpaceSameStyle)                           \
+    F(widowLines) F(pageBreakBefore) F(hyphenate) F(hyphenMinWord) F(hyphenMinPrefix)             \
+    F(hyphenMinSuffix) F(hyphenMaxConsecutive) F(lockToBaseline) F(suppressSpaceSameStyle)        \
     F(spaceBeforeAtFrameStart) F(combineSpacing) F(list) F(listLevel) F(tabs) F(defaultTabWidth)
 
 #define F_MERGE(f) if (over.f) r.f = over.f;
@@ -831,6 +831,7 @@ QJsonObject ParaFormat::toJson() const
     put(o, "keepTogether", keepTogether);
     put(o, "orphanLines", orphanLines);
     put(o, "widowLines", widowLines);
+    put(o, "pageBreakBefore", pageBreakBefore);
     put(o, "hyphenate", hyphenate);
     put(o, "hyphenMinWord", hyphenMinWord);
     put(o, "hyphenMinPrefix", hyphenMinPrefix);
@@ -862,6 +863,7 @@ ParaFormat ParaFormat::fromJson(const QJsonObject &o)
     take(o, "keepTogether", f.keepTogether);
     take(o, "orphanLines", f.orphanLines);
     take(o, "widowLines", f.widowLines);
+    take(o, "pageBreakBefore", f.pageBreakBefore);
     take(o, "hyphenate", f.hyphenate);
     take(o, "hyphenMinWord", f.hyphenMinWord);
     take(o, "hyphenMinPrefix", f.hyphenMinPrefix);

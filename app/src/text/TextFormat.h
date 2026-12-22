@@ -335,6 +335,16 @@ struct ParaFormat
      *  the fewest that may be carried over to the top of the next. */
     std::optional<int> orphanLines;
     std::optional<int> widowLines;
+    /** Start this paragraph on a new page (§11.3, `X5` p. 158).
+     *
+     *  Not the same thing as `Text::pageBreak()`, the U+001D the Insert menu
+     *  puts in the story: that character sits *between* two paragraphs and
+     *  moves when the text around it is edited, this belongs to the paragraph
+     *  and so survives into a text style, which is what the specification asks
+     *  for. The two cannot contradict one another — each asks for a break and
+     *  neither can forbid one — so the layout honours whichever it meets first
+     *  and a paragraph carrying both still breaks once (JAN-969). */
+    std::optional<bool> pageBreakBefore;
     std::optional<bool> hyphenate;
     std::optional<int> hyphenMinWord;
     std::optional<int> hyphenMinPrefix;
@@ -384,6 +394,7 @@ struct ResolvedPara
     bool keepTogether = false;
     int orphanLines = 2;
     int widowLines = 2;
+    bool pageBreakBefore = false;
     bool hyphenate = false;
     int hyphenMinWord = 5;
     int hyphenMinPrefix = 2;
