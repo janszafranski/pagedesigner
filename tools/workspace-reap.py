@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a closed card is still holding on disk, and — with `--retire` — its removal.
 
-    workspace-reap.py                     report every agent workspace root
+    workspace-reap.py                     report every root a card's tree lands in
     workspace-reap.py --markdown          a table for the board sweep
     workspace-reap.py --retire            snapshot, then remove what is closed
     workspace-reap.py --retire --dry-run  what `--retire` would do, and nothing
@@ -61,6 +61,43 @@ things follow, and they are the reason for the exit codes above:
     emptied it. That is the structural difference from a check whose green is
     the default.
 
+**A workspace root is not where most of it is.** JAN-961, measured 22 December
+2026, an hour after JAN-953 closed: the agent workspace roots came back
+`0.00G in 0 directories` and exit 0, and that sentence was true about the roots
+it read and false about the machine. `/home/jan/src` held 33 card-named
+directories and 8.3 GB, and `/var/tmp` held 110 and 15.4 GB — 143 directories
+and 23.6 GB, every one of them on a closed card, and all of it on `/dev/sda2`,
+the same filesystem and the same budget as `/home`. It was the same false green
+one directory up, so the roots below are three kinds and not one, and the
+difference between them is what the retain gate is for.
+
+Widening the roots is not "add a path", because the two new ones are not
+workspace roots and must not be read as if they were:
+
+  * **A workspace root holds nothing but card trees.** `~/src` and `/var/tmp`
+    hold card trees *among* standing furniture: the three canonical clones
+    `tools/land.sh` reads, a Serif corpus symlink two test suites read,
+    the machine-wide build lock every compile on this box takes, and — the one
+    that would be funny if it were not fatal — **JAN-953's own 46 snapshots,
+    the restore path for the sweep that created them**. `retained_always`
+    is the gate, it is checked before anything else, and it reports what it
+    held rather than skipping it silently, because a thing that is never
+    enumerated cannot be shown to have been refused.
+  * **The card is not at the start of the name there.** A workspace tree is
+    `jan949-pd`; a `~/src` tree is `pagedesigner-jan285-merge`, `jaca-jan787`,
+    `pd-jan825`. Anchoring the card pattern — which this file used to do, for
+    the stated reason that nothing should reach outside a workspace root — read
+    all 33 of them as "not a card's" and retained 8.3 GB as caution. The
+    pattern is unanchored now and the retain gate carries the weight the anchor
+    used to.
+  * **`/var/tmp` is where live runs put their TMPDIR.** A workspace tree is
+    touched by its own card and nothing else; `/var/tmp/jan947-inert-*` and
+    friends are scratch belonging to whatever is running now. Deleting a
+    running suite's TMPDIR is the failure the machine-capacity skill opens
+    with — a suite that fails in milliseconds, read for a day as a
+    regression — so `--min-age-hours` refuses a tree that anything wrote to
+    recently, over and above the cwd gate.
+
 `--floor` is why 0 exists at all, and it is the lesson bypass-sweep.py records
 about crying wolf: with a floor of zero this would report every night, because
 a card closes every night, and a report read every night is a report skimmed
@@ -93,6 +130,12 @@ card, which is the argument for mechanising them rather than the procedure:
   * Worktrees go with `git worktree remove`, so `git worktree list` stays
     honest; children are removed before the clone they are linked to, because
     the reverse order strands them.
+  * Anything `retained_always` names is refused whatever its card says, and a
+    symlink is never followed or removed: `~/src/graphicartist` points into
+    `.paperclip/instances/.../projects/` and `~/src/serif-linux` into
+    `~/Documents`, so following one leaves the root the sweep was given.
+  * Nothing written to in the last `--min-age-hours` is removed, because
+    `/var/tmp` is where a running suite's TMPDIR lives.
 
 Canonical-clone drift is reported here too, for the reason JAN-953 gives in
 its closing paragraph: `~/src/graphicartist` was 6 commits behind `origin/main`
@@ -159,15 +202,27 @@ CLOSED_STATUSES = frozenset({"done", "cancelled"})
 # must not be read as permission to delete.
 OPEN_STATUSES = frozenset({"backlog", "todo", "in_progress", "in_review", "blocked"})
 
-# `jan953-pd`, `jan-260-install`, `jan42-accept` -> JAN-953, JAN-260, JAN-42.
-# Anchored at the start: `pd-jan932` is a hand-made clone in ~/src, not an
-# agent workspace tree, and nothing here should reach outside its roots anyway.
-CARD_IN_NAME = re.compile(r"^jan-?(\d+)(?![0-9])", re.IGNORECASE)
-# The same, anywhere in a branch name: `jan726-control-hints`,
-# `jan366-install-main-plus-369`. A tree's directory and its checked-out branch
-# routinely name different cards, and the tree is only reclaimable when both
-# are closed — JAN-953's `jan683-pd` sat on `jan726-control-hints`.
-CARD_IN_BRANCH = re.compile(r"\bjan-?(\d+)(?![0-9])", re.IGNORECASE)
+# `jan953-pd`, `jan-260-install`, `jan42-accept`, `pagedesigner-jan285-merge`,
+# `jaca-jan787`, `pd-jan825` -> JAN-953, JAN-260, JAN-42, JAN-285, JAN-787,
+# JAN-825. Used on a directory name and on a branch name both.
+#
+# This was anchored at `^` until JAN-961, on the stated reasoning that
+# `pd-jan932` is a hand-made clone in ~/src rather than an agent workspace tree
+# and that nothing here should reach outside its roots. The second half of that
+# stopped being true the moment ~/src became a root, and the first half was
+# never a reason to misread the name: `~/src` and `/var/tmp` name a card's tree
+# `<repo>-jan<n>-<what>`, and anchoring read all 143 of them — 23.6 GB, every
+# one on a closed card — as "not a card's" and retained them as caution. What
+# the anchor was really protecting is standing furniture, and `retained_always`
+# protects that by name and by kind, which is the check that can be tested.
+CARD_IN_NAME = re.compile(r"\bjan-?(\d+)(?![0-9])", re.IGNORECASE)
+# The same pattern on a branch, where every match counts rather than the first:
+# `jan726-control-hints`, `jan366-install-main-plus-369`. A tree's directory and
+# its checked-out branch routinely name different cards, and the tree is only
+# reclaimable when both are closed — JAN-953's `jan683-pd` sat on
+# `jan726-control-hints`, and `/var/tmp/paperclip-jan504` sits on
+# `jan-509-ui-round2`.
+CARD_IN_BRANCH = CARD_IN_NAME
 
 # Where a repository's canonical clone lives: the one `tools/land.sh` uses and
 # the only one whose `origin/main` is worth checking a tree against. A tree
@@ -178,6 +233,30 @@ CANONICAL = {
     "graphicartist": Path("/home/jan/src/graphicartist"),
     "just-a-collection-of-apps": Path("/home/jan/src/just-a-collection-of-apps"),
 }
+
+# This tool's own output, and worktree-sweep.sh's and JAN-953's by-hand form of
+# it: `graphicartist-jan536-chrome-UNCOMMITTED-20261222T0806Z.untracked.tar.gz`,
+# `pagedesigner-jan260-install-UNLANDED-20261222T0806Z.bundle`,
+# `jan374-rescue-SCRATCH-20261222T0833Z.tar.gz`,
+# `desktop-manager-uncommitted-SNAPSHOT-20261205T0134Z.patch`.
+#
+# `--snapshot-dir` defaults to `~/src`, so every one of these carries a closed
+# card's number in a directory this now sweeps. They are the restore path for
+# the removals that created them, and the one class in the whole set that no
+# remote has a copy of. A reaper that reaped its own snapshots would be exactly
+# the hole JAN-961 was filed to stop, dug one layer deeper.
+SNAPSHOT_IN_NAME = re.compile(
+    r"-(UNCOMMITTED|UNLANDED|SCRATCH|SNAPSHOT|ORPHAN|ALLREFS|WORKTREE"
+    r"|THIN|SELFCONTAINED)-[^/]*\d{8}(T\d{4}Z)?")
+
+# Machine infrastructure that lives in /var/tmp because it has to live outside
+# every worktree. CLAUDE.md §"Three things that look like compliance and are
+# not" records why the build lock cannot be a per-worktree path: with one lock
+# per inode this box ran four concurrent `cmake --build` and eight `cc1plus`.
+# Removing the lock loses no data, it loses the serialisation — which is how
+# load 27 and a day of phantom test failures happened. `paperclip-build-tmp` is
+# the TMPDIR those builds share.
+INFRASTRUCTURE_NAMES = frozenset({"paperclip-build.lock", "paperclip-build-tmp"})
 
 # Text that is worth keeping out of a directory that is not a git repository.
 # Deliberately not "everything": the 79 such directories in JAN-953's sweep
@@ -262,12 +341,22 @@ def card_statuses(board_json: str = "") -> dict[str, str]:
 
 
 def workspace_roots(explicit: list[str]) -> list[Path]:
-    """The agent workspace roots to sweep.
+    """Every root a card's build tree lands in on this machine.
 
-    One per agent, `instances/<instance>/workspaces/<agentId>/`. Globbed rather
-    than taken from PAPERCLIP_* because the sprawl is not confined to the agent
-    running the sweep: on 22 December 2026 a second agent's root held 3.3 GB,
-    and a reaper that can only see its own would have reported that as clean.
+    The agent workspace roots, one per agent,
+    `instances/<instance>/workspaces/<agentId>/`. Globbed rather than taken
+    from PAPERCLIP_* because the sprawl is not confined to the agent running
+    the sweep: on 22 December 2026 a second agent's root held 3.3 GB, and a
+    reaper that can only see its own would have reported that as clean.
+
+    And `~/src` and `/var/tmp`, which are where the rest of it is (JAN-961) and
+    which are not workspace roots: they hold a card's trees among standing
+    furniture, so see `retained_always`. Both are on `/dev/sda2` here, the same
+    filesystem and the same 146 GB as `/home` — `/var/tmp` being conventionally
+    "temporary" buys no separate budget.
+
+    A root that should exist and does not is a ReapError and never an empty
+    root, for the reason the whole file gives: unread is not clean.
     """
     if explicit:
         roots = [Path(p).resolve() for p in explicit]
@@ -282,7 +371,44 @@ def workspace_roots(explicit: list[str]) -> list[Path]:
     roots = sorted(p.resolve() for p in base.glob(pattern) if p.is_dir())
     if not roots:
         raise ReapError(f"no workspace root matched {base}/{pattern}")
+    for extra in (real_home() / "src", Path("/var/tmp")):
+        if not extra.is_dir():
+            raise ReapError(f"{extra} does not exist; a root of the sweep is missing")
+        if extra.resolve() not in roots:
+            roots.append(extra.resolve())
     return roots
+
+
+def retained_always(entry: Path) -> str:
+    """Why this entry is never a card's to reclaim, or "" if it is ordinary.
+
+    Checked before the card is even looked up, and reported rather than
+    skipped: an entry that is never enumerated cannot be shown to have been
+    refused, and "the snapshots are safe because the loop ignores files" is a
+    property no test can hold down. Each clause is one of the four kinds of
+    standing furniture that `~/src` and `/var/tmp` hold and a workspace root
+    does not.
+    """
+    if entry.resolve() in {p.resolve() for p in CANONICAL.values() if p.is_dir()}:
+        # Reconciled with CANONICAL rather than listed a second time: these are
+        # already the paths `landed()` and `canonical_drift()` resolve every
+        # tree against, and two lists would be two things to keep in step.
+        # Resolved, and checked before the symlink clause, because
+        # `~/src/graphicartist` is both — it is a symlink into
+        # `.paperclip/.../projects/` — and "a canonical clone tools/land.sh
+        # reads" is the more useful of the two true answers.
+        return "a canonical clone that tools/land.sh reads"
+    if entry.is_symlink():
+        # Reclaims nothing, and following it leaves the root. `~/src/serif-linux`
+        # points at `~/Documents/Development/serif-linux`, the Serif corpus
+        # `tst_ppp` and `tst_ppack` read and that is in no repository here
+        # (CLAUDE.md, JAN-838).
+        return f"a symlink to {os.readlink(entry)}"
+    if SNAPSHOT_IN_NAME.search(entry.name):
+        return "a snapshot: the restore path for an earlier removal"
+    if entry.name in INFRASTRUCTURE_NAMES:
+        return "machine build infrastructure (CLAUDE.md: it lives outside every worktree)"
+    return ""
 
 
 def classify(tree: Path) -> tuple[str, Path | None]:
@@ -346,6 +472,29 @@ def live_cwds() -> set[Path]:
     return out
 
 
+def touched_since(tree: Path, cutoff: float) -> str:
+    """The first file under `tree` written since `cutoff`, or "".
+
+    The gate the cwd check does not cover, and the one that `/var/tmp` makes
+    necessary (JAN-961). A workspace tree is touched by its own card and
+    nothing else. `/var/tmp` is where a run puts its TMPDIR, so a tree there
+    can belong to a closed card, have no process standing *in* it, and still be
+    written to by a suite that is running now — and the machine-capacity skill
+    opens with what that looks like afterwards: a suite that fails in
+    milliseconds, read for a day as a regression.
+
+    The directory's own mtime is not the question: it changes when an entry is
+    added or removed at the top level and not when a file three levels down is
+    written. `find -newermt -print -quit` stops at the first hit, so this is
+    cheap when something is live and costs one stat walk — the same walk `du`
+    has already done — when nothing is.
+    """
+    proc = subprocess.run(
+        ["find", str(tree), "-newermt", f"@{int(cutoff)}", "-print", "-quit"],
+        capture_output=True, text=True, timeout=1800)
+    return proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""
+
+
 # --- rows ------------------------------------------------------------------
 
 
@@ -353,10 +502,28 @@ def survey(roots, statuses, measure=True) -> list[dict]:
     rows = []
     for root in roots:
         try:
-            children = sorted(p for p in root.iterdir() if p.is_dir())
+            children = sorted(root.iterdir())
         except OSError as exc:
             raise ReapError(f"{root} could not be listed: {exc}") from exc
         for tree in children:
+            why = retained_always(tree)
+            if why:
+                rows.append({
+                    "path": str(tree), "name": tree.name, "root": str(root),
+                    "kind": "retained", "gitdir": "", "repo": "", "branch": "",
+                    "head": "", "dirty": 0, "cards": {},
+                    "verdict": "retained-always", "why_retained": why,
+                    "bytes": disk_bytes(tree) if measure and tree.is_dir() else 0,
+                })
+                continue
+            # Only a directory is ever a candidate. `~/src` and `/var/tmp` hold
+            # thousands of card-named log and json files beside the trees —
+            # `jan452-shoot.log`, `jan309-openapi.json` — and a reaper that
+            # read a file as a card's tree would delete evidence to reclaim
+            # kilobytes. The retain gate above runs on files precisely so the
+            # snapshots are seen and named before this drops the rest.
+            if not tree.is_dir():
+                continue
             kind, gitdir = classify(tree)
             branch = head = repo = ""
             dirty = 0
@@ -383,7 +550,7 @@ def survey(roots, statuses, measure=True) -> list[dict]:
             # because they are how a tree that is somebody's current work gets
             # noticed — JAN-953's `jan683-pd` sat on `jan726-control-hints`,
             # and had JAN-726 still been open that tree had to survive.
-            name_match = CARD_IN_NAME.match(tree.name)
+            name_match = CARD_IN_NAME.search(tree.name)
             owner = f"JAN-{int(name_match.group(1))}" if name_match else ""
             cards = [owner] if owner else []
             for found in CARD_IN_BRANCH.finditer(branch):
@@ -598,22 +765,37 @@ def removal_order(rows) -> list[dict]:
     ))
 
 
-def retire(rows, snapshot_dir: Path, dry_run=False) -> tuple[list[dict], list[dict]]:
+def retire(rows, snapshot_dir: Path, dry_run=False,
+           min_age_hours: float = 2.0) -> tuple[list[dict], list[dict]]:
     """Remove the closed trees that pass every gate. Returns (done, refused)."""
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%MZ", time.gmtime())
     live = live_cwds()
+    cutoff = time.time() - min_age_hours * 3600
     done, refused = [], []
 
     for row in removal_order(rows):
         tree = Path(row["path"])
+        if row["verdict"] == "not-a-card":
+            # Never a candidate, and there are hundreds of them in /var/tmp.
+            # Listing each as a refusal would bury the refusals that mean
+            # something under a page of directories nobody asked about.
+            continue
         if row["verdict"] != "closed":
-            refused.append({**row, "why": f"card is {row['verdict']}"})
+            why = (f"retained always: {row['why_retained']}"
+                   if row["verdict"] == "retained-always"
+                   else f"card is {row['verdict']}")
+            refused.append({**row, "why": why})
             continue
         inside = sorted(str(c) for c in live
                         if c == tree or tree in c.parents)
         if inside:
             refused.append({**row, "why": f"a running process is in it ({len(inside)})"})
+            continue
+        fresh = touched_since(tree, cutoff) if min_age_hours > 0 else ""
+        if fresh:
+            refused.append({**row, "why": f"written to in the last {min_age_hours:g}h "
+                                          f"({Path(fresh).name})"})
             continue
 
         try:
@@ -645,9 +827,18 @@ def retire(rows, snapshot_dir: Path, dry_run=False) -> tuple[list[dict], list[di
         done.append({**row, "how": how, "snapshots": written})
 
     if not dry_run:
-        for canon in CANONICAL.values():
-            if canon.is_dir():
-                subprocess.run(["git", "-C", str(canon), "worktree", "prune"],
+        # Every repository a worktree was removed from, not just the canonical
+        # three. JAN-961: `/var/tmp/paperclip-jan504` is a linked worktree of a
+        # pagedesigner checkout under `.paperclip/instances/.../projects/`, not
+        # of `~/src/pagedesigner`, so pruning only CANONICAL leaves its
+        # registration behind — the "registered, but gone" state
+        # tools/worktree-sweep.sh exists to report.
+        parents = {canon for canon in CANONICAL.values() if canon.is_dir()}
+        parents |= {Path(r["gitdir"].split("/.git/worktrees/")[0])
+                    for r in done if r["kind"] == "worktree" and r["gitdir"]}
+        for parent in sorted(parents):
+            if parent.is_dir():
+                subprocess.run(["git", "-C", str(parent), "worktree", "prune"],
                                capture_output=True, timeout=300)
     return done, refused
 
@@ -679,6 +870,7 @@ def summarise(rows, drift, fs, floor, budget, full) -> dict:
         "open": len(by.get("open", [])),
         "unresolved": by.get("unresolved", []),
         "not_a_card": len(by.get("not-a-card", [])),
+        "retained_always": by.get("retained-always", []),
         "attention": attention,
         "over_budget": reclaimable >= budget,
         "over_floor": reclaimable >= floor,
@@ -688,17 +880,36 @@ def summarise(rows, drift, fs, floor, budget, full) -> dict:
 
 
 def as_text(rows, s, fs, drift, retired, refused, floor, budget, full) -> str:
-    out = [f"# workspace-reap — {len(rows)} director"
+    out = [f"# workspace-reap — {len(rows)} entr"
            f"{'y' if len(rows) == 1 else 'ies'} across "
-           f"{len({r['root'] for r in rows})} workspace root(s)", ""]
+           f"{len({r['root'] for r in rows})} root(s)", ""]
+    for root in sorted({r["root"] for r in rows}):
+        out.append(f"  root  {root}")
+    out.append("")
     out.append(f"  {fs['path']}  {gib(fs['used'])} used of {gib(fs['total'])}, "
                f"{gib(fs['free'])} free ({fs['percent']}%)")
     out.append(f"  closed cards hold {gib(s['reclaimable'])} in {s['closed']} "
                f"director{'y' if s['closed'] == 1 else 'ies'}  "
                f"(floor {gib(floor)}, budget {gib(budget)}, full {full}%)")
     out.append(f"  retained: {s['open']} on open cards, {s['not_a_card']} not a "
-               f"card's, {len(s['unresolved'])} unresolved")
+               f"card's, {len(s['retained_always'])} retained always, "
+               f"{len(s['unresolved'])} unresolved")
     out.append("")
+
+    if s["retained_always"]:
+        out.append("## Retained always — never a card's to reclaim, whatever its card says")
+        out.append("")
+        by_reason = {}
+        for r in s["retained_always"]:
+            by_reason.setdefault(r["why_retained"], []).append(r)
+        for reason, group in sorted(by_reason.items()):
+            held = sum(r["bytes"] for r in group)
+            out.append(f"  {len(group):>3}  {gib(held):>8}  {reason}")
+            for r in sorted(group, key=lambda r: -r["bytes"])[:3]:
+                out.append(f"              {r['path']}")
+            if len(group) > 3:
+                out.append(f"              ... and {len(group) - 3} more")
+        out.append("")
 
     biggest = sorted((r for r in rows if r["verdict"] == "closed"),
                      key=lambda r: -r["bytes"])[:15]
@@ -770,8 +981,21 @@ def as_text(rows, s, fs, drift, retired, refused, floor, budget, full) -> str:
     if refused:
         out.append(f"## Not retired — {len(refused)}")
         out.append("")
-        for r in refused:
+        # A gate that fired outranks a card that is simply still open: the
+        # first is a thing to read, the second is the ordinary state of most of
+        # the board, and the retained-always set has a section of its own
+        # above. `--json` carries all three, which is where the test reads
+        # them.
+        gated = [r for r in refused
+                 if not r["why"].startswith(("card is ", "retained always: "))]
+        plain = [r for r in refused if r["why"].startswith("card is ")]
+        held = len(refused) - len(gated) - len(plain)
+        for r in gated + plain[:20]:
             out.append(f"  {r['name']:<26} {r['why']}")
+        if len(plain) > 20:
+            out.append(f"  ... and {len(plain) - 20} more whose card is not closed")
+        if held:
+            out.append(f"  ... and {held} retained always, named above")
         out.append("")
     return "\n".join(out)
 
@@ -816,10 +1040,18 @@ def as_markdown(rows, s, fs, retired, refused, floor, budget, full) -> str:
                    f"Retired **{len(retired)}** directories, "
                    f"**{gib(sum(r['bytes'] for r in retired))}** reclaimed.")
         out.append("")
+    if s["retained_always"]:
+        out.append(f"**{len(s['retained_always'])} entries are retained always** "
+                   "— the canonical clones, the snapshots of earlier removals, "
+                   "the machine build lock, and symlinks out of the root.")
+        out.append("")
     if refused:
-        out.append(f"Left alone: "
-                   + ", ".join(f"`{r['name']}` ({r['why']})" for r in refused[:10])
-                   + ".")
+        gated = [r for r in refused
+                 if not r["why"].startswith(("card is ", "retained always: "))]
+        if gated:
+            out.append("Left alone: "
+                       + ", ".join(f"`{r['name']}` ({r['why']})" for r in gated[:10])
+                       + ".")
     return "\n".join(out)
 
 
@@ -829,7 +1061,11 @@ def as_markdown(rows, s, fs, retired, refused, floor, budget, full) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", action="append", default=[],
-                    help="a workspace root to sweep (default: every agent's)")
+                    help="a root to sweep, replacing the defaults (every "
+                         "agent's workspace, ~/src and /var/tmp)")
+    ap.add_argument("--min-age-hours", type=float, default=2.0, metavar="HOURS",
+                    help="with --retire: refuse a tree written to this "
+                         "recently (0 disables the gate)")
     ap.add_argument("--retire", action="store_true",
                     help="snapshot and remove the directories of closed cards")
     ap.add_argument("--dry-run", action="store_true",
@@ -894,7 +1130,8 @@ def main() -> int:
     retired, refused = ([], [])
     if args.retire:
         try:
-            retired, refused = retire(rows, Path(args.snapshot_dir), args.dry_run)
+            retired, refused = retire(rows, Path(args.snapshot_dir), args.dry_run,
+                                      args.min_age_hours)
         except ReapError as exc:
             print(f"workspace-reap: {exc}", file=sys.stderr)
             return 2
@@ -907,10 +1144,16 @@ def main() -> int:
     s = summarise(rows, drift, fs, floor, budget, args.full)
 
     if args.json:
+        # The three list-valued keys are dropped from `summary` because their
+        # rows are already in `rows`, verbatim and with the verdict on them;
+        # repeating them doubles the output of a daily run for nothing.
+        summary = {k: v for k, v in s.items()
+                   if k not in ("unresolved", "attention", "drift",
+                                "retained_always")}
+        summary["retained_always"] = len(s["retained_always"])
         json.dump({"filesystem": fs, "rows": rows, "drift": drift,
                    "retired": retired, "refused": refused, "pulled": pulled,
-                   "summary": {k: v for k, v in s.items()
-                               if k not in ("unresolved", "attention", "drift")}},
+                   "summary": summary},
                   sys.stdout, indent=2, default=str)
         print()
     elif args.markdown:

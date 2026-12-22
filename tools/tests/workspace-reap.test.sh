@@ -23,6 +23,15 @@
 #     tools/report-install-drift.sh again — exit 0 through eleven cards while
 #     the drift it was named for was present throughout.
 #
+# JAN-961 added `~/src` and `/var/tmp` to the roots, where a card's tree sits
+# among standing furniture rather than alone, and the last section below is that
+# card's cases. The one that matters most is the first of them: `--snapshot-dir`
+# defaults to `~/src`, so **the reaper now writes its snapshots into a directory
+# it sweeps**, and those snapshots carry the closed card's number. A pass that
+# reaped them would delete the restore path for the removals that created
+# them — the mistake this widening is most likely to cause, so it is tested as
+# the reaper's own output surviving a second pass rather than as a regex.
+#
 # The destructive half cannot be exercised against the real board or the real
 # workspace roots: doing so would delete real work to prove it can. So every
 # case below runs against throwaway repositories in a temp directory, with
@@ -109,6 +118,13 @@ JSON
 
 # Every case needs both the output and the exit status, and `set -e` must not
 # eat a deliberately non-zero one. `reap` leaves them in $out and $st.
+#
+# `--min-age-hours 0` is passed by every `--retire` case except the two that
+# test the gate itself. Every fixture here is made seconds before it is swept,
+# so the default two-hour gate — which exists because `/var/tmp` is where a
+# running suite puts its TMPDIR — refuses all of them, and the cases that then
+# fail are the removal cases, which is the gate working and not the removal
+# broken. Saying it once here is clearer than back-dating twenty mtimes.
 out='' st=0
 reap() {
     set +e
@@ -183,7 +199,7 @@ cat >"$board" <<'JSON'
 {"JAN-100": "in_progress", "JAN-200": "in_progress", "JAN-300": "in_progress",
  "JAN-400": "in_progress"}
 JSON
-reap --retire --floor 0 --budget 999999
+reap --retire --min-age-hours 0 --floor 0 --budget 999999
 if [ -d "$root/jan900-missing" ] && [ "$st" -eq 2 ]; then
     ok '--retire leaves an unresolved card alone and still exits 2'
 else
@@ -248,7 +264,7 @@ mkdir -p "$snaps"
 ( cd "$root/jan300-shots" && exec sleep 60 ) & guard=$!
 sleep 0.5
 
-reap --retire --snapshot-dir "$snaps" --floor 0 --budget 999999
+reap --retire --min-age-hours 0 --snapshot-dir "$snaps" --floor 0 --budget 999999
 retire_out="$out"
 kill "$guard" 2>/dev/null || true; wait "$guard" 2>/dev/null || true
 
@@ -335,7 +351,7 @@ rm -rf "$root/jan100-pd" "$root/jan200-ga" 2>/dev/null || true
 cat >"$board" <<'JSON'
 {"JAN-300": "done", "JAN-400": "in_progress"}
 JSON
-reap --retire --snapshot-dir "$snaps" --floor 0 --budget 999999
+reap --retire --min-age-hours 0 --snapshot-dir "$snaps" --floor 0 --budget 999999
 scratch="$(ls "$snaps" | grep -m1 'jan300-shots-SCRATCH-.*\.tar\.gz')"
 if [ -n "$scratch" ] && tar -tzf "$snaps/$scratch" | grep -qx 'shoot.sh'; then
     if tar -tzf "$snaps/$scratch" | grep -q 'mocs_compilation.cpp\|app\.o'; then
@@ -357,13 +373,202 @@ cat >"$board" <<'JSON'
 {"JAN-400": "in_progress", "JAN-500": "done"}
 JSON
 before="$(ls "$root" | sort | tr '\n' ' ')"
-reap --retire --dry-run --snapshot-dir "$snaps" --floor 0 --budget 999999
+reap --retire --dry-run --min-age-hours 0 --snapshot-dir "$snaps" --floor 0 --budget 999999
 after="$(ls "$root" | sort | tr '\n' ' ')"
 if [ "$before" = "$after" ] && printf '%s' "$out" | grep -q 'would remove'; then
     ok '--dry-run says what it would remove and removes none of it'
 else
     bad '--dry-run removes nothing' "before=[$before] after=[$after]"
 fi
+
+# --- JAN-961: a root that holds standing furniture as well as card trees ----
+
+# A second root, laid out the way `~/src` actually is: card trees whose name
+# carries the card *in the middle*, a canonical clone, a symlink out, and — the
+# one that matters — the snapshot directory itself.
+src="$tmp/src"
+mkdir -p "$src"
+# The canonical clone. It has to be named after the *repository* the trees
+# below resolve to — `origin`, from the bare repo's basename — or their heads
+# come back "landing-unknown", get bundled against an `origin/main` they are
+# already on, and `git bundle` refuses an empty bundle: a refusal that reads
+# like the retain gate and is nothing of the kind.
+"$GIT" clone -q "$origin" "$src/origin"
+#
+# Three closed trees between them produce all three snapshot kinds, so the
+# second pass has one of each to refuse rather than one of one:
+#   dirty           -> .tracked.patch, .porcelain, .untracked.tar.gz
+#   local commit    -> -UNLANDED-<stamp>.bundle
+#   not git at all  -> -SCRATCH-<stamp>.tar.gz
+"$GIT" clone -q "$origin" "$src/pagedesigner-jan600-merge"
+printf 'int a; int dirty;\n' >"$src/pagedesigner-jan600-merge/a.cpp"
+printf 'scratch\n' >"$src/pagedesigner-jan600-merge/untracked.txt"
+"$GIT" clone -q "$origin" "$src/ga-jan600-rebase"
+printf 'int b;\n' >"$src/ga-jan600-rebase/b.cpp"
+"$GIT" -C "$src/ga-jan600-rebase" add -A
+"$GIT" -C "$src/ga-jan600-rebase" commit -q -m 'never pushed, from ~/src'
+mkdir -p "$src/jaca-jan600"; printf 'x\n' >"$src/jaca-jan600/x.txt"
+mkdir -p "$src/outside"; printf 'his\n' >"$src/outside/corpus.txt"
+ln -s "$src/outside" "$src/jan600-link"          # a closed card's name on a symlink
+printf 'live\n' >"$src/jan700-open-tree-marker"
+
+cat >"$board" <<'JSON'
+{"JAN-600": "done", "JAN-700": "in_progress"}
+JSON
+
+# `--snapshot-dir "$src"` is the real default's shape: snapshots land in a
+# directory the sweep reads.
+srcreap() {
+    set +e
+    out="$(python3 "$script" --root "$src" --board-json "$board" \
+             --canonical "origin=$src/origin" --filesystem "$tmp" \
+             --snapshot-dir "$src" "$@" 2>&1)"
+    st=$?
+    set -e
+}
+
+verdict_of() { # $1 = name; reads a --json run on stdin
+    python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["rows"]
+for r in rows:
+    if r["name"] == sys.argv[1]:
+        print(r["verdict"]); break
+else:
+    print("MISSING")
+' "$1"
+}
+
+srcreap --json --floor 0 --budget 999999
+seen="$out"
+
+# The regression this card is about: anchoring the card pattern at `^` read all
+# 143 of these — 23.6 GB on closed cards — as "not a card's".
+got="$(printf '%s' "$seen" | verdict_of pagedesigner-jan600-merge)"
+[ "$got" = closed ] && ok 'a card in the middle of the name is still the card'"'"'s tree' \
+                    || bad 'a card in the middle of the name is the card'"'"'s tree' "verdict: $got"
+
+# The canonical clone is retained by the same map `landed()` resolves against,
+# not by a second list — and its name carries a closed card here precisely so
+# the retain is doing the work rather than "not-a-card" doing it by accident.
+got="$(printf '%s' "$seen" | verdict_of origin)"
+[ "$got" = retained-always ] && ok 'a canonical clone inside a swept root is retained always' \
+                             || bad 'a canonical clone is retained always' "verdict: $got"
+
+got="$(printf '%s' "$seen" | verdict_of jan600-link)"
+[ "$got" = retained-always ] && ok 'a symlink is retained always, not followed' \
+                             || bad 'a symlink is retained always' "verdict: $got"
+
+# Now the one the card names: retire for real, then sweep again. The second
+# pass sees the snapshots the first pass wrote, under a closed card's number,
+# in a root it reads — and must refuse every one of them.
+srcreap --retire --min-age-hours 0 --floor 0 --budget 999999
+[ ! -d "$src/pagedesigner-jan600-merge" ] && ok '--retire removes a closed card'"'"'s tree in ~/src' \
+    || bad '--retire removes a closed card'"'"'s tree in ~/src' 'still there'
+[ -d "$src/origin" ] && ok '...and leaves the canonical clone standing' \
+                   || bad 'the canonical clone survives --retire' 'it was removed'
+if [ -L "$src/jan600-link" ] && [ -f "$src/outside/corpus.txt" ]; then
+    ok '...and neither removes the symlink nor reaches through it'
+else
+    bad 'the symlink and its target survive' "link: $([ -L "$src/jan600-link" ] && echo yes || echo gone)"
+fi
+
+written="$(ls "$src" | grep -c 'UNCOMMITTED\|UNLANDED\|SCRATCH' || true)"
+kinds_written=0
+for kind in UNCOMMITTED UNLANDED SCRATCH; do
+    ls "$src" | grep -q "$kind" && kinds_written=$((kinds_written + 1))
+done
+if [ "$kinds_written" -eq 3 ]; then
+    ok "...and wrote $written snapshots of all three kinds into the root it sweeps"
+else
+    bad 'the first pass wrote all three snapshot kinds into the swept root' \
+        "$(ls "$src" | tr '\n' ' ')"
+fi
+
+srcreap --json --retire --min-age-hours 0 --floor 0 --budget 999999
+# **Seen** and **refused**, and the pair is the assertion — neither half is
+# worth much alone. "Still on disk afterwards" passes just as well when the
+# enumeration never looked at a file in the first place, which is safety by
+# accident and holds only until somebody has a reason to enumerate files. So
+# this reads both the row (seen, and verdicted) and the refusal (refused, with
+# a reason), and the survival check below is the third leg.
+held="$(printf '%s' "$out" | python3 -c '
+import json, sys
+doc = json.load(sys.stdin)
+kinds = ("UNCOMMITTED", "UNLANDED", "SCRATCH")
+mine = lambda rs: [r for r in rs if any(k in r["name"] for k in kinds)]
+seen = mine(doc["rows"])
+gone = mine(doc["retired"])
+held = [r for r in mine(doc["refused"]) if "retained always" in r["why"]]
+print(len(seen), len([r for r in seen if r["verdict"] == "retained-always"]),
+      len(held), len(gone))')"
+set -- $held
+if [ "$1" -gt 0 ] && [ "$1" = "$2" ] && [ "$1" = "$3" ] && [ "$4" = 0 ]; then
+    ok "the reaper's own snapshots are seen ($1), verdicted and refused by name"
+else
+    bad 'the snapshots are seen and refused by name' \
+        "seen=$1 verdicted=$2 refused=$3 retired=$4"
+fi
+# And the plain question, after a pass that was told to retire everything closed.
+still="$(ls "$src" | grep -c 'UNCOMMITTED\|UNLANDED\|SCRATCH' || true)"
+[ "$still" = "$written" ] && ok "...and all $written survive a --retire pass over the directory holding them" \
+    || bad 'the snapshots survive --retire' "wrote $written, $still left"
+
+# --- JAN-961: /var/tmp is where a running suite puts its TMPDIR -------------
+
+mkdir -p "$src/jan600-fresh"; printf 'x\n' >"$src/jan600-fresh/x.txt"
+srcreap --retire --floor 0 --budget 999999
+if [ -d "$src/jan600-fresh" ] && printf '%s' "$out" | grep -q 'written to in the last'; then
+    ok 'a closed tree written to minutes ago is refused, and says so'
+else
+    bad 'a freshly written tree is refused' "present: $([ -d "$src/jan600-fresh" ] && echo yes || echo no)"
+fi
+srcreap --retire --min-age-hours 0 --floor 0 --budget 999999
+[ ! -d "$src/jan600-fresh" ] && ok '...and goes once the gate is lifted' \
+                             || bad 'the age gate is the only thing holding it' 'still there'
+
+# --- JAN-961: the roots are the default, so the routine needs no new step ---
+
+# `--root` is the diagnostic seam every case above uses, so nothing above can
+# tell whether the daily run reads the two new roots at all. This asks the
+# resolver directly, against a fake home: the routine runs `workspace-reap.py`
+# with no arguments, and a second entry point is the thing JAN-961 asked for
+# there not to be.
+fake="$tmp/home"
+mkdir -p "$fake/.paperclip/instances/default/workspaces/agent-a" "$fake/src"
+roots="$(HOME="$fake" python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("reap", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(" ".join(str(p) for p in m.workspace_roots([])))
+' "$script")"
+case "$roots" in
+    *"$fake/.paperclip/instances/default/workspaces/agent-a"*)
+        case "$roots" in
+            *"$fake/src"*/var/tmp*|*/var/tmp*"$fake/src"*)
+                ok 'the default roots are every agent workspace, ~/src and /var/tmp' ;;
+            *) bad 'the default roots include ~/src and /var/tmp' "got: $roots" ;;
+        esac ;;
+    *) bad 'the default roots include every agent workspace' "got: $roots" ;;
+esac
+
+# And a root that should be there and is not is exit 2, never an empty root —
+# the rule the rest of this file is about, applied to the new roots.
+rmdir "$fake/src"
+set +e
+missing="$(HOME="$fake" python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("reap", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+try:
+    m.workspace_roots([])
+except m.ReapError as exc:
+    print("ReapError:", exc)
+' "$script" 2>&1)"
+set -e
+printf '%s' "$missing" | grep -q 'ReapError:.*src does not exist' \
+    && ok 'a missing ~/src is a refusal, not an empty root' \
+    || bad 'a missing ~/src is a refusal' "got: $missing"
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
