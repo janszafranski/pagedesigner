@@ -462,9 +462,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // two until JAN-805 connected Colour's Model, which was the worse of the
     // pair for being read as well as built. The other **eight are not built
     // at all**: Assets' Browse, six of Text Styles' twelve and Character's No
-    // Break. Paragraph is off this list entirely as of JAN-970 — all
-    // twenty-two of its controls are reached — Fonts as of JAN-822, all nine
-    // of its, and Character is down to its last as of JAN-824.
+    // Break. Paragraph came off this list entirely on JAN-970, all twenty-two
+    // of its controls reached, and Fonts on JAN-822, all nine of its;
+    // Character is down to its last as of JAN-824.
     //
     // That eight-to-one is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
