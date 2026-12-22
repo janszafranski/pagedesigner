@@ -106,7 +106,7 @@ name: Hints
 #     measurement of the fonts. The `-E` list below says why, at length, and
 #     what it costs.
 #
-#   * `tst_window` ran six cases out of 199 (JAN-915). The job's `name:` is the
+#   * `tst_window` ran six cases out of 200 (JAN-915). The job's `name:` is the
 #     required context, so the gate was green whenever those six were, whatever
 #     the rest of the tree did -- and JAN-868 measured three tests red on clean
 #     `origin/main` while every `Hints` run over that period reported success.
@@ -152,8 +152,8 @@ name: Hints
 #       that is the `git status` step's question.
 #
 # Covered as well, since 21 December, and the larger half of what this job now
-# is: the whole of `tst_window` (199 cases in 113 row groups, one skipped by
-# name) and every other registered test bar the nine below. Both measured to be
+# is: the whole of `tst_window` (200 cases in 114 row groups, none skipped by
+# name since JAN-918) and every other registered test bar the nine below. Both measured to be
 # answerable here rather than assumed to be -- and both nearly free, because
 # compiling `pagedesigner-core` is the whole of the cost and was already being
 # paid.
@@ -194,13 +194,17 @@ name: Hints
 #     docs/UI-SPEC.md §2 edit committed without the guide regenerated (JAN-804)
 #     changes `manual.html`. The byte-exact PDF half stays with `ctest` on Jan's
 #     box, which is the only machine that can answer it.
-#   * `tst_window::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading`, via
-#     `-skip`. One case of 199, and the only one of the six that survived
-#     installing the fonts: it asserts that a template preview does not overlap
-#     its caption, and the caption's height is a line count, which is a font
-#     metric. Measured: 84px tall with only DejaVu on the runner, 85px with Noto
-#     beside it, neither matching Jan's box. JAN-918 carries the underlying
-#     question of whether a caption one line taller *should* overlap.
+#   * Nothing in `tst_window`, as of JAN-918. This list carried
+#     `hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading` via `-skip` -- one case
+#     of 200, and the only one of the six that survived installing the fonts --
+#     on the reading that the caption's height is a line count and so a font
+#     metric the runner cannot be expected to match (84px with DejaVu alone,
+#     85px with Noto beside it, neither matching Jan's box). **It was a real
+#     fault and not a font difference**: the preview carried a hard 300px height
+#     floor in a column that had 292px to give, so the path was drawn through
+#     the picture wherever the caption needed a third line, and the runner's
+#     fonts only found it first. The floor is gone and the case is answerable
+#     anywhere; `-skip` went with it.
 #
 # What is deliberately *not* on that list any more: the other 20 row groups and
 # the twelve model tests. The claim that they were "not all answerable on a
@@ -403,7 +407,7 @@ jobs:
         # without anybody remembering to add it, and taking one out of this gate
         # is a deletion from the line below with a reason in the header beside
         # it. That polarity is the whole of JAN-915 -- the gate was green over
-        # six named cases of 199 while three suites were red on `main`, and it
+        # six named cases of 200 while three suites were red on `main`, and it
         # was not failing to notice, it was never looking.
         #
         # `tst_window` is excluded here and run in the step after this one,
@@ -419,28 +423,31 @@ jobs:
           ctest --test-dir build --output-on-failure \
                 -E '^(tst_window|tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated)$'
 
-      - name: The running window, all 199 cases bar one
+      - name: The running window, all 200 cases
         env:
           QT_QPA_PLATFORM: offscreen
           QT_LOGGING_RULES: qt.qpa.*=false
           JUSTA_THEME_FILE: ${{ github.workspace }}/build/suite-theme/ci-window.json
-        # The whole suite, not six cases of it, and run as the binary rather
-        # than through `ctest` only because `-skip` is the suite's own option and
-        # `ctest` has nowhere to put it.
+        # The whole suite, not six cases of it, and **no `-skip`** since JAN-918
+        # took the last excluded case back.
         #
-        # The one name below is measured and not assumed -- see the header. The
-        # binary prints its own census on the way out, `199 cases in 113 row
-        # groups; 113 groups run, 1 skipped by name, N failures`, so a run that
-        # stopped early or skipped more than it was told to says so in the log
-        # rather than in its exit code. And `-skip` takes a case name the same
-        # way a selector does: when this case is renamed, the suite exits 1
-        # saying no row group has it, instead of quietly running it again.
+        # Still the binary rather than `ctest -R tst_window`, and the reason is
+        # no longer `-skip`: the binary prints its own census on the way out,
+        # `200 cases in 114 row groups; 114 groups run, 0 skipped by name, N
+        # failures`, so a run that stopped early or quietly shrank says so in
+        # the log of a *green* run -- and that `0` is now the thing to read,
+        # because a count above it means something taught this step to leave a
+        # case out again. Under `ctest` the line is only reached on a failure,
+        # which is the one run where it is not needed. The cost of keeping it is
+        # the three `env:` lines above, hand-copied from the ENVIRONMENT
+        # property in `app/tests/CMakeLists.txt` -- the duplication JAN-544 is
+        # about, held deliberately and with the test defaulting all three for
+        # itself if a line here is ever dropped.
         #
         # 40 s with DejaVu alone, 77 s with the Noto families beside it, against
         # 451 s on Jan's box.
         run: |
-          ./build/app/tests/tst_window \
-            -skip hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading
+          ./build/app/tests/tst_window
 
       - name: The hint cases in the running window
         # No `env:` here, and that is the point of JAN-544 rather than an

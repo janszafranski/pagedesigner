@@ -844,7 +844,20 @@ QWidget *StartupAssistant::buildMyTemplates()
     m_myPreview = new QLabel(right);
     m_myPreview->setObjectName(QStringLiteral("startupMyPreview"));
     m_myPreview->setAlignment(Qt::AlignCenter);
-    m_myPreview->setMinimumSize(240, 300);
+    // A width floor but **no height floor**, which is the difference from the
+    // Templates route next door and is JAN-918. The preview is the stretch item
+    // of this column, so what it gets is whatever the caption and the button
+    // leave — and a `setMinimumHeight(300)` is not a preference a layout can
+    // trade away, it is a floor `QWidget::setGeometry()` clamps back up to.
+    // Given a 292px slot the preview was still *drawn* 300 tall and the path
+    // was painted through the bottom of the picture: measured on a runner with
+    // only DejaVu, `preview 536,360 452x300 overlaps caption 536,652 452x84`,
+    // in a dialog already at its own minimum height with nowhere else to go.
+    // Dropping the floor is what lets the picture give up those 8px instead,
+    // and it does not shrink the preview anywhere it was not already being
+    // overrun: `addWidget(…, 1)` makes this the item the spare height goes to,
+    // so wherever the column had room for 300 the preview still fills it.
+    m_myPreview->setMinimumWidth(240);
     m_myPreview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     rightLayout->addWidget(m_myPreview, 1);
 
