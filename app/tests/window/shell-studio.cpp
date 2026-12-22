@@ -308,8 +308,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // rather than lent a label, which would claim a control this panel does
         // not have. 12 / 12. JAN-823.
         {QStringLiteral("text-styles"), {}},
-        // Character: **one absence left of the three**, and it is the only one
-        // of them that was ever a feature rather than a control.
+        // Character: **no absences left**. All three of the labels this census
+        // found unclaimed are reached, and the last of them was the only one
+        // that was ever a feature rather than a control.
         //
         // **Highlight and OpenType Features left this list on JAN-824**, and
         // the pair are worth reading together because the card opened them as
@@ -343,12 +344,15 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // what is on offer belongs to the face under the caret and the face
         // changes as the caret moves.
         //
-        // **No Break is the one that stays**, and the card was right that it is
-        // a different size: there is no `noBreak` on `CharFormat` and
-        // `TextLayout` has no notion of a run that refuses to break, so it is a
-        // model-and-layout feature and not a control to add. Sized on its own
-        // rather than bundled behind the two above. JAN-824.
-        {QStringLiteral("character"), {QStringLiteral("No Break")}},
+        // **No Break left on JAN-972**, and JAN-824 was right that it was a
+        // different size: there was no `noBreak` on `CharFormat` and
+        // `TextLayout` had no notion of a run that refuses to break, so it was a
+        // model-and-layout feature and not a control to add — the JAN-970 shape.
+        // `CharFormat::noBreak` now glues the words and spaces of a run
+        // together in the break units, and a run too wide for any line is
+        // broken at its ordinary break points rather than overhung, which is
+        // the one decision the card carried; `tst_text` measures both.
+        {QStringLiteral("character"), {}},
         // Paragraph: **no absences left**. All five of §11.3's labels this
         // census opened against are reached, and the five were not one repair
         // repeated five times — they are five different shapes, which is the
@@ -494,18 +498,17 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 210 claimed, so two are not. Both are
-    // named in `walked` above, which is where to read them.
+    // specified controls reached and 211 claimed, so one is not. It is
+    // named in `walked` above, which is where to read it.
     //
     // **None** is built and not driven any more. There were two of that kind:
     // Colour's Model, connected by JAN-805 and the worse of the pair for being
     // read as well as built, and Images' Filter, connected by JAN-658. The
-    // **two left are not built at all**: Assets' Browse and Character's No
-    // Break. Paragraph came off this
+    // **one left is not built at all**: Assets' Browse. Paragraph came off this
     // list entirely on JAN-970, all twenty-two of its controls reached, Fonts
-    // on JAN-822, all nine of its, and Text Styles on JAN-823, all twelve —
-    // six in that one card, which was the largest single gap the census found;
-    // Character is down to its last as of JAN-824.
+    // on JAN-822, all nine of its, Text Styles on JAN-823, all twelve — six in
+    // that one card, which was the largest single gap the census found — and
+    // Character on JAN-972, all sixteen, when its No Break was built.
     //
     // That none of what is left is built-and-inert is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
@@ -541,8 +544,10 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // the last part of the repair rather than the whole. A census can see which
     // controls are absent; it cannot see which of them is an afternoon's work
     // and which is a feature, so when a card says a control "has nothing behind
-    // it", that is the distinction being drawn. Character's No Break is the
-    // other one on the list of that shape, and it is still absent.
+    // it", that is the distinction being drawn. Character's No Break was the
+    // other one on the list of that shape, and JAN-972 built it the same way:
+    // `CharFormat::noBreak`, a change to `TextLayout`'s break units, and the
+    // check box last.
     //
     // Paragraph's Justification was the fifth of those and was worse than the
     // other four, because it was the only control on the board whose absence
@@ -592,7 +597,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // *window* that was not there: two of Text Styles' six open §14.19 and
     // §14.19 did not exist. JAN-658 took it 209 to 210 for Images' Filter,
     // the census's first finding and the last of the built-but-inert kind: one
-    // connection and no widget, the cheapest repair on the list.
+    // connection and no widget, the cheapest repair on the list. JAN-972 took
+    // it 210 to 211 for Character's No Break — a new field and a layout
+    // change, the JAN-970 shape again — and finished the Character panel.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -601,7 +608,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 210);
+    QCOMPARE(claimed, 211);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }

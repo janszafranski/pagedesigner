@@ -1611,9 +1611,10 @@ private Q_SLOTS:
     void theCharacterPanelSetsAndClearsAHighlight();
     void theCharacterPanelShowsTheHighlightTheRunAlreadyCarries();
     void theCharacterPanelTicksTheFeaturesTheFaceOffers();
+    void theCharacterPanelSetsAndShowsNoBreak();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(CharacterPanelReachRow, "text/CharacterPanelReachRow", 738, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(CharacterPanelReachRow, "text/CharacterPanelReachRow", 738, 4);
 
 namespace {
 
@@ -1796,6 +1797,48 @@ void CharacterPanelReachRow::theCharacterPanelTicksTheFeaturesTheFaceOffers()
     // shaper does — the same call `ResolvedChar::font()` makes when the layout
     // measures and when the renderer draws.
     QCOMPARE(w.canvas()->textEditor()->resolvedCharFormat().features.contains(tag), !was);
+}
+
+void CharacterPanelReachRow::theCharacterPanelSetsAndShowsNoBreak()
+{
+    // §11.3's No Break (JAN-972), the Character panel's last control. Its
+    // layout half is measured by `tst_text`; this is the half a layout test
+    // cannot reach — that the box writes the property, in both directions, and
+    // writes the *property* rather than U+00A0 into the text.
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString storyId = editableStory(&w);
+
+    auto *box = w.findChild<QCheckBox *>(QStringLiteral("panel:character:No Break"));
+    QVERIFY(box);
+    QVERIFY(box->isEnabled());
+    QVERIFY(!box->isChecked());
+    // Hinted, like every other control a person can hover (JAN-726's rule).
+    QVERIFY(!box->toolTip().isEmpty());
+
+    const QString textWas = w.publication()->story(storyId)->paragraphs.at(0).text;
+    box->setChecked(true);
+    QApplication::processEvents();
+    const Text::CharFormat on = w.publication()->story(storyId)->paragraphs.at(0).formatAt(0);
+    QCOMPARE(on.noBreak, std::optional<bool>(true));
+    QVERIFY(w.canvas()->textEditor()->resolvedCharFormat().noBreak);
+    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).text, textWas);
+
+    // And shows what the run already carries, so a value that arrives from the
+    // model — a text style, an undo — does not leave the box disagreeing with
+    // the document and writing its stale tick back on the next change.
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        Text::CharFormat off;
+        off.noBreak = false;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), off);
+        w.publication()->setStory(story);
+        QApplication::processEvents();
+    }
+    QTRY_VERIFY(!box->isChecked());
+    QVERIFY(!w.canvas()->textEditor()->resolvedCharFormat().noBreak);
 }
 
 

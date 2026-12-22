@@ -263,6 +263,10 @@ struct Unit
     double width = 0;
     int start = 0; //!< source offset of its first character
     int end = 0;   //!< source offset one past its last character
+    /** No line break between this unit and the next: the two meet inside a
+     *  No Break run (§11.3, JAN-972). Only ever set between words and spaces —
+     *  see where it is worked out. */
+    bool glued = false;
 };
 
 /** Everything about one paragraph that does not depend on the frame it lands
@@ -799,6 +803,24 @@ void Flow::buildPlan(int index, ParagraphPlan &out)
         i = unit.last;
     }
 
+    // §11.3's No Break (JAN-972). A line may not break between two units that
+    // meet inside a No Break run: the atom either side of the join is marked.
+    // Words and spaces only. A tab's width depends on where on the line it
+    // lands, so it cannot be measured as part of a glued run in advance; and
+    // an explicit break, a soft return, an anchored object and a note mark all
+    // keep their own rules, because the author's own break is a stronger
+    // statement than a property saying not to.
+    const auto gluable = [](const Unit &u) {
+        return u.kind == Unit::Kind::Word || u.kind == Unit::Kind::Space;
+    };
+    for (int k = 0; k + 1 < out.units.size(); ++k) {
+        Unit &here = out.units[k];
+        const Unit &next = out.units.at(k + 1);
+        here.glued = gluable(here) && gluable(next)
+            && out.atoms.at(here.last - 1).format.noBreak
+            && out.atoms.at(next.first).format.noBreak;
+    }
+
     if (out.markerFormat.family.isEmpty() || out.markerFormat.size <= 0) {
         ResolvedChar format = m_styles->resolve(m_story, paragraph, paragraph.formatAt(0));
         format.size *= scale;
@@ -976,8 +998,47 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
         return ink;
     };
 
+    /** Units before this one are set by the ordinary rules even if glued: a
+     *  No Break run too long for the line it starts. See below. */
+    int unglueBefore = startUnit;
+
     while (unit < p.units.size()) {
         const Unit &u = p.units.at(unit);
+
+        // §11.3's No Break (JAN-972): a word that begins a glued run is placed
+        // with the whole run or not at all. Its trailing spaces are left out of
+        // the run — they are where the line *may* break, and they are set by
+        // the space rule below like any others.
+        if (u.kind == Unit::Kind::Word && offset == 0 && u.glued && unit >= unglueBefore) {
+            int end = unit;
+            while (end + 1 < p.units.size() && p.units.at(end).glued)
+                ++end;
+            while (p.units.at(end).kind == Unit::Kind::Space)
+                --end;
+            double runWidth = 0;
+            for (int k = unit; k <= end; ++k)
+                runWidth += p.units.at(k).width;
+            if (x + runWidth <= available + kSlack) {
+                for (int k = unit; k <= end; ++k)
+                    appendUnit(p.units.at(k), p.units.at(k).width);
+                anyWord = true;
+                unit = end + 1;
+                continue;
+            }
+            if (anyWord)
+                break; // the run goes to the next line whole
+            // The decision this card carried: the run is wider than the line it
+            // starts on, which is an empty line, so no line will hold it. It is
+            // broken at its ordinary break opportunities — spaces, hyphens and
+            // slashes, but still never a hyphenation point — and the rest of it
+            // is tried whole again on the next line, so it splits as few times
+            // as the column forces. Not overhung, as an over-wide single word
+            // is: a word has no break in it, a run of words has, and setting
+            // several words past the frame edge would put them out of the frame
+            // in print to honour a request the column cannot meet. Not dropped
+            // or looped on either — both would lose text.
+            unglueBefore = end + 1;
+        }
 
         if (u.kind == Unit::Kind::Break) {
             if (anyWord)
@@ -1084,7 +1145,11 @@ Flow::LineBuild Flow::buildLine(int index, int startUnit, int startOffset, const
         // negative gap and refuse a break the old code took.
         const bool worthBreaking = p.para.hyphenZone <= 0
             || available - measured() >= p.para.hyphenZone;
+        // A No Break run is not hyphenated even when it is broken for being
+        // wider than the line: a hyphen is the one break a run of words does
+        // not need (JAN-972).
         if (u.last - u.first == 1 && !atom.hyphens.isEmpty() && worthBreaking
+            && !atom.format.noBreak
             && (p.para.hyphenMaxConsecutive <= 0
                 || m_consecutiveHyphens < p.para.hyphenMaxConsecutive)) {
             int chosen = -1;
