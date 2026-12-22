@@ -1207,8 +1207,8 @@ void TestText::aNoBreakRunMovesToTheNextLineWhole()
     words.applyCharFormat(Range(Caret{0, 0}, Caret{0, 13}), keep);
     LayoutOptions options = plain();
     options.hyphenators.insert(QStringLiteral("en_GB"), &m_hyphenator);
-    const QVector<Line> &narrow =
-        layout(words, {box(QStringLiteral("f1"), 0, 0, 55, 400)}, options).frames.at(0).lines;
+    const Result laid = layout(words, {box(QStringLiteral("f1"), 0, 0, 55, 400)}, options);
+    const QVector<Line> &narrow = laid.frames.at(0).lines;
     QVERIFY(narrow.size() > 1);
     QVERIFY2(!narrow.first().hyphenated, "the marked word was hyphenated");
     // The whole word, unbroken. Its space starts the next line, which is what
