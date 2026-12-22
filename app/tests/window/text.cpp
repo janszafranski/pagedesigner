@@ -2788,7 +2788,7 @@ void TextToolRow::theFormatPainterCarriesTextAndObjectFormatting()
     // Click the other frame: both halves of the formatting go on, which is
     // X9's new feature and the whole point of the tool.
     w.canvas()->endTextEdit();
-    railButton(&w, QStringLiteral("pointer"))->click();
+    chooseTool(&w, QStringLiteral("pointer"));
     const QRectF box = w.publication()->object(target)->box;
     const QPoint at = w.canvas()->toViewport(box.center()).toPoint();
     QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, at);
