@@ -57,7 +57,7 @@ void SelectionGestureRow::drawingAFrameMakesAnObject()
     // parameters are what it is.
     w.action(QStringLiteral("edit.redo"))->trigger();
     w.canvas()->endTextEdit();
-    railButton(&w, QStringLiteral("smart-shapes"))->click();
+    chooseTool(&w, QStringLiteral("smart-shapes"));
     dragOnCanvas(w.canvas(), QPointF(320, 300), QPointF(420, 400));
     QCOMPARE(w.publication()->objects().size(), 2);
     QCOMPARE(w.publication()->objects().last().type, ObjectType::SmartShape);

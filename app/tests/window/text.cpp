@@ -1657,12 +1657,23 @@ void CharacterPanelReachRow::theCharacterPanelSetsAndClearsAHighlight()
     // relays only while it has its menu up — so a bare `none->trigger()` would
     // be a gesture nobody can make. The menu runs a nested loop until it
     // closes, so the pick and the close come from a timer inside that loop.
-    const auto pickNone = [swatch, none] {
-        QTimer::singleShot(0, swatch->menu(), [swatch, none] {
+    // Offscreen the closed menu can keep the focus, so the window is asked
+    // for it back: the cases after this one press window shortcuts.
+    const auto pickNone = [swatch, none, &w] {
+        bool picked = false;
+        QTimer::singleShot(0, swatch->menu(), [swatch, none, &picked] {
             none->trigger();
             swatch->menu()->close();
+            picked = true;
         });
         swatch->showMenu();
+        QTest::qWaitFor([&picked] { return picked; }, 5000);
+        QTest::qWaitFor([&w] {
+            if (QGuiApplication::focusWindow() == w.windowHandle())
+                return true;
+            w.activateWindow();
+            return false;
+        }, 2000);
     };
     QCOMPARE(none->text(), QStringLiteral("No Highlight"));
     // Hinted, like every other control a person can hover (JAN-726's rule).

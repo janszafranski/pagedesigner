@@ -58,9 +58,24 @@ QToolButton *WindowTest::railButton(MainWindow *w, const QString &id) const
 void WindowTest::chooseTool(MainWindow *w, const QString &id) const
 {
     if (QToolButton *b = railButton(w, id)) {
-        b->click();
-        QCOMPARE(w->activeTool(), id);
-        return;
+        if (!b->menu()) {
+            b->click();
+            QCOMPARE(w->activeTool(), id);
+            return;
+        }
+        // A flyout slot opens its flyout on a click (JAN-976), and before Qt
+        // 6.12 that click runs the menu's own event loop until it closes — so
+        // a test that clicks one stops there. The slot's own tool is its key.
+        const UiSpec::ToolSlot *slot = UiSpec::toolSlot(id);
+        QVERIFY2(slot && !slot->key.isEmpty(), qPrintable(id));
+        for (QAction *a : w->actions()) {
+            if (a->shortcut() != QKeySequence(slot->key))
+                continue;
+            a->trigger();
+            QCOMPARE(w->activeTool(), id);
+            return;
+        }
+        QFAIL(qPrintable(QStringLiteral("no key picks %1").arg(id)));
     }
     const UiSpec::ToolSlot *slot = UiSpec::slotForTool(id);
     QVERIFY2(slot, qPrintable(id));
