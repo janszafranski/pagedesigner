@@ -887,6 +887,15 @@ machine without them has no pack items in the browser — not a grid of cells it
 cannot draw. `$PAGEDESIGNER_SERIF_PACKS`, when set, is the **whole** search
 path and may name more than one directory.
 
+The Assets panel's **Browse** adds a pack somewhere else — a `.ppack` or
+`.wpack` chosen on disk, or several, which is how a folder is added. Each is
+kept in the application's settings (`assets/addedPacks`) and read as one more
+root, a single pack being a library of one to `ppack-read.py --library`; the
+same rules apply to it, read-only and nothing written beside it. When
+`$PAGEDESIGNER_SERIF_PACKS` is set these are left out too, because "the whole
+search path" is what keeps `guidegen` from counting what the machine it runs
+on happens to have (JAN-797).
+
 **Measured against Serif's own thumbnails.** Each pack ships a 100 × 100
 bitmap per asset — the picture the application that wrote it drew — so the
 conversion was checked against them rather than by eye alone: over a sample of

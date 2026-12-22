@@ -4,12 +4,14 @@
 #include "../IconLoader.h"
 #include "../Tokens.h"
 #include "../UiSpec.h"
+#include "../asset/Packs.h"
 #include "../asset/Templates.h"
 #include "../doc/UndoStack.h"
 #include "PanelCensus.h"
 
 #include <QComboBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -98,6 +100,11 @@ AssetsPanel::AssetsPanel(QWidget *parent)
                           QStringLiteral("Large")});
     m_cellSize->setCurrentIndex(1);
     filters->addWidget(m_cellSize);
+    // Browse sits with Pack because it is the way to put another one in it.
+    auto *browseButton = new QToolButton(this);
+    Hints::seat(browseButton, QStringLiteral("Browse"), Hints::tipFor(QStringLiteral("Browse")));
+    browseButton->setIcon(Icons::icon(QStringLiteral("act-browse")));
+    filters->addWidget(browseButton);
     layout->addLayout(filters);
 
     m_grid = new QListWidget(this);
@@ -185,6 +192,8 @@ AssetsPanel::AssetsPanel(QWidget *parent)
                       this, [this] { m_searchDelay->start(); });
     PanelCensus::wire(m_pack, kAssets, QStringLiteral("Pack"),
                       &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
+    PanelCensus::wire(browseButton, kAssets, QStringLiteral("Browse"), &QToolButton::clicked, this,
+                      &AssetsPanel::browse);
     PanelCensus::wire(m_cellSize, kAssets, QStringLiteral("Cell Size"),
                       &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
     PanelCensus::wire(m_grid, kAssets, QStringLiteral("Assets"),
@@ -309,6 +318,66 @@ void AssetsPanel::refresh()
 {
     fillPacks();
     fillGrid();
+}
+
+QStringList AssetsPanel::browse()
+{
+    // Packs rather than a folder chooser, because a pack is what somebody has
+    // in their hand — one downloaded, one off a disc. Several may be chosen,
+    // so every pack in a folder is the folder. `Packs::add()` takes a folder
+    // as well, for the day a chooser offers both.
+    const QStringList chosen = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("Browse for Asset Packs"), QString(),
+        QStringLiteral("Serif asset packs (*.ppack *.wpack)"));
+    if (chosen.isEmpty())
+        return {};
+
+    QStringList before;
+    for (const Asset::Packs::Entry &entry : Asset::Packs::entries())
+        before.append(entry.key);
+    QStringList refused;
+    for (const QString &path : chosen) {
+        QString why;
+        if (!Asset::Packs::add(path, &why))
+            refused.append(why);
+    }
+
+    QStringList keys;
+    QString pack;
+    Asset::Category category = m_category;
+    for (const Asset::Packs::Entry &entry : Asset::Packs::entries()) {
+        if (before.contains(entry.key))
+            continue;
+        if (keys.isEmpty()) {
+            pack = entry.pack;
+            category = entry.category;
+        }
+        keys.append(entry.key);
+    }
+
+    // Show what arrived, where it arrived: its category and its pack, so the
+    // grid is the new artwork and nothing else. Refreshed first, because the
+    // category may be the one already showing, and choosing it again is not a
+    // change the tree reports.
+    refresh();
+    if (!keys.isEmpty()) {
+        showCategory(category);
+        const int index = m_pack->findText(pack);
+        if (index >= 0)
+            m_pack->setCurrentIndex(index);
+    }
+    QString said;
+    if (!keys.isEmpty())
+        said = QStringLiteral("Added %1 asset%2 from %3.")
+                   .arg(keys.size())
+                   .arg(keys.size() == 1 ? QString() : QStringLiteral("s"), pack);
+    else if (refused.isEmpty())
+        said = QStringLiteral("Nothing new to add: those packs are already in the "
+                              "browser, or hold nothing this application can place.");
+    if (!refused.isEmpty())
+        said += (said.isEmpty() ? QString() : QStringLiteral(" ")) + refused.join(QLatin1Char(' '));
+    m_caption->setText(said);
+    return keys;
 }
 
 void AssetsPanel::fillPacks()

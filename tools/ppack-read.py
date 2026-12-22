@@ -5,6 +5,7 @@
     ppack-read.py Birds.ppack --asset pp-graphics/1
                                                 # one asset, as a Design
     ppack-read.py --library DIR                 # every in-scope pack under DIR
+    ppack-read.py --library Birds.ppack         # the same answer, for one pack
     ppack-read.py Birds.ppack --probe           # just say whether it reads
 
 `tools/wpack-read.py` says *what is inside* a pack — members, classes,
@@ -1177,7 +1178,12 @@ def library(root: Path) -> dict:
     answer is assembled in sorted path order whatever order the workers finish
     in, so two walks of one disc give the same catalogue and the same keys.
     """
-    found = sorted(p for suffix in PACK_SUFFIXES for p in root.rglob(f"*{suffix}"))
+    # A single pack is a library of one: what the Asset Browser's Browse adds
+    # when somebody picks a pack rather than a whole disc (JAN-797).
+    if root.is_file():
+        found = [root] if root.suffix.lower() in PACK_SUFFIXES else []
+    else:
+        found = sorted(p for suffix in PACK_SUFFIXES for p in root.rglob(f"*{suffix}"))
     try:
         with concurrent.futures.ProcessPoolExecutor() as pool:
             read = list(pool.map(_one_pack, found))
@@ -1209,9 +1215,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("path", type=Path,
-                        help="a .ppack or .wpack, or a directory with --library")
+                        help="a .ppack or .wpack, or a directory of them with --library")
     parser.add_argument("--library", action="store_true",
-                        help="walk the directory and catalogue every in-scope pack")
+                        help="catalogue every in-scope pack under the directory, or the one pack")
     parser.add_argument("--asset", metavar="ID",
                         help="one asset, by the id --library gives it, as a Design")
     parser.add_argument("--probe", action="store_true",
@@ -1229,8 +1235,8 @@ def main(argv: list[str]) -> int:
 
     path = arguments.path.expanduser()
     if arguments.library:
-        if not path.is_dir():
-            print(f"{path}: not a directory", file=sys.stderr)
+        if not path.is_dir() and not path.is_file():
+            print(f"{path}: not a directory or a pack", file=sys.stderr)
             return 4
         json.dump(library(path), sys.stdout)
         sys.stdout.write("\n")

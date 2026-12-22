@@ -190,14 +190,20 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // back for it. The 208 becomes 211 below for the same reason: this is
         // a panel being counted for the first time, not three controls dying.
         {QStringLiteral("story"), {}},
-        // The census's second finding, and a different kind from the first.
-        // §11.3 specifies a Browse button for the Assets panel and
-        // `AssetsPanel` never builds one at all — where Images' Filter is
+        // Was the census's second finding, and a different kind from the
+        // first: §11.3 specifies a Browse button for the Assets panel and
+        // `AssetsPanel` never built one at all — where Images' Filter was
         // built, shown and attached to nothing. Both read as unclaimed here,
         // because from the specification's end "there is no such widget" and
         // "the widget does nothing" are the same answer: the person cannot do
-        // the thing. JAN-797 has it, and says which of the two it is.
-        {QStringLiteral("assets"), {QStringLiteral("Browse")}},
+        // the thing. Built by JAN-797, which first had to settle whether the
+        // entry was a control or X9's old name for the panel: the
+        // specification's own values column says "adds a pack or folder to the
+        // browser", so it is a control, and it chooses Serif packs on disk and
+        // keeps them as roots of `Asset::Packs`. `tst_ppack`'s
+        // `browseAddsAPackThatThenGoesOnThePage` presses it and asserts the
+        // page. 10/10.
+        {QStringLiteral("assets"), {}},
         {QStringLiteral("gallery"), {}},
         // How-To's Topic is the first control §11.3 types `label`, and the
         // first claim that is neither a connection nor a read: the panel
@@ -498,13 +504,14 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 211 claimed, so one is not. It is
-    // named in `walked` above, which is where to read it.
+    // specified controls reached and **212 claimed: every one of them**. A
+    // label reappearing in `walked` above is the next card.
     //
     // **None** is built and not driven any more. There were two of that kind:
     // Colour's Model, connected by JAN-805 and the worse of the pair for being
     // read as well as built, and Images' Filter, connected by JAN-658. The
-    // **one left is not built at all**: Assets' Browse. Paragraph came off this
+    // **two that were not built at all** are both built now: Character's No
+    // Break on JAN-972 and Assets' Browse on JAN-797. Paragraph came off this
     // list entirely on JAN-970, all twenty-two of its controls reached, Fonts
     // on JAN-822, all nine of its, Text Styles on JAN-823, all twelve — six in
     // that one card, which was the largest single gap the census found — and
@@ -600,6 +607,10 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // connection and no widget, the cheapest repair on the list. JAN-972 took
     // it 210 to 211 for Character's No Break — a new field and a layout
     // change, the JAN-970 shape again — and finished the Character panel.
+    // JAN-797 took it 211 to 212 for Assets' Browse, which was the other way
+    // round from Filter — a widget with nothing at all to connect it to until
+    // `Asset::Packs` learnt to keep a root somebody chose — and with it every
+    // control the specification names is claimed.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -608,7 +619,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 211);
+    QCOMPARE(claimed, 212);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }
