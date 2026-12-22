@@ -1488,6 +1488,22 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     // the pointer is pointing at.
     if (m_text && m_text->isActive()) {
         const bool extend = event->modifiers() & Qt::ShiftModifier;
+        // The odd steps of Serif's click ladder (JAN-931): Qt delivers the
+        // third and fifth clicks of a burst as ordinary presses, the second
+        // and fourth as double-clicks, so this is where the triple-click
+        // lands. It is counted before anything else is decided — a third
+        // click is inside the word the second one selected, so without this
+        // the press below reads it as the start of a drag of that word and
+        // the release collapses it to a caret.
+        const int step = textClickStep(event);
+        if (!extend && step >= 3 && !m_text->frameAt(page).isEmpty()) {
+            if (step == 3)
+                m_text->selectParagraphAt(page);
+            else
+                m_text->selectAll();
+            m_drag = Drag::None;
+            return;
+        }
         // A press inside the selection might be the start of a drag of the
         // text rather than a new caret, and only the release knows which.
         if (!extend && m_text->isInSelection(page)) {
@@ -2282,6 +2298,22 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     m_dragOriginals.clear();
 }
 
+int CanvasView::textClickStep(const QMouseEvent *event)
+{
+    // The same two questions Qt's own double-click detection asks — close
+    // enough in time, close enough in place — so the ladder ends exactly where
+    // the platform decides a burst of clicks has ended.
+    const quint64 interval = quint64(qMax(0, QApplication::doubleClickInterval()));
+    const QPoint vp = event->position().toPoint();
+    const bool sameBurst = m_textClickStep > 0 && event->timestamp() >= m_textClickAt
+        && event->timestamp() - m_textClickAt <= interval
+        && (vp - m_textClickViewport).manhattanLength() <= QApplication::startDragDistance();
+    m_textClickStep = sameBurst ? qMin(m_textClickStep + 1, 4) : 1;
+    m_textClickAt = event->timestamp();
+    m_textClickViewport = vp;
+    return m_textClickStep;
+}
+
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (!m_publication || m_tool != QLatin1String("pointer")) {
@@ -2295,11 +2327,33 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
         return;
     if (m_text && m_text->isActive() && !m_text->frameAt(at).isEmpty()) {
         // A double-click in text selects a word, a triple-click the
-        // paragraph — the behaviour every text surface on the desktop has.
-        if (event->flags().testFlag(Qt::MouseEventCreatedDoubleClick))
+        // paragraph — the behaviour every text surface on the desktop has —
+        // and a quadruple-click the whole story, which is the step Serif
+        // teaches by name in two of its own tutorials (JAN-931). The story is
+        // the chain, so the fourth click reaches the text in every linked
+        // frame and not only the one under the pointer.
+        //
+        // Qt hands a widget the *second* and *fourth* clicks of a burst as
+        // double-clicks and the third and fifth as ordinary presses, so the
+        // even steps of the ladder arrive here and the odd ones in
+        // mousePressEvent(). The step is counted rather than read off the
+        // event: `Qt::MouseEventCreatedDoubleClick` is set on the press
+        // QGuiApplication turned into this double-click, which it then does
+        // not deliver, so the flag is never seen here at all (measured on
+        // Qt 6.12 — reading it was this code's bug, not only its gap: with
+        // the flag always false, a plain double-click selected the paragraph).
+        switch (textClickStep(event)) {
+        case 1:
+        case 2:
             m_text->selectWordAt(at);
-        else
+            break;
+        case 3:
             m_text->selectParagraphAt(at);
+            break;
+        default:
+            m_text->selectAll();
+            break;
+        }
         return;
     }
     // A double-click on the curve being edited adds a node where it landed,

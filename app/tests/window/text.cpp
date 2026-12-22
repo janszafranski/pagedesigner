@@ -16,9 +16,10 @@ private Q_SLOTS:
     void textFlowsThroughLinkedFramesAcrossPages();
     void typingInOneFrameReflowsTheNext();
     void theCaretWalksFromOneFrameToTheNext();
+    void theClickLadderEndsAtTheWholeStory();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(TextFrameRow, "text/TextFrameRow", 710, 4);
+PAGEDESIGNER_WINDOW_ROW_GROUP(TextFrameRow, "text/TextFrameRow", 710, 5);
 
 void TextFrameRow::aTextFrameComesWithAStoryAndACaret()
 {
@@ -192,6 +193,134 @@ void TextFrameRow::theCaretWalksFromOneFrameToTheNext()
     // Ctrl+End goes to the end of the story, wherever that is.
     QTest::keyClick(w.canvas(), Qt::Key_End, Qt::ControlModifier);
     QCOMPARE(editor->caret(), w.publication()->story(storyId)->end());
+}
+
+// JAN-931: single = caret, double = word, triple = paragraph, quadruple = the
+// whole story. Serif teaches the fourth step by name in two of its own
+// tutorials ("quadruple click to select all of the existing text"), and the
+// story is the chain, so the fourth click has to reach the text in a linked
+// frame the pointer is nowhere near.
+//
+// All four steps are asserted in one case because the ladder is one gesture
+// and the interesting part of it is the climb: Qt hands a widget the second
+// and fourth clicks of a burst as double-clicks and the third and fifth as
+// ordinary presses, so a case that stopped at the third would not have found
+// what this one did — a double-click selected the paragraph, because the flag
+// the old code read to tell the second click from the third is never set on
+// the event a widget sees at all.
+void TextFrameRow::theClickLadderEndsAtTheWholeStory()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    // A short frame and a tall one, linked, so the story is longer than either
+    // the paragraph under the pointer or the frame holding it.
+    const QString first = w.publication()->addTextFrame(QRectF(40, 40, 220, 30));
+    const QString second = w.publication()->addTextFrame(QRectF(300, 40, 220, 220));
+    QVERIFY(w.publication()->linkFrames(first, second));
+    const QString storyId = w.publication()->object(first)->storyId;
+    {
+        Text::Story story = *w.publication()->story(storyId);
+        story.insert(story.begin(),
+                     QStringLiteral("Alpha beta gamma delta epsilon\n"
+                                    "The second paragraph of this story\n"
+                                    "The third paragraph of this story"));
+        for (Text::Paragraph &paragraph : story.paragraphs)
+            paragraph.style = QStringLiteral("Body");
+        w.publication()->setStory(story);
+    }
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->story(storyId)->paragraphCount(), 3);
+    QVERIFY2(w.publication()->layoutFor(storyId).frame(second)
+                 && !w.publication()->layoutFor(storyId).frame(second)->lines.isEmpty(),
+             "the story should run on into the second frame of the chain");
+
+    w.canvas()->beginTextEdit(first);
+    TextEditor *editor = w.canvas()->textEditor();
+    QVERIFY(editor);
+
+    // Aimed at "beta", on the first line of the first frame.
+    const Text::Caret aimedCaret{0, 8};
+    QString aimedFrame;
+    const QRectF caretBox =
+        Text::caretRect(w.publication()->layoutFor(storyId), aimedCaret, &aimedFrame);
+    QCOMPARE(aimedFrame, first);
+    const QPoint aimedAt = w.canvas()->toViewport(caretBox.center()).toPoint();
+    QVERIFY(w.canvas()->viewport()->rect().contains(aimedAt));
+
+    // Driven through the *window* and not the viewport widget, which is the
+    // only way this gesture can be tested at all: QTest's widget overload
+    // builds the event itself and sends it straight to the widget, so no burst
+    // of clicks through it is ever a double-click, while the window overload
+    // goes out through QPA and QGuiApplication decides — as it does for a real
+    // mouse — which clicks of the burst become double-clicks.
+    //
+    // And with an explicit delay on every event, because the same overload
+    // adds 500 ms to its synthetic clock after every release it is given none
+    // for, deliberately, "to avoid double clicks being generated"
+    // (qtestmouse.h). The clock is synthetic, so the waits here cost the suite
+    // no wall time and the case measures the rule rather than how fast this
+    // machine is.
+    //
+    // The press and the release are sent separately so that `gap` is the press
+    // to press distance, which is the one both Qt's detection and ours read:
+    // `mouseClick` would apply it to the release as well and push the *next*
+    // click a whole gap further away too.
+    QWindow *window = w.windowHandle();
+    QVERIFY(window);
+    const QPoint inWindow = window->mapFromGlobal(w.canvas()->viewport()->mapToGlobal(aimedAt));
+    const auto clickAfter = [&](int gap) {
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, inWindow, gap);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, inWindow, 1);
+        QApplication::processEvents();
+    };
+    // 10 ms apart is one burst; nobody's double-click interval is that short.
+    const auto click = [&] { clickAfter(9); };
+    const auto selected = [&] {
+        return w.publication()->story(storyId)->textOf(editor->selection());
+    };
+
+    // One click is a caret and nothing else.
+    click();
+    QVERIFY(!editor->hasSelection());
+    // The click landed where it was aimed, which every step below rests on.
+    QCOMPARE(editor->caretFrameId(), first);
+    QCOMPARE(editor->caret(), aimedCaret);
+
+    // Two, the word.
+    click();
+    QCOMPARE(selected(), QStringLiteral("beta"));
+
+    // Three, the paragraph.
+    click();
+    QCOMPARE(selected(), w.publication()->story(storyId)->paragraphs.at(0).text);
+
+    // Four, the whole story — every paragraph, and so every frame.
+    click();
+    const Text::Story *story = w.publication()->story(storyId);
+    QCOMPARE(selected(), story->plainText());
+    QCOMPARE(editor->selection().from, story->begin());
+    QCOMPARE(editor->selection().to, story->end());
+    // The far end of it is in the other frame, which is the point of the
+    // gesture: the story is the chain and not the frame under the pointer.
+    QString endFrame;
+    Text::caretRect(w.publication()->layoutFor(storyId), editor->selection().to, &endFrame);
+    QCOMPARE(endFrame, second);
+
+    // A fifth click does not wind the ladder back to the word.
+    click();
+    QCOMPARE(selected(), story->plainText());
+
+    // And a burst that has ended starts again at the caret and climbs from
+    // there: the count resets after the platform's double-click interval, as
+    // Qt's own detection does.
+    clickAfter(QApplication::doubleClickInterval() + 50);
+    QVERIFY(!editor->hasSelection());
+    click();
+    QCOMPARE(selected(), QStringLiteral("beta"));
 }
 
 // §9.12's Insert Note, §14.43: the note at the foot of the page its mark is on
