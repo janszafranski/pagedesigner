@@ -1292,10 +1292,22 @@ TextStylesPanel::TextStylesPanel(QWidget *parent)
     layout->setContentsMargins(pad(), pad(), pad(), pad());
     layout->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
 
-    // §11.3's Filter: which kind of style the list is showing.
+    // §11.3's Current Format: the readout saying what the caret is actually
+    // in, which is the control that makes the other eleven safe to use —
+    // before it, the panel never said what it was about to change (JAN-823).
+    m_current = new ElidingLabel(QString(), this);
+    layout->addWidget(m_current);
+
+    // §11.3's Filter: which styles the list is showing. Four values and not
+    // two, because the scope `Apply` acts at is Apply To's below and no longer
+    // this drop's — a list filter that also decided what Apply wrote could not
+    // offer All at all.
     m_kind = new QComboBox(this);
-    m_kind->addItem(QStringLiteral("Paragraph styles"), int(Text::StyleKind::Paragraph));
-    m_kind->addItem(QStringLiteral("Character styles"), int(Text::StyleKind::Character));
+    m_kind->addItem(QStringLiteral("All styles"), QStringLiteral("all"));
+    m_kind->addItem(QStringLiteral("Paragraph styles"), QStringLiteral("paragraph"));
+    m_kind->addItem(QStringLiteral("Character styles"), QStringLiteral("character"));
+    m_kind->addItem(QStringLiteral("Styles in use"), QStringLiteral("in-use"));
+    m_kind->setCurrentIndex(m_kind->findData(QStringLiteral("paragraph")));
     layout->addWidget(m_kind);
 
     m_list = new QListWidget(this);
@@ -1310,31 +1322,170 @@ TextStylesPanel::TextStylesPanel(QWidget *parent)
     m_name->setObjectName(QStringLiteral("styles:name"));
     layout->addWidget(m_name);
 
+    // §11.3's Apply To: the scope `Apply` writes at. The list holds both kinds
+    // once Filter is All, so which of the caret's two style slots a click
+    // fills has to be a choice rather than a by-product of the filter.
+    m_scope = new QComboBox(this);
+    m_scope->addItem(QStringLiteral("Apply to both"), QStringLiteral("both"));
+    m_scope->addItem(QStringLiteral("Apply to the paragraph"), QStringLiteral("paragraph"));
+    m_scope->addItem(QStringLiteral("Apply to the characters"), QStringLiteral("character"));
+
     m_apply = new QToolButton(this);
     m_apply->setText(QStringLiteral("Apply"));
     m_new = new QToolButton(this);
     m_new->setText(QStringLiteral("New from selection"));
     m_update = new QToolButton(this);
     m_update->setText(QStringLiteral("Update from selection"));
+    m_modify = new QToolButton(this);
+    m_modify->setText(QStringLiteral("Modify style…"));
     m_delete = new QToolButton(this);
     m_delete->setText(QStringLiteral("Delete"));
-    for (QToolButton *button : {m_apply, m_new, m_update, m_delete})
+    m_clear = new QToolButton(this);
+    m_clear->setText(QStringLiteral("Clear formatting"));
+    m_reapply = new QToolButton(this);
+    m_reapply->setText(QStringLiteral("Reapply style"));
+    m_palette = new QToolButton(this);
+    m_palette->setText(QStringLiteral("Text style palette…"));
+    // One control per row, the shape this panel has always had. Two to a row
+    // would halve the column to 120px, and a QToolButton's minimum size hint
+    // is its own text — "Update from selection" would set a floor past §11.1's
+    // 272px Studio and clip the page, which is JAN-450 again.
+    layout->addWidget(m_apply);
+    layout->addWidget(m_scope);
+    for (QToolButton *button :
+         {m_new, m_update, m_modify, m_delete, m_clear, m_reapply, m_palette})
         layout->addWidget(button);
 
+    // §11.3 types Current Format a `label`, and a label is written by the
+    // panel rather than signalling to it, so there is no connection to make.
+    PanelCensus::claimShows(m_current, kTextStyles, QStringLiteral("Current Format"),
+                            QStringLiteral("shown by refresh() from currentFormat()"));
     PanelCensus::wire(m_kind, kTextStyles, QStringLiteral("Filter"),
                       &QComboBox::currentIndexChanged, this, &TextStylesPanel::refresh);
     PanelCensus::wire(m_list, kTextStyles, QStringLiteral("Styles"),
                       &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
+    // The second of the list's two connections, and the one that keeps Apply,
+    // Modify and Delete honest: their enablement is a property of the selected
+    // style, and before this it was only recomputed when the *document*
+    // changed — so selecting a built-in style left Delete sensitive.
+    PanelCensus::wire(m_list, kTextStyles, QStringLiteral("Styles"),
+                      &QListWidget::currentRowChanged, this, &TextStylesPanel::syncEnabled);
     PanelCensus::wire(m_apply, kTextStyles, QStringLiteral("Apply"), &QToolButton::clicked, this,
                       &TextStylesPanel::applySelected);
+    PanelCensus::wire(m_scope, kTextStyles, QStringLiteral("Apply To"),
+                      &QComboBox::currentIndexChanged, this, &TextStylesPanel::syncEnabled);
     PanelCensus::wire(m_new, kTextStyles, QStringLiteral("New Style"), &QToolButton::clicked,
                       this, &TextStylesPanel::defineNew);
     PanelCensus::wire(m_update, kTextStyles, QStringLiteral("Update from Selection"),
                       &QToolButton::clicked, this, &TextStylesPanel::updateFromSelection);
+    PanelCensus::wire(m_modify, kTextStyles, QStringLiteral("Modify Style"),
+                      &QToolButton::clicked, this,
+                      [this] { Q_EMIT modifyStyleRequested(selectedStyle()); });
     PanelCensus::wire(m_delete, kTextStyles, QStringLiteral("Delete Style"),
                       &QToolButton::clicked, this, &TextStylesPanel::removeSelected);
+    // The two commands the Format menu has always had and this panel has
+    // never offered. `TextEditor` owns both; neither is copied here.
+    PanelCensus::wire(m_clear, kTextStyles, QStringLiteral("Clear Formatting"),
+                      &QToolButton::clicked, this, [this] {
+        if (TextEditor *text = editor(); text && text->isActive())
+            text->clearFormatting();
+    });
+    PanelCensus::wire(m_reapply, kTextStyles, QStringLiteral("Reapply Style"),
+                      &QToolButton::clicked, this, [this] {
+        if (TextEditor *text = editor(); text && text->isActive())
+            text->reapplyStyle();
+    });
+    PanelCensus::wire(m_palette, kTextStyles, QStringLiteral("Text Style Palette"),
+                      &QToolButton::clicked, this, [this] { Q_EMIT paletteRequested(); });
+
+    // Each of the six says what it does on hover, out of the sentences
+    // `data/control-hints.json` already holds for them — Jan, 16 December:
+    // "remember to add them whenever something new is added to any of the
+    // apps." The six that were already here are deliberately left bare: their
+    // labels are shared with other panels in a map keyed by label alone, and
+    // *Apply*'s row reads "Attach the link you have described to the
+    // selection" and *Styles*' "Saved looks, each drawn on a sample" — the
+    // Hyperlink dialog's and the Object Styles grid's. Seating a sentence
+    // about another control is worse than seating none, and splitting that map
+    // is not this card.
+    const auto hint = [](QWidget *widget, const QString &label) {
+        Hints::seat(widget, label, Hints::tipFor(label));
+    };
+    hint(m_current, QStringLiteral("Current Format"));
+    hint(m_scope, QStringLiteral("Apply To"));
+    hint(m_modify, QStringLiteral("Modify Style"));
+    hint(m_clear, QStringLiteral("Clear Formatting"));
+    hint(m_reapply, QStringLiteral("Reapply Style"));
+    hint(m_palette, QStringLiteral("Text Style Palette"));
 
     refresh();
+}
+
+QString TextStylesPanel::filter() const
+{
+    return m_kind->currentData().toString();
+}
+
+QSet<QString> TextStylesPanel::stylesInUse() const
+{
+    QSet<QString> used;
+    Doc::Publication *doc = publication();
+    if (!doc)
+        return used;
+    for (const QString &id : doc->storyIds()) {
+        const Text::Story *story = doc->story(id);
+        if (!story)
+            continue;
+        if (!story->baseStyle.isEmpty())
+            used.insert(story->baseStyle);
+        for (const Text::Paragraph &paragraph : story->paragraphs) {
+            if (!paragraph.style.isEmpty())
+                used.insert(paragraph.style);
+            for (const Text::Run &run : paragraph.runs) {
+                if (run.format.charStyle && !run.format.charStyle->isEmpty())
+                    used.insert(*run.format.charStyle);
+            }
+        }
+    }
+    return used;
+}
+
+bool TextStylesPanel::applicable(const QString &style) const
+{
+    Doc::Publication *doc = publication();
+    const Text::Style *found = doc && !style.isEmpty() ? doc->textStyles().style(style) : nullptr;
+    if (!found)
+        return false;
+    const QString scope = m_scope->currentData().toString();
+    if (scope == QLatin1String("paragraph"))
+        return found->kind == Text::StyleKind::Paragraph;
+    if (scope == QLatin1String("character"))
+        return found->kind == Text::StyleKind::Character;
+    return true;   // Both: the style's own kind decides the slot it fills
+}
+
+QString TextStylesPanel::currentFormat() const
+{
+    TextEditor *text = editor();
+    if (!text || !text->isActive())
+        return QStringLiteral("No text being edited");
+
+    const QString paragraph = text->shownParagraphStyle();
+    const Text::CharFormat shown = text->shownCharFormat();
+    const QString character = shown.charStyle.value_or(QString());
+
+    QString what = paragraph.isEmpty() ? QStringLiteral("Normal") : paragraph;
+    if (!character.isEmpty())
+        what = QStringLiteral("%1 over %2").arg(character, what);
+
+    // What the styles do not account for. A style slot and a local override
+    // read identically on the page and behave nothing alike, and the one the
+    // panel is about to overwrite is the override — so it is named.
+    Text::CharFormat local = shown;
+    local.charStyle.reset();
+    if (!local.isEmpty() || !text->shownParaFormat().isEmpty())
+        what += QStringLiteral(" + local formatting");
+    return what;
 }
 
 QString TextStylesPanel::selectedStyle() const
@@ -1343,24 +1494,38 @@ QString TextStylesPanel::selectedStyle() const
     return item ? item->text() : QString();
 }
 
+Text::StyleKind TextStylesPanel::workingKind() const
+{
+    return m_scope->currentData().toString() == QLatin1String("character")
+        ? Text::StyleKind::Character
+        : Text::StyleKind::Paragraph;
+}
+
 void TextStylesPanel::refresh()
 {
     Doc::Publication *doc = publication();
     TextEditor *text = editor();
     const bool live = text && text->isActive();
+    m_current->setText(currentFormat());
     m_list->setEnabled(doc != nullptr);
-    const QList<QWidget *> live_only{m_apply, m_new, m_update, m_name};
-    for (QWidget *w : live_only)
-        w->setEnabled(live);
-    if (!doc)
+    if (!doc) {
+        m_list->clear();
+        syncEnabled();
         return;
+    }
 
     setUpdating(true);
     const QString was = selectedStyle();
     m_list->clear();
-    const auto kind = Text::StyleKind(m_kind->currentData().toInt());
+    const QString showing = filter();
+    const QSet<QString> used =
+        showing == QLatin1String("in-use") ? stylesInUse() : QSet<QString>();
     for (const Text::Style &style : doc->textStyles().styles()) {
-        if (style.kind != kind)
+        if (showing == QLatin1String("paragraph") && style.kind != Text::StyleKind::Paragraph)
+            continue;
+        if (showing == QLatin1String("character") && style.kind != Text::StyleKind::Character)
+            continue;
+        if (showing == QLatin1String("in-use") && !used.contains(style.name))
             continue;
         auto *item = new QListWidgetItem(style.name, m_list);
         // Each row in its own formatting — the `stylebox` control type (§1.2),
@@ -1371,37 +1536,91 @@ void TextStylesPanel::refresh()
         face.setBold(resolved.bold);
         face.setItalic(resolved.italic);
         item->setFont(face);
+        // Which kind it is, now that All and In Use put both kinds in one list
+        // and the row's own formatting cannot tell them apart.
+        QStringList about{style.kind == Text::StyleKind::Paragraph
+                              ? QStringLiteral("Paragraph style")
+                              : QStringLiteral("Character style")};
         if (!style.basedOn.isEmpty())
-            item->setToolTip(QStringLiteral("Based on %1").arg(style.basedOn));
+            about << QStringLiteral("based on %1").arg(style.basedOn);
+        item->setToolTip(about.join(QStringLiteral(", ")));
         if (style.builtIn)
             item->setData(Qt::UserRole, true);
     }
-    // The style the caret is in, selected, so the panel says where you are.
-    const QString current = live && kind == Text::StyleKind::Paragraph
-        ? text->shownParagraphStyle()
-        : was;
-    for (int i = 0; i < m_list->count(); ++i) {
-        if (m_list->item(i)->text() == current) {
-            m_list->setCurrentRow(i);
-            break;
+    // The style the caret is in, selected, so the panel says where you are —
+    // and the selection that was there when the list does not hold it, which
+    // is what keeps a chosen character style through a paragraph-only filter.
+    const auto select = [this](const QString &name) {
+        if (name.isEmpty())
+            return false;
+        for (int i = 0; i < m_list->count(); ++i) {
+            if (m_list->item(i)->text() == name) {
+                m_list->setCurrentRow(i);
+                return true;
+            }
         }
-    }
-    const QString selected = selectedStyle();
-    const Text::Style *style = selected.isEmpty() ? nullptr : doc->textStyles().style(selected);
-    m_delete->setEnabled(style && !style->builtIn);
+        return false;
+    };
+    if (!select(live ? text->shownParagraphStyle() : QString()))
+        select(was);
     setUpdating(false);
+    syncEnabled();
+}
+
+void TextStylesPanel::syncEnabled()
+{
+    Doc::Publication *doc = publication();
+    TextEditor *text = editor();
+    const bool live = text && text->isActive();
+    const QString selected = selectedStyle();
+    const Text::Style *style =
+        doc && !selected.isEmpty() ? doc->textStyles().style(selected) : nullptr;
+
+    for (QWidget *w : {static_cast<QWidget *>(m_name), static_cast<QWidget *>(m_scope),
+                       static_cast<QWidget *>(m_new), static_cast<QWidget *>(m_clear),
+                       static_cast<QWidget *>(m_reapply)})
+        w->setEnabled(live);
+    // Apply wants a caret *and* a style that can go where Apply To points: a
+    // character style has no business in a paragraph's style slot, and saying
+    // so by going grey is better than a click that quietly does nothing.
+    m_apply->setEnabled(live && applicable(selected));
+    m_update->setEnabled(live && style != nullptr);
+    // These two are about the style sheet rather than the caret, and the sheet
+    // is a property of the publication — worth editing with nothing being
+    // typed into, exactly as Format ▸ Text Style Palette… is.
+    m_modify->setEnabled(style != nullptr);
+    m_palette->setEnabled(doc != nullptr);
+    m_delete->setEnabled(style && !style->builtIn);
 }
 
 void TextStylesPanel::applySelected()
 {
     TextEditor *text = editor();
     const QString name = selectedStyle();
-    if (!text || !text->isActive() || name.isEmpty())
+    if (!text || !text->isActive() || !applicable(name))
         return;
-    if (Text::StyleKind(m_kind->currentData().toInt()) == Text::StyleKind::Paragraph)
+    Doc::Publication *doc = publication();
+    const bool paragraphStyle =
+        doc->textStyles().style(name)->kind == Text::StyleKind::Paragraph;
+    const QString scope = m_scope->currentData().toString();
+    if (scope == QLatin1String("both") && paragraphStyle) {
+        // Both means "this style and nothing over the top of it": the
+        // paragraph slot takes the style and the run's character slot is
+        // emptied, so what is on the page is what the list row showed. One
+        // undo entry — `UndoStack::begin()` counts its nesting, so the two
+        // edits below collapse into the one a person took.
+        Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+        if (undo)
+            undo->begin();
         text->setParagraphStyle(name);
-    else
+        text->setCharacterStyle(QString());
+        if (undo)
+            undo->commit(QStringLiteral("Apply Text Style"));
+    } else if (paragraphStyle) {
+        text->setParagraphStyle(name);
+    } else {
         text->setCharacterStyle(name);
+    }
     refresh();
 }
 
@@ -1420,8 +1639,7 @@ void TextStylesPanel::defineNew()
         if (!ok || name.isEmpty())
             return;
     }
-    const auto kind = Text::StyleKind(m_kind->currentData().toInt());
-    if (!text->defineStyleFromSelection(name, kind)) {
+    if (!text->defineStyleFromSelection(name, workingKind())) {
         QMessageBox::information(this, QStringLiteral("New Text Style"),
                                  QStringLiteral("That name is already a style, or it would "
                                                 "make a style based on itself."));
@@ -1454,7 +1672,17 @@ void TextStylesPanel::removeSelected()
                                                 "ships. It can be changed but not deleted."));
         return;
     }
+    // Through undo, which it was not: every other edit to the style sheet in
+    // this tree brackets itself, and a delete that cannot be taken back is the
+    // one of them where that matters most (JAN-823).
+    Doc::UndoStack *undo = m_canvas ? m_canvas->undoStack() : nullptr;
+    if (undo)
+        undo->begin();
     doc->setTextStyles(sheet);
+    if (undo) {
+        undo->commit(QStringLiteral("Delete Text Style"));
+        undo->breakMerge();
+    }
     refresh();
 }
 

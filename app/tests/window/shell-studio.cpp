@@ -259,17 +259,54 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // precisely the "claim beside a connection" this header warns about.
         // JAN-822.
         {QStringLiteral("fonts"), {}},
-        // Half of this panel is unbuilt, which makes it the largest single gap
-        // the census has found. Six of §11.3's twelve controls have no widget:
-        // the Current Format readout, the Apply To scope, and the Modify Style,
-        // Clear Formatting, Reapply Style and Text Style Palette buttons.
-        // `TextStylesPanel` holds seven widgets, one of which — the name field
-        // the port added to define a style — is not a specified control at all
-        // and so is deliberately left unnamed rather than lent a label. JAN-823.
-        {QStringLiteral("text-styles"),
-         {QStringLiteral("Current Format"), QStringLiteral("Apply To"),
-          QStringLiteral("Modify Style"), QStringLiteral("Clear Formatting"),
-          QStringLiteral("Reapply Style"), QStringLiteral("Text Style Palette")}},
+        // **Was the largest single gap the census found** — half of §11.3's
+        // twelve controls had no widget at all: the Current Format readout, the
+        // Apply To scope, and the Modify Style, Clear Formatting, Reapply Style
+        // and Text Style Palette buttons. All six landed on JAN-823, and they
+        // were four different shapes rather than one repair six times.
+        //
+        // **Clear Formatting and Reapply Style were the cheap shape**, the
+        // Baseline Grid kind: `TextEditor::clearFormatting()` and
+        // `reapplyStyle()` have always worked and were reachable from the
+        // Format menu and the context row's Style box only. The panel calls
+        // the same two methods; neither is copied.
+        //
+        // **Current Format was the one that made the other five safe.** §11.3
+        // types it a `label` and the panel writes it, so it is a `claimShows`
+        // — the fourth of those on the board, counted apart below. It is worth
+        // more than a readout usually is: a style slot and a local override
+        // read identically on the page and behave nothing alike, and this panel
+        // never said which of the two it was about to overwrite. It names both,
+        // "Strong over Body + local formatting".
+        //
+        // **Apply To was a redistribution rather than an addition.** The scope
+        // `Apply` acted at used to be Filter's `currentData()` — so the drop
+        // that decides what the *list shows* also decided what a click *wrote*,
+        // and the two cannot both be true of one control: §11.3 gives Filter
+        // "All, Paragraph, Character, In Use" and it could not offer All at all
+        // while Apply depended on it naming one kind. Filter is now the four
+        // values it specifies and Apply To the three it specifies, and Apply is
+        // disabled rather than silently inert when the selected style cannot go
+        // where the scope points.
+        //
+        // **Modify Style and Text Style Palette needed a window that did not
+        // exist.** §14.19 is a P3 dialog and `format.text-style-palette` merely
+        // showed this panel, so the panel's own button had nothing to open but
+        // the panel it is in. `TextDialogs::textStylePalette` is that window
+        // now — every style of both kinds as the based-on tree they form — and
+        // `modifyTextStyle` is the per-style form behind both its Modify… and
+        // the panel's button. Between them they gave `StyleSheet::rename()` its
+        // first caller in the application and `Style::nextStyle` its first
+        // editor. §14.19's "Style for Increase Level" is **not** built and is
+        // named as not built in `TextDialogs.h`: no field in `Text::Style` or
+        // `Text::ListFormat` holds it, so it is a feature and not a window.
+        //
+        // `TextStylesPanel` holds thirteen widgets for twelve controls. The
+        // extra — the name field the port added to define a style — is not a
+        // specified control at all and is still deliberately left unnamed
+        // rather than lent a label, which would claim a control this panel does
+        // not have. 12 / 12. JAN-823.
+        {QStringLiteral("text-styles"), {}},
         // Character: **one absence left of the three**, and it is the only one
         // of them that was ever a feature rather than a control.
         //
@@ -447,26 +484,28 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // here is correct rather than a slip, and this case asserts the widget
     // grain because that is the grain a claim is made at.
     QCOMPARE(readClaims, 4);
-    // How-To ▸ Topic, Colour ▸ Out of Gamut and Schemes ▸ Current Scheme —
-    // every control §11.3 types `label` that the census has reached, and so far
-    // nothing else. A `claimShows` on anything a person can press would move
-    // this number and fail here, which is the point of pinning it.
-    QCOMPARE(showsClaims, 3);
+    // How-To ▸ Topic, Colour ▸ Out of Gamut, Schemes ▸ Current Scheme and Text
+    // Styles ▸ Current Format — every control §11.3 types `label` that the
+    // census has reached, and so far nothing else. A `claimShows` on anything a
+    // person can press would move this number and fail here, which is the point
+    // of pinning it.
+    QCOMPARE(showsClaims, 4);
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 203 claimed, so nine are not. Every one
-    // of the nine is named in `walked` above, which is where to read them.
+    // specified controls reached and 209 claimed, so three are not. All three
+    // are named in `walked` above, which is where to read them.
     //
-    // **One** of the nine is built and not driven — Images' Filter. It was
+    // **One** of the three is built and not driven — Images' Filter. It was
     // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **eight are not built
-    // at all**: Assets' Browse, six of Text Styles' twelve and Character's No
-    // Break. Paragraph came off this list entirely on JAN-970, all twenty-two
-    // of its controls reached, and Fonts on JAN-822, all nine of its;
+    // pair for being read as well as built. The other **two are not built at
+    // all**: Assets' Browse and Character's No Break. Paragraph came off this
+    // list entirely on JAN-970, all twenty-two of its controls reached, Fonts
+    // on JAN-822, all nine of its, and Text Styles on JAN-823, all twelve —
+    // six in that one card, which was the largest single gap the census found;
     // Character is down to its last as of JAN-824.
     //
-    // That eight-to-one is the census's finding, and it is not the one
+    // That two-to-one is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
     // *behind* a control and never proves the control reaches it — which is
     // exactly what the context-row half found, 79 inert controls of that shape.
@@ -474,15 +513,17 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // sound, and what is missing is the widgets. Different repair, different
     // kind of card.
     //
-    // Sharper still, and the reason the last two panels' cards were worth
-    // reading: the census found four controls that had everything *except* the
-    // control — Character's Highlight, painted, inked, swapped and saved, and
-    // its OpenType Features, applied to the font and round-tripping, beside
+    // Sharper still, and the reason the last panels' cards were worth reading:
+    // the census found four controls that had everything *except* the control
+    // — Character's Highlight, painted, inked, swapped and saved, and its
+    // OpenType Features, applied to the font and round-tripping, beside
     // Paragraph's Baseline Grid and Max Consecutive Hyphens. Finished features
     // with no way in from their own panel. **All four have been repaired**, the
     // Paragraph pair on JAN-825 and the Character pair on JAN-824, and none of
     // the four cost a model change: the thing that already worked was called
-    // rather than copied.
+    // rather than copied. Text Styles' Clear Formatting and Reapply Style are
+    // two more of exactly that shape, repaired the same way on JAN-823 — which
+    // makes six, and makes this the commonest shape the census has found.
     //
     // It was four until JAN-825's second tranche, which took two of them —
     // Paragraph's Baseline Grid and Max Consecutive Hyphens — by giving each
@@ -544,7 +585,10 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // panel's Preview Text, Preview Size and Substitutions. None of the three
     // needed a new field either, because `FontCatalogue::substitutions()` and
     // `Publication::replaceFont()` were already there and already called from
-    // the open path.
+    // the open path. JAN-823 then took it 203 to 209 — **six in one card**, the
+    // largest move this number has made and the only one so far that needed a
+    // *window* that was not there: two of Text Styles' six open §14.19 and
+    // §14.19 did not exist.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -553,7 +597,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 203);
+    QCOMPARE(claimed, 209);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }

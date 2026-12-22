@@ -34,6 +34,41 @@ bool character(QWidget *parent, CanvasView *canvas);
 /** Format ▸ Paragraph… */
 bool paragraph(QWidget *parent, CanvasView *canvas);
 
+/** The Text Styles panel's Modify Style… — what a named text style *means*,
+ *  edited without a selection to redefine it from (§11.3, JAN-823).
+ *
+ *  Everything a style carries that cannot be taken from a selection at all:
+ *  its name, the style it is based on, the style that follows it, and its list
+ *  format. Until this existed `StyleSheet::rename()` had no caller anywhere in
+ *  the application, `nextStyle` could only be the based-on style
+ *  `defineStyleFromSelection()` guessed, and the only way to change what a
+ *  style looked like was to find text formatted the way you wanted it and
+ *  press Update from Selection.
+ *
+ *  The *formatting* is deliberately not duplicated here: Update from Selection
+ *  and the Character and Paragraph panels already write it, and a second
+ *  editor over `CharFormat` would be a third place for them to disagree. What
+ *  is here instead is the thing none of those can say — the based-on chain,
+ *  which is the one mechanism that makes changing the body face change every
+ *  style derived from it. */
+bool modifyTextStyle(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+                     const QString &name);
+
+/** §14.19 Text Style Palette — every style in the publication, both kinds, as
+ *  the based-on tree they actually form, with New…, Modify… and Delete on the
+ *  selection.
+ *
+ *  Opened from the Text Styles panel's own button and from Format ▸ Text Style
+ *  Palette…, which is the pair §14.19 names. The menu item used to merely show
+ *  the panel, so the two surfaces the specification names were one surface and
+ *  neither of them was this window.
+ *
+ *  §14.19 also names a "Style for Increase Level", and that is **not** built:
+ *  nothing in `Text::Style` or `Text::ListFormat` holds it, so it is a feature
+ *  rather than a window. Said here so the gap is a recorded decision rather
+ *  than an omission the next reader has to notice. */
+bool textStylePalette(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
 /** §14.8 Text Frame Properties: the frame's inset, its columns and gutter,
  *  column balancing, and what happens when the text does not fit. */
 bool frameProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,

@@ -2727,6 +2727,17 @@ void MainWindow::buildStudio()
                 built = m_paragraphPanel;
             } else if (name == QLatin1String("Text Styles")) {
                 m_textStylesPanel = new TextStylesPanel(tabs);
+                // Wired the way the Baseline Grid button above is, and for the
+                // same reason: the panel asks and the window opens it, so the
+                // Format menu's route and the panel's are one call and not two
+                // copies of a dialog (JAN-823).
+                connect(m_textStylesPanel, &TextStylesPanel::modifyStyleRequested, this,
+                        [this](const QString &style) {
+                            TextDialogs::modifyTextStyle(this, m_publication, m_undo, style);
+                        });
+                connect(m_textStylesPanel, &TextStylesPanel::paletteRequested, this, [this] {
+                    TextDialogs::textStylePalette(this, m_publication, m_undo);
+                });
                 built = m_textStylesPanel;
             } else if (name == QLatin1String("Fonts")) {
                 m_fontsPanel = new FontsPanel(tabs);
@@ -5125,10 +5136,12 @@ void MainWindow::connectTextActions()
     wire(QStringLiteral("format.bullets-and-numbering"),
          [this] { TextDialogs::bulletsAndNumbering(this, m_canvas); });
     wire(QStringLiteral("format.tabs"), [this] { TextDialogs::tabs(this, m_canvas); });
-    wire(QStringLiteral("format.text-style-palette"), [this] {
-        if (m_textStylesPanel)
-            showPanel(m_textStylesPanel);
-    });
+    // §14.19, and not the Text Styles panel. This item showed the panel, so
+    // the two surfaces §14.19 says open it were one surface and neither was
+    // the window it names — which is also what left the panel's own Text Style
+    // Palette button with nothing to open but the panel it is in (JAN-823).
+    wire(QStringLiteral("format.text-style-palette"),
+         [this] { TextDialogs::textStylePalette(this, m_publication, m_undo); });
     wire(QStringLiteral("format.clear-formatting"), [text] {
         if (TextEditor *t = text(); t && t->isActive())
             t->clearFormatting();

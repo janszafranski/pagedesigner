@@ -7,6 +7,7 @@
 
 #include <QHash>
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
 
 class CanvasView;
@@ -14,6 +15,7 @@ class TextEditor;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QLabel;
 class QLineEdit;
 class QListWidget;
 class QSpinBox;
@@ -199,19 +201,55 @@ public:
     explicit TextStylesPanel(QWidget *parent = nullptr);
     void refresh() override;
 
+Q_SIGNALS:
+    /** The Modify Style… and Text Style Palette… buttons, which open windows
+     *  the window owns — the arrangement ParagraphPanel's three already use,
+     *  and for the same reason: a panel that opened its own modal dialog would
+     *  be a second way in beside the Format menu's. */
+    void modifyStyleRequested(const QString &name);
+    void paletteRequested();
+
 private:
     void applySelected();
     void defineNew();
     void updateFromSelection();
     void removeSelected();
     QString selectedStyle() const;
+    /** Put the buttons in step with the caret and the selected style, without
+     *  rebuilding the list. Apply To calls this and `refresh()` does not,
+     *  because rebuilding would re-select the style the caret is in and a
+     *  person changing the scope has usually just chosen a different one. */
+    void syncEnabled();
+    /** Which of §11.3's four Filter values the list is showing. */
+    QString filter() const;
+    /** The kind of style the panel is working at, which is Apply To's answer
+     *  and not Filter's: Filter may name no kind at all now. Both defines a
+     *  paragraph style, that being the kind which carries both halves of the
+     *  formatting. */
+    Text::StyleKind workingKind() const;
+    /** The style names used by a paragraph or a run anywhere in the
+     *  publication — Filter ▸ In Use. */
+    QSet<QString> stylesInUse() const;
+    /** True when `Apply` can write @a style at the scope Apply To names: a
+     *  character style cannot go in a paragraph's style slot, and a paragraph
+     *  style cannot go in a run's. */
+    bool applicable(const QString &style) const;
+    /** What the Current Format readout says — "Strong over Body", and
+     *  "+ local formatting" where the caret has overrides over the top. */
+    QString currentFormat() const;
 
+    QLabel *m_current = nullptr;
     QListWidget *m_list = nullptr;
     QLineEdit *m_name = nullptr;
     QToolButton *m_apply = nullptr;
+    QComboBox *m_scope = nullptr;
     QToolButton *m_new = nullptr;
     QToolButton *m_update = nullptr;
+    QToolButton *m_modify = nullptr;
     QToolButton *m_delete = nullptr;
+    QToolButton *m_clear = nullptr;
+    QToolButton *m_reapply = nullptr;
+    QToolButton *m_palette = nullptr;
     QComboBox *m_kind = nullptr;
 };
 
