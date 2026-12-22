@@ -328,13 +328,22 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     auto *model = w.findChild<QComboBox *>(QStringLiteral("panel:colour:Model"));
     auto *cyan = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:Channels:Channel 1"));
     QVERIFY(model && cyan);
-    // CMYK is the panel's default, so this is asserted and not set. Setting it
-    // was what this case used to do, and it proved nothing: it changed the
-    // drop-down to the value it already held, so the three assertions below
-    // held just as well with the drop-down connected to nothing — which is what
-    // it was until JAN-805. The proof that it is connected now is further down
-    // and starts from a model the panel is *not* already on.
-    QCOMPARE(model->currentData().toInt(), int(Ink::Space::Cmyk));
+    // The JAN-632 census read this line as a no-op — "CMYK is already the
+    // panel's default, so it sets the model to the value it already holds" —
+    // and JAN-805 was written to that reading. Measured, it is wrong: CMYK is
+    // the default of `build()`, but `setColour()` re-derives the drop-down from
+    // the space of whatever colour it is handed (ColourPanels.cpp:823), and the
+    // selection above handed it an RGB one. So the panel is on RGB here and
+    // this genuinely changes the model.
+    //
+    // It is still no proof that the drop-down is connected, which is what the
+    // census was really saying: the assertions below held with it connected to
+    // nothing, because `fromFields()` read `m_model` either way. The proof is
+    // the block further down, which starts from the CMYK this line establishes
+    // and picks a model the panel is *not* on.
+    QCOMPARE(model->currentData().toInt(), int(Ink::Space::Rgb));
+    model->setCurrentIndex(model->findData(int(Ink::Space::Cmyk)));
+    QApplication::processEvents();
     cyan->setValue(60);
     QApplication::processEvents();
     const Ink::Colour fill = w.publication()->object(id)->fill.colour();
@@ -468,8 +477,10 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     // And a click on it applies that colour to the armed target, as one undo
     // entry — the point of the block is reaching a colour that is in no
     // palette without typing three numbers for it.
-    auto *fillTarget = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Fill"));
-    QVERIFY(fillTarget);
+    // `fillTarget` is the one found by the Model block above, which also armed
+    // it and nothing between here and there disarms it. Clicked again rather
+    // than assumed, so this block still says which target it means and does not
+    // silently start testing the line if an edit above arms a different one.
     fillTarget->click();
     QApplication::processEvents();
     w.undoStack()->clear();
