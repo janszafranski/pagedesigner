@@ -1644,15 +1644,26 @@ void CharacterPanelReachRow::theCharacterPanelSetsAndClearsAHighlight()
     QVERIFY(swatch);
     QVERIFY(swatch->isEnabled());
 
-    // The swatch is a split button and its menu is the control's other half,
-    // so both halves are addressed here rather than only the one a click
-    // reaches. `Colour…` and the button's own face run the same code; `No
-    // Highlight` is the half a QColorDialog cannot express, and it is the half
+    // One click on the swatch opens its menu (JAN-976): `Colour…` first, then
+    // `No Highlight`, the half a QColorDialog cannot express. That is the half
     // worth testing, because a dialog cannot be driven from a test without
     // standing a modal window up in front of the suite.
     QVERIFY(swatch->menu());
+    QCOMPARE(swatch->popupMode(), QToolButton::InstantPopup);
     QCOMPARE(swatch->menu()->actions().size(), 2);
     QAction *none = swatch->menu()->actions().at(1);
+    // Picked the way a person picks it: out of the menu the swatch itself has
+    // open. The panel listens to the button's `triggered`, which QToolButton
+    // relays only while it has its menu up — so a bare `none->trigger()` would
+    // be a gesture nobody can make. The menu runs a nested loop until it
+    // closes, so the pick and the close come from a timer inside that loop.
+    const auto pickNone = [swatch, none] {
+        QTimer::singleShot(0, swatch->menu(), [swatch, none] {
+            none->trigger();
+            swatch->menu()->close();
+        });
+        swatch->showMenu();
+    };
     QCOMPARE(none->text(), QStringLiteral("No Highlight"));
     // Hinted, like every other control a person can hover (JAN-726's rule).
     QVERIFY(!none->toolTip().isEmpty());
@@ -1662,7 +1673,7 @@ void CharacterPanelReachRow::theCharacterPanelSetsAndClearsAHighlight()
     // differs from the run's resolved format, and a run with no highlight asked
     // to have no highlight is not a change. This is the case that would fail if
     // the clearing half sent an unconditional override.
-    none->trigger();
+    pickNone();
     QApplication::processEvents();
     QVERIFY(!w.publication()->story(storyId)->paragraphs.at(0).formatAt(0).highlight.has_value());
 
@@ -1690,7 +1701,7 @@ void CharacterPanelReachRow::theCharacterPanelSetsAndClearsAHighlight()
     // panel still showing no highlight would compare equal and send nothing,
     // and the case would pass for the wrong reason.
     QTRY_COMPARE(w.canvas()->textEditor()->resolvedCharFormat().highlight, yellow);
-    none->trigger();
+    pickNone();
     QApplication::processEvents();
     const Text::CharFormat after = w.publication()->story(storyId)->paragraphs.at(0).formatAt(0);
     QVERIFY(after.highlight.has_value());
