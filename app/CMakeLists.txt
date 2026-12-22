@@ -519,6 +519,10 @@ set_target_properties(pagedesigner PROPERTIES
 # guarded-build.sh: a source tree exported without its exec bits still works.
 # `USES_TERMINAL` so the warning reaches the person watching the build rather
 # than being buffered into ninja's output after the fact.
+#
+# Not on Windows: there is no ~/.local install to drift from, and `bash` on a
+# Windows runner can resolve to WSL's launcher, which fails the build (JAN-977).
+if(NOT WIN32)
 add_custom_command(TARGET pagedesigner POST_BUILD
     COMMAND bash ${CMAKE_SOURCE_DIR}/tools/report-install-drift.sh
             ${CMAKE_BINARY_DIR}
@@ -526,6 +530,7 @@ add_custom_command(TARGET pagedesigner POST_BUILD
     COMMENT "install.sh --check: is the installed pagedesigner this build?"
     USES_TERMINAL
     VERBATIM)
+endif()
 
 # ----------------------------------------------------------------- guidegen
 # The User Guide and the Quick Start, generated — docs/CARRY-OVER.md §1 asks

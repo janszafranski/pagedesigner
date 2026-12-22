@@ -38,6 +38,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
+# MSVC, for the Windows build (JAN-977): the sources are UTF-8 with no BOM and
+# use M_PI, which <cmath> only defines on request there; NOMINMAX keeps
+# <windows.h> from turning std::min/std::max into macros; /bigobj because
+# MainWindow.cpp is past the default section limit.
+if(MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
+    add_compile_options(/utf-8 /bigobj /Zc:__cplusplus)
+endif()
 
 include(CTest)
 

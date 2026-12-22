@@ -1,0 +1,167 @@
+name: Windows
+
+# The Windows .exe and its installer (JAN-977, step 9 of JAN-976), built on a
+# GitHub-hosted windows-latest runner with MSVC and the same Qt the Linux gate
+# pins. This repository is public, so the minutes are free.
+#
+# Every pull request and every push to main builds, deploys and smoke-starts
+# the binary, so a change that breaks the MSVC build is red on the PR that made
+# it. A `v*` tag (or a manual run with `release` ticked) also publishes the
+# installer and a portable zip as a GitHub Release.
+#
+# Smoke-start: the deployed exe, and then the *installed* exe, are run with
+# QT_QPA_PLATFORM=offscreen --screenshot window:<png>. The job fails if either
+# does not exit 0 and leave a non-empty PNG behind -- a missing Qt plugin or
+# DLL shows up here, not on Jan's download page.
+#
+# Unsigned: there is no certificate, so SmartScreen warns on first run.
+# The test suites are not built here (BUILD_TESTING=OFF); the Linux `Hints`
+# job is still the gate for them.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish a GitHub Release for the version in VERSION
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  QT_VERSION: 6.9.3
+
+jobs:
+  windows:
+    name: windows-exe
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      # specgen parses the markdown in docs/ and the generators compare bytes;
+      # keep the checkout's line endings what they are on Linux.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtpdf
+          cache: true
+
+      - name: zlib from vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install zlib:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ZLIB_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
+
+      - name: MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TESTING=OFF `
+            "-DZLIB_ROOT=$env:ZLIB_ROOT"
+
+      - name: Build
+        run: cmake --build build --target pagedesigner
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -TotalCount 1).Trim()
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Deploy (windeployqt)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force deploy | Out-Null
+          Copy-Item build\app\pagedesigner.exe deploy\
+          Copy-Item "$env:ZLIB_ROOT\bin\zlib1.dll" deploy\
+          # The guides, beside the binary, where App::Collection looks first.
+          Copy-Item docs\guide\manual.html, docs\guide\manual.pdf, `
+                    docs\guide\quickstart.html, docs\guide\quickstart.pdf deploy\
+          windeployqt --release --compiler-runtime --no-system-d3d-compiler `
+                      deploy\pagedesigner.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem deploy | Format-Table Name, Length
+
+      - name: Smoke-start the deployed exe
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ./packaging/windows/smoke-start.ps1 -Exe deploy\pagedesigner.exe -Png smoke-deployed.png
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" `
+                  "/DSourceDir=$PWD\deploy" "/DOutputDir=$PWD\dist" `
+                  packaging\windows\pagedesigner.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path deploy\* `
+            -DestinationPath "dist\PAGEdesigner-${{ steps.version.outputs.version }}-windows-x64-portable.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Install silently and smoke-start the installed exe
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $setup = Get-ChildItem dist\*-setup.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\PAGEdesigner"
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          ./packaging/windows/smoke-start.ps1 -Exe "$dir\pagedesigner.exe" -Png smoke-installed.png
+
+      - name: Upload the installer, the portable zip and the smoke screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: PAGEdesigner-${{ steps.version.outputs.version }}-windows-x64
+          path: |
+            dist/*
+            smoke-*.png
+
+      - name: Publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF_NAME } else { "v${{ steps.version.outputs.version }}" }
+          $notes = "Windows build of just a... PAGEdesigner ${{ steps.version.outputs.version }} (commit $env:GITHUB_SHA).`n`n" +
+                   "The installer is not code-signed, so Windows SmartScreen will warn the first time: choose **More info**, then **Run anyway**.`n`n" +
+                   "- ``*-setup.exe`` installs for the current user (no administrator prompt) and adds a Start menu entry.`n" +
+                   "- ``*-portable.zip`` runs from any folder without installing."
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag (Get-ChildItem dist\*).FullName --clobber
+          } else {
+            gh release create $tag (Get-ChildItem dist\*).FullName --target $env:GITHUB_SHA `
+              --title "PAGEdesigner ${{ steps.version.outputs.version }} for Windows" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
