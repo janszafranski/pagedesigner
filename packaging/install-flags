@@ -1,0 +1,33 @@
+# install-flags — the flags an install of this application on this machine
+# carries, one per line.
+#
+# Read by the suite's `land.sh`, which installs after a merge that touched
+# something in `installed-paths`. Here and not in that script because the
+# repository is the only thing that knows this, and because it is the same
+# answer for every caller, not just that one.
+#
+# **This file is deliberately empty of flags, and that is the content.** An
+# absent file and a file saying "no flags" are the same instruction to
+# `land.sh`, but they are not the same thing to read: absent means nobody has
+# looked, and this means somebody has. Measured on Jan's live menu at
+# 01:35 on 22 December 2026 (JAN-932), with `./install.sh --check`, which names
+# the mode it measured in rather than assuming one:
+#
+#     just a... PAGEdesigner (rebuild) 2.612-03 matches this checkout
+#     Fix it with:  bash …/install.sh
+#
+# "(rebuild)" is the label of the default mode. `--replace` is the other one —
+# the plain name here, and the Python build's `pagecreator` entry hidden rather
+# than deleted. So a plain `./install.sh` is right on this machine, today.
+#
+# Why it is worth a file at all: the sibling repository has the opposite
+# answer. GRAPHICartist has carried `--replace-draw` since JAN-164, so a bare
+# `./install.sh` there is a complete, successful, byte-correct install that
+# silently renames the entry in Jan's menu — it did exactly that during this
+# card's reinstall and had to be put back with a second install. Two Qt
+# applications, the same installer convention, opposite modes, and nothing an
+# automated caller could read to tell them apart. Now there is.
+#
+# Same format as `installed-paths` beside this file: one entry per line
+# starting at column 1, `#` comments, blank lines ignored. Add a flag below
+# when the mode on this machine changes, in the same commit that changes it.

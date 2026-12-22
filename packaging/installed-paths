@@ -30,11 +30,28 @@ spec
 
 # Copied beside it: the manual and the quick start, the menu entry and the file
 # types, and the `.ppp` reader helper.
+#
+# The menu entry and the MIME file are named rather than the directory they sit
+# in, because the rest of this directory is manifests — this file and
+# `install-flags` — and a manifest is read by the installer, not installed by
+# it. Listed as `packaging`, an edit to either of them reads as a payload
+# change: GRAPHICartist's list made exactly that mistake, and its sweep
+# reported "BEHIND 6, missing from the machine: app/packaging/install-flags"
+# twenty minutes after that file landed, about an install missing nothing
+# (JAN-932). A gap that is red on a change which installs nothing is the whole
+# fault this manifest exists to avoid, one directory deeper. Add an installed
+# file here and it goes on this list; add another manifest and it does not.
+#
+# The two are the only things either installer takes from here, checked rather
+# than assumed: install.sh:705 and :716, app/CMakeLists.txt:653 and :655.
 docs/guide
-packaging
+packaging/pagedesigner.desktop
+packaging/pagedesigner-mime.xml
 tools/ppp-read.py
 
 # Not here, deliberately: `tests/` and `app/tests`, which are their own targets
 # and are never installed; `tools/` apart from the reader, which generates what
 # is in `spec` and `docs/guide` rather than being copied anywhere; `docs/`
-# outside `guide`; `build*/`, which is output; and `README.md`.
+# outside `guide`; `build*/`, which is output; `README.md` and `CLAUDE.md`; and
+# the two manifests beside this one in `packaging`, for the reason given above
+# them.
