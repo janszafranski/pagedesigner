@@ -227,16 +227,38 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("transparency"), {}},
         {QStringLiteral("styles"), {}},
         {QStringLiteral("schemes"), {}},
-        // The census's fourth and fifth findings, and both are Browse's kind
-        // rather than Model's: these controls are not built at all. The Fonts
-        // panel has no preview of the hovered face anywhere in it — §11.3 gives
+        // Was the census's fourth finding, and the other half of the fifth:
+        // Browse's kind rather than Model's, three controls not built at all.
+        // The Fonts panel had no preview of a face anywhere in it — §11.3 gives
         // it a Preview Text to set the specimen and a Preview Size to set its
-        // size, and `FontsPanel` holds six widgets and neither of them — and no
-        // Substitutions button, though `FontCatalogue::substituteFor()` is
-        // right there and already named in the hover tooltip. JAN-822.
-        {QStringLiteral("fonts"),
-         {QStringLiteral("Preview Text"), QStringLiteral("Preview Size"),
-          QStringLiteral("Substitutions")}},
+        // size, and `FontsPanel` held six widgets and neither of them — and no
+        // Substitutions button, though `FontCatalogue::substituteFor()` was
+        // right there and already named in the hover tooltip.
+        //
+        // **All three left this list on JAN-822**, and the panel is the first
+        // on this walk to go from a gap to 9 / 9 in one card. Two things in it
+        // are worth carrying forward.
+        //
+        // The first is that the repair had to keep a property, not merely add
+        // widgets. The list deliberately does not load a face until it is
+        // hovered — asking `QFontInfo` about a family loads it, and seven
+        // hundred of those is a second of window-open time — and a specimen
+        // drawn per row is the obvious way to reintroduce exactly that. It does
+        // not here: a row already sets `QFont(family)` and sizes itself from two
+        // `QFontMetrics` reads, so rendering a different *string* in that same
+        // face asks the font database nothing new. `text/FontsPanelReachRow`
+        // drives both new controls on an unshown panel and fails if either one
+        // fills it.
+        //
+        // The second is that §11.3's "what the rows render" means the row label
+        // stops being the family name the moment a specimen is set, so the
+        // family moved to a data role. That is a census-shaped trap of its own:
+        // `selectedFamily()`, `refresh()`, the hover preview, the tooltip and
+        // the favourite toggle all read the family off the label, and a control
+        // that claims a connection while reading the wrong string back is
+        // precisely the "claim beside a connection" this header warns about.
+        // JAN-822.
+        {QStringLiteral("fonts"), {}},
         // Half of this panel is unbuilt, which makes it the largest single gap
         // the census has found. Six of §11.3's twelve controls have no widget:
         // the Current Format readout, the Apply To scope, and the Modify Style,
@@ -409,17 +431,17 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 198 claimed, so fourteen are not. Every one
-    // of the fourteen is named in `walked` above, which is where to read them.
+    // specified controls reached and 201 claimed, so eleven are not. Every one
+    // of the eleven is named in `walked` above, which is where to read them.
     //
-    // **One** of the fourteen is built and not driven — Images' Filter. It was
+    // **One** of the eleven is built and not driven — Images' Filter. It was
     // two until JAN-805 connected Colour's Model, which was the worse of the
-    // pair for being read as well as built. The other **thirteen are not built
-    // at all**: Assets' Browse, three of Fonts' nine, six of Text Styles'
-    // twelve and three of Character's sixteen. Paragraph is off this list
-    // entirely as of JAN-970 — all twenty-two of its controls are reached.
+    // pair for being read as well as built. The other **ten are not built
+    // at all**: Assets' Browse, six of Text Styles' twelve and three of
+    // Character's sixteen. Paragraph is off this list entirely as of JAN-970
+    // and Fonts as of JAN-822 — every one of their controls is reached.
     //
-    // That thirteen-to-one is the census's finding, and it is not the one
+    // That ten-to-one is the census's finding, and it is not the one
     // JAN-617 expected. Its thesis was that the suite proves the behaviour
     // *behind* a control and never proves the control reaches it — which is
     // exactly what the context-row half found, 79 inert controls of that shape.
@@ -428,7 +450,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // kind of card.
     //
     // Sharper still, and the reason the last two panels' cards are worth
-    // reading: of the thirteen, at least two have everything *except* the
+    // reading: of the ten, at least two have everything *except* the
     // control. Character's Highlight is painted, inked, swapped and saved, and
     // its OpenType Features are applied to the font and round-trip. Those are
     // finished features with no way in from their own panel.
@@ -484,7 +506,12 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // also the first where `claimed` moving is a change to the model and not
     // only to the panel. JAN-970 took it 197 to 198 for Paragraph's Hyphenation
     // Zone, which needed a new field *and* a change to the layout, and finished
-    // the panel.
+    // the panel. JAN-822 took it 198 to 201 — three at once, and the first card
+    // to close a whole panel's gap rather than the last of a run: the Fonts
+    // panel's Preview Text, Preview Size and Substitutions, none of which
+    // needed a new field, because `FontCatalogue::substitutions()` and
+    // `Publication::replaceFont()` were already there and already called from
+    // the open path.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -493,7 +520,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 198);
+    QCOMPARE(claimed, 201);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }

@@ -127,6 +127,23 @@ QSize fontRowHint(const QFontMetrics &base, const QFont &face, const QString &te
                  QFontMetrics(face).height() + 2);
 }
 
+/** Where a Fonts row keeps the family it stands for. §11.3's Preview Text is
+ *  "what the rows render", so once a specimen is set the row's *label* is the
+ *  specimen and the family is no longer readable off it — and five places used
+ *  to read it off it. One role, read through `familyOf()`, is what keeps
+ *  `selectedFamily()`, the hover preview, the tooltip, the favourite toggle
+ *  and `refresh()`'s "show me where the caret's font is" all answering about
+ *  the font rather than about the sample sentence. */
+const int kFontFamilyRole = Qt::UserRole;
+
+QString familyOf(const QListWidgetItem *item)
+{
+    return item ? item->data(kFontFamilyRole).toString() : QString();
+}
+
+/** §11.3's Preview Size: "12, 18, 24, 36 pt", in that order. */
+const int kPreviewSizes[] = {12, 18, 24, 36};
+
 /** A check box whose label wraps onto a second line instead of insisting on
  *  the whole sentence across one.
  *
@@ -1223,6 +1240,24 @@ FontsPanel::FontsPanel(QWidget *parent)
     m_list->setMouseTracking(true);
     layout->addWidget(m_list, 1);
 
+    // §11.3's Preview Text and Preview Size, in the specification's own order —
+    // under the list, because that is where the table puts them. Bare and
+    // side by side rather than in two labelled `row()`s: this panel explains
+    // its controls with placeholder text and its own contents ("Search fonts…",
+    // "Installed"), and a 76px label column either side of a 240px row would
+    // leave the specimen field too narrow to type a sentence in.
+    m_previewText = new QLineEdit(this);
+    m_previewText->setPlaceholderText(QStringLiteral("Preview text…"));
+    m_previewSize = new QComboBox(this);
+    for (int size : kPreviewSizes)
+        m_previewSize->addItem(QStringLiteral("%1 pt").arg(size), size);
+    auto *preview = new QHBoxLayout;
+    preview->setContentsMargins(0, 0, 0, 0);
+    preview->setSpacing(Tokens::px(QStringLiteral("space-2"), 4));
+    preview->addWidget(m_previewText, 1);
+    preview->addWidget(m_previewSize);
+    layout->addLayout(preview);
+
     m_favourite = new QToolButton(this);
     m_favourite->setText(QStringLiteral("Favourite"));
     m_favourite->setCheckable(true);
@@ -1230,7 +1265,9 @@ FontsPanel::FontsPanel(QWidget *parent)
     m_apply->setText(QStringLiteral("Apply to the selection"));
     m_swap = new QToolButton(this);
     m_swap->setText(QStringLiteral("Swap all instances…"));
-    for (QToolButton *button : {m_favourite, m_apply, m_swap})
+    m_substitutions = new QToolButton(this);
+    m_substitutions->setText(QStringLiteral("Substitutions…"));
+    for (QToolButton *button : {m_favourite, m_apply, m_swap, m_substitutions})
         layout->addWidget(button);
 
     PanelCensus::wire(m_filter, kFonts, QStringLiteral("Filter"), &QLineEdit::textChanged, this,
@@ -1243,27 +1280,45 @@ FontsPanel::FontsPanel(QWidget *parent)
                           m_favourite->setChecked(!family.isEmpty()
                                                   && m_catalogue.isFavourite(family));
                       });
+    // `textEdited` and not `textChanged`, which is the whole of how the
+    // specimen and §11.3's "defaults to the selection" stay out of each
+    // other's way: Qt emits `textEdited` only for a person's own typing, so
+    // this handler is the one place that knows the default has been taken over
+    // and `refresh()` can go on setting the field from the caret until it has.
+    PanelCensus::wire(m_previewText, kFonts, QStringLiteral("Preview Text"),
+                      &QLineEdit::textEdited, this, [this] {
+                          m_specimenIsTheSelection = false;
+                          rebuild();
+                      });
+    PanelCensus::wire(m_previewSize, kFonts, QStringLiteral("Preview Size"),
+                      &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
     // Hovering a row previews that face in the text on the page (`X9` p. 60),
     // and fills in what kind of font it is. The tooltip is worked out here
     // rather than when the list is built: asking QFontInfo about a family
     // loads it, and loading seven hundred faces to populate a panel nobody
     // has looked at yet is how a window comes to take a second to open.
     connect(m_list, &QListWidget::itemEntered, this, [this](QListWidgetItem *item) {
+        const QString family = familyOf(item);
         if (item && item->toolTip().isEmpty()) {
-            const QString family = item->text();
+            // The family leads the tooltip now. With a specimen set the row
+            // label is the sample sentence, so the hover is the only place left
+            // that says which face is under the pointer, and a font browser
+            // that cannot name the font it is showing is not one.
             QString tip = Text::FontCatalogue::technology(family);
-            if (tip.isEmpty())
-                tip = QStringLiteral("Not installed — it would be set in %1")
-                          .arg(Text::FontCatalogue::substituteFor(family));
+            tip = tip.isEmpty() ? QStringLiteral("%1 — not installed, it would be set in %2")
+                                      .arg(family, Text::FontCatalogue::substituteFor(family))
+                                : QStringLiteral("%1 — %2").arg(family, tip);
             item->setToolTip(tip);
         }
-        Q_EMIT previewRequested(item ? item->text() : QString());
+        Q_EMIT previewRequested(family);
     });
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
     PanelCensus::wire(m_apply, kFonts, QStringLiteral("Apply"), &QToolButton::clicked, this,
                       &FontsPanel::applySelected);
     PanelCensus::wire(m_swap, kFonts, QStringLiteral("Swap All Instances"),
                       &QToolButton::clicked, this, &FontsPanel::swapAllInstances);
+    PanelCensus::wire(m_substitutions, kFonts, QStringLiteral("Substitutions"),
+                      &QToolButton::clicked, this, &FontsPanel::showSubstitutions);
     PanelCensus::wire(m_favourite, kFonts, QStringLiteral("Add to Favourites"),
                       &QToolButton::toggled, this, [this](bool on) {
                           const QString family = selectedFamily();
@@ -1277,12 +1332,53 @@ FontsPanel::FontsPanel(QWidget *parent)
 
 QString FontsPanel::selectedFamily() const
 {
-    QListWidgetItem *item = m_list->currentItem();
-    return item ? item->text() : QString();
+    return familyOf(m_list->currentItem());
+}
+
+QString FontsPanel::specimen(const QString &family) const
+{
+    const QString text = m_previewText->text();
+    return text.isEmpty() ? family : text;
+}
+
+int FontsPanel::previewSize() const
+{
+    return m_previewSize->currentData().toInt();
+}
+
+QString FontsPanel::selectionSpecimen() const
+{
+    TextEditor *text = editor();
+    Doc::Publication *doc = publication();
+    if (!text || !text->isActive() || !doc)
+        return QString();
+    const Text::Story *story = doc->story(text->storyId());
+    if (!story)
+        return QString();
+    // Simplified and capped. A selection is whatever the person dragged over —
+    // it can be a chapter, and it arrives with its paragraph breaks in it — and
+    // a row label is one line of a 232px panel. 32 characters is enough to read
+    // a face by and short enough that the list does not grow a horizontal
+    // scroll bar out of the default.
+    const QString selected = story->textOf(text->selection()).simplified();
+    return selected.left(32);
 }
 
 void FontsPanel::showEvent(QShowEvent *event)
 {
+    // §11.3: Preview Text "defaults to the selection", and the default is taken
+    // when the panel is looked at rather than on every refresh. "Defaults to"
+    // is once: a field that re-read the caret whenever the caret moved would
+    // rebuild seven hundred rows on every mouse move of a drag-select, which is
+    // the cost the lazy fill below exists to avoid arriving by another door.
+    // Before the fill, so the first fill is already drawn with it.
+    if (m_specimenIsTheSelection) {
+        const QString selected = selectionSpecimen();
+        if (selected != m_previewText->text()) {
+            m_previewText->setText(selected);
+            rebuild();
+        }
+    }
     if (!m_filled) {
         m_filled = true;
         rebuild();
@@ -1315,15 +1411,24 @@ void FontsPanel::rebuild()
     }
     const QString filter = m_filter->text().trimmed();
     const QFontMetrics base(m_list->font());
+    const int size = previewSize();
     for (const QString &family : families) {
         if (!filter.isEmpty() && !family.contains(filter, Qt::CaseInsensitive))
             continue;
-        auto *item = new QListWidgetItem(family, m_list);
+        // The row renders the specimen at the preview size, which is §11.3's
+        // Preview Text and Preview Size and is all they are. Neither adds a
+        // font-database query to a row: the face is still `QFont(family)` and
+        // the hint is still the same two `QFontMetrics` reads, so the reason
+        // the tooltip is worked out on hover rather than here is untouched —
+        // only the *string* being set in the face has changed.
+        const QString label = specimen(family);
+        auto *item = new QListWidgetItem(label, m_list);
+        item->setData(kFontFamilyRole, family);
         QFont face(family);
-        face.setPointSize(11);
+        face.setPointSize(size);
         item->setFont(face);
-        item->setSizeHint(fontRowHint(base, face, family));
-        if (item->text() == was)
+        item->setSizeHint(fontRowHint(base, face, label));
+        if (family == was)
             m_list->setCurrentItem(item);
     }
 }
@@ -1334,13 +1439,17 @@ void FontsPanel::refresh()
     const bool live = text && text->isActive();
     m_apply->setEnabled(live);
     m_swap->setEnabled(publication() != nullptr);
+    // Not gated on the caret, unlike Apply: what this publication names and
+    // this machine has not got is a fact about the publication, and is worth
+    // reading — and repairing — with nothing selected at all.
+    m_substitutions->setEnabled(publication() != nullptr);
     if (m_filled && m_scope->currentIndex() == 3)
         rebuild();
     if (!live || !m_filled)
         return;
     const QString family = text->resolvedCharFormat().family;
     for (int i = 0; i < m_list->count(); ++i) {
-        if (m_list->item(i)->text() == family) {
+        if (familyOf(m_list->item(i)) == family) {
             m_list->setCurrentRow(i);
             break;
         }
@@ -1382,6 +1491,69 @@ void FontsPanel::swapAllInstances()
                      : QStringLiteral("Replaced “%1” with “%2” in %3 places.")
                            .arg(from, to)
                            .arg(changed));
+    m_catalogue.noteUsed(to);
+    rebuild();
+}
+
+void FontsPanel::showSubstitutions()
+{
+    Doc::Publication *doc = publication();
+    if (!doc)
+        return;
+    // The mapping itself, not a reading of it: `substitutions()` is the same
+    // call `MainWindow::substituteMissingFonts()` makes when a publication is
+    // opened, and the same one the hover tooltip asks a single face about.
+    const QHash<QString, QString> missing =
+        Text::FontCatalogue::substitutions(doc->fontsUsed());
+    if (missing.isEmpty()) {
+        QMessageBox::information(
+            this, QStringLiteral("Substitutions"),
+            QStringLiteral("Every font this publication names is installed on this machine."));
+        return;
+    }
+
+    QStringList names = missing.keys();
+    names.sort(Qt::CaseInsensitive);
+    QStringList rows;
+    rows.reserve(names.size());
+    for (const QString &name : names)
+        rows << QStringLiteral("%1 → %2").arg(name, missing.value(name));
+
+    // The face selected in the list wins over the automatic one, because the
+    // list *is* the "Available fonts" the guide's own dialogue substitutes from
+    // (x5. 131); with nothing selected the suggestion beside the name is taken,
+    // which is the substitution that would happen anyway. The prompt names
+    // whichever it is rather than leaving the person to guess which they are
+    // about to get.
+    const QString chosen = selectedFamily();
+    // Built rather than `QInputDialog::getItem()`, which makes one anonymously:
+    // a dialogue with no object name cannot be found by a test, and what this
+    // one *offers* is the part worth asserting.
+    QInputDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("dialog:font-substitutions"));
+    dialog.setWindowTitle(QStringLiteral("Substitutions"));
+    dialog.setLabelText(
+        chosen.isEmpty()
+            ? QStringLiteral("This publication names fonts that are not installed here. Each is "
+                             "shown with the face it would be set in. Choose one to replace "
+                             "throughout:")
+            : QStringLiteral("This publication names fonts that are not installed here. Choose "
+                             "one to replace throughout with “%1”:")
+                  .arg(chosen));
+    dialog.setComboBoxItems(rows);
+    dialog.setOption(QInputDialog::UseListViewForComboBoxItems);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const int picked = rows.indexOf(dialog.textValue());
+    if (picked < 0)
+        return;
+    const QString from = names.at(picked);
+    const QString to = chosen.isEmpty() ? missing.value(from) : chosen;
+    const int changed = doc->replaceFont(from, to);
+    QMessageBox::information(this, QStringLiteral("Substitutions"),
+                             QStringLiteral("Replaced “%1” with “%2” in %3 places.")
+                                 .arg(from, to)
+                                 .arg(changed));
     m_catalogue.noteUsed(to);
     rebuild();
 }
