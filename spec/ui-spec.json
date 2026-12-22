@@ -5845,7 +5845,7 @@
       "id": "text-caret-or-range-in-text",
       "iconPrefix": "text",
       "extendsPrevious": false,
-      "intro": "`Icons: text`. Shown whenever there is an insertion point, in frame text, artistic text, table text, index text or TOC text (x9. 61).",
+      "intro": "`Icons: text`. Shown whenever there is an insertion point, in frame text, artistic text, table text, index text or TOC text (x9. 61). Clicking in text climbs a four-step ladder, all four steps of which Serif teaches by name: **single** places the caret, **double** selects the word, **triple** the paragraph, and **quadruple** the whole story — \"I'll click once to select the text frame and then quadruple click to select all of the existing text\" (JAN-931). The fourth step is the *story* and not the frame under the pointer, so it takes in every linked frame of the chain, the same text `Ctrl+A` takes while the caret is in it. `CanvasView` counts the clicks of the burst itself, in both `mousePressEvent()` and `mouseDoubleClickEvent()`, because Qt hands a widget the second and fourth clicks of a burst as double-clicks and the third and fifth as ordinary presses; the count resets once two clicks are further apart than the platform's double-click interval, or further apart on the page than its drag distance, which are the two questions Qt's own double-click detection asks.",
       "controls": [
         {
           "kind": "control",

@@ -837,6 +837,24 @@ private:
     Doc::Snap::Line m_snapLineY;
 
     TextEditor *m_text = nullptr;
+    /** Which step of Serif's four-step click ladder @a event is: 1 = the caret,
+     *  2 = the word, 3 = the paragraph, 4 = the whole story (JAN-931). Counts
+     *  the click and remembers it, so it is called exactly once per click —
+     *  from `mousePressEvent()` for the odd steps and `mouseDoubleClickEvent()`
+     *  for the even ones, because that is how Qt delivers a burst.
+     *
+     *  A burst continues while the clicks are inside the platform's
+     *  double-click interval of each other and within the drag distance, the
+     *  two things Qt's own double-click detection asks; anything else starts
+     *  the ladder again at 1. Measured on Qt 6.12: `QMouseEvent::timestamp()`
+     *  is a millisecond clock that QTest drives synthetically, so a test
+     *  measures the rule rather than how fast the machine it runs on is. */
+    int textClickStep(const QMouseEvent *event);
+    /** Where a burst of clicks in text has got to on that ladder, and the
+     *  timestamp and position of the click that took it there. */
+    int m_textClickStep = 0;
+    quint64 m_textClickAt = 0;
+    QPoint m_textClickViewport;
     /** The misspellings of the story being edited, by story id, for the
      *  renderer to underline. Worked out in refreshMisspellings(). */
     QHash<QString, QVector<QPair<int, int>>> m_misspellings;
