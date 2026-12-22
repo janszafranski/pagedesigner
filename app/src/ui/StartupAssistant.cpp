@@ -682,16 +682,89 @@ QWidget *StartupAssistant::buildTemplates()
     // not shrink the preview anywhere it was not already being overrun —
     // wherever the column has room for 300, the stretch item still fills it.
     m_preview->setMinimumWidth(240);
+    // **And a height floor again, at 120 — which is JAN-957, and is not the 300
+    // this file spent two cards taking out.** The paragraph above is still true
+    // about 300; what it got wrong is *why* that floor overlapped, and the
+    // difference is what makes 120 safe.
+    //
+    // A `setMinimumHeight` is two things at once. It is a clamp
+    // `QWidget::setGeometry()` applies to this widget, and it is also a term in
+    // the column's layout minimum — `qSmartMinSize()` applies an explicit
+    // minimum *after* its `Ignored` test, so a floor counts towards the dialog's
+    // own minimum even under the policy below. Those two only disagree when the
+    // dialog can be laid out shorter than the floor's own column needs, and
+    // before JAN-949 it could: the caption contributed a *lying* 130 where its
+    // text needed 182, so the layout minimum came out 52px short of the truth,
+    // the clamp held the picture at 300 anyway, and the shortfall was paid by
+    // drawing the picture through the caption. **The floor was never the fault.
+    // The false caption hint was**, and the 300 only made it visible.
+    //
+    // With `WrappedCaption` on both routes the caption contributes the height it
+    // actually needs, so the layout minimum now covers caption + preview floor +
+    // Theme row + button honestly, and a clamp at 120 never fires in anger.
+    // What it does instead is stop the other end: once the caption's floor is
+    // true and the picture is the only item with stretch, the picture absorbs
+    // the whole of every shortfall and at 14.4pt the My Templates preview was
+    // measured at **452x0** — a thumbnail that renders as nothing. That is the
+    // intended priority applied to its limit, and it is still a visible fault to
+    // anyone running an accessibility font scale.
+    //
+    // 120 and not 240: 240 is this column's *comfortable* height, asserted at
+    // the size the dialog opens at, and a floor there would be a floor at the
+    // preferred size, which is the JAN-918 mistake with a smaller number. 120 is
+    // half of it, within 5px of the 125 this preview actually had before
+    // JAN-948 — the last state measured with a readable thumbnail in it. It also
+    // leaves the two floors in the order JAN-918 chose, in the only sense that
+    // survives both being terms in the same layout minimum: the caption's floor
+    // is whatever its text needs and is therefore never traded away, while the
+    // picture's is a small fixed number it may sit well above whenever the
+    // column has room.
+    //
+    // The cost, measured rather than estimated, at 14.4pt with each dialog
+    // pinned at its own minimum:
+    //
+    //              preview   dialog minimum
+    //   Templates    452x120     583x660
+    //   My Templates 452x131     583x807   (was 452x0 in 583x676)
+    //
+    // So on My Templates this buys back a 131px thumbnail for 131px of dialog
+    // minimum, and that lands **6px above the 801** the route had before JAN-948
+    // rather than below it — the one number here that is worse than the state
+    // this file started from, and it is 6px. A dialog 131px taller is usable; a
+    // thumbnail of zero height is not.
+    m_preview->setMinimumHeight(120);
     // Ignored both ways: the preview fits the pane it is given rather than the
     // pane growing to fit a 400px JPEG and shoving the tree out of the dialog.
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     rightLayout->addWidget(m_preview, 1);
 
-    m_templateCaption = new QLabel(right);
+    // `WrappedCaption` and `Minimum`, the same pair My Templates next door got
+    // on JAN-949, and this is **JAN-952**: that card fixed one of the two routes
+    // and said so, leaving this one as a plain `QLabel` whose `sizeHint()` is
+    // computed at a heuristic width it never gets. Measured here at 14.4pt, the
+    // caption is handed 452px and needs 176-182px of height in it while its hint
+    // says 110-130 — and the hint is the only number the column is ever told, so
+    // the caption came out *short* and the template's name and size were
+    // **clipped**. The class comment at the top of this file has the numbers and
+    // says why `setHeightForWidth` cannot reach through the `QSplitter` and
+    // `QStackedWidget` in between.
+    //
+    // This route is the more exposed of the two and not the less: its column
+    // carries a Theme row My Templates has not, so there is one more fixed item
+    // competing for the same height — and it is the route the Assistant opens
+    // on.
+    m_templateCaption = new WrappedCaption(right);
     m_templateCaption->setObjectName(QStringLiteral("startupTemplateCaption"));
     m_templateCaption->setWordWrap(true);
-    m_templateCaption->setMinimumHeight(48);
     m_templateCaption->setAlignment(Qt::AlignTop);
+    // The `setMinimumHeight(48)` this replaces was the symptom's own workaround
+    // and had to go with it: a fixed 48 is both too much at the chrome font,
+    // where one line of a template name needs less, and far too little at 14.4pt,
+    // where the path needs 182 — a floor that is wrong in both directions is a
+    // floor that is carrying no information. `Minimum` is the floor now, and
+    // `qSmartMinSize()` reads it off `sizeHint().height()`, so the floor is
+    // whatever the text actually needs at the width it actually has.
+    m_templateCaption->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     rightLayout->addWidget(m_templateCaption);
 
     auto *themeRow = new QHBoxLayout;
@@ -989,6 +1062,12 @@ QWidget *StartupAssistant::buildMyTemplates()
     // overrun: `addWidget(…, 1)` makes this the item the spare height goes to,
     // so wherever the column had room for 300 the preview still fills it.
     m_myPreview->setMinimumWidth(240);
+    // The same 120px floor as the Templates route, for the same reason and with
+    // the reasoning written out there (JAN-957). This is the route the 452x0 was
+    // actually measured on: this column has no Theme row, so its dialog minimum
+    // fell furthest when JAN-948 landed, and it was the picture here that
+    // absorbed the whole 125px of it.
+    m_myPreview->setMinimumHeight(120);
     m_myPreview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     rightLayout->addWidget(m_myPreview, 1);
 
