@@ -208,17 +208,15 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         // the Chart body is six widgets, the Axes body eight, the Series body
         // seven — so 4 claimed here is 24 widgets that each had to be wired.
         {QStringLiteral("charts"), {}},
-        // The census's third finding, and the first that is wrong rather than
-        // merely absent. §11.3 gives the Colour panel a Model drop-down;
-        // `InkColourPanel` builds and populates one and connects it to nothing.
-        // Its only effect would be through `showModel()`, whose sole caller is
-        // `setColour()`, so picking a model never relabels, recounts or
-        // re-ranges the channel rows — while `fromFields()` goes on reading the
-        // drop-down and reads the unchanged boxes as the newly chosen model.
-        // Picking RGB with C/M/Y/K still on screen therefore divides
-        // percentages by 255. Unclaimed here, as Images' Filter is, and JAN-805
-        // has the repair and the case that would have caught it.
-        {QStringLiteral("colour"), {QStringLiteral("Model")}},
+        // Was the census's third finding — the first that was wrong rather than
+        // merely absent, because the Model drop-down was built, populated and
+        // *read* while connected to nothing, so picking a model left the channel
+        // rows on the previous model's labels and ranges and `fromFields()` then
+        // read those unchanged boxes as the newly chosen model. Repaired by
+        // JAN-805: picking a model now converts the colour through
+        // `Ink::inSpace()` and goes through `setColour()`, which relabels the
+        // rows and refills them from the converted colour. 11/11.
+        {QStringLiteral("colour"), {}},
         {QStringLiteral("swatches"), {}},
         // The Line panel wired every control by sweeping `findChildren` for
         // combos, spin boxes and tool buttons at the end of build(). That is a
@@ -369,16 +367,16 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
-    // specified controls reached and 192 claimed, so twenty are not. Every one
-    // of the twenty is named in `walked` above, which is where to read them.
+    // specified controls reached and 193 claimed, so nineteen are not. Every one
+    // of the nineteen is named in `walked` above, which is where to read them.
     //
-    // Two of the twenty are built and not driven — Images' Filter, and Colour's
-    // Model, which is read while nothing writes it. The other **eighteen are
-    // not built at all**: Assets' Browse, three of Fonts' nine, six of Text
-    // Styles' twelve, three of Character's sixteen and five of Paragraph's
-    // twenty-two.
+    // **One** of the nineteen is built and not driven — Images' Filter. It was
+    // two until JAN-805 connected Colour's Model, which was the worse of the
+    // pair for being read as well as built. The other **eighteen are not built
+    // at all**: Assets' Browse, three of Fonts' nine, six of Text Styles'
+    // twelve, three of Character's sixteen and five of Paragraph's twenty-two.
     //
-    // That nine-to-one is the census's finding, and it is not the one JAN-617
+    // That eighteen-to-one is the census's finding, and it is not the one JAN-617
     // expected. Its thesis was that the suite proves the behaviour *behind* a
     // control and never proves the control reaches it — which is exactly what
     // the context-row half found, 79 inert controls of that shape. The panels
@@ -395,7 +393,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // honours and the file format round-trips while no widget can set it.
     // Those are finished features with no way in from their own panel.
     //
-    // Justification goes one worse and is the only one of the twenty that
+    // Justification goes one worse and is the only one of the nineteen that
     // *loses* work: `ParagraphPanel::refresh()` shows `JustifyAll` on the plain
     // Justify button, so a force-justified paragraph is indistinguishable from
     // a justified one, and clicking that button writes the weaker value back.
@@ -415,7 +413,9 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // 211 as three controls appearing from nowhere. 211 became 212 on JAN-745,
     // which added the Colour panel's Spectrum — the rainbow block WEBcreator
     // had and this application did not — and claimed it in the same breath, so
-    // both totals moved by one and the twenty unclaimed are the same twenty.
+    // both totals moved by one and the unclaimed were the same twenty. JAN-805
+    // then moved `claimed` alone, 192 to 193: a repair takes one off the
+    // unclaimed without touching what the specification asks for.
     //
     // `specified` and not `claimed` is what the 211 is reconciled against,
     // because the moment the census found something those two stopped being
@@ -424,7 +424,7 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 192);
+    QCOMPARE(claimed, 193);
     QCOMPARE(specified, 212);
     QCOMPARE(specified + remaining, 212);
 }

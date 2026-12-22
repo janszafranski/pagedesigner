@@ -509,4 +509,26 @@ size_t qHash(const Colour &c, size_t seed)
     return h;
 }
 
+Colour inSpace(const QColor &rgb, Space space, double tint)
+{
+    switch (space) {
+    case Space::Cmyk: {
+        double in[3] = {rgb.redF(), rgb.greenF(), rgb.blueF()};
+        double out[4];
+        rgbToCmyk(in, out);
+        return Colour::cmyk(out[0], out[1], out[2], out[3]).withTint(tint);
+    }
+    case Space::Hsl:
+        return Colour::hsl(qMax(0, rgb.hue()), rgb.hslSaturationF(), rgb.lightnessF())
+            .withTint(tint);
+    case Space::Grey:
+        return Colour::grey(1.0 - rgb.lightnessF()).withTint(tint);
+    case Space::Registration:
+        // Registration is every plate at once and has no numbers to carry.
+        return Colour::registration();
+    default:
+        return Colour::fromQColor(rgb).withTint(tint);
+    }
+}
+
 } // namespace Ink

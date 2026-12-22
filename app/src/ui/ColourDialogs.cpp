@@ -65,34 +65,11 @@ QIcon swatchIcon(const Ink::Colour &colour, const Ink::Context &ink, int size = 
     return QIcon(pixmap);
 }
 
-/** @a rgb expressed in @a space, keeping @a tint.
- *
- *  The model drop-down and the eyedropper both need exactly this. Changing the
- *  model **converts** the colour rather than reinterpreting its numbers — the
- *  colour on screen stays the colour on screen, which is the only behaviour
- *  that is not a trap — and a colour sampled off the screen arrives as sRGB
- *  and has to land in whichever model the dialog is on. */
-Ink::Colour inSpace(const QColor &rgb, Ink::Space space, double tint)
-{
-    switch (space) {
-    case Ink::Space::Cmyk: {
-        double in[3] = {rgb.redF(), rgb.greenF(), rgb.blueF()};
-        double out[4];
-        Ink::rgbToCmyk(in, out);
-        return Ink::Colour::cmyk(out[0], out[1], out[2], out[3]).withTint(tint);
-    }
-    case Ink::Space::Hsl:
-        return Ink::Colour::hsl(qMax(0, rgb.hue()), rgb.hslSaturationF(), rgb.lightnessF())
-            .withTint(tint);
-    case Ink::Space::Grey:
-        return Ink::Colour::grey(1.0 - rgb.lightnessF()).withTint(tint);
-    case Ink::Space::Registration:
-        // Registration is every plate at once and has no numbers to carry.
-        return Ink::Colour::registration();
-    default:
-        return Ink::Colour::fromQColor(rgb).withTint(tint);
-    }
-}
+// inSpace() used to live here. It moved to Ink::inSpace() (colour/Colour.h)
+// when the Colour *panel*'s Model drop-down was connected (JAN-805): the panel
+// needs the identical conversion, and a second hand-written copy of it is
+// exactly how the two drop-downs would drift apart.
+using Ink::inSpace;
 
 /** The selection's first object, which is what a dialog over a selection shows
  *  and what Cancel has to leave alone. */
