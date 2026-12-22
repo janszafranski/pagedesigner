@@ -172,9 +172,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME workspace-reap
              COMMAND bash ${CMAKE_SOURCE_DIR}/tools/tests/workspace-reap.test.sh
                      ${CMAKE_SOURCE_DIR}/tools/workspace-reap.py)
-    # Twenty-seven cases, most of them building or removing a small repository,
-    # and several `du` a directory tree. Seconds on an idle machine; the budget
-    # is for one that is also compiling.
+    # Forty cases, most of them building or removing a small repository, and
+    # several `du` a directory tree. Seconds on an idle machine; the budget is
+    # for one that is also compiling. The thirteen JAN-961 added resolve the
+    # default roots against a fake `$HOME` rather than the real one, so they
+    # still read no real root and reach no API.
     set_tests_properties(workspace-reap PROPERTIES TIMEOUT 600)
 else()
     message(STATUS
