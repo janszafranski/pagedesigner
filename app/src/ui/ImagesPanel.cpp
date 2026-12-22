@@ -73,19 +73,14 @@ void ImagesPanel::build()
 
     auto *top = new QHBoxLayout;
     m_filter = new QLineEdit(this);
-    // Deliberately *not* wired, and deliberately not named for the census
-    // either. §11.3 specifies a Filter for this panel and this is it, but
-    // nothing drives it: `refresh()` reads `m_filter->text()` and refresh is
-    // only ever reached from the publication changing, so typing in the box
-    // does nothing at all until something else happens to the document. The
-    // census reports `images` as 7 of 8 with "Filter" outstanding for exactly
-    // that reason — this is the first inert panel control JAN-632 has found,
-    // and it is JAN-658's to fix, not this card's to quietly paper over. The
-    // existing panel test gets its filtering by calling refresh() by hand
-    // afterwards, which is how this survived.
-    m_filter->setObjectName(QStringLiteral("imagesFilter"));
     m_filter->setPlaceholderText(QStringLiteral("Filter"));
     top->addWidget(m_filter, 1);
+    // Narrows as you type, not on Return: §11.3 calls it a filter. This was the
+    // first inert control JAN-632's census found — built, shown and read by
+    // `refresh()`, but connected to nothing, so typing did nothing until the
+    // document next changed. JAN-658.
+    PanelCensus::wire(m_filter, kPanel, QStringLiteral("Filter"), &QLineEdit::textChanged, this,
+                      [this] { refresh(); });
 
     // One specified control made of three exclusive buttons, so all three
     // carry the one name §11.3 gives it and all three are wired here, in the

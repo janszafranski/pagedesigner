@@ -755,15 +755,17 @@ void ImagesPanelRow::theImagesPanelAndItsReportSayWhatWillGoWrong()
     QCOMPARE(panel->shownCount(), 4);
 
     // And the filter, which is the other half of finding one picture in a
-    // hundred-page job.
-    auto *filter = panel->findChild<QLineEdit *>(QStringLiteral("imagesFilter"));
+    // hundred-page job. Typed, and nothing else: no refresh() by hand after
+    // it, because that call is what hid the box being connected to nothing
+    // (JAN-658).
+    auto *filter = panel->findChild<QLineEdit *>(QStringLiteral("panel:images:Filter"));
     QVERIFY(filter);
-    filter->setText(QStringLiteral("good"));
-    panel->refresh();
+    QTest::keyClicks(filter, QStringLiteral("good"));
     QApplication::processEvents();
     QCOMPARE(panel->shownCount(), 1);
     filter->clear();
-    panel->refresh();
+    QApplication::processEvents();
+    QCOMPARE(panel->shownCount(), 4);
 
     // The report is parity G's "embedded/linked report", and it is a list of
     // the things that will go wrong at the printer rather than a list of
