@@ -120,6 +120,10 @@ jobs:
       - name: Screenshot under the native windows platform (informational)
         continue-on-error: true
         shell: pwsh
+        env:
+          # Explicit, because --screenshot falls back to offscreen when this
+          # is unset (app/src/main.cpp).
+          QT_QPA_PLATFORM: windows
         run: ./packaging/windows/smoke-start.ps1 -Exe deploy\pagedesigner.exe -Png smoke-native.png
 
       - name: Installer (Inno Setup)
