@@ -106,6 +106,15 @@ QToolBar {
     padding: 0 @@space-4;
 }
 
+/* A rail flyout's members: a row of icon buttons the rail's own size, opened
+ * by resting on the slot (JAN-996). The rail's surface and no edge, for the
+ * reason the bars above have none (JAN-503): it is more of the rail, and the
+ * tone step against the canvas is what tells it from the page under it. */
+ToolFlyout {
+    background: @surface-toolbar;
+    border: 0;
+}
+
 /* The Tools rail, down the left edge. Its right-hand `--region-seam` is gone
  * with the horizontal bars' seams above (JAN-503) and nothing replaces it: the
  * band that still separates the rail from the rulers is `#canvasArea`'s own

@@ -38,6 +38,13 @@ public:
      *  and there is no public way back down to this one. */
     static const ModernStyle *installed();
 
+    /** The small filled triangle in the bottom-right corner of @a button that
+     *  says "this opens more": §5's right-down buttons, through
+     *  PE_IndicatorArrowDown, and the Tools rail's flyout slots, which have no
+     *  menu for Qt to draw an arrow for since their flyout became a row of
+     *  icons (JAN-996) and so paint it themselves. One drawing, two callers. */
+    static void drawCornerMark(QPainter *p, const QRect &button, QStyle::State state);
+
     void drawPrimitive(PrimitiveElement element, const QStyleOption *opt, QPainter *p,
                        const QWidget *w) const override;
     int pixelMetric(PixelMetric metric, const QStyleOption *opt,

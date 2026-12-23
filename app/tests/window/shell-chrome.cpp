@@ -341,9 +341,35 @@ class WindowToolsRailRow : public WindowTest
 private Q_SLOTS:
     void theToolsRailIsTheSpecifiedRail();
     void everyButtonWithAMenuOpensItOnOneClick();
+    void aFlyoutOpensOnHoverAsARowOfIconsWithTips();
+    void theRowStaysOpenWhileThePointerCrossesIntoIt();
+    void choosingFromTheRowOrTheSlotPicksThatTool();
+    void theRowIsReachedByKeyboardAndByTouch();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WindowToolsRailRow, "shell-chrome/WindowToolsRailRow", 140, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowToolsRailRow, "shell-chrome/WindowToolsRailRow", 140, 6);
+
+namespace {
+
+void pointerEnters(QWidget *w)
+{
+    const QPointF at(w->width() / 2.0, w->height() / 2.0);
+    QEnterEvent e(at, at, w->mapToGlobal(at));
+    QCoreApplication::sendEvent(w, &e);
+}
+
+void pointerLeaves(QWidget *w)
+{
+    QEvent e(QEvent::Leave);
+    QCoreApplication::sendEvent(w, &e);
+}
+
+ToolFlyout *flyoutOf(MainWindow *w, const QString &slot)
+{
+    return w->findChild<ToolFlyout *>(QStringLiteral("flyout:%1").arg(slot));
+}
+
+} // namespace
 
 void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
 {
@@ -361,32 +387,12 @@ void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
         QToolButton *b = railButton(&w, slot.id);
         QVERIFY2(b != nullptr, qPrintable(slot.id));
         QVERIFY(b->isCheckable());
-        if (slot.flyout) {
-            // A flyout slot has a menu with one item per member, and one click
-            // anywhere on the slot opens it (JAN-976). JAN-509 made these split
-            // buttons, which left the icon picking the tool and a strip a few
-            // pixels wide — Jan's "tiny v" — as the only way to the flyout.
-            QVERIFY2(b->menu() != nullptr, qPrintable(slot.id));
-            QCOMPARE(b->menu()->actions().size(), slot.members.size());
-            QCOMPARE(b->popupMode(), QToolButton::InstantPopup);
-            // The slot's own tool is still reachable now that a click on the
-            // slot opens the menu instead of picking it: it is a member, or
-            // the first member is what the slot draws (Smart Shapes draws a
-            // rectangle, Picture Frame a rectangle frame).
-            QAction *first = b->menu()->actions().constFirst();
-            QAction *own = first;
-            for (QAction *a : b->menu()->actions()) {
-                if (a->text() == slot.label)
-                    own = a;
-            }
-            if (b->isEnabled()) {
-                QVERIFY2(own->isEnabled(), qPrintable(slot.id));
-                own->trigger();
-                QVERIFY2(b->isChecked(), qPrintable(slot.id));
-            }
-        } else {
-            QVERIFY(b->menu() == nullptr);
-        }
+        // No slot carries a menu (JAN-996): a click picks the slot's tool, and
+        // a flyout slot's members are a row of icons that hover opens, which
+        // the cases below hold down.
+        QVERIFY2(b->menu() == nullptr, qPrintable(slot.id));
+        auto *row = w.findChild<ToolFlyout *>(QStringLiteral("flyout:%1").arg(slot.id));
+        QCOMPARE(row != nullptr, slot.flyout);
     }
     QCOMPARE(railSlots, 19); // the specification's own count of rail slots
 
@@ -398,10 +404,10 @@ void WindowToolsRailRow::theToolsRailIsTheSpecifiedRail()
     QVERIFY(text->isChecked());
     QVERIFY(!railButton(&w, QStringLiteral("pointer"))->isChecked());
 
-    // A flyout slot's tool is picked from its flyout, and its shortcut picks
-    // it directly.
+    // A flyout slot's own tool is picked by clicking the slot — Jan's "the
+    // original one in the actual iconbar" — and its shortcut picks it too.
     QToolButton *pointer = railButton(&w, QStringLiteral("pointer"));
-    pointer->menu()->actions().constFirst()->trigger();
+    pointer->click();
     QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
     QVERIFY(!text->isChecked());
     QVERIFY(pointer->isChecked());
@@ -456,6 +462,212 @@ void WindowToolsRailRow::everyButtonWithAMenuOpensItOnOneClick()
     QVERIFY2(offenders.isEmpty(),
              qPrintable(QStringLiteral("a button with a menu that one click does not open:\n  ")
                             + offenders.join(QStringLiteral("\n  "))));
+}
+
+void WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips()
+{
+    // JAN-996. Jan, 23 Dec: *"the submenus should flyout on hover over the
+    // icon, and not by clicking it. Also, the flyout should be a row of icons,
+    // not a menu list, with hint tips"*. Every flyout slot on the rail, so a
+    // ninth flyout added as a menu fails here.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    int flyouts = 0;
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator || !slot.flyout)
+            continue;
+        ++flyouts;
+        QToolButton *b = railButton(&w, slot.id);
+        ToolFlyout *row = flyoutOf(&w, slot.id);
+        QVERIFY2(row, qPrintable(slot.id));
+        QVERIFY2(!row->isVisible(), qPrintable(slot.id));
+        if (!b->isEnabled())
+            continue;
+
+        // Not at once — a pointer crossing the rail is not asking — and then
+        // without a click.
+        pointerEnters(b);
+        QTest::qWait(ToolFlyout::kOpenDelayMs / 3);
+        QVERIFY2(!row->isVisible(), qPrintable(slot.id));
+        QTRY_VERIFY2_WITH_TIMEOUT(row->isVisible(), qPrintable(slot.id), 2000);
+
+        // A row of icons: one per member, each the slot's own size, side by
+        // side to the right of the slot, and no menu anywhere.
+        QVERIFY2(row->findChildren<QMenu *>().isEmpty(), qPrintable(slot.id));
+        const QList<QToolButton *> icons =
+            row->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly);
+        QCOMPARE(icons.size(), slot.members.size());
+        const QPoint slotRight = b->mapTo(&w, QPoint(b->width(), 0));
+        QVERIFY2(row->x() >= slotRight.x() - 1, qPrintable(slot.id));
+        QVERIFY2(row->geometry().right() <= w.width(), qPrintable(slot.id));
+        int y = -1;
+        for (int i = 0; i < slot.members.size(); ++i) {
+            const UiSpec::ToolMember &m = slot.members[i];
+            QToolButton *icon = row->itemButton(m.id);
+            QVERIFY2(icon, qPrintable(m.id));
+            QCOMPARE(icon->size(), b->size());
+            QCOMPARE(icon->toolButtonStyle(), Qt::ToolButtonIconOnly);
+            QVERIFY2(!icon->icon().isNull(), qPrintable(m.id));
+            QVERIFY2(icon->text().isEmpty(), qPrintable(m.id));
+            // The hint tip: the name first, because the icon does not say it.
+            QVERIFY2(icon->toolTip().startsWith(m.label), qPrintable(icon->toolTip()));
+            if (m.id == slot.id && !slot.key.isEmpty())
+                QVERIFY2(icon->toolTip().contains(QStringLiteral("(%1)").arg(slot.key)),
+                         qPrintable(icon->toolTip()));
+            // A row and not a column: on a window this wide every member of
+            // every flyout sits on the slot's own line.
+            const int iconY = icon->mapTo(&w, QPoint()).y();
+            if (y < 0)
+                y = iconY;
+            QCOMPARE(iconY, y);
+        }
+        QCOMPARE(y, b->mapTo(&w, QPoint()).y());
+
+        pointerLeaves(b);
+        QTRY_VERIFY2_WITH_TIMEOUT(!row->isVisible(), qPrintable(slot.id), 2000);
+    }
+    QCOMPARE(flyouts, 8);
+}
+
+void WindowToolsRailRow::theRowStaysOpenWhileThePointerCrossesIntoIt()
+{
+    // The pointer leaves the slot before it reaches the row, if only by the
+    // rail's padding. The grace is what lets it arrive.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QToolButton *b = railButton(&w, QStringLiteral("smart-shapes"));
+    ToolFlyout *row = flyoutOf(&w, QStringLiteral("smart-shapes"));
+    pointerEnters(b);
+    QTRY_VERIFY_WITH_TIMEOUT(row->isVisible(), 2000);
+    pointerLeaves(b);
+    QTest::qWait(ToolFlyout::kCloseGraceMs / 3);
+    pointerEnters(row);
+    QTest::qWait(ToolFlyout::kCloseGraceMs * 2);
+    QVERIFY(row->isVisible());
+
+    // Back onto the slot from the row, and it is still open.
+    pointerLeaves(row);
+    pointerEnters(b);
+    QTest::qWait(ToolFlyout::kCloseGraceMs * 2);
+    QVERIFY(row->isVisible());
+
+    // Down the rail to the next flyout: that one opens without a second wait,
+    // and only one row is ever up.
+    QToolButton *next = railButton(&w, QStringLiteral("picture-frame"));
+    ToolFlyout *nextRow = flyoutOf(&w, QStringLiteral("picture-frame"));
+    pointerLeaves(b);
+    pointerEnters(next);
+    QVERIFY(nextRow->isVisible());
+    QVERIFY(!row->isVisible());
+
+    // Esc closes it, wherever the pointer is.
+    QTest::keyClick(w.canvas(), Qt::Key_Escape);
+    QVERIFY(!nextRow->isVisible());
+}
+
+void WindowToolsRailRow::choosingFromTheRowOrTheSlotPicksThatTool()
+{
+    // Jan: *"that way all the flyout icons can be chosen, as well as the
+    // original one in the actual iconbar"*.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QToolButton *b = railButton(&w, QStringLiteral("smart-shapes"));
+    ToolFlyout *row = flyoutOf(&w, QStringLiteral("smart-shapes"));
+    pointerEnters(b);
+    QTRY_VERIFY_WITH_TIMEOUT(row->isVisible(), 2000);
+
+    QToolButton *ellipse = row->itemButton(QStringLiteral("ellipse"));
+    QVERIFY(ellipse);
+    QTest::mouseClick(ellipse, Qt::LeftButton);
+    QCOMPARE(w.activeTool(), QStringLiteral("ellipse"));
+    QVERIFY(!row->isVisible());
+    QVERIFY(b->isChecked());
+    QVERIFY(ellipse->isChecked()); // the current tool is the one lit in the row
+    QVERIFY(!row->itemButton(QStringLiteral("rectangle"))->isChecked());
+
+    // The slot's own icon picks the slot's own tool, open row or not.
+    pointerEnters(b);
+    QTRY_VERIFY_WITH_TIMEOUT(row->isVisible(), 2000);
+    QTest::mouseClick(b, Qt::LeftButton);
+    QCOMPARE(w.activeTool(), QStringLiteral("smart-shapes"));
+    QVERIFY(!row->isVisible());
+    QVERIFY(b->isChecked());
+
+    // And a plain slot elsewhere still picks its own, with no row for it.
+    QToolButton *text = railButton(&w, QStringLiteral("frame-text"));
+    QTest::mouseClick(text, Qt::LeftButton);
+    QCOMPARE(w.activeTool(), QStringLiteral("frame-text"));
+    QVERIFY(!b->isChecked());
+    QVERIFY(!ellipse->isChecked());
+}
+
+void WindowToolsRailRow::theRowIsReachedByKeyboardAndByTouch()
+{
+    // Hover is the way in for a mouse, and only for a mouse.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.activateWindow();
+    QToolButton *b = railButton(&w, QStringLiteral("smart-shapes"));
+    ToolFlyout *row = flyoutOf(&w, QStringLiteral("smart-shapes"));
+
+    // Keyboard: Down on the focused slot opens the row with focus in it; the
+    // arrows walk it; Return picks; Esc closes and gives the slot its focus.
+    b->setFocus();
+    QTest::keyClick(b, Qt::Key_Down);
+    QVERIFY(row->isVisible());
+    QToolButton *first = row->itemButton(UiSpec::toolSlot(QStringLiteral("smart-shapes"))
+                                             ->members.constFirst().id);
+    QTRY_COMPARE(QApplication::focusWidget(), first);
+    QTest::keyClick(first, Qt::Key_Right);
+    QWidget *second = QApplication::focusWidget();
+    QVERIFY(second != first && row->isAncestorOf(second));
+    QTest::keyClick(second, Qt::Key_Escape);
+    QVERIFY(!row->isVisible());
+    QCOMPARE(QApplication::focusWidget(), b);
+
+    QTest::keyClick(b, Qt::Key_Return);
+    QVERIFY(row->isVisible());
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Right);
+    const QString picked = QApplication::focusWidget()->objectName().section(u':', 1);
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return);
+    QCOMPARE(w.activeTool(), picked);
+    QVERIFY(!row->isVisible());
+
+    // Touch: a press on the corner mark opens the row and picks nothing.
+    w.setTool(QStringLiteral("pointer"));
+    const QPoint corner(b->width() - 3, b->height() - 3);
+    QTest::mousePress(b, Qt::LeftButton, {}, corner);
+    QTest::mouseRelease(b, Qt::LeftButton, {}, corner);
+    QVERIFY(row->isVisible());
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    QTest::keyClick(&w, Qt::Key_Escape);
+    QVERIFY(!row->isVisible());
+
+    // Touch: a long press anywhere on the slot does the same.
+    const QPoint middle = b->rect().center();
+    QTest::mousePress(b, Qt::LeftButton, {}, middle);
+    QTest::qWait(ToolFlyout::kLongPressMs + 100);
+    QVERIFY(row->isVisible());
+    QTest::mouseRelease(b, Qt::LeftButton, {}, middle);
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    QVERIFY(row->isVisible());
+
+    // And the corner mark is still drawn on every flyout slot (JAN-976).
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.separator)
+            continue;
+        QCOMPARE(railButton(&w, slot.id)->findChild<QWidget *>(QStringLiteral("flyoutMark"))
+                     != nullptr,
+                 slot.flyout);
+    }
 }
 
 // §13: the status bar and the hint bar
@@ -1594,7 +1806,8 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
     // appears at fourteen sites off the bar — §5's Fill, Transparency, Object
     // Style, Crop and Warp dropdowns, §9's Cell Border, Insert Function,
     // Legend, Layout, Event Types and Connector Type, §6's Multi-page View,
-    // the Tools rail's eight shape flyouts, and §11.3's right-click — and both
+    // the Tools rail's eight shape flyouts (rows of icons since JAN-996), and
+    // §11.3's right-click — and both
     // of JAN-724's faults apply to each of them independently. A dropdown is
     // hovered like any other menu.
     //
@@ -1694,19 +1907,10 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("panel:character:Highlight"),
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
-        // The rail's eight flyouts, one name each, because each is its own
-        // QMenu and the flag is a property of the object and not of the rail.
-        // Named by specification label rather than by `tool:<id>` objectName,
-        // because that is what menuOrigin() prefers and what a hint row is
-        // keyed on — the two disagree and the label is the useful one.
-        QStringLiteral("Artistic Text"),
-        QStringLiteral("Connector"),
-        QStringLiteral("Pencil"),
-        QStringLiteral("Picture Frame"),
-        QStringLiteral("Pointer"),
-        QStringLiteral("Smart Shapes"),
-        QStringLiteral("Square Crop"),
-        QStringLiteral("Table"),
+        // The rail's eight flyouts are not here since JAN-996: they are rows
+        // of icon buttons with hint tips now, not menus, and
+        // WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips holds
+        // every one of their tips.
     };
     QStringList reached(origins.cbegin(), origins.cend());
     reached.sort();

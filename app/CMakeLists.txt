@@ -275,6 +275,8 @@ set(APP_SOURCES
     src/ui/TextDialogs.h
     src/ui/TextPanels.cpp
     src/ui/TextPanels.h
+    src/ui/ToolFlyout.cpp
+    src/ui/ToolFlyout.h
     src/ui/TextEditor.cpp
     src/ui/TextEditor.h
     src/ui/StoryEditor.cpp

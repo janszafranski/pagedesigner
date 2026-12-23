@@ -21,6 +21,7 @@
 #include "ui/PrintPreview.h"
 #include "ui/StoryEditor.h"
 #include "ui/StudioDock.h"
+#include "ui/ToolFlyout.h"
 #include "out/PdfExport.h"
 #include "out/Preflight.h"
 #include "out/Zip.h"

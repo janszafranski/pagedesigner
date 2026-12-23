@@ -847,6 +847,7 @@ private:
     QToolBar *m_toolsRail = nullptr;
 
     QHash<QString, QToolButton *> m_toolButtons;
+    QList<class ToolFlyout *> m_toolFlyouts;
     QString m_tool = QStringLiteral("pointer");
 
     QLabel *m_hintBar = nullptr;

@@ -136,6 +136,21 @@ const ModernStyle *ModernStyle::installed()
     return g_installed;
 }
 
+void ModernStyle::drawCornerMark(QPainter *p, const QRect &button, QStyle::State state)
+{
+    const QRectF r = QRectF(button).adjusted(0, 0, -2, -2);
+    const qreal side = qMax<qreal>(4, r.height() / 5);
+    QPainterPath mark;
+    mark.moveTo(r.right(), r.bottom() - side);
+    mark.lineTo(r.right(), r.bottom());
+    mark.lineTo(r.right() - side, r.bottom());
+    mark.closeSubpath();
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->fillPath(mark, glyphColour(state));
+    p->restore();
+}
+
 void ModernStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *opt, QPainter *p,
                                 const QWidget *w) const
 {
@@ -180,8 +195,9 @@ void ModernStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
     }
 
     case PE_IndicatorArrowDown:
-        // An icon-only button whose click opens its menu — the Tools rail's
-        // flyout slots and §5's right-down buttons (JAN-976) — is marked with
+        // An icon-only button whose click opens its menu — §5's right-down
+        // buttons (JAN-976); the Tools rail's flyout slots draw the same mark
+        // through drawCornerMark() since JAN-996 — is marked with
         // a small filled triangle in its own bottom-right corner, inside the
         // icon's square, as PagePlus and Affinity mark theirs. Not a chevron
         // beside the icon: that read as a second, tiny target, which is the
@@ -190,17 +206,7 @@ void ModernStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
         if (const auto *tb = qobject_cast<const QToolButton *>(w);
             tb && tb->menu() && tb->popupMode() == QToolButton::InstantPopup
             && tb->toolButtonStyle() == Qt::ToolButtonIconOnly) {
-            const QRectF r = QRectF(tb->rect()).adjusted(0, 0, -2, -2);
-            const qreal side = qMax<qreal>(4, r.height() / 5);
-            QPainterPath mark;
-            mark.moveTo(r.right(), r.bottom() - side);
-            mark.lineTo(r.right(), r.bottom());
-            mark.lineTo(r.right() - side, r.bottom());
-            mark.closeSubpath();
-            p->save();
-            p->setRenderHint(QPainter::Antialiasing, true);
-            p->fillPath(mark, glyphColour(state));
-            p->restore();
+            drawCornerMark(p, tb->rect(), state);
             return;
         }
         [[fallthrough]];

@@ -36,6 +36,7 @@
 #include "Ruler.h"
 #include "StoryEditor.h"
 #include "StudioDock.h"
+#include "ToolFlyout.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -2526,34 +2527,6 @@ void MainWindow::buildToolsRail()
         b->setToolTip(tip);
         b->setStatusTip(UiSpec::toolHint(slot.id));
 
-        if (slot.flyout && !slot.members.isEmpty()) {
-            auto *menu = new QMenu(b);
-            // These 56 are the members a person picks a *shape* from — 24 Smart
-            // Shapes and the frame shapes — where "Pennant" and "Pennant Frame"
-            // differ by more than their names suggest. This was the one menu off
-            // §4's bar that could show a hint at all, and it is now one call
-            // site of the chokepoint rather than its own loose flag (JAN-770).
-            Hints::showOnHover(menu);
-            for (const UiSpec::ToolMember &m : slot.members) {
-                auto *a = menu->addAction(Icons::icon(m.icon), m.label);
-                const QString memberId = m.id;
-                a->setToolTip(Hints::forTool(memberId, m.label));
-                a->setEnabled(implemented.contains(memberId));
-                connect(a, &QAction::triggered, this, [this, memberId] { setTool(memberId); });
-            }
-            b->setMenu(menu);
-            // One click anywhere on the slot opens its flyout (JAN-976). Jan,
-            // 22 Dec: *"the left side icons that have a flyout should open the
-            // flyout on click... not by clicking the tiny v next to the icon"*.
-            // JAN-509's `MenuButtonPopup` was that tiny v: the icon picked the
-            // tool and only a strip a few pixels wide opened the menu. The
-            // slot's own tool is always reachable from here — it is a member,
-            // or (Smart Shapes, Picture Frame) its first member is what the
-            // slot draws — and the slot's shortcut still picks it directly.
-            // `ModernStyle` marks the slot with a corner triangle inside the
-            // icon, which is a mark and not a target.
-            b->setPopupMode(QToolButton::InstantPopup);
-        }
 
         const QString id = slot.id;
         b->setEnabled(implemented.contains(id)
@@ -2565,6 +2538,32 @@ void MainWindow::buildToolsRail()
             b->setToolTip(QStringLiteral("%1 — %2").arg(tip, phaseFor(id)));
 
         connect(b, &QToolButton::clicked, this, [this, id] { setTool(id); });
+
+        if (slot.flyout && !slot.members.isEmpty()) {
+            // The flyout is a row of icons that opens on hover (JAN-996), and
+            // the slot is a plain button again: Jan, 23 Dec, *"the submenus
+            // should flyout on hover over the icon, and not by clicking it.
+            // Also, the flyout should be a row of icons, not a menu list, with
+            // hint tips... that way all the flyout icons can be chosen, as well
+            // as the original one in the actual iconbar"*. That replaces
+            // JAN-976's one click opening a menu, which had in turn replaced
+            // JAN-509's split button and its tiny v. The hints are the 56
+            // members' own sentences the menu carried (JAN-770), now on the
+            // icons, with the name first because an icon does not say it.
+            QVector<ToolFlyout::Item> items;
+            for (const UiSpec::ToolMember &m : slot.members) {
+                items.append({m.id, m.label, m.icon, Hints::forTool(m.id, m.label),
+                              m.id == slot.id ? slot.key : QString(),
+                              implemented.contains(m.id)});
+            }
+            auto *row = new ToolFlyout(b, items, this);
+            connect(row, &ToolFlyout::chosen, this, [this](const QString &member) {
+                setTool(member);
+            });
+            connect(b, &QToolButton::clicked, row, &ToolFlyout::dismiss);
+            m_toolFlyouts.append(row);
+        }
+
         if (!slot.key.isEmpty()) {
             auto *shortcut = new QAction(this);
             shortcut->setShortcut(QKeySequence(slot.key));
@@ -2616,6 +2615,8 @@ void MainWindow::setTool(const QString &id)
     const UiSpec::ToolSlot *slot = UiSpec::slotForTool(id);
     for (auto it = m_toolButtons.cbegin(); it != m_toolButtons.cend(); ++it)
         it.value()->setChecked(slot && slot->id == it.key());
+    for (ToolFlyout *row : std::as_const(m_toolFlyouts))
+        row->setCurrent(id);
 
     refreshContextToolbar();
     refreshStatusBar();
