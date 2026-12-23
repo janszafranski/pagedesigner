@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QLabel>
 #include <QObject>
 #include <QPixmap>
@@ -122,15 +123,29 @@ private:
  *  **It asks for no width.** The artwork is 1200 × 320, four times the column,
  *  and a QLabel holding a pixmap reports the pixmap as its minimum — which
  *  would stop the column narrowing at all (Python's JAN-758 measured 240px
- *  that way). So the size hints carry no width, the pixmap is scaled to the
- *  width the label is actually given, and the height follows the width up to
- *  `kMaxHeight`, so a wide column gets a strip and not a poster. */
-class PanelBanner : public QLabel
+ *  that way). So the size hints carry no width, the art is scaled to the
+ *  width the banner is actually given, and the height follows the width up to
+ *  `kMaxHeight`, so a wide column gets a strip and not a poster.
+ *
+ *  **It fills the column, edge to edge** (JAN-1000). Past the cap the art is
+ *  narrower than the column, and it used to sit centred in the window's grey.
+ *  Now the gaps either side are painted with the art's own outermost columns
+ *  stretched across them — its background, so the gradient carries on to the
+ *  edge and nothing is cropped or stretched out of shape.
+ *
+ *  **A click folds it to one line** (JAN-1000, Jan, 23 Dec: "toggles to a
+ *  single line of the same background colour… with the app name as left
+ *  justified text"). The strip is the art's top row — background only, above
+ *  the lettering — stretched to the column, so a re-coloured banner brings its
+ *  strip with it. Space or Return does the same with focus, and the choice is
+ *  kept in QSettings under `kCollapsedKey`. */
+class PanelBanner : public QWidget
 {
     Q_OBJECT
 
 public:
     static constexpr int kMaxHeight = 64;
+    static constexpr const char *kCollapsedKey = "panelBannerCollapsed";
 
     explicit PanelBanner(QWidget *parent = nullptr);
 
@@ -142,11 +157,29 @@ public:
      *  then the banner is not shown at all rather than an empty strip. */
     const QPixmap &art() const { return m_art; }
 
+    bool isCollapsed() const { return m_collapsed; }
+    /** Folds or unfolds it, and remembers which for the next start. */
+    void setCollapsed(bool collapsed);
+    /** The one-line strip's height: a line of the banner's own font. */
+    int collapsedHeight() const;
+    /** The name's colour on the strip: whichever of white and near-black
+     *  reads against the art's background where the name starts. */
+    QColor stripTextColor() const { return m_stripText; }
+
 protected:
+    void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
 
 private:
+    void syncHint();
+
     QPixmap m_art;
+    QPixmap m_scaled; // the art at the current size, for the expanded banner
+    QColor m_stripText;
+    bool m_collapsed = false;
 };
 
 /** One Studio group's chrome: §12.1's float and §12.2's side, fitted to the
