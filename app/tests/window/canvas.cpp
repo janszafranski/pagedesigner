@@ -498,15 +498,14 @@ void CanvasRulerRow::theRulerCornerSwitchesTheCursor()
     QVERIFY(Icons::exists(QStringLiteral("view-cursor-mouse")));
     QVERIFY(Icons::exists(QStringLiteral("view-cursor-crosshair")));
 
-    const auto iconKey = [](const QString &id) {
-        return Icons::pixmap(id, 16).toImage();
+    const auto cornerFace = [corner] {
+        return corner->icon().isNull() ? QString() : corner->property("iconId").toString();
     };
-    const auto cornerFace = [corner] { return corner->icon().pixmap(16, 16).toImage(); };
 
     canvas->setTool(QStringLiteral("pointer"));
     QVERIFY(!canvas->viewOption(QStringLiteral("crosshair")));
     QCOMPARE(canvas->viewport()->cursor().shape(), Qt::ArrowCursor);
-    QCOMPARE(cornerFace(), iconKey(QStringLiteral("view-cursor-mouse")));
+    QCOMPARE(cornerFace(), QStringLiteral("view-cursor-mouse"));
     QVERIFY(corner->toolTip().contains(QStringLiteral("mouse pointer")));
 
     const QPointF origin(100, 50);
@@ -515,7 +514,7 @@ void CanvasRulerRow::theRulerCornerSwitchesTheCursor()
     QVERIFY(App::preferences().crosshairCursor);
     QVERIFY(canvas->viewOption(QStringLiteral("crosshair")));
     QCOMPARE(canvas->viewport()->cursor().shape(), Qt::CrossCursor);
-    QCOMPARE(cornerFace(), iconKey(QStringLiteral("view-cursor-crosshair")));
+    QCOMPARE(cornerFace(), QStringLiteral("view-cursor-crosshair"));
     QVERIFY(corner->toolTip().startsWith(QStringLiteral("The canvas uses the crosshair")));
     // A click is the switch now, not the origin reset.
     QCOMPARE(canvas->rulerOrigin(), origin);
@@ -527,22 +526,22 @@ void CanvasRulerRow::theRulerCornerSwitchesTheCursor()
         auto *againCorner = again.findChild<QToolButton *>(QStringLiteral("rulerCorner"));
         QVERIFY(againCorner);
         QVERIFY(again.canvas()->viewOption(QStringLiteral("crosshair")));
-        QCOMPARE(againCorner->icon().pixmap(16, 16).toImage(),
-                 iconKey(QStringLiteral("view-cursor-crosshair")));
+        QCOMPARE(againCorner->property("iconId").toString(),
+                 QStringLiteral("view-cursor-crosshair"));
     }
 
     // And back.
     QTest::mouseClick(corner, Qt::LeftButton);
     QVERIFY(!App::preferences().crosshairCursor);
     QCOMPARE(canvas->viewport()->cursor().shape(), Qt::ArrowCursor);
-    QCOMPARE(cornerFace(), iconKey(QStringLiteral("view-cursor-mouse")));
+    QCOMPARE(cornerFace(), QStringLiteral("view-cursor-mouse"));
 
     // The Options dialog's checkbox moves the corner too.
     p = App::preferences();
     p.crosshairCursor = true;
     App::setPreferences(p);
     w.applyPreferences();
-    QCOMPARE(cornerFace(), iconKey(QStringLiteral("view-cursor-crosshair")));
+    QCOMPARE(cornerFace(), QStringLiteral("view-cursor-crosshair"));
 
     App::setPreferences(before);
 }

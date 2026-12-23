@@ -867,8 +867,11 @@ void MainWindow::refreshRulerCorner()
     if (!m_rulerCorner)
         return;
     const bool crosshair = App::preferences().crosshairCursor;
-    m_rulerCorner->setIcon(Icons::icon(crosshair ? QStringLiteral("view-cursor-crosshair")
-                                                 : QStringLiteral("view-cursor-mouse")));
+    const QString icon = crosshair ? QStringLiteral("view-cursor-crosshair")
+                                   : QStringLiteral("view-cursor-mouse");
+    m_rulerCorner->setIcon(Icons::icon(icon));
+    // Which face it wears, readable without comparing pixels.
+    m_rulerCorner->setProperty("iconId", icon);
     m_rulerCorner->setToolTip(
         (crosshair ? QStringLiteral("The canvas uses the crosshair. Click for the mouse pointer.")
                    : QStringLiteral("The canvas uses the mouse pointer. Click for the crosshair."))
