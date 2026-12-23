@@ -189,9 +189,24 @@ QImage preview(const Design &design, const QSize &size, bool paper, const Ink::S
     // The design on a page of its own size, drawn by the page renderer. A
     // preview that painted the objects itself would be a second renderer, and
     // the first thing it would get wrong is the one thing a preview is for.
+    //
+    // Without paper the page is grown to whatever the objects draw, strokes
+    // included. A design's box is its objects' boxes, and an outline is
+    // centred on the edge of a box, so a badge with a 3pt ring had the outer
+    // 1.5pt of its ring cut off on all four sides by a page exactly the size
+    // of its box (JAN-983, Jan's PAGE-1: 67 of the Graphics did this). With
+    // paper — a page layout, a background — the page is the point, and what
+    // falls off it is meant to.
+    QRectF drawn(QPointF(0, 0), design.box);
+    if (!paper) {
+        for (const Doc::PageObject &o : design.objects) {
+            const double half = o.line.isSet() ? o.line.width / 2 : 0.0;
+            drawn = drawn.united(o.bounds().adjusted(-half, -half, half, half));
+        }
+    }
     Doc::PageSetup setup;
-    setup.width = qMax(1.0, design.box.width());
-    setup.height = qMax(1.0, design.box.height());
+    setup.width = qMax(1.0, drawn.width());
+    setup.height = qMax(1.0, drawn.height());
     Doc::Publication scratch;
     scratch.setSetup(setup);
     // **And a scheme.** Everything in a design is painted in scheme *numbers*
@@ -199,7 +214,7 @@ QImage preview(const Design &design, const QSize &size, bool paper, const Ink::S
     // scheme to look it up in — a scratch publication without one draws every
     // asset blank, which is exactly what the first screenshots showed.
     scratch.setScheme(scheme.isEmpty() ? Ink::presetSchemes().first() : scheme);
-    place(&scratch, design, QPointF(0, 0), QSizeF(), /*group=*/false);
+    place(&scratch, design, -drawn.topLeft(), QSizeF(), /*group=*/false);
 
     QImage image = Render::thumbnail(&scratch, 0, size);
     if (paper || image.isNull())

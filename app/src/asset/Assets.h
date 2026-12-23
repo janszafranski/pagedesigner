@@ -107,6 +107,11 @@ QImage thumbnail(const Item &item, const QSize &size);
 QStringList insert(Doc::Publication *publication, const Item &item, const QPointF &at,
                    const QStringList &targets = {});
 
+/** @a design as the page's background, at the back of the z-order: one
+ *  object is sized to the page, several are scaled as one to cover it and
+ *  centred. What `insert()` does with a Backgrounds item. */
+QStringList placeBackground(Doc::Publication *publication, const Design &design);
+
 // --- the user's own ------------------------------------------------------
 /** My Designs, read from the session data directory
  *  (`QStandardPaths::AppDataLocation/assets/my-designs.json`). */

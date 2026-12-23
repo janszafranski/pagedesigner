@@ -806,6 +806,37 @@ QImage thumbnail(const Item &item, const QSize &size)
     return preview(design(item), size, paper, scheme);
 }
 
+QStringList placeBackground(Doc::Publication *publication, const Design &one)
+{
+    if (!publication || one.isEmpty())
+        return {};
+    const QSizeF page = publication->setup().size();
+    QStringList ids;
+    if (one.objects.size() == 1 || one.box.isEmpty()) {
+        // One object — a picture, a gradient, a texture — is the page:
+        // its frame is the page and its own fill or fit covers it.
+        Design covering = one;
+        covering.objects[0].box = QRectF(QPointF(0, 0), page);
+        covering.box = page;
+        ids = place(publication, covering, QPointF(0, 0), QSizeF(), false);
+    } else {
+        // A background of several objects — a Serif pack's pattern laid
+        // over its base — is scaled as one, by the factor that covers the
+        // page, and centred on it. Sizing only the first object to the
+        // page, as this used to, left the pattern at its own square size
+        // over an A4 base: cut off down the right and along the bottom,
+        // the "assets show only part" of Jan's PAGE-1 (JAN-983).
+        const double s = qMax(page.width() / one.box.width(),
+                              page.height() / one.box.height());
+        const QSizeF size = one.box * s;
+        const QPointF at((page.width() - size.width()) / 2,
+                         (page.height() - size.height()) / 2);
+        ids = place(publication, one, at, size, false);
+    }
+    publication->reorderObjects(ids, Doc::Publication::Order::Back);
+    return ids;
+}
+
 QStringList insert(Doc::Publication *publication, const Item &item, const QPointF &at,
                    const QStringList &targets)
 {
@@ -835,15 +866,8 @@ QStringList insert(Doc::Publication *publication, const Item &item, const QPoint
 
     // A background covers the page rather than landing where the pointer was:
     // that is what a background is, and it goes to the back of the z-order.
-    if (item.category == Category::Backgrounds) {
-        const QSizeF page = publication->setup().size();
-        Design covering = one;
-        covering.objects[0].box = QRectF(QPointF(0, 0), page);
-        covering.box = page;
-        const QStringList ids = place(publication, covering, QPointF(0, 0), QSizeF(), false);
-        publication->reorderObjects(ids, Doc::Publication::Order::Back);
-        return ids;
-    }
+    if (item.category == Category::Backgrounds)
+        return placeBackground(publication, one);
 
     // A page layout becomes the page's content, laid out inside its margins.
     if (item.category == Category::Pages) {
@@ -851,7 +875,26 @@ QStringList insert(Doc::Publication *publication, const Item &item, const QPoint
         return place(publication, one, margins.topLeft(), margins.size(), false);
     }
 
-    return place(publication, one, at);
+    // A picture that is part of an asset shows the whole of itself, however
+    // its frame is later stretched (JAN-983, Jan's PAGE-1). A picture's own
+    // default is Fill, which crops two edges to fill the frame — right for a
+    // photo put into a frame somebody drew, wrong for clip art, a badge or a
+    // cut-out, which are whole things. Python's JAN-754 made the same call.
+    // A Picture Frame asset is the frame somebody puts a photo in, so it keeps
+    // Fill, and My Designs keep whatever their owner saved them with.
+    const QStringList ids = place(publication, one, at);
+    if (item.category == Category::Graphics || item.category == Category::Pictures) {
+        for (const QString &id : ids) {
+            const Doc::PageObject *placed = publication->object(id);
+            if (!placed || placed->type != Doc::ObjectType::Picture
+                || placed->picture.fit != Pic::Fit::ScaleToMaximum)
+                continue;
+            Doc::PageObject o = *placed;
+            o.picture.fit = Pic::Fit::ScaleToMinimum;
+            publication->updateObject(o);
+        }
+    }
+    return ids;
 }
 
 QVector<Item> myDesigns()
