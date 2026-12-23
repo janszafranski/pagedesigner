@@ -58,6 +58,10 @@ set(APP_SOURCES
     src/asset/Packs.h
     src/asset/Templates.cpp
     src/asset/Templates.h
+    src/app/AiKeys.cpp
+    src/app/AiKeys.h
+    src/app/AiProvider.cpp
+    src/app/AiProvider.h
     src/app/Build.cpp
     src/app/Build.h
     src/app/Collection.cpp
@@ -110,6 +114,8 @@ set(APP_SOURCES
     src/content/Table.h
     src/content/Toc.cpp
     src/content/Toc.h
+    src/doc/AiLayout.cpp
+    src/doc/AiLayout.h
     src/doc/Arrange.cpp
     src/doc/Colours.cpp
     src/doc/Content.cpp
@@ -221,6 +227,8 @@ set(APP_SOURCES
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h
+    src/ui/AiDialog.cpp
+    src/ui/AiDialog.h
     src/ui/AppDialogs.cpp
     src/ui/AppDialogs.h
     src/ui/GuideWindow.cpp
@@ -356,6 +364,26 @@ else()
     message(STATUS "mail merge: Qt SQL not found, CSV and HTML table sources only\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
                    "   Debian/Ubuntu: sudo apt install libqt6sql6 qt6-base-dev")
+endif()
+
+# --------------------------------------------------------------- qtkeychain
+# Where Create with AI keeps a person's API key (JAN-994): the system keyring,
+# through QtKeychain. Optional for the same reason Hunspell is — a machine
+# without it builds, and its AI settings say there is nowhere to keep a key, so
+# only a local service that needs none can be used. Windows needs none of this:
+# AiKeys.cpp talks to the Credential Manager directly.
+find_package(Qt6Keychain QUIET)
+if(Qt6Keychain_FOUND)
+    message(STATUS "AI keys: QtKeychain found, keys go to the system keyring")
+    target_link_libraries(pagedesigner-core PRIVATE qt6keychain)
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_QTKEYCHAIN)
+elseif(WIN32)
+    message(STATUS "AI keys: Windows Credential Manager")
+    target_link_libraries(pagedesigner-core PRIVATE advapi32)
+else()
+    message(STATUS "AI keys: QtKeychain not found, no keyring for an AI key\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed qtkeychain-qt6\n"
+                   "   Debian/Ubuntu: sudo apt install qtkeychain-qt6-dev")
 endif()
 
 # ----------------------------------------------------------------- qt dbus

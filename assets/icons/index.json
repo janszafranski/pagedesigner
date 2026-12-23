@@ -319,6 +319,7 @@
   {"name": "panel-assets", "category": "panel", "label": "Assets", "hint": "Pictures, graphics, backgrounds, frames and styles by pack."},
   {"name": "panel-gallery", "category": "panel", "label": "Gallery", "hint": "Ready-made logos, flashes and picture frames."},
   {"name": "panel-how-to", "category": "panel", "label": "How To", "hint": "Task-oriented help for whatever you are doing."},
+  {"name": "act-create-with-ai", "category": "act", "label": "Create with AI", "hint": "Describe a page and have an AI lay it out as editable frames."},
   {"name": "act-new", "category": "act", "label": "New", "hint": "Add a new item to this panel."},
   {"name": "act-new-master", "category": "act", "label": "New Master Page", "hint": "Add a master page."},
   {"name": "act-duplicate", "category": "act", "label": "Duplicate", "hint": "Make a copy of the selected item."},

@@ -664,6 +664,9 @@ public:
     void showHowTo(const QString &topicId = QString());
     /** §14.26, on @a page when one is named. */
     void showOptions(const QString &page = QString());
+    /** The menu bar's Create with AI (JAN-994): the prompt box, and then the
+     *  layout it returns built as ordinary objects, as one undo step. */
+    void createWithAi();
     /** Apply the preferences to this window — the unit, the snapping
      *  tolerance, the hint bar, the crosshair. Called after the dialog and at
      *  construction. */

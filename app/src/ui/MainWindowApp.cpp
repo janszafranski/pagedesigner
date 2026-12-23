@@ -12,6 +12,9 @@
 #include "TextDialogs.h"
 #include "TextEditor.h"
 #include "MainWindow.h"
+
+#include "AiDialog.h"
+#include "../doc/AiLayout.h"
 #include "GuideWindow.h"
 #include "StartupAssistant.h"
 
@@ -862,6 +865,48 @@ void MainWindow::showOptions(const QString &page)
                 .arg(QStringLiteral("%1%").arg(qRound(p.uiScale * 100)),
                      QString::number(p.iconSize)));
     }
+}
+
+void MainWindow::createWithAi()
+{
+    // One prompt box per window: a second press brings the first forward
+    // rather than starting a second request beside it.
+    if (auto *open = findChild<AiDialog *>(QStringLiteral("aiDialog"))) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    auto *dialog = new AiDialog(m_publication, [this] { showOptions(QStringLiteral("AI")); },
+                                this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, this, [this, dialog] {
+        const Doc::AiLayout::Layout layout = dialog->generatedLayout();
+        const bool fresh = dialog->intoNewPublication();
+        if (fresh) {
+            if (!maybeSave())
+                return;
+            auto *publication = Doc::Publication::createDefault(this);
+            publication->setSetup(dialog->pageSetup());
+            publication->setModified(false);
+            adopt(publication);
+            setTool(QStringLiteral("pointer"));
+        }
+        // One undo step for the whole layout, in either case: Edit ▸ Undo
+        // takes away what the AI made and nothing else.
+        m_undo->begin();
+        const QStringList ids = Doc::AiLayout::build(layout, m_publication, fresh);
+        m_undo->commit(QStringLiteral("Create with AI"));
+        m_undo->breakMerge();
+        QString said = QStringLiteral("The AI made %1 objects on %2 page(s). Every one is an "
+                                      "ordinary frame you can edit; Edit ▸ Undo removes them.")
+                           .arg(ids.size())
+                           .arg(layout.pages.size());
+        if (layout.skipped > 0)
+            said += QStringLiteral(" %1 item(s) in its answer could not be used and were left out.")
+                        .arg(layout.skipped);
+        showHint(said);
+    });
+    dialog->open();
 }
 
 void MainWindow::refreshRulerCorner()

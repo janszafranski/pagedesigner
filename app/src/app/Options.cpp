@@ -108,7 +108,8 @@ bool Preferences::operator==(const Preferences &o) const
         && highContrastSelection == o.highContrastSelection && colour == o.colour
         && updateRepository == o.updateRepository && updateBranch == o.updateBranch
         && checkForUpdatesOnLaunch == o.checkForUpdatesOnLaunch
-        && lastSeenVersion == o.lastSeenVersion
+        && lastSeenVersion == o.lastSeenVersion && aiProvider == o.aiProvider
+        && aiModel == o.aiModel && aiEndpoint == o.aiEndpoint
         && newPublication.toJson() == o.newPublication.toJson()
         && details.fields == o.details.fields;
 }
@@ -178,6 +179,9 @@ Preferences loadPreferences()
         settings.value(QStringLiteral("checkForUpdatesOnLaunch"), d.checkForUpdatesOnLaunch)
             .toBool();
     p.lastSeenVersion = settings.value(QStringLiteral("lastSeenVersion")).toString();
+    p.aiProvider = settings.value(QStringLiteral("aiProvider"), d.aiProvider).toString();
+    p.aiModel = settings.value(QStringLiteral("aiModel")).toString();
+    p.aiEndpoint = settings.value(QStringLiteral("aiEndpoint")).toString();
 
     const QString pageJson = settings.value(QStringLiteral("newPublication")).toString();
     if (!pageJson.isEmpty()) {
@@ -240,6 +244,9 @@ void savePreferences(const Preferences &p)
     put(settings, QStringLiteral("checkForUpdatesOnLaunch"), p.checkForUpdatesOnLaunch,
         d.checkForUpdatesOnLaunch);
     put(settings, QStringLiteral("lastSeenVersion"), p.lastSeenVersion, QString());
+    put(settings, QStringLiteral("aiProvider"), p.aiProvider, d.aiProvider);
+    put(settings, QStringLiteral("aiModel"), p.aiModel, QString());
+    put(settings, QStringLiteral("aiEndpoint"), p.aiEndpoint, QString());
 
     put(settings, QStringLiteral("newPublication"),
         p.newPublication.toJson() == d.newPublication.toJson()

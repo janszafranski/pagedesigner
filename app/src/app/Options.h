@@ -154,6 +154,18 @@ struct Preferences
      *  without going to the network again. */
     QString lastSeenVersion;
 
+    // --- AI (JAN-994) ----------------------------------------------------
+    /** Which service the menu bar's Create with AI asks: "anthropic",
+     *  "openai" (any OpenAI-compatible endpoint) or "ollama". The key is not
+     *  here and never is — it lives in the system keyring (App::AiKeys), so
+     *  this file can be read, copied and attached to a bug report safely. */
+    QString aiProvider = QStringLiteral("anthropic");
+    /** The model name. Empty takes the provider's default. */
+    QString aiModel;
+    /** The endpoint, for the OpenAI-compatible and Ollama providers. Empty
+     *  takes the provider's default. Ignored for Anthropic. */
+    QString aiEndpoint;
+
     // --- New publication -------------------------------------------------
     /** The page setup File ▸ New starts from. Defaults to A4 portrait with
      *  15mm margins, which is what `Publication::createDefault()` gives. */

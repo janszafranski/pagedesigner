@@ -1,5 +1,8 @@
 #include "AppDialogs.h"
 
+#include "../app/AiKeys.h"
+#include "../app/AiProvider.h"
+
 #include "../IconLoader.h"
 #include "../app/Build.h"
 #include "../app/Collection.h"
@@ -45,6 +48,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -387,6 +391,91 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
                              updates));
     tabs->addTab(updates, QStringLiteral("Updates"));
 
+    // --- AI (JAN-994): what the menu bar's Create with AI asks ---
+    auto *ai = new QWidget(tabs);
+    auto *aiForm = new QFormLayout(ai);
+    auto *aiProvider = new QComboBox(ai);
+    aiProvider->setObjectName(QStringLiteral("optionsAiProvider"));
+    for (const App::Ai::Provider &pr : App::Ai::providers())
+        aiProvider->addItem(pr.label, pr.id);
+    aiProvider->setCurrentIndex(qMax(0, aiProvider->findData(App::Ai::provider(p.aiProvider).id)));
+    aiForm->addRow(QStringLiteral("AI"), aiProvider);
+    auto *aiModel = new QLineEdit(p.aiModel, ai);
+    aiModel->setObjectName(QStringLiteral("optionsAiModel"));
+    aiForm->addRow(QStringLiteral("Model"), aiModel);
+    auto *aiEndpoint = new QLineEdit(p.aiEndpoint, ai);
+    aiEndpoint->setObjectName(QStringLiteral("optionsAiEndpoint"));
+    aiForm->addRow(QStringLiteral("Address"), aiEndpoint);
+    auto *aiKey = new QLineEdit(ai);
+    aiKey->setObjectName(QStringLiteral("optionsAiKey"));
+    aiKey->setEchoMode(QLineEdit::Password);
+    auto *aiForget = new QPushButton(QStringLiteral("Remove Saved Key"), ai);
+    aiForget->setObjectName(QStringLiteral("optionsAiForgetKey"));
+    auto *keyRow = new QHBoxLayout;
+    keyRow->addWidget(aiKey, 1);
+    keyRow->addWidget(aiForget);
+    aiForm->addRow(QStringLiteral("Your key"), keyRow);
+    auto *aiNote = note(QString(), ai);
+    aiNote->setObjectName(QStringLiteral("optionsAiNote"));
+    aiForm->addRow(aiNote);
+    // The key typed here is written to the keyring when OK is pressed, and to
+    // nothing else; `forget` is per provider, so switching the combo does not
+    // carry a removal across to another service's key.
+    QSet<QString> forget;
+    const auto refreshAi = [=, &forget] {
+        const App::Ai::Provider pr = App::Ai::provider(aiProvider->currentData().toString());
+        aiModel->setPlaceholderText(pr.defaultModel.isEmpty()
+                                        ? QStringLiteral("the model name, as the service spells it")
+                                        : pr.defaultModel);
+        aiEndpoint->setEnabled(pr.usesEndpoint);
+        aiEndpoint->setPlaceholderText(pr.usesEndpoint ? pr.defaultEndpoint
+                                                       : QStringLiteral("not needed"));
+        App::Ai::Settings s;
+        s.provider = pr.id;
+        s.endpoint = aiEndpoint->text().trimmed().isEmpty() ? pr.defaultEndpoint
+                                                            : aiEndpoint->text().trimmed();
+        const bool needs = App::Ai::needsKey(s);
+        const bool store = App::AiKeys::available();
+        // Whether a key is saved is deliberately not asked here: asking is a
+        // round trip to the keyring, which can mean an unlock prompt, and
+        // opening Options is not a reason for one. The keyring is touched
+        // when a key is saved or removed, and when Generate needs it.
+        const bool removing = forget.contains(pr.id);
+        aiKey->clear();
+        aiKey->setEnabled(store);
+        aiKey->setPlaceholderText(!store    ? QStringLiteral("this build cannot keep a key")
+                                  : removing ? QStringLiteral("the saved key goes when you press OK")
+                                             : QStringLiteral("paste a key to save it — it replaces "
+                                                              "any saved one"));
+        aiForget->setEnabled(store && !removing);
+        QString text;
+        if (!store) {
+            text = QStringLiteral("This build of PAGEdesigner has no keyring to keep a key in, "
+                                  "so only a service on this computer that needs no key, such "
+                                  "as Ollama, can be used.");
+        } else if (!needs) {
+            text = QStringLiteral("A service on this computer needs no key. Nothing you type "
+                                  "leaves this machine.");
+        } else {
+            text = QStringLiteral("Your key is kept in %1 and nowhere else — not in the "
+                                  "preferences file and not in any log. With no key, Create "
+                                  "with AI sends nothing.")
+                       .arg(App::AiKeys::storeName());
+            if (pr.id == QLatin1String("anthropic"))
+                text += QStringLiteral("\n\nA key comes from console.anthropic.com ▸ API Keys. "
+                                       "Using it is charged to that account.");
+        }
+        aiNote->setText(text);
+    };
+    QObject::connect(aiProvider, &QComboBox::currentIndexChanged, ai, refreshAi);
+    QObject::connect(aiEndpoint, &QLineEdit::editingFinished, ai, refreshAi);
+    QObject::connect(aiForget, &QPushButton::clicked, ai, [=, &forget] {
+        forget.insert(aiProvider->currentData().toString());
+        refreshAi();
+    });
+    refreshAi();
+    tabs->addTab(ai, QStringLiteral("AI"));
+
     // --- Where things are, which is the JAN-78 fix made visible ---
     auto *places = new QWidget(tabs);
     auto *placesLayout = new QVBoxLayout(places);
@@ -445,6 +534,19 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
 
     if (dialog.exec() != QDialog::Accepted)
         return false;
+
+    p.aiProvider = aiProvider->currentData().toString();
+    p.aiModel = aiModel->text().trimmed();
+    p.aiEndpoint = aiEndpoint->text().trimmed();
+    for (const QString &provider : std::as_const(forget))
+        App::AiKeys::write(provider, QString());
+    if (!aiKey->text().trimmed().isEmpty()) {
+        QString error;
+        if (!App::AiKeys::write(p.aiProvider, aiKey->text().trimmed(), &error)) {
+            problem(parent, QStringLiteral("The key could not be saved in %1: %2")
+                                .arg(App::AiKeys::storeName(), error));
+        }
+    }
 
     p.unit = Units::fromToken(unit->currentData().toString());
     p.showStartupAssistant = startup->isChecked();
