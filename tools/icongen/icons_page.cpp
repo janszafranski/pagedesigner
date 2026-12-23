@@ -176,6 +176,18 @@ void addPage(Table& t)
       {r("b", 1.6, 2.5, 5.5, 5, 0.5), r("b", 8.9, 2.5, 5.5, 5, 0.5),
        r("af", 1.6, 8.5, 5.5, 5, 0.5), r("b", 8.9, 8.5, 5.5, 5, 0.5)});
 
+    // The ruler corner's two faces (JAN-992): which cursor the canvas wears.
+    // A mouse — the device, not an arrow — and a crosshair.
+    I(t, "view-cursor-mouse", "view", "Mouse Pointer",
+      "The canvas uses the mouse pointer. Click for the crosshair.",
+      {r("b", 4.5, 1.5, 8, 13, 4), l("b", 4.5, 6.5, 12.5, 6.5), l("b", 8.5, 1.5, 8.5, 6.5),
+       p("af", "M5 6V5a3 3 0 0 1 3-3v4z")});
+
+    I(t, "view-cursor-crosshair", "view", "Crosshair Cursor",
+      "The canvas uses the crosshair. Click for the mouse pointer.",
+      {l("b", 8.5, 1.5, 8.5, 6), l("b", 8.5, 11, 8.5, 14.5), l("b", 1.5, 8.5, 6, 8.5),
+       l("b", 11, 8.5, 14.5, 8.5), r("af", 8, 8, 1, 1)});
+
     // -------------------------------------------------------------- sel- ---
     I(t, "sel-enclose-entirely", "sel", "Enclose Entirely",
       "Select only objects the loop encloses completely.",

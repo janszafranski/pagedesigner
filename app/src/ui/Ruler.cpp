@@ -312,6 +312,14 @@ RulerCorner::RulerCorner(CanvasView *canvas, QWidget *parent)
     setCursor(Qt::SizeAllCursor);
 }
 
+void RulerCorner::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    Q_EMIT originReset();
+    // The base turns this into a second press, so its release is a second
+    // click and the cursor switch the first click made is undone.
+    QToolButton::mouseDoubleClickEvent(event);
+}
+
 void RulerCorner::mousePressEvent(QMouseEvent *event)
 {
     m_pressed = event->position().toPoint();

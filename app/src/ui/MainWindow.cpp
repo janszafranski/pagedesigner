@@ -3061,17 +3061,26 @@ void MainWindow::buildCanvasArea()
     m_hRuler = new Ruler(Qt::Horizontal, m_canvas, this);
     m_vRuler = new Ruler(Qt::Vertical, m_canvas, this);
 
-    // The corner between the two rulers: dragging it sets a new zero point and
-    // clicking it puts the zero back (§13.1).
+    // The corner between the two rulers. Clicking it switches the canvas
+    // between the mouse pointer and the crosshair — the same preference as
+    // Options ▸ Layout's "Crosshair cursor", so the two cannot disagree and
+    // the choice survives a restart (JAN-992). Dragging it sets a new zero
+    // point and double-clicking it puts the zero back (§13.1).
     auto *corner = new RulerCorner(m_canvas, this);
+    m_rulerCorner = corner;
     corner->setObjectName(QStringLiteral("rulerCorner"));
-    corner->setToolTip(QStringLiteral("Drag to set a new zero point; click to put it back "
-                                      "on the page corner"));
     corner->setFixedSize(m_vRuler->width(), m_hRuler->height());
-    connect(corner, &QToolButton::clicked, this,
-            [this] { m_canvas->setRulerOrigin(QPointF()); });
+    connect(corner, &QToolButton::clicked, this, [this] {
+        App::Preferences p = App::preferences();
+        p.crosshairCursor = !p.crosshairCursor;
+        App::setPreferences(p);
+        m_canvas->setViewOption(QStringLiteral("crosshair"), p.crosshairCursor);
+        refreshRulerCorner();
+    });
     connect(corner, &RulerCorner::originDragged, this,
             [this](const QPointF &at) { m_canvas->setRulerOrigin(at); });
+    connect(corner, &RulerCorner::originReset, this,
+            [this] { m_canvas->setRulerOrigin(QPointF()); });
 
     m_canvasArea = new QWidget(this);
     m_canvasArea->setObjectName(QStringLiteral("canvasArea"));

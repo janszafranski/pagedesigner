@@ -805,6 +805,8 @@ private:
     /** The menu action a toolbar control with this label is the same command
      *  as, so the two share one action rather than two connections. */
     QAction *actionForControl(const QString &label) const;
+    /** Give the ruler corner the icon and tooltip of the cursor now in use. */
+    void refreshRulerCorner();
 
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
@@ -812,6 +814,8 @@ private:
     CanvasView *m_canvas = nullptr;
     Ruler *m_hRuler = nullptr;
     Ruler *m_vRuler = nullptr;
+    /** The square between the rulers: the mouse/crosshair switch (JAN-992). */
+    RulerCorner *m_rulerCorner = nullptr;
     QWidget *m_canvasArea = nullptr;
     /** The canvas and §14.27's preview, one at a time. The preview is a mode
      *  rather than a window (UI spec §14.27), so it replaces the canvas in

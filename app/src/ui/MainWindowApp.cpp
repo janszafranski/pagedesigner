@@ -31,6 +31,7 @@
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
+#include "Ruler.h"
 #include "StudioDock.h"
 #include "TextPanels.h"
 
@@ -861,12 +862,27 @@ void MainWindow::showOptions(const QString &page)
     }
 }
 
+void MainWindow::refreshRulerCorner()
+{
+    if (!m_rulerCorner)
+        return;
+    const bool crosshair = App::preferences().crosshairCursor;
+    m_rulerCorner->setIcon(Icons::icon(crosshair ? QStringLiteral("view-cursor-crosshair")
+                                                 : QStringLiteral("view-cursor-mouse")));
+    m_rulerCorner->setToolTip(
+        (crosshair ? QStringLiteral("The canvas uses the crosshair. Click for the mouse pointer.")
+                   : QStringLiteral("The canvas uses the mouse pointer. Click for the crosshair."))
+        + QStringLiteral("\nDrag to set a new zero point; double-click to put it back on "
+                         "the page corner."));
+}
+
 void MainWindow::applyPreferences()
 {
     const App::Preferences &p = App::preferences();
 
     if (m_canvas) {
         m_canvas->setViewOption(QStringLiteral("crosshair"), p.crosshairCursor);
+        refreshRulerCorner();
         // `snap-dynamic-guides`, not the View menu's `view.snap-to.dynamic-guides`:
         // the canvas option names dropped the `snap-to.` prefix that
         // `connectViewOptions()` puts back, and the setter ignores a name it does

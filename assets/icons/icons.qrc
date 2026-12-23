@@ -136,6 +136,8 @@
   <file>view-zoom-selection.svg</file>
   <file>view-previous-zoom.svg</file>
   <file>view-multi-page-view.svg</file>
+  <file>view-cursor-mouse.svg</file>
+  <file>view-cursor-crosshair.svg</file>
   <file>sel-enclose-entirely.svg</file>
   <file>sel-cross-layers.svg</file>
   <file>sel-include-locked.svg</file>
