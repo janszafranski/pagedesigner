@@ -86,6 +86,9 @@ constexpr int RadiusFlush = 0;
 constexpr int RadiusCard = 6;
 constexpr int RadiusPill = 999;
 
+/** `barRung` on a light palette: the rung `--surface-raised` is on. */
+constexpr int BarRungLight = 3;
+
 /** One tone-step, as a fraction of the way from a surface to its text colour.
  *  6% is what the screenshot measured between its panel body and its header. */
 constexpr double ToneStep = 0.06;
@@ -290,6 +293,18 @@ QColor ladderBase(const QPalette &pal);
  *  Off the floored base and not off the raw window since JAN-511, so that a
  *  near-black scheme's chrome is a ladder rather than a black band. */
 QColor tone(const QPalette &pal, int n);
+
+/** The rung the menu bar wears in `tone`: 0 on a dark palette, `BarRungLight`
+ *  on a light one.
+ *
+ *  JAN-982, PAGE-2. On a light palette the bar at rung 0 was the lightest
+ *  thing in the window, three rungs off its own pulldowns (`--surface-raised`)
+ *  and off the ruler's page extent (also `--surface-raised`): three greys where
+ *  Jan asked for one, *"menu bar should be same colour as its pulldowns: same
+ *  grey as the highlighted ruler"*. So on light it is that rung. On dark it
+ *  stays the window's own field, which is what JAN-218 settled. Python's
+ *  `FLAT_BAR_LEVEL` (JAN-743) is the twin. */
+int barRung(const QPalette &pal);
 
 /** CIE L* of a colour: 0 for black, 100 for white.
  *

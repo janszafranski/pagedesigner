@@ -587,8 +587,11 @@ Follower *g_follower = nullptr;
 void stateBar(QMenuBar *bar)
 {
     const QPalette pal = qApp->palette();
-    const QColor body = Flat::tone(pal, 0);
-    const QColor hover = Flat::tone(pal, 1);
+    // One grey with its pulldowns and the ruler's page extent on a light
+    // palette; the window's own field on a dark one (`Flat::barRung`).
+    const int rung = Flat::barRung(pal);
+    const QColor body = Flat::tone(pal, rung);
+    const QColor hover = Flat::tone(pal, rung + 1);
     const QString ink = pal.color(QPalette::WindowText).name();
 
     // This sheet is on the widget, so it beats `app/app.qss` for every property
@@ -922,6 +925,38 @@ QPalette mirrorPalette(const QPalette &pal)
     return out;
 }
 
+/** A mirrored palette's accent, put back on the scheme's own (JAN-982, Sites-1).
+ *
+ *  `mirror` is right for every surface and wrong for the accent: Material You's
+ *  `primary` is tone 80 on a dark scheme and tone 40 on a light one, so the
+ *  light one is not the dark one turned over. On Jan's mocha the turn gives
+ *  `#252c5d`, L* 20 — the "dark blue" highlight. The scheme already names the
+ *  colour it should be: `inversePrimary` *is* primary for the other polarity
+ *  (`#595992`, L* 40, on the dark fixture). The ink on it is whichever of the
+ *  scheme's two surface extremes reads on it, by contrast ratio. A scheme with
+ *  no `inversePrimary` keeps the mirror. Active and Inactive only: Disabled's
+ *  Highlight is a surface role (`disabledMap`). Python's `theme_mirror_accent`
+ *  (JAN-743, 1c46095) is the twin. */
+namespace {
+void mirrorAccent(QPalette &pal, const Scheme &scheme)
+{
+    const QColor fill = pick(scheme.roles, {QStringLiteral("inversePrimary")});
+    if (!fill.isValid())
+        return;
+    const QColor onSurface =
+        pick(scheme.roles, {QStringLiteral("onSurface"), QStringLiteral("onBackground")});
+    const QColor surface =
+        pick(scheme.roles, {QStringLiteral("surface"), QStringLiteral("background")});
+    for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive}) {
+        pal.setColor(group, QPalette::Highlight, fill);
+        pal.setColor(group, QPalette::Link, fill);
+        if (onSurface.isValid() && surface.isValid())
+            pal.setColor(group, QPalette::HighlightedText,
+                         Flat::inkOn(fill, onSurface, surface));
+    }
+}
+} // namespace
+
 Resolved resolve(Mode m)
 {
     Resolved out;
@@ -964,6 +999,8 @@ Resolved resolve(Mode m)
         out.palette = mirrorPalette(out.havePalette ? out.palette
                                                     : (qApp ? qApp->palette() : QPalette()));
         out.havePalette = true;
+        if (out.source == QLatin1String("scheme.json"))
+            mirrorAccent(out.palette, scheme);
         out.dark = wants;
         out.source += QStringLiteral(" (mirrored)");
     }

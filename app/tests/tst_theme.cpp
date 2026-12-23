@@ -56,14 +56,17 @@
 #include <QStatusBar>
 #include <QRegularExpression>
 #include <QSet>
+#include <QPointer>
 #include <QToolButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <cmath>
+#include <functional>
 #include <cstdio>
 
 namespace {
@@ -211,6 +214,8 @@ private slots:
     void anUnreadableDesktopIsNotADarkOne();
     void anOverrideMirrorsRatherThanInvents();
     void aMirroredColourStillCompares();
+    void aMirroredAccentIsTheSchemesOwnInversePrimary_data();
+    void aMirroredAccentIsTheSchemesOwnInversePrimary();
     void theWorkKeepsTheSpecsColours();
     void anOverrideCannotInventAToken();
     void theModeIsRememberedAcrossLaunches();
@@ -263,6 +268,7 @@ private slots:
     void theScaleReachesTheWindowsOwnRegions();
     void theBarsToggleCyclesTheModeAndFollowsTheMenu();
     void aWallpaperChangeRepaintsAnOpenWindow();
+    void iconsAlreadyOnTheWindowFollowALightDarkSwitch();
     void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
     void anOlderPreferenceDoesNotDragTheCollection();
 
@@ -638,6 +644,46 @@ void TestTheme::anOverrideMirrorsRatherThanInvents()
     QVERIFY(std::abs(grey.red() - grey.green()) <= 1);
     QVERIFY(std::abs(grey.green() - grey.blue()) <= 1);
     QVERIFY(Flat::lstar(grey) > 90.0);
+}
+
+void TestTheme::aMirroredAccentIsTheSchemesOwnInversePrimary_data()
+{
+    QTest::addColumn<QString>("fixtureName");
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<QString>("want");
+    QTest::newRow("mocha, light") << QStringLiteral("scheme-dark.json")
+                                  << int(DesktopTheme::Mode::Light) << QStringLiteral("#595992");
+    QTest::newRow("light desktop, dark") << QStringLiteral("scheme-light.json")
+                                         << int(DesktopTheme::Mode::Dark)
+                                         << QStringLiteral("#ffb77a");
+}
+
+// JAN-982, Sites-1: "the light highlight is dark blue, not the system colour".
+// The mirror turned mocha's `primary` into `#252c5d`, L* 20. The highlight on
+// the other polarity is the scheme's own `inversePrimary`, and the ink on it
+// is one that reads.
+void TestTheme::aMirroredAccentIsTheSchemesOwnInversePrimary()
+{
+    QFETCH(QString, fixtureName);
+    QFETCH(int, mode);
+    QFETCH(QString, want);
+    stage(fixtureName);
+
+    const DesktopTheme::Resolved r = DesktopTheme::resolve(DesktopTheme::Mode(mode));
+    QVERIFY(r.havePalette);
+    QVERIFY(r.source.endsWith(QStringLiteral("(mirrored)")));
+    for (const QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive}) {
+        QCOMPARE(r.palette.color(group, QPalette::Highlight).name(), want);
+        QCOMPARE(r.palette.color(group, QPalette::Link).name(), want);
+        const double ratio = Flat::contrast(r.palette.color(group, QPalette::Highlight),
+                                            r.palette.color(group, QPalette::HighlightedText));
+        QVERIFY2(ratio >= Flat::InkMinContrast,
+                 qPrintable(QStringLiteral("ink on the highlight is %1:1").arg(ratio, 0, 'f', 2)));
+    }
+    // Disabled's Highlight is a surface role and stays mirrored.
+    QVERIFY(r.palette.color(QPalette::Disabled, QPalette::Highlight).name() != want);
+    // And the accent the sheet is built from is that colour.
+    QCOMPARE(DesktopTheme::overridesFor(r.palette).value(QStringLiteral("accent")).name(), want);
 }
 
 void TestTheme::aMirroredColourStillCompares()
@@ -2356,7 +2402,7 @@ void TestTheme::theMenuBarFollowsTheScheme()
     DesktopTheme::applyToMenuBar(bar);
     qApp->processEvents();
 
-    const QColor want = Flat::tone(r.palette, 0);
+    const QColor want = Flat::tone(r.palette, Flat::barRung(r.palette));
     const QColor got = barPixel(&window, bar);
     QVERIFY(got.isValid());
 
@@ -2376,6 +2422,10 @@ void TestTheme::theMenuBarFollowsTheScheme()
     QVERIFY2(got.rgb() != darklyBar.rgb(),
              qPrintable(QStringLiteral("the menu bar is still wearing darkly's %1")
                             .arg(darklyBar.name())));
+    // JAN-982, PAGE-2: on a light window the bar, its pulldowns and the
+    // ruler's page extent are one grey — all three `--surface-raised`.
+    if (!r.dark)
+        QCOMPARE(got.rgb(), Tokens::colour(QStringLiteral("surface-raised")).rgb());
 
     // The accent behind an open menu is the scheme's, not darkly's. This is the
     // role a stylesheet cannot state without spelling out a colour per role,
@@ -3088,6 +3138,124 @@ void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()
     QCOMPARE(qApp->palette().color(QPalette::Window), before);
 }
 
+// JAN-982, All-6. An icon is a set of pixmaps with the tones already in them,
+// so one handed to a tab or a button before a switch used to keep the old
+// theme's ink: Jan's "the tab bar changes on the next style". Every chrome
+// icon already on the open window — Studio tabs and toolbar buttons — has to
+// be in the new theme's tones after one switch, with nothing rebuilt.
+void TestTheme::iconsAlreadyOnTheWindowFollowALightDarkSwitch()
+{
+    stage(QStringLiteral("scheme-dark.json"));
+    DesktopTheme::setMode(DesktopTheme::Mode::Dark);
+    DesktopTheme::install();
+
+    MainWindow window;
+    window.resize(1280, 820);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    const int side = Tokens::px(QStringLiteral("icon"), 16);
+    // The fully opaque pixels of an icon. They are its two tones, plus the odd
+    // blend where an accent stroke's edge lies over a solid base shape.
+    const auto opaque = [side](const QIcon &icon) {
+        QSet<QRgb> out;
+        const QImage img = icon.pixmap(QSize(side, side), QIcon::Normal, QIcon::Off)
+                               .toImage()
+                               .convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                if (qAlpha(img.pixel(x, y)) == 255)
+                    out.insert(img.pixel(x, y) | 0xff000000u);
+        return out;
+    };
+    const auto tones = [] {
+        return QSet<QRgb>{Tokens::colour(QStringLiteral("icon-base")).rgb(),
+                          Tokens::colour(QStringLiteral("icon-accent")).rgb()};
+    };
+
+    // Collected once, before the switch, and only the ones wearing this
+    // theme's ink: a swatch or a page thumbnail is a picture, not a chrome icon.
+    struct Seen
+    {
+        QString where;
+        std::function<QIcon()> icon;
+    };
+    QList<Seen> seen;
+    const QSet<QRgb> dark = tones();
+    const auto keep = [&](const QString &where, std::function<QIcon()> get) {
+        const QSet<QRgb> ink = opaque(get());
+        if (ink.intersects(dark))
+            seen.append({where, std::move(get)});
+    };
+    int tabs = 0;
+    for (QTabBar *bar : window.findChildren<QTabBar *>()) {
+        for (int i = 0; i < bar->count(); ++i) {
+            if (bar->tabIcon(i).isNull())
+                continue;
+            ++tabs;
+            QPointer<QTabBar> b(bar);
+            keep(QStringLiteral("tab \"%1\"").arg(bar->tabText(i)),
+                 [b, i] { return b ? b->tabIcon(i) : QIcon(); });
+        }
+    }
+    int buttons = 0;
+    for (QToolButton *button : window.findChildren<QToolButton *>()) {
+        if (button->icon().isNull())
+            continue;
+        ++buttons;
+        QPointer<QToolButton> b(button);
+        keep(QStringLiteral("button \"%1\"").arg(button->toolTip().section(QLatin1Char('\n'), 0, 0)),
+             [b] { return b ? b->icon() : QIcon(); });
+    }
+    QVERIFY2(tabs > 0, "no Studio tab carries an icon, so there is nothing to switch");
+    QVERIFY2(buttons > 0, "no tool button carries an icon, so there is nothing to switch");
+    QVERIFY2(seen.size() > tabs / 2,
+             qPrintable(QStringLiteral("only %1 icons were in the dark tones to begin with")
+                            .arg(seen.size())));
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Light);
+    qApp->processEvents();
+    const QSet<QRgb> light = tones();
+    QVERIFY2(!light.intersects(dark), "the two themes share an icon tone; nothing to tell apart");
+
+    QStringList stale;
+    for (const Seen &s : seen) {
+        const QSet<QRgb> ink = opaque(s.icon());
+        if (ink.intersects(dark) || !ink.intersects(light))
+            stale << s.where;
+    }
+    QVERIFY2(stale.isEmpty(),
+             qPrintable(QStringLiteral("%1 of %2 icons kept the dark theme's ink after switching "
+                                       "to Light: %3")
+                            .arg(stale.size())
+                            .arg(seen.size())
+                            .arg(stale.mid(0, 8).join(QStringLiteral(", ")))));
+
+    // And the pixels the window actually shows: a tab strip grabbed after the
+    // switch holds the light base tone and none of the dark one.
+    for (QTabBar *bar : window.findChildren<QTabBar *>()) {
+        if (!bar->isVisible() || bar->count() == 0 || bar->tabIcon(0).isNull())
+            continue;
+        const QImage shot = bar->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        bool newInk = false;
+        bool oldInk = false;
+        const QRgb lightBase = Tokens::colour(QStringLiteral("icon-base")).rgb();
+        for (int y = 0; y < shot.height(); ++y)
+            for (int x = 0; x < shot.width(); ++x) {
+                const QRgb px = shot.pixel(x, y) | 0xff000000u;
+                newInk = newInk || px == lightBase;
+                oldInk = oldInk || dark.contains(px);
+            }
+        QVERIFY2(newInk && !oldInk,
+                 qPrintable(QStringLiteral("tab strip after the switch: light ink %1, dark ink %2")
+                                .arg(newInk)
+                                .arg(oldInk)));
+        break;
+    }
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+}
+
 // JAN-309, and the half of JAN-256 this build was left out of. Jan sets the
 // colour scheme once and expects every "just a..." window to follow; the seven
 // Python applications and GRAPHICartist keep one copy of the mode for the whole
@@ -3169,11 +3337,11 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     // re-polished, and that difference is the whole of "it repainted". Reading
     // the baseline one `processEvents()` after the trigger is what let this case
     // compare dark against dark below and call it a pass.
-    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), Flat::barRung(qApp->palette()))) < 1.0,
                  qPrintable(QStringLiteral("the menu bar is %1, not the light scheme's %2: "
                                            "this case cannot prove anything from here")
                                 .arg(barPixel(&window, bar).name(),
-                                     Flat::tone(qApp->palette(), 0).name())));
+                                     Flat::tone(qApp->palette(), Flat::barRung(qApp->palette())).name())));
     const QColor wasPaintedIn = barPixel(&window, bar);
     QVERIFY(wasPaintedIn.isValid());
 
@@ -3208,11 +3376,11 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     // it did catch: the menu bar was re-stated once when the window built its
     // menus and never again, so it sat in the scheme it was born in while every
     // other surface followed. See `DesktopTheme.cpp`'s `restyle`.
-    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), 0)) < 1.0,
+    QTRY_VERIFY2(Flat::dl(barPixel(&window, bar), Flat::tone(qApp->palette(), Flat::barRung(qApp->palette()))) < 1.0,
                  qPrintable(QStringLiteral("the menu bar is %1, not %2: it did not repaint "
                                            "for a scheme set in another application")
                                 .arg(barPixel(&window, bar).name(),
-                                     Flat::tone(qApp->palette(), 0).name())));
+                                     Flat::tone(qApp->palette(), Flat::barRung(qApp->palette())).name())));
     const QColor now = barPixel(&window, bar);
     QVERIFY2(Flat::dl(now, wasPaintedIn) > Flat::ToneMinDL,
              "the window was already in this scheme, so the check above proved nothing");
