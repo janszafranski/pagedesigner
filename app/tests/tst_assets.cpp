@@ -80,6 +80,8 @@ private Q_SLOTS:
 
     // --- the user's own templates ---
     void savingATemplateMakesOneThatOpens();
+    void aCategoryIsAFolderAndTheGalleryGroupsByIt();
+    void importingATemplateCopiesItInAndLeavesTheOriginal();
 
     // --- a folder of the user's own (the My Templates route, JAN-285) ---
     void anUnsetMissingEmptyAndFilledFolderAreFourDifferentThings();
@@ -922,6 +924,119 @@ void TestAssets::savingATemplateMakesOneThatOpens()
     // And it is searchable beside the built-in ones.
     QVERIFY(!searchTemplates(QStringLiteral("letterhead")).isEmpty());
     QVERIFY(!templateDesign(mine.first().id).isEmpty());
+}
+
+void TestAssets::aCategoryIsAFolderAndTheGalleryGroupsByIt()
+{
+    QScopedPointer<Doc::Publication> source(
+        createFromTemplate(QStringLiteral("poster-event")));
+    QVERIFY(!source.isNull());
+
+    QString error;
+    const QString path = saveAsTemplate(source.data(), QStringLiteral("Harvest Supper"),
+                                        &error, QStringLiteral("Church"));
+    QVERIFY2(!path.isEmpty(), qPrintable(error));
+    QCOMPARE(path, userTemplateDirectory() + QStringLiteral("/Church/Harvest Supper")
+                       + Doc::PagcFile::extension());
+    QCOMPARE(userTemplateFile(QStringLiteral("Harvest Supper"), QStringLiteral("Church")), path);
+    QVERIFY(userTemplateCategories().contains(QStringLiteral("Church")));
+    QCOMPARE(userTemplateCategories().first(), defaultTemplateCategory());
+
+    Template found;
+    for (const Template &one : userTemplates()) {
+        if (one.name == QLatin1String("Harvest Supper"))
+            found = one;
+    }
+    QVERIFY(!found.isNull());
+    QCOMPARE(found.kind, QStringLiteral("Church"));
+    QCOMPARE(found.id, QStringLiteral("user:Church/Harvest Supper"));
+    QCOMPARE(userTemplatePath(found.id), path);
+    QCOMPARE(templateFor(found.id).name, QStringLiteral("Harvest Supper"));
+    QScopedPointer<Doc::Publication> opened(createFromTemplate(found.id));
+    QVERIFY(!opened.isNull());
+    QVERIFY(opened->filePath().isEmpty());
+
+    // Without a category it goes where every template before JAN-993 went —
+    // the directory itself — and reads as General.
+    const QString plain = saveAsTemplate(source.data(), QStringLiteral("No Category"), &error);
+    QCOMPARE(QFileInfo(plain).path(), userTemplateDirectory());
+    for (const Template &one : userTemplates()) {
+        if (one.name == QLatin1String("No Category"))
+            QCOMPARE(one.kind, defaultTemplateCategory());
+    }
+
+    // A category cannot climb out of the template directory.
+    QVERIFY(userTemplateFile(QStringLiteral("x"), QStringLiteral("../../etc"))
+                .startsWith(userTemplateDirectory() + QLatin1Char('/')));
+    QVERIFY(!userTemplateFile(QStringLiteral("x"), QStringLiteral("../../etc"))
+                 .contains(QLatin1String("..")));
+
+    QFile::remove(path);
+    QFile::remove(plain);
+    QDir(userTemplateDirectory()).rmdir(QStringLiteral("Church"));
+}
+
+void TestAssets::importingATemplateCopiesItInAndLeavesTheOriginal()
+{
+    QTemporaryDir downloads;
+    QVERIFY(downloads.isValid());
+
+    // A `.pagc` somebody downloaded.
+    QScopedPointer<Doc::Publication> source(
+        createFromTemplate(QStringLiteral("menu-cafe")));
+    QVERIFY(!source.isNull());
+    const QString downloaded = downloads.filePath(QStringLiteral("Cafe Menu.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(downloaded, source.data(), &error), qPrintable(error));
+    QFile in(downloaded);
+    QVERIFY(in.open(QIODevice::ReadOnly));
+    const QByteArray before = in.readAll();
+    in.close();
+
+    // And something that is not a template at all.
+    const QString junk = downloads.filePath(QStringLiteral("readme.pagc"));
+    {
+        QFile f(junk);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("not a publication");
+    }
+
+    const int was = userTemplates().size();
+    QStringList problems;
+    const QStringList written = importTemplates({downloaded, junk}, QStringLiteral("Imported"),
+                                                &problems);
+    QCOMPARE(written.size(), 1);
+    QCOMPARE(problems.size(), 1);
+    QVERIFY(problems.first().startsWith(QLatin1String("readme.pagc")));
+    QCOMPARE(written.first(), userTemplateFile(QStringLiteral("Cafe Menu"),
+                                               QStringLiteral("Imported")));
+    QCOMPARE(userTemplates().size(), was + 1);
+
+    // The original is only read.
+    QVERIFY(in.open(QIODevice::ReadOnly));
+    QCOMPARE(in.readAll(), before);
+    in.close();
+
+    // A second import of the same name is added beside it, not over it.
+    const QStringList again = importTemplates({downloaded}, QStringLiteral("Imported"));
+    QCOMPARE(again.size(), 1);
+    QCOMPARE(QFileInfo(again.first()).completeBaseName(), QStringLiteral("Cafe Menu 2"));
+    QCOMPARE(userTemplates().size(), was + 2);
+
+    // And it opens as a new, untitled publication with the downloaded one's
+    // objects.
+    Template imported;
+    for (const Template &one : userTemplates()) {
+        if (one.name == QLatin1String("Cafe Menu"))
+            imported = one;
+    }
+    QCOMPARE(imported.kind, QStringLiteral("Imported"));
+    QScopedPointer<Doc::Publication> opened(createFromTemplate(imported.id));
+    QVERIFY(!opened.isNull());
+    QCOMPARE(opened->currentPage().objects.size(), source->currentPage().objects.size());
+    QVERIFY(opened->filePath().isEmpty());
+
+    QDir(userTemplateDirectory() + QStringLiteral("/Imported")).removeRecursively();
 }
 
 // --------------------------------------------- a folder of the user's own

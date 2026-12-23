@@ -120,14 +120,38 @@ int fillPicturePlaceholders(Doc::Publication *publication, const QStringList &pa
 /** Where a saved template goes: the session data directory's `templates`
  *  folder. One `.pagc` per template, so a template is a publication and
  *  nothing else — which is what makes it openable, editable and re-savable
- *  with no second format. */
+ *  with no second format. A category is a folder inside it (JAN-993), so a
+ *  template filed under "Church" is `templates/Church/Name.pagc` and a file
+ *  manager shows the same shape the Startup Assistant does. */
 QString userTemplateDirectory();
-/** The user's saved templates, by file name. */
+/** The user's saved templates, by category and then name. A template's
+ *  `kind` is its category: "General" for one saved straight into the
+ *  directory, which is where every template saved before JAN-993 is. */
 QVector<Template> userTemplates();
-/** Save @a publication as a template called @a name. Returns its path, or
- *  empty with the reason in @a error. */
+/** The categories the user has saved into, in order — what the Save as
+ *  Template dialog offers before he types a new one. */
+QStringList userTemplateCategories();
+/** The category a template saved without one is filed under. */
+QString defaultTemplateCategory();
+/** Where saving @a name under @a category would write. Existing or not: the
+ *  dialog asks before it overwrites. */
+QString userTemplateFile(const QString &name, const QString &category = QString());
+/** Save @a publication as a template called @a name, under @a category
+ *  (empty: the default). Returns its path, or empty with the reason in
+ *  @a error. Writes over a template of the same name and category; asking
+ *  first is the dialog's job. */
 QString saveAsTemplate(const Doc::Publication *publication, const QString &name,
-                       QString *error = nullptr);
+                       QString *error = nullptr, const QString &category = QString());
+/** File ▸ Import Templates… — copy each of @a paths into the user's
+ *  templates under @a category, so a template downloaded or carried over on a
+ *  stick is offered beside the ones he saved himself. A `.pagc` is copied as
+ *  it is; a `.ppp` is imported once, here, and kept as a `.pagc`, which is
+ *  what every later use of it then reads. The originals are only read.
+ *  A name already taken gets " 2", " 3"… rather than replacing what is there.
+ *  Returns the paths written; what could not be imported, and why, is
+ *  appended to @a problems. */
+QStringList importTemplates(const QStringList &paths, const QString &category,
+                            QStringList *problems = nullptr);
 /** True when @a id names one of the user's rather than one of the built-in
  *  layouts. */
 bool isUserTemplate(const QString &id);

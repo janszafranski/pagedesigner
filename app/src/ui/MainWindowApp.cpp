@@ -588,7 +588,7 @@ void MainWindow::openGuide(App::Collection::Guide guide)
 
 // --------------------------------------------------------- Startup Assistant
 
-bool MainWindow::showStartupAssistant()
+bool MainWindow::showStartupAssistant(const QString &route)
 {
     QStringList recent;
     if (QAction *menu = m_actions.value(QStringLiteral("file.open-recent"))) {
@@ -614,6 +614,8 @@ bool MainWindow::showStartupAssistant()
     // the compositor nothing.
     StartupAssistant assistant(m_canvasArea, recent);
     assistant.setWindowFlags(Qt::Widget);
+    if (!route.isEmpty())
+        assistant.showRoute(route);
     connect(&assistant, &StartupAssistant::guideRequested, this, [this](const QString &path) {
         openGuide(path == App::Collection::guidePath(App::Collection::Guide::QuickStart)
                       ? App::Collection::Guide::QuickStart
@@ -1240,7 +1242,10 @@ void MainWindow::connectAppActions()
     // --- the way in ---
     wire(QStringLiteral("file.startup-assistant"), [this] { showStartupAssistant(); });
     wire(QStringLiteral("help.welcome-screen"), [this] { showStartupAssistant(); });
+    wire(QStringLiteral("file.new-from-template"),
+         [this] { showStartupAssistant(QStringLiteral("Templates")); });
     wire(QStringLiteral("file.save-as-template"), [this] { saveAsTemplate(); });
+    wire(QStringLiteral("file.import-templates"), [this] { AppDialogs::importTemplates(this); });
     wire(QStringLiteral("file.properties"),
          [this] { AppDialogs::publicationProperties(this, m_publication); });
     // Insert ▸ Text File and File ▸ Import ▸ Text File are the same command;

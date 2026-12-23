@@ -1,6 +1,7 @@
 #include "Templates.h"
 
 #include "../doc/PagcFile.h"
+#include "../doc/PppImport.h"
 #include "../pic/ImageStore.h"
 
 #include <QDir>
@@ -511,9 +512,39 @@ Doc::PageSetup setupFor(const QSizeF &size)
     return setup;
 }
 
-QString userTemplateId(const QString &fileName)
+/** `user:` and the file's path under the template directory, less its
+ *  extension: `user:House Letterhead`, `user:Church/Harvest Supper`. */
+QString userTemplateId(const QString &relativePath)
 {
-    return QStringLiteral("user:") + QFileInfo(fileName).completeBaseName();
+    const QFileInfo file(relativePath);
+    const QString dir = file.path();
+    return QStringLiteral("user:")
+        + (dir == QLatin1String(".") ? QString() : dir + QLatin1Char('/'))
+        + file.completeBaseName();
+}
+
+/** What may go in a template's file or folder name: letters, digits, spaces,
+ *  hyphens and underscores, so a name can never climb out of the template
+ *  directory or trip over a file system that refuses a colon. */
+QString safeName(const QString &name)
+{
+    QString out;
+    for (const QChar c : name) {
+        if (c.isLetterOrNumber() || c == QLatin1Char(' ') || c == QLatin1Char('-')
+            || c == QLatin1Char('_'))
+            out.append(c);
+    }
+    return out.simplified();
+}
+
+/** The folder @a category is kept in; the template directory itself for the
+ *  default one, which is where every template before JAN-993 already is. */
+QString categoryDirectory(const QString &category)
+{
+    const QString safe = safeName(category);
+    if (safe.isEmpty() || safe == defaultTemplateCategory())
+        return userTemplateDirectory();
+    return userTemplateDirectory() + QLatin1Char('/') + safe;
 }
 
 } // namespace
@@ -783,59 +814,153 @@ QString userTemplatePath(const QString &id)
         + Doc::PagcFile::extension();
 }
 
+QString defaultTemplateCategory()
+{
+    return QStringLiteral("General");
+}
+
 QVector<Template> userTemplates()
 {
     QVector<Template> out;
-    QDir dir(userTemplateDirectory());
-    const QStringList files = dir.entryList(
-        {QStringLiteral("*%1").arg(Doc::PagcFile::extension())}, QDir::Files, QDir::Name);
+    const QDir root(userTemplateDirectory());
+    if (!root.exists())
+        return out;
+    // The directory itself, then one level of category folders. One level is
+    // all Save as Template ever writes, so anything deeper is not ours.
+    QStringList files;
+    const QString pattern = QStringLiteral("*%1").arg(Doc::PagcFile::extension());
+    for (const QString &file : root.entryList({pattern}, QDir::Files, QDir::Name))
+        files.append(file);
+    for (const QString &sub : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        for (const QString &file : QDir(root.filePath(sub)).entryList({pattern}, QDir::Files,
+                                                                      QDir::Name))
+            files.append(sub + QLatin1Char('/') + file);
+    }
     for (const QString &file : files) {
         Doc::Publication publication;
         const Doc::PagcFile::ReadResult r =
-            Doc::PagcFile::read(dir.filePath(file), &publication);
+            Doc::PagcFile::read(root.filePath(file), &publication);
         if (!r.ok)
             continue;
+        const QFileInfo info(file);
         Template t;
         t.id = userTemplateId(file);
-        t.name = QFileInfo(file).completeBaseName();
+        t.name = info.completeBaseName();
         t.family = QStringLiteral("My Templates");
-        t.kind = QStringLiteral("My Templates");
-        t.keywords = {QStringLiteral("mine"), QStringLiteral("saved")};
+        t.kind = info.path() == QLatin1String(".") ? defaultTemplateCategory() : info.path();
+        t.keywords = {QStringLiteral("mine"), QStringLiteral("saved"), t.kind};
         t.page = publication.setup().size();
         t.scheme = publication.scheme();
         out.append(t);
     }
+    // General first, as the one every older template is in; then the rest by
+    // name, which is the order the dialog offers them.
+    std::stable_sort(out.begin(), out.end(), [](const Template &a, const Template &b) {
+        const bool ag = a.kind == defaultTemplateCategory();
+        const bool bg = b.kind == defaultTemplateCategory();
+        if (ag != bg)
+            return ag;
+        return a.kind.compare(b.kind, Qt::CaseInsensitive) < 0;
+    });
     return out;
 }
 
+QStringList userTemplateCategories()
+{
+    QStringList out{defaultTemplateCategory()};
+    const QDir root(userTemplateDirectory());
+    for (const QString &sub : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (!out.contains(sub))
+            out.append(sub);
+    }
+    return out;
+}
+
+QString userTemplateFile(const QString &name, const QString &category)
+{
+    QString base = safeName(name);
+    if (base.isEmpty())
+        base = QStringLiteral("Template");
+    return categoryDirectory(category) + QLatin1Char('/') + base + Doc::PagcFile::extension();
+}
+
 QString saveAsTemplate(const Doc::Publication *publication, const QString &name,
-                       QString *error)
+                       QString *error, const QString &category)
 {
     if (!publication) {
         if (error)
             *error = QStringLiteral("There is no publication to save.");
         return {};
     }
-    QString base;
-    for (const QChar c : name) {
-        if (c.isLetterOrNumber() || c == QLatin1Char(' ') || c == QLatin1Char('-')
-            || c == QLatin1Char('_'))
-            base.append(c);
-    }
-    base = base.simplified();
-    if (base.isEmpty())
-        base = QStringLiteral("Template");
-
-    const QString directory = userTemplateDirectory();
+    const QString path = userTemplateFile(name, category);
+    const QString directory = QFileInfo(path).path();
     if (!QDir().mkpath(directory)) {
         if (error)
             *error = QStringLiteral("%1 could not be created.").arg(directory);
         return {};
     }
-    const QString path = directory + QLatin1Char('/') + base + Doc::PagcFile::extension();
     if (!Doc::PagcFile::write(path, publication, error))
         return {};
     return path;
+}
+
+QStringList importTemplates(const QStringList &paths, const QString &category,
+                            QStringList *problems)
+{
+    QStringList written;
+    const auto problem = [problems](const QString &file, const QString &why) {
+        if (problems)
+            problems->append(QStringLiteral("%1: %2").arg(file, why));
+    };
+    for (const QString &source : paths) {
+        const QFileInfo in(source);
+        const QString shown = in.fileName();
+        if (!in.isFile()) {
+            problem(shown, QStringLiteral("not there"));
+            continue;
+        }
+
+        // Read either way, so a file that is not a template is refused here
+        // rather than copied in and then silently left off the list.
+        Doc::Publication publication;
+        if (in.suffix().compare(QLatin1String("ppp"), Qt::CaseInsensitive) == 0) {
+            const Doc::PppImport::Result r = Doc::PppImport::read(source, &publication);
+            if (!r.ok) {
+                problem(shown, r.error);
+                continue;
+            }
+        } else {
+            const Doc::PagcFile::ReadResult r = Doc::PagcFile::read(source, &publication);
+            if (!r.ok) {
+                problem(shown, r.error);
+                continue;
+            }
+        }
+
+        // Never over one already there: an import is adding, not replacing.
+        const QString base = safeName(in.completeBaseName()).isEmpty()
+                                 ? QStringLiteral("Template")
+                                 : safeName(in.completeBaseName());
+        QString target = userTemplateFile(base, category);
+        for (int n = 2; QFileInfo::exists(target); ++n)
+            target = userTemplateFile(QStringLiteral("%1 %2").arg(base).arg(n), category);
+
+        if (!QDir().mkpath(QFileInfo(target).path())) {
+            problem(shown, QStringLiteral("%1 could not be created.")
+                               .arg(QFileInfo(target).path()));
+            continue;
+        }
+        // Written through the same writer Save as Template uses, so an
+        // older-format `.pagc` arrives in the current one and a `.ppp` is
+        // imported once rather than every time it is offered.
+        QString error;
+        if (!Doc::PagcFile::write(target, &publication, &error)) {
+            problem(shown, error);
+            continue;
+        }
+        written.append(target);
+    }
+    return written;
 }
 
 // -------------------------------------------- a folder of the user's own

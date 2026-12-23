@@ -73,9 +73,16 @@ void updateSettings(QWidget *parent);
  *  the ones they discarded are gone by the time it returns. */
 QStringList recoverPublications(QWidget *parent);
 
-/** File ▸ **Save as Template**. Asks for a name, writes the publication into
- *  the user template directory, and returns its path. */
+/** File ▸ **Save as Template**. Asks for a name and a category, asks again
+ *  before replacing one of the same name, writes the publication into the
+ *  user template directory, and returns its path. */
 QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication);
+
+/** File ▸ **Import Templates…**. Picks `.pagc` and `.ppp` files — from
+ *  Downloads by default, because that is where a template off the web lands —
+ *  and adds them to the user's templates under "Imported" (JAN-993). Returns
+ *  the paths written. */
+QStringList importTemplates(QWidget *parent);
 
 /** File ▸ **Properties** — the publication's own facts: its page setup, its
  *  counts, its fonts, its colours, where it lives and how big it is. */
