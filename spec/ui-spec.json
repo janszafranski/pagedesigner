@@ -2413,6 +2413,24 @@
       ]
     },
     {
+      "label": "Publish",
+      "id": "publish",
+      "items": [
+        {
+          "kind": "item",
+          "label": "Publish to Social Media…",
+          "id": "publish-to-social-media",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
+          "label": "Open Social Scheduler",
+          "id": "open-social-scheduler",
+          "shortcut": null
+        }
+      ]
+    },
+    {
       "label": "Window",
       "id": "window",
       "items": [
@@ -13314,7 +13332,7 @@
     }
   ],
   "counts": {
-    "menuItems": 301,
+    "menuItems": 303,
     "contextToolbars": 35,
     "contextControls": 433,
     "toolsRailSlots": 19,

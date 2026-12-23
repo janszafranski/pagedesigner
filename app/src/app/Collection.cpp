@@ -32,6 +32,7 @@ const SiblingRecipe kSiblings[] = {
     {"digitalartist", "DIGITALartist", "Digital painting"},
     {"webcreator", "WEBcreator", "Websites"},
     {"movie", "MOVIEeditor", "Video editing"},
+    {"socialscheduler", "SOCIALscheduler", "Schedule and send posts to social media"},
     {"collectionofapps", "CREATORsuite", "The launcher for the whole collection"},
 };
 

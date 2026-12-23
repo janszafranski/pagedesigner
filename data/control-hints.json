@@ -724,6 +724,8 @@
     "format.object-style.clear": "Detach the style, leaving the selection looking as it does",
     "format.object-style.save-as-style": "Keep the selection's fill, line and effects as a named style",
     "format.page-number-format": "Choose how page numbers are counted and written",
+    "publish.open-social-scheduler": "Open SOCIALscheduler, the calendar and queue that sends your posts while this is closed",
+    "publish.publish-to-social-media": "Turn the pages into pictures sized for each network and post them now or send them to the scheduler",
     "help.about-just-a-pagedesigner": "Show the version, the build and who made it",
     "help.buy-me-a-coffee": "Open the page where the developer can be tipped",
     "help.check-for-updates": "Ask whether a newer version has been released",

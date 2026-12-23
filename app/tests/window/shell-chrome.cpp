@@ -77,7 +77,8 @@ void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
     for (int i = 0; i < menus.size(); ++i)
         QCOMPARE(menus.at(i)->text(), UiSpec::menus().at(i).label);
 
-    // The eleven the parity line names, in that order.
+    // The twelve the parity line names, in that order — Publish (JAN-995)
+    // between Arrange and Window.
     QStringList labels;
     for (QAction *a : menus)
         labels.append(a->text());
@@ -85,8 +86,8 @@ void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
                                   QStringLiteral("View"), QStringLiteral("Insert"),
                                   QStringLiteral("Format"), QStringLiteral("Table"),
                                   QStringLiteral("Text"), QStringLiteral("Tools"),
-                                  QStringLiteral("Arrange"), QStringLiteral("Window"),
-                                  QStringLiteral("Help")}));
+                                  QStringLiteral("Arrange"), QStringLiteral("Publish"),
+                                  QStringLiteral("Window"), QStringLiteral("Help")}));
 }
 
 void WindowMenuBarRow::everySpecifiedMenuItemHasAnAction()

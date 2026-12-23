@@ -123,7 +123,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ▣ just a… PAGEdesigner — untitled-1.pagc                      ─  □  ✕       │ 30  title bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 48  menu bar
+│ File Edit View Insert Format Table Text Tools Arrange Publish Window Help   │ 48  menu bar
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ [new][open][save]│[pdf][print][preview]│[cut][copy][paste]│[undo][redo]│[⌕] │ 32  Standard
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -220,6 +220,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 | **Text** | Text Frame Properties… · Frame Columns… · — · Link Frames · Unlink Frame · AutoFlow · Auto-frame · — · Fit Text · Enlarge Text to Fit · Shrink Text on Overflow · Autofit Options ▸ (No Autofit, Shrink on Overflow, Autofit, Auto-frame) · — · Text Wrap… · Edit Wrap Outline · — · Anchor Object… · Anchor Properties… · — · Baseline Grid… · Lock to Baseline · — · Path Text ▸ (None, Straight, Top Circle, Bottom Circle, Freehand, Curved) · — · Spell Check… `[F7]` · Spell as You Type · AutoCorrect… · Hyphenation… · Language ▸ · Word Count… · — · Fill with Placeholder Text · Edit Story… |
 | **Tools** | Options… · — · Resource Manager… · Event Manager… · Mail and Photo Merge ▸ (Create Merge List…, Merge to Print…, Merge to Publications…, Merge to Labels…) · BookPlus… · — · Table Formats… · Colour Schemes… · Replace Colour… · — · Update Object Default · Save Defaults… · — · Convert to ▸ (Curves, Picture, Table, Text Frame) · — · Launch Another just a… App ▸ |
 | **Arrange** | Bring to Front `[Ctrl+Shift+]]` · Forward One `[Ctrl+]]` · Back One `[Ctrl+[]` · Send to Back `[Ctrl+Shift+[]` · — · Align and Distribute… · Align ▸ (Left Edges, Centres Horizontally, Right Edges, Top Edges, Middles Vertically, Bottom Edges, Centre on Page) · Distribute ▸ (Space Evenly Across, Space Evenly Down) · — · Group `[Ctrl+G]` · Ungroup `[Ctrl+Shift+G]` · Enter Group · Leave Group · — · Lock Object `[Ctrl+L]` · Unlock All `[Ctrl+Alt+L]` · — · Rotate Left · Rotate Right · Rotate 180° · Flip Horizontal · Flip Vertical · Rotate and Shear… · — · Convert to Curves · Combine Curves · Join Outlines ▸ (Add, Subtract, Intersect, Exclude) · Crop to Shape · Split · — · Move Repeated Objects to Master Page… |
+| **Publish** | Publish to Social Media… · Open Social Scheduler |
 | **Window** | New Window · — · Cascade · Tile Horizontally · Tile Vertically · — · Open Publications ▸ · — · Close All |
 | **Help** | Welcome Screen… · — · User Guide `[F1]` · Quick Start Guide · How To Panel · — · Update Available · Check for Updates… · Settings… · — · About just a… PAGEdesigner · — · Buy Me a Coffee ☕ |
 
@@ -248,6 +249,14 @@ or page (Page Break): Press Ctrl+Return, Alt+Return or Ctrl+Shift+Return,
 respectively" (x9. 60, x5. 118) — so `Ctrl+Return` is the *column* break and
 the page break is `Ctrl+Shift+Return`. Nothing else in this document, and no
 other reading of the guides, put `Ctrl+Return` on the page break.
+
+**Publish** is the current app's, not PagePlus's (JAN-995). Jan asked for it in
+his own words: *"on PAGE add a menu to 'publish' … one publish is to publish the
+document to social media, and the other option to launch a new mini app which is
+a scheduler for posting to social media."* Publish to Social Media… renders the
+pages at each platform's size and hands them to `socialscheduler`, the
+collection's SOCIALscheduler, which owns the accounts and the logins; Open
+Social Scheduler launches it, or says how to install it.
 
 The Help menu is item for item the one `docs/CARRY-OVER.md` §1 requires,
 including Buy Me a Coffee in last place.

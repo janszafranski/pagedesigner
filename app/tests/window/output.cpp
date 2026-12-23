@@ -4,6 +4,15 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include "ui/SocialDialogs.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+
 // the File menu's output commands
 class OutputCommandRow : public WindowTest
 {
@@ -43,6 +52,118 @@ void OutputCommandRow::theFileMenusOutputCommandsAreAllLive()
         QVERIFY2(!action->toolTip().contains(QStringLiteral("P8")),
                  qPrintable(id + QStringLiteral(": ") + action->toolTip()));
     }
+}
+
+// the Publish menu (JAN-995)
+class PublishMenuRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void thePublishMenuSitsBeforeWindowAndBothItemsAreLive();
+    void publishToSocialMediaRendersThePagesAndHandsTheJobOver();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PublishMenuRow, "output/PublishMenuRow", 1915, 2);
+
+void PublishMenuRow::thePublishMenuSitsBeforeWindowAndBothItemsAreLive()
+{
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QStringList titles;
+    for (QAction *a : w.menuBar()->actions())
+        titles << a->text().remove(QLatin1Char('&'));
+    QVERIFY2(titles.indexOf(QStringLiteral("Publish")) >= 0, qPrintable(titles.join(QLatin1Char(','))));
+    QCOMPARE(titles.indexOf(QStringLiteral("Publish")) + 1, titles.indexOf(QStringLiteral("Window")));
+
+    for (const QString &id : {QStringLiteral("publish.publish-to-social-media"),
+                              QStringLiteral("publish.open-social-scheduler")}) {
+        QAction *action = w.action(id);
+        QVERIFY2(action, qPrintable(id));
+        QVERIFY2(w.isImplemented(id), qPrintable(id));
+        QVERIFY2(action->isEnabled(), qPrintable(id));
+        // An authored sentence, not the label again.
+        QVERIFY2(action->toolTip().size() > action->text().size() + 10,
+                 qPrintable(id + QStringLiteral(": ") + action->toolTip()));
+    }
+}
+
+void PublishMenuRow::publishToSocialMediaRendersThePagesAndHandsTheJobOver()
+{
+    // A stand-in `socialscheduler`: it lists two accounts and, on --submit,
+    // keeps the job and answers the way the real one does. Never the real
+    // one — that would post from whatever accounts this machine has.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fake = dir.filePath(QStringLiteral("socialscheduler"));
+    {
+        QFile f(fake);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QStringLiteral(
+                    "#!/bin/sh\n"
+                    "case \"$1\" in\n"
+                    "--accounts-json) printf '%s' '{\"accounts\":[{\"id\":\"m1\",\"platform\":\"mastodon\",\"name\":\"@a@x\"},"
+                    "{\"id\":\"b1\",\"platform\":\"bluesky\",\"name\":\"@a.bsky.social\"}],"
+                    "\"platforms\":{\"mastodon\":{\"label\":\"Mastodon\",\"limit\":500,\"maxImages\":4},"
+                    "\"bluesky\":{\"label\":\"Bluesky\",\"limit\":300,\"maxImages\":4}},\"background\":\"active\"}' ;;\n"
+                    "--submit) cp \"$2\" '%1/submitted.json'; printf '%s' '{\"id\":\"p\",\"status\":\"sent\","
+                    "\"results\":{\"m1\":{\"ok\":true,\"url\":\"https://x/1\"},\"b1\":{\"ok\":true,\"url\":\"https://bsky.app/p\"}}}' ;;\n"
+                    "esac\n")
+                    .arg(dir.path())
+                    .toUtf8());
+    }
+    QFile::setPermissions(fake, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    qputenv("PAGEDESIGNER_SOCIALSCHEDULER", fake.toUtf8());
+    const auto restore = qScopeGuard([] { qunsetenv("PAGEDESIGNER_SOCIALSCHEDULER"); });
+
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    p->addPages(1);
+    p->setCurrentPageIndex(0);
+    Doc::PageObject title;
+    title.type = Doc::ObjectType::ArtisticText;
+    title.box = QRectF(40, 40, 300, 60);
+    title.text = QStringLiteral("Winter Fair");
+    p->addObject(title);
+
+    SocialDialogs::PublishDialog d(&w, p);
+    QCOMPARE(d.schedulerState().value(QStringLiteral("accounts")).toArray().size(), 2);
+    QCOMPARE(d.pages(), QList<int>{0});
+    // The preview counts against each chosen platform's own limit.
+    QVERIFY(d.findChild<QLabel *>(QStringLiteral("socialCount-mastodon")));
+    QVERIFY(d.findChild<QLabel *>(QStringLiteral("socialCount-bluesky")));
+    auto *caption = d.findChild<QPlainTextEdit *>(QStringLiteral("socialCaption"));
+    QVERIFY(caption);
+    caption->setPlainText(QString(301, QLatin1Char('a')));
+    QVERIFY(d.findChild<QLabel *>(QStringLiteral("socialCount-bluesky"))->property("over").toBool());
+    QVERIFY(!d.findChild<QLabel *>(QStringLiteral("socialCount-mastodon"))->property("over").toBool());
+    caption->setPlainText(QStringLiteral("Come to the fair"));
+    d.findChild<QLineEdit *>(QStringLiteral("socialHashtags"))->setText(QStringLiteral("#fair crafts"));
+
+    const QString message = d.send(QStringLiteral("now"));
+    QVERIFY2(message.startsWith(QStringLiteral("Posted.")), qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("https://bsky.app/p")), qPrintable(message));
+
+    QFile submitted(dir.filePath(QStringLiteral("submitted.json")));
+    QVERIFY(submitted.open(QIODevice::ReadOnly));
+    const QJsonObject job = QJsonDocument::fromJson(submitted.readAll()).object();
+    QCOMPARE(job.value(QStringLiteral("when")).toString(), QStringLiteral("now"));
+    QCOMPARE(job.value(QStringLiteral("text")).toString(), QStringLiteral("Come to the fair"));
+    QCOMPARE(job.value(QStringLiteral("hashtags")).toArray().size(), 2);
+    QCOMPARE(job.value(QStringLiteral("accounts")).toArray().size(), 2);
+    const QJsonArray media = job.value(QStringLiteral("media")).toArray();
+    QCOMPARE(media.size(), 1);
+    const QJsonObject m = media.first().toObject();
+    QVERIFY2(m.value(QStringLiteral("alt")).toString().contains(QStringLiteral("Winter Fair")),
+             qPrintable(m.value(QStringLiteral("alt")).toString()));
+    const QImage picture(m.value(QStringLiteral("path")).toString());
+    QCOMPARE(picture.size(), Out::socialSizes().first().pixels);
 }
 
 // the preflight dialog and the preflight panel
