@@ -254,6 +254,8 @@ private slots:
     void aScaleOfOneMovesNothing();
     void theIconSizePreferenceReplacesTheToken();
     void aPreferenceCannotInventAMetric();
+    void anIconsOnePixelLineIsOnePixelAtEveryIconSize_data();
+    void anIconsOnePixelLineIsOnePixelAtEveryIconSize();
 
     // --- the real window, under Jan's own style
     void theStyleIsDarklyInThisTest();
@@ -2329,6 +2331,53 @@ void TestTheme::aPreferenceCannotInventAMetric()
     Tokens::setMetric(QStringLiteral("not-a-metric"), 40);
     QCOMPARE(Tokens::metricNames(), before);
     QCOMPARE(Tokens::px(QStringLiteral("not-a-metric"), 7), 7);
+}
+
+void TestTheme::anIconsOnePixelLineIsOnePixelAtEveryIconSize_data()
+{
+    QTest::addColumn<int>("size");
+    for (int size : App::kIconSizes)
+        QTest::newRow(qPrintable(QStringLiteral("%1px").arg(size))) << size;
+}
+
+void TestTheme::anIconsOnePixelLineIsOnePixelAtEveryIconSize()
+{
+    // JAN-991, Jan: *"the icons (on the left icon bar) are too dark... like
+    // they are 'bold'"*. The set is drawn on a 16px grid with 1-unit strokes
+    // on half-units; the default `--icon` is 20, and scaling that grid by 1.25
+    // smeared every line over two pixel columns. Tool > Table's left edge is
+    // such a line, at x = 2.5. On the grid it is one column of full ink per
+    // grid multiple with a clear column either side; a return to scaling puts
+    // part-inked columns where those clear ones are.
+    QFETCH(int, size);
+    Icons::themeChanged();
+    const QImage img = Icons::pixmap(QStringLiteral("tool-table"), size, Icons::Tone::Normal)
+                           .toImage()
+                           .convertToFormat(QImage::Format_ARGB32);
+    QVERIFY(!img.isNull());
+    const int device = img.width();
+    QCOMPARE(img.height(), device);
+    const int k = device / 16; // whole grid multiples drawn
+    QVERIFY2(k >= 1, "an icon box smaller than its own grid");
+    const int inset = (device - 16 * k) / 2;
+    // A row through the body: below the header band (ends at 5.5), above the
+    // rule at y = 9.
+    const int y = inset + 7 * k;
+    const auto alphaAt = [&](int x) { return qAlpha(img.pixel(x, y)); };
+
+    for (int i = 0; i < k; ++i)
+        QVERIFY2(alphaAt(inset + 2 * k + i) >= 250,
+                 qPrintable(QStringLiteral("the edge column %1 is not full ink (alpha %2)")
+                                .arg(inset + 2 * k + i)
+                                .arg(alphaAt(inset + 2 * k + i))));
+    QVERIFY2(alphaAt(inset + 2 * k - 1) <= 5,
+             qPrintable(QStringLiteral("ink outside the edge (alpha %1): the line is wider "
+                                       "than its grid — the icon was scaled off it")
+                            .arg(alphaAt(inset + 2 * k - 1))));
+    QVERIFY2(alphaAt(inset + 3 * k) <= 5,
+             qPrintable(QStringLiteral("ink inside the edge (alpha %1): the line is wider "
+                                       "than its grid — the icon was scaled off it")
+                            .arg(alphaAt(inset + 3 * k))));
 }
 
 // ----------------------------------------------- the real window, under darkly
