@@ -25,7 +25,8 @@ set(APP_TESTS
     tst_hintline   # the drag readout on the Hintline, driven as a drag
     tst_ppp        # Serif .ppp, read-only
     tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
-    tst_jai)       # a GRAPHICartist drawing, placed as a picture
+    tst_jai        # a GRAPHICartist drawing, placed as a picture
+    tst_ai)        # Create with AI: the prompt box, the providers, the build
 
 # tst_window is the one test here built out of more than one translation unit.
 # Every §9 row card used to append its case to a single registration list in

@@ -2556,8 +2556,11 @@ void TestTheme::theBarsToggleIsAtTheEndOfTheMenuBar()
     // re-applies the application stylesheet, and doing that repeatedly through
     // a whole MainWindow costs minutes. What the toggle *does* is the next test
     // and does not need a window to be true.
-    auto *toggle = qobject_cast<QToolButton *>(
-        window.menuBar()->cornerWidget(Qt::TopRightCorner));
+    // The corner holds a row since JAN-994 — Create with AI, then the toggle —
+    // so the toggle is looked for inside it.
+    QWidget *corner = window.menuBar()->cornerWidget(Qt::TopRightCorner);
+    QVERIFY2(corner, "the menu bar has nothing in its top-right corner");
+    auto *toggle = corner->findChild<QToolButton *>(QStringLiteral("appearanceToggle"));
     QVERIFY2(toggle, "the menu bar has no appearance toggle in its top-right corner");
     QVERIFY2(toggle->text().contains(DesktopTheme::modeLabel(DesktopTheme::mode())),
              qPrintable(QStringLiteral("toggle says \"%1\" in %2")

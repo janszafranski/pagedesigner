@@ -31,6 +31,15 @@ std::string rowItem(const std::string& cls, double y) { return r(cls, 4.5, y, 9,
 
 void addActions(Table& t)
 {
+    // ------------------------------------------------- Create with AI ---
+    // The menu bar's right-hand button (JAN-994). Sparkles, because that is
+    // the mark people already read as "AI" in every other application, and
+    // a mark that has to be explained is not doing an icon's job.
+    A(t, "act-create-with-ai", "Create with AI",
+      "Describe a page and have an AI lay it out as editable frames.",
+      {star("af", 6.6, 9.4, 6.0, 2.0, 4), star("bf", 12.5, 3.6, 2.9, 1.0, 4),
+       star("af", 13, 13, 1.9, 0.7, 4)});
+
     // --------------------------------------------------- generic CRUD run ---
     A(t, "act-new", "New", "Add a new item to this panel.",
       {rowItem("b", 2.5), rowItem("b", 6.4), plus("a", 8, 11.9, 2.2)});

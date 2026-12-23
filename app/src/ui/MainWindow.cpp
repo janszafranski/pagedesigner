@@ -585,9 +585,34 @@ void MainWindow::buildMenus()
     // Set once. `buildMenus` runs again whenever the menus are rebuilt, and a
     // second toggle would be a second button each time — so the existing one is
     // kept rather than replaced. It is the same control either way.
+    //
+    // Create with AI sits just before it (JAN-994): Jan asked for "an AI icon
+    // on the menubar on the right", and the corner holds one widget, so the
+    // two share a row in it. The toggle stays the last thing on the bar.
     if (!menuBar()->cornerWidget(Qt::TopRightCorner)) {
-        menuBar()->setCornerWidget(DesktopTheme::appearanceToggle(menuBar()),
-                                   Qt::TopRightCorner);
+        auto *corner = new QWidget(menuBar());
+        corner->setObjectName(QStringLiteral("menuBarCorner"));
+        auto *row = new QHBoxLayout(corner);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(2);
+        auto *ai = new QToolButton(corner);
+        ai->setObjectName(QStringLiteral("createWithAi"));
+        ai->setAutoRaise(true);
+        ai->setFocusPolicy(Qt::NoFocus);
+        ai->setCursor(Qt::PointingHandCursor);
+        ai->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        ai->setIcon(Icons::icon(QStringLiteral("act-create-with-ai")));
+        const int icon = Tokens::px(QStringLiteral("icon"), 16);
+        ai->setIconSize(QSize(icon, icon));
+        ai->setAccessibleName(QStringLiteral("Create with AI"));
+        Hints::seat(ai, QStringLiteral("Create with AI"),
+                    QStringLiteral("Create with AI lays out a page from your description, "
+                                   "using the AI chosen in Tools ▸ Options ▸ AI. Every frame "
+                                   "it makes stays editable."));
+        connect(ai, &QToolButton::clicked, this, &MainWindow::createWithAi);
+        row->addWidget(ai);
+        row->addWidget(DesktopTheme::appearanceToggle(corner));
+        menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
     }
 
     // Last, and after every menu exists: the bar has to be re-stated once the
