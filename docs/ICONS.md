@@ -205,6 +205,14 @@ acceptable because every stroke is on a half-integer and 12/16 = 0.75 keeps them
 there at 1.33× DPR and above. Below that the renderer uses 16px in a 20px button
 instead of scaling down.
 
+Above 16, the loader never scales by a fraction of the grid. `--icon` and the
+Appearance ▸ Icon size preference (16, 20 or 24) size the *box*; the art inside
+it is drawn at the largest whole multiple of 16 device pixels that fits, centred.
+So 20px at 100% is the 16px art with 2px of air, and 20px at 200% is the 32px
+art. Drawing the 16px grid at 20 (×1.25) put every 1px line across two pixel
+columns and the whole set read as bold — JAN-991. `tst_theme`'s
+`anIconsOnePixelLineIsOnePixelAtEveryIconSize` holds it.
+
 ---
 
 ## 6. Lint
