@@ -10,6 +10,7 @@
 #include "app/SuiteTheme.h"
 #include "app/Watchdog.h"
 #include "asset/Assets.h"
+#include "asset/HowTo.h"
 #include "app/DesktopTheme.h"
 #include "asset/Templates.h"
 #include "ui/AppDialogs.h"
@@ -20,6 +21,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QFileInfo>
 #include <QFont>
 #include <QIcon>
@@ -100,7 +102,7 @@ void platformForWindowlessOptions(int argc, char *argv[])
 
     static const char *const kWindowless[] = {
         "--version", "-v", "--help", "-h", "--help-all",
-        "--paths",   "--write-icon", "--screenshot",
+        "--paths",   "--write-icon", "--screenshot", "--howto-shots",
     };
     for (const char *option : kWindowless) {
         if (namesOption(argc, argv, option)) {
@@ -141,6 +143,8 @@ int main(int argc, char *argv[])
     // app/src/app/Watchdog.h has the measurement.
     if (namesOption(argc, argv, "--screenshot"))
         App::Watchdog::arm("--screenshot");
+    if (namesOption(argc, argv, "--howto-shots"))
+        App::Watchdog::arm("--howto-shots");
 
     QApplication app(argc, argv);
     identify();
@@ -183,11 +187,21 @@ int main(int argc, char *argv[])
         QStringLiteral("screenshot"),
         QStringLiteral("Write a PNG of <surface> to <path>, given as "
                        "<surface>:<path>. Surfaces: window, startup, assets, gallery, "
-                       "howto, publications. Gives up after "
+                       "howto, howto/<topic>, publications. Gives up after "
                        "$PAGEDESIGNER_SCREENSHOT_TIMEOUT seconds (default 300) rather "
                        "than waiting for ever."),
         QStringLiteral("surface:path"));
     parser.addOption(shotOption);
+    // The How To panel's pictures (JAN-998), every one, in the theme in
+    // force — tools/howto-shots.sh runs it once with PAGEDESIGNER_THEME=light
+    // and once with dark, into assets/howto/.
+    const QCommandLineOption howToShotsOption(
+        QStringLiteral("howto-shots"),
+        QStringLiteral("Write every How To picture into <dir> as <key>-light.png or "
+                       "<key>-dark.png, whichever the theme in force is. For "
+                       "tools/howto-shots.sh."),
+        QStringLiteral("dir"));
+    parser.addOption(howToShotsOption);
     parser.process(app);
 
     if (parser.isSet(pathsOption)) {
@@ -344,7 +358,8 @@ int main(int argc, char *argv[])
     // (JAN-981), before show() so the window does not open at the default and
     // then jump. Not for --screenshot, whose pictures are of the default
     // window whatever the machine taking them was last left looking like.
-    const bool restoredWindow = !parser.isSet(shotOption) && window->restoreLastWindow();
+    const bool restoredWindow = !parser.isSet(shotOption) && !parser.isSet(howToShotsOption)
+                                && window->restoreLastWindow();
     window->show();
 
     const QStringList files = parser.positionalArguments();
@@ -386,6 +401,38 @@ int main(int argc, char *argv[])
         }
         QTextStream(stdout) << path << '\n';
         return 0;
+    }
+
+    if (parser.isSet(howToShotsOption)) {
+        const QDir dir(parser.value(howToShotsOption));
+        if (!dir.mkpath(QStringLiteral("."))) {
+            QTextStream(stderr) << "could not make " << dir.path() << '\n';
+            return 1;
+        }
+        window->resize(1440, 900);
+        if (Doc::Publication *p =
+                Asset::createFromTemplate(QStringLiteral("poster-event"), QString(), window))
+            window->adoptForScreenshot(p);
+        const bool dark = DesktopTheme::isDark(app.palette().color(QPalette::Window));
+        int failed = 0;
+        for (const Asset::HowToTopic &topic : Asset::howToTopics()) {
+            for (const Asset::HowToShot &shot : topic.shots) {
+                QString why;
+                const QImage image = window->howToShot(shot.target, &why);
+                const QString path = dir.filePath(
+                    QFileInfo(Asset::howToShotPath(shot.key, dark)).fileName());
+                if (image.isNull() || !image.save(path, "PNG")) {
+                    QTextStream(stderr) << shot.key << " (" << shot.target << "): "
+                                        << (why.isEmpty() ? QStringLiteral("could not write")
+                                                          : why)
+                                        << '\n';
+                    ++failed;
+                    continue;
+                }
+                QTextStream(stdout) << path << '\n';
+            }
+        }
+        return failed ? 1 : 0;
     }
 
     if (!files.isEmpty())

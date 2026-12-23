@@ -329,8 +329,12 @@ QImage MainWindow::screenshot(const QString &surface)
         showAssets(Asset::Category::Graphics);
     } else if (surface == QLatin1String("gallery")) {
         showGallery(Asset::GalleryCategory::Logos);
-    } else if (surface == QLatin1String("howto")) {
-        showHowTo(QStringLiteral("flow-text"));
+    } else if (surface == QLatin1String("howto")
+               || surface.startsWith(QLatin1String("howto/"))) {
+        // `howto/<topic>` for a topic of the caller's choosing — the before
+        // and after pictures JAN-998's review wanted are of several.
+        const QString topic = surface.section(QLatin1Char('/'), 1);
+        showHowTo(topic.isEmpty() ? QStringLiteral("flow-text") : topic);
     } else if (surface == QLatin1String("publications")) {
         // §6.1's bar is hidden until asked for, so a picture of the window
         // does not show it. Asked for the way a person asks — View ▸ Toolbars

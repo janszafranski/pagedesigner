@@ -5,9 +5,11 @@
 #include "../asset/HowTo.h"
 
 #include <QFrame>
+#include <QTextBrowser>
 #include <QPointer>
 
 class QComboBox;
+class QDialog;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -172,9 +174,19 @@ public:
     void setLiveActions(const QStringList &ids);
     void showTopic(const QString &id);
     Asset::HowToTopic currentTopic() const;
-    /** The steps as the panel shows them — numbered — for the test. */
+    /** The steps as the panel shows them — numbered, pictures and all — for
+     *  the test. */
     QString shownSteps() const;
     int shownCount() const;
+    /** The keys of the pictures the current topic is showing, in order. */
+    QStringList shownShots() const;
+    /** What clicking a picture does: the picture at full size, in a window of
+     *  its own over this one. Returns it, for the test. */
+    QDialog *enlargeShot(const QString &key);
+
+protected:
+    void changeEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 Q_SIGNALS:
     /** Do It: the window triggers this action. */
@@ -187,7 +199,13 @@ private:
 
     QTreeWidget *m_tree = nullptr;
     QLineEdit *m_search = nullptr;
-    QLabel *m_steps = nullptr;
+    /** A browser rather than a label since the pictures (JAN-998): it
+     *  scrolls when a topic is taller than the panel, and a click on a
+     *  picture comes back as a link. */
+    QTextBrowser *m_steps = nullptr;
+    QString m_html;
+    QStringList m_shots;
+    int m_shownWidth = 0;
     QToolButton *m_doIt = nullptr;
     QStringList m_live;
     QString m_current;

@@ -257,6 +257,7 @@ set(APP_SOURCES
     src/ui/LayersPanel.h
     src/ui/MainWindow.cpp
     src/ui/MainWindowApp.cpp
+    src/ui/HowToShots.cpp
     src/ui/MainWindowColour.cpp
     src/ui/MainWindowContent.cpp
     src/ui/MainWindowObjects.cpp
@@ -520,6 +521,19 @@ qt_add_resources(pagedesigner-core "brand"
     BASE ${CMAKE_SOURCE_DIR}
     FILES ${CMAKE_SOURCE_DIR}/assets/brand/icon.svg
           ${CMAKE_SOURCE_DIR}/assets/brand/banner.png)
+
+# The How To panel's pictures (JAN-998): crops of this application, taken by
+# `tools/howto-shots.sh` and never drawn by hand, one light and one dark per
+# shot. Compiled in for the reason the icons are — a help panel that shows a
+# broken image when an install is missing a file is worse than no picture.
+# `tst_assets` fails when a topic's shot has no file here.
+file(GLOB HOWTO_SHOT_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/howto/*.png)
+if(HOWTO_SHOT_FILES)
+    qt_add_resources(pagedesigner-core "howto"
+        PREFIX "/"
+        BASE ${CMAKE_SOURCE_DIR}
+        FILES ${HOWTO_SHOT_FILES})
+endif()
 
 qt_add_resources(pagedesigner-core "style"
     PREFIX "/"
