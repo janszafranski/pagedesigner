@@ -1002,6 +1002,25 @@ void MainWindow::applyWorkspaceLayout(const QString &name)
     rebuildAppMenus();
 }
 
+bool MainWindow::restoreLastWindow()
+{
+    const App::Session::WindowState last = App::Session::lastWindow();
+    if (last.state.isEmpty())
+        return false;
+    // Either blob can be one Qt will not read: another Qt, an older
+    // kWindowStateVersion, a settings file cut short. Both restore calls say
+    // so by returning false and leaving the window as it is, so the default
+    // arrangement stands — and the blob is dropped, or every launch would try
+    // it again (the Python app's JAN-741).
+    const bool geometry = last.geometry.isEmpty() || restoreGeometry(last.geometry);
+    const bool state = restoreState(last.state, kWindowStateVersion);
+    if (state)
+        migrateDockAreas();
+    if (!geometry || !state)
+        App::Session::forgetWindow();
+    return state;
+}
+
 // -------------------------------------------------------------- the menus
 
 void MainWindow::rebuildAppMenus()

@@ -6435,6 +6435,15 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (openWindows().size() <= 1)
         App::Session::remember(open);
 
+    // And how the window itself was left — its size, its place, and where its
+    // docks are — so the next run opens the same way (JAN-981). Every close,
+    // not only the last: with two windows open, the one closed last is the
+    // one the next run looks like.
+    App::Session::WindowState window;
+    window.geometry = saveGeometry();
+    window.state = saveState(kWindowStateVersion);
+    App::Session::rememberWindow(window);
+
     event->accept();
 }
 

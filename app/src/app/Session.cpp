@@ -330,6 +330,32 @@ void setCurrentLayout(const QString &name)
     settings.sync();
 }
 
+// ------------------------------------------------ the window as it was left
+
+void rememberWindow(const WindowState &window)
+{
+    QSettings settings = openSettings();
+    settings.setValue(QStringLiteral("window/geometry"), window.geometry);
+    settings.setValue(QStringLiteral("window/state"), window.state);
+    settings.sync();
+}
+
+WindowState lastWindow()
+{
+    QSettings settings = openSettings();
+    WindowState out;
+    out.geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
+    out.state = settings.value(QStringLiteral("window/state")).toByteArray();
+    return out;
+}
+
+void forgetWindow()
+{
+    QSettings settings = openSettings();
+    settings.remove(QStringLiteral("window"));
+    settings.sync();
+}
+
 // ------------------------------------------- where the welcome surface sits
 
 QRect assistantPlace()

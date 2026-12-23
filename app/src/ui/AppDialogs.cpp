@@ -43,6 +43,9 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTabWidget>
@@ -83,6 +86,67 @@ QString millimetres(double points)
 
 // ============================================================ §14.26 Options
 
+namespace {
+
+/** A page of a tabbed dialog, in a scroll area that still asks for the
+ *  page's whole size: the dialog opens as big as its pages want when there is
+ *  room, and only scrolls when there is not. It never scrolls sideways, so a
+ *  page is never cut off on the right. */
+class PageScroll : public QScrollArea
+{
+public:
+    explicit PageScroll(QWidget *page, QWidget *parent) : QScrollArea(parent)
+    {
+        setFrameShape(QFrame::NoFrame);
+        setWidgetResizable(true);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setMinimumWidth(page->minimumSizeHint().width() + gutter());
+        setWidget(page);
+    }
+
+    QSize sizeHint() const override { return widget()->sizeHint() + QSize(gutter(), 0); }
+
+private:
+    int gutter() const { return verticalScrollBar()->sizeHint().width(); }
+};
+
+/** Open @a dialog at its own size, but never more than 0.8 of the screen it
+ *  opens on (JAN-981, the Python app's JAN-758 `fit_to_screen`). A fixed size
+ *  is right on one screen and wrong on the next.
+ *
+ *  Capping the size is only half of it: no dialog can be made smaller than
+ *  its tallest page, and Details alone is taller than a laptop screen. So each
+ *  of @a tabs' pages scrolls. Their size is read only after that: the layout
+ *  keeps what it measured, and a dialog that has not been shown yet is not
+ *  told its pages changed. */
+void fitToScreen(QDialog *dialog, QWidget *parent, QTabWidget *tabs)
+{
+    for (int i = 0; i < tabs->count(); ++i) {
+        QWidget *page = tabs->widget(i);
+        const QString text = tabs->tabText(i);
+        tabs->removeTab(i);
+        tabs->insertTab(i, new PageScroll(page, tabs), text);
+    }
+    QScreen *screen = parent ? parent->screen() : QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    dialog->resize(dialog->sizeHint().boundedTo(screen->availableGeometry().size() * 0.8));
+}
+
+/** A sentence of explanation, wrapped. Unwrapped, the "Where" page's note
+ *  alone asked for a dialog about 2050 pixels wide, which is the "too large"
+ *  JAN-981 was raised for: no resize makes a dialog narrower than its widest
+ *  unwrapped line. */
+QLabel *note(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setWordWrap(true);
+    return label;
+}
+
+} // namespace
+
+
 bool options(QWidget *parent, App::Preferences *preferences, const QString &openOnPage)
 {
     if (!preferences)
@@ -94,7 +158,6 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     QDialog dialog(parent);
     dialog.setObjectName(QStringLiteral("optionsDialog"));
     dialog.setWindowTitle(QStringLiteral("Options"));
-    dialog.resize(640, 560);
     auto *layout = new QVBoxLayout(&dialog);
 
     auto *tabs = new QTabWidget(&dialog);
@@ -163,7 +226,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     backup->setObjectName(QStringLiteral("optionsKeepBackup"));
     backup->setChecked(p.keepBackup);
     savingForm->addRow(backup);
-    savingForm->addRow(new QLabel(
+    savingForm->addRow(note(
         QStringLiteral("Recovery copies are kept in\n%1").arg(App::Session::recoveryDirectory()),
         saving));
     tabs->addTab(saving, QStringLiteral("Saving"));
@@ -273,7 +336,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     // Said plainly rather than hidden: without LittleCMS the conversions are
     // the textbook ones, and an application that pretended otherwise would be
     // lying about a printed job.
-    colourForm->addRow(new QLabel(
+    colourForm->addRow(note(
         Ink::Cms::isSupported()
             ? QStringLiteral("ICC colour management is available in this build.")
             : QStringLiteral("This build has no LittleCMS, so the textbook conversions "
@@ -296,7 +359,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
         }
         detailsLayout->addWidget(box);
     }
-    detailsLayout->addWidget(new QLabel(
+    detailsLayout->addWidget(note(
         QStringLiteral("Insert ▸ User Detail puts any of these on the page. A publication "
                        "can set a variable of its own that wins over them."),
         details));
@@ -319,10 +382,9 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     branchEdit->setObjectName(QStringLiteral("optionsUpdateBranch"));
     branchEdit->setPlaceholderText(App::Update::defaultBranch());
     updatesForm->addRow(QStringLiteral("Branch"), branchEdit);
-    updatesForm->addRow(new QLabel(QStringLiteral("This is version %1.\nIt reads %2")
-                                       .arg(App::Update::installedVersion(),
-                                            App::Update::versionUrl()),
-                                   updates));
+    updatesForm->addRow(note(QStringLiteral("This is version %1.\nIt reads %2")
+                                 .arg(App::Update::installedVersion(), App::Update::versionUrl()),
+                             updates));
     tabs->addTab(updates, QStringLiteral("Updates"));
 
     // --- Where things are, which is the JAN-78 fix made visible ---
@@ -360,7 +422,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
         boxLayout->addWidget(path);
         placesLayout->addWidget(box);
     }
-    placesLayout->addWidget(new QLabel(
+    placesLayout->addWidget(note(
         QStringLiteral("These follow your session's XDG directories rather than $HOME, "
                        "which is why they are listed: an application that guessed would "
                        "come up empty on a session like yours. The colour scheme is the "
@@ -372,6 +434,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     tabs->addTab(places, QStringLiteral("Where"));
 
     okCancel(&dialog, layout);
+    fitToScreen(&dialog, parent, tabs);
 
     if (!openOnPage.isEmpty()) {
         for (int i = 0; i < tabs->count(); ++i) {

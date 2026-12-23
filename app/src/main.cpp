@@ -340,6 +340,11 @@ int main(int argc, char *argv[])
 
     auto *window = new MainWindow();
     window->setAttribute(Qt::WA_DeleteOnClose);
+    // The size, place and dock arrangement the last run was closed in
+    // (JAN-981), before show() so the window does not open at the default and
+    // then jump. Not for --screenshot, whose pictures are of the default
+    // window whatever the machine taking them was last left looking like.
+    const bool restoredWindow = !parser.isSet(shotOption) && window->restoreLastWindow();
     window->show();
 
     const QStringList files = parser.positionalArguments();
@@ -400,7 +405,11 @@ int main(int argc, char *argv[])
     const bool reopened =
         !recovered && App::preferences().restoreLastSession && window->restoreLastSession() > 0;
     if (!recovered && !reopened) {
-        window->applyWorkspaceLayout(window->workspaceLayout());
+        // The named layout only when there is no remembered window: the
+        // remembered one is that layout as the user then left it, and
+        // re-applying the name would throw their changes away.
+        if (!restoredWindow)
+            window->applyWorkspaceLayout(window->workspaceLayout());
         if (App::preferences().showStartupAssistant)
             window->showStartupAssistant();
     }
