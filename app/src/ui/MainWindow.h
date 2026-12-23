@@ -718,10 +718,10 @@ public:
      *  that ask for the prompt and show the message. */
     QString createPictureWithAi(const QString &prompt, QString *error = nullptr);
 
-    /** The Studio groups' own chrome — §12.3's chevron and §12.1's float, in
+    /** The Studio groups' own chrome — §12.1's float and §12.2's side, in
      *  §11's group order. The GUI test drives the real buttons through these: a
-     *  `findChildren` sweep over a QDockWidget cannot tell the chevron from the
-     *  float button, and a test that clicks the wrong one proves nothing
+     *  `findChildren` sweep over a QDockWidget cannot tell the side button from
+     *  the float button, and a test that clicks the wrong one proves nothing
      *  (JAN-333). */
     const QList<StudioDock *> &studioDocks() const { return m_studioDocks; }
     /** The group of that name, or null. */

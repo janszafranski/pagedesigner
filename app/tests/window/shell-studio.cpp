@@ -942,20 +942,22 @@ void StudioPanelWidthRow::noStudioLabelLosesItsTailWithoutSayingSo()
     QVERIFY(widow->toolTip().isEmpty());
 }
 
-// §10: a Studio group's edge, chevron and float
+// §10: a Studio group's edge, its float, and the separator that resizes it
 class StudioGroupRow : public WindowTest
 {
     Q_OBJECT
 
 private Q_SLOTS:
-    void aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat();
+    void aStudioGroupHasAnEdgeAndAnInWindowFloat();
     void theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn();
     void aStudioGroupIsNamedAfterThePanelsItHolds();
+    void aSectionIsResizedByItsSeparatorAndHasNoChevron();
+    void theBannerSitsOverTheLeftTabBarWithoutWideningIt();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(StudioGroupRow, "shell-studio/StudioGroupRow", 240, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(StudioGroupRow, "shell-studio/StudioGroupRow", 240, 5);
 
-void StudioGroupRow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
+void StudioGroupRow::aStudioGroupHasAnEdgeAndAnInWindowFloat()
 {
     // JAN-333, carrying JAN-269 and JAN-270 across from GRAPHICartist. Three
     // separate faults Jan reported on the installed build, and each one of
@@ -1000,45 +1002,6 @@ void StudioGroupRow::aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat()
         QVERIFY2(body->layout(), qPrintable(where));
         const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         QCOMPARE(body->layout()->contentsMargins(), QMargins(edge, edge, edge, edge));
-
-        // --- the chevron (JAN-270): it is on the group's title bar, which is
-        // the one part a collapse leaves on screen, and it *flips* rather than
-        // staying put or disappearing.
-        QToolButton *chevron = group->collapseButton();
-        QVERIFY2(chevron, qPrintable(where));
-        QVERIFY2(group->titleBar()->isAncestorOf(chevron), qPrintable(where));
-        QVERIFY(!group->isCollapsed());
-        const QString openTip = chevron->toolTip();
-
-        chevron->click();
-        QApplication::processEvents();
-        QVERIFY2(group->isCollapsed(), qPrintable(where));
-        QVERIFY2(chevron->isVisible(), qPrintable(where)); // it did not hide itself
-        QVERIFY2(chevron->toolTip() != openTip, qPrintable(where)); // it reads "expand"
-        QVERIFY2(!body->isVisible(), qPrintable(where));
-        // The height it actually settles at, not the cap it was given. Those
-        // are not the same question, and the difference was a real bug: with
-        // only a maximum set, QDockAreaLayout gave the group 20px for a 24px
-        // title bar and clipped the bottom off the bar the chevron sits on.
-        // So the lower bound is asserted too — a section collapsed past its
-        // own title bar is one you cannot open again, which is JAN-270's fault
-        // wearing a different hat.
-        const QString geom = QStringLiteral("%1: dock %2 high, max %3, floor %4, "
-                                            "title bar %5")
-                                 .arg(where)
-                                 .arg(dock->height())
-                                 .arg(dock->maximumHeight())
-                                 .arg(group->collapsedHeight())
-                                 .arg(group->titleBar()->height());
-        QVERIFY2(dock->height() <= group->collapsedHeight(), qPrintable(geom));
-        QVERIFY2(dock->height() >= group->titleBar()->height(), qPrintable(geom));
-        QVERIFY2(group->titleBar()->isVisible(), qPrintable(geom));
-
-        chevron->click();
-        QApplication::processEvents();
-        QVERIFY2(!group->isCollapsed(), qPrintable(where));
-        QCOMPARE(chevron->toolTip(), openTip);
-        QVERIFY2(body->isVisible(), qPrintable(where));
 
         // --- the float: in the window, over the canvas area, and back again
         // with the same body widget. The same widget and not a rebuilt one is
@@ -1377,6 +1340,122 @@ void StudioGroupRow::aStudioGroupIsNamedAfterThePanelsItHolds()
     // Docked again, the header is read off the returned strip rather than left
     // on whatever it said while the group was away.
     QCOMPARE(first->titleLabel()->text(), carried);
+}
+
+void StudioGroupRow::aSectionIsResizedByItsSeparatorAndHasNoChevron()
+{
+    // JAN-983, Jan's PAGE-4 (18 Dec): take the '∧' off the section header and
+    // let the section be resized instead. So: no collapse button on any title
+    // bar, and a real drag on the separator between two groups in one column
+    // moves the boundary — the first gets taller by what the second gives up.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    for (StudioDock *group : w.studioDocks()) {
+        const QString where = group->groupName();
+        QVERIFY2(!group->titleBar()->findChild<QToolButton *>(
+                     QStringLiteral("dockCollapse:%1").arg(where)),
+                 qPrintable(where));
+        // Side, float, close — and nothing that folds the section away.
+        QCOMPARE(group->titleBar()->findChildren<QToolButton *>().size(), 3);
+    }
+
+    // Two visible, docked groups stacked in the same column.
+    QDockWidget *upper = nullptr;
+    QDockWidget *lower = nullptr;
+    for (StudioDock *a : w.studioDocks()) {
+        for (StudioDock *b : w.studioDocks()) {
+            QDockWidget *da = a->dockWidget();
+            QDockWidget *db = b->dockWidget();
+            if (da == db || !da->isVisible() || !db->isVisible()
+                || w.dockWidgetArea(da) != w.dockWidgetArea(db))
+                continue;
+            const QRect ga = da->geometry();
+            const QRect gb = db->geometry();
+            if (ga.left() == gb.left() && gb.top() > ga.bottom()
+                && (!lower || gb.top() - ga.bottom() < lower->geometry().top()
+                                                        - upper->geometry().bottom())) {
+                upper = da;
+                lower = db;
+            }
+        }
+    }
+    QVERIFY2(upper && lower, "no column holds two Studio groups to resize between");
+
+    const int upperBefore = upper->height();
+    const int lowerBefore = lower->height();
+    const QPoint grip(upper->geometry().center().x(),
+                      (upper->geometry().bottom() + lower->geometry().top()) / 2);
+    // The press lands in the gap between the two docks: the main window's own
+    // separator, which nothing else claims.
+    QVERIFY2(!w.childAt(grip), qPrintable(w.childAt(grip) ? w.childAt(grip)->objectName() : QString()));
+    const int pull = qMin(60, lowerBefore / 3);
+    QTest::mousePress(&w, Qt::LeftButton, Qt::NoModifier, grip);
+    for (int step = 1; step <= 6; ++step)
+        QTest::mouseMove(&w, grip + QPoint(0, pull * step / 6));
+    QTest::mouseRelease(&w, Qt::LeftButton, Qt::NoModifier, grip + QPoint(0, pull));
+    QApplication::processEvents();
+
+    const QString measured = QStringLiteral("upper %1 -> %2, lower %3 -> %4, pulled %5")
+                                 .arg(upperBefore)
+                                 .arg(upper->height())
+                                 .arg(lowerBefore)
+                                 .arg(lower->height())
+                                 .arg(pull);
+    QVERIFY2(upper->height() > upperBefore + pull / 2, qPrintable(measured));
+    QVERIFY2(lower->height() < lowerBefore - pull / 2, qPrintable(measured));
+}
+
+void StudioGroupRow::theBannerSitsOverTheLeftTabBarWithoutWideningIt()
+{
+    // JAN-983, Jan's Sites-2: "Add the app banner above/on top of the left tab
+    // bar". One banner, inside the left-hand group above its strip, showing the
+    // art — and the column narrows exactly as far as it did without it.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const QList<PanelBanner *> banners = w.findChildren<PanelBanner *>();
+    QCOMPARE(banners.size(), 1);
+    PanelBanner *banner = banners.first();
+    QVERIFY(!banner->art().isNull());
+    QVERIFY(banner->isVisible());
+
+    QDockWidget *dock = nullptr;
+    for (StudioDock *group : w.studioDocks())
+        if (group->dockWidget()->isAncestorOf(banner))
+            dock = group->dockWidget();
+    QVERIFY(dock);
+    QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+    QTabWidget *tabs = groupTabs(dock);
+    QVERIFY(tabs);
+    QVERIFY2(banner->geometry().bottom() < tabs->geometry().top(),
+             "the banner is above the tab strip");
+
+    // Drawn at the width it was given, no taller than its cap.
+    QApplication::processEvents();
+    const QString size = QStringLiteral("banner %1x%2, pixmap %3x%4")
+                             .arg(banner->width())
+                             .arg(banner->height())
+                             .arg(banner->pixmap().deviceIndependentSize().width())
+                             .arg(banner->pixmap().deviceIndependentSize().height());
+    QVERIFY2(banner->height() > 0 && banner->height() <= PanelBanner::kMaxHeight,
+             qPrintable(size));
+    QVERIFY2(!banner->pixmap().isNull(), qPrintable(size));
+    QVERIFY2(banner->pixmap().deviceIndependentSize().width() <= banner->width() + 1,
+             qPrintable(size));
+
+    // The floor: the group's minimum width is the same with the banner as
+    // without it.
+    QWidget *body = dock->widget();
+    const int with = body->minimumSizeHint().width();
+    banner->hide();
+    const int without = body->minimumSizeHint().width();
+    banner->show();
+    QCOMPARE(with, without);
 }
 
 #include "shell-studio.moc"

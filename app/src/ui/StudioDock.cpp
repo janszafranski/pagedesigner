@@ -1,6 +1,7 @@
 #include "ui/StudioDock.h"
 
 #include "IconLoader.h"
+#include "app/Build.h"
 #include "Tokens.h"
 
 #include <QDockWidget>
@@ -11,6 +12,8 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QPair>
+#include <QResizeEvent>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
@@ -59,13 +62,13 @@ QString join()
 }
 
 /** How many items the title bar's layout has gaps between: the label, the
- *  stretch, and the four buttons. Spelled out because `headerRoom()` has to
- *  subtract them before the label has been laid out even once. Four since
- *  JAN-504 added the side button: a count left at three would budget the header
- *  one button's width more than it has, and `fitted()` would put a panel name
- *  in the label that does not fit the bar. */
-constexpr int kHeaderGaps = 5;
-constexpr int kHeaderButtons = 4;
+ *  stretch, and the three buttons. Spelled out because `headerRoom()` has to
+ *  subtract them before the label has been laid out even once. Three since
+ *  JAN-983 took the collapse chevron off: a count left at four would budget the
+ *  header one button's width less than it has, and a panel name that fits
+ *  would be cut to `+n`. */
+constexpr int kHeaderGaps = 4;
+constexpr int kHeaderButtons = 3;
 
 /** §12.1's floor for a float: small enough to park a tool column in a corner,
  *  big enough that the title bar is not the whole panel. */
@@ -102,7 +105,171 @@ QLabel *headerTitle(const QString &text, QWidget *parent)
     return title;
 }
 
+/** The gap between two docked Studio groups in one column, as a handle.
+ *  `StudioDock::enableSeparatorResize()` says why this exists. */
+class SeparatorDrag : public QObject
+{
+public:
+    explicit SeparatorDrag(QMainWindow *window)
+        : QObject(window)
+        , m_window(window)
+    {
+        // Moves over the gap with no button down reach the window only if it
+        // tracks the mouse; that is how the cursor can say "drag me".
+        window->setMouseTracking(true);
+        window->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *e) override
+    {
+        if (watched != m_window)
+            return false;
+        switch (e->type()) {
+        case QEvent::MouseButtonPress: {
+            auto *me = static_cast<QMouseEvent *>(e);
+            if (me->button() != Qt::LeftButton)
+                return false;
+            const auto pair = gapAt(me->position().toPoint());
+            if (!pair.first)
+                return false;
+            m_upper = pair.first;
+            m_lower = pair.second;
+            m_grabY = me->position().toPoint().y();
+            m_upperStart = m_upper->height();
+            m_total = m_upper->height() + m_lower->height();
+            return true;
+        }
+        case QEvent::MouseMove: {
+            auto *me = static_cast<QMouseEvent *>(e);
+            const QPoint at = me->position().toPoint();
+            if (!m_upper) {
+                // Hover: say the gap can be dragged, and stop saying so off it.
+                const bool over = gapAt(at).first != nullptr;
+                if (over && !m_cursorSet) {
+                    m_window->setCursor(Qt::SplitVCursor);
+                    m_cursorSet = true;
+                } else if (!over && m_cursorSet) {
+                    m_window->unsetCursor();
+                    m_cursorSet = false;
+                }
+                return false;
+            }
+            const int floorUpper = qMax(m_upper->minimumSizeHint().height(),
+                                        m_upper->minimumHeight());
+            const int floorLower = qMax(m_lower->minimumSizeHint().height(),
+                                        m_lower->minimumHeight());
+            const int want = qBound(floorUpper, m_upperStart + at.y() - m_grabY,
+                                    qMax(floorUpper, m_total - floorLower));
+            m_window->resizeDocks({m_upper, m_lower}, {want, m_total - want}, Qt::Vertical);
+            return true;
+        }
+        case QEvent::MouseButtonRelease:
+            if (!m_upper || static_cast<QMouseEvent *>(e)->button() != Qt::LeftButton)
+                return false;
+            m_upper = nullptr;
+            m_lower = nullptr;
+            return true;
+        case QEvent::Leave:
+            if (m_cursorSet && !m_upper) {
+                m_window->unsetCursor();
+                m_cursorSet = false;
+            }
+            return false;
+        default:
+            return false;
+        }
+    }
+
+private:
+    /** The two groups either side of the gap under @a p, top one first, or a
+     *  pair of nulls. Only visible, docked Studio groups in the same column,
+     *  stacked one above the other, count. */
+    QPair<QDockWidget *, QDockWidget *> gapAt(const QPoint &p) const
+    {
+        QList<QDockWidget *> docks;
+        for (QDockWidget *d : m_window->findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly)) {
+            if (d->objectName().startsWith(QLatin1String("studio:")) && d->isVisible()
+                && !d->isFloating())
+                docks.append(d);
+        }
+        for (QDockWidget *a : docks) {
+            const QRect ga = a->geometry();
+            if (p.x() < ga.left() || p.x() > ga.right() || p.y() <= ga.bottom())
+                continue;
+            for (QDockWidget *b : docks) {
+                if (a == b || m_window->dockWidgetArea(a) != m_window->dockWidgetArea(b))
+                    continue;
+                const QRect gb = b->geometry();
+                // Directly under, with nothing in between: the gap is the
+                // separator Qt reserved, a few pixels, never a whole panel.
+                if (gb.left() == ga.left() && gb.top() > ga.bottom() && p.y() < gb.top()
+                    && gb.top() - ga.bottom() <= 4 * groupEdge() + 16)
+                    return {a, b};
+            }
+        }
+        return {nullptr, nullptr};
+    }
+
+    QMainWindow *m_window = nullptr;
+    QDockWidget *m_upper = nullptr;
+    QDockWidget *m_lower = nullptr;
+    int m_grabY = 0;
+    int m_upperStart = 0;
+    int m_total = 0;
+    bool m_cursorSet = false;
+};
+
 } // namespace
+
+// ============================================================== PanelBanner ===
+
+PanelBanner::PanelBanner(QWidget *parent)
+    : QLabel(parent)
+    , m_art(QStringLiteral(":/assets/brand/banner.png"))
+{
+    setObjectName(QStringLiteral("studioBanner"));
+    setAlignment(Qt::AlignCenter);
+    // Ignored across: the hint is not a request for width. Preferred down,
+    // with heightForWidth, so the strip is as tall as the art at that width.
+    QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+    setMinimumWidth(0);
+    // The picture carries the name, so a screen reader is told it.
+    setAccessibleName(App::Build::displayName());
+    setVisible(!m_art.isNull());
+}
+
+int PanelBanner::heightForWidth(int width) const
+{
+    if (m_art.isNull() || m_art.width() <= 0 || width <= 0)
+        return 0;
+    return qBound(1, qRound(double(width) * m_art.height() / m_art.width()), kMaxHeight);
+}
+
+QSize PanelBanner::sizeHint() const
+{
+    // No width of its own; the height for the column §11.1 specifies.
+    return QSize(0, heightForWidth(tk("region-studio", 272)));
+}
+
+QSize PanelBanner::minimumSizeHint() const
+{
+    return QSize(0, 0);
+}
+
+void PanelBanner::resizeEvent(QResizeEvent *e)
+{
+    QLabel::resizeEvent(e);
+    const QSize size = e->size();
+    if (m_art.isNull() || size.isEmpty())
+        return;
+    const qreal dpr = devicePixelRatioF();
+    QPixmap scaled = m_art.scaled(size * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(dpr);
+    setPixmap(scaled);
+}
 
 // ============================================================ FloatingPanel ===
 
@@ -383,12 +550,10 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     connect(m_floatButton, &QToolButton::clicked, this, [this] { setFloating(true); });
     h->addWidget(m_floatButton);
 
-    m_chevron = headerButton(QStringLiteral("act-collapse"),
-                             tr("Shrink this section"), m_titleBar);
-    m_chevron->setObjectName(QStringLiteral("dockCollapse:%1").arg(m_name));
-    connect(m_chevron, &QToolButton::clicked, this,
-            [this] { setCollapsed(!m_collapsed); });
-    h->addWidget(m_chevron);
+    // No collapse chevron (JAN-983, Jan's PAGE-4). A section is made smaller
+    // by dragging the separator under it, the way any other part of the window
+    // is resized; a button that folded it to its title bar was one more thing
+    // on the bar to misread.
 
     QToolButton *close = headerButton(QStringLiteral("act-close"),
                                       tr("Close this section"), m_titleBar);
@@ -470,9 +635,8 @@ void StudioDock::setSide(Qt::DockWidgetArea area)
 
 void StudioDock::applySideButton()
 {
-    // It reads the side it would take you to, the way the chevron reads the
-    // state it would take you to: `<` while the group is on the right, `>`
-    // while it is on the left.
+    // It reads the side it would take you to: `<` while the group is on the
+    // right, `>` while it is on the left.
     const bool onLeft = side() == Qt::LeftDockWidgetArea;
     m_sideButton->setIcon(Icons::icon(onLeft ? QStringLiteral("act-send-right")
                                              : QStringLiteral("act-send-left")));
@@ -568,6 +732,15 @@ void StudioDock::refreshHeaderName()
     m_dock->setWindowTitle(name);
 }
 
+void StudioDock::enableSeparatorResize(QMainWindow *window)
+{
+    // Once per window: a second filter would resize every drag twice.
+    if (!window || window->property("studioSeparatorDrag").toBool())
+        return;
+    window->setProperty("studioSeparatorDrag", true);
+    new SeparatorDrag(window);
+}
+
 bool StudioDock::eventFilter(QObject *watched, QEvent *e)
 {
     if (watched == m_titleBar && e->type() == QEvent::Resize) {
@@ -588,77 +761,12 @@ bool StudioDock::eventFilter(QObject *watched, QEvent *e)
     return QObject::eventFilter(watched, e);
 }
 
-int StudioDock::collapsedHeight() const
-{
-    // The title bar plus the hairline above and below the body it no longer
-    // shows. A docked QDockWidget adds no frame of its own — the style's
-    // `PM_DockWidgetFrameWidth` is for a floating one, and nothing here ever
-    // floats — so this is the whole of it.
-    return titleBarHeight() + 2 * groupEdge();
-}
-
-void StudioDock::applyChevron()
-{
-    // The chevron reads the state it would take you to, and says so: ^ to
-    // shrink while the section is open, v to expand while it is shrunk.
-    m_chevron->setIcon(Icons::icon(m_collapsed ? QStringLiteral("act-expand")
-                                               : QStringLiteral("act-collapse")));
-    m_chevron->setToolTip(m_collapsed ? tr("Open this section again")
-                                      : tr("Shrink this section"));
-}
-
-void StudioDock::setCollapsed(bool on)
-{
-    if (m_collapsed == on)
-        return;
-    // A floating group has no height in the dock to give up. Put it back first,
-    // which is also what somebody clicking the chevron on a float's old slot
-    // would mean by it.
-    if (on && isFloating())
-        setFloating(false);
-
-    m_collapsed = on;
-    applyChevron();
-
-    QWidget *body = m_dock->widget();
-    if (on) {
-        m_openMinimum = m_dock->minimumHeight();
-        m_openMaximum = m_dock->maximumHeight();
-        if (body)
-            body->hide();
-        // **Fixed, not capped.** A maximum alone is not binding here: with only
-        // one set, QDockAreaLayout handed this group 20px for a 24px title bar
-        // and clipped 4px off the bottom of the bar the chevron sits on — a
-        // collapse you cannot undo, which is the whole of JAN-270 again
-        // (measured: "dock 20 high, max 20, floor 26, title bar 24").
-        // setFixedHeight sets the minimum too, so the layout cannot take the
-        // bar's height away from it.
-        //
-        // The title bar stays rather than being hidden, because it is what a
-        // shrunk section is clicked on to come back. The height the group is no
-        // longer using goes to whichever groups are still open, which is what
-        // the dock layout does with it once this one stops asking for any.
-        m_dock->setFixedHeight(collapsedHeight());
-    } else {
-        m_dock->setMinimumHeight(m_openMinimum);
-        m_dock->setMaximumHeight(m_openMaximum > 0 ? m_openMaximum
-                                                   : QWIDGETSIZE_MAX);
-        if (body)
-            body->show();
-    }
-    Q_EMIT collapsedChanged(on);
-}
-
 void StudioDock::setFloating(bool on)
 {
     if (on == isFloating())
         return;
 
     if (on) {
-        // Expanding first: a shrunk group has no body on screen to tear off,
-        // and a float that opens showing nothing is not what the button says.
-        if (m_collapsed)
-            setCollapsed(false);
         QWidget *body = m_dock->widget();
         if (!body || !m_floatHost)
             return;

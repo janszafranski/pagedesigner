@@ -558,15 +558,30 @@ void paintContent(QPainter &p, const Doc::Publication *publication, const PageOb
         // of photographs (docs/STACK.md's third reason for Qt).
         const QSize hint = v.size().toSize() * 2;
         const QImage img = Doc::pictureImage(publication, o, hint);
+        const bool shaped = !o.shapeId.isEmpty() || !o.clip.isEmpty() || o.mesh.isOn();
+
+        // The frame's fill goes down first, under the picture: it is what shows
+        // through a transparent PNG or a cut-out, and what an empty frame is
+        // filled with. Without it Fill on a picture did nothing at all (JAN-983,
+        // Jan's PAGE-7 — the same fault Python fixed in JAN-754).
+        if (hasFill) {
+            QPainterPath frame;
+            if (shaped)
+                frame = shapePath();
+            else
+                frame.addRect(v);
+            p.fillPath(frame, brush);
+        }
 
         if (img.isNull()) {
             // An empty frame says so, rather than being a blank rectangle with
             // nothing to explain it. Preflight (section J) will flag it too.
             // It is drawn in its own shape, because the whole point of §9.16's
             // fourteen frame shapes is choosing one before there is a picture
-            // to put in it.
-            const bool shaped = !o.shapeId.isEmpty() || !o.clip.isEmpty();
-            p.setBrush(token("surface-sunken", QColor("#eef1f4")));
+            // to put in it. A frame with a fill keeps it rather than being
+            // greyed over.
+            p.setBrush(hasFill ? QBrush(Qt::NoBrush)
+                               : QBrush(token("surface-sunken", QColor("#eef1f4"))));
             if (shaped)
                 p.drawPath(shapePath());
             else

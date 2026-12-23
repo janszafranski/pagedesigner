@@ -142,7 +142,7 @@ while [ $# -gt 0 ]; do
         --mode)   MODE="$2"; MODE_GIVEN=1; shift 2 ;;
         --click)  CLICKS+=("$2"); shift 2 ;;
         --cases)  SUITE="$here/build/app/tests/tst_window"
-                  CASES=(aStudioGroupHasAnEdgeAChevronAndAnInWindowFloat \
+                  CASES=(aStudioGroupHasAnEdgeAndAnInWindowFloat \
                          theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut)
                   shift ;;
         --suite)  SUITE="$here/build/app/tests/$2"; CASES=(); shift 2 ;;

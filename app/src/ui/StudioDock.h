@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QLabel>
 #include <QObject>
+#include <QPixmap>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -9,7 +11,6 @@
 
 class QDockWidget;
 class QFontMetrics;
-class QLabel;
 class QMainWindow;
 class QTabBar;
 class QToolButton;
@@ -109,16 +110,53 @@ private:
     QRect m_wanted;     // where it was put, before the host had its say
 };
 
-/** One Studio group's chrome: §12.3's collapse, §12.1's float and §12.2's side,
- *  fitted to the `QDockWidget` the window already builds.
+/** The app's own banner across the top of the left-hand Studio group (JAN-983,
+ *  Jan's Sites-2: "Add the app banner above/on top of the left tab bar").
  *
- *  It replaces the dock's stock title bar, and that is the point of it four
- *  times over:
+ *  It is inside the group's `#dockGroup` body, not a dock of its own and not
+ *  the title bar: a dock is something `restoreState()` restores, so a second
+ *  one can come back twice, and the title bar is `StudioDock`'s. Nested in the
+ *  body there is exactly one of it however often the layout is restored, and
+ *  it floats with the group because it is part of what floats.
  *
- *  - **The chevron.** §12.3 shrinks a group to its strip, and there was nothing
- *    on screen that did it. The chevron lives on the title bar — the one part a
- *    collapse does *not* hide — because a toggle that disappears at the moment
- *    it would read "expand" is not a toggle (JAN-270).
+ *  **It asks for no width.** The artwork is 1200 × 320, four times the column,
+ *  and a QLabel holding a pixmap reports the pixmap as its minimum — which
+ *  would stop the column narrowing at all (Python's JAN-758 measured 240px
+ *  that way). So the size hints carry no width, the pixmap is scaled to the
+ *  width the label is actually given, and the height follows the width up to
+ *  `kMaxHeight`, so a wide column gets a strip and not a poster. */
+class PanelBanner : public QLabel
+{
+    Q_OBJECT
+
+public:
+    static constexpr int kMaxHeight = 64;
+
+    explicit PanelBanner(QWidget *parent = nullptr);
+
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+    /** The artwork, unscaled. Null when the brand resource is missing, and
+     *  then the banner is not shown at all rather than an empty strip. */
+    const QPixmap &art() const { return m_art; }
+
+protected:
+    void resizeEvent(QResizeEvent *e) override;
+
+private:
+    QPixmap m_art;
+};
+
+/** One Studio group's chrome: §12.1's float and §12.2's side, fitted to the
+ *  `QDockWidget` the window already builds.
+ *
+ *  It replaces the dock's stock title bar, and that is the point of it three
+ *  times over. (There was a fourth, §12.3's collapse chevron. Jan asked for it
+ *  to go on 18 Dec — PAGE-4 — and for the section to be resized by the
+ *  separator under it instead, which `QMainWindow` already does; JAN-983.)
+ *
  *  - **The float button.** It hands the body to a `FloatingPanel` over the
  *    page. `QDockWidget::DockWidgetFloatable` is off for the whole Studio: that
  *    feature makes the dock a desktop window, and FloatingPanel's comment is
@@ -177,18 +215,22 @@ public:
      *  at a width it chooses. */
     static QString fitted(const QStringList &names, int room, const QFontMetrics &metrics);
 
+    /** Make the gap between two Studio groups stacked in one column of
+     *  @a window a handle that resizes them (JAN-983, Jan's PAGE-4).
+     *
+     *  Qt has a separator there already, but `QDockAreaLayout` only lets a
+     *  *movable* dock's separator be dragged, and the Studio's docks are
+     *  `NoDockWidgetFeatures` since JAN-504 — turning Movable back on would
+     *  bring back the tear-off Jan asked to be rid of. So the window's own
+     *  mouse events over that gap are taken here and turned into
+     *  `QMainWindow::resizeDocks()` on the two groups either side of it: the
+     *  one above gets what the one below gives up, and no other group moves.
+     *  Installed once, by `MainWindow::buildStudio()`. */
+    static void enableSeparatorResize(QMainWindow *window);
+
     /** Recompute `headerName()` onto the label. Called when the strip changes
      *  and when the bar is resized; cheap, and a no-op when nothing moved. */
     void refreshHeaderName();
-
-    /** §12.3: shrink the group to its title bar, and back. The height it gives
-     *  up goes to whichever groups are still open, which is what the dock
-     *  layout does with it anyway once this group's maximum comes down. */
-    void setCollapsed(bool on);
-    bool isCollapsed() const { return m_collapsed; }
-    /** The height a collapsed group settles at: its title bar, plus the
-     *  hairline above and below the body it no longer shows. */
-    int collapsedHeight() const;
 
     /** §12.1: take the group's body out of the dock and float it over the page,
      *  and put it back. */
@@ -212,17 +254,15 @@ public:
     void setSide(Qt::DockWidgetArea area);
 
     /** The group's own buttons. The GUI test drives the real ones through
-     *  these — `findChildren` on a QDockWidget cannot tell the chevron from the
-     *  float button, and a test that clicks the wrong one proves nothing. */
-    QToolButton *collapseButton() const { return m_chevron; }
+     *  these — `findChildren` on a QDockWidget cannot tell the float button
+     *  from the side button, and a test that clicks the wrong one proves
+     *  nothing. */
     QToolButton *floatButton() const { return m_floatButton; }
-    /** The `<` / `>` button. It reads the side it would take you to, the way
-     *  the chevron reads the state it would take you to. */
+    /** The `<` / `>` button. It reads the side it would take you to. */
     QToolButton *sideButton() const { return m_sideButton; }
     QWidget *titleBar() const { return m_titleBar; }
 
 Q_SIGNALS:
-    void collapsedChanged(bool collapsed);
     void floatingChanged(bool floating);
     void sideChanged(Qt::DockWidgetArea area);
 
@@ -232,7 +272,6 @@ protected:
     bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
-    void applyChevron();
     /** Point the side button at whichever column this group is *not* in, and
      *  say so. Driven by `QDockWidget::dockLocationChanged`, so a side that
      *  arrives from a restored layout rather than from the button still leaves
@@ -253,16 +292,9 @@ private:
     QWidget *m_titleBar = nullptr;
     QLabel *m_title = nullptr;
     QToolButton *m_sideButton = nullptr;
-    QToolButton *m_chevron = nullptr;
     QToolButton *m_floatButton = nullptr;
     FloatingPanel *m_float = nullptr;
-    bool m_collapsed = false;
     // Whether the title bar has been given a width by the dock layout yet.
     // `headerRoom()` says why a false here is not the same as 100px.
     bool m_laidOut = false;
-    // The height range to give back on expand. A collapse fixes the dock's
-    // height rather than only capping it (setCollapsed says why), so both ends
-    // have to be put back.
-    int m_openMinimum = 0;
-    int m_openMaximum = 0;
 };
