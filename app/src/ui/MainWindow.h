@@ -684,6 +684,17 @@ public:
     void applyWorkspaceLayout(const QString &name);
     QString workspaceLayout() const { return m_workspaceLayout; }
 
+    /** The version `saveState()` is stamped with for the window remembered
+     *  between runs. Raise it when a change to the docks would make an old
+     *  arrangement come back wrong: `restoreState()` then refuses the old
+     *  blob and the window opens in its default arrangement instead. */
+    static constexpr int kWindowStateVersion = 1;
+    /** Put the window back the size, place and arrangement it was closed in
+     *  (JAN-981). False, with the window untouched, when there is nothing
+     *  remembered or Qt cannot read what is — and an unreadable one is
+     *  forgotten. Before `show()`, so the window does not open and then jump. */
+    bool restoreLastWindow();
+
     /** Reopen the publications the last session had open. Returns how many
      *  windows it made. */
     int restoreLastSession();

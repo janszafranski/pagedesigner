@@ -422,9 +422,38 @@ private Q_SLOTS:
     void theOptionsDialogEditsACopyAndCancelIsCancel();
     void theWheelDoesNotRewriteAFieldThePointerIsOnlyPassingOver();
     void theLayoutPagesTwoCanvasPreferencesReachTheCanvas();
+    void theOptionsDialogFitsTheScreen();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(OptionsDialogRow, "app-preferences/OptionsDialogRow", 1830, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(OptionsDialogRow, "app-preferences/OptionsDialogRow", 1830, 4);
+
+void OptionsDialogRow::theOptionsDialogFitsTheScreen()
+{
+    // JAN-981: the dialog opens at its own size, never more than 0.8 of the
+    // screen, and its buttons are on the screen.
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QSize opened;
+    QSize room;
+    QSize hint;
+    QTimer::singleShot(0, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        opened = dialog->size();
+        hint = dialog->sizeHint();
+        room = dialog->screen()->availableGeometry().size();
+        dialog->reject();
+    });
+    w.action(QStringLiteral("tools.options"))->trigger();
+    QVERIFY(opened.isValid());
+    qInfo() << "Options opened at" << opened << "hint" << hint << "screen" << room;
+    QVERIFY2(opened.width() <= room.width() * 0.8 + 1, qPrintable(QString::number(opened.width())));
+    QVERIFY2(opened.height() <= room.height() * 0.8 + 1,
+             qPrintable(QString::number(opened.height())));
+}
 
 void OptionsDialogRow::theOptionsDialogEditsACopyAndCancelIsCancel()
 {
@@ -828,9 +857,61 @@ class WorkspaceLayoutRow : public WindowTest
 
 private Q_SLOTS:
     void aWorkspaceLayoutIsAppliedAndRemembered();
+    void theWindowComesBackTheWayItWasClosed();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WorkspaceLayoutRow, "app-preferences/WorkspaceLayoutRow", 1860, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WorkspaceLayoutRow, "app-preferences/WorkspaceLayoutRow", 1860, 2);
+
+void WorkspaceLayoutRow::theWindowComesBackTheWayItWasClosed()
+{
+    // JAN-981: closing writes down the window's size and its docks, and the
+    // next window can be put back that way.
+    App::Session::forgetWindow();
+    QSize closedAt;
+    {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.resize(w.size() - QSize(40, 30));
+        auto *bar = w.findChild<QToolBar *>(QStringLiteral("standardToolbar"));
+        QVERIFY(bar && !bar->isHidden());
+        bar->hide();
+        closedAt = w.size();
+        QVERIFY(w.close());
+    }
+    QVERIFY(!App::Session::lastWindow().isNull());
+    {
+        MainWindow w;
+        QVERIFY(w.restoreLastWindow());
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QCOMPARE(w.size(), closedAt);
+        QVERIFY(w.findChild<QToolBar *>(QStringLiteral("standardToolbar"))->isHidden());
+    }
+
+    // A blob Qt cannot read leaves the default window and is forgotten, so it
+    // is not tried again on every launch.
+    App::Session::WindowState junk;
+    junk.geometry = QByteArrayLiteral("not a geometry");
+    junk.state = QByteArrayLiteral("not a state");
+    App::Session::rememberWindow(junk);
+    {
+        MainWindow w;
+        QVERIFY(!w.restoreLastWindow());
+        QVERIFY(!w.findChild<QToolBar *>(QStringLiteral("standardToolbar"))->isHidden());
+        QVERIFY(App::Session::lastWindow().isNull());
+    }
+
+    // And so is one written by an older arrangement of the docks.
+    {
+        MainWindow w;
+        App::Session::WindowState old;
+        old.state = w.saveState(MainWindow::kWindowStateVersion - 1);
+        App::Session::rememberWindow(old);
+        QVERIFY(!w.restoreLastWindow());
+        QVERIFY(App::Session::lastWindow().isNull());
+    }
+}
 
 void WorkspaceLayoutRow::aWorkspaceLayoutIsAppliedAndRemembered()
 {

@@ -131,6 +131,28 @@ bool removeLayout(const QString &name);
 QString currentLayout();
 void setCurrentLayout(const QString &name);
 
+// ------------------------------------------------ the window as it was left
+
+/** The main window's own size, place and dock arrangement at the last close
+ *  (JAN-981). Not a workspace layout: a named layout changes only when the
+ *  user saves one, and this is whatever the window looked like when it was
+ *  closed, written every time. */
+struct WindowState
+{
+    /** `QWidget::saveGeometry()`. */
+    QByteArray geometry;
+    /** `QMainWindow::saveState(MainWindow::kWindowStateVersion)`. */
+    QByteArray state;
+
+    bool isNull() const { return geometry.isEmpty() && state.isEmpty(); }
+};
+
+void rememberWindow(const WindowState &window);
+WindowState lastWindow();
+/** What a blob Qt could not read is answered with, so it is not tried again
+ *  on every launch. */
+void forgetWindow();
+
 // ------------------------------------------- where the welcome surface sits
 
 /** Where the Startup Assistant was left, in the canvas area's own
