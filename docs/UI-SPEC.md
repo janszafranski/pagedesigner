@@ -2132,6 +2132,11 @@ margin. The same spelling is used for a float.
 - The origin is movable: drag from the ruler intersection to set a new zero
   point (x5. 48); double-click the intersection to reset it to the page's top
   left corner.
+- A single click on the intersection switches the canvas cursor between the
+  mouse pointer and the crosshair — the same preference as Options ▸ Layout's
+  *Crosshair cursor*, so it is remembered. The intersection shows a small mouse
+  (`view-cursor-mouse`) or a small crosshair (`view-cursor-crosshair`) for the
+  one in use (JAN-992).
 - Dragging from a ruler creates a ruler guide. Dragging a guide back onto a
   ruler deletes it.
 - The pointer position is tracked by a 1px `--accent` marker in both rulers,

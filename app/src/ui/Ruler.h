@@ -80,9 +80,11 @@ private:
 
 /** The square where the two rulers meet.
  *
- *  Dragging it sets a new zero point and clicking it puts the zero back on the
- *  page's top left corner — the two gestures §13.1 describes. It is a button
- *  as well as a drag handle because the click is the common case.
+ *  Clicking it switches the canvas cursor between the mouse pointer and the
+ *  crosshair, and its icon says which one is on (JAN-992). Dragging it sets a
+ *  new zero point and double-clicking it puts the zero back on the page's top
+ *  left corner — the two gestures §13.1 describes. A double-click is two
+ *  clicks as well, so the cursor switches twice and ends where it began.
  */
 class RulerCorner : public QToolButton
 {
@@ -94,8 +96,11 @@ public:
 Q_SIGNALS:
     /** The zero point was dragged to @a pagePoint. */
     void originDragged(const QPointF &pagePoint);
+    /** The corner was double-clicked: the zero point goes back to the page. */
+    void originReset();
 
 protected:
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;

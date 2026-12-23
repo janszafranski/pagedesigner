@@ -135,6 +135,8 @@
   {"name": "view-zoom-selection", "category": "view", "label": "Zoom Selection", "hint": "Zoom so the selection fills the window."},
   {"name": "view-previous-zoom", "category": "view", "label": "Previous Zoom", "hint": "Go back to the last zoom level."},
   {"name": "view-multi-page-view", "category": "view", "label": "Multi-page View", "hint": "Show several pages at once."},
+  {"name": "view-cursor-mouse", "category": "view", "label": "Mouse Pointer", "hint": "The canvas uses the mouse pointer. Click for the crosshair."},
+  {"name": "view-cursor-crosshair", "category": "view", "label": "Crosshair Cursor", "hint": "The canvas uses the crosshair. Click for the mouse pointer."},
   {"name": "sel-enclose-entirely", "category": "sel", "label": "Enclose Entirely", "hint": "Select only objects the loop encloses completely."},
   {"name": "sel-cross-layers", "category": "sel", "label": "Cross Layers", "hint": "Let the selection include objects on other layers."},
   {"name": "sel-include-locked", "category": "sel", "label": "Include Locked", "hint": "Let the selection include locked objects."},
