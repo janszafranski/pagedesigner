@@ -131,6 +131,11 @@ QColor tone(const QPalette &pal, int n)
     return step(ladderBase(pal), n, pal.color(QPalette::WindowText));
 }
 
+int barRung(const QPalette &pal)
+{
+    return lstar(ladderBase(pal)) > lstar(pal.color(QPalette::WindowText)) ? BarRungLight : 0;
+}
+
 double lstar(const QColor &col)
 {
     const double y = luminance(col);

@@ -5,16 +5,21 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QHash>
+#include <QIconEngine>
 #include <QImage>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSvgRenderer>
 
+#include <utility>
+
 namespace {
 
 QHash<QString, QPixmap> g_cache;
 QSet<QString> g_missing;
+/** Bumped by every `themeChanged`, so an icon can tell its pixmaps are stale. */
+quint64 g_generation = 0;
 
 QString iconPath(const QString &id)
 {
@@ -158,21 +163,90 @@ QIcon assemble(const QString &id, Tone on)
     return out;
 }
 
+/** An icon that is the current theme's, however long ago it was handed out.
+ *
+ *  A plain QIcon is a set of rendered pixmaps with the tones already in them,
+ *  so one set on a tab, a button or an action before a light/dark switch went
+ *  on showing the old tones until something happened to rebuild it — the
+ *  Studio tabs and most of the toolbar never were (JAN-982, All-6). This
+ *  holds the id instead and re-assembles on the first paint after a theme
+ *  change; everything else is the assembled QIcon's own, so mode and state
+ *  matching (and the style's generated Disabled/Selected) are exactly what
+ *  they were. */
+class ThemedEngine final : public QIconEngine
+{
+public:
+    ThemedEngine(QString id, Tone on, QIcon first)
+        : m_id(std::move(id)), m_on(on), m_icon(std::move(first)), m_generation(g_generation)
+    {
+    }
+
+    QIconEngine *clone() const override { return new ThemedEngine(*this); }
+    QString key() const override { return QStringLiteral("pagedesigner-themed"); }
+    bool isNull() override { return current().isNull(); }
+
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
+    {
+        current().paint(painter, rect, Qt::AlignCenter, mode, state);
+    }
+    QSize actualSize(const QSize &size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return current().actualSize(size, mode, state);
+    }
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return current().pixmap(size, mode, state);
+    }
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state,
+                         qreal scale) override
+    {
+        return current().pixmap(size, scale, mode, state);
+    }
+    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state) override
+    {
+        return current().availableSizes(mode, state);
+    }
+
+private:
+    const QIcon &current()
+    {
+        if (m_generation != g_generation) {
+            m_icon = assemble(m_id, m_on);
+            m_generation = g_generation;
+        }
+        return m_icon;
+    }
+
+    QString m_id;
+    Tone m_on;
+    QIcon m_icon;
+    quint64 m_generation;
+};
+
+QIcon themed(const QString &id, Tone on)
+{
+    QIcon first = assemble(id, on);
+    if (first.isNull())
+        return first;
+    return QIcon(new ThemedEngine(id, on, std::move(first)));
+}
+
 } // namespace
 
 QIcon icon(const QString &id)
 {
-    return assemble(id, Tone::OnActive);
+    return themed(id, Tone::OnActive);
 }
 
 QIcon tabIcon(const QString &id)
 {
-    return assemble(id, Tone::Active);
+    return themed(id, Tone::Active);
 }
 
 void themeChanged()
 {
     g_cache.clear();
+    ++g_generation;
 }
 
 QStringList missing()
