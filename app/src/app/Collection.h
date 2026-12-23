@@ -39,6 +39,10 @@ QString guidePath(Guide guide);
 /** Every candidate, expanded — so the Help menu can say where it looked. */
 QStringList guideSearchPath();
 bool hasGuide(Guide guide);
+/** The guide's HTML form, which is the one Help ▸ shows in a window of its own
+ *  (ui/GuideWindow.h). Same search order as guidePath(); empty when there is
+ *  no HTML copy anywhere. */
+QString guideHtmlPath(Guide guide);
 
 /** The collection's page for this application, for the Help menu's fallback
  *  when no guide is installed. */
@@ -48,6 +52,17 @@ QString onlineGuideUrl();
  *  (docs/CARRY-OVER.md §1). The *button* on the tool rail does not come
  *  across; the menu item does. */
 QString coffeeUrl();
+
+/** Hand @a url — a web address or a local file — to the desktop. True when
+ *  something took it.
+ *
+ *  `xdg-open` first and QDesktopServices only as the fallback. That is the
+ *  wrong way round until you have seen it fail: on Jan's desktop
+ *  QDesktopServices::openUrl() returns true and opens nothing (JAN-196,
+ *  JAN-197), which is how the Help menu's guides and links became dead
+ *  buttons. `xdg-open` honours the user's own default applications and works
+ *  there. The same helper GRAPHICartist has (`Help::openExternal`). */
+bool openExternal(const QString &url);
 
 /** One of the other applications in the collection. */
 struct Sibling

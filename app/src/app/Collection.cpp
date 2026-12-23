@@ -1,10 +1,12 @@
 #include "Collection.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QUrl>
 
 namespace App {
 namespace Collection {
@@ -103,6 +105,27 @@ QStringList guideSearchPath()
 bool hasGuide(Guide guide)
 {
     return !guidePath(guide).isEmpty();
+}
+
+QString guideHtmlPath(Guide guide)
+{
+    for (const QString &candidate : guideCandidates(stemFor(guide))) {
+        if (candidate.endsWith(QLatin1String(".html")) && QFileInfo(candidate).isFile())
+            return candidate;
+    }
+    return {};
+}
+
+bool openExternal(const QString &url)
+{
+    // Detached, and with no handle kept: the browser outlives us if the user
+    // quits with the page still open, and waiting on it would freeze the
+    // window behind a process we do not own.
+    const QString opener = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
+    if (!opener.isEmpty() && QProcess::startDetached(opener, {url}))
+        return true;
+    const QUrl parsed = QUrl::fromUserInput(url);
+    return QDesktopServices::openUrl(parsed);
 }
 
 QString onlineGuideUrl()

@@ -414,17 +414,11 @@ void howDoI(Guide &g)
     }
 }
 
-void shortcuts(Guide &g)
+/** The whole keyboard register — every menu item's key and every tool's —
+ *  sorted by what it does. One function, so the User Guide's chapter and the
+ *  Quick Start's are the same table (JAN-980). */
+QVector<QStringList> shortcutRows()
 {
-    g.chapter(QStringLiteral("Keyboard shortcuts"));
-    g.prose(QStringLiteral(
-        "The whole register. Three of them differ from what a word processor would "
-        "do, and on purpose: <kbd>Ctrl+L</kbd> locks an object rather than aligning "
-        "text left, because that is the binding already in Jan's fingers; "
-        "<kbd>F9</kbd> recalculates a table, so Preflight is <kbd>Ctrl+F9</kbd>; and "
-        "<kbd>F5</kbd> and <kbd>F7</kbd> are Placeholder Text and Spell Check, "
-        "carried across from the app this one replaces."));
-
     QVector<QStringList> rows;
     for (const auto &item : menuItems()) {
         if (!item.second.isEmpty())
@@ -436,7 +430,34 @@ void shortcuts(Guide &g)
     }
     std::sort(rows.begin(), rows.end(),
               [](const QStringList &a, const QStringList &b) { return a.at(1) < b.at(1); });
-    g.table({QStringLiteral("Keys"), QStringLiteral("Command")}, rows);
+    return rows;
+}
+
+/** The keys of the guide's own window (ui/GuideWindow.h), which both guides
+ *  name — a guide that lists shortcuts and answers none of its own would be a
+ *  poor advertisement for them. */
+QString guideWindowKeys()
+{
+    return QStringLiteral(
+        "In the guide's own window: <kbd>Esc</kbd> or <kbd>Ctrl+W</kbd> closes it, "
+        "<kbd>Ctrl+P</kbd> prints it, <kbd>F11</kbd> fills the screen with it, "
+        "<kbd>Ctrl+-</kbd> and <kbd>Ctrl++</kbd> make the text smaller and bigger, and "
+        "<kbd>Ctrl+0</kbd> puts it back to 100%.");
+}
+
+void shortcuts(Guide &g)
+{
+    g.chapter(QStringLiteral("Keyboard shortcuts"));
+    g.prose(QStringLiteral(
+        "The whole register. Three of them differ from what a word processor would "
+        "do, and on purpose: <kbd>Ctrl+L</kbd> locks an object rather than aligning "
+        "text left, because that is the binding already in Jan's fingers; "
+        "<kbd>F9</kbd> recalculates a table, so Preflight is <kbd>Ctrl+F9</kbd>; and "
+        "<kbd>F5</kbd> and <kbd>F7</kbd> are Placeholder Text and Spell Check, "
+        "carried across from the app this one replaces."));
+
+    g.table({QStringLiteral("Keys"), QStringLiteral("Command")}, shortcutRows());
+    g.prose(guideWindowKeys());
 }
 
 void assetsAndTemplates(Guide &g)
@@ -951,6 +972,12 @@ int main(int argc, char *argv[])
         "with a <i>Do It</i> button that runs the command it is about. The full "
         "guide is <b>Help ▸ User Guide</b> or <kbd>F1</kbd>.")
                     .arg(Asset::howToTopics().size()));
+    quick.chapter(QStringLiteral("Keyboard shortcuts"));
+    quick.prose(QStringLiteral(
+        "Every key, from the same register as the User Guide's — it is generated from "
+        "the menus and the tool rail, so it is the keyboard this build answers to."));
+    quick.table({QStringLiteral("Keys"), QStringLiteral("Command")}, shortcutRows());
+    quick.prose(guideWindowKeys());
 
     const QString directory = root + QStringLiteral("/docs/guide");
     const struct

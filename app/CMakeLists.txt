@@ -223,6 +223,8 @@ set(APP_SOURCES
     src/ui/CanvasView.h
     src/ui/AppDialogs.cpp
     src/ui/AppDialogs.h
+    src/ui/GuideWindow.cpp
+    src/ui/GuideWindow.h
     src/ui/AssetPanels.cpp
     src/ui/AssetPanels.h
     src/ui/ColourDialogs.cpp

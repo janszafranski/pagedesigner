@@ -3,6 +3,11 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include "ui/GuideWindow.h"
+
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QTextBrowser>
 
 // the flat style, and the scroll bar it draws
 class FlatStyleRow : public WindowTest
@@ -203,9 +208,11 @@ class HelpMenuRow : public WindowTest
 
 private Q_SLOTS:
     void theHelpMenuIsItemForItemTheOneCarriedOver();
+    void theGuidesOpenInAWindowThatPrintsZoomsAndFillsTheScreen();
+    void theAboutBoxAndTheCoffeeGoThroughTheOpener();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(HelpMenuRow, "app-preferences/HelpMenuRow", 1820, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(HelpMenuRow, "app-preferences/HelpMenuRow", 1820, 3);
 
 void HelpMenuRow::theHelpMenuIsItemForItemTheOneCarriedOver()
 {
@@ -235,6 +242,175 @@ void HelpMenuRow::theHelpMenuIsItemForItemTheOneCarriedOver()
     // F1 is the User Guide, which is the one shortcut in the Help menu.
     QCOMPARE(w.action(QStringLiteral("help.user-guide"))->shortcut(),
              QKeySequence(QStringLiteral("F1")));
+}
+
+// All-2 (JAN-976, JAN-980): the guides used to go to QDesktopServices, which
+// opens nothing on Jan's desktop. They open in a window of the application's
+// own now, with Close, Print…, Full Screen and a zoom, and a key for each.
+void HelpMenuRow::theGuidesOpenInAWindowThatPrintsZoomsAndFillsTheScreen()
+{
+    using App::Collection::Guide;
+    MainWindow w;
+    QStringList asked;
+    w.urlOpener = [&asked](const QString &url) {
+        asked << url;
+        return true;
+    };
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const auto windowFor = [&w](Guide guide) -> QDialog * {
+        for (QDialog *d : w.findChildren<QDialog *>(QStringLiteral("guideWindow"))) {
+            if (d->windowTitle() == GuideWindow::title(guide))
+                return d;
+        }
+        return nullptr;
+    };
+
+    // Both guides are in the source tree, so a build out of it finds them.
+    for (Guide guide : {Guide::UserGuide, Guide::QuickStart})
+        QVERIFY2(!App::Collection::guideHtmlPath(guide).isEmpty(),
+                 qPrintable(App::Collection::guideTitle(guide)));
+
+    w.action(QStringLiteral("help.quick-start-guide"))->trigger();
+    QDialog *quick = windowFor(Guide::QuickStart);
+    QVERIFY2(quick, "Help ▸ Quick Start Guide opened no window");
+    QVERIFY(!quick->isModal());
+    auto *quickView = quick->findChild<QTextBrowser *>(QStringLiteral("guideView"));
+    QVERIFY(quickView);
+    // Sites-3: the Quick Start carries the keyboard too, out of the same
+    // register as the User Guide.
+    QVERIFY2(quickView->toPlainText().contains(QStringLiteral("Keyboard shortcuts")),
+             "the Quick Start has no shortcuts chapter");
+    QVERIFY(quickView->toPlainText().contains(QStringLiteral("Ctrl+W")));
+    QVERIFY(asked.isEmpty());
+    quick->close();
+
+    w.action(QStringLiteral("help.user-guide"))->trigger();
+    QDialog *win = windowFor(Guide::UserGuide);
+    QVERIFY2(win, "Help ▸ User Guide opened no window");
+    // F1 twice raises the one that is open rather than stacking another.
+    w.action(QStringLiteral("help.user-guide"))->trigger();
+    QCOMPARE(w.findChildren<QDialog *>(QStringLiteral("guideWindow")).size(), 2);
+    // Waited on as QApplication sees it, not as the platform window does:
+    // qWaitForWindowActive() returns when the QWindow is active, a turn of the
+    // event loop before QApplication::activeWindow() follows — and a window
+    // shortcut goes to the window QApplication thinks is active.
+    win->activateWindow();
+    QTRY_COMPARE(QApplication::activeWindow(), win);
+
+    auto *view = win->findChild<QTextBrowser *>(QStringLiteral("guideView"));
+    QVERIFY(view);
+    QVERIFY(view->toPlainText().contains(QStringLiteral("PAGEdesigner")));
+    for (const char *name : {"guideBack", "guideContents", "guideZoomOut", "guideZoomIn",
+                             "guidePrint", "guideFullScreen", "guideClose"})
+        QVERIFY2(win->findChild<QPushButton *>(QString::fromLatin1(name)), name);
+    auto *readout = win->findChild<QLabel *>(QStringLiteral("guideZoom"));
+    QVERIFY(readout);
+    QCOMPARE(readout->text(), QStringLiteral("100%"));
+
+    // Zoom makes the page bigger, not just the readout.
+    const qreal before = view->document()->size().height();
+    QTest::keyClick(win, Qt::Key_Equal, Qt::ControlModifier);
+    QCOMPARE(readout->text(), QStringLiteral("125%"));
+    QVERIFY2(view->document()->size().height() > before * 1.1,
+             qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(
+                 view->document()->size().height())));
+    QTest::keyClick(win, Qt::Key_Minus, Qt::ControlModifier);
+    QTest::keyClick(win, Qt::Key_Minus, Qt::ControlModifier);
+    QCOMPARE(readout->text(), QStringLiteral("80%"));
+    QTest::keyClick(win, Qt::Key_0, Qt::ControlModifier);
+    QCOMPARE(readout->text(), QStringLiteral("100%"));
+
+    // F11 fills the screen; Esc leaves full screen and keeps the guide open.
+    QTest::keyClick(win, Qt::Key_F11);
+    QVERIFY(QTest::qWaitFor([win] { return win->isFullScreen(); }, 2000));
+    QTest::keyClick(win, Qt::Key_Escape);
+    QVERIFY(QTest::qWaitFor([win] { return !win->isFullScreen(); }, 2000));
+    QVERIFY(win->isVisible());
+
+    // Ctrl+P opens the print dialog, without blocking.
+    QTest::keyClick(win, Qt::Key_P, Qt::ControlModifier);
+    QPrintDialog *print = nullptr;
+    QVERIFY(QTest::qWaitFor([&] {
+        print = win->findChild<QPrintDialog *>(QStringLiteral("guidePrintDialog"));
+        return print && print->isVisible();
+    }, 2000));
+    QCOMPARE(print->printer()->docName(), GuideWindow::title(Guide::UserGuide));
+    print->reject();
+    QCoreApplication::processEvents();
+
+    // Open as PDF goes to the opener — xdg-open in the application — and to
+    // the PDF, when there is one.
+    if (auto *asPdf = win->findChild<QPushButton *>(QStringLiteral("guideOpenPdf"))) {
+        asPdf->click();
+        QCOMPARE(asked, QStringList{App::Collection::guidePath(Guide::UserGuide)});
+    }
+
+    // Ctrl+W closes the guide and not the publication behind it.
+    win->activateWindow();
+    QTRY_COMPARE(QApplication::activeWindow(), win);
+    QSignalSpy closed(w.action(QStringLiteral("file.close")), &QAction::triggered);
+    QTest::keyClick(win, Qt::Key_W, Qt::ControlModifier);
+    QVERIFY(QTest::qWaitFor([win] { return !win->isVisible(); }, 2000));
+    QCOMPARE(closed.count(), 0);
+    QVERIFY(w.isVisible());
+}
+
+// All-3: About names the collection's page and the coffee, and both links go
+// to the opener rather than to QMessageBox's own handling (QDesktopServices).
+// Buy Me a Coffee does too, and a link that does not open says so.
+void HelpMenuRow::theAboutBoxAndTheCoffeeGoThroughTheOpener()
+{
+    MainWindow w;
+    QStringList asked;
+    bool opens = true;
+    w.urlOpener = [&](const QString &url) {
+        asked << url;
+        return opens;
+    };
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    w.action(QStringLiteral("help.buy-me-a-coffee"))->trigger();
+    QCOMPARE(asked, QStringList{App::Collection::coffeeUrl()});
+    QVERIFY(!w.findChild<QMessageBox *>(QStringLiteral("openUrlFailed")));
+
+    struct
+    {
+        bool found = false;
+        bool external = true;
+        QString text;
+    } seen;
+    QTimer::singleShot(0, &w, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box || box->objectName() != QLatin1String("aboutDialog"))
+            return;
+        seen.found = true;
+        if (auto *label = box->findChild<QLabel *>(QStringLiteral("qt_msgbox_label"))) {
+            seen.text = label->text();
+            seen.external = label->openExternalLinks();
+            Q_EMIT label->linkActivated(App::Collection::onlineGuideUrl());
+            Q_EMIT label->linkActivated(App::Collection::coffeeUrl());
+        }
+        box->reject();
+    });
+    asked.clear();
+    w.action(QStringLiteral("help.about-just-a-pagedesigner"))->trigger();
+    QVERIFY2(seen.found, "About did not open");
+    QVERIFY(seen.text.contains(App::Collection::onlineGuideUrl()));
+    QVERIFY(seen.text.contains(App::Collection::coffeeUrl()));
+    QVERIFY2(!seen.external, "About still opens its links with QDesktopServices");
+    QCOMPARE(asked,
+             (QStringList{App::Collection::onlineGuideUrl(), App::Collection::coffeeUrl()}));
+
+    // Nothing answered: a box with the address in it, not silence.
+    opens = false;
+    w.action(QStringLiteral("help.buy-me-a-coffee"))->trigger();
+    auto *failed = w.findChild<QMessageBox *>(QStringLiteral("openUrlFailed"));
+    QVERIFY2(failed, "a link that did not open said nothing");
+    QVERIFY(failed->text().contains(App::Collection::coffeeUrl()));
+    failed->close();
 }
 
 // §14.26: the Options dialog and the wheel over it

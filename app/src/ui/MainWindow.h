@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QMainWindow>
 
+#include "../app/Collection.h"
 #include "../app/Options.h"
 #include "../asset/Assets.h"
 #include "../asset/Gallery.h"
@@ -180,6 +181,21 @@ public:
      *  Empty for a row this window has never built, which is why the census
      *  checks `contextRowsBuilt()` first. */
     QStringList contextInertLabels(const QString &rowId) const;
+
+    /** Everything the Help menu sends out of the application — the guides'
+     *  PDFs, the collection's page, Buy Me a Coffee — goes through this.
+     *  App::Collection::openExternal by default, which is `xdg-open` first; a
+     *  seam so a test can assert *which* address without a browser opening on
+     *  the build machine (JAN-980). */
+    std::function<bool(const QString &url)> urlOpener = App::Collection::openExternal;
+    /** Hand @a url to urlOpener and, when nothing takes it, say so with the
+     *  address written out so it can still be typed into a browser. Returns
+     *  whether it opened. */
+    bool openUrl(const QString &url);
+    /** Help ▸ User Guide and Help ▸ Quick Start Guide: the guide's own window
+     *  (ui/GuideWindow.h); the PDF when only the PDF is installed; the
+     *  collection's page when neither is. */
+    void openGuide(App::Collection::Guide guide);
 
 protected:
     void closeEvent(QCloseEvent *event) override;

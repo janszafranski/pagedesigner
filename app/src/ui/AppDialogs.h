@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 class QWidget;
 
 namespace Doc {
@@ -47,8 +49,11 @@ void resourceManager(QWidget *parent, Doc::Publication *publication, Doc::UndoSt
  *  Returns the path of the book file it saved, or empty. */
 QString bookPlus(QWidget *parent, Doc::Publication *publication);
 
-/** Help ▸ **About**. */
-void about(QWidget *parent);
+/** Help ▸ **About** — the build's facts, this application's page on the
+ *  collection's site, and Buy Me a Coffee. Both links are handed to
+ *  @a openUrl (MainWindow::openUrl) rather than to QMessageBox's own link
+ *  handling, which is QDesktopServices and opens nothing on Jan's desktop. */
+void about(QWidget *parent, const std::function<bool(const QString &)> &openUrl);
 
 /** Help ▸ **Check for Updates**. Asks the repository and says what it found,
  *  with the command that updates this machine when there is one. @a quiet
