@@ -18,6 +18,32 @@
 // Ctrl+S".
 namespace Asset {
 
+/** One picture in a topic (JAN-998): the part of the application a step points
+ *  at, cropped out of the real window with the thing to click ringed.
+ *
+ *  The pictures are *captured*, not drawn — `pagedesigner --howto-shots`
+ *  stages @a target in a live window and photographs it, once per theme — so
+ *  when the application changes, running `tools/howto-shots.sh` again is the
+ *  whole of keeping them true. @a target is what that capture stages:
+ *
+ *    menu:<action id>          the menu open on that item, submenus cascaded
+ *    tool:<slot>[/<member>]    the tool on the left-hand rail, its flyout
+ *                              open on @a member when one is named
+ *    panel:<panel id>          the Studio panel, brought to the front
+ *    dialog:<action id>        the dialog that action opens
+ *
+ *  and any of them may end `@text`, `@texts` or `@picture`, to select a text
+ *  frame, two of them, or a picture first — so a command that wants one is shown enabled, which is how
+ *  a person following the step will find it. */
+struct HowToShot
+{
+    /** `<topic>-<n>`, counting from 1 — the file's name without the theme. */
+    QString key;
+    /** The step it sits under, counting from 0. */
+    int step = 0;
+    QString target;
+};
+
 struct HowToTopic
 {
     QString id;
@@ -30,6 +56,8 @@ struct HowToTopic
      *  something to read rather than something to run. */
     QString action;
     QStringList keywords;
+    /** At least one per topic, in step order. */
+    QVector<HowToShot> shots;
 
     bool isNull() const { return id.isEmpty(); }
 };
@@ -44,5 +72,8 @@ HowToTopic howToTopic(const QString &id);
 /** The topics whose title, group, steps or keywords match every word of
  *  @a query. */
 QVector<HowToTopic> searchHowTo(const QString &query);
+/** The resource a shot is compiled in as — `:/assets/howto/<key>-dark.png` or
+ *  `-light.png`. */
+QString howToShotPath(const QString &key, bool dark);
 
 } // namespace Asset

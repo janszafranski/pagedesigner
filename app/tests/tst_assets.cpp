@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -98,6 +99,7 @@ private Q_SLOTS:
     // --- How To ---
     void everyHowToTopicHasStepsAndMostHaveAnAction();
     void howToSearchFindsATopicByWhatItIsFor();
+    void everyHowToTopicHasAPictureInBothThemes();
 
 private:
     /** A scratch home, so the tests that write My Designs, the gallery and the
@@ -1469,6 +1471,40 @@ void TestAssets::howToSearchFindsATopicByWhatItIsFor()
 
     QVERIFY(!searchHowTo(QStringLiteral("booklet")).isEmpty());
     QVERIFY(!searchHowTo(QStringLiteral("spot colour")).isEmpty());
+}
+
+void TestAssets::everyHowToTopicHasAPictureInBothThemes()
+{
+    // JAN-998: every topic shows the part of the application it is about, and
+    // the picture is there in both themes. A topic added without one, or a
+    // shot whose file was never taken, fails here rather than showing a
+    // panel with a gap in it. That each target is still something the window
+    // can photograph is tst_window's HowToRow, which has a window.
+    static const QStringList kinds = {QStringLiteral("menu"), QStringLiteral("tool"),
+                                      QStringLiteral("panel"), QStringLiteral("dialog")};
+    QStringList keys;
+    for (const HowToTopic &topic : howToTopics()) {
+        QVERIFY2(!topic.shots.isEmpty(), qPrintable(topic.id + QStringLiteral(" has no picture")));
+        for (const HowToShot &shot : topic.shots) {
+            QVERIFY2(shot.step >= 0 && shot.step < topic.steps.size(), qPrintable(shot.key));
+            QVERIFY2(kinds.contains(shot.target.section(QLatin1Char(':'), 0, 0)),
+                     qPrintable(shot.key + QLatin1Char(' ') + shot.target));
+            QVERIFY2(!keys.contains(shot.key), qPrintable(shot.key));
+            keys.append(shot.key);
+            for (const bool dark : {false, true}) {
+                const QString path = howToShotPath(shot.key, dark);
+                QVERIFY2(QFile::exists(path),
+                         qPrintable(path + QStringLiteral(" is missing — run tools/howto-shots.sh")));
+                const QImage picture(path);
+                QVERIFY2(!picture.isNull(), qPrintable(path));
+                QVERIFY2(picture.width() >= 40 && picture.height() >= 20, qPrintable(path));
+            }
+        }
+    }
+
+    // And no picture is left behind by a shot that was taken out.
+    const QStringList files = QDir(QStringLiteral(":/assets/howto")).entryList(QDir::Files);
+    QCOMPARE(files.size(), keys.size() * 2);
 }
 
 QTEST_MAIN(TestAssets)

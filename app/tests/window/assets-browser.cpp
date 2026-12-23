@@ -4,6 +4,12 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include "app/DesktopTheme.h"
+
+#include <QDialog>
+#include <QLabel>
+#include <QTextBrowser>
+
 // the left-hand Studio column
 class AssetBrowserRow : public WindowTest
 {
@@ -302,9 +308,11 @@ class HowToRow : public WindowTest
 
 private Q_SLOTS:
     void theHowToPanelOnlyOffersCommandsThisBuildHas();
+    void everyHowToPictureCanStillBeTaken();
+    void theHowToPanelShowsAPictureUnderItsStep();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 3);
 
 void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
 {
@@ -348,6 +356,80 @@ void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
     // instead of doing nothing.
     panel->showTopic(QStringLiteral("crop-picture"));
     QVERIFY(!doIt->isEnabled());
+}
+
+void HowToRow::everyHowToPictureCanStillBeTaken()
+{
+    // JAN-998. The pictures are taken by `--howto-shots`, from targets the
+    // topics name. A menu item renamed, a tool moved off the rail or a dialog
+    // that no longer opens would leave the picture on disk describing an
+    // application that has gone — so every target is staged and photographed
+    // here, and one this window cannot stage fails by name.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    for (const Asset::HowToTopic &topic : Asset::howToTopics()) {
+        for (const Asset::HowToShot &shot : topic.shots) {
+            QString why;
+            const QImage picture = w.howToShot(shot.target, &why);
+            QVERIFY2(!picture.isNull(),
+                     qPrintable(QStringLiteral("%1 (%2): %3").arg(shot.key, shot.target, why)));
+            QVERIFY2(picture.width() >= 40 && picture.height() >= 20, qPrintable(shot.key));
+        }
+    }
+    // Staging closes what it opened: no menu, flyout or dialog is left up.
+    QVERIFY(!QApplication::activeModalWidget());
+    QVERIFY(!QApplication::activePopupWidget());
+}
+
+void HowToRow::theHowToPanelShowsAPictureUnderItsStep()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("help.how-to-panel"))->trigger();
+    HowToPanel *panel = w.howToPanel();
+
+    // Flow text has three pictures — the tool, Link Frames, AutoFlow — and
+    // each sits inside the step that names it.
+    panel->showTopic(QStringLiteral("flow-text"));
+    QCOMPARE(panel->shownShots(),
+             QStringList({QStringLiteral("flow-text-1"), QStringLiteral("flow-text-2"),
+                          QStringLiteral("flow-text-3")}));
+    const QString html = panel->shownSteps();
+    QCOMPARE(html.count(QStringLiteral("<img")), 3);
+    const QStringList items = html.split(QStringLiteral("<li>"));
+    QVERIFY(items.at(1).contains(QStringLiteral("flow-text-1")));
+    QVERIFY(items.at(2).contains(QStringLiteral("flow-text-2")));
+    QVERIFY(items.at(4).contains(QStringLiteral("flow-text-3")));
+
+    // Never wider than the panel: nothing to scroll sideways to.
+    auto *steps = panel->findChild<QTextBrowser *>();
+    QVERIFY(steps);
+    QTRY_VERIFY(steps->document()->size().width() <= steps->viewport()->width() + 1);
+    QCOMPARE(steps->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+
+    // The panel's picture is the panel theme's one.
+    const bool dark = DesktopTheme::isDark(panel->palette().color(QPalette::Window));
+    const QImage shown(Asset::howToShotPath(QStringLiteral("flow-text-1"), dark));
+    QVERIFY(!shown.isNull());
+
+    // A click shows it at full size.
+    QDialog *big = panel->enlargeShot(QStringLiteral("flow-text-1"));
+    QVERIFY(big);
+    auto *label = big->findChild<QLabel *>();
+    QVERIFY(label);
+    QCOMPARE(label->pixmap().size(), shown.size());
+    big->close();
+
+    // Search still finds a topic and still shows its pictures.
+    auto *search = panel->findChild<QLineEdit *>();
+    QVERIFY(search);
+    search->setText(QStringLiteral("lorem"));
+    QCOMPARE(panel->currentTopic().id, QStringLiteral("placeholder-text"));
+    QCOMPARE(panel->shownShots(), QStringList({QStringLiteral("placeholder-text-1")}));
 }
 
 #include "assets-browser.moc"

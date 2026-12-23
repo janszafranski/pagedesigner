@@ -8,8 +8,10 @@
 #include "../asset/Templates.h"
 #include "../doc/UndoStack.h"
 #include "PanelCensus.h"
+#include "../app/DesktopTheme.h"
 
 #include <QComboBox>
+#include <QDialog>
 #include <QEvent>
 #include <QFileDialog>
 #include <QHBoxLayout>
@@ -17,6 +19,9 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QResizeEvent>
+#include <QScreen>
+#include <QStyle>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QTimer>
@@ -697,15 +702,27 @@ HowToPanel::HowToPanel(QWidget *parent)
     // value anyone reads back. `claimShows` is the weakest of the three claims
     // and is counted apart from the others, but it is the true answer here —
     // `showCurrent()` does rewrite it whenever the chosen topic changes.
-    m_steps = new QLabel(this);
+    m_steps = new QTextBrowser(this);
     PanelCensus::claimShows(m_steps, kHowTo, QStringLiteral("Topic"),
                             QStringLiteral("showCurrent() writes the chosen topic's "
-                                           "title and steps into it"));
-    m_steps->setWordWrap(true);
-    m_steps->setTextFormat(Qt::RichText);
-    m_steps->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+                                           "title, steps and pictures into it"));
+    m_steps->setOpenLinks(false);
+    // No Copy / Select All on a right-click: the label this replaced had
+    // none, and a menu the window did not build is a menu with no hints.
+    m_steps->setContextMenuPolicy(Qt::NoContextMenu);
+    m_steps->setFrameShape(QFrame::NoFrame);
+    // The panel's own background, as the label before it had: the pictures
+    // are cut from the window on its window colour, and on a browser's base
+    // colour each would sit in a box of the wrong grey.
+    m_steps->setStyleSheet(QStringLiteral("QTextBrowser { background: transparent; }"));
+    m_steps->viewport()->setAutoFillBackground(false);
+    // A picture is never wider than the panel, so there is nothing to scroll
+    // sideways to; a topic with three pictures is taller than the panel, so
+    // there is downwards.
+    m_steps->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_steps->setMinimumHeight(140);
-    layout->addWidget(m_steps, 1);
+    m_steps->installEventFilter(this);
+    layout->addWidget(m_steps, 2);
 
     m_doIt = wordButton(this, QStringLiteral("act-do-it"), QStringLiteral("Do It"));
     layout->addWidget(m_doIt);
@@ -726,6 +743,10 @@ HowToPanel::HowToPanel(QWidget *parent)
     });
     PanelCensus::wire(guide, kHowTo, QStringLiteral("Open User Guide"),
                       &QToolButton::clicked, this, &HowToPanel::openUserGuideRequested);
+    connect(m_steps, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
+        if (url.scheme() == QLatin1String("shot"))
+            enlargeShot(url.path());
+    });
 
     fillTree();
 }
@@ -757,7 +778,65 @@ Asset::HowToTopic HowToPanel::currentTopic() const
 
 QString HowToPanel::shownSteps() const
 {
-    return m_steps->text();
+    return m_html;
+}
+
+QStringList HowToPanel::shownShots() const
+{
+    return m_shots;
+}
+
+namespace {
+
+/** The picture for @a key in the theme the panel is wearing — the dark one on
+ *  a dark window, by the window colour's lightness, which is the same rule
+ *  the theme itself is chosen by. */
+QImage howToPicture(const QString &key, const QPalette &palette)
+{
+    return QImage(Asset::howToShotPath(key, DesktopTheme::isDark(palette.color(QPalette::Window))));
+}
+
+} // namespace
+
+QDialog *HowToPanel::enlargeShot(const QString &key)
+{
+    const QImage picture = howToPicture(key, palette());
+    if (picture.isNull())
+        return nullptr;
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName(QStringLiteral("how-to-picture"));
+    dialog->setWindowTitle(currentTopic().title);
+    auto *layout = new QVBoxLayout(dialog);
+    auto *scroll = new QScrollArea(dialog);
+    auto *image = new QLabel(scroll);
+    image->setPixmap(QPixmap::fromImage(picture));
+    scroll->setWidget(image);
+    scroll->setAlignment(Qt::AlignCenter);
+    layout->addWidget(scroll);
+    // As big as the picture, unless that is bigger than the screen.
+    const QSize room = screen() ? screen()->availableSize() * 0.9 : picture.size();
+    dialog->resize(picture.size().boundedTo(room) + QSize(40, 40));
+    dialog->show();
+    return dialog;
+}
+
+void HowToPanel::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    // A theme change swaps every picture for the other theme's.
+    if (event->type() == QEvent::PaletteChange && m_steps)
+        showCurrent();
+}
+
+bool HowToPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    // The pictures are scaled to the panel, so a wider or narrower panel
+    // scales them again.
+    if (m_steps && watched == m_steps && event->type() == QEvent::Resize
+        && m_steps->width() != m_shownWidth)
+        showCurrent();
+    return QWidget::eventFilter(watched, event);
 }
 
 int HowToPanel::shownCount() const
@@ -802,9 +881,11 @@ void HowToPanel::fillTree()
         }
     }
     m_current.clear();
-    m_steps->setText(search.isEmpty()
-                         ? QString()
-                         : QStringLiteral("<i>Nothing matches “%1”.</i>").arg(search));
+    m_shots.clear();
+    m_html = search.isEmpty() ? QString()
+                              : QStringLiteral("<i>Nothing matches “%1”.</i>")
+                                        .arg(search.toHtmlEscaped());
+    m_steps->setHtml(m_html);
     m_doIt->setEnabled(false);
 }
 
@@ -818,11 +899,47 @@ void HowToPanel::showCurrent()
         return;
     }
 
+    // Each picture under the step it belongs to (JAN-998), the way Serif's
+    // own help put a cut-out of the UI beside the sentence about it. Scaled
+    // here, smoothly, to the width the list leaves — never wider, so there is
+    // no sideways scroll, and never enlarged past its own size — and a link,
+    // so a click shows it full size.
+    // Measured from the browser and not its viewport, with room for the
+    // scroll bar whether it is showing or not: otherwise a topic whose
+    // pictures just fit would gain the bar, narrow, shrink, lose it, widen…
+    m_shownWidth = m_steps->width();
+    const int indent = 40; // the list's own number column
+    const int room = qMax(80, m_shownWidth - indent
+                                  - style()->pixelMetric(QStyle::PM_ScrollBarExtent)
+                                  - 2 * int(m_steps->document()->documentMargin()) - 4);
+    const qreal dpr = devicePixelRatioF();
+    m_shots.clear();
     QString html = QStringLiteral("<b>%1</b><ol>").arg(topic.title.toHtmlEscaped());
-    for (const QString &step : topic.steps)
-        html += QStringLiteral("<li>%1</li>").arg(step.toHtmlEscaped());
+    for (int i = 0; i < topic.steps.size(); ++i) {
+        html += QStringLiteral("<li>%1").arg(topic.steps.at(i).toHtmlEscaped());
+        for (const Asset::HowToShot &shot : topic.shots) {
+            if (shot.step != i)
+                continue;
+            QImage picture = howToPicture(shot.key, palette());
+            if (picture.isNull())
+                continue;
+            // And no taller than a screenful of panel: a long dialog at full
+            // width would push the next step out of sight. The click is the
+            // way to see all of it.
+            const QSize fits = picture.size().boundedTo(QSize(room, 360));
+            picture = picture.scaled(fits * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            picture.setDevicePixelRatio(dpr);
+            const QUrl name(QStringLiteral("howto:%1").arg(shot.key));
+            m_steps->document()->addResource(QTextDocument::ImageResource, name, picture);
+            html += QStringLiteral("<br><a href=\"shot:%1\"><img src=\"%2\"></a>")
+                        .arg(shot.key, name.toString());
+            m_shots.append(shot.key);
+        }
+        html += QStringLiteral("</li>");
+    }
     html += QStringLiteral("</ol>");
-    m_steps->setText(html);
+    m_html = html;
+    m_steps->setHtml(html);
 
     // Do It runs the command the topic is about. A topic whose command this
     // build has not wired says which phase owns it rather than doing nothing,

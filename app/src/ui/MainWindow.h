@@ -761,6 +761,14 @@ public:
     /** Replace the publication for a screenshot: like `adopt()` but it does
      *  not ask to save, because there is nothing to lose and nobody to ask. */
     void adoptForScreenshot(Doc::Publication *publication) { adopt(publication); }
+    /** One of the How To panel's pictures (JAN-998): @a target, as
+     *  Asset::HowToShot spells it, staged in this window and cropped, with the
+     *  thing to click ringed. A null image, and why in @a error, when the
+     *  target names something this window has not got — which is what makes
+     *  a picture list that has drifted from the application a failing test
+     *  rather than a stale picture. `--howto-shots` and the test both call it;
+     *  HowToShots.cpp. */
+    QImage howToShot(const QString &target, QString *error = nullptr);
 
 private:
     void saveAsTemplate();
