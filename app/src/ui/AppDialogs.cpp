@@ -20,7 +20,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -843,7 +842,8 @@ void about(QWidget *parent, const std::function<bool(const QString &)> &openUrl)
     box.exec();
 }
 
-bool checkForUpdates(QWidget *parent, bool quiet)
+bool checkForUpdates(QWidget *parent, const std::function<bool(const QString &)> &openUrl,
+                     bool quiet)
 {
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const App::Update::Result result = App::Update::check();
@@ -879,7 +879,7 @@ bool checkForUpdates(QWidget *parent, bool quiet)
             box.setStandardButtons(QMessageBox::Open | QMessageBox::Close);
             box.setDefaultButton(QMessageBox::Open);
             if (box.exec() == QMessageBox::Open)
-                QDesktopServices::openUrl(QUrl(App::Update::repositoryUrl()));
+                openUrl(App::Update::repositoryUrl());
             return true;
         }
         box.setInformativeText(

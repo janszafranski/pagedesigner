@@ -136,6 +136,11 @@ add_dependencies(tst_ppack guidegen)
 # it is clear of a loaded machine without letting a wedged test sit all day.
 set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
 
+# HelpMenuRow reads app/src for any QDesktopServices::openUrl left outside
+# App::Collection::openExternal (JAN-984).
+target_compile_definitions(tst_window PRIVATE
+    PAGEDESIGNER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+
 # The readout test builds the same window, and it says in its own output which
 # platform plugin it drove. Offscreen here like everything else, and *not* only
 # offscreen: `tools/shoot-readout.py` runs the same gesture on Jan's live
