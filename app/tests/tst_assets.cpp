@@ -8,11 +8,13 @@
 #include "asset/Templates.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
+#include "pic/Picture.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace Asset;
@@ -52,6 +54,9 @@ private Q_SLOTS:
     void anAssetIsTheSameDesignEveryTime();
     void searchFindsByNameByPackAndByKeyword();
     void aBackgroundCoversThePageAndGoesToTheBack();
+    void aBackgroundOfSeveralObjectsIsScaledAsOne();
+    void aPlacedPictureAssetShowsTheWholeOfItself();
+    void aPreviewKeepsTheWholeOfAnOutline();
     void aStyleIsAppliedRatherThanPlaced();
     void myDesignsAreKeptOnDiskAndComeBack();
     void aPublicationCarriesItsOwnDesigns();
@@ -440,6 +445,105 @@ void TestAssets::aBackgroundCoversThePageAndGoesToTheBack()
     QCOMPARE(placed->box, QRectF(QPointF(0, 0), p.setup().size()));
     QCOMPARE(p.currentPage().objects.first().id, ids.first());
     QCOMPARE(p.currentPage().objects.last().id, existing);
+}
+
+void TestAssets::aBackgroundOfSeveralObjectsIsScaledAsOne()
+{
+    // JAN-983, Jan's PAGE-1. A Serif pack background is a square design, a
+    // base with a pattern laid over it. Only the base used to be sized to
+    // the page; the pattern stayed square and was cut off down the right
+    // and along the bottom of an A4 page. Now all of it is scaled by one
+    // factor that covers the page.
+    Design square;
+    square.box = QSizeF(864, 864);
+    Doc::PageObject base;
+    base.type = Doc::ObjectType::Rectangle;
+    base.box = QRectF(0, 0, 864, 864);
+    square.add(base);
+    Doc::PageObject pattern;
+    pattern.type = Doc::ObjectType::Rectangle;
+    pattern.box = QRectF(432, 432, 432, 432); // the bottom-right quarter
+    square.add(pattern);
+
+    Doc::Publication p;
+    const QSizeF page = p.setup().size();
+    QVERIFY(page.height() > page.width()); // portrait, so the square must be scaled up
+    const QStringList ids = placeBackground(&p, square);
+    QCOMPARE(ids.size(), 2);
+    const QRectF b = p.object(ids.at(0))->box;
+    const QRectF q = p.object(ids.at(1))->box;
+    const double s = page.height() / 864.0;
+    // Covers the page, centred, and the two objects kept their relation.
+    QVERIFY(b.contains(QRectF(QPointF(0, 0), page).adjusted(0.5, 0.5, -0.5, -0.5)));
+    QVERIFY(qAbs(b.center().x() - page.width() / 2) < 0.5);
+    QVERIFY(qAbs(b.center().y() - page.height() / 2) < 0.5);
+    QVERIFY(qAbs(b.width() - 864 * s) < 0.5);
+    QVERIFY(qAbs(q.width() - 432 * s) < 0.5);
+    QVERIFY(qAbs(q.bottomRight().x() - b.bottomRight().x()) < 0.5);
+    QVERIFY(qAbs(q.bottomRight().y() - b.bottomRight().y()) < 0.5);
+}
+
+void TestAssets::aPlacedPictureAssetShowsTheWholeOfItself()
+{
+    // JAN-983, Jan's PAGE-1: a picture placed from Assets shows the whole of
+    // itself even when its frame is reshaped, the way Python's JAN-754 does.
+    // A picture's own default, Fill, would crop it.
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("wide.png"));
+    QImage wide(200, 100, QImage::Format_ARGB32);
+    wide.fill(Qt::red);
+    QVERIFY(wide.save(path));
+
+    Item picture;
+    picture.category = Category::Pictures;
+    picture.key = QStringLiteral("pictures/") + path;
+    picture.name = QStringLiteral("wide");
+    picture.payload = path;
+
+    Doc::Publication p;
+    const QStringList ids = insert(&p, picture, QPointF(50, 50));
+    QCOMPARE(ids.size(), 1);
+    Doc::PageObject o = *p.object(ids.first());
+    QCOMPARE(o.type, Doc::ObjectType::Picture);
+    QCOMPARE(o.picture.fit, Pic::Fit::ScaleToMinimum);
+
+    // Squared up, the whole picture is still inside the frame.
+    o.box.setHeight(o.box.width());
+    const QRectF frame(QPointF(0, 0), o.box.size());
+    const QRectF content =
+        Pic::contentRect(frame, Doc::pictureNaturalSize(&p, o), o.picture);
+    QVERIFY2(frame.adjusted(-0.5, -0.5, 0.5, 0.5).contains(content),
+             qPrintable(QStringLiteral("content %1x%2 in a %3x%4 frame")
+                            .arg(content.width())
+                            .arg(content.height())
+                            .arg(frame.width())
+                            .arg(frame.height())));
+}
+
+void TestAssets::aPreviewKeepsTheWholeOfAnOutline()
+{
+    // JAN-983, Jan's PAGE-1. An outline is centred on the edge of its box,
+    // and a swatch drawn on a page exactly the box's size lost the outer half
+    // of it on every side. A 100pt square with a 10pt black line, drawn at
+    // 1:1, has to show 10px of line down its left edge rather than 5.
+    Design ring;
+    ring.box = QSizeF(100, 100);
+    Doc::PageObject square;
+    square.type = Doc::ObjectType::Rectangle;
+    square.box = QRectF(0, 0, 100, 100);
+    square.line = Ink::Stroke::solidRgb(Qt::black, 10);
+    ring.add(square);
+
+    const QImage swatch = preview(ring, QSize(110, 110), /*paper=*/false);
+    QVERIFY(!swatch.isNull());
+    const int y = swatch.height() / 2;
+    int x = 0;
+    while (x < swatch.width() && qAlpha(swatch.pixel(x, y)) < 128)
+        ++x;
+    int run = 0;
+    while (x + run < swatch.width() && qAlpha(swatch.pixel(x + run, y)) >= 128)
+        ++run;
+    QVERIFY2(run >= 9, qPrintable(QStringLiteral("the left side of the line is %1px").arg(run)));
 }
 
 void TestAssets::aStyleIsAppliedRatherThanPlaced()
