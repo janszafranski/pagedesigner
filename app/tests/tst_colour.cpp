@@ -100,6 +100,7 @@ private Q_SLOTS:
 
     // --- the renderer ---
     void aSolidFillPaintsItsOwnColour();
+    void aFillShowsUnderAPictureAndInAnEmptyFrame();
     void aGradientFillPaintsAGradient();
     void aBitmapFillPaintsItsBitmap();
     void aGradientTransparencyFadesTheObject();
@@ -1484,6 +1485,48 @@ void TestColour::aSolidFillPaintsItsOwnColour()
     empty.fill = Ink::Fill::none();
     p->updateObject(empty);
     QCOMPARE(renderObject(p.data(), id, 2.0).pixelColor(40, 20), QColor(Qt::white));
+}
+
+void TestColour::aFillShowsUnderAPictureAndInAnEmptyFrame()
+{
+    // JAN-983, Jan's PAGE-7: Fill on a picture did nothing, because the
+    // picture case drew the image and never the frame's fill. A transparent
+    // PNG with a red square in the middle shows what is under it.
+    QTemporaryDir dir;
+    QImage art(40, 20, QImage::Format_ARGB32);
+    art.fill(Qt::transparent);
+    for (int y = 5; y < 15; ++y)
+        for (int x = 15; x < 25; ++x)
+            art.setPixelColor(x, y, Qt::red);
+    const QString path = dir.filePath(QStringLiteral("cutout.png"));
+    QVERIFY(art.save(path));
+
+    QScopedPointer<Doc::Publication> p(blank());
+    const QString id = p->placePicture(QRectF(0, 0, 40, 20), path, false);
+    QVERIFY(!id.isEmpty());
+
+    // No fill: the transparent part is the paper.
+    QImage before = renderObject(p.data(), id, 2.0);
+    QCOMPARE(before.pixelColor(4, 4), QColor(Qt::white));
+    QCOMPARE(before.pixelColor(40, 20), QColor(Qt::red));
+
+    Doc::PageObject filled = *p->object(id);
+    filled.fill = Ink::Fill::solid(Colour::rgb(0, 0, 1));
+    p->updateObject(filled);
+    QImage after = renderObject(p.data(), id, 2.0);
+    QCOMPARE(after.pixelColor(4, 4), QColor(Qt::blue));   // the fill, through the PNG
+    QCOMPARE(after.pixelColor(76, 36), QColor(Qt::blue));
+    QCOMPARE(after.pixelColor(40, 20), QColor(Qt::red));  // the picture, over it
+
+    // An empty frame takes its fill too, instead of the grey placeholder.
+    const QString frame = p->addPictureFrame(QRectF(0, 0, 40, 20));
+    Doc::PageObject emptyFilled = *p->object(frame);
+    QVERIFY(emptyFilled.isEmptyPictureFrame());
+    const QColor grey = renderObject(p.data(), frame, 2.0).pixelColor(20, 4);
+    QVERIFY(grey != QColor(Qt::blue));
+    emptyFilled.fill = Ink::Fill::solid(Colour::rgb(0, 0, 1));
+    p->updateObject(emptyFilled);
+    QCOMPARE(renderObject(p.data(), frame, 2.0).pixelColor(20, 4), QColor(Qt::blue));
 }
 
 void TestColour::aGradientFillPaintsAGradient()

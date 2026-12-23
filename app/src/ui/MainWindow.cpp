@@ -2631,6 +2631,7 @@ void MainWindow::buildStudio()
     // §11 lists them (§12's docking rules).
     QList<QDockWidget *> docks;
     QList<int> heights;
+    bool bannered = false;
     for (const UiSpec::DockGroup &group : UiSpec::dockGroups()) {
         auto *dock = new QDockWidget(group.group, this);
         dock->setObjectName(QStringLiteral("studio:%1").arg(group.group));
@@ -2892,6 +2893,13 @@ void MainWindow::buildStudio()
         const int edge = Tokens::px(QStringLiteral("region-seam"), 4);
         groupLayout->setContentsMargins(edge, edge, edge, edge);
         groupLayout->setSpacing(0);
+        // The app's banner over the left-hand tab bar, once: on the first
+        // group §11.1 starts on the left (JAN-983, Jan's Sites-2). PanelBanner
+        // says why it lives in here and why it asks for no width.
+        if (!bannered && group.side == Qt::LeftDockWidgetArea) {
+            groupLayout->addWidget(new PanelBanner(groupBody));
+            bannered = true;
+        }
         groupLayout->addWidget(tabs);
 
         dock->setWidget(groupBody);
@@ -2907,7 +2915,7 @@ void MainWindow::buildStudio()
         // restored layout that predates it has had its say.
         dock->setProperty("studioSide", int(group.side));
         addDockWidget(group.side, dock);
-        // §12.1's float and §12.3's collapse, on a title bar of our own. The
+        // §12.1's float and §12.2's side, on a title bar of our own. The
         // canvas area is the float host and not the window: a float is a child
         // widget there, for the reason StudioDock.h sets out at length.
         m_studioDocks.append(new StudioDock(dock, m_canvasArea, this));
@@ -2949,6 +2957,9 @@ void MainWindow::buildStudio()
         resizeDocks(column, QList<int>(column.size(), width), Qt::Horizontal);
         resizeDocks(column, columnHeights, Qt::Vertical);
     }
+    // And the gap between two groups resizes them, now that there is no
+    // chevron to fold one away (JAN-983).
+    StudioDock::enableSeparatorResize(this);
 
     buildBottomDock();
 }
