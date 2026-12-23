@@ -16,8 +16,12 @@
 #include "out/PdfRead.h"
 #include "out/Preflight.h"
 #include "out/PrintJob.h"
+#include "out/SocialExport.h"
+#include "text/Story.h"
 
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QPainter>
 #include <QBuffer>
 #include <QDir>
@@ -48,6 +52,10 @@ class TestPublish : public QObject
     PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
+    // ------------------------------------------------- social (JAN-995)
+    void aPageIsRenderedToTheExactSocialSizePaddedOrCropped();
+    void thePagesWordsAndTheJobAreWhatTheSchedulerReads();
+
     // ------------------------------------------------------- preflight
     void theCheckListIsTheOneTheEngineImplements();
     void aCleanPublicationReportsNothingFromEveryCheck();
@@ -2204,6 +2212,72 @@ void TestPublish::aPlacedPdfIsPassedThroughAsVectorAndNotRasterised()
     QFile rasterFile(rasterOut);
     QVERIFY(rasterFile.open(QIODevice::ReadOnly));
     QVERIFY(!rasterFile.readAll().contains("/Subtype /Form"));
+}
+
+// --------------------------------------------------------------- social
+
+void TestPublish::aPageIsRenderedToTheExactSocialSizePaddedOrCropped()
+{
+    std::unique_ptr<Publication> p(cleanPublication());
+    // A page-sized black panel, so where the page is shows as black.
+    const QSizeF page = p->setup().size();
+    PageObject ink;
+    ink.type = ObjectType::Rectangle;
+    ink.box = QRectF(QPointF(0, 0), page);
+    ink.fill = Ink::Fill::solid(Ink::Colour::cmyk(0, 0, 0, 1));
+    p->addObject(ink);
+
+    QVERIFY(!Out::socialSizes().isEmpty());
+    for (const Out::SocialSize &s : Out::socialSizes()) {
+        const QImage padded = Out::renderForSocial(p.get(), 0, s.pixels, Out::SocialFit::Pad);
+        QCOMPARE(padded.size(), s.pixels);
+    }
+    // A portrait A4 page on a landscape 16:9 canvas: padded, the sides are
+    // white and the middle is the page; cropped, the whole canvas is page.
+    const QSize wide(1200, 675);
+    const QImage padded = Out::renderForSocial(p.get(), 0, wide, Out::SocialFit::Pad);
+    QCOMPARE(QColor(padded.pixel(5, wide.height() / 2)), QColor(Qt::white));
+    QVERIFY(qGray(padded.pixel(wide.width() / 2, wide.height() / 2)) < 60);
+    const QImage cropped = Out::renderForSocial(p.get(), 0, wide, Out::SocialFit::Crop);
+    QVERIFY(qGray(cropped.pixel(5, wide.height() / 2)) < 60);
+    QVERIFY(qGray(cropped.pixel(wide.width() - 5, 5)) < 60);
+    // No page, no crash: a white canvas of the asked size.
+    QCOMPARE(Out::renderForSocial(p.get(), 99, wide, Out::SocialFit::Pad).size(), wide);
+}
+
+void TestPublish::thePagesWordsAndTheJobAreWhatTheSchedulerReads()
+{
+    std::unique_ptr<Publication> p(cleanPublication());
+    PageObject title;
+    title.type = ObjectType::ArtisticText;
+    title.box = QRectF(20, 20, 300, 60);
+    title.text = QStringLiteral("Winter Fair");
+    p->addObject(title);
+    const QString frame = p->addTextFrame(QRectF(20, 120, 300, 200));
+    Text::Story story = *p->storyForFrame(frame);
+    story.insert(Text::Caret{0, 0}, QStringLiteral("Saturday 10am\nat the community centre"));
+    p->setStory(story);
+
+    const QString words = Out::socialPageText(p.get(), 0);
+    QVERIFY2(words.contains(QStringLiteral("Winter Fair")), qPrintable(words));
+    QVERIFY2(words.contains(QStringLiteral("Saturday 10am at the community centre")), qPrintable(words));
+    QCOMPARE(words.count(QStringLiteral("Saturday")), 1);
+
+    Out::SocialJob job;
+    job.text = QStringLiteral("Come along");
+    job.hashtags = {QStringLiteral("fair")};
+    job.accounts = {QStringLiteral("mastodon-1")};
+    job.media = {{QStringLiteral("/tmp/page-001.png"), words}};
+    job.when = QStringLiteral("now");
+    const QJsonObject o = job.toJson();
+    // The keys scheduler_core.submit_job() reads, spelled as it spells them.
+    QCOMPARE(o.value(QStringLiteral("text")).toString(), QStringLiteral("Come along"));
+    QCOMPARE(o.value(QStringLiteral("when")).toString(), QStringLiteral("now"));
+    QCOMPARE(o.value(QStringLiteral("hashtags")).toArray().first().toString(), QStringLiteral("fair"));
+    QCOMPARE(o.value(QStringLiteral("accounts")).toArray().first().toString(), QStringLiteral("mastodon-1"));
+    const QJsonObject m = o.value(QStringLiteral("media")).toArray().first().toObject();
+    QCOMPARE(m.value(QStringLiteral("path")).toString(), QStringLiteral("/tmp/page-001.png"));
+    QCOMPARE(m.value(QStringLiteral("alt")).toString(), words);
 }
 
 QTEST_MAIN(TestPublish)

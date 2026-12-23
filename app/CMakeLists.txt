@@ -167,6 +167,8 @@ set(APP_SOURCES
     src/out/PdfDevice.h
     src/out/PictureExport.cpp
     src/out/PictureExport.h
+    src/out/SocialExport.cpp
+    src/out/SocialExport.h
     src/out/Preflight.cpp
     src/out/Preflight.h
     src/out/PrintJob.cpp
@@ -269,6 +271,8 @@ set(APP_SOURCES
     src/ui/ObjectPanels.h
     src/ui/OutputDialogs.cpp
     src/ui/OutputDialogs.h
+    src/ui/SocialDialogs.cpp
+    src/ui/SocialDialogs.h
     src/ui/PagesPanel.cpp
     src/ui/PagesPanel.h
     src/ui/PanelCensus.cpp
