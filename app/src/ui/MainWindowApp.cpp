@@ -12,6 +12,7 @@
 #include "TextDialogs.h"
 #include "TextEditor.h"
 #include "MainWindow.h"
+#include "GuideWindow.h"
 #include "StartupAssistant.h"
 
 #include "../Hints.h"
@@ -35,7 +36,6 @@
 
 #include <QAction>
 #include <QApplication>
-#include <QDesktopServices>
 #include <QEvent>
 #include <QEventLoop>
 #include <QClipboard>
@@ -543,6 +543,48 @@ void MainWindow::showHowTo(const QString &topicId)
     raisePanel(QStringLiteral("how-to"));
 }
 
+// ------------------------------------------------------- Help, outward
+
+bool MainWindow::openUrl(const QString &url)
+{
+    if (urlOpener && urlOpener(url))
+        return true;
+    // Opened, not run: nothing waits on it, and a test under the offscreen
+    // platform cannot wedge on it.
+    auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Could not open"),
+                                QStringLiteral("Nothing on this desktop answered. Copy the "
+                                               "address into a browser:\n\n%1")
+                                    .arg(url),
+                                QMessageBox::Close, this);
+    box->setObjectName(QStringLiteral("openUrlFailed"));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box->open();
+    return false;
+}
+
+void MainWindow::openGuide(App::Collection::Guide guide)
+{
+    if (GuideWindow::open(guide, this, [this](const QString &url) { return openUrl(url); }))
+        return;
+    // Only the PDF is installed: the desktop's viewer, which is all a PDF
+    // can be read in here.
+    const QString path = App::Collection::guidePath(guide);
+    if (!path.isEmpty()) {
+        openUrl(path);
+        return;
+    }
+    // Not installed at all: the online copy, and say where it looked rather
+    // than doing nothing.
+    if (QMessageBox::question(
+            this, App::Collection::guideTitle(guide),
+            QStringLiteral("The guide is not installed on this machine.\n\nIt looked "
+                           "in:\n%1\n\nRead it online instead?")
+                .arg(App::Collection::guideSearchPath().join(QLatin1Char('\n'))))
+        == QMessageBox::Yes)
+        openUrl(App::Collection::onlineGuideUrl());
+}
+
 // --------------------------------------------------------- Startup Assistant
 
 bool MainWindow::showStartupAssistant()
@@ -571,8 +613,10 @@ bool MainWindow::showStartupAssistant()
     // the compositor nothing.
     StartupAssistant assistant(m_canvasArea, recent);
     assistant.setWindowFlags(Qt::Widget);
-    connect(&assistant, &StartupAssistant::guideRequested, this, [](const QString &path) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    connect(&assistant, &StartupAssistant::guideRequested, this, [this](const QString &path) {
+        openGuide(path == App::Collection::guidePath(App::Collection::Guide::QuickStart)
+                      ? App::Collection::Guide::QuickStart
+                      : App::Collection::Guide::UserGuide);
     });
 
     // The size it wants, read **before** the panel takes it into a layout: once
@@ -1412,29 +1456,10 @@ void MainWindow::connectAppActions()
     });
 
     // --- Help, item for item (docs/CARRY-OVER.md §1) ---
-    wire(QStringLiteral("help.user-guide"), [this] {
-        const QString path = App::Collection::guidePath(App::Collection::Guide::UserGuide);
-        if (!path.isEmpty()) {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-            return;
-        }
-        // Not installed: the online copy, and say where it looked rather than
-        // doing nothing.
-        if (QMessageBox::question(
-                this, QStringLiteral("User Guide"),
-                QStringLiteral("The guide is not installed on this machine.\n\nIt looked "
-                               "in:\n%1\n\nRead it online instead?")
-                    .arg(App::Collection::guideSearchPath().join(QLatin1Char('\n'))))
-            == QMessageBox::Yes)
-            QDesktopServices::openUrl(QUrl(App::Collection::onlineGuideUrl()));
-    });
-    wire(QStringLiteral("help.quick-start-guide"), [this] {
-        const QString path = App::Collection::guidePath(App::Collection::Guide::QuickStart);
-        if (!path.isEmpty())
-            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
-        else
-            QDesktopServices::openUrl(QUrl(App::Collection::onlineGuideUrl()));
-    });
+    wire(QStringLiteral("help.user-guide"),
+         [this] { openGuide(App::Collection::Guide::UserGuide); });
+    wire(QStringLiteral("help.quick-start-guide"),
+         [this] { openGuide(App::Collection::Guide::QuickStart); });
     wire(QStringLiteral("help.update-available"), [this] {
         AppDialogs::checkForUpdates(this);
         refreshAppActions();
@@ -1448,14 +1473,15 @@ void MainWindow::connectAppActions()
         applyPreferences();
     });
     wire(QStringLiteral("help.buy-me-a-coffee"),
-         [] { QDesktopServices::openUrl(QUrl(App::Collection::coffeeUrl())); });
+         [this] { openUrl(App::Collection::coffeeUrl()); });
 
     // About was wired in `P1` as a QMessageBox::about; §14's About is a window
     // of its own with the build's facts in it, so it is replaced here rather
     // than left as two.
     if (QAction *about = m_actions.value(QStringLiteral("help.about-just-a-pagedesigner"))) {
         about->disconnect(this);
-        connect(about, &QAction::triggered, this, [this] { AppDialogs::about(this); });
+        connect(about, &QAction::triggered, this,
+                [this] { AppDialogs::about(this, [this](const QString &url) { return openUrl(url); }); });
         m_implemented.insert(QStringLiteral("help.about-just-a-pagedesigner"));
     }
 

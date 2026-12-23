@@ -737,7 +737,7 @@ QString bookPlus(QWidget *parent, Doc::Publication *publication)
 
 // =============================================================== Help menu
 
-void about(QWidget *parent)
+void about(QWidget *parent, const std::function<bool(const QString &)> &openUrl)
 {
     // This box is the one place that answers "which of the two PAGEdesigners
     // is this?" in full, so it names the binary as well as the version: the
@@ -753,7 +753,8 @@ void about(QWidget *parent)
             "<p>%3 Widgets. %4 bundled typefaces, all OFL-1.1 or "
             "Apache-2.0. Spell check %5; ICC colour management %6.</p>"
             "<p>Program: <code>%7</code><br>Preferences: <code>%8</code></p>"
-            "<p><a href=\"%9\">The collection's page for this application</a></p>")
+            "<p><a href=\"%9\">The collection's page for this application</a> · "
+            "<a href=\"%10\">Buy Me a Coffee ☕</a></p>")
             .arg(App::Build::displayName(), App::Update::installedVersion(),
                  App::Build::variant())
             .arg(App::Fonts::bundledFamilies().size())
@@ -762,7 +763,7 @@ void about(QWidget *parent)
             .arg(Ink::Cms::isSupported() ? QStringLiteral("available")
                                          : QStringLiteral("not in this build"))
             .arg(QCoreApplication::applicationFilePath(), App::preferencesPath(),
-                 App::Collection::onlineGuideUrl());
+                 App::Collection::onlineGuideUrl(), App::Collection::coffeeUrl());
 
     QMessageBox box(parent);
     box.setObjectName(QStringLiteral("aboutDialog"));
@@ -771,6 +772,11 @@ void about(QWidget *parent)
     box.setText(text);
     box.setIconPixmap(QIcon(QStringLiteral(":/assets/brand/icon.svg")).pixmap(64, 64));
     box.setStandardButtons(QMessageBox::Close);
+    // QMessageBox opens its own links with QDesktopServices; taken off it.
+    if (auto *label = box.findChild<QLabel *>(QStringLiteral("qt_msgbox_label"))) {
+        label->setOpenExternalLinks(false);
+        QObject::connect(label, &QLabel::linkActivated, &box, openUrl);
+    }
     box.exec();
 }
 
