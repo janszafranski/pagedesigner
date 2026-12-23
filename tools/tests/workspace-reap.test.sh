@@ -633,5 +633,94 @@ printf '%s' "$missing" | grep -q 'ReapError:.*src does not exist' \
     && ok 'a missing ~/src is a refusal, not an empty root' \
     || bad 'a missing ~/src is a refusal' "got: $missing"
 
+# --- JAN-963: a Paperclip project directory --------------------------------
+
+# `instances/*/projects/<company>/<project>/` holds Paperclip's own managed
+# checkout beside the per-card worktrees agents added there. Every case is
+# about what must *not* go. The live checkout is deliberately not named
+# `_default` and carries a closed card's number, so the API read is what holds
+# it, not the name and not "not-a-card".
+proj="$tmp/projects/co/p1"
+mkdir -p "$proj"
+"$GIT" clone -q "$origin" "$proj/jan700-checkout"             # Paperclip's checkout
+"$GIT" -C "$canon" worktree add -q -b jan700-a "$proj/jan700-landed"
+"$GIT" -C "$canon" worktree add -q -b jan700-b "$proj/jan700-dirty"
+printf 'wip\n' >"$proj/jan700-dirty/wip.txt"
+"$GIT" -C "$canon" worktree add -q -b jan700-c "$proj/jan700-unlanded"
+printf 'int u;\n' >"$proj/jan700-unlanded/u.cpp"
+"$GIT" -C "$proj/jan700-unlanded" add -A
+"$GIT" -C "$proj/jan700-unlanded" commit -q -m unlanded
+"$GIT" clone -q "$origin" "$proj/jan700-clone"                 # an independent clone
+"$GIT" -C "$canon" worktree add -q -b jan700-d "$proj/jan700-exec" # an execution cwd
+printf 'patch\n' >"$proj/jan700-loose.patch"
+
+pboard="$tmp/pboard.json"
+printf '{"JAN-700": "done"}\n' >"$pboard"
+checkouts="$tmp/checkouts.json"
+printf '["%s", "%s"]\n' "$proj/jan700-checkout" "$proj/jan700-exec" >"$checkouts"
+
+projreap() {
+    set +e
+    out="$(python3 "$script" --project-root "$proj" --board-json "$pboard" \
+             --canonical "$(basename "$origin" .git)=$canon" \
+             --filesystem "$tmp" --snapshot-dir "$tmp/psnaps" "$@" 2>&1)"
+    st=$?
+    set -e
+}
+
+# The API cannot be read: the whole root is retained, including the one tree
+# that would otherwise go.
+printf 'not json' >"$tmp/broken.json"
+projreap --retire --min-age-hours 0 --checkouts-json "$tmp/broken.json" --floor 0 --budget 999999
+if [ -d "$proj/jan700-landed" ] && printf '%s' "$out" | grep -q "checkouts could not be read"; then
+    ok 'an unreadable checkout list retains the whole project root, and says so'
+else
+    bad 'an unreadable checkout list retains the whole root' \
+        "landed present: $([ -d "$proj/jan700-landed" ] && echo yes || echo no)"
+fi
+
+projreap --json --retire --min-age-hours 0 --checkouts-json "$checkouts" --floor 0 --budget 999999
+verdicts="$(printf '%s' "$out" | python3 -c '
+import json, sys
+doc = json.load(sys.stdin)
+v = {r["name"]: r["verdict"] for r in doc["rows"]}
+print(v.get("jan700-checkout"), v.get("jan700-exec"))')"
+[ "$verdicts" = "retained-always retained-always" ] \
+    && ok 'checkouts the API names are retained always, whatever their name' \
+    || bad 'API-named checkouts are retained always' "verdicts: $verdicts"
+
+[ ! -d "$proj/jan700-landed" ] && ok 'a clean, landed worktree of a closed card is removed' \
+                               || bad 'the clean landed worktree is removed' 'still there'
+"$GIT" -C "$canon" worktree list | grep -q jan700-landed \
+    && bad '...with git worktree remove' 'still registered' \
+    || ok '...with git worktree remove, so it is no longer registered'
+
+for t in jan700-checkout jan700-exec jan700-dirty jan700-unlanded jan700-clone; do
+    [ -d "$proj/$t" ] && ok "$t survives --retire in a project root" \
+                      || bad "$t survives --retire in a project root" 'it was removed'
+done
+[ -f "$proj/jan700-loose.patch" ] && ok 'a loose file in a project root survives' \
+                                  || bad 'a loose file survives' 'it was removed'
+[ -f "$proj/jan700-dirty/wip.txt" ] && ok '...and the dirty worktree keeps its work' \
+                                    || bad 'the dirty worktree keeps its work' 'wip.txt gone'
+snapped="$(ls "$tmp/psnaps" 2>/dev/null | wc -l)"
+[ "$snapped" = 0 ] && ok 'nothing in a project root is snapshotted and removed' \
+                   || bad 'nothing in a project root is snapshotted' "$snapped snapshots written"
+
+# And the daily run picks project roots up by default.
+mkdir -p "$fake/src"
+mkdir -p "$fake/.paperclip/instances/default/projects/co/p9"
+roots="$(HOME="$fake" python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("reap", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+r = m.workspace_roots([])
+print(" ".join(str(p) for p in r), "|", " ".join(str(p) for p in m.PROJECT_ROOTS))
+' "$script")"
+case "$roots" in
+    *"projects/co/p9 "*"| "*"projects/co/p9"*) ok 'the default roots include every Paperclip project directory' ;;
+    *) bad 'the default roots include every project directory' "got: $roots" ;;
+esac
+
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

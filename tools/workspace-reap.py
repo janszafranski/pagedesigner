@@ -276,6 +276,35 @@ SCRATCH_SKIP_PARTS = frozenset({"build", "CMakeFiles", "__pycache__", ".git"})
 
 GIB = 1024 ** 3
 
+# JAN-963: `instances/<i>/projects/<company>/<project>/` is a root, one per
+# project. Paperclip keeps each project's managed checkout there
+# (`@paperclipai/server/dist/home-paths.js`, `resolveManagedProjectWorkspaceDir`:
+# `<instanceRoot>/projects/<companyId>/<projectId>/<repoName|_default>`), and
+# agents had been adding a linked worktree per card beside it — 16 of them,
+# 24 GB, in the PAGEdesigner project on 22 December 2026.
+#
+# This is inside Paperclip's own directory, so it is swept more narrowly than
+# the other roots, and Jan approved this rule on JAN-963:
+#
+#   * The checkouts Paperclip uses are read from Paperclip's API and are never
+#     touched. They are not guessed. Two guesses were measured on JAN-963, and
+#     each one would have deleted a live checkout. The literal name `_default`
+#     is only a fallback (the collection project's checkout is
+#     `just-a-collection-of-apps`). `CANONICAL` covers only one of the three
+#     checkouts, because `~/src/pagedesigner` is a real clone and not a
+#     symlink into here.
+#   * If that read fails, every entry under every project root is retained.
+#     That is the whole root, not a best guess at it.
+#   * Only a *clean, landed, linked worktree* is ever removed. Here a clone, a
+#     plain directory, or anything dirty or unlanded is refused, not
+#     snapshotted and removed. Jan ticked "sweep the landed ones" and left
+#     "the six with live work" unticked.
+PROJECT_ROOTS: set[Path] = set()
+# The resolved paths Paperclip names as checkouts, or None if they could not
+# be read. Filled once per run by `paperclip_checkouts`.
+PAPERCLIP_CHECKOUTS: set[Path] | None = set()
+PAPERCLIP_CHECKOUTS_ERROR = ""
+
 
 class ReapError(Exception):
     """The sweep could not run. Never a verdict about what is on disk."""
@@ -376,12 +405,79 @@ def workspace_roots(explicit: list[str]) -> list[Path]:
     roots = sorted(p.resolve() for p in base.glob(pattern) if p.is_dir())
     if not roots:
         raise ReapError(f"no workspace root matched {base}/{pattern}")
+    # JAN-963. Globbed, and allowed to match nothing: a machine with no
+    # projects has no project directory, which is not a root that went missing.
+    for project in sorted(p.resolve() for p in base.glob("instances/*/projects/*/*")
+                          if p.is_dir()):
+        PROJECT_ROOTS.add(project)
+        if project not in roots:
+            roots.append(project)
     for extra in (real_home() / "src", Path("/var/tmp")):
         if not extra.is_dir():
             raise ReapError(f"{extra} does not exist; a root of the sweep is missing")
         if extra.resolve() not in roots:
             roots.append(extra.resolve())
     return roots
+
+
+def paperclip_checkouts(checkouts_json: str = "") -> set[Path]:
+    """Every directory Paperclip says is a checkout it uses, resolved.
+
+    That is each project's `codebase.effectiveLocalFolder`, each project
+    workspace's `cwd`, and each execution workspace's `cwd`. The last of these
+    is 1247 records on 23 December 2026, which between them name the four
+    checkout roots and the per-issue isolated workspaces. Everything or
+    ReapError: a short read here is how a live checkout gets reaped.
+
+    `checkouts_json` is the diagnostic seam for the same reason `--board-json`
+    is one. It is a JSON list of paths.
+    """
+    if checkouts_json:
+        try:
+            raw = json.loads(Path(checkouts_json).read_text())
+        except (OSError, ValueError) as exc:
+            raise ReapError(f"--checkouts-json {checkouts_json}: {exc}") from exc
+        if not isinstance(raw, list) or not raw:
+            raise ReapError(f"--checkouts-json {checkouts_json} is not a non-empty list")
+        return {Path(str(p)).resolve() for p in raw}
+    audit = _merge_audit()
+    company = os.environ.get("PAPERCLIP_COMPANY_ID", "")
+    if not company:
+        raise ReapError("PAPERCLIP_COMPANY_ID is not set; Paperclip's checkouts cannot be read")
+    try:
+        projects = audit.api_get(f"/companies/{company}/projects")
+        executions = audit.api_get(f"/companies/{company}/execution-workspaces")
+    except audit.AuditError as exc:
+        raise ReapError(f"Paperclip's checkouts could not be read: {exc}") from exc
+    if not isinstance(projects, list) or not isinstance(executions, list) or not projects:
+        raise ReapError("Paperclip answered no projects; its checkouts are unknown")
+    found = set()
+    for project in projects:
+        folder = (project.get("codebase") or {}).get("effectiveLocalFolder")
+        if folder:
+            found.add(folder)
+        for workspace in project.get("workspaces") or []:
+            if workspace.get("cwd"):
+                found.add(workspace["cwd"])
+    for workspace in executions:
+        if workspace.get("cwd"):
+            found.add(workspace["cwd"])
+    if not found:
+        raise ReapError("Paperclip named no checkout paths at all; refusing to guess")
+    return {Path(p).resolve() for p in found}
+
+
+def retained_in_project(entry: Path) -> str:
+    """retained_always's extra clause for an entry under a project root (JAN-963)."""
+    if PAPERCLIP_CHECKOUTS is None:
+        return f"Paperclip's checkouts could not be read ({PAPERCLIP_CHECKOUTS_ERROR})"
+    resolved = entry.resolve()
+    if resolved in PAPERCLIP_CHECKOUTS:
+        return "a checkout Paperclip's API names as in use"
+    # An entry that *contains* a checkout Paperclip uses is just as live.
+    if any(resolved in c.parents for c in PAPERCLIP_CHECKOUTS):
+        return "holds a checkout Paperclip's API names as in use"
+    return ""
 
 
 def retained_always(entry: Path) -> str:
@@ -510,8 +606,9 @@ def survey(roots, statuses, measure=True) -> list[dict]:
             children = sorted(root.iterdir())
         except OSError as exc:
             raise ReapError(f"{root} could not be listed: {exc}") from exc
+        in_project = root in PROJECT_ROOTS
         for tree in children:
-            why = retained_always(tree)
+            why = (retained_in_project(tree) if in_project else "") or retained_always(tree)
             if why:
                 rows.append({
                     "path": str(tree), "name": tree.name, "root": str(root),
@@ -582,6 +679,8 @@ def survey(roots, statuses, measure=True) -> list[dict]:
                 "cards": card_states, "verdict": verdict,
                 "bytes": disk_bytes(tree) if measure else 0,
             })
+    for row in rows:
+        row["paperclip_project"] = Path(row["root"]) in PROJECT_ROOTS
     return rows
 
 
@@ -863,6 +962,16 @@ def retire(rows, snapshot_dir: Path, dry_run=False,
             # Never a candidate, and there are hundreds of them in /var/tmp.
             # Listing each as a refusal would bury the refusals that mean
             # something under a page of directories nobody asked about.
+            continue
+        if row["verdict"] == "closed" and row.get("paperclip_project") and not (
+                row["kind"] == "worktree" and row["dirty"] == 0
+                and row.get("landed") == "landed"):
+            # JAN-963: inside Paperclip's project directory nothing is
+            # snapshotted-and-removed. A tree with work in it stays.
+            refused.append({**row, "why": (
+                "inside Paperclip's project directory, only a clean, landed "
+                f"linked worktree is removed (this is a {row['kind']}, "
+                f"{row['dirty']} dirty, {row.get('landed', 'unknown')})")})
             continue
         if row["verdict"] != "closed":
             why = (f"retained always: {row['why_retained']}"
@@ -1172,6 +1281,12 @@ def main() -> int:
     ap.add_argument("--board-json", default="", metavar="PATH",
                     help="diagnostic: read card statuses from a JSON object "
                          "instead of the board (see tools/tests/)")
+    ap.add_argument("--project-root", action="append", default=[], metavar="PATH",
+                    help="diagnostic: a root to sweep under the Paperclip project "
+                         "rule (JAN-963), in addition to --root")
+    ap.add_argument("--checkouts-json", default="", metavar="PATH",
+                    help="diagnostic: read Paperclip's checkout paths from a JSON "
+                         "list instead of the API (see tools/tests/)")
     ap.add_argument("--canonical", action="append", default=[], metavar="REPO=PATH",
                     help="the canonical clones to check against, replacing the "
                          "built-in three entirely (repeat for more than one)")
@@ -1194,7 +1309,23 @@ def main() -> int:
         CANONICAL.update(pairs)
 
     try:
-        roots = workspace_roots(args.root)
+        roots = workspace_roots(args.root) if (args.root or not args.project_root) else []
+        for extra in args.project_root:
+            project = Path(extra).resolve()
+            if not project.is_dir():
+                raise ReapError(f"{project} is not a directory")
+            PROJECT_ROOTS.add(project)
+            if project not in roots:
+                roots.append(project)
+        if PROJECT_ROOTS:
+            global PAPERCLIP_CHECKOUTS, PAPERCLIP_CHECKOUTS_ERROR
+            try:
+                PAPERCLIP_CHECKOUTS = paperclip_checkouts(args.checkouts_json)
+            except ReapError as exc:
+                # Not exit 2 for the whole sweep: the other roots were read and
+                # the rule for them is unchanged. Every project root is retained
+                # whole instead, and each entry says why.
+                PAPERCLIP_CHECKOUTS, PAPERCLIP_CHECKOUTS_ERROR = None, str(exc)
         statuses = card_statuses(args.board_json)
         rows = survey(roots, statuses)
         for row in rows:
