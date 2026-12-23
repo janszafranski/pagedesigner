@@ -57,45 +57,22 @@ QToolButton *WindowTest::railButton(MainWindow *w, const QString &id) const
 
 void WindowTest::chooseTool(MainWindow *w, const QString &id) const
 {
+    // A click on a slot picks the slot's own tool, flyout or not: the flyout
+    // opens on hover since JAN-996, not on the click JAN-976 gave it.
     if (QToolButton *b = railButton(w, id)) {
-        if (!b->menu()) {
-            b->click();
-            QCOMPARE(w->activeTool(), id);
-            return;
-        }
-        // A flyout slot opens its flyout on a click (JAN-976), and before Qt
-        // 6.12 that click runs the menu's own event loop until it closes — so
-        // a test that clicks one stops there. The slot's own tool is its key.
-        const UiSpec::ToolSlot *slot = UiSpec::toolSlot(id);
-        QVERIFY2(slot && !slot->key.isEmpty(), qPrintable(id));
-        for (QAction *a : w->actions()) {
-            if (a->shortcut() != QKeySequence(slot->key))
-                continue;
-            a->trigger();
-            QCOMPARE(w->activeTool(), id);
-            return;
-        }
-        QFAIL(qPrintable(QStringLiteral("no key picks %1").arg(id)));
-    }
-    const UiSpec::ToolSlot *slot = UiSpec::slotForTool(id);
-    QVERIFY2(slot, qPrintable(id));
-    QToolButton *b = railButton(w, slot->id);
-    QVERIFY2(b && b->menu(), qPrintable(slot->id));
-    QString label;
-    for (const UiSpec::ToolMember &m : slot->members) {
-        if (m.id == id)
-            label = m.label;
-    }
-    QVERIFY2(!label.isEmpty(), qPrintable(id));
-    for (QAction *a : b->menu()->actions()) {
-        if (a->text() != label)
-            continue;
-        QVERIFY2(a->isEnabled(), qPrintable(id));
-        a->trigger();
+        b->click();
         QCOMPARE(w->activeTool(), id);
         return;
     }
-    QFAIL(qPrintable(QStringLiteral("no flyout entry for %1").arg(id)));
+    const UiSpec::ToolSlot *slot = UiSpec::slotForTool(id);
+    QVERIFY2(slot, qPrintable(id));
+    auto *row = w->findChild<ToolFlyout *>(QStringLiteral("flyout:%1").arg(slot->id));
+    QVERIFY2(row, qPrintable(slot->id));
+    QToolButton *item = row->itemButton(id);
+    QVERIFY2(item, qPrintable(QStringLiteral("no flyout entry for %1").arg(id)));
+    QVERIFY2(item->isEnabled(), qPrintable(id));
+    item->click();
+    QCOMPARE(w->activeTool(), id);
 }
 
 void WindowTest::dragOnCanvas(CanvasView *canvas, const QPointF &fromPage,
