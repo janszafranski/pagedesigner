@@ -366,6 +366,69 @@ fi
 [ ! -d "$root/jan300-shots" ] && ok '--retire removes a closed card'"'"'s non-git directory' \
                               || bad '--retire removes a non-git directory' 'still there'
 
+# --- JAN-988: a plain directory holding git repositories --------------------
+
+# `/home/jan/src/jan960` exactly: a plain directory of bare repositories, one of
+# them holding `filter-repo/commit-map` — no suffix, inside a git dir — and a
+# clean nested clone beside them. The scratch archive kept none of it.
+mkdir -p "$root/jan310-rewrite"
+"$GIT" clone -q --bare "$origin" "$root/jan310-rewrite/jaca-work.git"
+mkdir -p "$root/jan310-rewrite/jaca-work.git/filter-repo"
+printf 'old new\naaaa bbbb\n' >"$root/jan310-rewrite/jaca-work.git/filter-repo/commit-map"
+"$GIT" init -q --bare "$root/jan310-rewrite/empty.git"
+mkdir -p "$root/jan310-rewrite/empty.git/filter-repo"
+printf 'ref-map\n' >"$root/jan310-rewrite/empty.git/filter-repo/ref-map"
+"$GIT" clone -q "$origin" "$root/jan310-rewrite/nested/dm-work"
+printf 'notes\n' >"$root/jan310-rewrite/notes.md"
+cat >"$board" <<'JSON'
+{"JAN-310": "done", "JAN-400": "in_progress"}
+JSON
+reap --retire --min-age-hours 0 --snapshot-dir "$snaps" --floor 0 --budget 999999
+[ ! -d "$root/jan310-rewrite" ] && ok '--retire removes a plain directory that holds git repositories' \
+                                || bad '--retire removes a plain directory holding repos' "$out"
+restore="$tmp/restore310"; mkdir -p "$restore"
+b="$(ls "$snaps" | grep -m1 'jan310-rewrite-SCRATCH-.*\.jaca-work\.git\.bundle$' || true)"
+t="$(ls "$snaps" | grep -m1 'jan310-rewrite-SCRATCH-.*\.jaca-work\.git\.gitdir\.tar\.gz$' || true)"
+if [ -n "$b" ] && [ -n "$t" ] \
+   && "$GIT" clone -q --mirror "$snaps/$b" "$restore/jaca-work.git" \
+   && tar -xzf "$snaps/$t" -C "$restore" \
+   && grep -q 'aaaa bbbb' "$restore/jaca-work.git/filter-repo/commit-map" \
+   && "$GIT" -C "$restore/jaca-work.git" log --format=%s -1 main | grep -q first; then
+    ok "a nested bare repo's history and its filter-repo commit-map restore from the snapshots"
+else
+    bad 'a nested bare repo restores from the snapshots' "bundle=${b:-none} gitdir=${t:-none}"
+fi
+t="$(ls "$snaps" | grep -m1 'jan310-rewrite-SCRATCH-.*\.empty\.git\.gitdir\.tar\.gz$' || true)"
+if [ -n "$t" ] && tar -tzf "$snaps/$t" | grep -qx 'empty.git/filter-repo/ref-map'; then
+    ok '...a repo with no refs still keeps its git dir'
+else
+    bad 'a repo with no refs keeps its git dir' "gitdir=${t:-none}"
+fi
+ls "$snaps" | grep -q 'jan310-rewrite-SCRATCH-.*\.nested__dm-work\.bundle$' \
+    && ok '...and a nested non-bare clone is bundled too' \
+    || bad 'a nested non-bare clone is bundled' "$(ls "$snaps" | grep jan310 | tr '\n' ' ')"
+if ls "$snaps" | grep 'jan310-rewrite-SCRATCH-.*\.gitdir\.tar\.gz$' \
+     | xargs -I{} tar -tzf "$snaps/{}" | grep -q '/objects/'; then
+    bad 'the git dir archive leaves objects to the bundle' 'objects/ found in an archive'
+else
+    ok '...with objects/ left to the bundle rather than archived twice'
+fi
+
+# Uncommitted work in a nested clone is in no bundle, so the tree stays.
+mkdir -p "$root/jan320-nested"
+"$GIT" clone -q "$origin" "$root/jan320-nested/work"
+printf 'int dirty;\n' >"$root/jan320-nested/work/a.cpp"
+cat >"$board" <<'JSON'
+{"JAN-320": "done", "JAN-400": "in_progress"}
+JSON
+reap --retire --min-age-hours 0 --snapshot-dir "$snaps" --floor 0 --budget 999999
+if [ -d "$root/jan320-nested" ] && printf '%s' "$out" | grep -q 'nested repository work has uncommitted work'; then
+    ok 'a nested repo with uncommitted work keeps its tree, and says so'
+else
+    bad 'a dirty nested repo keeps its tree' "present: $([ -d "$root/jan320-nested" ] && echo yes || echo no)"
+fi
+rm -rf "$root/jan320-nested"
+
 # --- --dry-run changes nothing ---------------------------------------------
 
 mkdir -p "$root/jan500-pd"; printf 'x\n' >"$root/jan500-pd/x.txt"

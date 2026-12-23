@@ -127,6 +127,11 @@ card, which is the argument for mechanising them rather than the procedure:
     archived — those have no ref anywhere and are the only unrecoverable
     class in the set. In that sweep: 324 files, 3.1 MB, including five `.patch`
     files that existed nowhere else.
+  * A git repository *inside* such a directory, bare or not, is bundled with
+    `--all` and its git dir archived minus `objects/` (JAN-988: eight bare
+    repos and the only filter-repo commit-map for a history rewrite went with
+    a 300 KB scratch archive, because none of their files has a suffix). One
+    with uncommitted work, or that will not bundle, keeps its tree on disk.
   * Worktrees go with `git worktree remove`, so `git worktree list` stays
     honest; children are removed before the clone they are linked to, because
     the reverse order strands them.
@@ -660,6 +665,83 @@ def pull_canonical(drift, dry_run=False) -> list[str]:
 # --- retiring --------------------------------------------------------------
 
 
+def nested_repos(tree: Path) -> list[tuple[Path, Path]]:
+    """[(repository, its git dir)] for every git repository under a plain tree.
+
+    JAN-988: `/home/jan/src/jan960` was a plain directory holding eight *bare*
+    repositories — the working copies of the JAN-960 history rewrite — and the
+    scratch archive kept 62 files of it and none of them, because a bare
+    repository is a directory of files with no suffix. Its `filter-repo/`
+    commit-map and ref-map, the only old->new SHA translation for that rewrite,
+    went with the `rm -rf`. So a plain tree is searched for repositories before
+    it is archived, bare ones by their shape (`HEAD`, `objects/`, `refs/`) and
+    the rest by their `.git`, and a repository is not descended into once found.
+    Build directories are not searched, for the reason the scratch filter skips
+    them: what CMake fetches into one restores by configuring.
+    """
+    found = []
+    for dirpath, dirnames, filenames in os.walk(tree):
+        here = Path(dirpath)
+        if "HEAD" in filenames and {"objects", "refs"} <= set(dirnames):
+            found.append((here, here))
+            dirnames[:] = []
+            continue
+        if ".git" in dirnames or ".git" in filenames:
+            gitdir = git(here, "rev-parse", "--absolute-git-dir")
+            found.append((here, Path(gitdir) if gitdir else here / ".git"))
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+        dirnames[:] = [d for d in dirnames if d not in SCRATCH_SKIP_PARTS]
+    return sorted(found)
+
+
+def snapshot_nested_repos(tree: Path, name: str, snapshot_dir: Path, stamp: str,
+                          dry_run=False) -> list[str]:
+    """Bundle every repository under a plain tree, and archive its git dir.
+
+    Two files per repository, because neither alone restores it. `git bundle
+    create --all` carries every ref and the history behind it — what the
+    top-level `clone` class gets from its UNLANDED bundle — but nothing in the
+    git dir that is not an object or a ref: `filter-repo/commit-map`, `config`,
+    hooks, notes a person left there. That is the JAN-988 loss exactly, so the
+    git dir is also archived *minus* `objects/`, which the bundle already holds
+    and which is where the size is.
+
+    Restore: `git clone --mirror <bundle> <repo>.git`, then untar the
+    `.gitdir.tar.gz` over it.
+
+    A nested repository with uncommitted work, or one whose refs will not
+    bundle, is a ReapError and the tree is not removed: its working files are
+    not in any bundle, and the scratch filter would keep only the suffixed ones.
+    """
+    written = []
+    for repo, gitdir in nested_repos(tree):
+        rel = repo.relative_to(tree)
+        slug = "__".join(rel.parts) or "root"
+        base = snapshot_dir / f"{name}-SCRATCH-{stamp}.{slug}"
+        bare = repo == gitdir
+        if not bare and git(repo, "status", "--porcelain"):
+            raise ReapError(f"{name}: nested repository {rel} has uncommitted work; "
+                            f"not removing it")
+        if dry_run:
+            written.append(f"{base}.bundle (+.gitdir.tar.gz)")
+            continue
+        if git(repo, "for-each-ref", "--count=1"):
+            proc = subprocess.run(
+                ["git", "-C", str(repo), "bundle", "create", f"{base}.bundle", "--all"],
+                capture_output=True, text=True, timeout=1800)
+            if proc.returncode != 0:
+                raise ReapError(f"{name}: nested repository {rel} would not bundle "
+                                f"({' '.join(proc.stderr.split())[:160]}); not removing it")
+            written.append(f"{base}.bundle")
+        # A repository with no refs has no history to bundle, and its git dir
+        # is still archived: that is where a filter-repo map would be.
+        with tarfile.open(f"{base}.gitdir.tar.gz", "w:gz") as tar:
+            tar.add(gitdir, arcname=gitdir.name,
+                    filter=lambda m: None if m.name.split("/")[1:2] == ["objects"] else m)
+        written.append(f"{base}.gitdir.tar.gz")
+    return written
+
+
 def snapshot(row, snapshot_dir: Path, stamp: str, dry_run=False) -> list[str]:
     """Everything about this tree that exists nowhere else, written to disk.
 
@@ -719,6 +801,7 @@ def snapshot(row, snapshot_dir: Path, stamp: str, dry_run=False) -> list[str]:
                     f"({' '.join(proc.stderr.split())[:160]}); not removing it")
 
     if row["kind"] == "plain":
+        written += snapshot_nested_repos(tree, row["name"], snapshot_dir, stamp, dry_run)
         keep = []
         for path in tree.rglob("*"):
             if not path.is_file() or path.suffix not in SCRATCH_SUFFIXES:
