@@ -13,6 +13,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 class QTreeWidget;
 class QLabel;
 class QComboBox;
@@ -157,8 +159,11 @@ struct CollectChoice
 CollectChoice collectForOutput(QWidget *parent, Doc::Publication *publication);
 
 /** Show what an export produced: the files, the warnings, and a way to open
- *  the folder. One place, so every export reports itself the same way. */
-void reportResult(QWidget *parent, const QString &title, const QStringList &files,
+ *  the folder. One place, so every export reports itself the same way.
+ *  Show the Folder hands the folder to @a openUrl (MainWindow::openUrl), not
+ *  to QDesktopServices, which opens nothing on Jan's desktop (JAN-984). */
+void reportResult(QWidget *parent, const std::function<bool(const QString &)> &openUrl,
+                  const QString &title, const QStringList &files,
                   const QStringList &warnings, const QString &extra = {});
 
 } // namespace OutputDialogs

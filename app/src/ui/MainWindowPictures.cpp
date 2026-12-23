@@ -20,7 +20,6 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -432,7 +431,7 @@ void MainWindow::editInPaintCanvas()
                 App::Collection::installHint(paint)
                     + QStringLiteral("\n\nOpen the collection's page now?"))
             == QMessageBox::Yes)
-            QDesktopServices::openUrl(QUrl(App::Collection::onlineGuideUrl()));
+            openUrl(App::Collection::onlineGuideUrl());
         return;
     }
 

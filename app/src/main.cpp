@@ -416,7 +416,9 @@ int main(int argc, char *argv[])
     // The launch check, quietly: it says nothing when there is no update, and
     // Help ▸ Update Available is what shows the answer afterwards.
     if (App::preferences().checkForUpdatesOnLaunch)
-        AppDialogs::checkForUpdates(window, /*quiet=*/true);
+        AppDialogs::checkForUpdates(
+            window, [window](const QString &url) { return window->openUrl(url); },
+            /*quiet=*/true);
 
     return app.exec();
 }

@@ -1480,11 +1480,11 @@ void MainWindow::connectAppActions()
     wire(QStringLiteral("help.quick-start-guide"),
          [this] { openGuide(App::Collection::Guide::QuickStart); });
     wire(QStringLiteral("help.update-available"), [this] {
-        AppDialogs::checkForUpdates(this);
+        AppDialogs::checkForUpdates(this, [this](const QString &url) { return openUrl(url); });
         refreshAppActions();
     });
     wire(QStringLiteral("help.check-for-updates"), [this] {
-        AppDialogs::checkForUpdates(this);
+        AppDialogs::checkForUpdates(this, [this](const QString &url) { return openUrl(url); });
         refreshAppActions();
     });
     wire(QStringLiteral("help.settings"), [this] {

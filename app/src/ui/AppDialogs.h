@@ -58,8 +58,10 @@ void about(QWidget *parent, const std::function<bool(const QString &)> &openUrl)
 /** Help ▸ **Check for Updates**. Asks the repository and says what it found,
  *  with the command that updates this machine when there is one. @a quiet
  *  shows nothing when there is no update — which is what the check on launch
- *  wants. Returns true when an update is available. */
-bool checkForUpdates(QWidget *parent, bool quiet = false);
+ *  wants. Open hands the repository to @a openUrl (MainWindow::openUrl), not
+ *  to QDesktopServices (JAN-984). Returns true when an update is available. */
+bool checkForUpdates(QWidget *parent, const std::function<bool(const QString &)> &openUrl,
+                     bool quiet = false);
 
 /** Help ▸ **Settings** — the update source, and the one preference the Python
  *  app's own Settings dialog carried. Opens §14.26 on its Updates page, so

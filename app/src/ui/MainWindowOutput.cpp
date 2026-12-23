@@ -27,7 +27,6 @@
 
 #include <QAction>
 #include <QApplication>
-#include <QDesktopServices>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
@@ -295,8 +294,10 @@ void MainWindow::publishPdfDialog()
     if (!result.spotInks.isEmpty())
         extra << QStringLiteral("Spot inks kept as separations: %1.")
                      .arg(result.spotInks.join(QStringLiteral(", ")));
-    OutputDialogs::reportResult(this, QStringLiteral("Publish PDF"), result.files,
-                                result.warnings, extra.join(QLatin1Char(' ')));
+    OutputDialogs::reportResult(
+        this, [this](const QString &url) { return openUrl(url); },
+        QStringLiteral("Publish PDF"), result.files,
+        result.warnings, extra.join(QLatin1Char(' ')));
     showHint(QStringLiteral("%1 page%2 published to %3.")
                  .arg(result.pages)
                  .arg(result.pages == 1 ? QString() : QStringLiteral("s"))
@@ -323,10 +324,12 @@ void MainWindow::exportPictureDialog()
         QMessageBox::warning(this, QStringLiteral("Export as Picture"), result.error);
         return;
     }
-    OutputDialogs::reportResult(this, QStringLiteral("Export as Picture"), result.files, {},
-                                QStringLiteral("%1 × %2 pixels.")
-                                    .arg(result.size.width())
-                                    .arg(result.size.height()));
+    OutputDialogs::reportResult(
+        this, [this](const QString &url) { return openUrl(url); },
+        QStringLiteral("Export as Picture"), result.files, {},
+        QStringLiteral("%1 × %2 pixels.")
+            .arg(result.size.width())
+            .arg(result.size.height()));
 }
 
 // ------------------------------------------------------------------- ebook
@@ -348,7 +351,8 @@ void MainWindow::exportEbookDialog()
         return;
     }
     OutputDialogs::reportResult(
-        this, QStringLiteral("Publish an eBook"), {result.file}, result.warnings,
+        this, [this](const QString &url) { return openUrl(url); },
+        QStringLiteral("Publish an eBook"), {result.file}, result.warnings,
         QStringLiteral("%1 chapter%2, %3 picture%4, about %5 words.")
             .arg(result.chapters)
             .arg(result.chapters == 1 ? QString() : QStringLiteral("s"))
@@ -378,7 +382,8 @@ void MainWindow::exportEpsDialog()
         return;
     }
     OutputDialogs::reportResult(
-        this, QStringLiteral("Export EPS"), {result.file}, result.warnings,
+        this, [this](const QString &url) { return openUrl(url); },
+        QStringLiteral("Export EPS"), {result.file}, result.warnings,
         result.spotInks.isEmpty()
             ? QString()
             : QStringLiteral("Spot inks kept as separations: %1.")
@@ -404,10 +409,12 @@ void MainWindow::exportForCanvaDialog()
         QMessageBox::warning(this, QStringLiteral("For Canva"), result.error);
         return;
     }
-    OutputDialogs::reportResult(this, QStringLiteral("For Canva"), result.files,
-                                result.warnings,
-                                QStringLiteral("Upload it to Canva from its Uploads "
-                                               "panel."));
+    OutputDialogs::reportResult(
+        this, [this](const QString &url) { return openUrl(url); },
+        QStringLiteral("For Canva"), result.files,
+        result.warnings,
+        QStringLiteral("Upload it to Canva from its Uploads "
+                       "panel."));
 }
 
 void MainWindow::importFromCanvaDialog()
@@ -472,7 +479,8 @@ void MainWindow::collectForOutputDialog()
                                        "being collected:\n%1")
                             .arg(result.untracedFonts.join(QLatin1Char('\n'))));
     OutputDialogs::reportResult(
-        this, QStringLiteral("Collect for Output"), {result.publication}, warnings,
+        this, [this](const QString &url) { return openUrl(url); },
+        QStringLiteral("Collect for Output"), {result.publication}, warnings,
         QStringLiteral("%1 picture%2 and %3 font%4 gathered into %5, %6 MB in all.")
             .arg(result.pictures.size())
             .arg(result.pictures.size() == 1 ? QString() : QStringLiteral("s"))
@@ -523,7 +531,7 @@ void MainWindow::sendByEmail()
                                       "this.\n\nMade with just a... PAGEdesigner.")
                            .arg(QDir::toNativeSeparators(path)));
     mail.setQuery(query);
-    QDesktopServices::openUrl(mail);
+    openUrl(mail.toString(QUrl::FullyEncoded));
     showHint(QStringLiteral("The PDF is at %1. Your mail client cannot be handed an "
                             "attachment from here, so attach it to the message that "
                             "opened.")

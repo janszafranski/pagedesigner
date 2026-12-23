@@ -4,6 +4,11 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 #include "ui/GuideWindow.h"
+#include "ui/OutputDialogs.h"
+
+#include <QDirIterator>
+
+#include <algorithm>
 
 #include <QPrintDialog>
 #include <QPrinter>
@@ -210,9 +215,10 @@ private Q_SLOTS:
     void theHelpMenuIsItemForItemTheOneCarriedOver();
     void theGuidesOpenInAWindowThatPrintsZoomsAndFillsTheScreen();
     void theAboutBoxAndTheCoffeeGoThroughTheOpener();
+    void nothingElseInTheWindowGoesToQDesktopServices();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(HelpMenuRow, "app-preferences/HelpMenuRow", 1820, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(HelpMenuRow, "app-preferences/HelpMenuRow", 1820, 4);
 
 void HelpMenuRow::theHelpMenuIsItemForItemTheOneCarriedOver()
 {
@@ -410,6 +416,70 @@ void HelpMenuRow::theAboutBoxAndTheCoffeeGoThroughTheOpener()
     auto *failed = w.findChild<QMessageBox *>(QStringLiteral("openUrlFailed"));
     QVERIFY2(failed, "a link that did not open said nothing");
     QVERIFY(failed->text().contains(App::Collection::coffeeUrl()));
+    failed->close();
+}
+
+// JAN-984: Check for Updates ▸ Open, Edit in PAINTcanvas's offer of the
+// collection's page, Export ▸ Show the Folder and Send by Email's mailto: all
+// went to QDesktopServices::openUrl, which returns true and opens nothing on
+// Jan's desktop (JAN-196/197). Every one now goes through MainWindow::openUrl.
+// The source is read rather than trusted: the only call left is
+// App::Collection::openExternal's own last resort, after xdg-open.
+void HelpMenuRow::nothingElseInTheWindowGoesToQDesktopServices()
+{
+    QStringList callers;
+    QDirIterator it(QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/src"),
+                    {QStringLiteral("*.cpp"), QStringLiteral("*.h")}, QDir::Files,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        // Code, not the comments that say why it was taken out.
+        const QList<QByteArray> lines = file.readAll().split('\n');
+        const bool calls = std::any_of(lines.begin(), lines.end(), [](const QByteArray &l) {
+            const QByteArray code = l.trimmed();
+            return !code.startsWith("//") && !code.startsWith('*') && !code.startsWith("/*")
+                   && code.contains("QDesktopServices::openUrl(");
+        });
+        if (calls)
+            callers << QDir(QStringLiteral(PAGEDESIGNER_SOURCE_DIR)).relativeFilePath(path);
+    }
+    QCOMPARE(callers, QStringList{QStringLiteral("app/src/app/Collection.cpp")});
+
+    // Show the Folder hands the folder to the opener, and a folder that does
+    // not open says where it is.
+    MainWindow w;
+    QStringList asked;
+    w.urlOpener = [&asked](const QString &url) {
+        asked << url;
+        return false;
+    };
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString file = dir.filePath(QStringLiteral("out.pdf"));
+    bool clicked = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog || dialog->objectName() != QLatin1String("exportReportDialog"))
+            return;
+        if (auto *show = dialog->findChild<QPushButton *>(QStringLiteral("exportShowFolder"))) {
+            show->click();
+            clicked = true;
+        }
+        dialog->reject();
+    });
+    OutputDialogs::reportResult(
+        &w, [&w](const QString &url) { return w.openUrl(url); },
+        QStringLiteral("Publish PDF"), {file}, {});
+    QVERIFY2(clicked, "the export report had no Show the Folder");
+    QCOMPARE(asked, QStringList{dir.path()});
+    auto *failed = w.findChild<QMessageBox *>(QStringLiteral("openUrlFailed"));
+    QVERIFY2(failed, "a folder that did not open said nothing");
+    QVERIFY(failed->text().contains(dir.path()));
     failed->close();
 }
 

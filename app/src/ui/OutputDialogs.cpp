@@ -6,7 +6,6 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -1444,7 +1443,8 @@ CollectChoice collectForOutput(QWidget *parent, Doc::Publication *publication)
 
 // ------------------------------------------------------------------ report
 
-void reportResult(QWidget *parent, const QString &title, const QStringList &files,
+void reportResult(QWidget *parent, const std::function<bool(const QString &)> &openUrl,
+                  const QString &title, const QStringList &files,
                   const QStringList &warnings, const QString &extra)
 {
     QDialog dialog(parent);
@@ -1486,9 +1486,8 @@ void reportResult(QWidget *parent, const QString &title, const QStringList &file
         auto *open = box->addButton(QStringLiteral("Show the Folder"),
                                     QDialogButtonBox::ActionRole);
         open->setObjectName(QStringLiteral("exportShowFolder"));
-        QObject::connect(open, &QPushButton::clicked, &dialog, [files] {
-            QDesktopServices::openUrl(
-                QUrl::fromLocalFile(QFileInfo(files.first()).absolutePath()));
+        QObject::connect(open, &QPushButton::clicked, &dialog, [files, openUrl] {
+            openUrl(QFileInfo(files.first()).absolutePath());
         });
     }
     QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
