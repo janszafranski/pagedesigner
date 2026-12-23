@@ -47,6 +47,7 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTabWidget>
 #include <QTextStream>
 #include <QTreeWidget>
@@ -1000,26 +1001,109 @@ QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication)
 {
     if (!publication)
         return {};
-    bool ok = false;
-    const QString name = QInputDialog::getText(
-        parent, QStringLiteral("Save as Template"),
-        QStringLiteral("Call the template:"), QLineEdit::Normal,
-        publication->name(), &ok);
-    if (!ok || name.trimmed().isEmpty())
-        return {};
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("saveAsTemplateDialog"));
+    dialog.setWindowTitle(QStringLiteral("Save as Template"));
+    auto *form = new QFormLayout(&dialog);
+    auto *name = new QLineEdit(publication->name(), &dialog);
+    name->setObjectName(QStringLiteral("templateName"));
+    name->selectAll();
+    form->addRow(QStringLiteral("&Name:"), name);
+    // Editable: the categories already used are offered, and typing a new
+    // one makes it.
+    auto *category = new QComboBox(&dialog);
+    category->setObjectName(QStringLiteral("templateCategory"));
+    category->setEditable(true);
+    category->addItems(Asset::userTemplateCategories());
+    form->addRow(QStringLiteral("&Category:"), category);
+    auto *note = new QLabel(
+        QStringLiteral("Page 1 is its picture in the Startup Assistant. Starting from it "
+                       "always makes a new publication — the template is never written "
+                       "over by Save."),
+        &dialog);
+    note->setWordWrap(true);
+    form->addRow(note);
+    auto *buttons =
+        new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(name, &QLineEdit::textChanged, &dialog, [buttons](const QString &t) {
+        buttons->button(QDialogButtonBox::Save)->setEnabled(!t.trimmed().isEmpty());
+    });
+
+    QString path;
+    for (;;) {
+        if (dialog.exec() != QDialog::Accepted || name->text().trimmed().isEmpty())
+            return {};
+        path = Asset::userTemplateFile(name->text().trimmed(), category->currentText());
+        if (!QFileInfo::exists(path))
+            break;
+        const auto answer = QMessageBox::question(
+            parent, QStringLiteral("Save as Template"),
+            QStringLiteral("There is already a template called “%1” in %2. Replace it?")
+                .arg(QFileInfo(path).completeBaseName(),
+                     category->currentText().trimmed().isEmpty()
+                         ? Asset::defaultTemplateCategory()
+                         : category->currentText().trimmed()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer == QMessageBox::Yes)
+            break;
+    }
 
     QString error;
-    const QString path = Asset::saveAsTemplate(publication, name.trimmed(), &error);
+    path = Asset::saveAsTemplate(publication, name->text().trimmed(), &error,
+                                 category->currentText());
     if (path.isEmpty()) {
         QMessageBox::warning(parent, QStringLiteral("Save as Template"), error);
         return {};
     }
     QMessageBox::information(
         parent, QStringLiteral("Save as Template"),
-        QStringLiteral("Saved as “%1”. It is on the Startup Assistant's Templates "
-                       "route, under Saved from a Publication.\n\n%2")
-            .arg(name.trimmed(), path));
+        QStringLiteral("Saved as “%1”. File ▸ New from Template… offers it, under "
+                       "Saved from a Publication.\n\n%2")
+            .arg(QFileInfo(path).completeBaseName(), path));
     return path;
+}
+
+QStringList importTemplates(QWidget *parent)
+{
+    const QStringList chosen = QFileDialog::getOpenFileNames(
+        parent, QStringLiteral("Import Templates"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QStringLiteral("Templates (*.pagc *.ppp *.PAGC *.PPP);;"
+                       "PAGEdesigner publications (*.pagc);;"
+                       "PagePlus publications (*.ppp)"));
+    if (chosen.isEmpty())
+        return {};
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QStringList problems;
+    const QStringList written =
+        Asset::importTemplates(chosen, QStringLiteral("Imported"), &problems);
+    QApplication::restoreOverrideCursor();
+
+    QString message;
+    if (!written.isEmpty())
+        message = QStringLiteral("%1 added. File ▸ New from Template… offers "
+                                 "%2 under Saved from a Publication ▸ Imported.\n\n"
+                                 "The files you chose are untouched.")
+                      .arg(written.size() == 1 ? QStringLiteral("1 template")
+                                               : QStringLiteral("%1 templates")
+                                                     .arg(written.size()),
+                           written.size() == 1 ? QStringLiteral("it")
+                                               : QStringLiteral("them"));
+    if (!problems.isEmpty()) {
+        if (!message.isEmpty())
+            message += QStringLiteral("\n\n");
+        message += QStringLiteral("Not imported:\n") + problems.join(QLatin1Char('\n'));
+    }
+    if (written.isEmpty())
+        QMessageBox::warning(parent, QStringLiteral("Import Templates"), message);
+    else
+        QMessageBox::information(parent, QStringLiteral("Import Templates"), message);
+    return written;
 }
 
 void publicationProperties(QWidget *parent, const Doc::Publication *publication)

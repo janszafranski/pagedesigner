@@ -867,8 +867,16 @@ void StartupAssistant::fillTemplateTree()
     if (!mine.isEmpty()) {
         auto *node =
             new QTreeWidgetItem(m_templates, {QStringLiteral("Saved from a Publication")});
-        for (const Asset::Template &one : mine)
-            leaf(node, one.name, one.id, sizeLabel(one.page));
+        // One branch per category, in the order userTemplates() sorts them —
+        // General first — so a category is the folder he filed it in.
+        QTreeWidgetItem *category = nullptr;
+        for (const Asset::Template &one : mine) {
+            if (!category || category->text(0) != one.kind) {
+                category = new QTreeWidgetItem(node, {one.kind});
+                category->setExpanded(true);
+            }
+            leaf(category, one.name, one.id, sizeLabel(one.page));
+        }
         node->setExpanded(true);
     }
 

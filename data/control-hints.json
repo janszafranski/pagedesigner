@@ -700,6 +700,8 @@
     "file.import.pageplus-publication": "Open a Serif PagePlus file and carry its pages across",
     "file.import.pdf": "Read a PDF in as pages that can be edited",
     "file.import.text-file": "Pour a text file into the selected frame, or into a new one",
+    "file.import-templates": "Add template files you downloaded or copied to your own templates",
+    "file.new-from-template": "Start a new publication from a design template or one of your own",
     "file.open-recent": "Reopen one of the last publications you had open",
     "file.save-as": "Write the publication out under a new name, leaving the original as it was",
     "file.save-as-template": "Keep this publication as a starting point for new ones",

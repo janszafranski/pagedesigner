@@ -41,11 +41,13 @@ const Recipe kTopics[] = {
       "when the import finishes.",
       nullptr}},
     {"save-template", "Starting out", "Save a publication as a template",
-     "file.save-as-template", "template save reuse mine",
+     "file.save-as-template", "template save reuse mine import download category",
      {"Get the publication looking the way you want every one to start.",
-      "File ▸ Save as Template, and give it a name.",
-      "It appears on the Startup Assistant's Templates route, under Saved from a "
-      "Publication.",
+      "File ▸ Save as Template. Give it a name and, if you like, a category.",
+      "File ▸ New from Template offers it under Saved from a Publication; "
+      "starting from it makes a new publication and never changes the template.",
+      "A template you downloaded or copied from elsewhere: File ▸ Import "
+      "Templates, and pick the .pagc or .ppp files.",
       nullptr}},
 
     // --- Text ---

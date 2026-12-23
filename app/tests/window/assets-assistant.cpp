@@ -3,6 +3,9 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include <QDateTime>
+#include <QScopeGuard>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -1260,9 +1263,10 @@ class SaveAsTemplateRow : public WindowTest
 
 private Q_SLOTS:
     void saveAsTemplateMakesOneTheAssistantOffers();
+    void aTemplateRoundTripNeverWritesOverTheTemplate();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(SaveAsTemplateRow, "assets-assistant/SaveAsTemplateRow", 1660, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(SaveAsTemplateRow, "assets-assistant/SaveAsTemplateRow", 1660, 2);
 
 void SaveAsTemplateRow::saveAsTemplateMakesOneTheAssistantOffers()
 {
@@ -1288,6 +1292,78 @@ void SaveAsTemplateRow::saveAsTemplateMakesOneTheAssistantOffers()
     QVERIFY(assistant.templateCount() > Asset::templates().size());
     QVERIFY(!Asset::searchTemplates(QStringLiteral("Window Template")).isEmpty());
     QFile::remove(path);
+}
+
+// JAN-993's "done when": save as template → new from template → edit → save,
+// and the template is the same bytes at the end as at the start.
+void SaveAsTemplateRow::aTemplateRoundTripNeverWritesOverTheTemplate()
+{
+    // A data directory of its own, so the template this writes is never in
+    // the templates of whoever runs the suite.
+    QTemporaryDir data;
+    QVERIFY(data.isValid());
+    const QByteArray wasData = qgetenv("XDG_DATA_HOME");
+    qputenv("XDG_DATA_HOME", data.path().toUtf8());
+    const auto restore = qScopeGuard([&wasData] {
+        if (wasData.isEmpty())
+            qunsetenv("XDG_DATA_HOME");
+        else
+            qputenv("XDG_DATA_HOME", wasData);
+    });
+    QVERIFY(Asset::userTemplateDirectory().startsWith(data.path()));
+
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isImplemented(QStringLiteral("file.new-from-template")));
+    QVERIFY(w.isImplemented(QStringLiteral("file.import-templates")));
+
+    // 1. Save as Template.
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(20, 20, 100, 60);
+    w.publication()->addObject(o);
+    const int objects = w.publication()->currentPage().objects.size();
+    QString error;
+    const QString templatePath = Asset::saveAsTemplate(
+        w.publication(), QStringLiteral("Round Trip"), &error, QStringLiteral("Tests"));
+    QVERIFY2(!templatePath.isEmpty(), qPrintable(error));
+    QFile file(templatePath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray before = file.readAll();
+    file.close();
+    const QDateTime stamped = QFileInfo(templatePath).lastModified();
+
+    // 2. New from Template — what the Templates route hands the window.
+    w.publication()->setModified(false);
+    StartupAssistant::Choice chosen;
+    chosen.kind = StartupAssistant::Choice::Kind::Template;
+    chosen.templateId = QStringLiteral("user:Tests/Round Trip");
+    QVERIFY(w.startFrom(chosen));
+    QVERIFY2(w.publication()->filePath().isEmpty(),
+             "a publication started from a template must be untitled");
+    QCOMPARE(w.publication()->currentPage().objects.size(), objects);
+
+    // 3. Edit.
+    o.box = QRectF(200, 200, 40, 40);
+    w.publication()->addObject(o);
+
+    // 4. Save. Untitled means Save goes to Save As; the path Save As would be
+    //    given is set here, because its dialog is modal.
+    const QString saved = data.filePath(QStringLiteral("my-poster.pagc"));
+    w.publication()->setFilePath(saved);
+    QVERIFY(w.save());
+    QVERIFY(QFileInfo::exists(saved));
+
+    // The template is untouched.
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), before);
+    file.close();
+    QCOMPARE(QFileInfo(templatePath).lastModified(), stamped);
+    QScopedPointer<Doc::Publication> again(
+        Asset::createFromTemplate(QStringLiteral("user:Tests/Round Trip")));
+    QVERIFY(!again.isNull());
+    QCOMPARE(again->currentPage().objects.size(), objects);
 }
 
 #include "assets-assistant.moc"

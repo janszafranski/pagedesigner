@@ -243,6 +243,12 @@
         },
         {
           "kind": "item",
+          "label": "New from Template…",
+          "id": "new-from-template",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Open…",
           "id": "open",
           "shortcut": "Ctrl+O"
@@ -285,6 +291,12 @@
           "kind": "item",
           "label": "Save as Template…",
           "id": "save-as-template",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
+          "label": "Import Templates…",
+          "id": "import-templates",
           "shortcut": null
         },
         {
@@ -13302,7 +13314,7 @@
     }
   ],
   "counts": {
-    "menuItems": 299,
+    "menuItems": 301,
     "contextToolbars": 35,
     "contextControls": 433,
     "toolsRailSlots": 19,

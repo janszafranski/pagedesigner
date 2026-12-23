@@ -648,9 +648,10 @@ private:
 
 public:
     /** §14.1. Shown at launch when the preference says so, and from File ▸
-     *  Startup Assistant and Help ▸ Welcome Screen. Returns false when the
-     *  user closed it without choosing. */
-    bool showStartupAssistant();
+     *  Startup Assistant and Help ▸ Welcome Screen — and from File ▸ New from
+     *  Template, which is the same surface opened on @a route "Templates".
+     *  Returns false when the user closed it without choosing. */
+    bool showStartupAssistant(const QString &route = QString());
     /** Act on what the Startup Assistant was told: open the file, make the
      *  publication, import the template. Separate from the dialog so a test
      *  can drive it — the dialog is modal, and a choice nothing can act on
