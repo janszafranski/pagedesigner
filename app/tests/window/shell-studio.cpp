@@ -953,9 +953,12 @@ private Q_SLOTS:
     void aStudioGroupIsNamedAfterThePanelsItHolds();
     void aSectionIsResizedByItsSeparatorAndHasNoChevron();
     void theBannerSitsOverTheLeftTabBarWithoutWideningIt();
+    void theBannerFillsItsColumnEdgeToEdge();
+    void aClickFoldsTheBannerToOneLineOfTheAppNameAndBack();
+    void theFoldedBannerIsRememberedAcrossARestart();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(StudioGroupRow, "shell-studio/StudioGroupRow", 240, 5);
+PAGEDESIGNER_WINDOW_ROW_GROUP(StudioGroupRow, "shell-studio/StudioGroupRow", 240, 8);
 
 void StudioGroupRow::aStudioGroupHasAnEdgeAndAnInWindowFloat()
 {
@@ -1437,16 +1440,10 @@ void StudioGroupRow::theBannerSitsOverTheLeftTabBarWithoutWideningIt()
 
     // Drawn at the width it was given, no taller than its cap.
     QApplication::processEvents();
-    const QString size = QStringLiteral("banner %1x%2, pixmap %3x%4")
-                             .arg(banner->width())
-                             .arg(banner->height())
-                             .arg(banner->pixmap().deviceIndependentSize().width())
-                             .arg(banner->pixmap().deviceIndependentSize().height());
+    const QString size = QStringLiteral("banner %1x%2").arg(banner->width()).arg(banner->height());
     QVERIFY2(banner->height() > 0 && banner->height() <= PanelBanner::kMaxHeight,
              qPrintable(size));
-    QVERIFY2(!banner->pixmap().isNull(), qPrintable(size));
-    QVERIFY2(banner->pixmap().deviceIndependentSize().width() <= banner->width() + 1,
-             qPrintable(size));
+    QVERIFY(!banner->isCollapsed()); // expanded until asked otherwise
 
     // The floor: the group's minimum width is the same with the banner as
     // without it.
@@ -1456,6 +1453,200 @@ void StudioGroupRow::theBannerSitsOverTheLeftTabBarWithoutWideningIt()
     const int without = body->minimumSizeHint().width();
     banner->show();
     QCOMPARE(with, without);
+}
+
+namespace {
+
+PanelBanner *theBanner(MainWindow &w)
+{
+    const QList<PanelBanner *> banners = w.findChildren<PanelBanner *>();
+    return banners.size() == 1 ? banners.first() : nullptr;
+}
+
+QDockWidget *bannerDock(MainWindow &w, PanelBanner *banner)
+{
+    for (StudioDock *group : w.studioDocks())
+        if (group->dockWidget()->isAncestorOf(banner))
+            return group->dockWidget();
+    return nullptr;
+}
+
+// Each channel within a few steps: smoothing at a scaled edge is allowed, a
+// different colour (the window's grey) is not.
+bool bannerNear(QColor a, QColor b, int tolerance = 14)
+{
+    return qAbs(a.red() - b.red()) <= tolerance && qAbs(a.green() - b.green()) <= tolerance
+           && qAbs(a.blue() - b.blue()) <= tolerance;
+}
+
+QString bannerRgb(QColor c)
+{
+    return QStringLiteral("(%1,%2,%3)").arg(c.red()).arg(c.green()).arg(c.blue());
+}
+
+} // namespace
+
+void StudioGroupRow::theBannerFillsItsColumnEdgeToEdge()
+{
+    // JAN-1000, Jan, 23 Dec: "make the banner full width". Past its height cap
+    // the art is narrower than the column; the gaps either side used to be the
+    // window's grey. Read the pixels, not the geometry: the old QLabel was
+    // already full width — it was what it painted that was not.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    PanelBanner *banner = theBanner(w);
+    QVERIFY(banner);
+    QDockWidget *dock = bannerDock(w, banner);
+    QVERIFY(dock);
+    const QImage art = banner->art().toImage();
+
+    for (int column : {200, 300, 460}) {
+        w.resizeDocks({dock}, {column}, Qt::Horizontal);
+        QApplication::processEvents();
+        QWidget *body = dock->widget();
+        const QRect inside = body->contentsRect().marginsRemoved(body->layout()->contentsMargins());
+        const QString where = QStringLiteral("column %1: body %2, inside %3..%4, banner %5..%6 x %7")
+                                  .arg(column)
+                                  .arg(body->width())
+                                  .arg(inside.left())
+                                  .arg(inside.right())
+                                  .arg(banner->geometry().left())
+                                  .arg(banner->geometry().right())
+                                  .arg(banner->height());
+        QCOMPARE(banner->geometry().left(), inside.left());
+        QVERIFY2(banner->width() == inside.width(), qPrintable(where));
+        QVERIFY2(banner->height() > 0 && banner->height() <= PanelBanner::kMaxHeight,
+                 qPrintable(where));
+
+        // Its first and last columns are the art's own first and last.
+        const QImage shot = banner->grab().toImage();
+        const int y = shot.height() / 2;
+        const QColor left = shot.pixelColor(0, y);
+        const QColor right = shot.pixelColor(shot.width() - 1, y);
+        const QColor artLeft = art.pixelColor(0, art.height() / 2);
+        const QColor artRight = art.pixelColor(art.width() - 1, art.height() / 2);
+        QVERIFY2(bannerNear(left, artLeft), qPrintable(where + QStringLiteral(": left %1 vs art %2")
+                                                             .arg(bannerRgb(left), bannerRgb(artLeft))));
+        QVERIFY2(bannerNear(right, artRight),
+                 qPrintable(where + QStringLiteral(": right %1 vs art %2")
+                                        .arg(bannerRgb(right), bannerRgb(artRight))));
+    }
+}
+
+void StudioGroupRow::aClickFoldsTheBannerToOneLineOfTheAppNameAndBack()
+{
+    // JAN-1000, Jan, 23 Dec: "when it is clicked, it toggles to a single line
+    // of the same backround colour... but with the app name as left justified
+    // text".
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    PanelBanner *banner = theBanner(w);
+    QVERIFY(banner);
+    QDockWidget *dock = bannerDock(w, banner);
+    QVERIFY(dock);
+    w.resizeDocks({dock}, {300}, Qt::Horizontal);
+    QApplication::processEvents();
+    QWidget *body = dock->widget();
+    const int floor = body->minimumSizeHint().width();
+    const int expanded = banner->height();
+    const QImage art = banner->art().toImage();
+
+    QCOMPARE(banner->cursor().shape(), Qt::PointingHandCursor);
+    QCOMPARE(banner->toolTip(), QStringLiteral("Click to shrink banner"));
+    QCOMPARE(banner->accessibleName(), App::Build::displayName());
+
+    QTest::mouseClick(banner, Qt::LeftButton, {}, banner->rect().center());
+    QApplication::processEvents();
+    QVERIFY(banner->isCollapsed());
+    QCOMPARE(banner->toolTip(), QStringLiteral("Click to show banner"));
+    QCOMPARE(banner->accessibleName(), App::Build::displayName());
+
+    // One line of text high.
+    const QFontMetrics fm = banner->fontMetrics();
+    const QString heights = QStringLiteral("folded %1, line %2, expanded %3")
+                                .arg(banner->height())
+                                .arg(fm.height())
+                                .arg(expanded);
+    QVERIFY2(banner->height() >= fm.height() && banner->height() < 2 * fm.height(),
+             qPrintable(heights));
+    QVERIFY2(banner->height() < expanded, qPrintable(heights));
+    QCOMPARE(banner->width(), body->contentsRect()
+                                  .marginsRemoved(body->layout()->contentsMargins())
+                                  .width());
+    QCOMPARE(body->minimumSizeHint().width(), floor);
+
+    // The strip is the art's background — its top row, sampled — at both ends,
+    // and the name is written on it from the left.
+    const QImage shot = banner->grab().toImage();
+    const int y = shot.height() / 2;
+    const QColor stripLeft = shot.pixelColor(1, y);
+    const QColor stripRight = shot.pixelColor(shot.width() - 2, y);
+    const QColor bgLeft = art.pixelColor(0, 0);
+    const QColor bgRight = art.pixelColor(art.width() - 1, 0);
+    QVERIFY2(bannerNear(stripLeft, bgLeft),
+             qPrintable(QStringLiteral("strip left %1 vs art %2").arg(bannerRgb(stripLeft), bannerRgb(bgLeft))));
+    QVERIFY2(bannerNear(stripRight, bgRight),
+             qPrintable(QStringLiteral("strip right %1 vs art %2").arg(bannerRgb(stripRight), bannerRgb(bgRight))));
+
+    int firstInk = -1;
+    for (int x = 0; x < shot.width() && firstInk < 0; ++x)
+        for (int yy = 0; yy < shot.height(); ++yy)
+            if (bannerNear(shot.pixelColor(x, yy), banner->stripTextColor(), 40)) {
+                firstInk = x;
+                break;
+            }
+    QVERIFY2(firstInk > 0 && firstInk < 3 * fm.averageCharWidth(),
+             qPrintable(QStringLiteral("the name's first ink is at x=%1").arg(firstInk)));
+    // Readable: the name stands well apart from the strip under it.
+    const QColor ink = banner->stripTextColor();
+    QVERIFY(qAbs(qGray(ink.rgb()) - qGray(bgLeft.rgb())) > 100);
+
+    // A second click brings the banner back.
+    QTest::mouseClick(banner, Qt::LeftButton, {}, banner->rect().center());
+    QApplication::processEvents();
+    QVERIFY(!banner->isCollapsed());
+    QCOMPARE(banner->height(), expanded);
+
+    // And the keyboard does the same, when it has focus.
+    banner->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(banner, Qt::Key_Space);
+    QVERIFY(banner->isCollapsed());
+    QTest::keyClick(banner, Qt::Key_Return);
+    QVERIFY(!banner->isCollapsed());
+}
+
+void StudioGroupRow::theFoldedBannerIsRememberedAcrossARestart()
+{
+    // JAN-1000: folded stays folded next time; a first start is expanded.
+    {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        PanelBanner *banner = theBanner(w);
+        QVERIFY(banner);
+        QVERIFY(!banner->isCollapsed());
+        QTest::mouseClick(banner, Qt::LeftButton, {}, banner->rect().center());
+        QVERIFY(banner->isCollapsed());
+    }
+    {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QApplication::processEvents();
+        PanelBanner *banner = theBanner(w);
+        QVERIFY(banner);
+        QVERIFY(banner->isCollapsed());
+        QVERIFY(banner->height() < 2 * banner->fontMetrics().height());
+        QTest::mouseClick(banner, Qt::LeftButton, {}, banner->rect().center());
+    }
+    MainWindow w;
+    PanelBanner *banner = theBanner(w);
+    QVERIFY(banner);
+    QVERIFY(!banner->isCollapsed());
 }
 
 #include "shell-studio.moc"
