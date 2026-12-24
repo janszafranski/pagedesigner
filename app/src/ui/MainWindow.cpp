@@ -73,7 +73,9 @@
 #include <QStandardPaths>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QShowEvent>
 #include <QTabWidget>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -2751,9 +2753,11 @@ void MainWindow::buildStudio()
         // mouse no longer can.
         dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
 
-        auto *tabs = new QTabWidget(dock);
-        tabs->setTabPosition(QTabWidget::North);
-        tabs->setDocumentMode(true);
+        // The panels as tabs down the group's outer edge, like the side of a
+        // book (JAN-1010); StudioTabs says why, and StudioDock keeps the edge
+        // on the outside when `<` or `>` moves the group across.
+        auto *tabs = new StudioTabs(dock);
+        tabs->setOuterEdge(group.side);
 
         for (const QString &name : group.tabs) {
             const UiSpec::Panel *panel = UiSpec::panel(name);
@@ -2950,12 +2954,10 @@ void MainWindow::buildStudio()
             scroll->setWidget(built);
             scroll->setWidgetResizable(true);
             scroll->setFrameShape(QFrame::NoFrame);
+            // A label and no icon: the edge tabs are words, as in Jan's PagePlus
+            // picture, and an icon in each would make a six-tab group 130px
+            // taller than its column can give it (JAN-1010).
             const int index = tabs->addTab(scroll, name);
-            if (panel && !panel->tabIcon.isEmpty()) {
-                const QIcon icon = Icons::tabIcon(panel->tabIcon);
-                if (!icon.isNull())
-                    tabs->setTabIcon(index, icon);
-            }
             m_panels.insert(panel ? panel->id : name.toLower(), built);
             // The scroll area is what the tab strip holds, so it is the page
             // View ▸ Studio takes away and puts back.
@@ -3050,6 +3052,20 @@ void MainWindow::buildStudio()
     StudioDock::enableSeparatorResize(this);
 
     buildBottomDock();
+}
+
+void MainWindow::fitStudioColumnsSoon()
+{
+    QTimer::singleShot(0, this, [this] { StudioDock::fitColumns(this, m_studioDocks); });
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    if (!event->spontaneous() && !m_studioFitted) {
+        m_studioFitted = true;
+        fitStudioColumnsSoon();
+    }
 }
 
 StudioDock *MainWindow::studioDock(const QString &group) const
@@ -3867,7 +3883,8 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
         // nobody could learn.
         const int where = qMin(site.index, site.tabs->count());
         const int index = site.tabs->insertTab(where, site.page, site.name);
-        if (!site.icon.isEmpty()) {
+        // The Studio's edge tabs are labels only (JAN-1010, `buildStudio()`).
+        if (!site.icon.isEmpty() && !qobject_cast<StudioTabs *>(site.tabs)) {
             const QIcon icon = Icons::tabIcon(site.icon);
             if (!icon.isNull())
                 site.tabs->setTabIcon(index, icon);
@@ -3880,9 +3897,10 @@ void MainWindow::setPanelVisible(const QString &id, bool on)
     } else if (!on && at >= 0) {
         site.tabs->removeTab(at);
     }
-    // The group's header names the panels it holds, so taking one away or
-    // putting it back renames the section (JAN-453). This is the only thing
-    // that adds or removes a tab, and QTabBar has no signal for it.
+    // The group's header follows what it holds — the group's word, or
+    // "Empty" once the last panel is gone (JAN-1010) — so taking one away or
+    // putting it back is told to it. This is the only thing that adds or
+    // removes a tab, and QTabBar has no signal for it.
     if (QDockWidget *dock = dockHolding(site.tabs)) {
         for (StudioDock *group : m_studioDocks) {
             if (group->dockWidget() == dock)

@@ -1175,6 +1175,9 @@ void MainWindow::applyWorkspaceLayout(const QString &name)
             restoreState(layout.state);
         migrateDockAreas();
     }
+    // A preset or a saved layout brings back heights that may predate the
+    // edge tabs (JAN-1010).
+    fitStudioColumnsSoon();
 
     m_workspaceLayout = name;
     App::Session::setCurrentLayout(name);

@@ -38,6 +38,7 @@
 #include "app/Options.h"
 #include "app/SuiteTheme.h"
 #include "ui/MainWindow.h"
+#include "ui/StudioDock.h"
 #include "ui/ModernStyle.h"
 
 #include <QAction>
@@ -65,6 +66,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
+#include <QScopeGuard>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -279,6 +281,8 @@ private slots:
     void iconsAlreadyOnTheWindowFollowALightDarkSwitch();
     void aSwitchedWindowLooksLikeOneOpenedInThatMode_data();
     void aSwitchedWindowLooksLikeOneOpenedInThatMode();
+    void theStudioTabsAreBookTabsInEitherMode_data();
+    void theStudioTabsAreBookTabsInEitherMode();
     void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
     void anOlderPreferenceDoesNotDragTheCollection();
 
@@ -3464,6 +3468,152 @@ void TestTheme::aSwitchedWindowLooksLikeOneOpenedInThatMode()
              qPrintable(QStringLiteral("%1 widgets differ from a window opened in the mode:\n%2")
                             .arg(wrong.size())
                             .arg(wrong.mid(0, 40).join(QLatin1Char('\n')))));
+}
+
+namespace {
+
+/** How many pixels of @a r in @a shot are not @a ground — a label's ink — and
+ *  the box they fill. */
+QPair<int, QRect> inkOf(const QImage &shot, const QRect &r, QRgb ground)
+{
+    int count = 0;
+    QRect box;
+    for (int y = r.top(); y <= r.bottom(); ++y) {
+        for (int x = r.left(); x <= r.right(); ++x) {
+            const QRgb px = shot.pixel(x, y);
+            const int d = qAbs(qRed(px) - qRed(ground)) + qAbs(qGreen(px) - qGreen(ground))
+                          + qAbs(qBlue(px) - qBlue(ground));
+            if (d > 96) {
+                ++count;
+                box |= QRect(x, y, 1, 1);
+            }
+        }
+    }
+    return {count, box};
+}
+
+} // namespace
+
+// JAN-1010, Jan: "a vertical row of tabs with each view a label on its tab
+// (bold label is selected tab)... like a book with tabbed pages". The geometry
+// is `tst_window`'s StudioGroupRow; this is the look, which is `app.qss`'s and
+// so can only be measured where the stylesheet is loaded — in Light, in Dark,
+// and in a window switched from one to the other (JAN-1003 b's case).
+void TestTheme::theStudioTabsAreBookTabsInEitherMode_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<int>("then");
+    QTest::newRow("light") << int(DesktopTheme::Mode::Light) << -1;
+    QTest::newRow("dark") << int(DesktopTheme::Mode::Dark) << -1;
+    QTest::newRow("dark, then light") << int(DesktopTheme::Mode::Dark)
+                                      << int(DesktopTheme::Mode::Light);
+    QTest::newRow("light, then dark") << int(DesktopTheme::Mode::Light)
+                                      << int(DesktopTheme::Mode::Dark);
+}
+
+void TestTheme::theStudioTabsAreBookTabsInEitherMode()
+{
+    QFETCH(int, mode);
+    QFETCH(int, then);
+    stage(QStringLiteral("scheme-dark.json"));
+    DesktopTheme::setMode(DesktopTheme::Mode(mode));
+    DesktopTheme::install();
+    const auto restore = qScopeGuard([] { DesktopTheme::setMode(DesktopTheme::Mode::Auto); });
+
+    MainWindow window;
+    window.resize(1440, 1400);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+    if (then >= 0) {
+        DesktopTheme::setMode(DesktopTheme::Mode(then));
+        for (int i = 0; i < 5; ++i)
+            qApp->processEvents();
+    }
+
+    const QList<StudioDock *> groups = window.studioDocks();
+    QVERIFY(!groups.isEmpty());
+    for (StudioDock *group : groups) {
+        const QString where = group->groupName();
+        StudioTabs *tabs = group->tabs();
+        QVERIFY2(tabs && tabs->count() >= 2, qPrintable(where));
+        QTabBar *bar = tabs->tabBar();
+        const bool left = tabs->tabPosition() == QTabWidget::West;
+
+        // The whole group as painted: the page and its column of tabs.
+        const QImage shot = tabs->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const QPoint at = bar->mapTo(tabs, QPoint(0, 0));
+        const auto inShot = [&](const QRect &r) { return r.translated(at); };
+        const QWidget *page = tabs->currentWidget();
+        const QRect pageRect(page->mapTo(tabs, QPoint(0, 0)), page->size());
+        const QRgb panel = Tokens::colour(QStringLiteral("surface-panel")).rgb() | 0xff000000u;
+
+        // --- every tab whole, at Jan's 1440px-tall screen: no scroll arrows,
+        // nothing clipped off the end of the column.
+        for (int i = 0; i < bar->count(); ++i)
+            QVERIFY2(bar->rect().contains(bar->tabRect(i)),
+                     qPrintable(QStringLiteral("%1 tab \"%2\" ends at %3 of a %4px column")
+                                    .arg(where, bar->tabText(i))
+                                    .arg(bar->tabRect(i).bottom())
+                                    .arg(bar->height())));
+
+        const int open = bar->currentIndex();
+        const int other = open == 0 ? 1 : 0;
+        const QRect openRect = inShot(bar->tabRect(open));
+        const QRect otherRect = inShot(bar->tabRect(other));
+        const QString said = QStringLiteral("%1 \"%2\"").arg(where, bar->tabText(open));
+        const auto name = [](QRgb c) { return QColor(c).name(); };
+
+        // --- attached: the column starts where the page stops, and the open
+        // tab's side against the page is the page's own colour — no line, no
+        // gap — down its whole length.
+        QCOMPARE(left ? openRect.right() + 1 : openRect.left(),
+                 left ? pageRect.left() : pageRect.right() + 1);
+        const int seam = left ? openRect.right() : openRect.left();
+        for (int y = openRect.top() + 2; y <= openRect.bottom() - 2; ++y)
+            QVERIFY2(shot.pixel(seam, y) == panel,
+                     qPrintable(QStringLiteral("%1: its page side at y=%2 is %3, the page is %4")
+                                    .arg(said)
+                                    .arg(y)
+                                    .arg(name(shot.pixel(seam, y)), name(panel))));
+        // A closed tab has its line there: it is a page behind, not this one.
+        const int closedSeam = left ? otherRect.right() : otherRect.left();
+        QVERIFY2(shot.pixel(closedSeam, otherRect.center().y()) != panel,
+                 qPrintable(QStringLiteral("%1: a closed tab is joined to the page too").arg(where)));
+        // And the open tab is filled with the page, a closed one is not.
+        const QPoint inside(left ? openRect.right() - 3 : openRect.left() + 3, openRect.top() + 3);
+        QCOMPARE(name(shot.pixel(inside)), name(panel));
+        const QPoint closedInside(left ? otherRect.right() - 3 : otherRect.left() + 3,
+                                  otherRect.top() + 3);
+        QVERIFY2(shot.pixel(closedInside) != panel,
+                 qPrintable(QStringLiteral("%1: a closed tab is the page's colour").arg(where)));
+
+        // --- the label runs along the tab, and the open one is bold: the same
+        // label has more ink open than closed.
+        // Inside the outline and clear of its rounded corners, so the line
+        // round the tab is not counted as ink — only the label is.
+        const int corner = Tokens::px(QStringLiteral("radius"), 6) + 2;
+        // Across, the tab's outer margin is inside its rect as well as the line.
+        const int across = Tokens::px(QStringLiteral("space-1"), 2) + 3;
+        const QRect label = openRect.adjusted(across, corner, -across, -corner);
+        const auto openInk = inkOf(shot, label, shot.pixel(inside));
+        QVERIFY2(openInk.second.height() > 2 * openInk.second.width(),
+                 qPrintable(QStringLiteral("%1: label ink %2x%3")
+                                .arg(said)
+                                .arg(openInk.second.width())
+                                .arg(openInk.second.height())));
+        bar->setCurrentIndex(other);
+        qApp->processEvents();
+        const QImage after = tabs->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        const auto closedInk = inkOf(after, label, after.pixel(inside));
+        bar->setCurrentIndex(open);
+        qApp->processEvents();
+        QVERIFY2(openInk.first > closedInk.first * 11 / 10,
+                 qPrintable(QStringLiteral("%1: %2px of ink open, %3 closed — not bold")
+                                .arg(said)
+                                .arg(openInk.first)
+                                .arg(closedInk.first)));
+    }
 }
 
 // JAN-309, and the half of JAN-256 this build was left out of. Jan sets the

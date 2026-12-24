@@ -631,7 +631,7 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
     {
         json::Value dock = json::Value::object();
         json::Value groups = json::Value::array();
-        // Group table: | Group | Default height | Tabs | Side |
+        // Group table: | Group | Default height | Tabs | Side | Title |
         //
         // The fourth column is JAN-509's, and it carries which dock area the
         // group comes up in. Three groups sharing the right-hand column was
@@ -655,6 +655,8 @@ json::Value buildUiSpec(const md::Doc& ui, const md::Doc& tokensDoc,
             g.set("tabs", std::move(tabs));
             const std::string side = stripEmphasis(t.cell(row, 3));
             g.set("side", json::Value::string(side.empty() ? "right" : side));
+            // The fifth is JAN-1010's: the one word the group's header reads.
+            g.set("title", json::Value::string(stripEmphasis(t.cell(row, 4))));
             groups.push(std::move(g));
         }
         dock.set("groups", std::move(groups));

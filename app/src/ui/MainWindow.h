@@ -200,6 +200,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    /** The first show is when the Studio's columns first have their real
+     *  height, so it is when `StudioDock::fitColumns()` can share them out. */
+    void showEvent(QShowEvent *event) override;
     /** The toolbar area's own right-click menu — Qt's, built from this
      *  window's toolbars and docks, and the fourteenth menu off §4's bar.
      *
@@ -738,6 +741,9 @@ public:
      *  the float button, and a test that clicks the wrong one proves nothing
      *  (JAN-333). */
     const QList<StudioDock *> &studioDocks() const { return m_studioDocks; }
+    /** `StudioDock::fitColumns()` on this window, after the layout has
+     *  settled — the next turn of the event loop. */
+    void fitStudioColumnsSoon();
     /** The group of that name, or null. */
     StudioDock *studioDock(const QString &group) const;
     /** The canvas and its two rulers as one widget — what §12.1's floats and
@@ -962,6 +968,7 @@ private:
     HowToPanel *m_howToPanel = nullptr;
     /** §12's Studio groups, in the order §11 lists them. */
     QList<StudioDock *> m_studioDocks;
+    bool m_studioFitted = false; // fitColumns() has had its first-show run
     /** The autosave timer, and the key this window's recovery copy is kept
      *  under — stable for the life of the window, so two unsaved
      *  publications cannot overwrite one another's copy. */

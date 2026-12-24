@@ -10863,17 +10863,18 @@
     "groups": [
       {
         "group": "Group 1",
-        "defaultHeight": "212px",
+        "defaultHeight": "210px",
         "tabs": [
           "Pages",
           "Layers",
           "Preflight"
         ],
-        "side": "right"
+        "side": "right",
+        "title": "Document"
       },
       {
         "group": "Group 2",
-        "defaultHeight": "232px",
+        "defaultHeight": "440px",
         "tabs": [
           "Character",
           "Paragraph",
@@ -10882,11 +10883,12 @@
           "Transform",
           "Align"
         ],
-        "side": "right"
+        "side": "right",
+        "title": "Format"
       },
       {
         "group": "Group 3",
-        "defaultHeight": "flex, min 180px",
+        "defaultHeight": "flex, min 440px",
         "tabs": [
           "Colour",
           "Swatches",
@@ -10895,7 +10897,8 @@
           "Styles",
           "Schemes"
         ],
-        "side": "right"
+        "side": "right",
+        "title": "Appearance"
       },
       {
         "group": "Group 4",
@@ -10905,7 +10908,8 @@
           "Gallery",
           "How To"
         ],
-        "side": "left"
+        "side": "left",
+        "title": "Library"
       }
     ],
     "bottom": [
@@ -10941,7 +10945,7 @@
       {
         "name": "Pages",
         "id": "pages",
-        "placement": "group 1, 212px",
+        "placement": "group 1, 210px",
         "tabIcon": "panel-pages",
         "controls": [
           {
@@ -11049,7 +11053,7 @@
       {
         "name": "Layers",
         "id": "layers",
-        "placement": "group 1, 212px",
+        "placement": "group 1, 210px",
         "tabIcon": "panel-layers",
         "controls": [
           {
@@ -11143,7 +11147,7 @@
       {
         "name": "Preflight",
         "id": "preflight",
-        "placement": "group 1, 212px",
+        "placement": "group 1, 210px",
         "tabIcon": "panel-preflight",
         "controls": [
           {
@@ -11210,7 +11214,7 @@
       {
         "name": "Character",
         "id": "character",
-        "placement": "group 2, 232px",
+        "placement": "group 2, 440px",
         "tabIcon": "panel-character",
         "controls": [
           {
@@ -11339,7 +11343,7 @@
       {
         "name": "Paragraph",
         "id": "paragraph",
-        "placement": "group 2, 232px",
+        "placement": "group 2, 440px",
         "tabIcon": "panel-paragraph",
         "controls": [
           {
@@ -11510,7 +11514,7 @@
       {
         "name": "Text Styles",
         "id": "text-styles",
-        "placement": "group 2, 232px",
+        "placement": "group 2, 440px",
         "tabIcon": "panel-text-styles",
         "controls": [
           {
@@ -11618,7 +11622,7 @@
       {
         "name": "Fonts",
         "id": "fonts",
-        "placement": "group 2, 232px",
+        "placement": "group 2, 440px",
         "tabIcon": "panel-fonts",
         "controls": [
           {
@@ -11695,7 +11699,7 @@
       {
         "name": "Transform",
         "id": "transform",
-        "placement": "group 2, 232px",
+        "placement": "group 2, 440px",
         "tabIcon": "panel-transform",
         "controls": [
           {
@@ -11784,7 +11788,7 @@
       {
         "name": "Align",
         "id": "align",
-        "placement": "group 2, 232px",
+        "placement": "group 2, 440px",
         "tabIcon": "panel-align",
         "controls": [
           {

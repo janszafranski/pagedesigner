@@ -216,6 +216,7 @@ bool load(QString *error)
         g.side = o.value(QStringLiteral("side")).toString() == QLatin1String("left")
                      ? Qt::LeftDockWidgetArea
                      : Qt::RightDockWidgetArea;
+        g.title = o.value(QStringLiteral("title")).toString();
         g_dockGroups.append(g);
     }
 

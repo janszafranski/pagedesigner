@@ -409,7 +409,10 @@ int main(int argc, char *argv[])
             QTextStream(stderr) << "could not make " << dir.path() << '\n';
             return 1;
         }
-        window->resize(1440, 900);
+        // Jan's screen height, not 900: the Studio's tabs stand down each
+        // group's edge (JAN-1010) and a group squeezed into a short window
+        // scrolls them, which is not the window he sees.
+        window->resize(1440, 1400);
         if (Doc::Publication *p =
                 Asset::createFromTemplate(QStringLiteral("poster-event"), QString(), window))
             window->adoptForScreenshot(p);

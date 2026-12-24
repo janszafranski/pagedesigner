@@ -3,6 +3,7 @@
 #include "IconLoader.h"
 #include "app/Build.h"
 #include "Tokens.h"
+#include "UiSpec.h"
 
 #include <QDockWidget>
 #include <QEvent>
@@ -64,15 +65,6 @@ QString join()
     return QStringLiteral(" · ");
 }
 
-/** How many items the title bar's layout has gaps between: the label, the
- *  stretch, and the three buttons. Spelled out because `headerRoom()` has to
- *  subtract them before the label has been laid out even once. Three since
- *  JAN-983 took the collapse chevron off: a count left at four would budget the
- *  header one button's width less than it has, and a panel name that fits
- *  would be cut to `+n`. */
-constexpr int kHeaderGaps = 4;
-constexpr int kHeaderButtons = 3;
-
 /** §12.1's floor for a float: small enough to park a tool column in a corner,
  *  big enough that the title bar is not the whole panel. */
 constexpr int kFloatMinWidth = 180;
@@ -107,6 +99,66 @@ QLabel *headerTitle(const QString &text, QWidget *parent)
     title->setFont(bold);
     return title;
 }
+
+/** StudioTabs' bar: every tab as long as its label is in bold.
+ *
+ *  The bold is the stylesheet's, on the current tab only, and Qt sizes a tab
+ *  from the bar's own font — so without this the current tab's name would be
+ *  a few pixels longer than the tab it is drawn in and lose its last letter,
+ *  and each tab would grow and shrink as the selection moved past it. Sized
+ *  for bold whichever is current, the column stands still and no name is cut. */
+class StudioTabBar : public QTabBar
+{
+public:
+    explicit StudioTabBar(QWidget *parent)
+        : QTabBar(parent)
+    {
+        setProperty("studioTabs", true);
+        setElideMode(Qt::ElideNone); // a whole label or the scroll arrows, never "Transp…"
+        setExpanding(false);         // tabs as long as their labels, from the top
+        setDrawBase(false);
+        setUsesScrollButtons(true);  // only when the group is too short for them all
+    }
+
+protected:
+    bool vertical() const
+    {
+        return shape() == RoundedWest || shape() == RoundedEast || shape() == TriangularWest
+               || shape() == TriangularEast;
+    }
+
+    /** Up and Down walk a column. QTabBar answers only Left and Right, which
+     *  on a strip standing on its end point nowhere a person would guess. */
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (vertical() && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) {
+            QKeyEvent across(e->type(),
+                             e->key() == Qt::Key_Up ? Qt::Key_Left : Qt::Key_Right,
+                             e->modifiers());
+            QTabBar::keyPressEvent(&across);
+            e->setAccepted(across.isAccepted());
+            return;
+        }
+        QTabBar::keyPressEvent(e);
+    }
+
+    QSize tabSizeHint(int index) const override
+    {
+        QSize size = QTabBar::tabSizeHint(index);
+        QFont bold = font();
+        bold.setBold(true);
+        const QString text = tabText(index);
+        const int extra = QFontMetrics(bold).horizontalAdvance(text)
+                          - fontMetrics().horizontalAdvance(text);
+        if (extra <= 0)
+            return size;
+        if (vertical())
+            size.rheight() += extra;
+        else
+            size.rwidth() += extra;
+        return size;
+    }
+};
 
 /** The gap between two docked Studio groups in one column, as a handle.
  *  `StudioDock::enableSeparatorResize()` says why this exists. */
@@ -224,6 +276,25 @@ private:
 };
 
 } // namespace
+
+// =============================================================== StudioTabs ===
+
+StudioTabs::StudioTabs(QWidget *parent)
+    : QTabWidget(parent)
+{
+    setTabBar(new StudioTabBar(this));
+    setProperty("studioTabs", true);
+    // The column the tabs stand in is painted by `app.qss`, which a plain
+    // QTabWidget in document mode would leave to whatever is behind it.
+    setAttribute(Qt::WA_StyledBackground, true);
+    setDocumentMode(true);
+    setOuterEdge(Qt::RightDockWidgetArea);
+}
+
+void StudioTabs::setOuterEdge(Qt::DockWidgetArea side)
+{
+    setTabPosition(side == Qt::LeftDockWidgetArea ? QTabWidget::West : QTabWidget::East);
+}
 
 // ============================================================== PanelBanner ===
 
@@ -620,6 +691,12 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     , m_floatHost(floatHost)
     , m_name(dock->windowTitle())
 {
+    for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
+        if (g.group == m_name) {
+            m_word = g.title;
+            m_specified = g.tabs;
+        }
+    }
     m_titleBar = new QWidget(m_dock);
     m_titleBar->setObjectName(QStringLiteral("dockTitle:%1").arg(m_name));
     // The name carries the group so the test can reach one bar; the paint comes
@@ -633,15 +710,14 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     h->setSpacing(tk("space-1", 2));
     // Built with no text: §11.1's group number is the identity above, not
     // something to read, and `refreshHeaderName()` at the end of this
-    // constructor puts the panels' own names there instead (JAN-453).
+    // constructor puts §11.1's one-word Title there instead (JAN-1010).
     m_title = headerTitle(QString(), m_titleBar);
     h->addWidget(m_title);
     h->addStretch(1);
     // The group with the app's banner shows no name above it (JAN-1003 c,
     // Jan: remove the title above the banner). The banner says which app this
-    // is and the tabs under it say which panels; a third line naming the tabs
-    // again was the text sitting on top of the banner. The label stays, hidden,
-    // so the tooltip and Qt's own dock menu still name the group.
+    // is and the tabs beside it say which panels. The label stays, hidden, so
+    // the tooltip and Qt's own dock menu still name the group.
     if (m_dock->widget() && m_dock->widget()->findChild<PanelBanner *>())
         m_title->hide();
 
@@ -679,14 +755,12 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
 
     m_dock->setTitleBarWidget(m_titleBar);
 
-    // The header names the panels, so it has to be told when the bar gets wider
-    // or narrower — one more name may now fit, or one fewer.
-    m_titleBar->installEventFilter(this);
     // A tab coming or going is not a signal QTabBar emits, so the two it does
     // emit are taken where they help — a reorder, and the current tab moving
     // because one before it was removed — and `MainWindow::setPanelVisible()`,
     // which is the only thing that adds or removes one, calls the refresh
-    // itself. Between them nothing changes the strip unseen.
+    // itself. Between them nothing changes the strip unseen, and an emptied
+    // group says "Empty" rather than keeping the word.
     if (QTabBar *bar = strip()) {
         connect(bar, &QTabBar::tabMoved, this, &StudioDock::refreshHeaderName);
         connect(bar, &QTabBar::currentChanged, this, &StudioDock::refreshHeaderName);
@@ -700,9 +774,35 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     // on the left (JAN-504's "the side survives a relaunch"). `eventFilter()`
     // says why the dock's own move is watched as well.
     m_dock->installEventFilter(this);
-    connect(m_dock, &QDockWidget::dockLocationChanged, this,
-            [this] { applySideButton(); });
+    connect(m_dock, &QDockWidget::dockLocationChanged, this, [this] {
+        applySideButton();
+        applyTabEdge();
+    });
     applySideButton();
+    applyTabEdge();
+}
+
+StudioTabs *StudioDock::tabs() const
+{
+    // The dock holds `#dockGroup`, the wrapper JAN-270's hairline is painted
+    // on, and the tabs are inside that — so this is a search rather than a
+    // cast. A floating group's tabs have gone out of the dock with its body,
+    // which is why they are looked up each time instead of being kept.
+    QWidget *body = m_dock->widget();
+    if (!body)
+        return nullptr;
+    if (auto *tabs = qobject_cast<StudioTabs *>(body))
+        return tabs;
+    return body->findChild<StudioTabs *>();
+}
+
+void StudioDock::applyTabEdge()
+{
+    // A float is in no column, so its tabs stay on the edge they had.
+    const Qt::DockWidgetArea area = side();
+    StudioTabs *t = tabs();
+    if (t && (area == Qt::LeftDockWidgetArea || area == Qt::RightDockWidgetArea))
+        t->setOuterEdge(area);
 }
 
 QMainWindow *StudioDock::window() const
@@ -762,34 +862,8 @@ void StudioDock::applySideButton()
 
 QTabBar *StudioDock::strip() const
 {
-    // The dock holds `#dockGroup`, the wrapper JAN-270's hairline is painted
-    // on, and the strip is inside that — so this is a search rather than a
-    // cast. A floating group's strip has gone out of the dock with its body,
-    // which is why it is looked up each time instead of being kept.
-    QWidget *body = m_dock->widget();
-    if (!body)
-        return nullptr;
-    auto *tabs = qobject_cast<QTabWidget *>(body);
-    if (!tabs)
-        tabs = body->findChild<QTabWidget *>();
-    return tabs ? tabs->findChild<QTabBar *>() : nullptr;
-}
-
-int StudioDock::headerRoom() const
-{
-    const QMargins pad = m_titleBar->layout()->contentsMargins();
-    const int gaps = kHeaderGaps * m_titleBar->layout()->spacing();
-    const int buttons = kHeaderButtons * tk("btn-sm", 20);
-    // Until the dock layout has had its say the bar is still on Qt's default
-    // child geometry — 100px wide, which would fit one name and is not a
-    // measurement of anything. So the *specified* Studio stands in until the
-    // first real resize: §11.1's 272px, less JAN-270's hairline down each side
-    // of the group. `buildStudio()` resizes the docks to exactly that, so the
-    // header is right from the first paint rather than one resize later, and a
-    // test that never shows the window still sees a sensible one.
-    const int bar = m_laidOut ? m_titleBar->width()
-                              : tk("region-studio", 272) - 2 * groupEdge();
-    return bar - pad.left() - pad.right() - gaps - buttons;
+    StudioTabs *t = tabs();
+    return t ? t->tabBar() : nullptr;
 }
 
 QStringList StudioDock::panelNames() const
@@ -802,28 +876,24 @@ QStringList StudioDock::panelNames() const
     return names;
 }
 
-QString StudioDock::fitted(const QStringList &names, int room, const QFontMetrics &metrics)
+QString StudioDock::titleFor(const QString &word, const QStringList &specified,
+                             const QStringList &names)
 {
-    // Every panel closed out of this group. Saying so is honest; saying
-    // "Group 1" would be the placeholder back again.
+    // Every panel closed out of this group. Saying so is honest; the word
+    // would claim a section that is not there, and "Group 1" would be the
+    // placeholder back again.
     if (names.isEmpty())
-        return tr("No panels");
-
-    QString candidate;
-    for (int take = names.size(); take >= 1; --take) {
-        candidate = QStringList(names.mid(0, take)).join(join());
-        const int rest = names.size() - take;
-        if (rest > 0)
-            candidate += QStringLiteral(" +%1").arg(rest);
-        if (take == 1 || metrics.horizontalAdvance(candidate) <= room)
-            break;
+        return tr("Empty");
+    for (const QString &name : names) {
+        if (!specified.contains(name))
+            return names.first();
     }
-    return candidate;
+    return word.isEmpty() ? names.first() : word;
 }
 
 QString StudioDock::headerName() const
 {
-    return fitted(panelNames(), headerRoom(), m_title->fontMetrics());
+    return titleFor(m_word, m_specified, panelNames());
 }
 
 void StudioDock::refreshHeaderName()
@@ -835,8 +905,8 @@ void StudioDock::refreshHeaderName()
     if (isFloating())
         return;
     const QStringList names = panelNames();
-    const QString name = fitted(names, headerRoom(), m_title->fontMetrics());
-    // The whole list on hover, so a `+4` is never a dead end.
+    const QString name = titleFor(m_word, m_specified, names);
+    // What the word stands for, on hover.
     m_title->setToolTip(names.join(join()));
     if (m_title->text() == name)
         return;
@@ -857,12 +927,54 @@ void StudioDock::enableSeparatorResize(QMainWindow *window)
     new SeparatorDrag(window);
 }
 
+void StudioDock::fitColumns(QMainWindow *window, const QList<StudioDock *> &groups)
+{
+    if (!window)
+        return;
+    for (const Qt::DockWidgetArea area : {Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea}) {
+        QList<StudioDock *> column;
+        for (StudioDock *g : groups) {
+            if (!g->isFloating() && g->dockWidget()->isVisible() && g->side() == area && g->tabs())
+                column.append(g);
+        }
+        if (column.size() < 2)
+            continue;
+        QList<int> have;
+        QList<int> need;
+        int shortfall = 0;
+        int spare = 0;
+        for (StudioDock *g : column) {
+            const StudioTabs *tabs = g->tabs();
+            const int h = g->dockWidget()->height();
+            // What the group would be with its tab column whole: its height,
+            // less the length the column was given, plus the length its tabs
+            // take and a little air — Qt puts its scroll arrows up at an exact
+            // fit. Under `h` is room to spare; over it, short.
+            const int n = h - tabs->height() + tabs->tabBar()->sizeHint().height()
+                          + tk("space-2", 4);
+            have.append(h);
+            need.append(n);
+            shortfall += qMax(0, n - h);
+            spare += qMax(0, h - n);
+        }
+        if (shortfall == 0 || spare == 0)
+            continue;
+        const int moved = qMin(shortfall, spare);
+        QList<QDockWidget *> docks;
+        QList<int> heights;
+        for (int i = 0; i < column.size(); ++i) {
+            const int gap = need.at(i) - have.at(i);
+            const int delta = gap > 0 ? qRound(double(gap) * moved / shortfall)
+                                      : -qRound(double(-gap) * moved / spare);
+            docks.append(column.at(i)->dockWidget());
+            heights.append(have.at(i) + delta);
+        }
+        window->resizeDocks(docks, heights, Qt::Vertical);
+    }
+}
+
 bool StudioDock::eventFilter(QObject *watched, QEvent *e)
 {
-    if (watched == m_titleBar && e->type() == QEvent::Resize) {
-        m_laidOut = true;
-        refreshHeaderName();
-    }
     // The dock changing column moves it across the window, and a move is the
     // one notification a column change cannot happen without — which is why it
     // is watched here as well as `dockLocationChanged` being connected.
@@ -872,8 +984,10 @@ bool StudioDock::eventFilter(QObject *watched, QEvent *e)
     // is cheap to recompute and wrong is not survivable — a `<` on a group
     // already hard against the left edge is the only thing on this bar that
     // could lie about where a press would send it.
-    if (watched == m_dock && e->type() == QEvent::Move)
+    if (watched == m_dock && e->type() == QEvent::Move) {
         applySideButton();
+        applyTabEdge();
+    }
     return QObject::eventFilter(watched, e);
 }
 

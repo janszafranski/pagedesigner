@@ -18,10 +18,11 @@
 # `tst_window`'s HowToRow fails while a topic names something the window can
 # no longer stage.
 #
-# The offscreen screen is 1920x1200 (tools/howto-shots-screen.json) rather
+# The offscreen screen is 1920x1440 (tools/howto-shots-screen.json) rather
 # than Qt's default 800x600, which is shorter than the Text menu: a menu taller
 # than its screen wraps into a second column, and that is not the menu anybody
-# sees.
+# sees. 1440 tall since JAN-1010, which is Jan's screen and the height the
+# window is shot at, so a Studio group's edge tabs stand whole in the picture.
 #
 # The run is offscreen and in a throwaway HOME, so it never puts a window on
 # a screen anybody is looking at and never reads or writes anybody's settings:
