@@ -2926,9 +2926,6 @@ void MainWindow::buildStudio()
             scroll->setWidget(built);
             scroll->setWidgetResizable(true);
             scroll->setFrameShape(QFrame::NoFrame);
-            // A label and no icon: the edge tabs are words, as in Jan's PagePlus
-            // picture, and an icon in each would make a six-tab group 130px
-            // taller than its column can give it (JAN-1010).
             // What `app.qss` paints the panel's interior by (JAN-1012) — see
             // the `studioPanel` rule there. The attribute because a stylesheet
             // background on a plain QWidget subclass is only drawn with it:
@@ -2936,6 +2933,9 @@ void MainWindow::buildStudio()
             // this nothing paints in its place.
             scroll->setProperty("studioPanel", true);
             built->setAttribute(Qt::WA_StyledBackground, true);
+            // A label and no icon: the edge tabs are words, as in Jan's PagePlus
+            // picture, and an icon in each would make a six-tab group 130px
+            // taller than its column can give it (JAN-1010).
             const int index = tabs->addTab(scroll, name);
             m_panels.insert(panel ? panel->id : name.toLower(), built);
             // The scroll area is what the tab strip holds, so it is the page
