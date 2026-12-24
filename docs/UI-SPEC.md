@@ -1456,21 +1456,23 @@ dock without making it too wide for the canvas, and it is still true of the
 *right-hand* column: group 4's width comes off the canvas's left edge and none
 of groups 1–3 gets narrower for it.
 
-| Group | Default height | Tabs | Side |
-| --- | --- | --- | --- |
-| **Group 1** | 212px | Pages · Layers · Preflight | right |
-| **Group 2** | 232px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right |
-| **Group 3** | flex, min 180px | Colour · Swatches · Line · Transparency · Styles · Schemes | right |
-| **Group 4** | flex, min 180px | Assets · Gallery · How To | left |
+| Group | Default height | Tabs | Side | Title |
+| --- | --- | --- | --- | --- |
+| **Group 1** | 210px | Pages · Layers · Preflight | right | Document |
+| **Group 2** | 440px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right | Format |
+| **Group 3** | flex, min 440px | Colour · Swatches · Line · Transparency · Styles · Schemes | right | Appearance |
+| **Group 4** | flex, min 180px | Assets · Gallery · How To | left | Library |
 
 **Group 1, 2, 3 and 4 are how this document refers to them, not what they are
-called on screen.** A group's header names the panels it is holding — "Pages ·
-Layers · Preflight" — taken from its own tab strip and recomputed when that
-changes, so closing Preflight from View ▸ Studio drops it from the header and a
-group with nothing left in it reads "No panels". As many whole names as fit, in
-strip order, with `+n` for the rest; never a name cut mid-word. The numbers
-survive as the groups' identity, which is what the saved layouts of §12.5 and
-the object names are keyed on (JAN-453).
+called on screen.** A group's header is its **Title** — one word for what the
+group holds (JAN-1010, Jan: *"the titles should be one word only that captures
+what the contents/views have"*). It replaced JAN-453's list of the panels'
+names, "Character · Paragraph +4", which said again what the tabs under it
+already said. While every panel in the strip is one this row lists, the header
+is the Title; a strip holding anything else is named after its first panel, and
+an emptied one reads "Empty". Never a list and never a `+n`. The numbers survive
+as the groups' identity, which is what the saved layouts of §12.5 and the object
+names are keyed on (JAN-453).
 
 The **bottom dock** is 148px tall across the canvas width, collapsed to its
 12px grip by default:
@@ -1493,13 +1495,32 @@ the widest of them is what sets that column's width:
 
 ### 11.2 Tab strip
 
-- 28px tall, `--surface-sunken`. Tabs are icon-plus-label at 320px and
-  icon-only below 240px.
-- The current tab is `--surface-panel` with no bottom border, so it reads as
-  continuous with the body beneath it.
-- More tabs than fit: the strip scrolls horizontally with 12px chevrons. It
-  never wraps to two rows — a two-row tab strip in a 232px group leaves 180px
-  of body.
+- **A column down the group's outer edge, like the tabbed pages on the side
+  of a book** (JAN-1010, Jan: *"replace this scrolling list with a vertical row
+  of tabs with each view a label on its tab (bold label is selected tab)"*, the
+  PagePlus X9 edge tabs). The left column's tabs stand on its left edge and the
+  right column's on its right — the side away from the canvas — and a group
+  moved across by §12.4's `<` or `>` takes its tabs to the new outside edge.
+- Each tab is its label, running along the tab, whole: never elided. No icon —
+  the edge tabs are words, as in the PagePlus picture, and an icon on each made
+  a six-tab group 130px taller than its column could give it. Groups 1, 2 and
+  3 start at 210px, 440px and at least 440px so every tab stands whole on a
+  1440px-tall screen — the window shares the column out in proportion to
+  these, so group 3's floor has to be as real as group 2's height. Every tab is sized for its label in bold, so the column does
+  not shift as the current tab moves.
+- The column is `--surface-toolbar`, a closed tab `--surface-sunken`, and the
+  current tab is `--surface-panel` with no edge on the page side, so it is
+  joined to the body it opens. **The current tab's label is bold**; the others
+  are regular weight in `--text-muted`.
+- Up and Down (and Left and Right) move between tabs when the column has focus.
+- When the window first shows, and after a saved layout is restored, a group
+  too short for its tabs is given the shortfall by the groups in its column
+  that are taller than their own tabs need — never below their own tabs, and
+  nothing moves when every group already fits. A dragged separator is left
+  alone after that.
+- A group still too short — the column cannot hold every group's tabs — keeps
+  them at full length and scrolls the column with Qt's arrows at its ends,
+  rather than squeezing or clipping a label.
 - Middle-click a tab to close it; View ▸ Studio re-adds it.
 - Drag a tab out to float the panel, onto another group's strip to re-tab it,
   or onto the strip's left or right third to reorder.
@@ -1508,7 +1529,7 @@ the widest of them is what sets that column's width:
 
 Each panel's heading gives its group. Controls are in top-to-bottom order.
 
-#### Pages — group 1, 212px
+#### Pages — group 1, 210px
 
 A `compound`: two stacked `strip`s, masters above and pages below, split
 60/140 with a draggable divider (x9. 24).
@@ -1532,7 +1553,7 @@ Drag reorders pages. Ctrl-drag a master thumbnail onto a page assigns it
 (x9. 30). Shift-click selects a range of pages so Assign Master applies to all
 of them in one operation — X9's bulk master assignment.
 
-#### Layers — group 1, 212px
+#### Layers — group 1, 210px
 
 Per page, not per publication (x5. 55).
 
@@ -1549,7 +1570,7 @@ Per page, not per publication (x5. 55).
 | Edit All Layers | `tgl` | whether a selection may cross layers |
 | Layer Properties | `btn` | name, colour, opacity |
 
-#### Preflight — group 1, 212px
+#### Preflight — group 1, 210px
 
 The panel that opens automatically when a publish finds problems (x9. 112).
 
@@ -1567,7 +1588,7 @@ Every row is clickable through to the object it is about. A list of sentences
 is a report; a preflight check is a way of fixing things
 (`docs/CARRY-OVER.md` §2).
 
-#### Character — group 2, 232px
+#### Character — group 2, 440px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1588,7 +1609,7 @@ is a report; a preflight check is a way of fixing things
 | Underline Style | `drop` | None, Single, Double, Thick, Dotted, Dashed, Wavy |
 | No Break | `check` |  |
 
-#### Paragraph — group 2, 232px
+#### Paragraph — group 2, 440px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1623,7 +1644,7 @@ suppression of 'Space before' at start of text frame/column" (x9. 10): the
 suppression is PagePlus's default, so the box is the one that keeps the space,
 not the one that drops it.
 
-#### Text Styles — group 2, 232px
+#### Text Styles — group 2, 440px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1643,7 +1664,7 @@ not the one that drops it.
 Clear Formatting and Reapply Style are two buttons, not one, because they do
 different things and the guide spends a paragraph on the distinction.
 
-#### Fonts — group 2, 232px
+#### Fonts — group 2, 440px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1661,7 +1682,7 @@ Hovering a row previews that face **on the selected text on the page**, not in
 the panel. That is X9's behaviour and it is the reason the panel is worth
 having (x9. 60).
 
-#### Transform — group 2, 232px
+#### Transform — group 2, 440px
 
 | Control | Type | Values |
 | --- | --- | --- |
@@ -1677,7 +1698,7 @@ having (x9. 60).
 | Apply | `btn` | |
 | Reset | `btn` | |
 
-#### Align — group 2, 232px
+#### Align — group 2, 440px
 
 | Control | Type | Values |
 | --- | --- | --- |

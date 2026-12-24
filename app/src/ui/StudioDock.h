@@ -8,13 +8,46 @@
 #include <QRect>
 #include <QString>
 #include <QStringList>
+#include <QTabWidget>
 #include <QWidget>
 
 class QDockWidget;
-class QFontMetrics;
 class QMainWindow;
 class QTabBar;
 class QToolButton;
+
+/** A Studio group's panels as tabs standing down its outer edge, like the
+ *  tabbed pages on the side of a book (JAN-1010).
+ *
+ *  Jan: *"I still dont like the scrolling horizontal names of views these
+ *  sections use. I want you to replace this scrolling list with a vertical row
+ *  of tabs with each view a label on its tab (bold label is selected tab)...
+ *  like a book with tabbed pages"* — the PagePlus X9 edge tabs. A horizontal
+ *  strip across a 272px group holds three of six names; a column down the side
+ *  holds all six, whole, because a group is taller than it is wide.
+ *
+ *  It is a `QTabWidget` with the tabs on the West or East edge, so the label
+ *  runs along the tab the way Qt has always drawn a vertical tab, and every
+ *  caller that already speaks `QTabWidget` — View ▸ Studio's sites, How To's
+ *  context-follow, the How To shot rig — is unchanged. What is its own is the
+ *  bar: `app.qss` paints it from the `studioTabs` property (the current tab in
+ *  the body's colour, so it is joined to the page, and in bold), and
+ *  `StudioTabBar` sizes every tab for its label **in bold**, so selecting a tab
+ *  never cuts its name and the column does not shuffle when the bold moves.
+ *
+ *  A group too short for all its tabs keeps Qt's scroll arrows as the
+ *  fallback, at the ends of the column — a tab is never squeezed below its
+ *  whole label, and nothing is silently clipped. */
+class StudioTabs : public QTabWidget
+{
+    Q_OBJECT
+public:
+    explicit StudioTabs(QWidget *parent = nullptr);
+    /** Stand the tabs on the edge of the group away from the canvas — the
+     *  left edge in the left column, the right edge in the right one — the
+     *  side a book's tabs are on. */
+    void setOuterEdge(Qt::DockWidgetArea side);
+};
 
 /** A panel torn off its group — §12.1's **Floating** state.
  *
@@ -47,9 +80,9 @@ class FloatingPanel : public QWidget
 public:
     /** @a name is the group's identity — §11.1's "Group 1", which the object
      *  names below are keyed on. @a shown is what the title bar reads, which
-     *  for a torn-off group is the panels it is holding rather than the number
-     *  (JAN-453). They are separate arguments because one of them changes when
-     *  a panel is closed and the other must not. */
+     *  for a torn-off group is the group's one word rather than the number
+     *  (JAN-453, JAN-1010). They are separate arguments because one of them
+     *  is for people and the other for code. */
     FloatingPanel(const QString &name, const QString &shown, QWidget *body, QWidget *parent);
 
     /** The group this float came off, for addressing it — not its title. */
@@ -223,30 +256,30 @@ public:
      *  is **not** what the title bar reads: see `headerName()`. */
     QString groupName() const { return m_name; }
 
-    /** What the title bar says this group is: the panels it holds right now,
-     *  named by its own tab strip. §11.1 numbers the groups so that §11.3 can
-     *  refer to them, and a number is the wrong thing to put on screen — "Group
-     *  1" tells you nothing that the three tabs under it do not say better
-     *  (JAN-453).
-     *
-     *  Taken from the tab strip rather than written down anywhere, so a group
-     *  that gains or loses a panel renames itself: close Preflight from
-     *  View ▸ Studio and the header stops claiming it. */
+    /** What the title bar says this group is: one word for what it holds —
+     *  §11.1's Title, "Document", "Format", "Appearance", "Library" (JAN-1010).
+     *  §11.1 numbers the groups so that §11.3 can refer to them, and a number
+     *  is the wrong thing to put on screen (JAN-453); so, Jan found, is the
+     *  list of the panels' names that replaced it, which only said again what
+     *  the tabs beside it say. */
     QString headerName() const;
-    /** The group's panels, in strip order — what `headerName()` is made of. */
+    /** The group's panels, in strip order. */
     QStringList panelNames() const;
     /** The label the header name is written on. */
     QLabel *titleLabel() const { return m_title; }
+    /** The group's tabs. Null only while the body is out in a float. */
+    StudioTabs *tabs() const;
 
-    /** As many of @a names as fit @a room, joined, with `+n` for the rest.
+    /** The header for a strip holding @a names, in a group §11.1 calls
+     *  @a word and specifies as holding @a specified.
      *
-     *  Whole names only: a header elided mid-word reads as a bug, and a 272px
-     *  Studio cannot hold six panel names however they are cut (JAN-463 is the
-     *  same rule one level down). At least one name always comes back, even
-     *  when it overruns on its own — a nameless group is worse than a tight
-     *  one. Exposed for the test, which has no other way to pin the arithmetic
-     *  at a width it chooses. */
-    static QString fitted(const QStringList &names, int room, const QFontMetrics &metrics);
+     *  @a word while every panel is one of the group's own — closing one from
+     *  View ▸ Studio does not change what the group is. A panel from anywhere
+     *  else makes it a different group, and then it is named after its first
+     *  panel: still one name, never a list. "Empty" for an emptied strip.
+     *  Static for the test, which pins the rule without building a window. */
+    static QString titleFor(const QString &word, const QStringList &specified,
+                            const QStringList &names);
 
     /** Make the gap between two Studio groups stacked in one column of
      *  @a window a handle that resizes them (JAN-983, Jan's PAGE-4).
@@ -261,8 +294,24 @@ public:
      *  Installed once, by `MainWindow::buildStudio()`. */
     static void enableSeparatorResize(QMainWindow *window);
 
-    /** Recompute `headerName()` onto the label. Called when the strip changes
-     *  and when the bar is resized; cheap, and a no-op when nothing moved. */
+    /** Share each Studio column out so every group's tabs stand whole, where
+     *  the column has the room (JAN-1010).
+     *
+     *  A group too short for its column of tabs takes the shortfall from the
+     *  groups above and below it that are taller than their own tabs need, in
+     *  proportion to what each can spare — never below its own tabs, and not
+     *  at all when nothing is short, so a layout that already fits is left
+     *  exactly as it was. When the column cannot hold every group's tabs the
+     *  short ones get what there is and scroll for the rest.
+     *
+     *  Run once the window has its real size — the column is first split at
+     *  construction, before it has one — and after a saved layout is
+     *  restored, which brings back heights chosen for the old horizontal
+     *  strip. Not on every resize: a separator somebody dragged is theirs. */
+    static void fitColumns(QMainWindow *window, const QList<StudioDock *> &groups);
+
+    /** Recompute `headerName()` onto the label. Called when the strip changes;
+     *  cheap, and a no-op when nothing moved. */
     void refreshHeaderName();
 
     /** §12.1: take the group's body out of the dock and float it over the page,
@@ -300,8 +349,7 @@ Q_SIGNALS:
     void sideChanged(Qt::DockWidgetArea area);
 
 protected:
-    /** Watches the title bar for a resize: a wider bar fits one more panel name
-     *  in the header, a narrower one fits one fewer. */
+    /** Watches the dock move, which is how a column change is seen. */
     bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
@@ -310,24 +358,22 @@ private:
      *  arrives from a restored layout rather than from the button still leaves
      *  the glyph telling the truth. */
     void applySideButton();
+    /** Stand the tabs on the outer edge of whichever column the group is in. */
+    void applyTabEdge();
     /** The window the dock is in — `addDockWidget()`'s owner. A `QDockWidget`
      *  that has been added to one is a child of it. */
     QMainWindow *window() const;
-    /** The group's own tab strip, which is the source of `headerName()`. */
+    /** The group's own tab strip, which `panelNames()` reads. */
     QTabBar *strip() const;
-    /** The width the title label has to write in: the bar, less the margins,
-     *  the gaps and the four buttons that must never be squeezed out. */
-    int headerRoom() const;
 
     QDockWidget *m_dock = nullptr;
     QWidget *m_floatHost = nullptr;
     QString m_name;
+    QString m_word;            // §11.1's Title for this group
+    QStringList m_specified;   // §11.1's Tabs for this group
     QWidget *m_titleBar = nullptr;
     QLabel *m_title = nullptr;
     QToolButton *m_sideButton = nullptr;
     QToolButton *m_floatButton = nullptr;
     FloatingPanel *m_float = nullptr;
-    // Whether the title bar has been given a width by the dock layout yet.
-    // `headerRoom()` says why a false here is not the same as 100px.
-    bool m_laidOut = false;
 };

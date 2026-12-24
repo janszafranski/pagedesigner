@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QTabBar>
+
 namespace {
 
 /** A Studio group's tab strip.
@@ -950,7 +952,9 @@ class StudioGroupRow : public WindowTest
 private Q_SLOTS:
     void aStudioGroupHasAnEdgeAndAnInWindowFloat();
     void theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn();
-    void aStudioGroupIsNamedAfterThePanelsItHolds();
+    void aStudioGroupIsTitledWithOneWord();
+    void theTabsStandDownTheOuterEdgeOfEachGroup();
+    void aGroupTooShortForItsTabsIsGivenRoomByItsNeighbour();
     void aSectionIsResizedByItsSeparatorAndHasNoChevron();
     void theBannerSitsOverTheLeftTabBarWithoutWideningIt();
     void theBannerFillsItsColumnEdgeToEdge();
@@ -958,7 +962,7 @@ private Q_SLOTS:
     void theFoldedBannerIsRememberedAcrossARestart();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(StudioGroupRow, "shell-studio/StudioGroupRow", 240, 8);
+PAGEDESIGNER_WINDOW_ROW_GROUP(StudioGroupRow, "shell-studio/StudioGroupRow", 240, 10);
 
 void StudioGroupRow::aStudioGroupHasAnEdgeAndAnInWindowFloat()
 {
@@ -1198,111 +1202,72 @@ void StudioGroupRow::theTearOffIsGoneAndAButtonMovesABlockToTheOtherColumn()
         QVERIFY(!group->dockWidget()->isWindow());
 }
 
-void StudioGroupRow::aStudioGroupIsNamedAfterThePanelsItHolds()
+void StudioGroupRow::aStudioGroupIsTitledWithOneWord()
 {
-    // JAN-453. The three group headers read "Group 1", "Group 2" and "Group 3"
-    // over tab rows that were correctly named, so the tabs knew what they were
-    // and the groups did not. §11.1's numbers are the groups' *identity* — what
-    // the object names and §12.5's saved layouts are keyed on — and the header
-    // is the panels it holds, read off its own strip so a panel coming or going
-    // renames the section instead of leaving it stale.
+    // JAN-1010, Jan: *"the names/titles of each section in the tabs is too
+    // long and repetitive … the titles should be one word only that captures
+    // what the contents/views have."* The header used to be JAN-453's list of
+    // the panels — "Character · Paragraph +4" — which said again what the tabs
+    // beside it say. It is §11.1's Title now: one word, never a list or a `+n`.
     MainWindow w;
-    w.resize(1200, 800);
+    w.resize(1440, 900);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
-    // --- the arithmetic, pinned at a width of the test's own choosing. The
-    // numbers below are font-independent: a width of 0 can fit nothing and
-    // QWIDGETSIZE_MAX fits everything.
-    const QStringList three{QStringLiteral("Pages"), QStringLiteral("Layers"),
-                            QStringLiteral("Preflight")};
-    const QFontMetrics fm(w.font());
-    QCOMPARE(StudioDock::fitted(three, QWIDGETSIZE_MAX, fm),
-             QStringLiteral("Pages · Layers · Preflight"));
-    // No room at all still names one panel: a nameless group is worse than a
-    // tight one, and it is never cut mid-word to get there.
-    QCOMPARE(StudioDock::fitted(three, 0, fm), QStringLiteral("Pages +2"));
-    QCOMPARE(StudioDock::fitted(QStringList{QStringLiteral("Colour")}, 0, fm),
-             QStringLiteral("Colour"));
-    // An emptied group says so rather than falling back on the number.
-    QCOMPARE(StudioDock::fitted(QStringList(), QWIDGETSIZE_MAX, fm),
-             QStringLiteral("No panels"));
-    // Whole names only, and the count accounts for every one left out. The room
-    // asked for is exactly what the two-name form needs, `+1` included — the
-    // suffix is part of what has to fit, not an extra allowed to overrun.
-    const QString tight = StudioDock::fitted(
-        three, fm.horizontalAdvance(QStringLiteral("Pages · Layers +1")), fm);
-    QCOMPARE(tight, QStringLiteral("Pages · Layers +1"));
+    // --- the rule, pinned without a window.
+    const QStringList doc{QStringLiteral("Pages"), QStringLiteral("Layers"),
+                          QStringLiteral("Preflight")};
+    QCOMPARE(StudioDock::titleFor(QStringLiteral("Document"), doc, doc),
+             QStringLiteral("Document"));
+    // Closing one of its own panels does not change what the group is.
+    QCOMPARE(StudioDock::titleFor(QStringLiteral("Document"), doc, doc.mid(0, 2)),
+             QStringLiteral("Document"));
+    // A panel from another group makes it another group: named after its
+    // first panel — one name, not a list of them.
+    QCOMPARE(StudioDock::titleFor(QStringLiteral("Document"), doc,
+                                  {QStringLiteral("Layers"), QStringLiteral("Colour")}),
+             QStringLiteral("Layers"));
+    QCOMPARE(StudioDock::titleFor(QStringLiteral("Document"), doc, {}),
+             QStringLiteral("Empty"));
 
-    // --- the real groups. Each header is the strip beneath it, whole names,
-    // inside the label it is written on, and not a counter anywhere.
+    // --- every real group: §11.1's word, on the bar and in Qt's dock menu.
+    const QStringList expected{QStringLiteral("Document"), QStringLiteral("Format"),
+                               QStringLiteral("Appearance"), QStringLiteral("Library")};
+    QStringList seen;
     for (StudioDock *group : w.studioDocks()) {
         const QString where = group->groupName();
-        const QStringList panels = group->panelNames();
-        QVERIFY2(!panels.isEmpty(), qPrintable(where));
-        // The strip is the specified strip, so the header below is drawn from
-        // the specification by way of the tabs rather than from a second list.
         QStringList specified;
+        QString word;
         for (const UiSpec::DockGroup &g : UiSpec::dockGroups()) {
-            if (g.group == where)
+            if (g.group == where) {
                 specified = g.tabs;
+                word = g.title;
+            }
         }
-        QCOMPARE(panels, specified);
-
-        QLabel *title = group->titleLabel();
-        QVERIFY2(title, qPrintable(where));
-        const QString shown = title->text();
+        QCOMPARE(group->panelNames(), specified);
+        const QString shown = group->titleLabel()->text();
         const QString said = QStringLiteral("%1 reads \"%2\"").arg(where, shown);
-
-        // The placeholder is gone from the screen and from the window title Qt
-        // puts in its own dock-area menu.
-        QVERIFY2(!shown.contains(QStringLiteral("Group ")), qPrintable(said));
+        QCOMPARE(shown, word);
+        QVERIFY2(!shown.isEmpty(), qPrintable(said));
+        QVERIFY2(!shown.contains(QLatin1Char(' ')) && !shown.contains(QLatin1Char('+'))
+                     && !shown.contains(QStringLiteral("·")),
+                 qPrintable(said));
+        // Not one of its own tabs' names either — that was the repetition.
+        QVERIFY2(!specified.contains(shown), qPrintable(said));
         QCOMPARE(group->dockWidget()->windowTitle(), shown);
-        // It starts with the first panel, in strip order.
-        QVERIFY2(shown.startsWith(panels.first()), qPrintable(said));
-        // The group under the app's banner shows none of it (JAN-1003 c: no
-        // text above the banner). The name is still kept — the tooltip and
-        // Qt's dock menu read it — it is just not drawn.
-        if (group->dockWidget()->widget()->findChild<PanelBanner *>()) {
-            QVERIFY2(title->isHidden(), qPrintable(said));
-            QCOMPARE(title->toolTip(), panels.join(QStringLiteral(" · ")));
-            continue;
-        }
-        // Either every panel is named, or the ones that are not are counted.
-        int named = 0;
-        for (const QString &name : panels) {
-            if (shown.contains(name))
-                ++named;
-        }
-        QVERIFY2(named >= 1, qPrintable(said));
-        if (named < panels.size())
-            QVERIFY2(shown.endsWith(QStringLiteral(" +%1").arg(panels.size() - named)),
-                     qPrintable(said));
+        // The group under the banner draws none of it (JAN-1003 c); the
+        // word is still its name for the tooltip's group and Qt's menu.
+        if (group->dockWidget()->widget()->findChild<PanelBanner *>())
+            QVERIFY2(group->titleLabel()->isHidden(), qPrintable(said));
         else
-            QVERIFY2(!shown.contains(QLatin1Char('+')), qPrintable(said));
-        // And it fits: JAN-463's rule one level up — a header is not allowed to
-        // lose a word to the 272px it is written in. The whole bar is the thing
-        // to measure, not the label: with a stretch between the label and the
-        // buttons the label is handed its own size hint whatever that is, and
-        // what overflows is the bar.
-        QWidget *bar = group->titleBar();
-        QVERIFY2(bar->sizeHint().width() <= bar->width(),
-                 qPrintable(QStringLiteral("%1, bar wants %2px of %3px")
-                                .arg(said)
-                                .arg(bar->sizeHint().width())
-                                .arg(bar->width())));
-        QVERIFY2(title->width() >= title->sizeHint().width(), qPrintable(said));
-        // The full list is always a hover away, so a `+4` is not a dead end.
-        QCOMPARE(title->toolTip(), panels.join(QStringLiteral(" · ")));
+            QVERIFY2(group->titleBar()->sizeHint().width() <= group->titleBar()->width(),
+                     qPrintable(said));
+        seen << shown;
     }
+    QCOMPARE(seen, expected);
 
-    // --- it does not go stale. Taking Preflight out of group 1 from
-    // View ▸ Studio has to take it out of the header too, and putting it back
-    // has to put it back.
+    // --- closing a panel leaves the word; floating carries it out and back.
     StudioDock *first = w.studioDocks().first();
-    QVERIFY(first->panelNames().contains(QStringLiteral("Preflight")));
-    QVERIFY(first->titleLabel()->text().contains(QStringLiteral("Preflight")));
-
     QAction *item = nullptr;
     QAction *studio = w.action(QStringLiteral("view.studio"));
     QVERIFY(studio && studio->menu());
@@ -1311,46 +1276,146 @@ void StudioGroupRow::aStudioGroupIsNamedAfterThePanelsItHolds()
             item = a;
     }
     QVERIFY(item);
-
     item->setChecked(false);
     Q_EMIT item->triggered(false);
     QApplication::processEvents();
     QVERIFY(!first->panelNames().contains(QStringLiteral("Preflight")));
-    QVERIFY2(!first->titleLabel()->text().contains(QStringLiteral("Preflight")),
-             qPrintable(first->titleLabel()->text()));
-
+    QCOMPARE(first->titleLabel()->text(), QStringLiteral("Document"));
     item->setChecked(true);
     Q_EMIT item->triggered(true);
     QApplication::processEvents();
     QVERIFY(first->panelNames().contains(QStringLiteral("Preflight")));
-    QVERIFY2(first->titleLabel()->text().contains(QStringLiteral("Preflight")),
-             qPrintable(first->titleLabel()->text()));
 
-    // --- torn off, it carries the header it had and not the number. The two
-    // are separate strings for a reason: what is written on the bar changes
-    // when a panel is closed, and the float's object names — which is how
-    // anything addresses it — must not.
-    const QString carried = first->titleLabel()->text();
     first->floatButton()->click();
     QApplication::processEvents();
     FloatingPanel *floater = first->floatingPanel();
     QVERIFY(floater);
-    QCOMPARE(floater->titleLabel()->text(), carried);
-    QVERIFY2(!carried.contains(QStringLiteral("Group ")), qPrintable(carried));
-    // Identity, however, is still §11.1's number, on the float and on both of
-    // its buttons.
+    QCOMPARE(floater->titleLabel()->text(), QStringLiteral("Document"));
+    // Identity is still §11.1's number, on the float and its buttons.
     QCOMPARE(floater->panelName(), first->groupName());
     QCOMPARE(floater->dockButton()->objectName(),
              QStringLiteral("floatDock:%1").arg(first->groupName()));
-    QCOMPARE(floater->closeButton()->objectName(),
-             QStringLiteral("floatClose:%1").arg(first->groupName()));
-
     floater->dockButton()->click();
     QApplication::processEvents();
     QVERIFY(!first->isFloating());
-    // Docked again, the header is read off the returned strip rather than left
-    // on whatever it said while the group was away.
-    QCOMPARE(first->titleLabel()->text(), carried);
+    QCOMPARE(first->titleLabel()->text(), QStringLiteral("Document"));
+}
+
+void StudioGroupRow::theTabsStandDownTheOuterEdgeOfEachGroup()
+{
+    // JAN-1010, Jan: *"replace this scrolling list with a vertical row of tabs
+    // with each view a label on its tab (bold label is selected tab)... like a
+    // book with tabbed pages"* — PagePlus X9's edge tabs. The geometry and the
+    // keys here; the colours and the bold, which are the stylesheet's, are
+    // `tst_theme`'s `theStudioTabsAreBookTabsInEitherMode`, where `app.qss`
+    // is loaded.
+    MainWindow w;
+    w.resize(1440, 1400);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    for (StudioDock *group : w.studioDocks()) {
+        const QString where = group->groupName();
+        StudioTabs *tabs = group->tabs();
+        QVERIFY2(tabs, qPrintable(where));
+        QTabBar *bar = tabs->tabBar();
+
+        // --- down the outer edge: West in the left column, East in the right.
+        const bool left = group->side() == Qt::LeftDockWidgetArea;
+        QCOMPARE(tabs->tabPosition(), left ? QTabWidget::West : QTabWidget::East);
+        QCOMPARE(bar->shape(), left ? QTabBar::RoundedWest : QTabBar::RoundedEast);
+        const QPoint barAt = bar->mapTo(group->dockWidget(), QPoint(0, 0));
+        const QPoint pageAt = tabs->currentWidget()->mapTo(group->dockWidget(), QPoint(0, 0));
+        QVERIFY2(left ? barAt.x() < pageAt.x() : barAt.x() > pageAt.x(), qPrintable(where));
+
+        // --- one tab per view, each its whole label in bold, in a column,
+        // nothing elided. That they all stand whole at Jan's height is
+        // measured in `tst_theme`, where the stylesheet sizes them.
+        QCOMPARE(bar->count(), group->panelNames().size());
+        QFont bold = bar->font();
+        bold.setBold(true);
+        const QFontMetrics fm(bold);
+        for (int i = 0; i < bar->count(); ++i) {
+            const QRect r = bar->tabRect(i);
+            const QString said = QStringLiteral("%1 tab \"%2\" %3x%4")
+                                     .arg(where, bar->tabText(i))
+                                     .arg(r.width())
+                                     .arg(r.height());
+            QVERIFY2(r.height() > r.width(), qPrintable(said));
+            // A word on each tab and no icon, as in the PagePlus picture.
+            QVERIFY2(bar->tabIcon(i).isNull(), qPrintable(said));
+            QVERIFY2(r.height() >= fm.horizontalAdvance(bar->tabText(i)), qPrintable(said));
+            if (i > 0)
+                QVERIFY2(r.top() > bar->tabRect(i - 1).top(), qPrintable(said));
+        }
+        QCOMPARE(bar->elideMode(), Qt::ElideNone);
+
+        const int open = bar->currentIndex();
+
+        // --- the keyboard walks the column.
+        bar->setCurrentIndex(0);
+        bar->setFocus();
+        QTest::keyClick(bar, Qt::Key_Down);
+        QCOMPARE(bar->currentIndex(), 1);
+        QTest::keyClick(bar, Qt::Key_Up);
+        QCOMPARE(bar->currentIndex(), 0);
+        bar->setCurrentIndex(open);
+    }
+
+    // --- and `>` takes a group across with its tabs on the new outside edge.
+    StudioDock *library = w.studioDocks().last();
+    QCOMPARE(library->side(), Qt::LeftDockWidgetArea);
+    library->sideButton()->click();
+    QTRY_COMPARE(library->tabs()->tabPosition(), QTabWidget::East);
+    library->sideButton()->click();
+    QTRY_COMPARE(library->tabs()->tabPosition(), QTabWidget::West);
+}
+
+void StudioGroupRow::aGroupTooShortForItsTabsIsGivenRoomByItsNeighbour()
+{
+    // JAN-1010: a saved layout brings back heights chosen for the old
+    // horizontal strip, and the column is first split before the window has
+    // its size — either can leave a six-tab group shorter than its tabs while
+    // the group above it has room to spare. `fitColumns()` moves that room.
+    MainWindow w;
+    w.resize(1440, 1400);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    StudioDock *document = w.studioDock(QStringLiteral("Group 1"));
+    StudioDock *format = w.studioDock(QStringLiteral("Group 2"));
+    StudioDock *appearance = w.studioDock(QStringLiteral("Group 3"));
+    QVERIFY(document && format && appearance);
+    const auto short_ = [](StudioDock *g) {
+        return g->tabs()->tabBar()->sizeHint().height() - g->tabs()->height();
+    };
+
+    // Document far taller than its three tabs, Format squeezed below its six.
+    const int total = document->dockWidget()->height() + format->dockWidget()->height()
+                      + appearance->dockWidget()->height();
+    const int squeezed = format->dockWidget()->height() - format->tabs()->height()
+                         + format->tabs()->tabBar()->sizeHint().height() / 2;
+    w.resizeDocks({document->dockWidget(), format->dockWidget(), appearance->dockWidget()},
+                  {total - squeezed - appearance->dockWidget()->height(), squeezed,
+                   appearance->dockWidget()->height()},
+                  Qt::Vertical);
+    QTRY_VERIFY(short_(format) > 0);
+    const int documentWas = document->dockWidget()->height();
+
+    StudioDock::fitColumns(&w, w.studioDocks());
+    QTRY_VERIFY2(short_(format) < 0, qPrintable(QStringLiteral("Format is still %1px short")
+                                                   .arg(short_(format))));
+    // The room came from the group that had it, and it kept its own tabs whole.
+    QVERIFY(document->dockWidget()->height() < documentWas);
+    QVERIFY2(short_(document) < 0, qPrintable(QStringLiteral("Document is now %1px short")
+                                                 .arg(short_(document))));
+
+    // And a column that already fits is left exactly as it is.
+    const int formatNow = format->dockWidget()->height();
+    const int documentNow = document->dockWidget()->height();
+    StudioDock::fitColumns(&w, w.studioDocks());
+    QApplication::processEvents();
+    QCOMPARE(format->dockWidget()->height(), formatNow);
+    QCOMPARE(document->dockWidget()->height(), documentNow);
 }
 
 void StudioGroupRow::aSectionIsResizedByItsSeparatorAndHasNoChevron()

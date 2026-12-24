@@ -92,6 +92,8 @@ struct DockGroup
      *  groups 1–3 (JAN-509). Not an allowed-areas list: both columns stay
      *  reachable from §12.4's `<` and `>` whatever this says. */
     Qt::DockWidgetArea side = Qt::RightDockWidgetArea;
+    /** The one word the group's header reads — §11.1's Title (JAN-1010). */
+    QString title;
 };
 
 /** One of §16.7's three browsers — Assets, the Gallery and How To.

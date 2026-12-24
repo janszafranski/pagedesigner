@@ -577,6 +577,74 @@ QTabBar::tab:hover {
     background: @surface-hover;
 }
 
+/* JAN-1010: a Studio group's panels as tabs down its outer edge, like the
+ * tabbed pages on the side of a book — Jan's PagePlus X9 picture. `StudioTabs`
+ * puts them on the West edge in the left column and the East edge in the right
+ * one, and Qt runs the label along a vertical tab.
+ *
+ * The column the tabs stand in is the group band's own grey, so they stand out
+ * of the band the way a book's tabs stand out past its pages. Each tab is drawn
+ * round in `--border-strong` and rounded on its outer corners. A closed tab is
+ * the band's grey; the **open** tab is the page's `--surface-panel` and has no
+ * line on the page side, so it is joined to the body it opens — and its label
+ * is **bold**, Jan's "bold label is selected tab". `StudioTabBar` sizes every
+ * tab for its label in bold, so the bold never cuts the last letter off.
+ *
+ * Outlined rather than told apart by fill alone because the fills cannot be
+ * trusted to differ: on Jan's own scheme `--surface-sunken` is lighter than
+ * the page in Light and darker in Dark, so a closed tab in it out-shone the
+ * open one in one mode of the two. The outline is a deliberate exception to
+ * the flat look's "no border anywhere", the same one #dockGroup's band is. */
+StudioTabs {
+    background: @surface-toolbar;
+}
+
+QTabBar[studioTabs="true"] {
+    background: @surface-toolbar;
+}
+
+QTabBar[studioTabs="true"]::tab {
+    background: @surface-toolbar;
+    color: @text-muted;
+    font-weight: normal;
+    border: 1px solid @border-hard;
+    min-height: 0;
+    min-width: 0;
+    padding: @@space-1;
+}
+
+QTabBar[studioTabs="true"]::tab:right {
+    margin: 0 @@space-1 1px 0;
+    border-top-right-radius: @@radius;
+    border-bottom-right-radius: @@radius;
+}
+
+QTabBar[studioTabs="true"]::tab:left {
+    margin: 0 0 1px @@space-1;
+    border-top-left-radius: @@radius;
+    border-bottom-left-radius: @@radius;
+}
+
+QTabBar[studioTabs="true"]::tab:hover {
+    background: @surface-hover;
+}
+
+QTabBar[studioTabs="true"]::tab:selected {
+    background: @surface-panel;
+    color: @text;
+    font-weight: bold;
+}
+
+/* No line on the page side of the open tab: its fill runs straight on into
+ * the page. */
+QTabBar[studioTabs="true"]::tab:right:selected {
+    border-left: 0;
+}
+
+QTabBar[studioTabs="true"]::tab:left:selected {
+    border-right: 0;
+}
+
 QScrollArea {
     background: @surface-panel;
     border: 0;
