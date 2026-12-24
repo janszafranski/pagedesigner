@@ -9,6 +9,9 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QListWidget>
+#include <QScopeGuard>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QLabel>
 #include <QTextBrowser>
 
@@ -21,9 +24,11 @@ private Q_SLOTS:
     void theAssetBrowsersAreTheLeftHandStudioColumn();
     void aGroupMissingFromARestoredLayoutIsPutBack();
     void everyCellIsTallEnoughForItsWholeThumbnail();
+    void aClickedStudioTabStaysOpenAndHowToFollowsBehindIt_data();
+    void aClickedStudioTabStaysOpenAndHowToFollowsBehindIt();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(AssetBrowserRow, "assets-browser/AssetBrowserRow", 1710, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssetBrowserRow, "assets-browser/AssetBrowserRow", 1710, 4);
 
 void AssetBrowserRow::theAssetBrowsersAreTheLeftHandStudioColumn()
 {
@@ -184,6 +189,47 @@ void AssetBrowserRow::everyCellIsTallEnoughForItsWholeThumbnail()
              qPrintable(QStringLiteral("placed %1x%2 of a %3x%4 design")
                             .arg(placed.width()).arg(placed.height())
                             .arg(design.box.width()).arg(design.box.height())));
+}
+
+void AssetBrowserRow::aClickedStudioTabStaysOpenAndHowToFollowsBehindIt_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("light") << int(DesktopTheme::Mode::Light);
+    QTest::newRow("dark") << int(DesktopTheme::Mode::Dark);
+}
+
+void AssetBrowserRow::aClickedStudioTabStaysOpenAndHowToFollowsBehindIt()
+{
+    // JAN-1003 e. How To is the tab the left column opens on, and a click on
+    // another tab of it is the person choosing that tab: it opens and stays
+    // open, and How To turns to the topic about it without coming back to
+    // the front.
+    QFETCH(int, mode);
+    DesktopTheme::setMode(DesktopTheme::Mode(mode));
+    const auto restore = qScopeGuard([] { DesktopTheme::setMode(DesktopTheme::Mode::Auto); });
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.isPanelVisibleForTest(QStringLiteral("how-to")));
+    QTabWidget *tabs = nullptr;
+    for (QWidget *p = w.howToPanel(); p && !tabs; p = p->parentWidget())
+        tabs = qobject_cast<QTabWidget *>(p);
+    QVERIFY(tabs);
+    QVERIFY2(tabs->currentWidget()->isAncestorOf(w.howToPanel()), "How To is not the open tab");
+
+    QTabBar *bar = tabs->tabBar();
+    int assets = -1;
+    for (int i = 0; i < bar->count(); ++i)
+        if (bar->tabText(i) == QStringLiteral("Assets"))
+            assets = i;
+    QVERIFY(assets >= 0);
+    QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(assets).center());
+    QTest::qWait(50);
+    QApplication::processEvents();
+    QCOMPARE(tabs->currentIndex(), assets);
+    QVERIFY(tabs->currentWidget()->isAncestorOf(w.assetsPanel()));
+    QCOMPARE(w.howToPanel()->currentTopic().id, QStringLiteral("insert-asset"));
 }
 
 void AssetBrowserRow::aGroupMissingFromARestoredLayoutIsPutBack()
