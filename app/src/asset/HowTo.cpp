@@ -73,6 +73,15 @@ const Recipe kTopics[] = {
      "insert.placeholder-text", "placeholder greeking lorem dummy f5",
      {"Select a text frame, or click into one.", "Press F5.", nullptr},
      "2 menu:insert.placeholder-text@text"},
+    {"artistic-text", "Text", "Make a headline with artistic text", "",
+     "artistic text headline title heading font size path curve",
+     {"Choose the Artistic Text tool. Click to type, or drag to set the size: "
+      "artistic text scales as artwork.",
+      "Pick the face and size in the Character panel, or browse the Fonts panel.",
+      "The path text tools in the same flyout run text along a line, a curve or "
+      "a freehand path.",
+      nullptr},
+     "1 tool:artistic-text;2 panel:character;2 panel:fonts;3 tool:artistic-text/curved-path-text"},
     {"text-styles", "Text", "Use a paragraph style everywhere",
      "format.text-style-palette", "style paragraph heading body consistent",
      {"Format the paragraph the way you want it.",
@@ -106,6 +115,14 @@ const Recipe kTopics[] = {
       "the context bar to zoom.",
       nullptr},
      "1 menu:insert.picture.from-file;2 tool:picture-frame;3 tool:picture"},
+    {"insert-asset", "Pictures", "Add clip art, frames and backgrounds", "insert.asset",
+     "asset assets clip art clipart graphic background frame gallery logo insert design",
+     {"The Assets tab on the left holds Pictures, Graphics, Backgrounds, Picture "
+      "Frames, Styles and Pages.",
+      "Pick one and click Insert, or drag it onto the page.",
+      "The Gallery tab beside it holds ready-made designs such as logos.",
+      nullptr},
+     "1 panel:assets;3 panel:gallery"},
     {"crop-picture", "Pictures", "Crop a picture", "",
      "crop square irregular clip shape trim",
      {"Choose the Square Crop tool and drag the handles to take the edges in.",
@@ -176,6 +193,68 @@ const Recipe kTopics[] = {
       "step.",
       nullptr},
      "1 dialog:file.publication-setup;2 menu:view.booklet-view"},
+    {"layers", "Layout", "Work with layers", "",
+     "layer layers above below hide lock select",
+     {"The Layers panel shows the publication's layers.",
+      "Edit ▸ Select ▸ Objects on Layer selects everything on the current layer.",
+      nullptr},
+     "1 panel:layers;2 menu:edit.select.objects-on-layer"},
+
+    // --- Objects ---
+    {"draw-shapes", "Objects", "Draw a shape or a line", "",
+     "shape shapes draw line pencil pen curve rectangle ellipse star arrow smart",
+     {"Pick a shape from the Smart Shapes flyout on the Tools rail and drag on "
+      "the page. Drag the diamond handles to change the shape.",
+      "For a line, choose the Pencil to draw freehand, the Pen for corners and "
+      "curves, or Straight Line.",
+      "The Pointer selects it again: drag a handle to resize it, and Shift keeps "
+      "its proportions.",
+      nullptr},
+     "1 tool:smart-shapes;2 tool:pencil;3 tool:pointer"},
+    {"fill-and-line", "Objects", "Colour, outline, transparency and shadow", "",
+     "fill colour color gradient outline line border transparency fade shadow warp mesh",
+     {"Select the object and pick a colour in the Colour or Swatches panel.",
+      "The Line panel sets the outline's width and style.",
+      "The Fill tool drags a gradient across the object; the Transparency tool "
+      "fades it the same way.",
+      "The Shadow tool's nodes set blur, opacity and offset. Mesh Warp bends the "
+      "object by dragging its mesh nodes.",
+      nullptr},
+     "1 panel:colour;2 panel:line;3 tool:fill;4 tool:shadow"},
+    {"arrange-objects", "Objects", "Move, align and group objects",
+     "arrange.align-and-distribute",
+     "move align distribute group ungroup rotate transform arrange select lasso position",
+     {"Select with the Pointer, or drag a loop round several objects with the Lasso.",
+      "The Transform panel sets position, size and angle exactly; the Rotate tool "
+      "turns an object by hand.",
+      "The Align panel, or Arrange ▸ Align, lines several objects up.",
+      "Arrange ▸ Group keeps them together as one.",
+      nullptr},
+     "1 tool:pointer/lasso;2 panel:transform;3 panel:align;4 menu:arrange.group"},
+    {"tables-charts", "Objects", "Add a table, chart or calendar", "insert.table",
+     "table tables chart graph calendar data rows columns cells",
+     {"Choose the Table tool and drag to place a table, then pick a format.",
+      "The Chart tool in the same flyout places a chart; edit its numbers in the "
+      "Chart Data panel.",
+      "The Calendar tool places a calendar; then choose its month and year.",
+      "The Table menu adds and removes rows and columns, merges cells and sorts.",
+      nullptr},
+     "1 tool:table;2 tool:table/chart;3 tool:table/calendar;4 menu:table.insert.rows-below"},
+    {"qr-and-links", "Objects", "Add a QR code or a link", "insert.qr-code",
+     "qr code link hyperlink url web address email",
+     {"Choose the QR Code tool and click the page, then choose what it encodes.",
+      "To make an object a link, choose the Hyperlink tool and click the object, "
+      "or use Insert ▸ Hyperlink.",
+      nullptr},
+     "1 tool:qr-code;2 tool:hyperlink;2 menu:insert.hyperlink"},
+    {"connectors", "Objects", "Join shapes with connectors", "",
+     "connector connectors join elbow diagram flowchart point",
+     {"Choose the Connector tool and drag from one shape to another. The link "
+      "survives moving them.",
+      "The Elbow Connector routes the line in right angles.",
+      "Connection Point adds a point on a shape for a connector to attach to.",
+      nullptr},
+     "1 tool:connector;2 tool:connector/elbow-connector;3 tool:connector/connection-point"},
 
     // --- Colour ---
     {"colour-scheme", "Colour", "Change every colour at once",
@@ -221,6 +300,17 @@ const Recipe kTopics[] = {
       "flattened CMYK, X-4 when transparency should survive.",
       "Bleed and press marks come from the publication's own setup.", nullptr},
      "1 menu:file.export.pdf"},
+    {"publish-social", "Output", "Post a page to social media",
+     "publish.publish-to-social-media",
+     "publish social media post share mastodon bluesky facebook instagram schedule scheduler",
+     {"Publish ▸ Publish to Social Media… sizes the page for the network you "
+      "post to.",
+      "Write the caption, hashtags and alt text, and tick the accounts to post to.",
+      "Post Now sends it; Send to Scheduler… opens it in SOCIALscheduler to pick a "
+      "time.",
+      "Publish ▸ Open Social Scheduler is where accounts are connected.",
+      nullptr},
+     "1 menu:publish.publish-to-social-media;4 menu:publish.open-social-scheduler"},
     {"print-booklet", "Output", "Print it", "file.print",
      "print printer copies collate tile scale separations",
      {"File ▸ Print/PDF Preview first: it shows the sheets exactly as they "
@@ -236,6 +326,31 @@ const Recipe kTopics[] = {
       "into one folder beside a copy of the publication.",
       nullptr},
      "1 menu:file.collect-for-output"},
+
+    // --- The window ---
+    {"move-around", "The window", "Move around the page", "view.zoom-in",
+     "zoom pan scroll magnify view fit page closer",
+     {"The Zoom tool: click to zoom in, Shift-click to zoom out, or drag a region.",
+      "The Pan tool drags the page around.",
+      "View ▸ Zoom In and Zoom Out do the same from the menu.",
+      nullptr},
+     "1 tool:zoom;2 tool:pan;3 menu:view.zoom-in"},
+    {"panels-and-windows", "The window", "Show, hide and move panels", "",
+     "panel panels studio tab tabs window hide show dock float side move",
+     {"View ▸ Studio shows or hides each panel.",
+      "Each section's title bar has buttons to move it to the other side of the "
+      "window, float it over the page, or close it.",
+      "The Window menu arranges the publications you have open.",
+      nullptr},
+     "1 menu:view.studio;3 menu:window.cascade"},
+    {"getting-help", "The window", "Get help", "help.user-guide",
+     "help guide manual how to follow settings about",
+     {"Help ▸ User Guide opens the full guide.",
+      "This panel follows what you click: choose a tool, a menu or a panel and "
+      "the topic about it opens here. Untick Follow to keep a topic in view.",
+      "Help ▸ Settings changes how the application behaves.",
+      nullptr},
+     "1 menu:help.user-guide;3 menu:help.settings"},
 };
 
 const Recipe *recipeFor(const QString &id)
@@ -336,6 +451,134 @@ QVector<HowToTopic> searchHowTo(const QString &query)
             out.append(topic);
     }
     return out;
+}
+
+// ------------------------------------------------------------ in context
+
+namespace {
+
+/** What a click on a tool, a Studio panel or a menu-bar title is about
+ *  (JAN-1003 e). Every slot and flyout member of the Tools rail, every panel
+ *  and every menu is here; `tst_assets` fails on one that is not. A flyout
+ *  member not listed takes its slot's topic. */
+struct Context
+{
+    const char *key;
+    const char *topic;
+};
+
+const Context kContexts[] = {
+    // The Tools rail.
+    {"tool:pointer", "arrange-objects"},
+    {"tool:lasso", "arrange-objects"},
+    {"tool:rotate", "arrange-objects"},
+    {"tool:pan", "move-around"},
+    {"tool:zoom", "move-around"},
+    {"tool:guide", "guides"},
+    {"tool:artistic-text", "artistic-text"},
+    {"tool:frame-text", "flow-text"},
+    {"tool:table", "tables-charts"},
+    {"tool:picture-frame", "place-picture"},
+    {"tool:picture", "place-picture"},
+    {"tool:square-crop", "crop-picture"},
+    {"tool:qr-code", "qr-and-links"},
+    {"tool:pencil", "draw-shapes"},
+    {"tool:smart-shapes", "draw-shapes"},
+    {"tool:fill", "fill-and-line"},
+    {"tool:transparency", "fill-and-line"},
+    {"tool:shadow", "fill-and-line"},
+    {"tool:mesh-warp", "fill-and-line"},
+    {"tool:connector", "connectors"},
+    {"tool:hyperlink", "qr-and-links"},
+    // The Studio, both columns, and the bottom dock.
+    {"panel:pages", "master-pages"},
+    {"panel:layers", "layers"},
+    {"panel:preflight", "preflight"},
+    {"panel:character", "artistic-text"},
+    {"panel:paragraph", "text-styles"},
+    {"panel:text-styles", "text-styles"},
+    {"panel:fonts", "artistic-text"},
+    {"panel:transform", "arrange-objects"},
+    {"panel:align", "arrange-objects"},
+    {"panel:colour", "fill-and-line"},
+    {"panel:swatches", "fill-and-line"},
+    {"panel:line", "fill-and-line"},
+    {"panel:transparency", "fill-and-line"},
+    {"panel:styles", "fill-and-line"},
+    {"panel:schemes", "colour-scheme"},
+    {"panel:chart-data", "tables-charts"},
+    {"panel:charts", "tables-charts"},
+    {"panel:images", "place-picture"},
+    {"panel:story", "flow-text"},
+    {"panel:assets", "insert-asset"},
+    {"panel:gallery", "insert-asset"},
+    {"panel:how-to", "getting-help"},
+    // The menu bar's titles. An item on a menu finds its own topic first —
+    // `howToPlaceForAction` — and only falls back to its menu's.
+    {"menu:file", "start-from-template"},
+    {"menu:edit", "arrange-objects"},
+    {"menu:view", "move-around"},
+    {"menu:insert", "insert-asset"},
+    {"menu:format", "text-styles"},
+    {"menu:table", "tables-charts"},
+    {"menu:text", "flow-text"},
+    {"menu:tools", "colour-scheme"},
+    {"menu:arrange", "arrange-objects"},
+    {"menu:publish", "publish-social"},
+    {"menu:window", "panels-and-windows"},
+    {"menu:help", "getting-help"},
+};
+
+QString contextTopic(const QString &key)
+{
+    for (const Context &c : kContexts) {
+        if (key == QLatin1String(c.key))
+            return QString::fromLatin1(c.topic);
+    }
+    return {};
+}
+
+} // namespace
+
+QString howToTopicForTool(const QString &tool, const QString &slot)
+{
+    const QString own = contextTopic(QStringLiteral("tool:") + tool);
+    if (!own.isEmpty() || slot.isEmpty())
+        return own;
+    return contextTopic(QStringLiteral("tool:") + slot);
+}
+
+QString howToTopicForPanel(const QString &panelId)
+{
+    return contextTopic(QStringLiteral("panel:") + panelId);
+}
+
+QString howToTopicForMenu(const QString &menuId)
+{
+    return contextTopic(QStringLiteral("menu:") + menuId);
+}
+
+HowToPlace howToPlaceForAction(const QString &actionId)
+{
+    if (actionId.isEmpty())
+        return {};
+    // A topic whose picture shows this very item, at that step — the closest
+    // fit there is, because the step is the sentence about it.
+    for (const HowToTopic &topic : howToTopics()) {
+        for (const HowToShot &shot : topic.shots) {
+            const QString target = shot.target.section(QLatin1Char('@'), 0, 0);
+            if (target == QLatin1String("menu:") + actionId
+                || target == QLatin1String("dialog:") + actionId)
+                return {topic.id, shot.step};
+        }
+    }
+    // Then a topic whose Do It runs it.
+    for (const HowToTopic &topic : howToTopics()) {
+        if (topic.action == actionId)
+            return {topic.id, -1};
+    }
+    // Then the menu it is on.
+    return {howToTopicForMenu(actionId.section(QLatin1Char('.'), 0, 0)), -1};
 }
 
 QString howToShotPath(const QString &key, bool dark)

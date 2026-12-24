@@ -1260,6 +1260,14 @@ void StudioGroupRow::aStudioGroupIsNamedAfterThePanelsItHolds()
         QCOMPARE(group->dockWidget()->windowTitle(), shown);
         // It starts with the first panel, in strip order.
         QVERIFY2(shown.startsWith(panels.first()), qPrintable(said));
+        // The group under the app's banner shows none of it (JAN-1003 c: no
+        // text above the banner). The name is still kept — the tooltip and
+        // Qt's dock menu read it — it is just not drawn.
+        if (group->dockWidget()->widget()->findChild<PanelBanner *>()) {
+            QVERIFY2(title->isHidden(), qPrintable(said));
+            QCOMPARE(title->toolTip(), panels.join(QStringLiteral(" · ")));
+            continue;
+        }
         // Either every panel is named, or the ones that are not are counted.
         int named = 0;
         for (const QString &name : panels) {

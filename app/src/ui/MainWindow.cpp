@@ -149,6 +149,41 @@ protected:
     }
 };
 
+/** The Tools rail: a toolbar that stays `--region-tools` wide.
+ *
+ *  A fixed width set at build time does not hold. By the time the rail is in
+ *  the window its minimum is back to 0 — only the maximum survives — so the
+ *  rail is as wide as its size hint, and a restyle changes the hint: 34px in a
+ *  window opened in a mode, 28px in one switched into it, which moved the whole
+ *  left column six pixels on every Light/Dark toggle (JAN-1003 b). Re-stated on
+ *  every StyleChange, for the reason `HintBarRow` above gives about margins. */
+class ToolsRail : public QToolBar
+{
+public:
+    ToolsRail(const QString &title, QWidget *parent)
+        : QToolBar(title, parent)
+    {
+        pin();
+    }
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        QToolBar::changeEvent(event);
+        if (event->type() == QEvent::StyleChange)
+            pin();
+    }
+
+    void showEvent(QShowEvent *event) override
+    {
+        pin();
+        QToolBar::showEvent(event);
+    }
+
+private:
+    void pin() { setFixedWidth(Tokens::px(QStringLiteral("region-tools"), 34)); }
+};
+
 QString settingsRecentKey()
 {
     return QStringLiteral("recentFiles");
@@ -610,6 +645,34 @@ void MainWindow::buildMenus()
                                    "using the AI chosen in Tools ▸ Options ▸ AI. Every frame "
                                    "it makes stays editable."));
         connect(ai, &QToolButton::clicked, this, &MainWindow::createWithAi);
+        // Publish in words as well as in the bar (JAN-1003 a). Jan, 24 Dec:
+        // "I don't see the Publish options I asked for" — on a copy whose
+        // Publish menu was there, between Arrange and Window, among eleven
+        // other titles. A labelled button at the bar's end, where the eye
+        // already goes for Create with AI and the theme, holding the same two
+        // commands — the same QActions, so a hint, a shortcut or a disabled
+        // state is one thing and not two.
+        auto *publish = new QToolButton(corner);
+        publish->setObjectName(QStringLiteral("publishButton"));
+        publish->setAutoRaise(true);
+        publish->setFocusPolicy(Qt::NoFocus);
+        publish->setCursor(Qt::PointingHandCursor);
+        publish->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        publish->setText(QStringLiteral("Publish"));
+        publish->setPopupMode(QToolButton::InstantPopup);
+        Hints::seat(publish, QStringLiteral("Publish"),
+                    QStringLiteral("Post this publication to social media, or open "
+                                   "SOCIALscheduler to plan your posts."));
+        auto *publishMenu = new QMenu(publish);
+        publishMenu->setObjectName(QStringLiteral("publishButtonMenu"));
+        Hints::showOnHover(publishMenu);
+        for (const QString &id : {QStringLiteral("publish.publish-to-social-media"),
+                                  QStringLiteral("publish.open-social-scheduler")}) {
+            if (QAction *a = m_actions.value(id))
+                publishMenu->addAction(a);
+        }
+        publish->setMenu(publishMenu);
+        row->addWidget(publish);
         row->addWidget(ai);
         row->addWidget(DesktopTheme::appearanceToggle(corner));
         menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
@@ -2456,11 +2519,10 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
 
 void MainWindow::buildToolsRail()
 {
-    m_toolsRail = new QToolBar(QStringLiteral("Tools"), this);
+    m_toolsRail = new ToolsRail(QStringLiteral("Tools"), this);
     m_toolsRail->setObjectName(QStringLiteral("toolsRail"));
     m_toolsRail->setOrientation(Qt::Vertical);
     m_toolsRail->setMovable(false);
-    m_toolsRail->setFixedWidth(Tokens::px(QStringLiteral("region-tools"), 34));
     m_toolsRail->setIconSize(QSize(Tokens::px(QStringLiteral("icon"), 16),
                                    Tokens::px(QStringLiteral("icon"), 16)));
     // *"drop the left side icons a bit so they dont run into the horizontal

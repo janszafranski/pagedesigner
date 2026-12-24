@@ -58,6 +58,9 @@
 #include <QSet>
 #include <QPointer>
 #include <QToolButton>
+#include <QAbstractItemView>
+#include <QDockWidget>
+#include <QToolBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
@@ -65,6 +68,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <cstdio>
@@ -271,6 +275,8 @@ private slots:
     void theBarsToggleCyclesTheModeAndFollowsTheMenu();
     void aWallpaperChangeRepaintsAnOpenWindow();
     void iconsAlreadyOnTheWindowFollowALightDarkSwitch();
+    void aSwitchedWindowLooksLikeOneOpenedInThatMode_data();
+    void aSwitchedWindowLooksLikeOneOpenedInThatMode();
     void theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections();
     void anOlderPreferenceDoesNotDragTheCollection();
 
@@ -3306,6 +3312,111 @@ void TestTheme::iconsAlreadyOnTheWindowFollowALightDarkSwitch()
         break;
     }
     DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+}
+
+// JAN-1003 (b), Jan, 24 Dec: "the tabs get confused when light/dark is
+// toggled". Measured on his session: Light, then the bar's toggle to Dark, left
+// every list in the Studio near-black, the asset panel's actions and combos in
+// the disabled ink, and the tool rail narrower — none of which a window opened
+// in Dark has. So the check is the one he makes by eye: a window switched into a
+// mode is compared, widget for widget, against one opened in it.
+void TestTheme::aSwitchedWindowLooksLikeOneOpenedInThatMode_data()
+{
+    QTest::addColumn<int>("from");
+    QTest::addColumn<int>("to");
+    QTest::newRow("light to dark") << int(DesktopTheme::Mode::Light) << int(DesktopTheme::Mode::Dark);
+    QTest::newRow("dark to light") << int(DesktopTheme::Mode::Dark) << int(DesktopTheme::Mode::Light);
+}
+
+void TestTheme::aSwitchedWindowLooksLikeOneOpenedInThatMode()
+{
+    QFETCH(int, from);
+    QFETCH(int, to);
+    stage(QStringLiteral("scheme-dark.json"));
+
+    struct Look
+    {
+        QStringList lines;
+        QHash<QString, QString> by;
+    };
+    // What a person sees of each widget that differs between the two: the
+    // colours its stylesheet and palette paint with, and the size of the bars.
+    const auto look = [](MainWindow &w) {
+        Look out;
+        QHash<QString, int> seen;
+        const auto key = [&seen](QWidget *x) {
+            QString k = QString::fromLatin1(x->metaObject()->className()) + QLatin1Char('/')
+                        + x->objectName();
+            for (QWidget *p = x->parentWidget(); p; p = p->parentWidget())
+                if (!p->objectName().isEmpty()) {
+                    k += QLatin1Char('@') + p->objectName();
+                    break;
+                }
+            return k + QLatin1Char('#') + QString::number(seen[k]++);
+        };
+        for (QWidget *x : w.findChildren<QWidget *>()) {
+            if (!x->isVisible())
+                continue;
+            const QPalette pal = x->palette();
+            QString v = QStringLiteral("text %1 window %2 base %3 ph %4 mid %5 en %6")
+                            .arg(pal.color(QPalette::Text).name(),
+                                 pal.color(QPalette::WindowText).name(),
+                                 pal.color(QPalette::Base).name(),
+                                 pal.color(QPalette::PlaceholderText).name(),
+                                 pal.color(QPalette::Mid).name())
+                            .arg(x->isEnabled());
+            if (qobject_cast<QToolBar *>(x) || qobject_cast<QTabBar *>(x)
+                || qobject_cast<QDockWidget *>(x))
+                v += QStringLiteral(" size %1x%2 min %3 max %4")
+                         .arg(x->width()).arg(x->height())
+                         .arg(x->minimumWidth()).arg(x->maximumWidth());
+            if (auto *view = qobject_cast<QAbstractItemView *>(x)) {
+                const QImage g = view->viewport()->grab().toImage();
+                if (!g.isNull())
+                    v += QStringLiteral(" field %1").arg(QColor(g.pixel(g.width() - 2, g.height() - 2)).name());
+            }
+            const QString k = key(x);
+            out.by.insert(k, v);
+        }
+        return out;
+    };
+    const auto build = [](MainWindow &w) {
+        w.resize(1440, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        for (int i = 0; i < 5; ++i)
+            qApp->processEvents();
+    };
+
+    DesktopTheme::setMode(DesktopTheme::Mode(to));
+    DesktopTheme::install();
+    Look fresh;
+    {
+        MainWindow window;
+        build(window);
+        fresh = look(window);
+    }
+
+    DesktopTheme::setMode(DesktopTheme::Mode(from));
+    MainWindow window;
+    build(window);
+    DesktopTheme::setMode(DesktopTheme::Mode(to));
+    for (int i = 0; i < 5; ++i)
+        qApp->processEvents();
+    const Look switched = look(window);
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
+
+    QStringList wrong;
+    for (auto it = fresh.by.constBegin(); it != fresh.by.constEnd(); ++it) {
+        const auto there = switched.by.constFind(it.key());
+        if (there != switched.by.cend() && *there != *it)
+            wrong << QStringLiteral("%1\n    opened:   %2\n    switched: %3").arg(it.key(), *it, *there);
+    }
+    std::sort(wrong.begin(), wrong.end());
+    QVERIFY2(wrong.isEmpty(),
+             qPrintable(QStringLiteral("%1 widgets differ from a window opened in the mode:\n%2")
+                            .arg(wrong.size())
+                            .arg(wrong.mid(0, 40).join(QLatin1Char('\n')))));
 }
 
 // JAN-309, and the half of JAN-256 this build was left out of. Jan sets the

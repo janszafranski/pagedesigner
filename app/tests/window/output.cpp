@@ -9,6 +9,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPushButton>
+#include <QToolButton>
 #include <QPlainTextEdit>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -62,9 +67,10 @@ class PublishMenuRow : public WindowTest
 private Q_SLOTS:
     void thePublishMenuSitsBeforeWindowAndBothItemsAreLive();
     void publishToSocialMediaRendersThePagesAndHandsTheJobOver();
+    void withNoAccountsEveryNetworkIsStillOnShow();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PublishMenuRow, "output/PublishMenuRow", 1915, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PublishMenuRow, "output/PublishMenuRow", 1915, 3);
 
 void PublishMenuRow::thePublishMenuSitsBeforeWindowAndBothItemsAreLive()
 {
@@ -89,6 +95,64 @@ void PublishMenuRow::thePublishMenuSitsBeforeWindowAndBothItemsAreLive()
         QVERIFY2(action->toolTip().size() > action->text().size() + 10,
                  qPrintable(id + QStringLiteral(": ") + action->toolTip()));
     }
+
+    // JAN-1003 a: and in words at the bar's end, beside Create with AI — the
+    // same two commands, the same actions.
+    auto *button = w.menuBar()->findChild<QToolButton *>(QStringLiteral("publishButton"));
+    QVERIFY(button);
+    QVERIFY(button->isVisible());
+    QCOMPARE(button->text(), QStringLiteral("Publish"));
+    QVERIFY(button->menu());
+    QCOMPARE(button->menu()->actions(),
+             (QList<QAction *>{w.action(QStringLiteral("publish.publish-to-social-media")),
+                               w.action(QStringLiteral("publish.open-social-scheduler"))}));
+}
+
+void PublishMenuRow::withNoAccountsEveryNetworkIsStillOnShow()
+{
+    // JAN-1003 a, Jan: "I don't see the Publish options I asked for". With no
+    // account connected the dialog listed nothing under Post to and previewed
+    // two networks of the eight. Every network is listed now, greyed, and
+    // previewed, and Post Now waits for an account.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fake = dir.filePath(QStringLiteral("socialscheduler"));
+    {
+        QFile f(fake);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\n"
+                "case \"$1\" in\n"
+                "--accounts-json) printf '%s' '{\"accounts\":[],\"platforms\":{"
+                "\"mastodon\":{\"label\":\"Mastodon\",\"limit\":500,\"maxImages\":4},"
+                "\"instagram\":{\"label\":\"Instagram\",\"limit\":2200,\"maxImages\":10},"
+                "\"x\":{\"label\":\"X\",\"limit\":280,\"maxImages\":4}},\"background\":\"off\"}' ;;\n"
+                "esac\n");
+    }
+    QFile::setPermissions(fake, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    qputenv("PAGEDESIGNER_SOCIALSCHEDULER", fake.toUtf8());
+    const auto restore = qScopeGuard([] { qunsetenv("PAGEDESIGNER_SOCIALSCHEDULER"); });
+
+    MainWindow w;
+    SocialDialogs::PublishDialog d(&w, w.publication());
+    auto *list = d.findChild<QListWidget *>();
+    QVERIFY(list);
+    QStringList rows;
+    for (int i = 0; i < list->count(); ++i)
+        rows << list->item(i)->text();
+    QCOMPARE(rows.size(), 3);
+    for (const QString &row : rows)
+        QVERIFY2(row.endsWith(QStringLiteral("not connected")), qPrintable(row));
+    for (const char *network : {"mastodon", "instagram", "x"})
+        QVERIFY2(d.findChild<QLabel *>(QStringLiteral("socialCount-%1").arg(QLatin1String(network))),
+                 network);
+    QVERIFY(d.findChild<QPushButton *>(QStringLiteral("socialConnectAccounts")));
+    bool postNow = false;
+    for (QPushButton *b : d.findChildren<QPushButton *>())
+        if (b->text() == QStringLiteral("Post Now")) {
+            postNow = true;
+            QVERIFY(!b->isEnabled());
+        }
+    QVERIFY(postNow);
 }
 
 void PublishMenuRow::publishToSocialMediaRendersThePagesAndHandsTheJobOver()

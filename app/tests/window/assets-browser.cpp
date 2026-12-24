@@ -6,7 +6,9 @@
 
 #include "app/DesktopTheme.h"
 
+#include <QComboBox>
 #include <QDialog>
+#include <QListWidget>
 #include <QLabel>
 #include <QTextBrowser>
 
@@ -18,9 +20,10 @@ class AssetBrowserRow : public WindowTest
 private Q_SLOTS:
     void theAssetBrowsersAreTheLeftHandStudioColumn();
     void aGroupMissingFromARestoredLayoutIsPutBack();
+    void everyCellIsTallEnoughForItsWholeThumbnail();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(AssetBrowserRow, "assets-browser/AssetBrowserRow", 1710, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(AssetBrowserRow, "assets-browser/AssetBrowserRow", 1710, 3);
 
 void AssetBrowserRow::theAssetBrowsersAreTheLeftHandStudioColumn()
 {
@@ -107,6 +110,80 @@ void AssetBrowserRow::theAssetBrowsersAreTheLeftHandStudioColumn()
     QCOMPARE(w.publication()->object(background.first())->box.size(),
              w.publication()->setup().size());
     QCOMPARE(w.publication()->currentPage().objects.first().id, background.first());
+}
+
+void AssetBrowserRow::everyCellIsTallEnoughForItsWholeThumbnail()
+{
+    // JAN-1003 d, Jan: clip art "shows only half the image (bottom half
+    // missing)". The grid has uniform item sizes, so the first cell's size is
+    // every cell's — and that size was taken before any thumbnail was drawn,
+    // from a cell holding only its name: one text line, about 24px, into which
+    // each 72px picture was then painted. Every cell size, at three widths of
+    // the column, because the cut was the same at all of them.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel);
+    w.showAssets(Asset::Category::Graphics);
+    auto *grid = panel->findChild<QListWidget *>();
+    QVERIFY(grid);
+    auto *size = panel->findChild<QComboBox *>(
+        PanelCensus::name(QStringLiteral("assets"), QStringLiteral("Cell Size")));
+    QVERIFY(size);
+    auto *dock = qobject_cast<QDockWidget *>(panel->parentWidget());
+    for (QWidget *p = panel; p && !dock; p = p->parentWidget())
+        dock = qobject_cast<QDockWidget *>(p);
+    QVERIFY(dock);
+
+    for (int width : {240, 420, 600}) {
+        w.resizeDocks({dock}, {width}, Qt::Horizontal);
+        for (int index = 0; index < size->count(); ++index) {
+            size->setCurrentIndex(index);
+            QApplication::processEvents();
+            QApplication::processEvents();
+            const QSize icon = grid->iconSize();
+            int seen = 0;
+            for (int row = 0; row < grid->count(); ++row) {
+                QListWidgetItem *cell = grid->item(row);
+                const QRect at = grid->visualItemRect(cell);
+                if (!at.intersects(grid->viewport()->rect()))
+                    continue;
+                ++seen;
+                const QString where = QStringLiteral("%1 at %2px, %3 cells: \"%4\" is %5x%6 for a %7x%8 picture")
+                                          .arg(size->itemText(index))
+                                          .arg(width)
+                                          .arg(grid->count())
+                                          .arg(cell->text())
+                                          .arg(at.width())
+                                          .arg(at.height())
+                                          .arg(icon.width())
+                                          .arg(icon.height());
+                QVERIFY2(at.height() >= icon.height() && at.width() >= icon.width(),
+                         qPrintable(where));
+            }
+            QVERIFY2(seen > 0, qPrintable(size->itemText(index)));
+        }
+    }
+
+    // And what goes on the page is the whole of it, not the half the cell
+    // showed: the placed objects cover the design's own box.
+    size->setCurrentIndex(1);
+    QApplication::processEvents();
+    grid->setCurrentRow(0);
+    const Asset::Item item = Asset::items(Asset::Category::Graphics).first();
+    const Asset::Design design = Asset::design(item);
+    const QStringList ids = panel->insertCurrent();
+    QVERIFY(!ids.isEmpty());
+    QRectF placed;
+    for (const QString &id : ids)
+        placed = placed.united(w.publication()->object(id)->bounds());
+    QVERIFY2(placed.height() >= design.box.height() - 0.01
+                 && placed.width() >= design.box.width() - 0.01,
+             qPrintable(QStringLiteral("placed %1x%2 of a %3x%4 design")
+                            .arg(placed.width()).arg(placed.height())
+                            .arg(design.box.width()).arg(design.box.height())));
 }
 
 void AssetBrowserRow::aGroupMissingFromARestoredLayoutIsPutBack()

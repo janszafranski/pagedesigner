@@ -173,6 +173,14 @@ public:
      *  built says so rather than doing nothing. */
     void setLiveActions(const QStringList &ids);
     void showTopic(const QString &id);
+    /** Turn to @a place because the person clicked the part of the window it
+     *  is about (JAN-1003 e) — unless Follow is off, the place is unknown, or
+     *  they are using this panel right now. Never takes the focus and never
+     *  raises the tab. True if it turned. */
+    bool follow(const Asset::HowToPlace &place);
+    bool follows() const;
+    /** QSettings key Follow is kept under; on unless switched off. */
+    static constexpr const char *kFollowKey = "howToFollows";
     Asset::HowToTopic currentTopic() const;
     /** The steps as the panel shows them — numbered, pictures and all — for
      *  the test. */
@@ -207,6 +215,7 @@ private:
     QStringList m_shots;
     int m_shownWidth = 0;
     QToolButton *m_doIt = nullptr;
+    QToolButton *m_follow = nullptr;
     QStringList m_live;
     QString m_current;
 };
