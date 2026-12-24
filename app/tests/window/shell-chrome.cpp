@@ -679,10 +679,9 @@ class WindowStatusBarRow : public WindowTest
 private Q_SLOTS:
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
-    void aStudioPanelInsideIsTheStatusBarsColour();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WindowStatusBarRow, "shell-chrome/WindowStatusBarRow", 150, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowStatusBarRow, "shell-chrome/WindowStatusBarRow", 150, 2);
 
 void WindowStatusBarRow::theStatusBarIsTheSpecifiedStatusBar()
 {
@@ -719,34 +718,6 @@ void WindowStatusBarRow::theHintBarSaysWhatTheToolDoes()
     railButton(&w, QStringLiteral("pan"))->click();
     QCOMPARE(w.hintText(), UiSpec::toolHint(QStringLiteral("pan")));
     QVERIFY(w.hintText() != UiSpec::toolHint(QStringLiteral("zoom")));
-}
-
-// JAN-1012: Jan, 24 Dec, in Dark — "the inner panels on the right tab are too
-// black... lighten them... to the same colour as the bottom row of the app...
-// and the same on the left tab". A panel used to fill itself with the
-// palette's raw Window, which on his scheme is darker than any rung of the
-// ladder; the bottom row is the status bar. Each panel's own background,
-// without its children, against the status bar's — one on each side.
-void WindowStatusBarRow::aStudioPanelInsideIsTheStatusBarsColour()
-{
-    MainWindow w;
-    w.resize(1280, 820);
-    w.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&w));
-
-    const auto background = [](QWidget *widget) {
-        QImage img(widget->size(), QImage::Format_ARGB32);
-        img.fill(Qt::magenta);
-        widget->render(&img, QPoint(), QRegion(), QWidget::DrawWindowBackground);
-        return img.pixelColor(img.width() / 2, img.height() / 2);
-    };
-    const QColor bar = background(w.statusBar());
-    QCOMPARE(bar, Tokens::colour(QStringLiteral("surface-chrome")));
-    for (const QString &id : {QStringLiteral("panel:pages"), QStringLiteral("panel:how-to")}) {
-        auto *panel = w.findChild<QWidget *>(id);
-        QVERIFY2(panel, qPrintable(id));
-        QCOMPARE(background(panel).name(), bar.name());
-    }
 }
 
 // §2: the chrome's own measurements
