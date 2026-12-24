@@ -47,6 +47,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QHBoxLayout>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -273,6 +274,7 @@ private slots:
     void theMenuBarsItemsAreCentredInIt();
     void theScaleReachesTheWindowsOwnRegions();
     void theBarsToggleCyclesTheModeAndFollowsTheMenu();
+    void theBarsToggleIsNeverCutShortWhenItsWordGrows();
     void aWallpaperChangeRepaintsAnOpenWindow();
     void iconsAlreadyOnTheWindowFollowALightDarkSwitch();
     void aSwitchedWindowLooksLikeOneOpenedInThatMode_data();
@@ -3061,6 +3063,51 @@ void TestTheme::theBarsToggleCyclesTheModeAndFollowsTheMenu()
     QVERIFY2(names(DesktopTheme::Mode::Light),
              qPrintable(QStringLiteral("menu set Light, toggle still says \"%1\"")
                             .arg(toggle->text())));
+}
+
+void TestTheme::theBarsToggleIsNeverCutShortWhenItsWordGrows()
+{
+    // JAN-1003 b: going Dark → Follow desktop left the toggle reading "…top".
+    // The word grew, but the menu bar had sized its corner for "Dark" and
+    // never asked again, so the new word was squeezed into the old width.
+    // A bare menu bar with the same corner row the window builds — no
+    // MainWindow, so the mode can be cycled cheaply.
+    stage(QStringLiteral("scheme-dark.json"));
+    QWidget window;
+    auto *bar = new QMenuBar(&window);
+    bar->addMenu(QStringLiteral("&File"));
+    auto *corner = new QWidget(bar);
+    auto *row = new QHBoxLayout(corner);
+    row->setContentsMargins(0, 0, 0, 0);
+    auto *toggle = qobject_cast<QToolButton *>(DesktopTheme::appearanceToggle(corner));
+    QVERIFY(toggle);
+    row->addWidget(toggle);
+    bar->setCornerWidget(corner, Qt::TopRightCorner);
+    window.resize(900, 200);
+    bar->resize(900, bar->sizeHint().height());
+
+    DesktopTheme::setMode(DesktopTheme::Mode::Light);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    for (const DesktopTheme::Mode m : {DesktopTheme::Mode::Dark, DesktopTheme::Mode::Auto,
+                                       DesktopTheme::Mode::Light, DesktopTheme::Mode::Auto,
+                                       DesktopTheme::Mode::Dark}) {
+        DesktopTheme::setMode(m);
+        QTRY_VERIFY2(toggle->width() >= toggle->sizeHint().width()
+                         && corner->width() >= corner->sizeHint().width(),
+                     qPrintable(QStringLiteral("in %1 the toggle \"%2\" is %3px wide and wants "
+                                               "%4px (corner %5 of %6)")
+                                    .arg(DesktopTheme::modeLabel(m), toggle->text())
+                                    .arg(toggle->width())
+                                    .arg(toggle->sizeHint().width())
+                                    .arg(corner->width())
+                                    .arg(corner->sizeHint().width())));
+        // And still inside the bar, at its right-hand end.
+        QVERIFY(corner->geometry().right() <= bar->width());
+    }
+    DesktopTheme::setMode(DesktopTheme::Mode::Auto);
 }
 
 void TestTheme::aWallpaperChangeRepaintsAnOpenWindow()

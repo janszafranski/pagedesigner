@@ -1539,6 +1539,23 @@ QWidget *appearanceToggle(QWidget *parent)
         // nothing at all to a screen reader.
         button->setAccessibleName(
             QStringLiteral("Appearance: %1").arg(modeLabel(m)));
+        // A longer word needs a wider corner. QMenuBar sizes its corner
+        // widget when it is set, shown or hidden — not when something inside
+        // it asks for more room — so "Dark" → "Follow desktop" was squeezed
+        // into the old width and read "…top" (JAN-1003 b). Hand the corner
+        // back to the bar, which measures it afresh.
+        for (QWidget *w = button; w && w->parentWidget(); w = w->parentWidget()) {
+            if (auto *bar = qobject_cast<QMenuBar *>(w->parentWidget())) {
+                for (const Qt::Corner c : {Qt::TopRightCorner, Qt::TopLeftCorner}) {
+                    if (bar->cornerWidget(c) == w) {
+                        w->updateGeometry();
+                        bar->setCornerWidget(w, c);
+                        w->show();
+                    }
+                }
+                break;
+            }
+        }
     };
     refresh();
 
