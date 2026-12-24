@@ -72,6 +72,27 @@ HowToTopic howToTopic(const QString &id);
 /** The topics whose title, group, steps or keywords match every word of
  *  @a query. */
 QVector<HowToTopic> searchHowTo(const QString &query);
+/** Where in How To a part of the window is explained (JAN-1003 e): a topic,
+ *  and the step in it, counted from 0, or -1 for the topic as a whole. */
+struct HowToPlace
+{
+    QString topic;
+    int step = -1;
+
+    bool isNull() const { return topic.isEmpty(); }
+};
+
+/** The topic for a Tools rail tool. @a slot is the rail slot a flyout member
+ *  belongs to, whose topic it takes if it has none of its own. Empty if none. */
+QString howToTopicForTool(const QString &tool, const QString &slot = QString());
+/** The topic for a Studio panel, by its specification id (`character`). */
+QString howToTopicForPanel(const QString &panelId);
+/** The topic for a menu-bar title, by its id (`arrange`). */
+QString howToTopicForMenu(const QString &menuId);
+/** The topic and step for a menu command (`file.print`): the topic whose
+ *  picture shows it, else the one whose Do It runs it, else its menu's. */
+HowToPlace howToPlaceForAction(const QString &actionId);
+
 /** The resource a shot is compiled in as — `:/assets/howto/<key>-dark.png` or
  *  `-light.png`. */
 QString howToShotPath(const QString &key, bool dark);

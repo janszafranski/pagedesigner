@@ -56,6 +56,9 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QScreen>
+#include <QMouseEvent>
+#include <QMenuBar>
+#include <QTabBar>
 #include <QToolBar>
 #include <QToolButton> // FloatingPanel::dockButton() returns one, and hides it
 #include <QTimer>
@@ -127,6 +130,47 @@ protected:
 
 private:
     QPointer<QWidget> m_surface;
+};
+
+/** Turns How To to the topic about what was just clicked (JAN-1003 e). One per
+ *  window, on the application because menus and flyouts are windows of their
+ *  own. Watches, never eats: the click goes where it was going, and How To
+ *  turns after it has been handled, so the panel can tell if the click landed
+ *  in it. */
+class HowToFollower : public QObject
+{
+public:
+    explicit HowToFollower(MainWindow *window)
+        : QObject(window)
+        , m_window(window)
+    {
+        qApp->installEventFilter(this);
+    }
+    ~HowToFollower() override { qApp->removeEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::MouseButtonRelease)
+            return false;
+        auto *me = static_cast<QMouseEvent *>(event);
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (me->button() != Qt::LeftButton || !widget || !m_window->howToPanel())
+            return false;
+        const Asset::HowToPlace place =
+            m_window->howToPlaceAt(widget, me->globalPosition().toPoint());
+        if (place.isNull())
+            return false;
+        QPointer<HowToPanel> panel = m_window->howToPanel();
+        QTimer::singleShot(0, this, [panel, place] {
+            if (panel)
+                panel->follow(place);
+        });
+        return false;
+    }
+
+private:
+    MainWindow *m_window;
 };
 
 /** Where the welcome surface goes, in @a host's coordinates: the place it was
@@ -362,6 +406,11 @@ void MainWindow::wireAssetPanels()
     if (!m_assetsPanel || !m_galleryPanel || !m_howToPanel)
         return;
 
+    // How To is the tab the left column opens on, and it follows the clicks
+    // (JAN-1003 e).
+    openHowToTab();
+    new HowToFollower(this);
+
     connect(m_assetsPanel, &AssetsPanel::inserted, this, [this](const QStringList &ids) {
         if (m_canvas)
             m_canvas->setSelection(ids);
@@ -536,6 +585,66 @@ void MainWindow::showGallery(Asset::GalleryCategory category)
     m_galleryPanel->showCategory(category);
     m_galleryPanel->refresh();
     raisePanel(QStringLiteral("gallery"));
+}
+
+Asset::HowToPlace MainWindow::howToPlaceAt(QWidget *widget, const QPoint &global) const
+{
+    // This window's, menus and flyouts included — they are windows of their
+    // own, so the walk is up parents and not QWidget::isAncestorOf.
+    bool ours = false;
+    for (QWidget *w = widget; w && !ours; w = w->parentWidget())
+        ours = w == this;
+    if (!ours)
+        return {};
+
+    if (auto *menu = qobject_cast<QMenu *>(widget)) {
+        QAction *a = menu->actionAt(menu->mapFromGlobal(global));
+        if (!a || a->menu() || a->isSeparator() || m_actions.value(a->objectName()) != a)
+            return {};
+        return Asset::howToPlaceForAction(a->objectName());
+    }
+    if (auto *bar = qobject_cast<QMenuBar *>(widget)) {
+        QAction *a = bar->actionAt(bar->mapFromGlobal(global));
+        if (!a || !a->menu())
+            return {};
+        return {Asset::howToTopicForMenu(a->menu()->objectName()), -1};
+    }
+    for (QWidget *w = widget; w; w = w->parentWidget()) {
+        if (w == m_canvas || w == m_howToPanel)
+            return {};
+        const QString name = w->objectName();
+        if (name.startsWith(QLatin1String("flyout-item:"))) {
+            QString slot;
+            for (QWidget *up = w->parentWidget(); up && slot.isEmpty(); up = up->parentWidget()) {
+                if (up->objectName().startsWith(QLatin1String("flyout:")))
+                    slot = up->objectName().section(QLatin1Char(':'), 1);
+            }
+            return {Asset::howToTopicForTool(name.section(QLatin1Char(':'), 1), slot), -1};
+        }
+        if (name.startsWith(QLatin1String("tool:")) && qobject_cast<QToolButton *>(w))
+            return {Asset::howToTopicForTool(name.section(QLatin1Char(':'), 1)), -1};
+        if (auto *tabs = qobject_cast<QTabBar *>(w)) {
+            const int at = tabs->tabAt(tabs->mapFromGlobal(global));
+            const UiSpec::Panel *panel = at >= 0 ? UiSpec::panel(tabs->tabText(at)) : nullptr;
+            // Opening How To itself is not a question about How To.
+            if (!panel || panel->id == QLatin1String("how-to"))
+                return {};
+            return {Asset::howToTopicForPanel(panel->id), -1};
+        }
+        if (name.startsWith(QLatin1String("panel:")))
+            return {Asset::howToTopicForPanel(name.section(QLatin1Char(':'), 1, 1)), -1};
+    }
+    return {};
+}
+
+void MainWindow::openHowToTab()
+{
+    const PanelSite site = m_panelSites.value(QStringLiteral("how-to"));
+    if (!site.tabs || !site.page)
+        return;
+    const int at = site.tabs->indexOf(site.page);
+    if (at >= 0)
+        site.tabs->setCurrentIndex(at);
 }
 
 void MainWindow::showHowTo(const QString &topicId)
@@ -1086,6 +1195,7 @@ bool MainWindow::restoreLastWindow()
     const bool state = restoreState(last.state, kWindowStateVersion);
     if (state)
         migrateDockAreas();
+    openHowToTab();
     if (!geometry || !state)
         App::Session::forgetWindow();
     return state;

@@ -6,6 +6,7 @@
 #include "asset/HowTo.h"
 #include "asset/PagePlusPack.h"
 #include "asset/Templates.h"
+#include "UiSpec.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
 #include "pic/Picture.h"
@@ -17,6 +18,8 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <functional>
 
 using namespace Asset;
 
@@ -100,6 +103,7 @@ private Q_SLOTS:
     void everyHowToTopicHasStepsAndMostHaveAnAction();
     void howToSearchFindsATopicByWhatItIsFor();
     void everyHowToTopicHasAPictureInBothThemes();
+    void everyToolPanelAndMenuHasAHowToTopic();
 
 private:
     /** A scratch home, so the tests that write My Designs, the gallery and the
@@ -1471,6 +1475,70 @@ void TestAssets::howToSearchFindsATopicByWhatItIsFor()
 
     QVERIFY(!searchHowTo(QStringLiteral("booklet")).isEmpty());
     QVERIFY(!searchHowTo(QStringLiteral("spot colour")).isEmpty());
+}
+
+// JAN-1003 e: How To turns to the topic about whatever was clicked, so every
+// tool on the rail — each flyout member too — every Studio panel and every
+// menu has to have one. A tool or panel added later without a line in
+// HowTo.cpp's context table fails here, by name, rather than leaving How To
+// silent when somebody clicks it.
+void TestAssets::everyToolPanelAndMenuHasAHowToTopic()
+{
+    QString error;
+    QVERIFY2(UiSpec::load(&error), qPrintable(error));
+    QStringList missing;
+    const auto check = [&missing](const QString &what, const QString &topic) {
+        if (topic.isEmpty() || Asset::howToTopic(topic).isNull())
+            missing << QStringLiteral("%1 → \"%2\"").arg(what, topic);
+    };
+    int tools = 0;
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.id.isEmpty())
+            continue; // a separator
+        ++tools;
+        check(QStringLiteral("tool %1").arg(slot.id), Asset::howToTopicForTool(slot.id));
+        for (const UiSpec::ToolMember &member : slot.members) {
+            ++tools;
+            check(QStringLiteral("tool %1/%2").arg(slot.id, member.id),
+                  Asset::howToTopicForTool(member.id, slot.id));
+        }
+    }
+    int panels = 0;
+    for (const UiSpec::Panel &panel : UiSpec::panels()) {
+        ++panels;
+        check(QStringLiteral("panel %1").arg(panel.id), Asset::howToTopicForPanel(panel.id));
+    }
+    int commands = 0;
+    std::function<void(const QVector<UiSpec::MenuItem> &, const QString &)> walk;
+    walk = [&](const QVector<UiSpec::MenuItem> &items, const QString &prefix) {
+        for (const UiSpec::MenuItem &item : items) {
+            if (item.kind == QLatin1String("sep"))
+                continue;
+            const QString id = prefix + QLatin1Char('.') + item.id;
+            if (item.kind == QLatin1String("submenu")) {
+                walk(item.items, id);
+                continue;
+            }
+            ++commands;
+            check(QStringLiteral("command %1").arg(id), Asset::howToPlaceForAction(id).topic);
+        }
+    };
+    for (const UiSpec::Menu &menu : UiSpec::menus()) {
+        check(QStringLiteral("menu %1").arg(menu.id), Asset::howToTopicForMenu(menu.id));
+        walk(menu.items, menu.id);
+    }
+    QVERIFY(tools > 60);
+    QVERIFY(panels >= 22);
+    QVERIFY(commands > 300);
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QLatin1Char('\n'))));
+
+    // A command a topic's picture shows lands on that step, not just the topic.
+    const Asset::HowToPlace print = Asset::howToPlaceForAction(QStringLiteral("file.print"));
+    QCOMPARE(print.topic, QStringLiteral("print-booklet"));
+    QCOMPARE(print.step, 1);
+    // And a member with no line of its own takes its slot's.
+    QCOMPARE(Asset::howToTopicForTool(QStringLiteral("star-5"), QStringLiteral("smart-shapes")),
+             QStringLiteral("draw-shapes"));
 }
 
 void TestAssets::everyHowToTopicHasAPictureInBothThemes()

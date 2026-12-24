@@ -637,6 +637,13 @@ StudioDock::StudioDock(QDockWidget *dock, QWidget *floatHost, QObject *parent)
     m_title = headerTitle(QString(), m_titleBar);
     h->addWidget(m_title);
     h->addStretch(1);
+    // The group with the app's banner shows no name above it (JAN-1003 c,
+    // Jan: remove the title above the banner). The banner says which app this
+    // is and the tabs under it say which panels; a third line naming the tabs
+    // again was the text sitting on top of the banner. The label stays, hidden,
+    // so the tooltip and Qt's own dock menu still name the group.
+    if (m_dock->widget() && m_dock->widget()->findChild<PanelBanner *>())
+        m_title->hide();
 
     // §12.2's side, and it comes first because it is the one that answers
     // "where is this block" rather than "what is it doing". Its icon and its
@@ -888,7 +895,7 @@ void StudioDock::setFloating(bool on)
         // What the group is called, read while it still has a strip to be read
         // from: the float carries the header the section had, not §11.1's
         // number (JAN-453).
-        const QString shown = headerName();
+        const QString shown = m_title->isHidden() ? QString() : headerName();
         m_dock->setWidget(nullptr);
 
         m_float = new FloatingPanel(m_name, shown, body, m_floatHost);

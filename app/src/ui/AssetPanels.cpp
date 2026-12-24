@@ -10,6 +10,8 @@
 #include "PanelCensus.h"
 #include "../app/DesktopTheme.h"
 
+#include <QApplication>
+#include <QSettings>
 #include <QComboBox>
 #include <QDialog>
 #include <QEvent>
@@ -17,7 +19,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QIcon>
 #include <QListWidget>
+#include <QPixmap>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QStyle>
@@ -429,10 +433,21 @@ void AssetsPanel::fillGrid()
     // once, at the end, instead of being interrupted 646 times.
     m_filling = true;
     m_grid->clear();
+    // Every cell is listed with a blank picture the size of the real one
+    // (JAN-1003 d, Jan: "only half the image, bottom half missing"). The grid
+    // has uniform item sizes, so Qt measures the *first* cell once and lays
+    // every cell out at that size — and since JAN-541 a cell's thumbnail is
+    // drawn when it scrolls into view, after that measurement. A cell with no
+    // icon measures as one line of text, so each 72px thumbnail was later
+    // painted into a cell about 24px tall and lost everything below that. One
+    // shared transparent pixmap; the real thumbnail replaces it in place.
+    QPixmap blank(cell, cell);
+    blank.fill(Qt::transparent);
+    const QIcon placeholder(blank);
     for (const Asset::Item &item : items) {
         if (!pack.isEmpty() && item.pack != pack)
             continue;
-        auto *cellItem = new QListWidgetItem(item.name, m_grid);
+        auto *cellItem = new QListWidgetItem(placeholder, item.name, m_grid);
         cellItem->setData(Qt::UserRole, item.key);
         cellItem->setToolTip(QStringLiteral("%1 · %2 · %3")
                                  .arg(item.name, item.pack,
@@ -690,7 +705,25 @@ HowToPanel::HowToPanel(QWidget *parent)
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText(QStringLiteral("What are you trying to do?"));
     m_search->setClearButtonEnabled(true);
-    layout->addWidget(m_search);
+    // Follow (JAN-1003 e): on, the panel turns to the topic about whatever
+    // tool, panel or menu was last clicked. Off, it keeps the topic in view.
+    // Beside the search because both decide what the panel shows.
+    m_follow = new QToolButton(this);
+    m_follow->setObjectName(QStringLiteral("howToFollow"));
+    m_follow->setText(QStringLiteral("Follow"));
+    m_follow->setCheckable(true);
+    m_follow->setAutoRaise(true);
+    m_follow->setToolTip(QStringLiteral("Show the topic about what you click — a tool, a panel "
+                                        "or a menu. Untick to keep this topic in view."));
+    m_follow->setChecked(QSettings().value(QLatin1String(kFollowKey), true).toBool());
+    connect(m_follow, &QToolButton::toggled, this,
+            [](bool on) { QSettings().setValue(QLatin1String(kFollowKey), on); });
+    auto *searchRow = new QHBoxLayout;
+    searchRow->setContentsMargins(0, 0, 0, 0);
+    searchRow->setSpacing(4);
+    searchRow->addWidget(m_search, 1);
+    searchRow->addWidget(m_follow);
+    layout->addLayout(searchRow);
 
     m_tree = new QTreeWidget(this);
     Hints::seat(m_tree, QStringLiteral("Topics"), Hints::tipFor(QStringLiteral("Topics")));
@@ -769,6 +802,28 @@ void HowToPanel::showTopic(const QString &id)
             }
         }
     }
+}
+
+bool HowToPanel::follows() const
+{
+    return m_follow->isChecked();
+}
+
+bool HowToPanel::follow(const Asset::HowToPlace &place)
+{
+    if (!follows() || place.isNull() || Asset::howToTopic(place.topic).isNull())
+        return false;
+    // Not while the person is using the panel itself: a click in the tree or
+    // the steps is them choosing, and the search field may have their typing.
+    if (QWidget *focus = QApplication::focusWidget(); focus && isAncestorOf(focus))
+        return false;
+    if (underMouse())
+        return false;
+    if (place.topic != m_current)
+        showTopic(place.topic);
+    if (place.step >= 0)
+        m_steps->scrollToAnchor(QStringLiteral("step-%1").arg(place.step + 1));
+    return true;
 }
 
 Asset::HowToTopic HowToPanel::currentTopic() const
@@ -892,7 +947,11 @@ void HowToPanel::fillTree()
 void HowToPanel::showCurrent()
 {
     const QTreeWidgetItem *item = m_tree->currentItem();
+    const QString was = m_current;
     m_current = item ? item->data(0, Qt::UserRole).toString() : QString();
+    // The same topic drawn again — a theme change, a wider panel — stays where
+    // the reader had scrolled it to rather than jumping back to the top.
+    const int scrolled = was == m_current ? m_steps->verticalScrollBar()->value() : 0;
     const Asset::HowToTopic topic = currentTopic();
     if (topic.isNull()) {
         m_doIt->setEnabled(false);
@@ -916,7 +975,9 @@ void HowToPanel::showCurrent()
     m_shots.clear();
     QString html = QStringLiteral("<b>%1</b><ol>").arg(topic.title.toHtmlEscaped());
     for (int i = 0; i < topic.steps.size(); ++i) {
-        html += QStringLiteral("<li>%1").arg(topic.steps.at(i).toHtmlEscaped());
+        html += QStringLiteral("<li><a name=\"step-%1\"></a>%2")
+                    .arg(i + 1)
+                    .arg(topic.steps.at(i).toHtmlEscaped());
         for (const Asset::HowToShot &shot : topic.shots) {
             if (shot.step != i)
                 continue;
@@ -940,6 +1001,7 @@ void HowToPanel::showCurrent()
     html += QStringLiteral("</ol>");
     m_html = html;
     m_steps->setHtml(html);
+    m_steps->verticalScrollBar()->setValue(scrolled);
 
     // Do It runs the command the topic is about. A topic whose command this
     // build has not wired says which phase owns it rather than doing nothing,

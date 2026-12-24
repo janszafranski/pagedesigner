@@ -468,7 +468,7 @@ public:
         m_wearing = mark;
 
         // The tokens first, because the sheet is substituted from them; the
-        // palette inside `restyle`, because it has to go on *after* the sheet.
+        // palette inside `restyle`, because it has to go on *before* the sheet.
         Tokens::setOverrides(overridesFor(r.palette));
         restyle(&r.palette);
     }
@@ -526,24 +526,33 @@ private:
      *  pixel check. Done here instead, where the scheme moving is actually
      *  known rather than inferred from an event.
      *
-     *  **The three are in that order, and the order is worth a factor of two
-     *  to three.** `QApplication::setPalette` marks every widget's resolved
-     *  palette dirty, and a `setStyleSheet` behind it then has to repolish and
-     *  re-lay-out all of them from nothing rather than once (JAN-364).
+     *  **The palette goes on first, then the sheet** (JAN-1003 b). JAN-364 had
+     *  it the other way round, for speed — `QApplication::setPalette` marks
+     *  every widget dirty and a sheet behind it repolishes them all again — on
+     *  the argument that `app.qss` names no palette role, so a stale palette
+     *  had nothing to be resolved against. That argument holds for the sheet's
+     *  *colours* and not for the widgets it styles: `QStyleSheetStyle` polishes
+     *  a widget a rule matches (`#dockGroup`, `#canvasArea`, `CanvasView`) by
+     *  setting it a palette built on the application palette *in force at the
+     *  time*, and that palette then wins over the application's own for the
+     *  widget and every child. Sheet first, it was the old scheme's. Measured on
+     *  Jan's Light-then-Dark: every Studio panel and list kept the previous
+     *  scheme's roles — near-black list fields, the disabled ink on live
+     *  actions, a vanished search placeholder — while a window opened in Dark
+     *  had none of it.
+     *  `aSwitchedWindowLooksLikeOneOpenedInThatMode` holds it down.
      *
-     *  Setting the sheet before the palette is safe rather than merely faster,
-     *  and for a reason particular to this repository: `app.qss` names no
-     *  palette role — it cannot, every colour in it is `@token`-substituted,
-     *  and the tokens were set from this very palette before we were called.
-     *  So there is nothing in the application sheet for a stale palette to be
-     *  resolved against. The handful of *widget* sheets that do name a role
-     *  are the loop at the end, which runs after the palette, where it must. */
+     *  The sheet carries no palette role, so setting it after the palette
+     *  costs nothing in correctness; the loop at the end still has to run last. */
     void restyle(const QPalette *palette = nullptr)
     {
         // The icon cache is keyed by theme and holds recoloured pixmaps, so it
         // has to be dropped before anything repaints off it — otherwise the
         // toolbar is the one strip in the window still wearing the old scheme.
         Icons::themeChanged();
+
+        if (palette)
+            m_app->setPalette(*palette);
 
         QString error;
         const QString qss = Tokens::stylesheet(&error);
@@ -559,9 +568,6 @@ private:
         // off `fontMetrics()` and would otherwise do its arithmetic on a face
         // the bar is about to stop wearing.
         applyChromeFont();
-
-        if (palette)
-            m_app->setPalette(*palette);
 
         const QList<QWidget *> widgets = m_app->allWidgets();
         for (QWidget *w : widgets) {

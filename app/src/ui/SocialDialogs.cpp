@@ -170,6 +170,12 @@ PublishDialog::PublishDialog(QWidget *parent, const Doc::Publication *publicatio
     m_accountsNote = new QLabel;
     m_accountsNote->setWordWrap(true);
     left->addWidget(m_accountsNote);
+    auto *connectAccounts = new QPushButton(QStringLiteral("Connect Accounts…"));
+    connectAccounts->setObjectName(QStringLiteral("socialConnectAccounts"));
+    connectAccounts->setToolTip(QStringLiteral("Open SOCIALscheduler, where you sign in to a "
+                                               "network in your own browser"));
+    connect(connectAccounts, &QPushButton::clicked, this, [this] { openScheduler(this); });
+    left->addWidget(connectAccounts, 0, Qt::AlignLeft);
 
     // The preview.
     m_preview = new QTabWidget;
@@ -232,6 +238,7 @@ void PublishDialog::loadAccounts()
     }
     m_state = QJsonDocument::fromJson(p.readAllStandardOutput()).object();
     const QJsonObject platforms = m_state.value(QStringLiteral("platforms")).toObject();
+    QStringList have;
     for (const QJsonValue &v : m_state.value(QStringLiteral("accounts")).toArray()) {
         const QJsonObject a = v.toObject();
         const QString platform = a.value(QStringLiteral("platform")).toString();
@@ -244,12 +251,29 @@ void PublishDialog::loadAccounts()
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Checked);
         m_accounts->addItem(item);
+        have << platform;
     }
-    if (m_accounts->count() == 0) {
+    m_connected = m_accounts->count();
+    // And every network SOCIALscheduler can post to that has no account yet,
+    // greyed and not tickable, so the dialog shows all of what it can do and
+    // not only what is set up (JAN-1003 a: "I don't see the Publish options").
+    for (auto it = platforms.constBegin(); it != platforms.constEnd(); ++it) {
+        if (have.contains(it.key()))
+            continue;
+        auto *item = new QListWidgetItem(
+            QStringLiteral("%1 — not connected")
+                .arg(it.value().toObject().value(QStringLiteral("label")).toString(it.key())));
+        item->setData(Qt::UserRole + 1, it.key());
+        item->setFlags(Qt::ItemIsEnabled);
+        item->setForeground(palette().color(QPalette::Disabled, QPalette::Text));
+        item->setToolTip(QStringLiteral("Connect Accounts… opens SOCIALscheduler to sign in"));
+        m_accounts->addItem(item);
+    }
+    if (m_connected == 0) {
         m_accountsNote->setText(QStringLiteral(
-            "No accounts are connected yet. Use Send to Scheduler…, then Accounts ▸ Connect "
-            "Mastodon or Connect Bluesky in SOCIALscheduler — you sign in there, in your own "
-            "browser, and the login stays in your keyring."));
+            "No accounts are connected yet, so the preview shows every network. Connect "
+            "Accounts… opens SOCIALscheduler — you sign in there, in your own browser, and "
+            "the login stays in your keyring."));
         m_postNow->setEnabled(false);
     } else {
         m_accountsNote->setText(QStringLiteral("Background posting: %1.")
@@ -293,6 +317,9 @@ QStringList PublishDialog::chosenPlatforms() const
         if (m_accounts->item(i)->checkState() == Qt::Checked && !out.contains(p))
             out << p;
     }
+    // Nothing ticked: every network, so the preview is of all the choices.
+    if (out.isEmpty())
+        out = m_state.value(QStringLiteral("platforms")).toObject().keys();
     if (out.isEmpty())
         out << QStringLiteral("mastodon") << QStringLiteral("bluesky");
     return out;
@@ -379,7 +406,7 @@ void PublishDialog::updatePreview()
     }
     if (keep >= 0 && keep < m_preview->count())
         m_preview->setCurrentIndex(keep);
-    if (m_accounts->count() > 0)
+    if (m_connected > 0)
         m_postNow->setEnabled(!anyOver && !chosenAccounts().isEmpty());
 }
 

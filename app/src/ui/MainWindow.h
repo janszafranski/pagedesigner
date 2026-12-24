@@ -12,6 +12,7 @@
 #include "../app/Options.h"
 #include "../asset/Assets.h"
 #include "../asset/Gallery.h"
+#include "../asset/HowTo.h"
 #include "MergeDialogs.h"
 #include "OutputDialogs.h"
 #include "PrintPreview.h"
@@ -662,6 +663,15 @@ public:
     void showAssets(Asset::Category category = Asset::Category::Graphics);
     void showGallery(Asset::GalleryCategory category = Asset::GalleryCategory::Logos);
     void showHowTo(const QString &topicId = QString());
+    /** What How To would turn to for a left click on @a widget at @a global
+     *  (JAN-1003 e): the topic for a Tools rail tool or flyout member, a Studio
+     *  tab or panel, a menu-bar title or a menu command — null for anything
+     *  else, the page included, so a click there keeps the topic. Public for
+     *  the test. */
+    Asset::HowToPlace howToPlaceAt(QWidget *widget, const QPoint &global) const;
+    /** How To is the left column's open tab, whatever the layout last saved
+     *  (JAN-1003 e). Leaves a How To panel the person closed closed. */
+    void openHowToTab();
     /** §14.26, on @a page when one is named. */
     void showOptions(const QString &page = QString());
     /** The menu bar's Create with AI (JAN-994): the prompt box, and then the

@@ -1907,6 +1907,9 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         // as labels because those bars are generated and seat one.
         QStringLiteral("panel:character:Highlight"),
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
+        // The menu bar's Publish button (JAN-1003 a): the Publish menu's two
+        // commands again, in words at the bar's end.
+        QStringLiteral("publishButtonMenu"),
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
         // The rail's eight flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and

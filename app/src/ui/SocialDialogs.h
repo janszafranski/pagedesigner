@@ -77,6 +77,9 @@ private:
     QPlainTextEdit *m_alt = nullptr;
     QListWidget *m_accounts = nullptr;
     QLabel *m_accountsNote = nullptr;
+    /** Rows of `m_accounts` that are real accounts; the rest are networks
+     *  with none connected, listed so every option is in sight (JAN-1003 a). */
+    int m_connected = 0;
     QTabWidget *m_preview = nullptr;
     QPushButton *m_postNow = nullptr;
     QPushButton *m_toScheduler = nullptr;
