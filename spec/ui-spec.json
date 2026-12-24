@@ -430,6 +430,26 @@
           "shortcut": null
         },
         {
+          "kind": "submenu",
+          "label": "Publish",
+          "id": "publish",
+          "items": [
+            {
+              "kind": "item",
+              "label": "Publish to Social Media…",
+              "id": "publish-to-social-media",
+              "shortcut": null
+            },
+            {
+              "kind": "item",
+              "label": "Open Social Scheduler",
+              "id": "open-social-scheduler",
+              "shortcut": null
+            }
+          ],
+          "shortcut": null
+        },
+        {
           "kind": "item",
           "label": "Properties…",
           "id": "properties",
@@ -2408,24 +2428,6 @@
           "kind": "item",
           "label": "Move Repeated Objects to Master Page…",
           "id": "move-repeated-objects-to-master-page",
-          "shortcut": null
-        }
-      ]
-    },
-    {
-      "label": "Publish",
-      "id": "publish",
-      "items": [
-        {
-          "kind": "item",
-          "label": "Publish to Social Media…",
-          "id": "publish-to-social-media",
-          "shortcut": null
-        },
-        {
-          "kind": "item",
-          "label": "Open Social Scheduler",
-          "id": "open-social-scheduler",
           "shortcut": null
         }
       ]

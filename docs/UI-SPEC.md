@@ -123,7 +123,7 @@ and fails if the resulting file does not exist in `assets/icons/`.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ▣ just a… PAGEdesigner — untitled-1.pagc                      ─  □  ✕       │ 30  title bar
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ File Edit View Insert Format Table Text Tools Arrange Publish Window Help   │ 48  menu bar
+│ File Edit View Insert Format Table Text Tools Arrange Window Help           │ 48  menu bar
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ [new][open][save]│[pdf][print][preview]│[cut][copy][paste]│[undo][redo]│[⌕] │ 32  Standard
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -211,7 +211,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 
 | Menu | Contents |
 | --- | --- |
-| **File** | New… `[Ctrl+N]` · New from Template… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Properties… · — · Exit `[Ctrl+Q]` |
+| **File** | New… `[Ctrl+N]` · New from Template… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Publish ▸ (Publish to Social Media…, Open Social Scheduler) · Properties… · — · Exit `[Ctrl+Q]` |
 | **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit in PAINTcanvas… · Edit Story… `[Ctrl+Shift+W]` |
 | **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Clean Design · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
 | **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Create with AI…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break `[Ctrl+Return]` · Frame Break `[Alt+Return]` · Page Break `[Ctrl+Shift+Return]` · — · Footnote… `[Ctrl+Alt+F]` · Endnote… · Footnote and Endnote Options… · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
@@ -220,7 +220,6 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 | **Text** | Text Frame Properties… · Frame Columns… · — · Link Frames · Unlink Frame · AutoFlow · Auto-frame · — · Fit Text · Enlarge Text to Fit · Shrink Text on Overflow · Autofit Options ▸ (No Autofit, Shrink on Overflow, Autofit, Auto-frame) · — · Text Wrap… · Edit Wrap Outline · — · Anchor Object… · Anchor Properties… · — · Baseline Grid… · Lock to Baseline · — · Path Text ▸ (None, Straight, Top Circle, Bottom Circle, Freehand, Curved) · — · Spell Check… `[F7]` · Spell as You Type · AutoCorrect… · Hyphenation… · Language ▸ · Word Count… · — · Fill with Placeholder Text · Edit Story… |
 | **Tools** | Options… · — · Resource Manager… · Event Manager… · Mail and Photo Merge ▸ (Create Merge List…, Merge to Print…, Merge to Publications…, Merge to Labels…) · BookPlus… · — · Table Formats… · Colour Schemes… · Replace Colour… · — · Update Object Default · Save Defaults… · — · Convert to ▸ (Curves, Picture, Table, Text Frame) · — · Launch Another just a… App ▸ |
 | **Arrange** | Bring to Front `[Ctrl+Shift+]]` · Forward One `[Ctrl+]]` · Back One `[Ctrl+[]` · Send to Back `[Ctrl+Shift+[]` · — · Align and Distribute… · Align ▸ (Left Edges, Centres Horizontally, Right Edges, Top Edges, Middles Vertically, Bottom Edges, Centre on Page) · Distribute ▸ (Space Evenly Across, Space Evenly Down) · — · Group `[Ctrl+G]` · Ungroup `[Ctrl+Shift+G]` · Enter Group · Leave Group · — · Lock Object `[Ctrl+L]` · Unlock All `[Ctrl+Alt+L]` · — · Rotate Left · Rotate Right · Rotate 180° · Flip Horizontal · Flip Vertical · Rotate and Shear… · — · Convert to Curves · Combine Curves · Join Outlines ▸ (Add, Subtract, Intersect, Exclude) · Crop to Shape · Split · — · Move Repeated Objects to Master Page… |
-| **Publish** | Publish to Social Media… · Open Social Scheduler |
 | **Window** | New Window · — · Cascade · Tile Horizontally · Tile Vertically · — · Open Publications ▸ · — · Close All |
 | **Help** | Welcome Screen… · — · User Guide `[F1]` · Quick Start Guide · How To Panel · — · Update Available · Check for Updates… · Settings… · — · About just a… PAGEdesigner · — · Buy Me a Coffee ☕ |
 
@@ -250,13 +249,16 @@ respectively" (x9. 60, x5. 118) — so `Ctrl+Return` is the *column* break and
 the page break is `Ctrl+Shift+Return`. Nothing else in this document, and no
 other reading of the guides, put `Ctrl+Return` on the page break.
 
-**Publish** is the current app's, not PagePlus's (JAN-995). Jan asked for it in
+**File ▸ Publish** is the current app's, not PagePlus's (JAN-995). Jan asked for it in
 his own words: *"on PAGE add a menu to 'publish' … one publish is to publish the
 document to social media, and the other option to launch a new mini app which is
 a scheduler for posting to social media."* Publish to Social Media… renders the
 pages at each platform's size and hands them to `socialscheduler`, the
 collection's SOCIALscheduler, which owns the accounts and the logins; Open
-Social Scheduler launches it, or says how to install it.
+Social Scheduler launches it, or says how to install it. It was a menu of its
+own between Arrange and Window, then a button at the bar's end as well
+(JAN-1003); Jan asked on 24 Dec for it *"inside the 'file' menu, after 'send by
+email'"* (JAN-1012), so it is a File submenu now and nowhere else.
 
 The Help menu is item for item the one `docs/CARRY-OVER.md` §1 requires,
 including Buy Me a Coffee in last place.

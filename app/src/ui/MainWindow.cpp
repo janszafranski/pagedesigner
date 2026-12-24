@@ -647,34 +647,6 @@ void MainWindow::buildMenus()
                                    "using the AI chosen in Tools ▸ Options ▸ AI. Every frame "
                                    "it makes stays editable."));
         connect(ai, &QToolButton::clicked, this, &MainWindow::createWithAi);
-        // Publish in words as well as in the bar (JAN-1003 a). Jan, 24 Dec:
-        // "I don't see the Publish options I asked for" — on a copy whose
-        // Publish menu was there, between Arrange and Window, among eleven
-        // other titles. A labelled button at the bar's end, where the eye
-        // already goes for Create with AI and the theme, holding the same two
-        // commands — the same QActions, so a hint, a shortcut or a disabled
-        // state is one thing and not two.
-        auto *publish = new QToolButton(corner);
-        publish->setObjectName(QStringLiteral("publishButton"));
-        publish->setAutoRaise(true);
-        publish->setFocusPolicy(Qt::NoFocus);
-        publish->setCursor(Qt::PointingHandCursor);
-        publish->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        publish->setText(QStringLiteral("Publish"));
-        publish->setPopupMode(QToolButton::InstantPopup);
-        Hints::seat(publish, QStringLiteral("Publish"),
-                    QStringLiteral("Post this publication to social media, or open "
-                                   "SOCIALscheduler to plan your posts."));
-        auto *publishMenu = new QMenu(publish);
-        publishMenu->setObjectName(QStringLiteral("publishButtonMenu"));
-        Hints::showOnHover(publishMenu);
-        for (const QString &id : {QStringLiteral("publish.publish-to-social-media"),
-                                  QStringLiteral("publish.open-social-scheduler")}) {
-            if (QAction *a = m_actions.value(id))
-                publishMenu->addAction(a);
-        }
-        publish->setMenu(publishMenu);
-        row->addWidget(publish);
         row->addWidget(ai);
         row->addWidget(DesktopTheme::appearanceToggle(corner));
         menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
@@ -2957,6 +2929,13 @@ void MainWindow::buildStudio()
             // A label and no icon: the edge tabs are words, as in Jan's PagePlus
             // picture, and an icon in each would make a six-tab group 130px
             // taller than its column can give it (JAN-1010).
+            // What `app.qss` paints the panel's interior by (JAN-1012) — see
+            // the `studioPanel` rule there. The attribute because a stylesheet
+            // background on a plain QWidget subclass is only drawn with it:
+            // the rule matching turns the panel's own fill off, and without
+            // this nothing paints in its place.
+            scroll->setProperty("studioPanel", true);
+            built->setAttribute(Qt::WA_StyledBackground, true);
             const int index = tabs->addTab(scroll, name);
             m_panels.insert(panel ? panel->id : name.toLower(), built);
             // The scroll area is what the tab strip holds, so it is the page

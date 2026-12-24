@@ -650,6 +650,26 @@ QScrollArea {
     border: 0;
 }
 
+/* The inside of a Studio panel, on both sides of the window, is the status
+ * bar's colour (JAN-1012). Jan, 24 Dec, in Dark: *"the inner panels on the
+ * right tab are too black... can you lighten them... possibly to the same
+ * colour as the bottom row of the app... and the same on the left tab"*.
+ *
+ * They were black because nothing here painted them: `QScrollArea::setWidget`
+ * turns `autoFillBackground` on for the panel it is given, so the panel filled
+ * itself with the palette's raw `Window` — on his scheme `surfaceContainer`,
+ * `#0d0d0d` — under every rule in this file. The status bar is
+ * `--surface-chrome`, which is the ladder's base: that same window lifted clear
+ * of `Flat::LadderMinLStar`, `#1a1a1a` on his scheme. On a light scheme the
+ * base *is* the window (`Flat::ladderBase`), so in Light this paints the
+ * colour the panel was already filling itself with.
+ *
+ * On the panel itself — the viewport's one child — and not on the scroll area,
+ * whose own background is what the panel covers. */
+QScrollArea[studioPanel="true"] > #qt_scrollarea_viewport > QWidget {
+    background: @surface-chrome;
+}
+
 /* -------------------------------------------------------------- item views */
 
 /* §2.2, the headline of the look: an item view is **one unbroken fill**. A

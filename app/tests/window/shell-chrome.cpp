@@ -77,8 +77,8 @@ void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
     for (int i = 0; i < menus.size(); ++i)
         QCOMPARE(menus.at(i)->text(), UiSpec::menus().at(i).label);
 
-    // The twelve the parity line names, in that order — Publish (JAN-995)
-    // between Arrange and Window.
+    // The eleven the parity line names, in that order — Publish (JAN-995) is
+    // a File submenu since JAN-1012, so it is not a title here.
     QStringList labels;
     for (QAction *a : menus)
         labels.append(a->text());
@@ -86,7 +86,7 @@ void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
                                   QStringLiteral("View"), QStringLiteral("Insert"),
                                   QStringLiteral("Format"), QStringLiteral("Table"),
                                   QStringLiteral("Text"), QStringLiteral("Tools"),
-                                  QStringLiteral("Arrange"), QStringLiteral("Publish"),
+                                  QStringLiteral("Arrange"),
                                   QStringLiteral("Window"), QStringLiteral("Help")}));
 }
 
@@ -679,9 +679,10 @@ class WindowStatusBarRow : public WindowTest
 private Q_SLOTS:
     void theStatusBarIsTheSpecifiedStatusBar();
     void theHintBarSaysWhatTheToolDoes();
+    void aStudioPanelInsideIsTheStatusBarsColour();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WindowStatusBarRow, "shell-chrome/WindowStatusBarRow", 150, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowStatusBarRow, "shell-chrome/WindowStatusBarRow", 150, 3);
 
 void WindowStatusBarRow::theStatusBarIsTheSpecifiedStatusBar()
 {
@@ -718,6 +719,34 @@ void WindowStatusBarRow::theHintBarSaysWhatTheToolDoes()
     railButton(&w, QStringLiteral("pan"))->click();
     QCOMPARE(w.hintText(), UiSpec::toolHint(QStringLiteral("pan")));
     QVERIFY(w.hintText() != UiSpec::toolHint(QStringLiteral("zoom")));
+}
+
+// JAN-1012: Jan, 24 Dec, in Dark — "the inner panels on the right tab are too
+// black... lighten them... to the same colour as the bottom row of the app...
+// and the same on the left tab". A panel used to fill itself with the
+// palette's raw Window, which on his scheme is darker than any rung of the
+// ladder; the bottom row is the status bar. Each panel's own background,
+// without its children, against the status bar's — one on each side.
+void WindowStatusBarRow::aStudioPanelInsideIsTheStatusBarsColour()
+{
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    const auto background = [](QWidget *widget) {
+        QImage img(widget->size(), QImage::Format_ARGB32);
+        img.fill(Qt::magenta);
+        widget->render(&img, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+        return img.pixelColor(img.width() / 2, img.height() / 2);
+    };
+    const QColor bar = background(w.statusBar());
+    QCOMPARE(bar, Tokens::colour(QStringLiteral("surface-chrome")));
+    for (const QString &id : {QStringLiteral("panel:pages"), QStringLiteral("panel:how-to")}) {
+        auto *panel = w.findChild<QWidget *>(id);
+        QVERIFY2(panel, qPrintable(id));
+        QCOMPARE(background(panel).name(), bar.name());
+    }
 }
 
 // §2: the chrome's own measurements
@@ -1907,9 +1936,6 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         // as labels because those bars are generated and seat one.
         QStringLiteral("panel:character:Highlight"),
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
-        // The menu bar's Publish button (JAN-1003 a): the Publish menu's two
-        // commands again, in words at the bar's end.
-        QStringLiteral("publishButtonMenu"),
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
         // The rail's eight flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and
