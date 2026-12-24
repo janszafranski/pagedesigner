@@ -246,6 +246,8 @@ private slots:
     void theIconBarsAreTheirOwnSurface_data();
     void theIconBarsAreTheirOwnSurface();
     void theRestOfTheChromeJanNamedIsTheSameGrey();
+    void aStudioPanelIsTheStatusBarsColour_data();
+    void aStudioPanelIsTheStatusBarsColour();
     void theSelectedFillCarriesInkThatReadsOnIt_data();
     void theSelectedFillCarriesInkThatReadsOnIt();
     void theSelectedInkIsNotPickedByLightness();
@@ -1750,6 +1752,60 @@ void TestTheme::theRestOfTheChromeJanNamedIsTheSameGrey()
              qPrintable(QStringLiteral("the status bar left --surface-chrome, so Jan's two "
                                        "bottom rows are one row again:%1")
                             .arg(status)));
+}
+
+void TestTheme::aStudioPanelIsTheStatusBarsColour_data()
+{
+    theMenuBarFollowsTheScheme_data();
+}
+
+void TestTheme::aStudioPanelIsTheStatusBarsColour()
+{
+    // JAN-1012. Jan, 24 Dec, in Dark: "the inner panels on the right tab are
+    // too black... can you lighten them... possibly to the same colour as the
+    // bottom row of the app... and the same on the left tab". The bottom row
+    // is the status bar. A panel used to fill itself with the palette's raw
+    // Window — `QScrollArea::setWidget` turns its autoFillBackground on — and
+    // on his scheme that is darker than any rung of the ladder. One panel on
+    // each side, its own background without its children, against the bar.
+    QFETCH(QString, fixtureName);
+    QFETCH(int, mode);
+
+    stage(fixtureName);
+    DesktopTheme::setMode(DesktopTheme::Mode(mode));
+    DesktopTheme::install();
+    const DesktopTheme::Resolved r = DesktopTheme::resolve(DesktopTheme::Mode(mode));
+    QVERIFY(r.havePalette);
+    qApp->setPalette(r.palette);
+    Tokens::setTheme(r.dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+    Tokens::setOverrides(DesktopTheme::overridesFor(r.palette));
+    qApp->setStyleSheet(Tokens::stylesheet());
+
+    MainWindow window;
+    window.resize(1280, 820);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    qApp->processEvents();
+
+    // The bar as drawn, at its first column — the padding before the first
+    // segment's words.
+    const QImage barShot = window.statusBar()->grab().toImage();
+    const QColor bar = barShot.pixelColor(1, barShot.height() / 2);
+    QCOMPARE(bar.rgb(), Tokens::colour(QStringLiteral("surface-chrome")).rgb());
+
+    for (const QString &id : {QStringLiteral("panel:pages"), QStringLiteral("panel:how-to")}) {
+        auto *panel = window.findChild<QWidget *>(id);
+        QVERIFY2(panel, qPrintable(id));
+        QImage img(panel->size(), QImage::Format_ARGB32);
+        img.fill(Qt::magenta);
+        panel->render(&img, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+        const QColor inside = img.pixelColor(img.width() / 2, img.height() / 2);
+        QVERIFY2(inside.rgb() == bar.rgb(),
+                 qPrintable(QStringLiteral("%1 is %2 inside, the status bar %3")
+                                .arg(id, inside.name(), bar.name())));
+    }
+
+    Tokens::clearOverrides();
 }
 
 void TestTheme::theSelectedFillCarriesInkThatReadsOnIt_data()

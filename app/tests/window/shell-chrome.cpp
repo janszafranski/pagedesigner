@@ -77,8 +77,8 @@ void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
     for (int i = 0; i < menus.size(); ++i)
         QCOMPARE(menus.at(i)->text(), UiSpec::menus().at(i).label);
 
-    // The twelve the parity line names, in that order — Publish (JAN-995)
-    // between Arrange and Window.
+    // The eleven the parity line names, in that order — Publish (JAN-995) is
+    // a File submenu since JAN-1012, so it is not a title here.
     QStringList labels;
     for (QAction *a : menus)
         labels.append(a->text());
@@ -86,7 +86,7 @@ void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
                                   QStringLiteral("View"), QStringLiteral("Insert"),
                                   QStringLiteral("Format"), QStringLiteral("Table"),
                                   QStringLiteral("Text"), QStringLiteral("Tools"),
-                                  QStringLiteral("Arrange"), QStringLiteral("Publish"),
+                                  QStringLiteral("Arrange"),
                                   QStringLiteral("Window"), QStringLiteral("Help")}));
 }
 
@@ -1907,9 +1907,6 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         // as labels because those bars are generated and seat one.
         QStringLiteral("panel:character:Highlight"),
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
-        // The menu bar's Publish button (JAN-1003 a): the Publish menu's two
-        // commands again, in words at the bar's end.
-        QStringLiteral("publishButtonMenu"),
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
         // The rail's eight flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and

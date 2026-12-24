@@ -112,7 +112,7 @@ been claiming for phases:
 All eight are fixed. *Workspace layouts, High-DPI and restore last session*
 landed with `P9`.
 
-- [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Publish, Window, Help
+- [x] Title bar, menu bar: File, Edit, View, Insert, Format, Table, Text, Tools, Arrange, Window, Help (Publish is a File submenu, JAN-1012)
 - [x] **Standard** toolbar: new/open/save, print, publish PDF, cut/copy/paste, undo/redo, zoom
       <br>`P1`: built from the specification, and New, Open, Save, Publication Setup, Undo and Redo are live and share the menu's actions. `P3` made Cut, Copy and Paste live for text; `P4` made them live for objects too, in a MIME type of our own that carries the story behind a copied frame and the group a copied shape was in. `P8` brought Print, Preflight, Preview and Publish PDF.
       <br>Section **M** closed the four this note had been claiming without them working: the **zoom** combo (which now also follows the canvas, so it and the status bar's zoom cannot show two different numbers), the **Workspace** drop-down, the **Find** field — the first match anywhere in the publication, turned to and selected, with Edit ▸ Find and Replace still there for replacing — and the **Studio** split button, which is dead if View ▸ Studio is. **Format Painter** had no action behind it and is now the menu's own, checkable, so the tick shows while the painter is loaded.

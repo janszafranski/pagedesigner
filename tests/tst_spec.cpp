@@ -131,9 +131,9 @@ void TestSpec::menuBarHasEveryMenu()
     for (const QJsonValue& v : spec_["menus"].toArray())
         labels << v.toObject()["label"].toString();
     // docs/FEATURE-PARITY.md section A, first line.
-    // Publish is JAN-995's, and the current app's rather than PagePlus's.
+    // Publish (JAN-995) is a File submenu since JAN-1012, not a title here.
     QCOMPARE(labels, QStringList({"File", "Edit", "View", "Insert", "Format", "Table", "Text",
-                                  "Tools", "Arrange", "Publish", "Window", "Help"}));
+                                  "Tools", "Arrange", "Window", "Help"}));
     QVERIFY(spec_["counts"].toObject()["menuItems"].toInt() > 250);
 }
 

@@ -59,34 +59,60 @@ void OutputCommandRow::theFileMenusOutputCommandsAreAllLive()
     }
 }
 
-// the Publish menu (JAN-995)
+// File ▸ Publish (JAN-995; moved under File by JAN-1012)
 class PublishMenuRow : public WindowTest
 {
     Q_OBJECT
 
 private Q_SLOTS:
-    void thePublishMenuSitsBeforeWindowAndBothItemsAreLive();
+    void publishIsTheFileItemAfterSendByEmailAndBothItemsAreLive();
     void publishToSocialMediaRendersThePagesAndHandsTheJobOver();
     void withNoAccountsEveryNetworkIsStillOnShow();
 };
 
 PAGEDESIGNER_WINDOW_ROW_GROUP(PublishMenuRow, "output/PublishMenuRow", 1915, 3);
 
-void PublishMenuRow::thePublishMenuSitsBeforeWindowAndBothItemsAreLive()
+void PublishMenuRow::publishIsTheFileItemAfterSendByEmailAndBothItemsAreLive()
 {
     MainWindow w;
     w.resize(1280, 820);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
 
+    // JAN-1012: Jan, 24 Dec — "move the publish feature from the top right of
+    // the menu bar to inside the 'file' menu, after 'send by email'". So: no
+    // Publish title on the bar, no Publish button at its end, and File holds
+    // a Publish submenu as the item straight after Send by Email.
     QStringList titles;
     for (QAction *a : w.menuBar()->actions())
         titles << a->text().remove(QLatin1Char('&'));
-    QVERIFY2(titles.indexOf(QStringLiteral("Publish")) >= 0, qPrintable(titles.join(QLatin1Char(','))));
-    QCOMPARE(titles.indexOf(QStringLiteral("Publish")) + 1, titles.indexOf(QStringLiteral("Window")));
+    QVERIFY2(!titles.contains(QStringLiteral("Publish")), qPrintable(titles.join(QLatin1Char(','))));
+    QVERIFY(!w.menuBar()->findChild<QToolButton *>(QStringLiteral("publishButton")));
 
-    for (const QString &id : {QStringLiteral("publish.publish-to-social-media"),
-                              QStringLiteral("publish.open-social-scheduler")}) {
+    QMenu *file = nullptr;
+    for (QAction *a : w.menuBar()->actions())
+        if (a->text().remove(QLatin1Char('&')) == QLatin1String("File"))
+            file = a->menu();
+    QVERIFY(file);
+    QList<QAction *> items;
+    for (QAction *a : file->actions())
+        if (!a->isSeparator())
+            items << a;
+    const int email = items.indexOf(w.action(QStringLiteral("file.send-by-email")));
+    QVERIFY(email >= 0);
+    QVERIFY(email + 1 < items.size());
+    QAction *publish = items.at(email + 1);
+    QCOMPARE(publish->text().remove(QLatin1Char('&')), QStringLiteral("Publish"));
+    QVERIFY(publish->menu());
+    // Nothing between them, not even a separator.
+    QCOMPARE(file->actions().indexOf(publish),
+             file->actions().indexOf(w.action(QStringLiteral("file.send-by-email"))) + 1);
+    QCOMPARE(publish->menu()->actions(),
+             (QList<QAction *>{w.action(QStringLiteral("file.publish.publish-to-social-media")),
+                               w.action(QStringLiteral("file.publish.open-social-scheduler"))}));
+
+    for (const QString &id : {QStringLiteral("file.publish.publish-to-social-media"),
+                              QStringLiteral("file.publish.open-social-scheduler")}) {
         QAction *action = w.action(id);
         QVERIFY2(action, qPrintable(id));
         QVERIFY2(w.isImplemented(id), qPrintable(id));
@@ -95,17 +121,6 @@ void PublishMenuRow::thePublishMenuSitsBeforeWindowAndBothItemsAreLive()
         QVERIFY2(action->toolTip().size() > action->text().size() + 10,
                  qPrintable(id + QStringLiteral(": ") + action->toolTip()));
     }
-
-    // JAN-1003 a: and in words at the bar's end, beside Create with AI — the
-    // same two commands, the same actions.
-    auto *button = w.menuBar()->findChild<QToolButton *>(QStringLiteral("publishButton"));
-    QVERIFY(button);
-    QVERIFY(button->isVisible());
-    QCOMPARE(button->text(), QStringLiteral("Publish"));
-    QVERIFY(button->menu());
-    QCOMPARE(button->menu()->actions(),
-             (QList<QAction *>{w.action(QStringLiteral("publish.publish-to-social-media")),
-                               w.action(QStringLiteral("publish.open-social-scheduler"))}));
 }
 
 void PublishMenuRow::withNoAccountsEveryNetworkIsStillOnShow()

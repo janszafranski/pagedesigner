@@ -301,16 +301,16 @@ const Recipe kTopics[] = {
       "Bleed and press marks come from the publication's own setup.", nullptr},
      "1 menu:file.export.pdf"},
     {"publish-social", "Output", "Post a page to social media",
-     "publish.publish-to-social-media",
+     "file.publish.publish-to-social-media",
      "publish social media post share mastodon bluesky facebook instagram schedule scheduler",
-     {"Publish ▸ Publish to Social Media… sizes the page for the network you "
+     {"File ▸ Publish ▸ Publish to Social Media… sizes the page for the network you "
       "post to.",
       "Write the caption, hashtags and alt text, and tick the accounts to post to.",
       "Post Now sends it; Send to Scheduler… opens it in SOCIALscheduler to pick a "
       "time.",
-      "Publish ▸ Open Social Scheduler is where accounts are connected.",
+      "File ▸ Publish ▸ Open Social Scheduler is where accounts are connected.",
       nullptr},
-     "1 menu:publish.publish-to-social-media;4 menu:publish.open-social-scheduler"},
+     "1 menu:file.publish.publish-to-social-media;4 menu:file.publish.open-social-scheduler"},
     {"print-booklet", "Output", "Print it", "file.print",
      "print printer copies collate tile scale separations",
      {"File ▸ Print/PDF Preview first: it shows the sheets exactly as they "
@@ -524,7 +524,6 @@ const Context kContexts[] = {
     {"menu:text", "flow-text"},
     {"menu:tools", "colour-scheme"},
     {"menu:arrange", "arrange-objects"},
-    {"menu:publish", "publish-social"},
     {"menu:window", "panels-and-windows"},
     {"menu:help", "getting-help"},
 };

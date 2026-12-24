@@ -111,15 +111,16 @@ void MainWindow::connectOutputActions()
     wire(QStringLiteral("file.collect-for-output"), [this] { collectForOutputDialog(); });
     wire(QStringLiteral("file.send-by-email"), [this] { sendByEmail(); });
 
-    // The Publish menu (JAN-995). Both commands lean on the collection's
-    // SOCIALscheduler, which holds the accounts and does the posting.
-    wire(QStringLiteral("publish.publish-to-social-media"), [this] {
+    // File ▸ Publish (JAN-995; under File since JAN-1012). Both commands lean
+    // on the collection's SOCIALscheduler, which holds the accounts and does
+    // the posting.
+    wire(QStringLiteral("file.publish.publish-to-social-media"), [this] {
         if (!m_publication)
             return;
         SocialDialogs::PublishDialog dialog(this, m_publication);
         dialog.exec();
     });
-    wire(QStringLiteral("publish.open-social-scheduler"),
+    wire(QStringLiteral("file.publish.open-social-scheduler"),
          [this] { SocialDialogs::openScheduler(this); });
 }
 
