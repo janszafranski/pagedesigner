@@ -590,6 +590,16 @@ srcreap --retire --min-age-hours 0 --floor 0 --budget 999999
 [ ! -d "$src/jan600-fresh" ] && ok '...and goes once the gate is lifted' \
                              || bad 'the age gate is the only thing holding it' 'still there'
 
+# JAN-1002: the survey's own `git status` took `.git/index.lock`, which moved the
+# `.git` directory's mtime to now, so the age gate refused every plain clone as
+# "written to in the last 2h (.git)" on every pass, with the gate left on.
+"$GIT" clone -q "$origin" "$src/jan600-old-clone"
+find "$src/jan600-old-clone" -exec touch -h -d '3 hours ago' {} +
+srcreap --retire --floor 0 --budget 999999
+[ ! -d "$src/jan600-old-clone" ] && ok 'a clone untouched for 3h passes the age gate the survey itself ran over' \
+    || bad 'the survey does not refresh the age of the clone it reads' \
+           "$(printf '%s' "$out" | grep jan600-old-clone | head -1)"
+
 # --- JAN-961: the roots are the default, so the routine needs no new step ---
 
 # `--root` is the diagnostic seam every case above uses, so nothing above can

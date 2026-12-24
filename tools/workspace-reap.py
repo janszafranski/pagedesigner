@@ -174,6 +174,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
+# A plain `git status` takes `.git/index.lock` to refresh the index and drops it
+# again, which moves the mtime of the `.git` directory to *now*. The survey runs
+# `git status` on every tree before the age gate runs `find -newermt`, so every
+# plain clone read as "written to in the last 2h (.git)" on every pass and was
+# never reclaimed: 11 clones, about 16 GB, on 24 December 2026 (JAN-1002).
+# Inherited by every git this script runs; it only switches off optional locks.
+os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+
 
 def real_home() -> Path:
     """Jan's home, not the sandbox's.
