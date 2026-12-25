@@ -46,8 +46,10 @@ void AssetBrowserRow::theAssetBrowsersAreTheLeftHandStudioColumn()
             spec = &g;
     }
     QVERIFY2(spec, "no group in the specification defaults to the left column");
+    // Templates since JAN-1018: the fourth browser, and the left column is
+    // the one with the height for a fourth tab.
     QCOMPARE(spec->tabs, QStringList({QStringLiteral("Assets"), QStringLiteral("Gallery"),
-                                      QStringLiteral("How To")}));
+                                      QStringLiteral("How To"), QStringLiteral("Templates")}));
 
     auto *dock = w.findChild<QDockWidget *>(QStringLiteral("studio:%1").arg(spec->group));
     QVERIFY(dock);

@@ -1148,7 +1148,7 @@ void WindowParityNotesRow::parityAsOwnNotesAreStillTrue()
         if (item->objectName() == QStringLiteral("studio-panel:layers"))
             layersItem = item;
     }
-    QCOMPARE(panelItems, 22);
+    QCOMPARE(panelItems, 23);
     QVERIFY(layersItem && layersItem->isChecked());
 
     // Unticking it takes the panel's tab away; ticking it puts it back where
