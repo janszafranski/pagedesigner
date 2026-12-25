@@ -1033,9 +1033,9 @@ TemplatesPanel::TemplatesPanel(QWidget *parent)
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(Tokens::px(QStringLiteral("space-3"), 6));
 
-    // The tree and the picture share the height the group has, three to two:
-    // group 1 opens at 300px and holds four tabs, so nothing here can ask for
-    // a fixed slab of it — a dragged separator gives both of them more.
+    // The tree and the picture share the height the group has, three to two,
+    // rather than either asking for a fixed slab of it: the panel is in the
+    // left column, which is tall, but `>` can take the group to the right.
     m_tree = new QTreeWidget(this);
     m_tree->setHeaderHidden(true);
     m_tree->setMinimumHeight(80);

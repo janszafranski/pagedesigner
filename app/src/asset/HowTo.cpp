@@ -25,7 +25,7 @@ const Recipe kTopics[] = {
      "file.new-from-template", "template start new design layout pageplus brochure card",
      {"File ▸ New from Template opens the Startup Assistant on its templates. With "
       "the Assistant closed or switched off, the Templates tab in the Studio's "
-      "Document group has the same list.",
+      "Library group, down the left edge, has the same list.",
       "Every template is in one list, with a pulldown for each kind of "
       "publication — Brochure, Business Card, Poster. Open one and pick a template.",
       "The Theme list starts on your company's Theme Colours when you have set "

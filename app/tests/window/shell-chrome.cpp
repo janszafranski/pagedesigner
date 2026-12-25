@@ -1112,8 +1112,9 @@ void WindowParityNotesRow::parityAsOwnNotesAreStillTrue()
     QApplication::processEvents();
     QVERIFY(w.hintText().contains(QStringLiteral("not in this publication")));
 
-    // --- the Studio line: all 22 panels are real -------------------------
-    QCOMPARE(UiSpec::panels().size(), 22);
+    // --- the Studio line: all 23 panels are real -------------------------
+    // (JAN-1018's Templates made it 23.)
+    QCOMPARE(UiSpec::panels().size(), 23);
     for (const UiSpec::Panel &panel : UiSpec::panels()) {
         QWidget *real = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(panel.id));
         QVERIFY2(real, qPrintable(panel.id));

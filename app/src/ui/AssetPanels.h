@@ -166,6 +166,12 @@ private:
  *  choice with the company colours first, and the same Start button, which
  *  goes through `MainWindow::startFrom()` exactly as the Assistant's does.
  *
+ *  It is a tab of group 4, the Library down the left edge, and not of the
+ *  right-hand Document group his words point at: measured on his 3440 × 1440
+ *  screen, a fourth tab there left all three right-hand groups shorter than
+ *  their edge tabs, so every right-hand strip would have scrolled (UI-SPEC
+ *  §11.3 has the numbers).
+ *
  *  The tree is filled the first time the panel is shown, not when the window
  *  is built: with Jan's archive it is 720 rows, and most windows never open
  *  this tab. */

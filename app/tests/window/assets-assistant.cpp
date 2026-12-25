@@ -1574,12 +1574,18 @@ void CombinedTemplatesRow::theStudioOffersTheTemplatesWithTheAssistantClosed()
 
     TemplatesPanel *panel = w.templatesPanel();
     QVERIFY2(panel, "the Studio has no Templates panel");
-    // In the right-hand column, where Jan asked for it.
+    // In the Studio, in the Library group down the left edge. Jan asked for
+    // "the right tab"; a fourth tab in the right-hand Document group left all
+    // three right-hand groups shorter than their tabs on his 1440px screen
+    // (measured on JAN-1018), so it is beside Assets and Gallery, where the
+    // column has the height. UI-SPEC §11.3 says the same.
     QDockWidget *dock = nullptr;
     for (QWidget *up = panel; up && !dock; up = up->parentWidget())
         dock = qobject_cast<QDockWidget *>(up);
     QVERIFY(dock);
-    QCOMPARE(w.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+    QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+    QVERIFY(w.studioDock(QStringLiteral("Group 4"))->panelNames().contains(
+        QStringLiteral("Templates")));
 
     // The same list the Assistant shows, not a second one that could drift.
     StartupAssistant assistant(nullptr, {});

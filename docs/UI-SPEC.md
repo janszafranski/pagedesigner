@@ -1443,8 +1443,8 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 Three stacked **groups** there, each with its own 28px tab strip and its own
 body. A group's height is user-draggable; group 3 takes the remainder.
 
-**Group 4 is a column of its own down the left edge**, holding the three asset
-browsers. Jan has asked for it by name and repeatedly — *"the `<` icon on the
+**Group 4 is a column of its own down the left edge**, holding the asset
+browsers and the templates. Jan has asked for it by name and repeatedly — *"the `<` icon on the
 tab's blocks to move said block to the left tab... which should already be there
 with assets on it"* (JAN-509, and the same sentence on JAN-507 and JAN-443). It
 is not a fourth stacked group in the right-hand column and it is not an overlay:
@@ -1460,10 +1460,10 @@ of groups 1–3 gets narrower for it.
 
 | Group | Default height | Tabs | Side | Title |
 | --- | --- | --- | --- | --- |
-| **Group 1** | 300px | Pages · Layers · Preflight · Templates | right | Document |
+| **Group 1** | 210px | Pages · Layers · Preflight | right | Document |
 | **Group 2** | 440px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right | Format |
 | **Group 3** | flex, min 440px | Colour · Swatches · Line · Transparency · Styles · Schemes | right | Appearance |
-| **Group 4** | flex, min 180px | Assets · Gallery · How To | left | Library |
+| **Group 4** | flex, min 180px | Assets · Gallery · How To · Templates | left | Library |
 
 **Group 1, 2, 3 and 4 are how this document refers to them, not what they are
 called on screen.** A group's header is its **Title** — one word for what the
@@ -1483,7 +1483,7 @@ The **bottom dock** is 148px tall across the canvas width, collapsed to its
 | --- | --- | --- |
 | **Publication** | Chart Data · Charts · Images · Story | collapsed |
 
-Three of the panels are browsers rather than property sheets, and each wants
+Four of the panels are browsers rather than property sheets, and each wants
 more than the 320px the right-hand column has. They are group 4's tabs, and
 the widest of them is what sets that column's width:
 
@@ -1492,6 +1492,7 @@ the widest of them is what sets that column's width:
 | **Assets** | a tab of group 4, down the left edge | 420px |
 | **Gallery** | a tab of group 4, down the left edge | 420px |
 | **How To** | a tab of group 4, down the left edge | 320px |
+| **Templates** | a tab of group 4, down the left edge | 320px |
 
 23 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
 
@@ -1506,7 +1507,7 @@ the widest of them is what sets that column's width:
 - Each tab is its label, running along the tab, whole: never elided. No icon —
   the edge tabs are words, as in the PagePlus picture, and an icon on each made
   a six-tab group 130px taller than its column could give it. Groups 1, 2 and
-  3 start at 300px, 440px and at least 440px so every tab stands whole on a
+  3 start at 210px, 440px and at least 440px so every tab stands whole on a
   1440px-tall screen — the window shares the column out in proportion to
   these, so group 3's floor has to be as real as group 2's height. Every tab is sized for its label in bold, so the column does
   not shift as the current tab moves.
@@ -1531,7 +1532,7 @@ the widest of them is what sets that column's width:
 
 Each panel's heading gives its group. Controls are in top-to-bottom order.
 
-#### Pages — group 1, 300px
+#### Pages — group 1, 210px
 
 A `compound`: two stacked `strip`s, masters above and pages below, split
 60/140 with a draggable divider (x9. 24).
@@ -1555,7 +1556,7 @@ Drag reorders pages. Ctrl-drag a master thumbnail onto a page assigns it
 (x9. 30). Shift-click selects a range of pages so Assign Master applies to all
 of them in one operation — X9's bulk master assignment.
 
-#### Layers — group 1, 300px
+#### Layers — group 1, 210px
 
 Per page, not per publication (x5. 55).
 
@@ -1572,7 +1573,7 @@ Per page, not per publication (x5. 55).
 | Edit All Layers | `tgl` | whether a selection may cross layers |
 | Layer Properties | `btn` | name, colour, opacity |
 
-#### Preflight — group 1, 300px
+#### Preflight — group 1, 210px
 
 The panel that opens automatically when a publish finds problems (x9. 112).
 
@@ -1589,26 +1590,6 @@ The panel that opens automatically when a publish finds problems (x9. 112).
 Every row is clickable through to the object it is about. A list of sentences
 is a report; a preflight check is a way of fixing things
 (`docs/CARRY-OVER.md` §2).
-
-#### Templates — group 1, 300px
-
-Every template, so a new publication can be started from one with the
-Startup Assistant closed or switched off (JAN-1018, Jan: *"add 'templates' to
-the right tab so the user can still access them without using the welcome
-popup"*). It is the Assistant's Templates route in a panel: the same list,
-the same Theme choice, the same Start.
-
-| Control | Type | Values |
-| --- | --- | --- |
-| Templates | `tree` | one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first |
-| Preview | `label` | the selected template, drawn in the chosen Theme |
-| Theme | `drop` | As designed, the company Theme Colours when set (and then selected), the preset themes |
-| Theme Colours | `btn` | opens File ▸ Theme Colours… |
-| Start from This Template | `btn` | a new, unsaved publication from it |
-
-The list is not split by where a template came from. A PagePlus template and
-one of ours of the same kind are in the same pulldown, and every pulldown says
-how many it holds.
 
 #### Character — group 2, 440px
 
@@ -1880,6 +1861,33 @@ with Open in Story Editor as the way to the window where a chapter is written.
 | Story | `compound` | the story as one flowing column, with the caret, the selection and typing in it; laid out by the same `Text::layout()` the page uses, so the two cannot disagree about where a word breaks |
 | Open in Story Editor | `btn` | §14.5, on the same story and the same caret |
 | Zoom | `drop` | 75%, 100%, 125%, **150%** (default), 200% — 150% because a story editor is for reading prose rather than judging the setting, and because story text drawn near 100% loses the spaces between long words (JAN-703) |
+
+#### Templates — group 4, 320px
+
+Every template, so a new publication can be started from one with the
+Startup Assistant closed or switched off (JAN-1018, Jan: *"add 'templates' to
+the right tab so the user can still access them without using the welcome
+popup"*). It is the Assistant's Templates route in a panel: the same list,
+the same Theme choice, the same Start.
+
+It is group 4's and not group 1's, and that is measured rather than chosen:
+on Jan's 3440 × 1440 screen, with 46px reserved by the bar, a fourth tab in
+group 1 left **all three** right-hand groups shorter than their tabs (by 1,
+22 and 1px at a 1394px window), so every right-hand strip would have scrolled.
+The left column has the height to spare, and Templates is a browser like
+Assets and Gallery beside it.
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Templates | `tree` | one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first |
+| Preview | `label` | the selected template, drawn in the chosen Theme |
+| Theme | `drop` | As designed, the company Theme Colours when set (and then selected), the preset themes |
+| Theme Colours | `btn` | opens File ▸ Theme Colours… |
+| Start from This Template | `btn` | a new, unsaved publication from it |
+
+The list is not split by where a template came from. A PagePlus template and
+one of ours of the same kind are in the same pulldown, and every pulldown says
+how many it holds.
 
 #### Assets — group 4, 420px
 

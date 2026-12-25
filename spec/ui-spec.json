@@ -10871,12 +10871,11 @@
     "groups": [
       {
         "group": "Group 1",
-        "defaultHeight": "300px",
+        "defaultHeight": "210px",
         "tabs": [
           "Pages",
           "Layers",
-          "Preflight",
-          "Templates"
+          "Preflight"
         ],
         "side": "right",
         "title": "Document"
@@ -10915,7 +10914,8 @@
         "tabs": [
           "Assets",
           "Gallery",
-          "How To"
+          "How To",
+          "Templates"
         ],
         "side": "left",
         "title": "Library"
@@ -10948,13 +10948,18 @@
         "panel": "How To",
         "opensAs": "a tab of group 4, down the left edge",
         "defaultWidth": "320px"
+      },
+      {
+        "panel": "Templates",
+        "opensAs": "a tab of group 4, down the left edge",
+        "defaultWidth": "320px"
       }
     ],
     "panels": [
       {
         "name": "Pages",
         "id": "pages",
-        "placement": "group 1, 300px",
+        "placement": "group 1, 210px",
         "tabIcon": "panel-pages",
         "controls": [
           {
@@ -11062,7 +11067,7 @@
       {
         "name": "Layers",
         "id": "layers",
-        "placement": "group 1, 300px",
+        "placement": "group 1, 210px",
         "tabIcon": "panel-layers",
         "controls": [
           {
@@ -11156,7 +11161,7 @@
       {
         "name": "Preflight",
         "id": "preflight",
-        "placement": "group 1, 300px",
+        "placement": "group 1, 210px",
         "tabIcon": "panel-preflight",
         "controls": [
           {
@@ -11216,53 +11221,6 @@
             "values": "which checks run, per publication",
             "icons": [
               "act-checks"
-            ]
-          }
-        ]
-      },
-      {
-        "name": "Templates",
-        "id": "templates",
-        "placement": "group 1, 300px",
-        "tabIcon": "panel-templates",
-        "controls": [
-          {
-            "label": "Templates",
-            "type": "tree",
-            "count": 1,
-            "values": "one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first",
-            "icons": []
-          },
-          {
-            "label": "Preview",
-            "type": "label",
-            "count": 1,
-            "values": "the selected template, drawn in the chosen Theme",
-            "icons": []
-          },
-          {
-            "label": "Theme",
-            "type": "drop",
-            "count": 1,
-            "values": "As designed, the company Theme Colours when set (and then selected), the preset themes",
-            "icons": []
-          },
-          {
-            "label": "Theme Colours",
-            "type": "btn",
-            "count": 1,
-            "values": "opens File ▸ Theme Colours…",
-            "icons": [
-              "act-theme-colours"
-            ]
-          },
-          {
-            "label": "Start from This Template",
-            "type": "btn",
-            "count": 1,
-            "values": "a new, unsaved publication from it",
-            "icons": [
-              "act-start-from-this-template"
             ]
           }
         ]
@@ -12670,6 +12628,53 @@
             "count": 1,
             "values": "75%, 100%, 125%, **150%** (default), 200% — 150% because a story editor is for reading prose rather than judging the setting, and because story text drawn near 100% loses the spaces between long words (JAN-703)",
             "icons": []
+          }
+        ]
+      },
+      {
+        "name": "Templates",
+        "id": "templates",
+        "placement": "group 4, 320px",
+        "tabIcon": "panel-templates",
+        "controls": [
+          {
+            "label": "Templates",
+            "type": "tree",
+            "count": 1,
+            "values": "one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first",
+            "icons": []
+          },
+          {
+            "label": "Preview",
+            "type": "label",
+            "count": 1,
+            "values": "the selected template, drawn in the chosen Theme",
+            "icons": []
+          },
+          {
+            "label": "Theme",
+            "type": "drop",
+            "count": 1,
+            "values": "As designed, the company Theme Colours when set (and then selected), the preset themes",
+            "icons": []
+          },
+          {
+            "label": "Theme Colours",
+            "type": "btn",
+            "count": 1,
+            "values": "opens File ▸ Theme Colours…",
+            "icons": [
+              "act-theme-colours"
+            ]
+          },
+          {
+            "label": "Start from This Template",
+            "type": "btn",
+            "count": 1,
+            "values": "a new, unsaved publication from it",
+            "icons": [
+              "act-start-from-this-template"
+            ]
           }
         ]
       },

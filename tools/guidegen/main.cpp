@@ -928,7 +928,7 @@ int main(int argc, char *argv[])
                             "Each pulldown says how many it holds. The <i>Theme</i> list "
                             "beside the preview starts on your company's Theme Colours "
                             "when you have set them. The same list is the <b>Templates</b> "
-                            "tab of the Studio's Document group, for when the Assistant "
+                            "tab of the Studio's Library group, down the left edge, for when the Assistant "
                             "is closed or switched off."),
              QStringLiteral("<b>My Templates</b> — a folder of your own, wherever you "
                             "keep it. <i>Choose folder…</i> points at it, and every "
