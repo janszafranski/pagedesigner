@@ -172,6 +172,10 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
         {QStringLiteral("pages"), {}},
         {QStringLiteral("layers"), {}},
         {QStringLiteral("preflight"), {}},
+        // JAN-1018. Arrived walked, like Story: its five controls were wired
+        // through `PanelCensus::wire` as they were built, and its Preview is
+        // the fifth `claimShows` below.
+        {QStringLiteral("templates"), {}},
         // Was the census's first finding. §11.3 specifies a Filter for the
         // Images panel and `ImagesPanel` built one that nothing drove:
         // `refresh()` read the box and refresh was only reached from the
@@ -502,7 +506,8 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // census has reached, and so far nothing else. A `claimShows` on anything a
     // person can press would move this number and fail here, which is the point
     // of pinning it.
-    QCOMPARE(showsClaims, 4);
+    // Templates ▸ Preview made it five (JAN-1018).
+    QCOMPARE(showsClaims, 5);
 
     // The headline, which has to be edited by hand as each panel lands — that
     // is the point of writing it down. **All 22 panels are walked**: 212 of 212
@@ -621,9 +626,11 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // is 0 now rather than gone: a panel added to the specification and not to
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
-    QCOMPARE(claimed, 212);
-    QCOMPARE(specified, 212);
-    QCOMPARE(specified + remaining, 212);
+    // JAN-1018 took it 212 to 217 with the Templates panel, a panel counted
+    // for the first time and every one of its five claimed.
+    QCOMPARE(claimed, 217);
+    QCOMPARE(specified, 217);
+    QCOMPARE(specified + remaining, 217);
 }
 
 // §10: what a panel asks for and what it gets

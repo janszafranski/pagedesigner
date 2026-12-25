@@ -303,6 +303,10 @@ set(APP_SOURCES
     src/ui/ScreenColour.h
     src/ui/StartupAssistant.cpp
     src/ui/StartupAssistant.h
+    src/ui/TemplateList.cpp
+    src/ui/TemplateList.h
+    src/ui/ThemeColours.cpp
+    src/ui/ThemeColours.h
     src/ui/StudioDock.cpp
     src/ui/StudioDock.h
     src/ui/Ruler.cpp

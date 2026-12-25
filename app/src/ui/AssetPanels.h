@@ -8,6 +8,7 @@
 #include <QTextBrowser>
 #include <QPointer>
 
+class ElidingLabel;
 class QComboBox;
 class QDialog;
 class QLabel;
@@ -154,6 +155,59 @@ private:
     Asset::GalleryCategory m_category = Asset::GalleryCategory::Logos;
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
+};
+
+/** The **Templates** panel — every template, in the Studio (JAN-1018).
+ *
+ *  Jan, 25 December 2026: *"add 'templates' to the right tab so the user can
+ *  still access them without using the welcome popup (for example if the
+ *  closed it or disabled it)"*. So it is the Startup Assistant's Templates
+ *  route in a panel: the same one list (`TemplateList::fill`), the same Theme
+ *  choice with the company colours first, and the same Start button, which
+ *  goes through `MainWindow::startFrom()` exactly as the Assistant's does.
+ *
+ *  The tree is filled the first time the panel is shown, not when the window
+ *  is built: with Jan's archive it is 720 rows, and most windows never open
+ *  this tab. */
+class TemplatesPanel : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit TemplatesPanel(QWidget *parent = nullptr);
+
+    /** The leaves in the list, filling it first if it has not been. */
+    int templateCount();
+    /** The id of the template the list has selected, or empty. */
+    QString currentId() const;
+    /** The Theme the panel would start it in. */
+    QString themeId() const;
+
+public Q_SLOTS:
+    /** Fill the list and the Theme choice again — after Save as Template,
+     *  or after the company colours change. */
+    void refresh();
+    /** Start from the selected template. */
+    void startCurrent();
+
+protected:
+    void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
+Q_SIGNALS:
+    void startRequested(const QString &templateId, const QString &themeId);
+    void themeColoursRequested();
+
+private:
+    void fill();
+    void showCurrent();
+
+    QTreeWidget *m_tree = nullptr;
+    QLabel *m_preview = nullptr;
+    ElidingLabel *m_caption = nullptr;
+    QComboBox *m_theme = nullptr;
+    QToolButton *m_start = nullptr;
+    bool m_filled = false;
 };
 
 /** The **How To** panel — the task-oriented help feed (UI spec §11.3).

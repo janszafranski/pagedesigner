@@ -77,6 +77,11 @@ Design templateDesign(const QString &id);
  *  @a schemeId's, when one is named. The caller owns it. */
 Doc::Publication *createFromTemplate(const QString &id, const QString &schemeId = QString(),
                                      QObject *parent = nullptr);
+/** The same, in @a scheme — or the template's own when @a scheme is empty.
+ *  For a scheme that is not one of the presets, which is the user's own
+ *  company colours (JAN-1018). */
+Doc::Publication *createFromTemplateIn(const QString &id, const Ink::Scheme &scheme,
+                                       QObject *parent = nullptr);
 
 // --- theme layouts -------------------------------------------------------
 /** A theme: a colour scheme and the two faces that go with it.

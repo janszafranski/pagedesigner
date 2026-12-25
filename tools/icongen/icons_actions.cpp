@@ -236,6 +236,18 @@ void addActions(Table& t)
     A(t, "act-do-it", "Do It", "Run the command this topic describes.",
       {c("b", 8, 8, 6), p("af", "M6.4 5.2 11.2 8l-4.8 2.8z")});
 
+    // The Templates panel's two (JAN-1018): five chips over a bar is the
+    // company's own scheme, and a page with a corner star is a new one made
+    // from a template.
+    A(t, "act-theme-colours", "Theme Colours", "Set the company colours new publications start in.",
+      {r("af", 1.6, 2.5, 2.4, 5), r("bf", 4.3, 2.5, 2.4, 5), r("af", 7, 2.5, 2.4, 5),
+       r("bf", 9.7, 2.5, 2.4, 5), r("af", 12.4, 2.5, 2, 5), r("b", 1.6, 9.5, 12.8, 4, 0.5)});
+
+    A(t, "act-start-from-this-template", "Start from This Template",
+      "Make a new, unsaved publication from the template.",
+      {r("b", 2.5, 1.6, 9, 12.8, 0.5), r("bf", 4.2, 3.4, 5.6, 3.2), l("b", 4.2, 9, 9.8, 9),
+       star("af", 12.6, 12.6, 2.4, 1.1, 5)});
+
     // ---------------------------------------------- the rail overlays' chrome ---
     // §16.7's three browsers open over the canvas rather than in the Studio
     // dock, so each has a title bar of its own with these two on it. They are

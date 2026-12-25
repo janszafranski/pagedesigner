@@ -17,6 +17,8 @@
 #include "../doc/AiLayout.h"
 #include "GuideWindow.h"
 #include "StartupAssistant.h"
+#include "TemplateList.h"
+#include "ThemeColours.h"
 
 #include "../Hints.h"
 #include "../IconLoader.h"
@@ -798,6 +800,10 @@ bool MainWindow::showStartupAssistant(const QString &route)
         p.showStartupAssistant = assistant.showOnLaunch();
         App::setPreferences(p);
     }
+    // Its Theme Colours route may have changed the company colours, which the
+    // Studio's Templates panel offers too.
+    if (m_templatesPanel)
+        m_templatesPanel->refresh();
     if (result != QDialog::Accepted)
         return false;
     return startFrom(assistant.choice());
@@ -820,7 +826,7 @@ bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
     case Choice::Kind::NewPublication: {
         if (!maybeSave())
             return false;
-        auto *publication = new Doc::Publication(this);
+        Doc::Publication *publication = ThemeColours::blankPublication(this);
         publication->setSetup(chosen.setup);
         publication->setUnit(App::preferences().unit);
         adopt(publication);
@@ -833,8 +839,9 @@ bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
     case Choice::Kind::Template: {
         if (!maybeSave())
             return false;
-        Doc::Publication *publication =
-            Asset::createFromTemplate(chosen.templateId, chosen.themeId, this);
+        // The Theme he chose, which may be his company colours (JAN-1018).
+        Doc::Publication *publication = Asset::createFromTemplateIn(
+            chosen.templateId, TemplateList::schemeFor(chosen.themeId), this);
         if (!publication) {
             QMessageBox::warning(this, QStringLiteral("Templates"),
                                  QStringLiteral("That template could not be built."));
@@ -850,7 +857,7 @@ bool MainWindow::startFrom(const StartupAssistant::Choice &chosen)
     case Choice::Kind::Theme: {
         if (!maybeSave())
             return false;
-        const Asset::Theme theme = Asset::themeFor(chosen.themeId);
+        const Asset::Theme theme = TemplateList::themeFor(chosen.themeId);
         Doc::Publication *publication =
             Asset::createFromTheme(theme, chosen.templateIds, this);
         if (!publication) {
@@ -998,7 +1005,7 @@ void MainWindow::createWithAi()
         if (fresh) {
             if (!maybeSave())
                 return;
-            auto *publication = Doc::Publication::createDefault(this);
+            auto *publication = ThemeColours::blankPublication(this);
             publication->setSetup(dialog->pageSetup());
             publication->setModified(false);
             adopt(publication);
@@ -1406,6 +1413,10 @@ void MainWindow::connectAppActions()
     wire(QStringLiteral("help.welcome-screen"), [this] { showStartupAssistant(); });
     wire(QStringLiteral("file.new-from-template"),
          [this] { showStartupAssistant(QStringLiteral("Templates")); });
+    wire(QStringLiteral("file.theme-colours"), [this] {
+        if (ThemeColours::edit(this) && m_templatesPanel)
+            m_templatesPanel->refresh();
+    });
     wire(QStringLiteral("file.save-as-template"), [this] { saveAsTemplate(); });
     wire(QStringLiteral("file.import-templates"), [this] { AppDialogs::importTemplates(this); });
     wire(QStringLiteral("file.properties"),
@@ -1763,6 +1774,9 @@ void MainWindow::saveAsTemplate()
     if (!m_publication)
         return;
     AppDialogs::saveAsTemplate(this, m_publication);
+    // So the Studio's Templates panel offers the one just saved.
+    if (m_templatesPanel)
+        m_templatesPanel->refresh();
 }
 
 void MainWindow::insertAsset()

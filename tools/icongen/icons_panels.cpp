@@ -1,4 +1,4 @@
-// Studio tab strip: one icon per panel (§11.1, §11.4). 22 of them.
+// Studio tab strip: one icon per panel (§11.1, §11.4). 23 of them.
 //
 // A tab icon has to read at 16px beside its label and also alone, because the
 // strip drops to icon-only below 240px (§11.2). Each one depicts the panel's
@@ -26,6 +26,12 @@ void addPanels(Table& t)
 
     I(t, "panel-preflight", "Preflight", "The problems that would spoil the output.",
       {p("b", "M8 1.9 14.6 13.6H1.4z"), l("a", 8, 6, 8, 9.6), c("af", 8, 11.8, 0.9)});
+
+    // A page with a layout already on it — a picture block and two lines of
+    // text — which is what a template is (JAN-1018).
+    I(t, "panel-templates", "Templates", "Every template, to start a new publication from.",
+      {r("b", 3, 1.6, 10, 12.8, 0.5), r("af", 4.8, 3.4, 6.4, 4), l("b", 4.8, 9.6, 11.2, 9.6),
+       l("a", 4.8, 12, 9, 12)});
 
     I(t, "panel-character", "Character", "Font, size, tracking, kerning, baseline shift.",
       {p("b", "M2.4 13.4 6.9 2.6l4.5 10.8"), l("b", 3.9, 10.4, 9.9, 10.4),

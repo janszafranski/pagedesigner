@@ -57,6 +57,8 @@ Entry entryFromJson(const QJsonObject &o)
     e.family = o.value(QStringLiteral("family")).toString();
     e.pack = o.value(QStringLiteral("pack")).toString();
     e.group = o.value(QStringLiteral("group")).toString();
+    e.kind = o.value(QStringLiteral("kind")).toString().replace(QLatin1Char('_'),
+                                                                 QLatin1Char(' '));
     e.ppp = o.value(QStringLiteral("ppp")).toString();
     e.preview = o.value(QStringLiteral("preview")).toString();
     e.paper = o.value(QStringLiteral("paper")).toString();

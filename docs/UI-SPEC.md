@@ -211,7 +211,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 
 | Menu | Contents |
 | --- | --- |
-| **File** | New… `[Ctrl+N]` · New from Template… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Publish ▸ (Publish to Social Media…, Open Social Scheduler) · Properties… · — · Exit `[Ctrl+Q]` |
+| **File** | New… `[Ctrl+N]` · New from Template… · Theme Colours… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Publish ▸ (Publish to Social Media…, Open Social Scheduler) · Properties… · — · Exit `[Ctrl+Q]` |
 | **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit in PAINTcanvas… · Edit Story… `[Ctrl+Shift+W]` |
 | **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Clean Design · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
 | **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Create with AI…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break `[Ctrl+Return]` · Frame Break `[Alt+Return]` · Page Break `[Ctrl+Shift+Return]` · — · Footnote… `[Ctrl+Alt+F]` · Endnote… · Footnote and Endnote Options… · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
@@ -1460,7 +1460,7 @@ of groups 1–3 gets narrower for it.
 
 | Group | Default height | Tabs | Side | Title |
 | --- | --- | --- | --- | --- |
-| **Group 1** | 210px | Pages · Layers · Preflight | right | Document |
+| **Group 1** | 300px | Pages · Layers · Preflight · Templates | right | Document |
 | **Group 2** | 440px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right | Format |
 | **Group 3** | flex, min 440px | Colour · Swatches · Line · Transparency · Styles · Schemes | right | Appearance |
 | **Group 4** | flex, min 180px | Assets · Gallery · How To | left | Library |
@@ -1493,7 +1493,7 @@ the widest of them is what sets that column's width:
 | **Gallery** | a tab of group 4, down the left edge | 420px |
 | **How To** | a tab of group 4, down the left edge | 320px |
 
-22 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
+23 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
 
 ### 11.2 Tab strip
 
@@ -1506,7 +1506,7 @@ the widest of them is what sets that column's width:
 - Each tab is its label, running along the tab, whole: never elided. No icon —
   the edge tabs are words, as in the PagePlus picture, and an icon on each made
   a six-tab group 130px taller than its column could give it. Groups 1, 2 and
-  3 start at 210px, 440px and at least 440px so every tab stands whole on a
+  3 start at 300px, 440px and at least 440px so every tab stands whole on a
   1440px-tall screen — the window shares the column out in proportion to
   these, so group 3's floor has to be as real as group 2's height. Every tab is sized for its label in bold, so the column does
   not shift as the current tab moves.
@@ -1531,7 +1531,7 @@ the widest of them is what sets that column's width:
 
 Each panel's heading gives its group. Controls are in top-to-bottom order.
 
-#### Pages — group 1, 210px
+#### Pages — group 1, 300px
 
 A `compound`: two stacked `strip`s, masters above and pages below, split
 60/140 with a draggable divider (x9. 24).
@@ -1555,7 +1555,7 @@ Drag reorders pages. Ctrl-drag a master thumbnail onto a page assigns it
 (x9. 30). Shift-click selects a range of pages so Assign Master applies to all
 of them in one operation — X9's bulk master assignment.
 
-#### Layers — group 1, 210px
+#### Layers — group 1, 300px
 
 Per page, not per publication (x5. 55).
 
@@ -1572,7 +1572,7 @@ Per page, not per publication (x5. 55).
 | Edit All Layers | `tgl` | whether a selection may cross layers |
 | Layer Properties | `btn` | name, colour, opacity |
 
-#### Preflight — group 1, 210px
+#### Preflight — group 1, 300px
 
 The panel that opens automatically when a publish finds problems (x9. 112).
 
@@ -1589,6 +1589,26 @@ The panel that opens automatically when a publish finds problems (x9. 112).
 Every row is clickable through to the object it is about. A list of sentences
 is a report; a preflight check is a way of fixing things
 (`docs/CARRY-OVER.md` §2).
+
+#### Templates — group 1, 300px
+
+Every template, so a new publication can be started from one with the
+Startup Assistant closed or switched off (JAN-1018, Jan: *"add 'templates' to
+the right tab so the user can still access them without using the welcome
+popup"*). It is the Assistant's Templates route in a panel: the same list,
+the same Theme choice, the same Start.
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Templates | `tree` | one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first |
+| Preview | `label` | the selected template, drawn in the chosen Theme |
+| Theme | `drop` | As designed, the company Theme Colours when set (and then selected), the preset themes |
+| Theme Colours | `btn` | opens File ▸ Theme Colours… |
+| Start from This Template | `btn` | a new, unsaved publication from it |
+
+The list is not split by where a template came from. A PagePlus template and
+one of ours of the same kind are in the same pulldown, and every pulldown says
+how many it holds.
 
 #### Character — group 2, 440px
 

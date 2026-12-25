@@ -50,8 +50,9 @@
 <ul>
 <li><b>Open</b> — what you were working on, and Browse for anything else. A file that has moved is shown and greyed rather than quietly dropped. <i>From Canva…</i> is here too: it is the same import as <b>File ▸ Import ▸ From Canva…</b>, offered where you arrive rather than only in the menu.</li>
 <li><b>New Publication</b> — the page before the publication: a type, a size from the stock table, and an orientation.</li>
-<li><b>Templates</b> — the design templates by family and kind, the theme layouts, the templates you have saved from a publication, and the PagePlus pack when its archive is on the machine. Everything on this route PAGEdesigner found for itself.</li>
+<li><b>Templates</b> — every template in one list, with a pulldown for each kind of publication: Brochure, Business Card, Greeting Card, Poster. The design templates and the PagePlus pack (when its archive is on the machine) sit side by side in the same pulldowns; the templates you have saved from a publication come first, and the theme layouts last. Each pulldown says how many it holds. The <i>Theme</i> list beside the preview starts on your company's Theme Colours when you have set them. The same list is the <b>Templates</b> tab of the Studio's Document group, for when the Assistant is closed or switched off.</li>
 <li><b>My Templates</b> — a folder of your own, wherever you keep it. <i>Choose folder…</i> points at it, and every <code>.ppp</code> and <code>.pagc</code> in that folder and below it is listed, under the folders you filed them in. Starting from one makes a new publication; the file you started from is never written to. If the folder is on a drive that is not plugged in the route says so and keeps the folder — plug the drive in and press <i>Look again</i>.</li>
+<li><b>Theme Colours</b> — your company's own five colours, typed as hex codes or picked from a swatch, and saved once. Every new publication then starts in them: a blank one, and any template, whose Theme list has them selected. <b>File ▸ Theme Colours…</b> is the same editor.</li>
 <li><b>Learn</b> — the How To topics, and this guide.</li>
 <li><b>News</b> — what this version brought.</li>
 </ul>
@@ -110,7 +111,7 @@
 <p>The property panels are in three groups down the <b>right</b> edge, each a tab strip, and the three asset browsers are a fourth group down the <b>left</b>. Groups are collapsible and re-dockable — the <b>&lt;</b> and <b>&gt;</b> on a group's own header move it between the two columns — and the arrangement is remembered: <b>View ▸ Workspace</b> has three built-in arrangements and as many of your own as you save.</p>
 <table>
 <tr><th>Where</th><th>Panels</th></tr>
-<tr><td>Group 1 (right)</td><td>Pages · Layers · Preflight</td></tr>
+<tr><td>Group 1 (right)</td><td>Pages · Layers · Preflight · Templates</td></tr>
 <tr><td>Group 2 (right)</td><td>Character · Paragraph · Text Styles · Fonts · Transform · Align</td></tr>
 <tr><td>Group 3 (right)</td><td>Colour · Swatches · Line · Transparency · Styles · Schemes</td></tr>
 <tr><td>Group 4 (left)</td><td>Assets · Gallery · How To</td></tr>
@@ -125,10 +126,17 @@
 <h3>Starting out</h3>
 <p><b>Start from a design template</b></p>
 <ol>
-<li>Open the Startup Assistant from the File menu.</li>
-<li>Choose Templates, then a family and a layout.</li>
-<li>Pick a theme in the preview pane to change its colours.</li>
+<li>File ▸ New from Template opens the Startup Assistant on its templates. With the Assistant closed or switched off, the Templates tab in the Studio's Document group has the same list.</li>
+<li>Every template is in one list, with a pulldown for each kind of publication — Brochure, Business Card, Poster. Open one and pick a template.</li>
+<li>The Theme list starts on your company's Theme Colours when you have set them. Pick another to see the template in other colours.</li>
 <li>Click Start from this template. Nothing is saved until you say where.</li>
+</ol>
+<p><b>Set your company's Theme Colours</b></p>
+<ol>
+<li>File ▸ Theme Colours…, or Theme Colours on the Startup Assistant.</li>
+<li>Type your company's name, then each colour as a hex code from your brand sheet — #C8102E — or click its swatch to pick it. Start from fills all five from a ready-made scheme first.</li>
+<li>Save Theme Colours. Every new publication now starts in them: a blank one from File ▸ New, and any template, whose Theme list has them selected.</li>
+<li>Remove forgets them. Format ▸ Colour Schemes still changes one publication on its own.</li>
 </ol>
 <p><b>Set up a blank publication</b></p>
 <ol>
@@ -424,14 +432,17 @@
 <tr><td>Monochrome</td><td>Noto Sans</td><td>Noto Serif</td></tr>
 <tr><td>Two Colour</td><td>DejaVu Serif</td><td>DejaVu Sans</td></tr>
 </table>
+<h3>Theme Colours</h3>
+<p><b>File ▸ Theme Colours…</b>, or the Startup Assistant's Theme Colours route, holds your company's colours: a name and five colours, each typed as a hex code from your brand sheet or picked from a swatch, or filled from one of the themes above with <i>Start from</i>. The five are the same five every scheme has — dark for text, your main colour, a light one for backgrounds, a contrast and an accent — and any you leave empty are filled for you. Once saved, every new publication starts in them: <b>File ▸ New</b>, and any design template or theme layout, whose <i>Theme</i> list has them selected. <i>Remove</i> forgets them. <b>Format ▸ Colour Schemes</b> still changes one publication on its own.</p>
 <h3>PagePlus templates</h3>
-<p>Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant when the archive is on the machine, with Serif's own preview for each. Picking one <b>imports</b> it: the <code>.ppp</code> is opened read-only and what comes out is a new, unsaved publication. Nothing from the pack is part of this application — it is read from <code>~/serif-archive</code>, or from wherever <code>PAGEDESIGNER_PAGEPLUS_TEMPLATES</code> points.</p>
+<p>Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant when the archive is on the machine, with Serif's own preview for each, in the same list and the same pulldowns as the design templates. Picking one <b>imports</b> it: the <code>.ppp</code> is opened read-only and what comes out is a new, unsaved publication. Nothing from the pack is part of this application — it is read from <code>~/serif-archive</code>, or from wherever <code>PAGEDESIGNER_PAGEPLUS_TEMPLATES</code> points.</p>
 <h2 id="every-menu-item">Every menu item</h2>
 <p>All of them, in the order the menus list them. A command reachable from two menus shows its shortcut in both places and is bound once.</p>
 <table>
 <tr><th>Command</th><th>Shortcut</th></tr>
 <tr><td>File ▸ New…</td><td><kbd>Ctrl+N</kbd></td></tr>
 <tr><td>File ▸ New from Template…</td><td></td></tr>
+<tr><td>File ▸ Theme Colours…</td><td></td></tr>
 <tr><td>File ▸ Open…</td><td><kbd>Ctrl+O</kbd></td></tr>
 <tr><td>File ▸ Open Recent</td><td></td></tr>
 <tr><td>File ▸ Startup Assistant…</td><td></td></tr>

@@ -652,6 +652,13 @@ Design templateDesign(const QString &id)
 Doc::Publication *createFromTemplate(const QString &id, const QString &schemeId,
                                      QObject *parent)
 {
+    return createFromTemplateIn(
+        id, schemeId.isEmpty() ? Ink::Scheme() : Ink::presetScheme(schemeId), parent);
+}
+
+Doc::Publication *createFromTemplateIn(const QString &id, const Ink::Scheme &scheme,
+                                       QObject *parent)
+{
     const Template t = templateFor(id);
     if (t.isNull())
         return nullptr;
@@ -675,7 +682,7 @@ Doc::Publication *createFromTemplate(const QString &id, const QString &schemeId,
     Doc::Publication *publication =
         publicationFrom(templateDesign(id), setupFor(t.page), parent);
     publication->setName(t.name);
-    publication->setScheme(schemeId.isEmpty() ? t.scheme : Ink::presetScheme(schemeId));
+    publication->setScheme(scheme.isEmpty() ? t.scheme : scheme);
     return publication;
 }
 

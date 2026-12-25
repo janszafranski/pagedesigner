@@ -645,7 +645,12 @@
     "Zoom In": "Look more closely at the page",
     "Zoom Out": "Draw back to see more of the page",
     "Zoom Selection": "Fill the window with what is selected",
-    "Zoom Within Frame": "Enlarge the picture inside its frame without moving the frame"
+    "Zoom Within Frame": "Enlarge the picture inside its frame without moving the frame",
+    "Templates": "Pick a template to start a new publication from, by kind",
+    "Preview": "Shows the picked template in the colours it would start in",
+    "Theme": "Choose the colours a template starts in, your company colours first",
+    "Theme Colours": "Set your company colours, so every new publication starts in them",
+    "Start from This Template": "Make a new, unsaved publication out of the picked template"
   },
   "byMenuPath": {
     "$note": "Hand-authored, keyed by the specification's own menu-item id. Read by Hints::forMenu(), which falls back to byLabel when there is no row here -- so Edit > Copy and the toolbar's Copy share one sentence, which is right, and only the items where a label means two things need a row. An id rather than a label path because that is what this tree addresses a menu item by everywhere else (m_actions, m_implemented, phaseFor), and because an id is unique where a label is not: \"Picture...\" is both File > Import and File > Export, \"Table\" is three commands in the Table menu, \"Delete\" is two. A row here also OVERRIDES byLabel, which is how the 22 items whose label resolved to a sentence about an unrelated control were fixed: View > Snap To > Guides read \"How many guides are selected\" off the status bar's readout, and View > Workspace > Layout read \"Whether the calendar shows a month, a week or a year\".",
@@ -904,7 +909,8 @@
     "Warp ▸ Mesh Warp Tool": "Bend the selection by dragging the points of a mesh laid over it",
     "Warp ▸ Reset Mesh": "Put the warp mesh back to a flat grid, keeping the tool on",
     "Warp ▸ Remove Warp": "Take the warp off, returning the object to the shape it was",
-    "Insert Function ▸ Insert Function…": "Pick from every function the formula engine has, with what each one takes"
+    "Insert Function ▸ Insert Function…": "Pick from every function the formula engine has, with what each one takes",
+    "file.theme-colours": "Set your company colours, so every new publication starts in them"
   },
   "noHint": {
     "$note": "Controls that deliberately carry no authored sentence. A row here is a claim that the control explains itself, and the suite accepts it; it is not a parking space for unwritten hints. Keep it short and keep the reason honest. Empty as of JAN-726: every control the window builds has a sentence."

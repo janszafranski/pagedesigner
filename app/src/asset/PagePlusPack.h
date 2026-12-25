@@ -38,6 +38,11 @@ struct Entry
     QString family;
     QString pack;
     QString group;
+    /** What it is — "Brochure", "Business Card", "Envelope DL" — which is
+     *  the pulldown the combined template list files it under, beside the
+     *  design templates of the same kind (JAN-1018). The catalogue writes
+     *  `Envelope_DL`; the underscore is read as a space. */
+    QString kind;
     /** Paths relative to the archive, under `Templates/` and `gallery/`. */
     QString ppp;
     QString preview;
