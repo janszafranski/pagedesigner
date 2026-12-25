@@ -533,10 +533,24 @@ void assetsAndTemplates(Guide &g)
     g.table({QStringLiteral("Theme"), QStringLiteral("Headings"), QStringLiteral("Text")},
             themes);
 
+    g.section(QStringLiteral("Theme Colours"));
+    g.prose(QStringLiteral(
+        "<b>File ▸ Theme Colours…</b>, or the Startup Assistant's Theme Colours route, "
+        "holds your company's colours: a name and five colours, each typed as a hex "
+        "code from your brand sheet or picked from a swatch, or filled from one of the "
+        "themes above with <i>Start from</i>. The five are the same five every scheme "
+        "has — dark for text, your main colour, a light one for backgrounds, a "
+        "contrast and an accent — and any you leave empty are filled for you. Once "
+        "saved, every new publication starts in them: <b>File ▸ New</b>, and any "
+        "design template or theme layout, whose <i>Theme</i> list has them selected. "
+        "<i>Remove</i> forgets them. <b>Format ▸ Colour Schemes</b> still changes one "
+        "publication on its own."));
+
     g.section(QStringLiteral("PagePlus templates"));
     g.prose(QStringLiteral(
         "Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant "
-        "when the archive is on the machine, with Serif's own preview for each. "
+        "when the archive is on the machine, with Serif's own preview for each, in the "
+        "same list and the same pulldowns as the design templates. "
         "Picking one <b>imports</b> it: the <code>.ppp</code> is opened read-only and "
         "what comes out is a new, unsaved publication. Nothing from the pack is part "
         "of this application — it is read from <code>~/serif-archive</code>, or from "
@@ -905,11 +919,17 @@ int main(int argc, char *argv[])
                             "the menu."),
              QStringLiteral("<b>New Publication</b> — the page before the publication: "
                             "a type, a size from the stock table, and an orientation."),
-             QStringLiteral("<b>Templates</b> — the design templates by family and "
-                            "kind, the theme layouts, the templates you have saved "
-                            "from a publication, and the PagePlus pack when its "
-                            "archive is on the machine. Everything on this route "
-                            "PAGEdesigner found for itself."),
+             QStringLiteral("<b>Templates</b> — every template in one list, with a "
+                            "pulldown for each kind of publication: Brochure, Business "
+                            "Card, Greeting Card, Poster. The design templates and the "
+                            "PagePlus pack (when its archive is on the machine) sit side "
+                            "by side in the same pulldowns; the templates you have saved "
+                            "from a publication come first, and the theme layouts last. "
+                            "Each pulldown says how many it holds. The <i>Theme</i> list "
+                            "beside the preview starts on your company's Theme Colours "
+                            "when you have set them. The same list is the <b>Templates</b> "
+                            "tab of the Studio's Library group, down the left edge, for when the Assistant "
+                            "is closed or switched off."),
              QStringLiteral("<b>My Templates</b> — a folder of your own, wherever you "
                             "keep it. <i>Choose folder…</i> points at it, and every "
                             "<code>.ppp</code> and <code>.pagc</code> in that folder "
@@ -919,6 +939,11 @@ int main(int argc, char *argv[])
                             "to. If the folder is on a drive that is not plugged in "
                             "the route says so and keeps the folder — plug the drive "
                             "in and press <i>Look again</i>."),
+             QStringLiteral("<b>Theme Colours</b> — your company's own five colours, "
+                            "typed as hex codes or picked from a swatch, and saved once. "
+                            "Every new publication then starts in them: a blank one, "
+                            "and any template, whose Theme list has them selected. "
+                            "<b>File ▸ Theme Colours…</b> is the same editor."),
              QStringLiteral("<b>Learn</b> — the How To topics, and this guide."),
              QStringLiteral("<b>News</b> — what this version brought.")})
         routes.append(route);
@@ -942,8 +967,11 @@ int main(int argc, char *argv[])
     quick.chapter(QStringLiteral("Six things first"));
     quick.list(
         {QStringLiteral("<b>Start from a template.</b> The Startup Assistant opens on "
-                        "Templates; pick a family, pick a layout, pick a theme in the "
-                        "preview pane, and click <i>Start from this template</i>."),
+                        "Templates; open the pulldown for what you are making, pick a "
+                        "template, pick a theme in the preview pane, and click "
+                        "<i>Start from this template</i>. Set your company's colours "
+                        "once with <b>File ▸ Theme Colours…</b> and every new "
+                        "publication starts in them."),
          QStringLiteral("<b>Type over the words.</b> Double-click any text to get a "
                         "caret. <kbd>F5</kbd> fills a frame with placeholder copy if "
                         "you would rather see the shape first."),

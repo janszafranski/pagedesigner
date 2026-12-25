@@ -111,6 +111,7 @@ bool Preferences::operator==(const Preferences &o) const
         && lastSeenVersion == o.lastSeenVersion && aiProvider == o.aiProvider
         && aiModel == o.aiModel && aiEndpoint == o.aiEndpoint
         && newPublication.toJson() == o.newPublication.toJson()
+        && companyScheme == o.companyScheme
         && details.fields == o.details.fields;
 }
 
@@ -183,6 +184,12 @@ Preferences loadPreferences()
     p.aiModel = settings.value(QStringLiteral("aiModel")).toString();
     p.aiEndpoint = settings.value(QStringLiteral("aiEndpoint")).toString();
 
+    const QString companyJson = settings.value(QStringLiteral("companyScheme")).toString();
+    if (!companyJson.isEmpty()) {
+        p.companyScheme = Ink::Scheme::fromJson(
+            QJsonDocument::fromJson(companyJson.toUtf8()).object());
+    }
+
     const QString pageJson = settings.value(QStringLiteral("newPublication")).toString();
     if (!pageJson.isEmpty()) {
         p.newPublication =
@@ -247,6 +254,12 @@ void savePreferences(const Preferences &p)
     put(settings, QStringLiteral("aiProvider"), p.aiProvider, d.aiProvider);
     put(settings, QStringLiteral("aiModel"), p.aiModel, QString());
     put(settings, QStringLiteral("aiEndpoint"), p.aiEndpoint, QString());
+    put(settings, QStringLiteral("companyScheme"),
+        p.companyScheme.isEmpty()
+            ? QString()
+            : QString::fromUtf8(
+                  QJsonDocument(p.companyScheme.toJson()).toJson(QJsonDocument::Compact)),
+        QString());
 
     put(settings, QStringLiteral("newPublication"),
         p.newPublication.toJson() == d.newPublication.toJson()

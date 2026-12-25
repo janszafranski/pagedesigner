@@ -17,6 +17,7 @@ class QListWidgetItem;
 class QPushButton;
 class QStackedWidget;
 class QTreeWidget;
+class ThemeColoursEditor;
 
 namespace Doc {
 class Publication;
@@ -198,6 +199,7 @@ private:
     QWidget *buildNew();
     QWidget *buildTemplates();
     QWidget *buildMyTemplates();
+    QWidget *buildThemeColours();
     QWidget *buildLearn();
     QWidget *buildNews();
 
@@ -237,6 +239,8 @@ private:
     QLabel *m_templateCaption = nullptr;
     QPushButton *m_useTemplate = nullptr;
     int m_pagePlusCount = 0;
+
+    ThemeColoursEditor *m_themeColours = nullptr;
 
     // My Templates
     QString m_myFolder;

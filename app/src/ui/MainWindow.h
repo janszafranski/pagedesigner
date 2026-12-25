@@ -27,6 +27,7 @@ class AssetsPanel;
 class CanvasView;
 class GalleryPanel;
 class HowToPanel;
+class TemplatesPanel;
 class ChartDataPanel;
 class ChartsPanel;
 class InkColourPanel;
@@ -755,6 +756,7 @@ public:
     AssetsPanel *assetsPanel() const { return m_assetsPanel; }
     GalleryPanel *galleryPanel() const { return m_galleryPanel; }
     HowToPanel *howToPanel() const { return m_howToPanel; }
+    TemplatesPanel *templatesPanel() const { return m_templatesPanel; }
     /** Whether the panel @a id is on its group's tab strip, for the test.
      *
      *  These three used to be asked `overlay->isVisible()`, which is the one
@@ -966,6 +968,7 @@ private:
     AssetsPanel *m_assetsPanel = nullptr;
     GalleryPanel *m_galleryPanel = nullptr;
     HowToPanel *m_howToPanel = nullptr;
+    TemplatesPanel *m_templatesPanel = nullptr;
     /** §12's Studio groups, in the order §11 lists them. */
     QList<StudioDock *> m_studioDocks;
     bool m_studioFitted = false; // fitColumns() has had its first-show run

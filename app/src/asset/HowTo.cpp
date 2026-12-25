@@ -22,13 +22,29 @@ struct Recipe
 const Recipe kTopics[] = {
     // --- Starting out ---
     {"start-from-template", "Starting out", "Start from a design template",
-     "file.startup-assistant", "template start new design layout",
-     {"Open the Startup Assistant from the File menu.",
-      "Choose Templates, then a family and a layout.",
-      "Pick a theme in the preview pane to change its colours.",
+     "file.new-from-template", "template start new design layout pageplus brochure card",
+     {"File ▸ New from Template opens the Startup Assistant on its templates. With "
+      "the Assistant closed or switched off, the Templates tab in the Studio's "
+      "Library group, down the left edge, has the same list.",
+      "Every template is in one list, with a pulldown for each kind of "
+      "publication — Brochure, Business Card, Poster. Open one and pick a template.",
+      "The Theme list starts on your company's Theme Colours when you have set "
+      "them. Pick another to see the template in other colours.",
       "Click Start from this template. Nothing is saved until you say where.",
       nullptr},
-     "1 menu:file.startup-assistant;2 dialog:file.startup-assistant"},
+     "1 menu:file.new-from-template;2 dialog:file.new-from-template;2 panel:templates"},
+    {"theme-colours", "Starting out", "Set your company's Theme Colours",
+     "file.theme-colours", "theme colours company brand house style default colour scheme hex",
+     {"File ▸ Theme Colours…, or Theme Colours on the Startup Assistant.",
+      "Type your company's name, then each colour as a hex code from your brand "
+      "sheet — #C8102E — or click its swatch to pick it. Start from fills all five "
+      "from a ready-made scheme first.",
+      "Save Theme Colours. Every new publication now starts in them: a blank one "
+      "from File ▸ New, and any template, whose Theme list has them selected.",
+      "Remove forgets them. Format ▸ Colour Schemes still changes one "
+      "publication on its own.",
+      nullptr},
+     "1 menu:file.theme-colours;2 dialog:file.theme-colours"},
     {"start-blank", "Starting out", "Set up a blank publication",
      "file.publication-setup", "page size margins bleed facing new blank",
      {"File ▸ New gives you an A4 page.",
@@ -513,6 +529,7 @@ const Context kContexts[] = {
     {"panel:assets", "insert-asset"},
     {"panel:gallery", "insert-asset"},
     {"panel:how-to", "getting-help"},
+    {"panel:templates", "start-from-template"},
     // The menu bar's titles. An item on a menu finds its own topic first —
     // `howToPlaceForAction` — and only falls back to its menu's.
     {"menu:file", "start-from-template"},

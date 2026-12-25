@@ -249,6 +249,12 @@
         },
         {
           "kind": "item",
+          "label": "Theme Colours…",
+          "id": "theme-colours",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Open…",
           "id": "open",
           "shortcut": "Ctrl+O"
@@ -10908,7 +10914,8 @@
         "tabs": [
           "Assets",
           "Gallery",
-          "How To"
+          "How To",
+          "Templates"
         ],
         "side": "left",
         "title": "Library"
@@ -10939,6 +10946,11 @@
       },
       {
         "panel": "How To",
+        "opensAs": "a tab of group 4, down the left edge",
+        "defaultWidth": "320px"
+      },
+      {
+        "panel": "Templates",
         "opensAs": "a tab of group 4, down the left edge",
         "defaultWidth": "320px"
       }
@@ -12620,6 +12632,53 @@
         ]
       },
       {
+        "name": "Templates",
+        "id": "templates",
+        "placement": "group 4, 320px",
+        "tabIcon": "panel-templates",
+        "controls": [
+          {
+            "label": "Templates",
+            "type": "tree",
+            "count": 1,
+            "values": "one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first",
+            "icons": []
+          },
+          {
+            "label": "Preview",
+            "type": "label",
+            "count": 1,
+            "values": "the selected template, drawn in the chosen Theme",
+            "icons": []
+          },
+          {
+            "label": "Theme",
+            "type": "drop",
+            "count": 1,
+            "values": "As designed, the company Theme Colours when set (and then selected), the preset themes",
+            "icons": []
+          },
+          {
+            "label": "Theme Colours",
+            "type": "btn",
+            "count": 1,
+            "values": "opens File ▸ Theme Colours…",
+            "icons": [
+              "act-theme-colours"
+            ]
+          },
+          {
+            "label": "Start from This Template",
+            "type": "btn",
+            "count": 1,
+            "values": "a new, unsaved publication from it",
+            "icons": [
+              "act-start-from-this-template"
+            ]
+          }
+        ]
+      },
+      {
         "name": "Assets",
         "id": "assets",
         "placement": "group 4, 420px",
@@ -12813,8 +12872,8 @@
     ]
   },
   "panelCounts": {
-    "panels": 22,
-    "panelControls": 212
+    "panels": 23,
+    "panelControls": 217
   },
   "statusBar": [
     {
@@ -13338,10 +13397,10 @@
     }
   ],
   "counts": {
-    "menuItems": 303,
+    "menuItems": 304,
     "contextToolbars": 35,
     "contextControls": 433,
     "toolsRailSlots": 19,
-    "iconsNamed": 408
+    "iconsNamed": 411
   }
 }

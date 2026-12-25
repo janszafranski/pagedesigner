@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Start from This Template" shape-rendering="geometricPrecision"><title>Start from This Template</title><style>.b,.a{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1}
+.b{stroke:var(--icon-base,#5a646f)}
+.a{stroke:var(--icon-accent,#3d7ad6)}
+.bf{fill:var(--icon-base,#5a646f);stroke:none}
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="b" x="2.5" y="1.6" width="9" height="12.8" rx="0.5"/><rect class="bf" x="4.2" y="3.4" width="5.6" height="3.2"/><path class="b" d="M4.2 9L9.8 9"/><polygon class="af" points="12.6,10.2 13.247,11.71 14.883,11.858 13.646,12.94 14.011,14.542 12.6,13.7 11.189,14.542 11.554,12.94 10.317,11.858 11.953,11.71"/></svg>

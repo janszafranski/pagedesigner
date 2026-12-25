@@ -30,6 +30,8 @@
 #include "LayersPanel.h"
 #include "PreflightPanel.h"
 #include "ColourDialogs.h"
+#include "TemplateList.h"
+#include "ThemeColours.h"
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
@@ -400,7 +402,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_defaultState = saveState();
     m_workspaceLayout = App::Session::currentLayout();
 
-    adopt(Doc::Publication::createDefault(this));
+    adopt(ThemeColours::blankPublication(this));
     setTool(QStringLiteral("pointer"));
     refreshTitle();
     rebuildRecentMenu();
@@ -2880,6 +2882,21 @@ void MainWindow::buildStudio()
             } else if (name == QLatin1String("How To")) {
                 m_howToPanel = new HowToPanel(tabs);
                 built = m_howToPanel;
+            } else if (name == QLatin1String("Templates")) {
+                // The Startup Assistant's Templates route, for when the
+                // Assistant is closed or switched off (JAN-1018). Starting
+                // goes through the same `startFrom()` the Assistant's does.
+                m_templatesPanel = new TemplatesPanel(tabs);
+                connect(m_templatesPanel, &TemplatesPanel::startRequested, this,
+                        [this](const QString &id, const QString &themeId) {
+                            startFrom(TemplateList::choiceFor(id, themeId));
+                        });
+                connect(m_templatesPanel, &TemplatesPanel::themeColoursRequested, this,
+                        [this] {
+                            if (QAction *a = m_actions.value(QStringLiteral("file.theme-colours")))
+                                a->trigger();
+                        });
+                built = m_templatesPanel;
             }
             if (!built) {
                 auto *page = new QWidget(tabs);
@@ -6256,7 +6273,7 @@ void MainWindow::newPublication()
 {
     if (!maybeSave())
         return;
-    adopt(Doc::Publication::createDefault(this));
+    adopt(ThemeColours::blankPublication(this));
     setTool(QStringLiteral("pointer"));
     showHint(QStringLiteral("A new publication. Draw a text frame and start typing."));
 }

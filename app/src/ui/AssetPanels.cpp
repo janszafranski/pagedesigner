@@ -7,7 +7,9 @@
 #include "../asset/Packs.h"
 #include "../asset/Templates.h"
 #include "../doc/UndoStack.h"
+#include "ElidingLabel.h"
 #include "PanelCensus.h"
+#include "TemplateList.h"
 #include "../app/DesktopTheme.h"
 
 #include <QApplication>
@@ -28,9 +30,11 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShowEvent>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 namespace {
@@ -51,6 +55,7 @@ QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &lab
 const QLatin1String kAssets("assets");
 const QLatin1String kGallery("gallery");
 const QLatin1String kHowTo("how-to");
+const QLatin1String kTemplates("templates");
 
 constexpr int kSmallCell = 48;
 constexpr int kMediumCell = 72; // §11.3's "72px cells"
@@ -1015,4 +1020,157 @@ void HowToPanel::showCurrent()
                           : (live ? QStringLiteral("Do it: %1").arg(topic.action)
                                   : QStringLiteral("%1 is not available in this build.")
                                             .arg(topic.action)));
+}
+
+// ---------------------------------------------------------------- Templates
+
+TemplatesPanel::TemplatesPanel(QWidget *parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("templatesPanel"));
+    auto *layout = new QVBoxLayout(this);
+    const int pad = Tokens::px(QStringLiteral("space-4"), 8);
+    layout->setContentsMargins(pad, pad, pad, pad);
+    layout->setSpacing(Tokens::px(QStringLiteral("space-3"), 6));
+
+    // The tree and the picture share the height the group has, three to two,
+    // rather than either asking for a fixed slab of it: the panel is in the
+    // left column, which is tall, but `>` can take the group to the right.
+    m_tree = new QTreeWidget(this);
+    m_tree->setHeaderHidden(true);
+    m_tree->setMinimumHeight(80);
+    layout->addWidget(m_tree, 3);
+
+    m_preview = new QLabel(this);
+    m_preview->setAlignment(Qt::AlignCenter);
+    m_preview->setMinimumHeight(60);
+    // Ignored both ways, so the picture fits the pane rather than the pane
+    // growing to fit a 400px JPEG.
+    m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    PanelCensus::claimShows(m_preview, kTemplates, QStringLiteral("Preview"),
+                            QStringLiteral("showCurrent() draws the chosen template into it, "
+                                           "in the chosen Theme"));
+    layout->addWidget(m_preview, 2);
+
+    // One line, the whole of it on hover: a wrapped caption in a 300px group
+    // is the height the picture needed.
+    m_caption = new ElidingLabel(QString(), this);
+    m_caption->setObjectName(QStringLiteral("templatesPanelCaption"));
+    layout->addWidget(m_caption);
+
+    auto *themeRow = new QHBoxLayout;
+    themeRow->addWidget(new QLabel(QStringLiteral("Theme"), this));
+    m_theme = new QComboBox(this);
+    m_theme->setToolTip(Hints::tipFor(QStringLiteral("Theme")));
+    m_theme->setMinimumContentsLength(8);
+    m_theme->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    themeRow->addWidget(m_theme, 1);
+    layout->addLayout(themeRow);
+    // A row of its own: beside the Theme list it was clipped at the Studio
+    // column's width.
+    auto *colours = wordButton(this, QStringLiteral("act-theme-colours"),
+                               QStringLiteral("Theme Colours…"));
+    layout->addWidget(colours);
+
+    m_start = wordButton(this, QStringLiteral("act-start-from-this-template"),
+                         QStringLiteral("Start from This Template"));
+    layout->addWidget(m_start);
+
+    PanelCensus::wire(m_tree, kTemplates, QStringLiteral("Templates"),
+                      &QTreeWidget::currentItemChanged, this, [this] { showCurrent(); });
+    // Opening a row starts it, as in the Assistant. The tree answers to two
+    // signals, so it is wired twice; the name and the claim settle on the same
+    // values again.
+    PanelCensus::wire(m_tree, kTemplates, QStringLiteral("Templates"),
+                      &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
+                          if (item && !item->data(0, Qt::UserRole).toString().isEmpty())
+                              startCurrent();
+                      });
+    PanelCensus::wire(m_theme, kTemplates, QStringLiteral("Theme"),
+                      &QComboBox::currentIndexChanged, this, [this] { showCurrent(); });
+    PanelCensus::wire(colours, kTemplates, QStringLiteral("Theme Colours"),
+                      &QToolButton::clicked, this, &TemplatesPanel::themeColoursRequested);
+    PanelCensus::wire(m_start, kTemplates, QStringLiteral("Start from This Template"),
+                      &QToolButton::clicked, this, &TemplatesPanel::startCurrent);
+
+    TemplateList::fillThemes(m_theme);
+    m_start->setEnabled(false);
+}
+
+void TemplatesPanel::fill()
+{
+    m_filled = true;
+    const QString was = currentId();
+    TemplateList::fill(m_tree);
+    // Keep the row he was on across a refresh, when it is still there.
+    if (!was.isEmpty()) {
+        for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+            if ((*it)->data(0, Qt::UserRole).toString() == was) {
+                for (QTreeWidgetItem *up = (*it)->parent(); up; up = up->parent())
+                    up->setExpanded(true);
+                m_tree->setCurrentItem(*it);
+                break;
+            }
+        }
+    }
+    showCurrent();
+}
+
+void TemplatesPanel::refresh()
+{
+    const QSignalBlocker quiet(m_theme);
+    TemplateList::fillThemes(m_theme);
+    if (m_filled)
+        fill();
+}
+
+int TemplatesPanel::templateCount()
+{
+    if (!m_filled)
+        fill();
+    return TemplateList::leafCount(m_tree);
+}
+
+QString TemplatesPanel::currentId() const
+{
+    const QTreeWidgetItem *item = m_tree->currentItem();
+    return item ? item->data(0, Qt::UserRole).toString() : QString();
+}
+
+QString TemplatesPanel::themeId() const
+{
+    return m_theme->currentData().toString();
+}
+
+void TemplatesPanel::startCurrent()
+{
+    const QString id = currentId();
+    if (!id.isEmpty())
+        Q_EMIT startRequested(id, TemplateList::takesTheme(id) ? themeId() : QString());
+}
+
+void TemplatesPanel::showCurrent()
+{
+    const QString id = currentId();
+    m_start->setEnabled(!id.isEmpty());
+    m_theme->setEnabled(TemplateList::takesTheme(id));
+    const QSize box(qMax(60, m_preview->width()), qMax(60, m_preview->height()));
+    QString caption;
+    m_preview->setPixmap(QPixmap::fromImage(TemplateList::preview(id, themeId(), box, &caption)));
+    m_caption->setText(id.isEmpty() ? QStringLiteral("Open a kind and pick a template.")
+                                    : caption);
+}
+
+void TemplatesPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (!m_filled)
+        fill();
+}
+
+void TemplatesPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (m_filled)
+        showCurrent();
 }

@@ -301,6 +301,7 @@
   <file>panel-pages.svg</file>
   <file>panel-layers.svg</file>
   <file>panel-preflight.svg</file>
+  <file>panel-templates.svg</file>
   <file>panel-character.svg</file>
   <file>panel-paragraph.svg</file>
   <file>panel-text-styles.svg</file>
@@ -368,6 +369,8 @@
   <file>act-add-to-publication.svg</file>
   <file>act-add-your-own.svg</file>
   <file>act-do-it.svg</file>
+  <file>act-theme-colours.svg</file>
+  <file>act-start-from-this-template.svg</file>
   <file>act-pin.svg</file>
   <file>act-close.svg</file>
   <file>act-float.svg</file>

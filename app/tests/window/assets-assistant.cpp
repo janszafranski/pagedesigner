@@ -3,6 +3,11 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include "app/Options.h"
+#include "asset/PagePlusPack.h"
+#include "ui/AssetPanels.h"
+#include "ui/TemplateList.h"
+#include "ui/ThemeColours.h"
 #include <QDateTime>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -328,9 +333,11 @@ void AssistantRouteRow::theStartupAssistantOffersEveryRoute()
     // X9's five — Open, New Publication, Templates, Learn, News — and the
     // Python application's sixth, My Templates, which Jan asked for on
     // JAN-285. Beside the others in the same list, not bolted on elsewhere.
-    QCOMPARE(StartupAssistant::routes().size(), 6);
+    QCOMPARE(StartupAssistant::routes().size(), 7);
     QCOMPARE(StartupAssistant::routes().first(), QStringLiteral("Open"));
     QCOMPARE(StartupAssistant::routes().at(3), QStringLiteral("My Templates"));
+    // JAN-1018's Theme Colours, next to the templates it colours.
+    QCOMPARE(StartupAssistant::routes().at(4), QStringLiteral("Theme Colours"));
 
     // It opens on Templates, not on the first route in that list. Jan's review
     // of 18 December reads "no templates on welcome screen (like it should as
@@ -455,14 +462,16 @@ void AssistantRouteRow::theTemplatesRoutePreviewLeavesItsCaptionTheRoom()
     QVERIFY(tree->currentItem());
     QVERIFY2(!preview->pixmap().isNull(),
              "the Templates route opens on a template and shows no picture of it");
-    // And the caption says *which*. The tree writes a leaf `kind — name` and
-    // the caption writes `name · kind · size`, so both halves of the label
-    // turning up in the caption is the wiring, said without hardcoding a
-    // template that ships today and may not tomorrow.
-    const QStringList label =
-        tree->currentItem()->text(0).split(QStringLiteral(" — "));
-    QCOMPARE(label.size(), 2);
-    for (const QString &half : label)
+    // And the caption says *which*. Since JAN-1018 the leaf is the name alone
+    // — its kind is the pulldown it sits in — and the caption writes
+    // `name · kind · size`, so the leaf and its pulldown both turning up in
+    // the caption is the wiring, said without hardcoding a template that ships
+    // today and may not tomorrow.
+    QTreeWidgetItem *top = tree->currentItem();
+    while (top->parent())
+        top = top->parent();
+    for (const QString &half : {tree->currentItem()->text(0),
+                                top->text(0).section(QStringLiteral("  ·  "), 0, 0)})
         QVERIFY2(caption->text().contains(half),
                  qPrintable(QStringLiteral("tree says %1, caption says %2")
                                 .arg(tree->currentItem()->text(0), caption->text())));
@@ -474,7 +483,7 @@ void AssistantRouteRow::theTemplatesRoutePreviewLeavesItsCaptionTheRoom()
     // that asks this column for room, which is the shape of the fault.
     QTreeWidgetItem *themes = nullptr;
     for (int i = 0; i < tree->topLevelItemCount(); ++i)
-        if (tree->topLevelItem(i)->text(0) == QStringLiteral("Theme Layouts"))
+        if (tree->topLevelItem(i)->text(0).startsWith(QStringLiteral("Theme Layouts")))
             themes = tree->topLevelItem(i);
     QVERIFY(themes && themes->childCount() > 0);
     tree->setCurrentItem(themes->child(0));
@@ -1364,6 +1373,233 @@ void SaveAsTemplateRow::aTemplateRoundTripNeverWritesOverTheTemplate()
         Asset::createFromTemplate(QStringLiteral("user:Tests/Round Trip")));
     QVERIFY(!again.isNull());
     QCOMPARE(again->currentPage().objects.size(), objects);
+}
+
+
+// JAN-1018: one list of templates, the company's own colours, and the list in
+// the Studio. Jan, 25 December 2026: "dont separate 'pageplusplus templates'
+// from the rest... combine all the templates as one list with pulldowns. Also,
+// add a feature 'theme colours' ... to ensure the company colours are default
+// ... Also, add 'templates' to the right tab".
+class CombinedTemplatesRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theTemplatesAreOneListWithAPulldownPerKind();
+    void theThemeColoursAreWhatEveryNewPublicationStartsIn();
+    void theStudioOffersTheTemplatesWithTheAssistantClosed();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CombinedTemplatesRow, "assets-assistant/CombinedTemplatesRow", 1670, 3);
+
+namespace {
+
+QString pulldownName(const QTreeWidgetItem *item)
+{
+    while (item->parent())
+        item = item->parent();
+    return item->text(0).section(QStringLiteral("  ·  "), 0, 0);
+}
+
+int leavesUnder(const QTreeWidgetItem *item)
+{
+    int n = item->data(0, Qt::UserRole).toString().isEmpty() ? 0 : 1;
+    for (int i = 0; i < item->childCount(); ++i)
+        n += leavesUnder(item->child(i));
+    return n;
+}
+
+QTreeWidgetItem *leafFor(QTreeWidget *tree, const QString &id)
+{
+    for (QTreeWidgetItemIterator it(tree); *it; ++it)
+        if ((*it)->data(0, Qt::UserRole).toString() == id)
+            return *it;
+    return nullptr;
+}
+
+} // namespace
+
+void CombinedTemplatesRow::theTemplatesAreOneListWithAPulldownPerKind()
+{
+    StartupAssistant assistant(nullptr, {});
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupTemplates"));
+    QVERIFY(tree && tree->topLevelItemCount() > 1);
+
+    // No section for where a template came from: that is the separation Jan
+    // asked to be rid of.
+    QStringList pulldowns;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        const QTreeWidgetItem *top = tree->topLevelItem(i);
+        const QString name = pulldownName(top);
+        QVERIFY2(!name.contains(QStringLiteral("PagePlus")), qPrintable(name));
+        QVERIFY2(name != QStringLiteral("Design Templates"), qPrintable(name));
+        QVERIFY2(!pulldowns.contains(name), qPrintable(QStringLiteral("two %1 pulldowns").arg(name)));
+        pulldowns << name;
+        // A pulldown holds templates, not leaves of its own, and says how
+        // many — so a closed list still says where the choice is.
+        QVERIFY(top->data(0, Qt::UserRole).toString().isEmpty());
+        QCOMPARE(top->text(0), QStringLiteral("%1  ·  %2").arg(name).arg(leavesUnder(top)));
+        // Closed, except the one the route opens on.
+        QTreeWidgetItem *current = tree->currentItem();
+        QCOMPARE(top->isExpanded(), pulldownName(current) == name);
+    }
+    QVERIFY(pulldowns.contains(QStringLiteral("Theme Layouts")));
+
+    // Every design template is under the pulldown for its kind.
+    for (const Asset::Template &one : Asset::templates()) {
+        const QTreeWidgetItem *leaf = leafFor(tree, one.id);
+        QVERIFY2(leaf, qPrintable(one.id));
+        const QString kind = one.kind == QStringLiteral("Greetings Card")
+            ? QStringLiteral("Greeting Card")
+            : one.kind;
+        QCOMPARE(pulldownName(leaf), kind);
+    }
+
+    // And nothing is lost in the merge: every source is counted, once.
+    QCOMPARE(assistant.templateCount(),
+             int(Asset::templates().size() + Asset::themes().size()
+                 + Asset::userTemplates().size() + assistant.pagePlusCount()));
+
+    // Where Jan's archive is, its templates share pulldowns with ours — a
+    // PagePlus business card is beside our business cards, not in a list
+    // apart — and every one of the 698 is there.
+    if (Asset::PagePlus::available()) {
+        QCOMPARE(assistant.pagePlusCount(), int(Asset::PagePlus::entries().size()));
+        bool shared = false;
+        for (int i = 0; i < tree->topLevelItemCount() && !shared; ++i) {
+            bool ours = false, theirs = false;
+            for (QTreeWidgetItemIterator it(tree->topLevelItem(i)); *it; ++it) {
+                if (pulldownName(*it) != pulldownName(tree->topLevelItem(i)))
+                    break;
+                const QString id = (*it)->data(0, Qt::UserRole).toString();
+                theirs = theirs || id.startsWith(QStringLiteral("ppp:"));
+                ours = ours || (!id.isEmpty() && !Asset::templateFor(id).isNull());
+            }
+            shared = ours && theirs;
+        }
+        QVERIFY2(shared, "no pulldown holds both a PagePlus template and one of ours");
+    }
+}
+
+void CombinedTemplatesRow::theThemeColoursAreWhatEveryNewPublicationStartsIn()
+{
+    const App::Preferences was = App::preferences();
+    const auto restore = qScopeGuard([&was] { App::setPreferences(was); });
+    {
+        App::Preferences none = was;
+        none.companyScheme = Ink::Scheme();
+        App::setPreferences(none);
+    }
+
+    // Typed in the editor the way a brand sheet writes them: a name and a hex.
+    ThemeColoursEditor editor;
+    auto *name = editor.findChild<QLineEdit *>(QStringLiteral("themeColoursName"));
+    auto *hex = editor.findChild<QLineEdit *>(QStringLiteral("themeColoursHex2"));
+    auto *save = editor.findChild<QPushButton *>(QStringLiteral("themeColoursSave"));
+    QVERIFY(name && hex && save);
+    QVERIFY2(!save->isEnabled(), "nothing to save, and Save is live");
+    name->setText(QStringLiteral("Acme Ltd"));
+    hex->setText(QStringLiteral("#C8102E"));
+    Q_EMIT hex->editingFinished();
+    QCOMPARE(hex->text(), QStringLiteral("#C8102E"));
+    QVERIFY(save->isEnabled());
+    save->click();
+
+    const Ink::Scheme company = App::preferences().companyScheme;
+    QCOMPARE(company.name, QStringLiteral("Acme Ltd"));
+    QCOMPARE(company.id, TemplateList::companyId());
+    // Held as CMYK, as the presets are, and still the colour that was typed.
+    QCOMPARE(company.colourFor(2).rgbApproximation().name(), QStringLiteral("#c8102e"));
+    // The four he left alone are filled, so every template can be drawn in it.
+    for (int n = 1; n <= Ink::Scheme::Slots; ++n)
+        QVERIFY2(company.colourFor(n).isSet(), qPrintable(QString::number(n)));
+    // And it is a preference, so it survives the application closing.
+    QCOMPARE(App::loadPreferences().companyScheme, company);
+
+    // The Assistant's Theme list has it first after As designed, selected —
+    // that is what makes it the default — and Theme Layouts offers it too.
+    StartupAssistant assistant(nullptr, {});
+    auto *theme = assistant.findChild<QComboBox *>(QStringLiteral("startupTheme"));
+    QVERIFY(theme);
+    QCOMPARE(theme->currentData().toString(), TemplateList::companyId());
+    QCOMPARE(theme->currentText(), QStringLiteral("Acme Ltd"));
+    auto *tree = assistant.findChild<QTreeWidget *>(QStringLiteral("startupTemplates"));
+    QVERIFY(leafFor(tree, QStringLiteral("theme:%1").arg(TemplateList::companyId())));
+    // The Theme Colours button beside it goes to the route that edits them.
+    auto *colours = assistant.findChild<QPushButton *>(QStringLiteral("startupThemeColours"));
+    QVERIFY(colours);
+    colours->click();
+    QCOMPARE(assistant.route(), QStringLiteral("Theme Colours"));
+    assistant.showRoute(QStringLiteral("Templates"));
+
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    // File ▸ Theme Colours… is a real command.
+    QVERIFY(w.isImplemented(QStringLiteral("file.theme-colours")));
+
+    // A blank File ▸ New is in the company colours, and not modified by it.
+    QAction *fileNew = w.findChild<QAction *>(QStringLiteral("file.new"));
+    QVERIFY(fileNew);
+    fileNew->trigger();
+    QCOMPARE(w.publication()->scheme(), company);
+    QVERIFY(!w.publication()->isModified());
+
+    // And starting from the template the Assistant opens on, without touching
+    // the Theme, is too.
+    auto *start = assistant.findChild<QPushButton *>(QStringLiteral("startupUseTemplate"));
+    start->click();
+    const StartupAssistant::Choice chosen = assistant.choice();
+    QCOMPARE(chosen.kind, StartupAssistant::Choice::Kind::Template);
+    QCOMPARE(chosen.themeId, TemplateList::companyId());
+    QVERIFY(w.startFrom(chosen));
+    QCOMPARE(w.publication()->scheme(), company);
+
+    // Remove forgets them: the Theme goes back to As designed.
+    ThemeColoursEditor again;
+    again.findChild<QPushButton *>(QStringLiteral("themeColoursRemove"))->click();
+    QVERIFY(App::preferences().companyScheme.isEmpty());
+    StartupAssistant after(nullptr, {});
+    QCOMPARE(after.findChild<QComboBox *>(QStringLiteral("startupTheme"))->currentData().toString(),
+             QString());
+}
+
+void CombinedTemplatesRow::theStudioOffersTheTemplatesWithTheAssistantClosed()
+{
+    MainWindow w;
+    w.resize(1366, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    TemplatesPanel *panel = w.templatesPanel();
+    QVERIFY2(panel, "the Studio has no Templates panel");
+    // In the Studio, in the Library group down the left edge. Jan asked for
+    // "the right tab"; a fourth tab in the right-hand Document group left all
+    // three right-hand groups shorter than their tabs on his 1440px screen
+    // (measured on JAN-1018), so it is beside Assets and Gallery, where the
+    // column has the height. UI-SPEC §11.3 says the same.
+    QDockWidget *dock = nullptr;
+    for (QWidget *up = panel; up && !dock; up = up->parentWidget())
+        dock = qobject_cast<QDockWidget *>(up);
+    QVERIFY(dock);
+    QCOMPARE(w.dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+    QVERIFY(w.studioDock(QStringLiteral("Group 4"))->panelNames().contains(
+        QStringLiteral("Templates")));
+
+    // The same list the Assistant shows, not a second one that could drift.
+    StartupAssistant assistant(nullptr, {});
+    QCOMPARE(panel->templateCount(), assistant.templateCount());
+
+    // Start, with no welcome screen anywhere: a new publication from it.
+    const QString id = panel->currentId();
+    QVERIFY(!id.isEmpty());
+    auto *start = panel->findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("templates"), QStringLiteral("Start from This Template")));
+    QVERIFY(start && start->isEnabled());
+    start->click();
+    QCOMPARE(w.publication()->name(), Asset::templateFor(id).name);
+    QVERIFY(w.publication()->filePath().isEmpty());
 }
 
 #include "assets-assistant.moc"

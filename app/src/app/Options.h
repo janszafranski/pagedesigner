@@ -170,6 +170,11 @@ struct Preferences
     /** The page setup File ▸ New starts from. Defaults to A4 portrait with
      *  15mm margins, which is what `Publication::createDefault()` gives. */
     Doc::PageSetup newPublication = Doc::PageSetup::a4Portrait();
+    /** The user's own company colours — File ▸ Theme Colours… and the
+     *  Startup Assistant's Theme Colours route (JAN-1018). Empty means none
+     *  set. When set, every new publication starts in it: a blank one, and a
+     *  design template or theme layout, whose Theme choice defaults to it. */
+    Ink::Scheme companyScheme;
 
     // --- Details and variables -------------------------------------------
     UserDetails details;

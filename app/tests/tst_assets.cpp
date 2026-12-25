@@ -1373,6 +1373,10 @@ void TestAssets::thePagePlusPackIsReadFromTheArchiveAndNeverShipped()
         QVERIFY(!entry.key.isEmpty());
         QVERIFY(!entry.name.isEmpty());
         QVERIFY(!entry.family.isEmpty());
+        // The pulldown the combined template list files it under (JAN-1018),
+        // read with the catalogue's underscore as a space.
+        QVERIFY2(!entry.kind.isEmpty(), qPrintable(entry.key));
+        QVERIFY2(!entry.kind.contains(QLatin1Char('_')), qPrintable(entry.kind));
         QVERIFY(!entry.ppp.isEmpty());
         QVERIFY(entry.millimetres.width() > 0);
         QCOMPARE(PagePlus::entry(entry.key).name, entry.name);

@@ -160,6 +160,11 @@ void TestApp::everyPreferenceSurvivesASaveAndALoad()
     p.newPublication.height = 500;
     p.newPublication.bleed = 8.5;
     p.details.fields.insert(QStringLiteral("Company"), QStringLiteral("Harbour & Co."));
+    // The company colours (JAN-1018): a scheme of the user's own, five slots.
+    p.companyScheme = Ink::presetSchemes().at(3);
+    p.companyScheme.id = QStringLiteral("company");
+    p.companyScheme.name = QStringLiteral("Harbour & Co.");
+    p.companyScheme.setColourFor(2, Ink::Colour::cmykPercent(0, 92, 77, 22));
 
     savePreferences(p);
     const Preferences read = loadPreferences();

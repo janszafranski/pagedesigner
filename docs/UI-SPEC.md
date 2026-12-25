@@ -211,7 +211,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 
 | Menu | Contents |
 | --- | --- |
-| **File** | New… `[Ctrl+N]` · New from Template… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Publish ▸ (Publish to Social Media…, Open Social Scheduler) · Properties… · — · Exit `[Ctrl+Q]` |
+| **File** | New… `[Ctrl+N]` · New from Template… · Theme Colours… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Publish ▸ (Publish to Social Media…, Open Social Scheduler) · Properties… · — · Exit `[Ctrl+Q]` |
 | **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit in PAINTcanvas… · Edit Story… `[Ctrl+Shift+W]` |
 | **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Clean Design · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
 | **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Create with AI…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break `[Ctrl+Return]` · Frame Break `[Alt+Return]` · Page Break `[Ctrl+Shift+Return]` · — · Footnote… `[Ctrl+Alt+F]` · Endnote… · Footnote and Endnote Options… · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
@@ -1443,8 +1443,8 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 Three stacked **groups** there, each with its own 28px tab strip and its own
 body. A group's height is user-draggable; group 3 takes the remainder.
 
-**Group 4 is a column of its own down the left edge**, holding the three asset
-browsers. Jan has asked for it by name and repeatedly — *"the `<` icon on the
+**Group 4 is a column of its own down the left edge**, holding the asset
+browsers and the templates. Jan has asked for it by name and repeatedly — *"the `<` icon on the
 tab's blocks to move said block to the left tab... which should already be there
 with assets on it"* (JAN-509, and the same sentence on JAN-507 and JAN-443). It
 is not a fourth stacked group in the right-hand column and it is not an overlay:
@@ -1463,7 +1463,7 @@ of groups 1–3 gets narrower for it.
 | **Group 1** | 210px | Pages · Layers · Preflight | right | Document |
 | **Group 2** | 440px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right | Format |
 | **Group 3** | flex, min 440px | Colour · Swatches · Line · Transparency · Styles · Schemes | right | Appearance |
-| **Group 4** | flex, min 180px | Assets · Gallery · How To | left | Library |
+| **Group 4** | flex, min 180px | Assets · Gallery · How To · Templates | left | Library |
 
 **Group 1, 2, 3 and 4 are how this document refers to them, not what they are
 called on screen.** A group's header is its **Title** — one word for what the
@@ -1483,7 +1483,7 @@ The **bottom dock** is 148px tall across the canvas width, collapsed to its
 | --- | --- | --- |
 | **Publication** | Chart Data · Charts · Images · Story | collapsed |
 
-Three of the panels are browsers rather than property sheets, and each wants
+Four of the panels are browsers rather than property sheets, and each wants
 more than the 320px the right-hand column has. They are group 4's tabs, and
 the widest of them is what sets that column's width:
 
@@ -1492,8 +1492,9 @@ the widest of them is what sets that column's width:
 | **Assets** | a tab of group 4, down the left edge | 420px |
 | **Gallery** | a tab of group 4, down the left edge | 420px |
 | **How To** | a tab of group 4, down the left edge | 320px |
+| **Templates** | a tab of group 4, down the left edge | 320px |
 
-22 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
+23 panels in all. Every one has a `panel-*` tab icon and a table in §11.3.
 
 ### 11.2 Tab strip
 
@@ -1860,6 +1861,33 @@ with Open in Story Editor as the way to the window where a chapter is written.
 | Story | `compound` | the story as one flowing column, with the caret, the selection and typing in it; laid out by the same `Text::layout()` the page uses, so the two cannot disagree about where a word breaks |
 | Open in Story Editor | `btn` | §14.5, on the same story and the same caret |
 | Zoom | `drop` | 75%, 100%, 125%, **150%** (default), 200% — 150% because a story editor is for reading prose rather than judging the setting, and because story text drawn near 100% loses the spaces between long words (JAN-703) |
+
+#### Templates — group 4, 320px
+
+Every template, so a new publication can be started from one with the
+Startup Assistant closed or switched off (JAN-1018, Jan: *"add 'templates' to
+the right tab so the user can still access them without using the welcome
+popup"*). It is the Assistant's Templates route in a panel: the same list,
+the same Theme choice, the same Start.
+
+It is group 4's and not group 1's, and that is measured rather than chosen:
+on Jan's 3440 × 1440 screen, with 46px reserved by the bar, a fourth tab in
+group 1 left **all three** right-hand groups shorter than their tabs (by 1,
+22 and 1px at a 1394px window), so every right-hand strip would have scrolled.
+The left column has the height to spare, and Templates is a browser like
+Assets and Gallery beside it.
+
+| Control | Type | Values |
+| --- | --- | --- |
+| Templates | `tree` | one list, a pulldown per kind of publication — the design templates and the PagePlus templates side by side, then Theme Layouts; the user's saved templates first |
+| Preview | `label` | the selected template, drawn in the chosen Theme |
+| Theme | `drop` | As designed, the company Theme Colours when set (and then selected), the preset themes |
+| Theme Colours | `btn` | opens File ▸ Theme Colours… |
+| Start from This Template | `btn` | a new, unsaved publication from it |
+
+The list is not split by where a template came from. A PagePlus template and
+one of ours of the same kind are in the same pulldown, and every pulldown says
+how many it holds.
 
 #### Assets — group 4, 420px
 

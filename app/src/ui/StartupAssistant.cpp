@@ -9,6 +9,8 @@
 #include "../doc/Imposition.h"
 #include "../doc/Units.h"
 #include "Render.h"
+#include "TemplateList.h"
+#include "ThemeColours.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -38,6 +40,7 @@ const QLatin1String kOpen("Open");
 const QLatin1String kNew("New Publication");
 const QLatin1String kTemplates("Templates");
 const QLatin1String kMine("My Templates");
+const QLatin1String kColours("Theme Colours");
 const QLatin1String kLearn("Learn");
 const QLatin1String kNews("News");
 
@@ -208,7 +211,7 @@ const QVector<Doc::Impose::Stock> &stockFor(Doc::Impose::Kind kind)
 
 QStringList StartupAssistant::routes()
 {
-    return {kOpen, kNew, kTemplates, kMine, kLearn, kNews};
+    return {kOpen, kNew, kTemplates, kMine, kColours, kLearn, kNews};
 }
 
 StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFiles)
@@ -303,6 +306,7 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     m_stack->addWidget(buildNew());
     m_stack->addWidget(buildTemplates());
     m_stack->addWidget(buildMyTemplates());
+    m_stack->addWidget(buildThemeColours());
     m_stack->addWidget(buildLearn());
     m_stack->addWidget(buildNews());
 
@@ -352,6 +356,10 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
         } else if (kind == QLatin1String("template")) {
             chosen.kind = Choice::Kind::Template;
             chosen.templateId = value;
+            // In the Theme the Templates route has chosen, which is the
+            // company colours when there are any (JAN-1018): found by search
+            // is still a new publication, and it should start in them too.
+            chosen.themeId = m_theme->currentData().toString();
         } else if (kind == QLatin1String("pageplus")) {
             chosen.kind = Choice::Kind::PagePlusTemplate;
             chosen.pagePlusKey = value;
@@ -771,13 +779,19 @@ QWidget *StartupAssistant::buildTemplates()
     themeRow->addWidget(new QLabel(QStringLiteral("Theme"), right));
     m_theme = new QComboBox(right);
     m_theme->setObjectName(QStringLiteral("startupTheme"));
-    m_theme->addItem(QStringLiteral("As designed"), QString());
-    for (const Asset::Theme &theme : Asset::themes())
-        m_theme->addItem(theme.name, theme.id);
+    TemplateList::fillThemes(m_theme);
     m_theme->setToolTip(QStringLiteral(
-        "The colours the template is built in. Format ▸ Colour Schemes can swap it for "
-        "any of the others afterwards."));
+        "The colours the template is built in — your company's own first, when you have "
+        "set them. Format ▸ Colour Schemes can swap it for any of the others afterwards."));
     themeRow->addWidget(m_theme, 1);
+    // The way to the company colours from where they are used, as WEBcreator
+    // has its colour scheme beside its templates (JAN-1018).
+    auto *colours = new QPushButton(QStringLiteral("Theme Colours…"), right);
+    colours->setObjectName(QStringLiteral("startupThemeColours"));
+    colours->setToolTip(QStringLiteral("Set your company's colours, so every new publication "
+                                       "starts in them."));
+    connect(colours, &QPushButton::clicked, this, [this] { showRoute(kColours); });
+    themeRow->addWidget(colours);
     rightLayout->addLayout(themeRow);
 
     m_useTemplate = new QPushButton(Icons::icon(QStringLiteral("std-new")),
@@ -797,28 +811,11 @@ QWidget *StartupAssistant::buildTemplates()
             [this] { m_useTemplate->click(); });
     connect(m_useTemplate, &QPushButton::clicked, this, [this] {
         const QTreeWidgetItem *item = m_templates->currentItem();
-        if (!item)
-            return;
-        const QString id = item->data(0, Qt::UserRole).toString();
-        if (id.isEmpty())
-            return;
-        Choice chosen;
-        if (id.startsWith(QLatin1String("ppp:"))) {
-            chosen.kind = Choice::Kind::PagePlusTemplate;
-            chosen.pagePlusKey = id.mid(4);
-        } else if (id.startsWith(QLatin1String("theme:"))) {
-            // A theme row makes a publication of several layouts, which is
-            // parity K's "use several layouts as new pages".
-            chosen.kind = Choice::Kind::Theme;
-            chosen.themeId = id.mid(6);
-            for (const Asset::Template &one : Asset::templates())
-                chosen.templateIds.append(one.id);
-        } else {
-            chosen.kind = Choice::Kind::Template;
-            chosen.templateId = id;
-            chosen.themeId = m_theme->currentData().toString();
-        }
-        accept(chosen);
+        const Choice chosen = TemplateList::choiceFor(
+            item ? item->data(0, Qt::UserRole).toString() : QString(),
+            m_theme->currentData().toString());
+        if (chosen.kind != Choice::Kind::Nothing)
+            accept(chosen);
     });
 
     fillTemplateTree();
@@ -827,94 +824,9 @@ QWidget *StartupAssistant::buildTemplates()
 
 void StartupAssistant::fillTemplateTree()
 {
-    m_templates->clear();
-    m_pagePlusCount = 0;
-
-    const auto leaf = [](QTreeWidgetItem *under, const QString &label, const QString &id,
-                         const QString &tip) {
-        auto *item = new QTreeWidgetItem(under, {label});
-        item->setData(0, Qt::UserRole, id);
-        item->setToolTip(0, tip);
-        return item;
-    };
-
-    // The design templates, by family and kind.
-    auto *designs = new QTreeWidgetItem(m_templates, {QStringLiteral("Design Templates")});
-    for (const QString &family : Asset::templateFamilies()) {
-        auto *familyNode = new QTreeWidgetItem(designs, {family});
-        for (const Asset::Template &one : Asset::templates()) {
-            if (one.family != family)
-                continue;
-            leaf(familyNode, QStringLiteral("%1 — %2").arg(one.kind, one.name), one.id,
-                 QStringLiteral("%1 · %2").arg(one.name, sizeLabel(one.page)));
-        }
-        familyNode->setExpanded(true);
-    }
-    designs->setExpanded(true);
-
-    // Theme layouts: a theme, and every layout in it as a page.
-    auto *themes = new QTreeWidgetItem(m_templates, {QStringLiteral("Theme Layouts")});
-    for (const Asset::Theme &theme : Asset::themes()) {
-        leaf(themes, theme.name, QStringLiteral("theme:%1").arg(theme.id),
-             QStringLiteral("Every layout as a page, in %1 — %2 headings, %3 text")
-                 .arg(theme.name, theme.headingFamily, theme.bodyFamily));
-    }
-
-    // The user's own, from File ▸ Save as Template. Named for where they came
-    // from rather than "My Templates", which since JAN-285 is the route next
-    // door: two things under one name is how a person looks in the wrong one.
-    const QVector<Asset::Template> mine = Asset::userTemplates();
-    if (!mine.isEmpty()) {
-        auto *node =
-            new QTreeWidgetItem(m_templates, {QStringLiteral("Saved from a Publication")});
-        // One branch per category, in the order userTemplates() sorts them —
-        // General first — so a category is the folder he filed it in.
-        QTreeWidgetItem *category = nullptr;
-        for (const Asset::Template &one : mine) {
-            if (!category || category->text(0) != one.kind) {
-                category = new QTreeWidgetItem(node, {one.kind});
-                category->setExpanded(true);
-            }
-            leaf(category, one.name, one.id, sizeLabel(one.page));
-        }
-        node->setExpanded(true);
-    }
-
-    // And Jan's 698, when the archive is on this machine. The section is
-    // absent otherwise — not empty, and not a list of templates that cannot be
-    // opened (docs/CLEAN-ROOM.md).
-    if (Asset::PagePlus::available()) {
-        auto *pack = new QTreeWidgetItem(
-            m_templates,
-            {QStringLiteral("PagePlus Templates  ·  %1")
-                 .arg(Asset::PagePlus::entries().size())});
-        for (const QString &family : Asset::PagePlus::families()) {
-            auto *familyNode = new QTreeWidgetItem(pack, {family});
-            for (const QString &packName : Asset::PagePlus::packs(family)) {
-                auto *packNode = new QTreeWidgetItem(familyNode, {packName});
-                for (const QString &group : Asset::PagePlus::groups(family, packName)) {
-                    // A group of "" means the templates hang off the pack
-                    // itself, which is the common case.
-                    QTreeWidgetItem *under = packNode;
-                    if (!group.isEmpty())
-                        under = new QTreeWidgetItem(packNode, {group});
-                    for (const Asset::PagePlus::Entry &entry :
-                         Asset::PagePlus::entriesIn(family, packName, group)) {
-                        leaf(under, entry.labelInPack(),
-                             QStringLiteral("ppp:%1").arg(entry.key),
-                             QStringLiteral("%1 — %2, %3 page(s)")
-                                 .arg(entry.name, sizeLabel(entry.millimetres * 72.0 / 25.4))
-                                 .arg(entry.spreads));
-                        ++m_pagePlusCount;
-                    }
-                }
-            }
-        }
-    }
-
-    // Open on the first real template, so the preview pane is never empty.
-    if (designs->childCount() > 0 && designs->child(0)->childCount() > 0)
-        m_templates->setCurrentItem(designs->child(0)->child(0));
+    // One list, one pulldown per kind, PagePlus beside ours (JAN-1018) — the
+    // Studio's Templates panel fills its tree from the same call.
+    m_pagePlusCount = TemplateList::fill(m_templates);
 }
 
 void StartupAssistant::showTemplatePreview()
@@ -922,76 +834,32 @@ void StartupAssistant::showTemplatePreview()
     const QTreeWidgetItem *item = m_templates->currentItem();
     const QString id = item ? item->data(0, Qt::UserRole).toString() : QString();
     m_useTemplate->setEnabled(!id.isEmpty());
-    m_theme->setEnabled(!id.isEmpty() && !id.startsWith(QLatin1String("ppp:"))
-                        && !id.startsWith(QLatin1String("theme:")));
-    if (id.isEmpty()) {
-        m_preview->clear();
-        m_templateCaption->clear();
-        return;
-    }
-
+    m_theme->setEnabled(TemplateList::takesTheme(id));
     const QSize box = m_preview->size().isEmpty() ? QSize(240, 300) : m_preview->size();
+    QString caption;
+    m_preview->setPixmap(
+        QPixmap::fromImage(TemplateList::preview(id, m_theme->currentData().toString(), box,
+                                                 &caption)));
+    m_templateCaption->setText(caption);
+}
 
-    if (id.startsWith(QLatin1String("ppp:"))) {
-        // Serif's own preview JPEG, from the archive. We do not re-render a
-        // `.ppp` to make a thumbnail: the preview is already generated for
-        // every one of the 698, which is what parity K says.
-        const Asset::PagePlus::Entry entry = Asset::PagePlus::entry(id.mid(4));
-        const QString preview = Asset::PagePlus::previewPath(entry);
-        QPixmap pixmap(preview);
-        m_preview->setPixmap(pixmap.isNull()
-                                 ? QPixmap()
-                                 : pixmap.scaled(box, Qt::KeepAspectRatio,
-                                                 Qt::SmoothTransformation));
-        m_templateCaption->setText(
-            QStringLiteral("%1\n%2, %3 page(s). Opening it imports the PagePlus "
-                           "publication onto a new, unsaved publication — the original is "
-                           "never written to.")
-                .arg(entry.name, sizeLabel(entry.millimetres * 72.0 / 25.4))
-                .arg(entry.spreads));
-        if (pixmap.isNull() && preview.isEmpty())
-            m_templateCaption->setText(m_templateCaption->text()
-                                       + QStringLiteral("\n(no preview in the archive)"));
-        return;
-    }
+// ----------------------------------------------------------- Theme Colours
 
-    if (id.startsWith(QLatin1String("theme:"))) {
-        const Asset::Theme theme = Asset::themeFor(id.mid(6));
-        const QVector<Asset::Template> layouts = Asset::layoutsFor(theme);
-        m_preview->setPixmap(QPixmap::fromImage(
-            Asset::preview(Asset::templateDesign(layouts.isEmpty() ? QString()
-                                                                   : layouts.first().id),
-                           box, true)));
-        m_templateCaption->setText(
-            QStringLiteral("%1 — %2 layouts, one per page, in %3 headings and %4 text. "
-                           "Delete the pages you do not want.")
-                .arg(theme.name)
-                .arg(layouts.size())
-                .arg(theme.headingFamily, theme.bodyFamily));
-        return;
-    }
-
-    const Asset::Template one = Asset::templateFor(id);
-    Asset::Design design = Asset::templateDesign(id);
-    // The preview is drawn in the chosen theme's colours, because that is what
-    // the user will get — a swatch of the template as designed beside a
-    // document in another scheme would be a lie.
-    const QString themeId = m_theme->currentData().toString();
-    QImage image;
-    if (themeId.isEmpty()) {
-        image = Asset::preview(design, box, true);
-    } else {
-        // Rendered through a publication so the scheme resolves: a scheme
-        // colour is a *number*, and nothing but a publication knows what the
-        // numbers mean.
-        QScopedPointer<Doc::Publication> publication(
-            Asset::createFromTemplate(id, themeId));
-        if (!publication.isNull())
-            image = Render::thumbnail(publication.data(), 0, box);
-    }
-    m_preview->setPixmap(QPixmap::fromImage(image));
-    m_templateCaption->setText(QStringLiteral("%1 · %2 · %3")
-                                   .arg(one.name, one.kind, sizeLabel(one.page)));
+QWidget *StartupAssistant::buildThemeColours()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    m_themeColours = new ThemeColoursEditor(page);
+    layout->addWidget(m_themeColours, 1);
+    // Saved here, used next door: the Templates route's Theme list and its
+    // Theme Layouts pulldown both carry the company colours, so both are
+    // rebuilt — and the list then has them selected, which is the point.
+    connect(m_themeColours, &ThemeColoursEditor::changed, this, [this] {
+        TemplateList::fillThemes(m_theme);
+        fillTemplateTree();
+    });
+    return page;
 }
 
 // ------------------------------------------------------------- My Templates
