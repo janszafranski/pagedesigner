@@ -599,6 +599,15 @@ endif()
 qt_add_executable(guidegen ${CMAKE_SOURCE_DIR}/tools/guidegen/main.cpp)
 target_link_libraries(guidegen PRIVATE pagedesigner-core)
 
+# bookgen — the pictures and catalogue for the printed book (JAN-1019): every
+# template, theme, asset and gallery design drawn by the application's own
+# renderer, for `tools/bookgen/book.py` to lay out. Here for guidegen's reason
+# — it links `pagedesigner-core` — and not in ALL: it is run by hand when the
+# book is made.
+qt_add_executable(bookgen ${CMAKE_SOURCE_DIR}/tools/bookgen/main.cpp)
+target_link_libraries(bookgen PRIVATE pagedesigner-core)
+set_target_properties(bookgen PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # surfacedump — this window's menus, bars, panels and rail as JSON, for the
 # Python-vs-Qt audit in docs/PYTHON-GAP-AUDIT.md. Here for guidegen's reason:
 # it links `pagedesigner-core`, so the surface it reports is this build's and
