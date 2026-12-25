@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """book.py — lay out the printed PAGEdesigner book (JAN-1019).
 
-The book is three things in one PDF, sized for Lulu's A4 paperback:
+The book is three things in one PDF, sized for Lulu's A5 paperback:
 
   1. the manual — the generated User Guide (docs/guide/manual.html) with the
      Quick Start in front of it, and the How To chapter illustrated with the
      How To panel's own pictures (assets/howto/*-light.png);
   2. a resource section — every design template, theme, graphic, background,
-     picture frame, gallery design and bundled typeface, about six to a page,
-     drawn by `bookgen` with the application's own renderer;
+     picture frame and gallery design, four to six to a page, drawn by
+     `bookgen` with the application's own renderer, and a specimen page for
+     each bundled typeface;
   3. a table of contents at the front and an index at the back.
 
     build/app/bookgen out/catalogue
@@ -68,7 +69,7 @@ rl_config.canvas_basefontname = "Book"
 
 from reportlab.lib import colors  # noqa: E402
 from reportlab.lib.enums import TA_CENTER  # noqa: E402
-from reportlab.lib.pagesizes import A4  # noqa: E402
+from reportlab.lib.pagesizes import A5  # noqa: E402
 from reportlab.lib.styles import ParagraphStyle  # noqa: E402
 from reportlab.lib.units import mm  # noqa: E402
 from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, Image, KeepTogether,  # noqa: E402
@@ -77,13 +78,14 @@ from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, Image, KeepTog
 from reportlab.platypus.tableofcontents import SimpleIndex, TableOfContents  # noqa: E402
 
 # ----------------------------------------------------------------- page geometry
-PAGE_W, PAGE_H = A4
+PAGE_W, PAGE_H = A5  # 148 × 210 mm — a book, not a sheet of paper
 # Lulu asks for at least 0.5 in (12.7 mm) of safety inside the trim and more at
-# the spine of a perfect-bound book; these are comfortably inside that.
-MARGIN_TOP = 20 * mm
-MARGIN_BOTTOM = 22 * mm
-MARGIN_INNER = 24 * mm
-MARGIN_OUTER = 18 * mm
+# the spine of a perfect-bound book; these are inside that, with the running
+# foot in the bottom margin.
+MARGIN_TOP = 16 * mm
+MARGIN_BOTTOM = 18 * mm
+MARGIN_INNER = 19 * mm
+MARGIN_OUTER = 14 * mm
 FRAME_W = PAGE_W - MARGIN_INNER - MARGIN_OUTER
 FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
 
@@ -96,55 +98,59 @@ ACCENT = colors.HexColor("#2a7d6b")
 # ---------------------------------------------------------------------- styles
 def make_styles():
     s = {}
-    s["body"] = ParagraphStyle("body", fontName="Book", fontSize=10, leading=14.5,
-                               textColor=INK, spaceAfter=5)
-    s["lede"] = ParagraphStyle("lede", parent=s["body"], fontSize=11.5, leading=16,
-                               textColor=MUTED, spaceAfter=10)
+    s["body"] = ParagraphStyle("body", fontName="Book", fontSize=9.5, leading=13.5,
+                               textColor=INK, spaceAfter=4.5)
+    s["lede"] = ParagraphStyle("lede", parent=s["body"], fontSize=10.5, leading=14.5,
+                               textColor=MUTED, spaceAfter=8)
     s["small"] = ParagraphStyle("small", parent=s["body"], fontSize=8.5, leading=11,
                                 textColor=MUTED, spaceAfter=0)
-    s["bullet"] = ParagraphStyle("bullet", parent=s["body"], leftIndent=14, bulletIndent=3,
+    s["bullet"] = ParagraphStyle("bullet", parent=s["body"], leftIndent=12, bulletIndent=2,
                                  spaceAfter=3)
-    s["step"] = ParagraphStyle("step", parent=s["body"], leftIndent=16, bulletIndent=1,
+    s["step"] = ParagraphStyle("step", parent=s["body"], leftIndent=14, bulletIndent=1,
                                spaceAfter=3)
-    s["note"] = ParagraphStyle("note", parent=s["body"], fontSize=9.5, leading=13.5,
+    s["note"] = ParagraphStyle("note", parent=s["body"], fontSize=9, leading=12.5,
                                backColor=SHADE, borderPadding=(5, 7, 5, 7), leftIndent=4,
                                spaceBefore=6, spaceAfter=10)
-    s["part"] = ParagraphStyle("part", fontName="Sans-Bold", fontSize=30, leading=36,
-                               textColor=INK, spaceAfter=10)
-    s["partsub"] = ParagraphStyle("partsub", fontName="Book-Italic", fontSize=13,
-                                  leading=18, textColor=MUTED)
-    s["chapter"] = ParagraphStyle("chapter", fontName="Sans-Bold", fontSize=22, leading=27,
-                                  textColor=INK, spaceAfter=12)
+    s["part"] = ParagraphStyle("part", fontName="Sans-Bold", fontSize=24, leading=29,
+                               textColor=INK, spaceAfter=8)
+    s["partsub"] = ParagraphStyle("partsub", fontName="Book-Italic", fontSize=11.5,
+                                  leading=16, textColor=MUTED)
+    s["chapter"] = ParagraphStyle("chapter", fontName="Sans-Bold", fontSize=19, leading=23,
+                                  textColor=INK, spaceAfter=10)
     s["backchapter"] = ParagraphStyle("backchapter", parent=s["chapter"])
     s["plainchapter"] = ParagraphStyle("plainchapter", parent=s["chapter"])
     s["chapternum"] = ParagraphStyle("chapternum", fontName="Sans", fontSize=11, leading=14,
                                      textColor=ACCENT, spaceAfter=2)
-    s["section"] = ParagraphStyle("section", fontName="Sans-Bold", fontSize=14, leading=18,
-                                  textColor=INK, spaceBefore=14, spaceAfter=6)
-    s["topic"] = ParagraphStyle("topic", fontName="Sans-Bold", fontSize=11, leading=14,
-                                textColor=INK, spaceBefore=10, spaceAfter=4)
-    s["caption"] = ParagraphStyle("caption", fontName="Sans", fontSize=8.5, leading=11,
+    s["section"] = ParagraphStyle("section", fontName="Sans-Bold", fontSize=12.5, leading=16,
+                                  textColor=INK, spaceBefore=12, spaceAfter=5)
+    s["topic"] = ParagraphStyle("topic", fontName="Sans-Bold", fontSize=10.5, leading=13,
+                                textColor=INK, spaceBefore=9, spaceAfter=3)
+    s["caption"] = ParagraphStyle("caption", fontName="Sans", fontSize=8, leading=10,
                                   textColor=INK, alignment=TA_CENTER)
-    s["captionsub"] = ParagraphStyle("captionsub", fontName="Sans", fontSize=7.5, leading=10,
+    s["captionsub"] = ParagraphStyle("captionsub", fontName="Sans", fontSize=7, leading=9,
                                      textColor=MUTED, alignment=TA_CENTER)
     s["figcap"] = ParagraphStyle("figcap", fontName="Sans", fontSize=8, leading=10.5,
                                  textColor=MUTED, spaceBefore=2, spaceAfter=8)
-    s["cell"] = ParagraphStyle("cell", fontName="Book", fontSize=8.5, leading=11,
+    s["cell"] = ParagraphStyle("cell", fontName="Book", fontSize=8, leading=10.5,
                                textColor=INK)
-    s["cellhead"] = ParagraphStyle("cellhead", fontName="Sans-Bold", fontSize=8.5,
-                                   leading=11, textColor=INK)
-    s["title"] = ParagraphStyle("title", fontName="Sans-Bold", fontSize=34, leading=40,
+    s["cellhead"] = ParagraphStyle("cellhead", fontName="Sans-Bold", fontSize=8,
+                                   leading=10.5, textColor=INK)
+    s["title"] = ParagraphStyle("title", fontName="Sans-Bold", fontSize=30, leading=36,
                                 textColor=INK, alignment=TA_CENTER)
-    s["titlesub"] = ParagraphStyle("titlesub", fontName="Book", fontSize=14, leading=20,
+    s["titlesub"] = ParagraphStyle("titlesub", fontName="Book", fontSize=12, leading=17,
                                    textColor=MUTED, alignment=TA_CENTER)
-    s["toc0"] = ParagraphStyle("toc0", fontName="Sans-Bold", fontSize=11, leading=16,
-                               spaceBefore=8)
-    s["toc1"] = ParagraphStyle("toc1", fontName="Book", fontSize=10, leading=14, leftIndent=14)
-    s["toc2"] = ParagraphStyle("toc2", fontName="Book", fontSize=9, leading=12.5,
-                               leftIndent=28, textColor=MUTED)
-    s["index"] = ParagraphStyle("index", fontName="Book", fontSize=8.5, leading=11)
-    s["fontname"] = ParagraphStyle("fontname", fontName="Sans-Bold", fontSize=9, leading=12,
+    s["toc0"] = ParagraphStyle("toc0", fontName="Sans-Bold", fontSize=10.5, leading=15,
+                               spaceBefore=7)
+    s["toc1"] = ParagraphStyle("toc1", fontName="Book", fontSize=9.5, leading=13, leftIndent=12)
+    s["toc2"] = ParagraphStyle("toc2", fontName="Book", fontSize=8.5, leading=11.5,
+                               leftIndent=24, textColor=MUTED)
+    s["index"] = ParagraphStyle("index", fontName="Book", fontSize=8, leading=10.5)
+    s["fontname"] = ParagraphStyle("fontname", fontName="Sans-Bold", fontSize=16, leading=20,
                                    textColor=INK)
+    s["fontmeta"] = ParagraphStyle("fontmeta", fontName="Sans", fontSize=8, leading=11,
+                                   textColor=MUTED, spaceAfter=6)
+    s["fontweight"] = ParagraphStyle("fontweight", fontName="Sans", fontSize=7.5, leading=10,
+                                     textColor=ACCENT, spaceBefore=6, spaceAfter=3)
     return s
 
 
@@ -226,7 +232,7 @@ class Anchor(Flowable):
 # ---------------------------------------------------------------- the document
 class BookDoc(BaseDocTemplate):
     def __init__(self, path, title, **kw):
-        super().__init__(path, pagesize=A4, title=title, author="Jan Szafranski",
+        super().__init__(path, pagesize=A5, title=title, author="Jan Szafranski",
                          subject="just a… PAGEdesigner — manual and resource book",
                          leftMargin=MARGIN_INNER, rightMargin=MARGIN_OUTER,
                          topMargin=MARGIN_TOP, bottomMargin=MARGIN_BOTTOM, **kw)
@@ -317,7 +323,7 @@ class BookDoc(BaseDocTemplate):
         canv.setFillColor(MUTED)
         head = self.chapter_title if not odd else self.book_title
         if odd:
-            canv.drawString(left, y, self.chapter_title[:90])
+            canv.drawString(left, y, self.chapter_title[:60])
             canv.drawRightString(right, y, str(doc.page))
         else:
             canv.drawString(left, y, str(doc.page))
@@ -426,7 +432,7 @@ def chapter(story, styles, number, title, index_as=None):
 
 def part(story, styles, title, subtitle):
     story.append(RectoBreak())
-    story.append(Spacer(1, 60 * mm))
+    story.append(Spacer(1, 42 * mm))
     story.append(Paragraph(esc(title), styles["part"]))
     story.append(Paragraph(esc(subtitle), styles["partsub"]))
 
@@ -485,28 +491,28 @@ def build(repo, catalogue_dir, out_path):
     story = []
 
     # ---- title page ---------------------------------------------------------
-    story.append(Spacer(1, 50 * mm))
+    story.append(Spacer(1, 32 * mm))
     story.append(Paragraph("just a…", styles["titlesub"]))
     story.append(Paragraph("PAGEdesigner", styles["title"]))
-    story.append(Spacer(1, 8 * mm))
-    story.append(Paragraph("The Manual and Resource Book", ParagraphStyle(
-        "t2", parent=styles["titlesub"], fontName="Sans", fontSize=18, leading=24,
-        textColor=INK)))
     story.append(Spacer(1, 6 * mm))
+    story.append(Paragraph("The Manual and Resource Book", ParagraphStyle(
+        "t2", parent=styles["titlesub"], fontName="Sans", fontSize=15, leading=20,
+        textColor=INK)))
+    story.append(Spacer(1, 5 * mm))
     story.append(Paragraph("Desktop publishing on Linux: the User Guide, the How To "
                            "topics with their pictures, and every template, theme, "
                            "graphic, frame and typeface that ships with the application.",
                            styles["titlesub"]))
-    story.append(Spacer(1, 70 * mm))
+    story.append(Spacer(1, 38 * mm))
     story.append(Paragraph(f"Version {esc(version)}", styles["titlesub"]))
     banner = os.path.join(repo, "assets/brand/banner.png")
     if os.path.exists(banner):
-        story.append(Spacer(1, 8 * mm))
-        story.append(image_flowable(banner, 90 * mm, 30 * mm))
+        story.append(Spacer(1, 6 * mm))
+        story.append(image_flowable(banner, 70 * mm, 24 * mm))
 
     # ---- colophon -----------------------------------------------------------
     story.append(PageBreak())
-    story.append(Spacer(1, FRAME_H - 95 * mm))
+    story.append(Spacer(1, FRAME_H - 100 * mm))
     for line in [
         f"<b>just a… PAGEdesigner — The Manual and Resource Book</b>, version {esc(version)}.",
         f"Published {today}. © Jan Szafranski. All rights reserved.",
@@ -516,12 +522,13 @@ def build(repo, catalogue_dir, out_path):
         "application's own renderer from the designs it ships: every template, graphic, "
         "background and frame in it arrives on your page as editable objects in your "
         "publication's own colours.",
-        "The 64 bundled typefaces shown in the Bundled typefaces chapter are redistributed under the SIL Open "
-        "Font Licence 1.1 or the Apache Licence 2.0; each file carries its own licence. "
+        "The 64 bundled typefaces shown in the Bundled typefaces chapter are redistributed "
+        "under the SIL Open Font Licence 1.1 or the Apache Licence 2.0; each file carries "
+        "its own licence. "
         "Nothing from Serif PagePlus or WebPlus — no artwork, template, pack or code — "
         "appears in this book or in the application. PagePlus is a trademark of Serif "
         "(Europe) Ltd, mentioned only to describe what the application reads.",
-        "Set in Noto Serif and Noto Sans. Laid out for A4 (210 × 297 mm) paperback "
+        "Set in Noto Serif and Noto Sans. Laid out for A5 (148 × 210 mm) paperback "
         "printing.",
     ]:
         story.append(Paragraph(line, styles["small"]))
@@ -606,7 +613,7 @@ def build(repo, catalogue_dir, out_path):
                         with PILImage.open(path) as im:
                             w, h = im.size
                         # Screen pixels at roughly 150 dpi on the page, capped.
-                        fw, fh = fit(w, h, min(FRAME_W, w * 72 / 150), 95 * mm)
+                        fw, fh = fit(w, h, min(FRAME_W, w * 72 / 150), 72 * mm)
                         block.append(Spacer(1, 2 * mm))
                         block.append(Image(path, width=fw, height=fh))
                         block.append(Paragraph(f"Step {n + 1}", styles["figcap"]))
@@ -624,8 +631,12 @@ def build(repo, catalogue_dir, out_path):
 
     rel = lambda p: os.path.join(catalogue_dir, p)
     cell_w = FRAME_W / 2
+    # Six to a page for the small designs; the templates and themes are whole
+    # pages, upright, and on A5 they need two rows to stay legible.
     cell_h = (FRAME_H - 4 * mm) / 3
-    img_h = cell_h - 16 * mm
+    img_h = cell_h - 15 * mm
+    tall_h = (FRAME_H - 4 * mm) / 2
+    tall_img_h = tall_h - 15 * mm
 
     # Design templates.
     chapter_no += 1
@@ -643,9 +654,9 @@ def build(repo, catalogue_dir, out_path):
         cells.append(picture_cell(
             rel(t["image"]), t["name"],
             f"{t['family']} · {t['kind']} · {t['widthMm']} × {t['heightMm']} mm",
-            styles, cell_w, img_h, index_terms=[t["name"], ("Templates", t["name"]),
-                                                 (t["kind"], t["name"])]))
-    grid(story, styles, cells)
+            styles, cell_w, tall_img_h, index_terms=[t["name"], ("Templates", t["name"]),
+                                                      (t["kind"], t["name"])]))
+    grid(story, styles, cells, rows=2, cell_h=tall_h)
 
     # Themes.
     chapter_no += 1
@@ -660,7 +671,7 @@ def build(repo, catalogue_dir, out_path):
     story.append(Spacer(1, 4 * mm))
     cells = []
     for th in cat["themes"]:
-        img = image_flowable(rel(th["image"]), cell_w - 8 * mm, img_h - 9 * mm)
+        img = image_flowable(rel(th["image"]), cell_w - 8 * mm, tall_img_h - 9 * mm)
         cells.append([img, Spacer(1, 2 * mm), Swatches(th["scheme"], cell_w - 14 * mm),
                       Spacer(1, 1.5 * mm),
                       Paragraph(idx(th["name"]) + idx("Themes", th["name"])
@@ -668,7 +679,7 @@ def build(repo, catalogue_dir, out_path):
                                 styles["caption"]),
                       Paragraph(esc(f"{th['heading']} / {th['body']} · "
                                     + " ".join(th["scheme"])), styles["captionsub"])])
-    grid(story, styles, cells)
+    grid(story, styles, cells, rows=2, cell_h=tall_h)
 
     # Assets, one chapter per category.
     by_cat = {}
@@ -719,7 +730,7 @@ def build(repo, catalogue_dir, out_path):
         rows.append([Paragraph(esc(pack), styles["cell"]),
                      Paragraph("".join(idx("Object styles", n) + idx(n) for n in names)
                                + esc(" · ".join(names)), styles["cell"])])
-    t = Table(rows, colWidths=[35 * mm, FRAME_W - 35 * mm], repeatRows=1)
+    t = Table(rows, colWidths=[30 * mm, FRAME_W - 30 * mm], repeatRows=1)
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
                            ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
                            ("BACKGROUND", (0, 0), (-1, 0), SHADE),
@@ -743,48 +754,66 @@ def build(repo, catalogue_dir, out_path):
                                   index_terms=[g["name"], ("Gallery", g["name"])]))
     grid(story, styles, cells)
 
-    # Fonts.
+    # Fonts: a specimen page for each family, the pangram at several sizes.
     chapter_no += 1
     chapter(story, styles, chapter_no, "Bundled typefaces")
     fonts_dir = os.path.join(repo, "assets/fonts")
     font_files = sorted(f for f in os.listdir(fonts_dir) if f.lower().endswith(".ttf"))
-    story.append(Paragraph(
-        f"The {len(font_files)} typefaces that travel with the application and appear in "
-        "every font list and in the Fonts panel: display, poster, serif, script and slab "
-        "faces, every one under the SIL Open Font Licence 1.1 or the Apache Licence 2.0. "
-        "They work on a machine that has none of them installed, and <b>File ▸ Collect "
-        "for Output</b> need not go looking for them.", styles["body"]))
-    story.append(Spacer(1, 3 * mm))
-    sample = "The quick brown fox jumps over the lazy dog"
-    cells = []
-    registered = 0
+    families = {}
     for fname in font_files:
-        path = os.path.join(fonts_dir, fname)
-        face = "F-" + os.path.splitext(fname)[0]
-        try:
-            pdfmetrics.registerFont(TTFont(face, path))
-            registered += 1
-            ok = True
-        except Exception as e:  # noqa: BLE001 — a face Qt loads that reportlab cannot
-            ok = False
-            reason = str(e)
-        family = re.sub(r"[-_](Regular|Bold)$", "", os.path.splitext(fname)[0])
-        family = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", family).replace("the Great", "the Great")
-        block = [Paragraph(idx(family) + idx("Typefaces", family) + esc(family),
-                           styles["fontname"]), Spacer(1, 1.5 * mm)]
-        if ok:
-            st = ParagraphStyle("f" + face, fontName=face, fontSize=19, leading=23,
-                                textColor=INK)
-            st2 = ParagraphStyle("g" + face, fontName=face, fontSize=11, leading=14,
-                                 textColor=INK)
-            block.append(Paragraph(esc(sample), st))
-            block.append(Paragraph("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz "
-                                   "0123456789 &amp;!?", st2))
-        else:
-            block.append(Paragraph(f"(sample not available: {esc(reason)})", styles["small"]))
-        block.append(Paragraph(esc(fname), styles["small"]))
-        cells.append(block)
-    grid(story, styles, cells, cols=1, rows=6, cell_h=(FRAME_H - 4 * mm) / 6)
+        stem = os.path.splitext(fname)[0]
+        m = re.match(r"^(.*?)[-_](Regular|Bold|Italic|BoldItalic|Light|Thin|Black)$", stem)
+        base, weight = (m.group(1), m.group(2)) if m else (stem, "Regular")
+        family = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base)
+        family = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", family)   # DMSerif → DM Serif
+        family = family.replace("the Great", "the Great")
+        families.setdefault(family, []).append((weight, fname))
+    story.append(Paragraph(
+        f"The {len(font_files)} typefaces, in {len(families)} families, that travel with the "
+        "application and appear in every font list and in the Fonts panel: display, poster, "
+        "serif, script and slab faces, every one under the SIL Open Font Licence 1.1 or the "
+        "Apache Licence 2.0. They work on a machine that has none of them installed, and "
+        "<b>File ▸ Collect for Output</b> need not go looking for them. Each has a page "
+        "here: the same sentence at display, heading and body sizes, then the alphabet, "
+        "the figures and the common marks, so the faces can be compared like for like.",
+        styles["body"]))
+    story.append(Paragraph(
+        f"Families are in alphabetical order; a family with more than one weight shows "
+        "each on its page. The file name under each heading is the one in "
+        "<font face=\"Mono\" size=\"8\">assets/fonts/</font>.", styles["body"]))
+    sample = "The quick brown fox jumps over the lazy dog"
+    charset = ("ABCDEFGHIJKLMNOPQRSTUVWXYZ<br/>abcdefghijklmnopqrstuvwxyz<br/>"
+               "0123456789 &amp; !?.,;:'\"()-–—")
+    registered = 0
+    for family in sorted(families, key=str.lower):
+        weights = families[family]
+        story.append(PageBreak())
+        story.append(Paragraph(idx(family) + idx("Typefaces", family) + esc(family),
+                               styles["fontname"]))
+        story.append(Paragraph(esc(" · ".join(f for _, f in weights)), styles["fontmeta"]))
+        # One weight gets the page; two share it.
+        sizes = [34, 20, 13, 10] if len(weights) == 1 else [22, 14, 10]
+        for weight, fname in weights:
+            path = os.path.join(fonts_dir, fname)
+            face = "F-" + os.path.splitext(fname)[0]
+            try:
+                pdfmetrics.registerFont(TTFont(face, path))
+                registered += 1
+            except Exception as e:  # noqa: BLE001 — a face Qt loads that reportlab cannot
+                story.append(Paragraph(f"{esc(weight)}: sample not available ({esc(str(e))})",
+                                       styles["small"]))
+                continue
+            if len(weights) > 1:
+                story.append(Paragraph(esc(weight).upper(), styles["fontweight"]))
+            for size in sizes:
+                st = ParagraphStyle(f"{face}-{size}", fontName=face, fontSize=size,
+                                    leading=size * 1.2, textColor=INK, spaceAfter=size * 0.35)
+                story.append(Paragraph(esc(sample), st))
+            st = ParagraphStyle(f"{face}-cs", fontName=face,
+                                fontSize=13 if len(weights) == 1 else 11,
+                                leading=17 if len(weights) == 1 else 14.5, textColor=INK,
+                                spaceBefore=3, spaceAfter=4)
+            story.append(Paragraph(charset, st))
 
     # What is not here.
     chapter_no += 1
