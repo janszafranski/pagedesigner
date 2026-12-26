@@ -3,7 +3,7 @@
 # it, without putting anything on a screen he is looking at.
 #
 #   tools/shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config]
-#                             [--mode light|dark|auto] [--click X,Y] [--cases]
+#                             [--mode light|dark|auto] [--click X,Y] [--right-click X,Y] [--cases]
 #                             [--suite NAME] [-- ARG...]
 #
 #   --bin PATH     which binary to photograph. Default: the INSTALLED one in
@@ -47,6 +47,14 @@
 #                  absolute coordinates are not pixels, the default press has
 #                  no duration, and a warp on its own is not motion the
 #                  application ever hears about.
+#   --right-click X,Y  the same with the right button, in the same order as
+#                  the --click presses around it (JAN-1028, for the canvas's
+#                  right-click menu). Every refusal below applies to it. The
+#                  focus stays on the virtual output until the shot is taken,
+#                  because handing it back closes the menu being photographed.
+#                  Read the frame back before trusting the aim: on JAN-1028's
+#                  launches the window settled 1402 px wide, and every press
+#                  landed 460 px left of the point asked, in frame terms.
 #   --cases        run the in-window placement cases here first, under the real
 #                  wayland plugin rather than `offscreen`.
 #   --suite NAME   the same, for every case of one test binary in
@@ -134,6 +142,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pd_resolve_session_paths "$here"
 BIN="$XDGS_BIN_DIR/pagedesigner"
 CLICKS=()
+HOLD_FOCUS=
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) CFG="$2"; shift 2 ;;
@@ -141,17 +150,18 @@ while [ $# -gt 0 ]; do
         --bin)    BIN="$2"; shift 2 ;;
         --mode)   MODE="$2"; MODE_GIVEN=1; shift 2 ;;
         --click)  CLICKS+=("$2"); shift 2 ;;
+        --right-click) CLICKS+=("r:$2"); HOLD_FOCUS=1; shift 2 ;;
         --cases)  SUITE="$here/build/app/tests/tst_window"
                   CASES=(aStudioGroupHasAnEdgeAndAnInWindowFloat \
                          theWelcomeSurfaceIsNotADesktopWindowAndRemembersWhereItWasPut)
                   shift ;;
         --suite)  SUITE="$here/build/app/tests/$2"; CASES=(); shift 2 ;;
         --)       shift; ARGS=("$@"); break ;;
-        -h|--help) sed -n '2,61p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,69p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) OUT="$1"; shift ;;
     esac
 done
-[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--mode light|dark|auto] [--click X,Y] [--cases] [--suite NAME] [-- ARG...]" >&2; exit 2; }
+[ -n "$OUT" ] || { echo "usage: shoot-on-session.sh <out.png> [--bin PATH] [--config DIR|--safe-config] [--mode light|dark|auto] [--click X,Y] [--right-click X,Y] [--cases] [--suite NAME] [-- ARG...]" >&2; exit 2; }
 # Spelled out rather than passed through: `DesktopTheme::mode()` accepts only
 # the three `modeKey` spellings and falls back to the file for anything else, so
 # a typo here would silently photograph whichever arm the collection was already
@@ -510,6 +520,9 @@ print(max(m['x']+m['width'] for m in ms), max(m['y']+m['height'] for m in ms))")
         exit 7
     fi
     for spot in "${CLICKS[@]}"; do
+        # 0xC0 is the left button, 0xC1 the right (`--right-click`, JAN-1028).
+        button=0xC0
+        case "$spot" in r:*) spot=${spot#r:}; button=0xC1 ;; esac
         # Re-read the window's position for every click rather than translating
         # them all against the one reading taken above. A window arriving on
         # the headless workspace re-tiles ours under it, and the clicks of a
@@ -624,7 +637,7 @@ print(c['at'][0], c['at'][1])")
         # instant and nothing downstream treats that as a click: the pointer
         # was measurably on the button, the frame showed it there, and neither
         # the menu it was over nor the button it was over did anything.
-        ydotool click -D 40 0xC0
+        ydotool click -D 40 "$button"
         sleep 1
     done
 fi
@@ -644,8 +657,16 @@ fi
 # sent with the focus already handed back aims correctly, lands correctly, and
 # does nothing — measured, the button under the pointer in the frame and the
 # dock still on the right.
-lua "hl.dsp.focus{monitor='$home_mon'}" >/dev/null 2>&1 || true
-lua "hl.dsp.focus{workspace=$home_ws}"  >/dev/null 2>&1 || true
+#
+# Except after a --right-click. What it opens is a popup menu, and a Wayland
+# popup is dismissed the moment its window loses focus — so handing the focus
+# back here photographs the window with the menu already gone (measured on
+# JAN-1028: the object selected, no menu). Then the focus stays for the second
+# the shot takes and `cleanup` hands it back, as it does on every exit.
+if [ -z "$HOLD_FOCUS" ]; then
+    lua "hl.dsp.focus{monitor='$home_mon'}" >/dev/null 2>&1 || true
+    lua "hl.dsp.focus{workspace=$home_ws}"  >/dev/null 2>&1 || true
+fi
 
 intruders=$(intruders_on_hl)
 if [ -n "$intruders" ]; then
