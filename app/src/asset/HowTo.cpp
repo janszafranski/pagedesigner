@@ -234,7 +234,9 @@ const Recipe kTopics[] = {
       "Fill, Line and Text at the top say where it goes; with text selected it "
       "goes to the letters, and Fill colours the box behind them.",
       "The Line panel sets the outline's width and style.",
-      "The Fill tool drags a gradient across the object; the Transparency tool "
+      "With the Fill tool, click an object to fill it with the foreground colour, "
+      "or right-click it for the background colour; pick both on the Fill bar. "
+      "Drag across the object instead for a gradient, and the Transparency tool "
       "fades it the same way.",
       "The Shadow tool's nodes set blur, opacity and offset. Mesh Warp bends the "
       "object by dragging its mesh nodes.",

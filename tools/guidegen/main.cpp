@@ -394,6 +394,11 @@ void theWindow(Guide &g)
         "for Paste, Select All and Layout Guides…. The <b>Menu</b> key opens the "
         "same menu over what is selected."));
     g.prose(QStringLiteral(
+        "With the <b>Fill</b> tool, right-clicking an object fills it with the "
+        "background colour instead, and a left click fills it with the foreground "
+        "colour. Both colours are on the Fill bar, with a button that swaps them. "
+        "Right-clicking the empty page still opens the menu."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));
