@@ -79,9 +79,10 @@ class FillRow : public WindowTest
 private Q_SLOTS:
     void theFillBarAppliesEveryFillType();
     void theFillToolDragsAGradientPathOnTheCanvas();
+    void aClickFillsWithTheForegroundAndARightClickWithTheBackground();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(FillRow, "colour/FillRow", 1420, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(FillRow, "colour/FillRow", 1420, 3);
 
 void FillRow::theFillBarAppliesEveryFillType()
 {
@@ -189,6 +190,105 @@ void FillRow::theFillToolDragsAGradientPathOnTheCanvas()
     QVERIFY(moved->fill.path.at(0).x() > 0.15);
     QVERIFY(moved->fill.path.at(0).y() < 0.3);
     QCOMPARE(w.undoStack()->count(), 1);
+}
+
+void FillRow::aClickFillsWithTheForegroundAndARightClickWithTheBackground()
+{
+    // JAN-1029: a click with the Fill tool did nothing — only a drag did
+    // anything, and it made a gradient. Now a click fills the object under it
+    // solid with the foreground colour and a right-click with the background,
+    // selected or not, each as one undo entry.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    const QString left = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    const QString right = scene.shape(QStringLiteral("rectangle"), QRectF(350, 100, 200, 120));
+    canvas->setSelection({});
+    chooseTool(&w, QStringLiteral("fill"));
+    QApplication::processEvents();
+
+    const Ink::Colour red = Ink::Colour::fromQColor(QColor(200, 30, 30));
+    const Ink::Colour blue = Ink::Colour::fromQColor(QColor(30, 30, 200));
+    canvas->setFillForeground(red);
+    canvas->setFillBackground(blue);
+
+    const auto click = [canvas](Qt::MouseButton button, const QPointF &page) {
+        const QPoint at = canvas->toViewport(page).toPoint();
+        QTest::mousePress(canvas->viewport(), button, Qt::NoModifier, at);
+        QTest::mouseRelease(canvas->viewport(), button, Qt::NoModifier, at);
+        QApplication::processEvents();
+    };
+
+    // A left click on an unselected object: solid foreground, one entry.
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+    click(Qt::LeftButton, QPointF(200, 160));
+    QCOMPARE(w.publication()->object(left)->fill.type, Ink::FillType::Solid);
+    QVERIFY(w.publication()->object(left)->fill.colour() == red);
+    QCOMPARE(canvas->selection(), QStringList{left});
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Colour"));
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    w.undoStack()->redo();
+
+    // A right-click on the other one: solid background, one entry, and no
+    // context menu — with the Fill tool the right button fills.
+    w.undoStack()->clear();
+    const QJsonObject beforeRight = w.publication()->toJson();
+    click(Qt::RightButton, QPointF(450, 160));
+    QCOMPARE(w.publication()->object(right)->fill.type, Ink::FillType::Solid);
+    QVERIFY(w.publication()->object(right)->fill.colour() == blue);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QMenu *menu = w.findChild<QMenu *>(QStringLiteral("canvas:contextMenu"));
+    QVERIFY2(!menu || !menu->isVisible(), "a right-click with the Fill tool opened the menu");
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == beforeRight);
+    w.undoStack()->redo();
+
+    // A click replaces a gradient with the flat colour, too.
+    dragOnCanvas(canvas, QPointF(110, 160), QPointF(290, 160));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(left)->fill.type, Ink::FillType::Linear);
+    click(Qt::LeftButton, QPointF(200, 140));
+    QCOMPARE(w.publication()->object(left)->fill.type, Ink::FillType::Solid);
+    QVERIFY(w.publication()->object(left)->fill.colour() == red);
+
+    // A click on bare page fills nothing, whatever is selected.
+    w.undoStack()->clear();
+    click(Qt::LeftButton, QPointF(320, 500));
+    QCOMPARE(w.undoStack()->count(), 0);
+
+    // The bar shows both colours and swaps them.
+    w.findChild<QToolButton *>(QStringLiteral("context:Swap Colours"))->click();
+    QApplication::processEvents();
+    QVERIFY(canvas->fillForeground() == blue);
+    QVERIFY(canvas->fillBackground() == red);
+    auto *fg = w.findChild<QToolButton *>(QStringLiteral("context:Foreground Colour"));
+    auto *bg = w.findChild<QToolButton *>(QStringLiteral("context:Background Colour"));
+    QVERIFY(fg && fg->isEnabled() && !fg->icon().isNull());
+    QVERIFY(bg && bg->isEnabled() && !bg->icon().isNull());
+    // Each swatch is painted with the colour it holds, so after the swap the
+    // foreground shows blue and the background red.
+    const QColor fgShown = fg->icon().pixmap(8, 8).toImage().pixelColor(4, 4);
+    const QColor bgShown = bg->icon().pixmap(8, 8).toImage().pixelColor(4, 4);
+    QVERIFY2(fgShown.blue() > fgShown.red() && bgShown.red() > bgShown.blue(),
+             qPrintable(fgShown.name() + QLatin1Char(' ') + bgShown.name()));
+    click(Qt::LeftButton, QPointF(200, 160));
+    QVERIFY(w.publication()->object(left)->fill.colour() == blue);
+
+    // And a right-drag still pans rather than fills.
+    w.undoStack()->clear();
+    const QPoint from = canvas->toViewport(QPointF(200, 160)).toPoint();
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(canvas->viewport(), from + QPoint(15 * step, 10 * step));
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from + QPoint(60, 40));
+    QApplication::processEvents();
+    QCOMPARE(w.undoStack()->count(), 0);
 }
 
 // §9.28: the Shadow tool's handles

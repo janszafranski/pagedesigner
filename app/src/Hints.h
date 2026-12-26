@@ -138,7 +138,7 @@ QString tipForMember(const QString &run, const QString &member);
  *  — and until now they reached the status bar only, while the hover tooltip
  *  said "Pen (N)". Reading them here is reuse rather than a second copy. It
  *  also settles the four labels a rail tool shares with a toolbar control:
- *  *Fill* the tool drags a gradient across an object and *Fill* on §5's bar
+ *  *Fill* the tool fills or drags a gradient across an object and *Fill* on §5's bar
  *  paints its inside, and a map keyed by label cannot hold both. Only one of
  *  the two has an id. */
 QString forTool(const QString &id, const QString &label);

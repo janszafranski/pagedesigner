@@ -124,7 +124,7 @@ void addTools(Table& t)
       {r("b", 2.5, 2.5, 11, 11, 2.5), handle(5, 2.5), handle(13.5, 11)});
 
     I(t, "tool-fill", "tool", "Fill",
-      "Drag across the object to set a gradient. Drag the end nodes to adjust.",
+      "Click to fill with the foreground colour, right-click for the background. Drag for a gradient.",
       {p("b", "M3.1 8.6 8.2 3.5l4.3 4.3-5.1 5.1z"), l("b", 6.1 , 5.6, 4.6, 4.1),
        p("af", "M13.4 9.4c1 1.2 1.4 2 1.4 2.6a1.4 1.4 0 0 1-2.8 0c0-0.6.4-1.4 1.4-2.6z")});
 

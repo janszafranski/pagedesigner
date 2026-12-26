@@ -9009,11 +9009,58 @@
       "id": "fill",
       "iconPrefix": "fill",
       "extendsPrevious": false,
-      "intro": "`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103).",
+      "intro": "`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click on an object fills it solid with the foreground colour, a right-click with the background colour, and a drag across it sets a gradient (JAN-1029).",
       "controls": [
         {
           "kind": "control",
           "n": 1,
+          "label": "Foreground Colour",
+          "type": "swatch",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "black",
+          "notes": "what a click with the Fill tool fills with (JAN-1029)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 2,
+          "label": "Background Colour",
+          "type": "swatch",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "white",
+          "notes": "what a right-click with the Fill tool fills with (JAN-1029)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 3,
+          "label": "Swap Colours",
+          "type": "btn",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": null,
+          "notes": "`act-swap-all`, swaps the foreground and background colours",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "act-swap-all"
+          ]
+        },
+        {
+          "kind": "sep"
+        },
+        {
+          "kind": "control",
+          "n": 4,
           "label": "Fill Type",
           "type": "drop",
           "count": 1,
@@ -9027,7 +9074,7 @@
         },
         {
           "kind": "control",
-          "n": 2,
+          "n": 5,
           "label": "Start Colour",
           "type": "swatch",
           "count": 1,
@@ -9041,7 +9088,7 @@
         },
         {
           "kind": "control",
-          "n": 3,
+          "n": 6,
           "label": "End Colour",
           "type": "swatch",
           "count": 1,
@@ -9055,7 +9102,7 @@
         },
         {
           "kind": "control",
-          "n": 4,
+          "n": 7,
           "label": "Key Colour",
           "type": "swatch",
           "count": 1,
@@ -9069,7 +9116,7 @@
         },
         {
           "kind": "control",
-          "n": 5,
+          "n": 8,
           "label": "Tint",
           "type": "slide",
           "count": 1,
@@ -9086,7 +9133,7 @@
         },
         {
           "kind": "control",
-          "n": 6,
+          "n": 9,
           "label": "Bitmap",
           "type": "gallery",
           "count": 1,
@@ -9100,7 +9147,7 @@
         },
         {
           "kind": "control",
-          "n": 7,
+          "n": 10,
           "label": "Scale",
           "type": "slide",
           "count": 1,
@@ -9114,7 +9161,7 @@
         },
         {
           "kind": "control",
-          "n": 8,
+          "n": 11,
           "label": "Rotation",
           "type": "spin",
           "count": 1,
@@ -9128,7 +9175,7 @@
         },
         {
           "kind": "control",
-          "n": 9,
+          "n": 12,
           "label": "Repeat",
           "type": "drop",
           "count": 1,
@@ -9145,7 +9192,7 @@
         },
         {
           "kind": "control",
-          "n": 10,
+          "n": 13,
           "label": "Add Stop",
           "type": "btn",
           "count": 1,
@@ -9161,7 +9208,7 @@
         },
         {
           "kind": "control",
-          "n": 11,
+          "n": 14,
           "label": "Delete Stop",
           "type": "btn",
           "count": 1,
@@ -9177,7 +9224,7 @@
         },
         {
           "kind": "control",
-          "n": 12,
+          "n": 15,
           "label": "Reverse Gradient",
           "type": "btn",
           "count": 1,
@@ -9193,7 +9240,7 @@
         },
         {
           "kind": "control",
-          "n": 13,
+          "n": 16,
           "label": "Reset Fill Path",
           "type": "btn",
           "count": 1,
@@ -9212,7 +9259,7 @@
         },
         {
           "kind": "control",
-          "n": 14,
+          "n": 17,
           "label": "Edit Fill",
           "type": "btn",
           "count": 1,
@@ -9228,7 +9275,7 @@
         },
         {
           "kind": "control",
-          "n": 15,
+          "n": 18,
           "label": "Swatches",
           "type": "btn",
           "count": 1,
@@ -13069,7 +13116,7 @@
     {
       "tool": "Fill",
       "id": "fill",
-      "hint": "Drag across the object to set a gradient. Drag the end nodes to adjust."
+      "hint": "Click to fill with the foreground colour, right-click for the background. Drag for a gradient."
     },
     {
       "tool": "Transparency",
@@ -13406,7 +13453,7 @@
   "counts": {
     "menuItems": 304,
     "contextToolbars": 35,
-    "contextControls": 433,
+    "contextControls": 436,
     "toolsRailSlots": 19,
     "iconsNamed": 411
   }

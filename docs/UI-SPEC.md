@@ -1211,28 +1211,32 @@ appears under the Pointer when a curve node is selected, and to the right of
 
 ### 9.26 Fill
 
-`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103).
+`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click on an object fills it solid with the foreground colour, a right-click with the background colour, and a drag across it sets a gradient (JAN-1029).
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
-| 2 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
-| 3 | End Colour | `swatch` | B | | — | sel, gradient types only |
-| 4 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
-| 5 | Tint | `slide` | B | −100 … 100% | 0 | sel |
+| 1 | Foreground Colour | `swatch` | A | | black | what a click with the Fill tool fills with (JAN-1029) |
+| 2 | Background Colour | `swatch` | A | | white | what a right-click with the Fill tool fills with (JAN-1029) |
+| 3 | Swap Colours | `btn` | A | | | `act-swap-all`, swaps the foreground and background colours |
 | | `sep` | `sep` | | | | |
-| 6 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
-| 7 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
-| 8 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
-| 9 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
+| 4 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
+| 5 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
+| 6 | End Colour | `swatch` | B | | — | sel, gradient types only |
+| 7 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
+| 8 | Tint | `slide` | B | −100 … 100% | 0 | sel |
 | | `sep` | `sep` | | | | |
-| 10 | Add Stop | `btn` | C | | | sub |
-| 11 | Delete Stop | `btn` | C | | | sub |
-| 12 | Reverse Gradient | `btn` | C | | | sel |
-| 13 | Reset Fill Path | `btn` | C | | | sel |
+| 9 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
+| 10 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
+| 11 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
+| 12 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
 | | `sep` | `sep` | | | | |
-| 14 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
-| 15 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
+| 13 | Add Stop | `btn` | C | | | sub |
+| 14 | Delete Stop | `btn` | C | | | sub |
+| 15 | Reverse Gradient | `btn` | C | | | sel |
+| 16 | Reset Fill Path | `btn` | C | | | sel |
+| | `sep` | `sep` | | | | |
+| 17 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
+| 18 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
 
 ### 9.27 Transparency
 
@@ -2343,7 +2347,7 @@ Per-tool idle hints:
 | Pen | Click for corners, drag for curves. Press 1, 2 or 3 to change segment type. |
 | Straight Line | Drag to draw a line. Shift constrains the angle. |
 | Smart Shapes | Drag to draw. Drag the diamond handles to change the shape. |
-| Fill | Drag across the object to set a gradient. Drag the end nodes to adjust. |
+| Fill | Click to fill with the foreground colour, right-click for the background. Drag for a gradient. |
 | Transparency | Drag across the object to fade it. |
 | Shadow | Drag the nodes to set blur, opacity and offset. |
 | Mesh Warp | Drag a mesh node to warp the object. |

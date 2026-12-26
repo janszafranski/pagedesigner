@@ -1062,7 +1062,23 @@ public:
      *  than a second name for the start colour. */
     int selectedFillStop() const { return m_colourHandle; }
 
+    /** The Fill tool's two colours (JAN-1029): a click fills an object solid
+     *  with the foreground, a right-click with the background. They are the
+     *  tool's own, like the pending line and fill above, and are shown and
+     *  chosen on §9.26's bar. */
+    Ink::Colour fillForeground() const { return m_fillForeground; }
+    Ink::Colour fillBackground() const { return m_fillBackground; }
+    void setFillForeground(const Ink::Colour &colour) { m_fillForeground = colour; }
+    void setFillBackground(const Ink::Colour &colour) { m_fillBackground = colour; }
+    void swapFillColours() { std::swap(m_fillForeground, m_fillBackground); }
+
 private:
+    /** Fill the unlocked object at @a page solid with @a colour, selecting it
+     *  first, as one undo entry. False when there is nothing there to fill. */
+    bool clickFill(const QPointF &page, const Ink::Colour &colour);
+    Ink::Colour m_fillForeground = Ink::Colour::cmykPercent(0, 0, 0, 100);
+    Ink::Colour m_fillBackground = Ink::Colour::cmykPercent(0, 0, 0, 0);
+
     /** True while the Fill or the Transparency tool is the active one — both
      *  edit the same kind of path, which is why they are one code path. */
     bool isFillTool() const;

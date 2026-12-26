@@ -844,6 +844,47 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
 
     // --- §9.26 Fill ---
     if (fillBar) {
+        // The Fill tool's two colours (JAN-1029): what a click and a
+        // right-click fill with. They need no selection — they are the tool's,
+        // and are chosen before the click that uses them.
+        const bool foreground = label == QLatin1String("Foreground Colour");
+        if (foreground || label == QLatin1String("Background Colour")) {
+            if (!button)
+                return false;
+            const Ink::Colour held =
+                foreground ? m_canvas->fillForeground() : m_canvas->fillBackground();
+            const int side = Tokens::px(QStringLiteral("icon"), 16);
+            QPixmap sample(side, side);
+            sample.fill(Ink::display(held, m_publication->inkContext()));
+            button->setIcon(QIcon(sample));
+            button->setIconSize(QSize(side, side));
+            return onClick([this, foreground, label] {
+                bool ok = false;
+                const Ink::Colour chosen = ColourDialogs::selectColour(
+                    this,
+                    foreground ? m_canvas->fillForeground() : m_canvas->fillBackground(),
+                    m_publication, label, &ok);
+                if (!ok)
+                    return;
+                if (foreground)
+                    m_canvas->setFillForeground(chosen);
+                else
+                    m_canvas->setFillBackground(chosen);
+                // Queued: the bar is rebuilt to repaint the swatch, and this
+                // button is part of the bar.
+                QMetaObject::invokeMethod(this, &MainWindow::refreshContextToolbar,
+                                          Qt::QueuedConnection);
+            });
+        }
+        if (label == QLatin1String("Swap Colours")) {
+            return onClick([this] {
+                m_canvas->swapFillColours();
+                // Queued: the bar is rebuilt to repaint the swatch, and this
+                // button is part of the bar.
+                QMetaObject::invokeMethod(this, &MainWindow::refreshContextToolbar,
+                                          Qt::QueuedConnection);
+            });
+        }
         if (label == QLatin1String("Fill Type")) {
             if (!combo)
                 return false;

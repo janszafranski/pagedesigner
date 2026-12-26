@@ -3,6 +3,7 @@
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
 
+#include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QtMath>
@@ -146,7 +147,14 @@ bool CanvasView::colourPress(QMouseEvent *event, const QPointF &page)
     m_dragStartViewport = event->position().toPoint();
 
     const double grab = kGrab / qMax(0.01, m_zoom);
-    const QVector<QPointF> handles = shadow ? shadowHandles(*object) : fillHandles(*object);
+    // A flat fill has a path but no handles on show, so it has none to grab
+    // either: a click beside where an invisible one would be is a click to
+    // fill, not a press on a handle nobody can see (JAN-1029).
+    const bool gradient = isTransparencyTool() ? Ink::isGradient(object->transparency.type)
+                                               : Ink::isGradient(object->fill.type);
+    const QVector<QPointF> handles = shadow ? shadowHandles(*object)
+                                            : (gradient ? fillHandles(*object)
+                                                        : QVector<QPointF>());
     m_colourHandle = -1;
     for (int i = 0; i < handles.size(); ++i) {
         if (QLineF(handles[i], page).length() <= grab) {
@@ -177,7 +185,8 @@ bool CanvasView::colourPress(QMouseEvent *event, const QPointF &page)
         m_drag = Drag::FillHandle;
     } else {
         // "Click on the object for a new start handle and drag out a new fill
-        // path" (`X9` p. 105).
+        // path" (`X9` p. 105). Or just click, which with the Fill tool fills
+        // the object solid: the release decides which it was (JAN-1029).
         m_drag = Drag::FillPath;
     }
     viewport()->update();
@@ -195,8 +204,11 @@ bool CanvasView::colourMove(QMouseEvent *event, const QPointF &page)
     if (!live)
         return true;
 
+    // The platform's drag distance, the one the right-button pan uses: a click
+    // that wobbles a few pixels is still a click and fills (JAN-1029).
     if ((event->buttons() & Qt::LeftButton)
-        && (event->position().toPoint() - m_dragStartViewport).manhattanLength() > 2)
+        && (event->position().toPoint() - m_dragStartViewport).manhattanLength()
+               >= QApplication::startDragDistance())
         m_dragMoved = true;
 
     PageObject edited = *live;
@@ -252,6 +264,10 @@ bool CanvasView::colourMove(QMouseEvent *event, const QPointF &page)
     }
 
     const bool transparency = isTransparencyTool();
+    // Under the drag threshold a press is still a click, and a click leaves
+    // no gradient behind — not even one a hand's tremor long.
+    if (m_drag == Drag::FillPath && !m_dragMoved)
+        return true;
     if (m_drag == Drag::FillPath) {
         // Dragging across an object with no gradient gives it one: a linear
         // fill from its own colour to white, along the drag (`X9` p. 102).
@@ -300,10 +316,38 @@ bool CanvasView::colourMove(QMouseEvent *event, const QPointF &page)
     return true;
 }
 
+bool CanvasView::clickFill(const QPointF &page, const Ink::Colour &colour)
+{
+    if (!m_publication || !m_undo || m_viewMode == ViewMode::Booklet)
+        return false;
+    // The object under the pointer, selected or not — the same choice the
+    // press makes, so a click fills what it was on.
+    QString id = colourTarget();
+    if (id.isEmpty() || !m_publication->object(id)->contains(page)) {
+        const QString hit = objectAt(page);
+        if (hit.isEmpty())
+            return false;
+        setSelection({hit});
+        id = colourTarget();
+        if (id.isEmpty() || !m_publication->object(id)->contains(page))
+            return false;
+    }
+    const PageObject *object = m_publication->object(id);
+    PageObject edited = *object;
+    edited.fill = Ink::Fill::solid(colour);
+    if (edited.fill == object->fill)
+        return true;
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Fill Colour"));
+    m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
 bool CanvasView::colourRelease(QMouseEvent *event, const QPointF &page)
 {
     Q_UNUSED(event);
-    Q_UNUSED(page);
     if (m_drag != Drag::FillHandle && m_drag != Drag::FillPath
         && m_drag != Drag::ShadowHandle)
         return false;
@@ -311,6 +355,15 @@ bool CanvasView::colourRelease(QMouseEvent *event, const QPointF &page)
     const Drag was = m_drag;
     m_drag = Drag::None;
     setFeedback(QString());
+
+    // A Fill tool press that never became a drag was a click: fill the object
+    // with the foreground colour (JAN-1029). colourMove() changed nothing
+    // under the threshold, so there is no half-made gradient to put back.
+    if (was == Drag::FillPath && !m_dragMoved && isFillTool()) {
+        m_colourObject.clear();
+        clickFill(page, m_fillForeground);
+        return true;
+    }
 
     if (!m_publication || !m_undo || m_colourObject.isEmpty()) {
         m_colourObject.clear();

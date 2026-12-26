@@ -2116,6 +2116,12 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
             applyCursor();
             return;
         }
+        // With the Fill tool a right-click on an object fills it with the
+        // background colour instead (JAN-1029); on bare page it is still the
+        // menu, and so is the Menu key.
+        if (isFillTool()
+            && clickFill(toPage(QPointF(m_rightPressViewport)), m_fillBackground))
+            return;
         contextClick(m_rightPressViewport,
                      viewport()->mapToGlobal(m_rightPressViewport));
         return;
