@@ -93,10 +93,46 @@ INK = colors.HexColor("#1b2026")
 MUTED = colors.HexColor("#4b5a63")
 RULE = colors.HexColor("#d6dde4")
 SHADE = colors.HexColor("#f2f4f7")
-ACCENT = colors.HexColor("#2a7d6b")
+# The chapter headings are in the red of the logo banner. The banner is a
+# gradient, so the red is sampled from the artwork at build time rather than
+# copied by eye: the most common fully opaque colour in it (see banner_red).
+# This is only the fallback for a build with no brand resource.
+BANNER_RED = "#a63838"
+
+
+def banner_red(path):
+    """The banner's own red, as a hex string: the single most frequent fully
+    opaque pixel colour in the artwork. The wordmark is white and pale pink on
+    the red, so the most frequent colour is always a red of the gradient, and
+    it is a value that is actually in the picture rather than an average of
+    it."""
+    if not path or not os.path.exists(path):
+        return BANNER_RED
+    with PILImage.open(path) as im:
+        im = im.convert("RGBA")
+        counts = {}
+        for col in im.get_flattened_data() if hasattr(im, "get_flattened_data") \
+                else im.getdata():
+            r, g, b, a = col
+            if a == 255 and r > g and r > b:
+                counts[(r, g, b)] = counts.get((r, g, b), 0) + 1
+    if not counts:
+        return BANNER_RED
+    r, g, b = max(counts, key=counts.get)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def book_version(full):
+    """The version the book prints. The application's build string is D.YMM-NN
+    (2.612-03: major 2, 2026, December, third increment); the book, which is
+    printed and not updated, carries the human part of that only — 2.6 — and
+    nothing else in it may say otherwise."""
+    m = re.match(r"^\s*(\d+)\.(\d)", full)
+    return f"{m.group(1)}.{m.group(2)}" if m else full.strip()
+
 
 # ---------------------------------------------------------------------- styles
-def make_styles():
+def make_styles(accent):
     s = {}
     s["body"] = ParagraphStyle("body", fontName="Book", fontSize=9.5, leading=13.5,
                                textColor=INK, spaceAfter=4.5)
@@ -115,12 +151,14 @@ def make_styles():
                                textColor=INK, spaceAfter=8)
     s["partsub"] = ParagraphStyle("partsub", fontName="Book-Italic", fontSize=11.5,
                                   leading=16, textColor=MUTED)
+    # Every chapter heading — the numbered chapters, Contents and the Index —
+    # in the banner's red; the parts and the sections stay in ink.
     s["chapter"] = ParagraphStyle("chapter", fontName="Sans-Bold", fontSize=19, leading=23,
-                                  textColor=INK, spaceAfter=10)
+                                  textColor=accent, spaceAfter=10)
     s["backchapter"] = ParagraphStyle("backchapter", parent=s["chapter"])
     s["plainchapter"] = ParagraphStyle("plainchapter", parent=s["chapter"])
     s["chapternum"] = ParagraphStyle("chapternum", fontName="Sans", fontSize=11, leading=14,
-                                     textColor=ACCENT, spaceAfter=2)
+                                     textColor=accent, spaceAfter=2)
     s["section"] = ParagraphStyle("section", fontName="Sans-Bold", fontSize=12.5, leading=16,
                                   textColor=INK, spaceBefore=12, spaceAfter=5)
     s["topic"] = ParagraphStyle("topic", fontName="Sans-Bold", fontSize=10.5, leading=13,
@@ -150,7 +188,7 @@ def make_styles():
     s["fontmeta"] = ParagraphStyle("fontmeta", fontName="Sans", fontSize=8, leading=11,
                                    textColor=MUTED, spaceAfter=6)
     s["fontweight"] = ParagraphStyle("fontweight", fontName="Sans", fontSize=7.5, leading=10,
-                                     textColor=ACCENT, spaceBefore=6, spaceAfter=3)
+                                     textColor=accent, spaceBefore=6, spaceAfter=3)
     return s
 
 
@@ -474,19 +512,29 @@ def picture_cell(path, caption, sub, styles, cell_w, img_h, index_terms=()):
             Paragraph(esc(sub), styles["captionsub"])]
 
 
-def build(repo, catalogue_dir, out_path):
+def build(repo, catalogue_dir, out_path, version=None):
     register_fonts()
-    styles = make_styles()
+    banner = os.path.join(repo, "assets/brand/banner.png")
+    red = banner_red(banner)
+    styles = make_styles(colors.HexColor(red))
     with open(os.path.join(catalogue_dir, "catalogue.json"), encoding="utf-8") as f:
         cat = json.load(f)
-    version = cat["version"].replace(" (rebuild)", "")
+    build_string = cat["version"].replace(" (rebuild)", "").strip()
+    version = version or book_version(build_string)
     title = "just a… PAGEdesigner"
     today = _dt.date.today().strftime("%-d %B %Y")
 
-    manual = BeautifulSoup(open(os.path.join(repo, "docs/guide/manual.html"),
-                                encoding="utf-8").read(), "lxml")
-    quick = BeautifulSoup(open(os.path.join(repo, "docs/guide/quickstart.html"),
-                               encoding="utf-8").read(), "lxml")
+    # The guide names the build it was generated from — "compares it with this
+    # build (2.612-03)" under Updates — and the book says one version only.
+    def guide(name):
+        with open(os.path.join(repo, "docs/guide", name), encoding="utf-8") as f:
+            html = f.read()
+        if build_string and build_string != version:
+            html = html.replace(build_string, version)
+        return BeautifulSoup(html, "lxml")
+
+    manual = guide("manual.html")
+    quick = guide("quickstart.html")
 
     story = []
 
@@ -505,7 +553,6 @@ def build(repo, catalogue_dir, out_path):
                            styles["titlesub"]))
     story.append(Spacer(1, 38 * mm))
     story.append(Paragraph(f"Version {esc(version)}", styles["titlesub"]))
-    banner = os.path.join(repo, "assets/brand/banner.png")
     if os.path.exists(banner):
         story.append(Spacer(1, 6 * mm))
         story.append(image_flowable(banner, 70 * mm, 24 * mm))
@@ -846,7 +893,8 @@ def build(repo, catalogue_dir, out_path):
 
     doc = BookDoc(out_path, title)
     doc.multiBuild(story, canvasmaker=index.getCanvasMaker())
-    return registered, len(font_files)
+    return {"fonts": registered, "fontFiles": len(font_files), "version": version,
+            "red": red}
 
 
 def main():
@@ -854,10 +902,13 @@ def main():
     ap.add_argument("--repo", required=True)
     ap.add_argument("--catalogue", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--version", help="the version the book prints; by default the "
+                    "D.Y of the catalogue's build string, e.g. 2.6 from 2.612-03")
     args = ap.parse_args()
-    registered, total = build(os.path.abspath(args.repo), os.path.abspath(args.catalogue),
-                              os.path.abspath(args.out))
-    print(f"{args.out}: {registered}/{total} bundled fonts embedded")
+    r = build(os.path.abspath(args.repo), os.path.abspath(args.catalogue),
+              os.path.abspath(args.out), version=args.version)
+    print(f"{args.out}: version {r['version']}, chapter headings in {r['red']}, "
+          f"{r['fonts']}/{r['fontFiles']} bundled fonts embedded")
 
 
 if __name__ == "__main__":
