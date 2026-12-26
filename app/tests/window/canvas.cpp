@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QCryptographicHash>
+
 // the page as the window opens on it
 class CanvasFitRow : public WindowTest
 {
@@ -853,6 +855,230 @@ void CanvasRulerRow::pageToViewportRoundTrips()
                                     .arg(back.x())
                                     .arg(back.y())));
         }
+    }
+}
+
+// JAN-1035: every tool wears its own cursor
+class CanvasCursorRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void everyToolHasACursorOfItsOwn();
+    void theZoomToolShowsAMinusWhileShiftIsDown();
+    void theTextToolsAndThePointerShowAnIBeamOverText();
+    void thePointerShowsMoveAndResizeOverTheSelection();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CanvasCursorRow, "canvas/CanvasCursorRow", 445, 4);
+
+namespace {
+
+/** Hover the canvas at page point @a page with nothing pressed. */
+void hoverAt(CanvasView *canvas, const QPointF &page,
+             Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    QTest::mouseMove(canvas->viewport(), canvas->toViewport(page).toPoint());
+    // QTest::mouseMove says nothing of the keyboard, so a second move does,
+    // straight to the widget, with the modifiers a platform would report.
+    const QPointF at = canvas->toViewport(page);
+    QMouseEvent move(QEvent::MouseMove, at, canvas->viewport()->mapToGlobal(at), Qt::NoButton,
+                     Qt::NoButton, modifiers);
+    QApplication::sendEvent(canvas->viewport(), &move);
+    QApplication::processEvents();
+}
+
+QImage cursorImage(CanvasView *canvas)
+{
+    return canvas->viewport()->cursor().pixmap().toImage();
+}
+
+} // namespace
+
+void CanvasCursorRow::everyToolHasACursorOfItsOwn()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    const QPointF bare(20, 20);
+
+    // Every canvas tool the rail reaches (MainWindow::setTool's vocabulary),
+    // and the cursor each must wear over bare page. The Pointer, the Hand and
+    // the Guide tool keep the system's own; the rest are drawn.
+    const QList<QPair<QString, QString>> expected = {
+        {QStringLiteral("pointer"), QStringLiteral("arrow")},
+        {QStringLiteral("pan"), QStringLiteral("open-hand")},
+        {QStringLiteral("zoom"), QStringLiteral("zoom-in")},
+        {QStringLiteral("guide"), QStringLiteral("cross")},
+        {QStringLiteral("frame-text"), QStringLiteral("frame-text")},
+        {QStringLiteral("artistic-text"), QStringLiteral("artistic-text")},
+        {QStringLiteral("smart-shapes"), QStringLiteral("smart-shapes")},
+        {QStringLiteral("pencil"), QStringLiteral("pencil")},
+        {QStringLiteral("pen"), QStringLiteral("pen")},
+        {QStringLiteral("straight-line"), QStringLiteral("straight-line")},
+        {QStringLiteral("lasso"), QStringLiteral("lasso")},
+        {QStringLiteral("rotate"), QStringLiteral("rotate")},
+        {QStringLiteral("mesh-warp"), QStringLiteral("mesh-warp")},
+        {QStringLiteral("picture-frame"), QStringLiteral("picture-frame")},
+        {QStringLiteral("picture"), QStringLiteral("picture")},
+        {QStringLiteral("square-crop"), QStringLiteral("square-crop")},
+        {QStringLiteral("irregular-crop"), QStringLiteral("irregular-crop")},
+        {QStringLiteral("qr-code"), QStringLiteral("qr-code")},
+        {QStringLiteral("fill"), QStringLiteral("fill")},
+        {QStringLiteral("transparency"), QStringLiteral("transparency")},
+        {QStringLiteral("shadow"), QStringLiteral("shadow")},
+        {QStringLiteral("table"), QStringLiteral("table")},
+        {QStringLiteral("chart"), QStringLiteral("chart")},
+        {QStringLiteral("calendar"), QStringLiteral("calendar")},
+        {QStringLiteral("connector"), QStringLiteral("connector")},
+        {QStringLiteral("elbow-connector"), QStringLiteral("elbow-connector")},
+        {QStringLiteral("connection-point"), QStringLiteral("connection-point")},
+        {QStringLiteral("hyperlink"), QStringLiteral("hyperlink")},
+    };
+
+    QHash<QString, QString> seen; // drawn image -> tool, to prove they differ
+    for (const auto &[tool, cursor] : expected) {
+        canvas->setTool(tool);
+        // At once, on the switch, before the pointer has moved.
+        QCOMPARE(canvas->cursorName(), cursor);
+        hoverAt(canvas, bare);
+        QVERIFY2(canvas->cursorName() == cursor,
+                 qPrintable(QStringLiteral("%1 hovers with %2, not %3")
+                                .arg(tool, canvas->cursorName(), cursor)));
+        if (cursor == tool) {
+            const QCursor c = canvas->viewport()->cursor();
+            QCOMPARE(c.shape(), Qt::BitmapCursor);
+            QVERIFY(!c.pixmap().isNull());
+            // Drawn at the screen's ratio, rounded up, so 32 logical pixels.
+            QCOMPARE(c.pixmap().deviceIndependentSize(), QSizeF(32, 32));
+            // The hot spot is on the mark, not in the corner or on the badge.
+            QVERIFY(c.hotSpot().x() > 4 && c.hotSpot().x() < 12);
+            const QImage image = cursorImage(canvas);
+            const QByteArray bytes(reinterpret_cast<const char *>(image.constBits()),
+                                   image.sizeInBytes());
+            const QString digest = QString::fromLatin1(
+                QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
+            QVERIFY2(!seen.contains(digest),
+                     qPrintable(QStringLiteral("%1 draws the same cursor as %2")
+                                    .arg(tool, seen.value(digest))));
+            seen.insert(digest, tool);
+        }
+    }
+
+    // The way a person picks it: the Fill tool's rail button gives the bucket.
+    railButton(&w, QStringLiteral("fill"))->click();
+    QCOMPARE(canvas->tool(), QStringLiteral("fill"));
+    QCOMPARE(canvas->cursorName(), QStringLiteral("fill"));
+
+    // A middle-drag pans whatever the tool, and the hand shows while it does.
+    const QPoint at = canvas->toViewport(bare).toPoint();
+    QTest::mousePress(canvas->viewport(), Qt::MiddleButton, Qt::NoModifier, at);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("closed-hand"));
+    QTest::mouseRelease(canvas->viewport(), Qt::MiddleButton, Qt::NoModifier, at);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("fill"));
+}
+
+void CanvasCursorRow::theZoomToolShowsAMinusWhileShiftIsDown()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setTool(QStringLiteral("zoom"));
+    canvas->setFocus();
+    hoverAt(canvas, QPointF(20, 20));
+    QCOMPARE(canvas->cursorName(), QStringLiteral("zoom-in"));
+    const QImage plus = cursorImage(canvas);
+
+    // The key alone, with the pointer still: the cursor changes on the press.
+    QTest::keyPress(canvas, Qt::Key_Shift);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("zoom-out"));
+    QVERIFY(cursorImage(canvas) != plus);
+    QTest::keyRelease(canvas, Qt::Key_Shift, Qt::ShiftModifier);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("zoom-in"));
+
+    // And a move with Shift held says the same.
+    hoverAt(canvas, QPointF(30, 30), Qt::ShiftModifier);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("zoom-out"));
+    hoverAt(canvas, QPointF(32, 32));
+    QCOMPARE(canvas->cursorName(), QStringLiteral("zoom-in"));
+}
+
+void CanvasCursorRow::theTextToolsAndThePointerShowAnIBeamOverText()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    const QRectF box(60, 60, 300, 120);
+    const QString frame = w.publication()->addTextFrame(box);
+    const QPointF inside = box.center();
+    const QPointF bare(box.right() + 40, box.bottom() + 40);
+
+    // The Pointer: a double-click on text puts the caret in it, so over text
+    // it is an I-beam and over bare page the arrow.
+    canvas->setTool(QStringLiteral("pointer"));
+    hoverAt(canvas, inside);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("ibeam"));
+    QCOMPARE(canvas->viewport()->cursor().shape(), Qt::IBeamCursor);
+    hoverAt(canvas, bare);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("arrow"));
+
+    // The Frame Text tool: a click in a frame is the caret, a drag on bare
+    // page a new frame — the plain I-beam for one, its own for the other.
+    canvas->setTool(QStringLiteral("frame-text"));
+    hoverAt(canvas, inside);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("ibeam"));
+    hoverAt(canvas, bare);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("frame-text"));
+
+    // Editing: the I-beam over the text, and the caret in it blinking.
+    canvas->setTool(QStringLiteral("pointer"));
+    canvas->setSelection({frame});
+    canvas->beginTextEdit(frame);
+    QVERIFY(canvas->isEditingText());
+    QVERIFY(canvas->textEditor()->isCaretBlinking());
+    hoverAt(canvas, inside);
+    QCOMPARE(canvas->cursorName(), QStringLiteral("ibeam"));
+    canvas->endTextEdit();
+    QVERIFY(!canvas->textEditor()->isCaretBlinking());
+}
+
+void CanvasCursorRow::thePointerShowsMoveAndResizeOverTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    const QRectF box(100, 100, 200, 160);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    canvas->setTool(QStringLiteral("pointer"));
+    canvas->setSelection({id});
+    QApplication::processEvents();
+
+    hoverAt(canvas, box.center());
+    QCOMPARE(canvas->cursorName(), QStringLiteral("move"));
+    QCOMPARE(canvas->viewport()->cursor().shape(), Qt::SizeAllCursor);
+
+    // All eight handles, at the corners and the middles of the sides.
+    const QRectF on = canvas->toViewport(canvas->selectionBounds());
+    const QList<QPair<QPointF, QString>> handles = {
+        {on.topLeft(), QStringLiteral("resize-fdiag")},
+        {on.bottomRight(), QStringLiteral("resize-fdiag")},
+        {on.topRight(), QStringLiteral("resize-bdiag")},
+        {on.bottomLeft(), QStringLiteral("resize-bdiag")},
+        {QPointF(on.center().x(), on.top()), QStringLiteral("resize-ver")},
+        {QPointF(on.center().x(), on.bottom()), QStringLiteral("resize-ver")},
+        {QPointF(on.left(), on.center().y()), QStringLiteral("resize-hor")},
+        {QPointF(on.right(), on.center().y()), QStringLiteral("resize-hor")},
+    };
+    for (const auto &[at, cursor] : handles) {
+        QTest::mouseMove(canvas->viewport(), at.toPoint());
+        QApplication::processEvents();
+        QVERIFY2(canvas->cursorName() == cursor,
+                 qPrintable(QStringLiteral("the handle at %1,%2 shows %3, not %4")
+                                .arg(at.x()).arg(at.y()).arg(canvas->cursorName(), cursor)));
     }
 }
 

@@ -49,6 +49,10 @@ public:
      *  "zoom", "guide", "frame-text", "artistic-text", "smart-shapes",
      *  "pencil", "pen", "straight-line", "rotate", "mesh-warp", "lasso". */
     QString tool() const { return m_tool; }
+    /** Which cursor the canvas is wearing, by the name setViewportCursor()
+     *  was given — the drawn ones are all Qt::BitmapCursor, so the shape
+     *  alone cannot tell the Fill tool's from the Pen's. */
+    QString cursorName() const { return m_cursorName; }
     void setTool(const QString &id);
     /** For the shape tools: which shape the next drag draws. */
     void setShapeKind(Doc::ObjectType type);
@@ -757,8 +761,18 @@ private:
     Handle handleAt(const QPoint &viewportPoint) const;
     /** The handle rectangles for @a pageBounds, in viewport coordinates. */
     void handleRects(const QRectF &pageBounds, QRectF *out) const;
-    Qt::CursorShape cursorForHandle(Handle handle) const;
+    QString cursorForHandle(Handle handle) const;
+    /** The cursor the tool wears over bare page, by name: "arrow", "cross",
+     *  "open-hand", "zoom-in", "zoom-out", or the tool's own id for the drawn
+     *  ones in ToolCursors (JAN-1035). Shift turns the Zoom tool's + into −. */
+    QString toolCursorName(Qt::KeyboardModifiers modifiers) const;
+    /** Show cursor @a name on the viewport and remember it for cursorName(). */
+    void setViewportCursor(const QString &name);
+    /** The cursor for the pointer resting at @a vp, with nothing dragging. */
+    QString hoverCursorName(const QPoint &vp, const QPointF &page,
+                            Qt::KeyboardModifiers modifiers) const;
     void applyCursor();
+    void applyCursor(Qt::KeyboardModifiers modifiers);
 
     void applyResize(const QPointF &pagePoint, bool keepProportions);
     void applyMove(const QPointF &pagePoint, bool constrainAxis);
@@ -870,6 +884,7 @@ private:
     bool m_spellAsYouType = false;
 
     bool m_spacePanning = false;
+    QString m_cursorName;
 
     /** JAN-417: right-drag pans, without the right button losing what it
      *  already means. A right-press cannot act and cannot pan either, so it

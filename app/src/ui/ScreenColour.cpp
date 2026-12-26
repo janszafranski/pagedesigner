@@ -1,4 +1,5 @@
 #include "ScreenColour.h"
+#include "ToolCursors.h"
 
 #include <QEventLoop>
 #include <QGuiApplication>
@@ -220,7 +221,8 @@ public:
             whole |= shot.area;
         m_whole = whole;
         setGeometry(whole);
-        setCursor(Qt::CrossCursor);
+        // The eyedropper's own cursor, the same one the canvas draws (JAN-1035).
+        setCursor(ToolCursors::cursor(QStringLiteral("eyedropper")));
         setMouseTracking(true);
     }
 
