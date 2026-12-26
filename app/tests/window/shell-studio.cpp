@@ -627,10 +627,12 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // `walked` lands there and fails the total, which is how the next Story
     // panel announces itself instead of quietly diluting the count.
     // JAN-1018 took it 212 to 217 with the Templates panel, a panel counted
-    // for the first time and every one of its five claimed.
-    QCOMPARE(claimed, 217);
-    QCOMPARE(specified, 217);
-    QCOMPARE(specified + remaining, 217);
+    // for the first time and every one of its five claimed. JAN-1027 took it
+    // 217 to 218 for Swatches' Target, the Colour panel's Fill / Line / Text
+    // switch given to Swatches too, over the same shared target.
+    QCOMPARE(claimed, 218);
+    QCOMPARE(specified, 218);
+    QCOMPARE(specified + remaining, 218);
 }
 
 // §10: what a panel asks for and what it gets

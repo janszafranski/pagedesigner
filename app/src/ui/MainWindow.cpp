@@ -4705,19 +4705,8 @@ QStringList MainWindow::textFrameTargets() const
 
 QStringList MainWindow::textStoryTargets() const
 {
-    QStringList out;
-    if (!m_publication)
-        return out;
-    // One entry per story, not per frame: two frames of one chain hold one
-    // story, and a whole-object format has to apply to it once.
-    for (const QString &frameId : textFrameTargets()) {
-        const Doc::PageObject *object = m_publication->object(frameId);
-        if (!object || object->storyId.isEmpty())
-            continue;
-        if (!out.contains(object->storyId))
-            out << object->storyId;
-    }
-    return out;
+    return m_publication ? m_publication->storiesOfTextObjects(textFrameTargets())
+                         : QStringList();
 }
 
 bool MainWindow::canFormatText() const
@@ -4763,22 +4752,7 @@ bool MainWindow::applyTextCharFormat(const Text::CharFormat &format, const QStri
     if (stories.isEmpty() || !m_publication || !m_undo)
         return false;
     m_undo->begin();
-    int changed = 0;
-    for (const QString &storyId : stories) {
-        const Text::Story *current = m_publication->story(storyId);
-        if (!current || current->isEmpty())
-            continue;
-        Text::Story copy = *current;
-        copy.applyCharFormat(wholeOf(copy), format);
-        m_publication->setStory(copy);
-        // The same two things `TextEditor::edit` does after a story changes,
-        // and for the same reason: both are part of this edit, so both belong
-        // inside its undo entry.
-        m_publication->applyAutofit(storyId);
-        m_publication->placeAnchoredObjects(storyId);
-        ++changed;
-    }
-    if (changed == 0) {
+    if (m_publication->applyCharFormatToStories(stories, format) == 0) {
         m_undo->abandon();
         return false;
     }
@@ -4868,16 +4842,9 @@ Text::ResolvedChar MainWindow::shownTextChar() const
     }
     if (!m_publication)
         return {};
-    const QStringList stories = textStoryTargets();
-    if (stories.isEmpty())
-        return {};
-    const Text::Story *story = m_publication->story(stories.first());
-    if (!story || story->paragraphs.isEmpty())
-        return {};
     // The first paragraph's formatting, which is what the Character panel
     // shows for a selected object and so the one answer the window gives twice.
-    return m_publication->textStyles().resolve(*story, story->paragraphs.first(),
-                                               story->charFormatOf(wholeOf(*story)));
+    return m_publication->storyCharFormat(textStoryTargets().value(0));
 }
 
 Text::ResolvedPara MainWindow::shownTextPara() const

@@ -580,6 +580,118 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     QCOMPARE(w.publication()->object(id)->fill.colour().slot, 2);
 }
 
+
+// JAN-1027: a colour picked with a text object selected colours its letters
+class TextColourRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aColourPickedForSelectedTextColoursTheLetters();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(TextColourRow, "colour/TextColourRow", 1445, 1);
+
+void TextColourRow::aColourPickedForSelectedTextColoursTheLetters()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    const QString six = scene.artisticText(QRectF(100, 100, 300, 300), QStringLiteral("6"));
+    const QString box = scene.shape(QStringLiteral("rectangle"), QRectF(450, 100, 100, 100));
+    QVERIFY(!six.isEmpty() && !box.isEmpty());
+    const QString storyId = p->object(six)->storyId;
+    const Ink::Colour boxFillBefore = p->object(six)->fill.colour();
+    const auto letters = [p, &storyId] { return p->storyCharFormat(storyId).colour; };
+
+    // Raise a panel's tab the way a person clicks it.
+    const auto showPanel = [&w](const QString &name) {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(name));
+        QVERIFY2(panel, qPrintable(name));
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>()) {
+            for (int i = 0; i < tabs->count(); ++i) {
+                QWidget *page = tabs->widget(i);
+                if (page == panel || page->isAncestorOf(panel))
+                    tabs->setCurrentIndex(i);
+            }
+        }
+        QApplication::processEvents();
+        QVERIFY2(panel->isVisible(), qPrintable(name));
+    };
+
+    // Both panels carry the switch, labelled, and both buttons are one target.
+    auto *colourText = w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Text"));
+    auto *swatchText = w.findChild<QToolButton *>(QStringLiteral("panel:swatches:Target:Text"));
+    auto *swatchFill = w.findChild<QToolButton *>(QStringLiteral("panel:swatches:Target:Fill"));
+    QVERIFY(colourText && swatchText && swatchFill);
+    QCOMPARE(swatchText->text(), QStringLiteral("Text"));
+    QCOMPARE(swatchFill->text(), QStringLiteral("Fill"));
+
+    // Select the 6 with no caret: the target follows it to Text.
+    w.canvas()->setSelection({six});
+    QApplication::processEvents();
+    QVERIFY(swatchText->isChecked());
+    QVERIFY(colourText->isChecked());
+    QVERIFY(!swatchFill->isChecked());
+
+    // A swatch click colours the letters of the whole story and not the box,
+    // as one undo entry.
+    showPanel(QStringLiteral("swatches"));
+    auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+    auto *swatches = w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
+    QVERIFY(palette && swatches);
+    palette->setCurrentIndex(palette->findData(QStringLiteral("standard-cmyk")));
+    QApplication::processEvents();
+    QVERIFY(swatches->count() > 5);
+    w.undoStack()->clear();
+    swatches->setCurrentRow(1); // Cyan
+    Q_EMIT swatches->itemClicked(swatches->item(1));
+    QApplication::processEvents();
+    QCOMPARE(letters().cyan(), 1.0);
+    QCOMPARE(p->object(six)->fill.colour(), boxFillBefore);
+    QCOMPARE(w.undoStack()->count(), 1);
+    w.undoStack()->undo();
+    QApplication::processEvents();
+    QVERIFY(letters().cyan() != 1.0);
+
+    // Fill, armed by hand, still reaches the box. The grid is rebuilt on every
+    // document change, so the swatch is picked again as a click would pick it.
+    swatchFill->click();
+    QApplication::processEvents();
+    QVERIFY(!swatchText->isChecked());
+    swatches->setCurrentRow(1);
+    Q_EMIT swatches->itemClicked(swatches->item(1));
+    QApplication::processEvents();
+    QCOMPARE(p->object(six)->fill.colour().cyan(), 1.0);
+
+    // A shape selected moves a Text target back to Fill, and a colour goes to
+    // its fill as it always did.
+    swatchText->click();
+    QApplication::processEvents();
+    w.canvas()->setSelection({box});
+    QApplication::processEvents();
+    QVERIFY(swatchFill->isChecked());
+    swatches->setCurrentRow(1);
+    Q_EMIT swatches->itemClicked(swatches->item(1));
+    QApplication::processEvents();
+    QCOMPARE(p->object(box)->fill.colour().cyan(), 1.0);
+
+    // The Character panel is live for the selected 6 and colours all of it.
+    w.canvas()->setSelection({six});
+    QApplication::processEvents();
+    showPanel(QStringLiteral("character"));
+    QWidget *character = w.findChild<QWidget *>(QStringLiteral("panel:character"));
+    QVERIFY(character && character->isEnabled());
+    auto *size = w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:character:Size"));
+    QVERIFY(size && size->isEnabled());
+    w.undoStack()->clear();
+    size->setValue(96.0);
+    QApplication::processEvents();
+    QCOMPARE(p->storyCharFormat(storyId).size, 96.0);
+    QCOMPARE(w.undoStack()->count(), 1);
+}
+
 // the colour dialogs, one undo entry each
 class ColourDialogRow : public WindowTest
 {

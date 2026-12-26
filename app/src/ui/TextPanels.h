@@ -98,6 +98,12 @@ protected:
 
 private:
     void apply();
+    /** The non-empty stories of the selected text objects — what the panel
+     *  formats when there is no caret. */
+    QStringList selectedStories() const;
+    /** What the panel shows and compares against: the caret's formatting, or
+     *  the first selected story's, or the publication's Normal. */
+    Text::ResolvedChar shown() const;
     void fillFontList();
     /** Refill the OpenType tree with the features @a font offers, keeping the
      *  ticks @a on asks for. Called from `refresh()`, because which features

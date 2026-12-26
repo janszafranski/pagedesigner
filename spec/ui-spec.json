@@ -11911,7 +11911,7 @@
             "label": "Target",
             "type": "compound",
             "count": 1,
-            "values": "overlapping line and fill swatches, 28px, click to target, X to swap",
+            "values": "Fill, Line and Text, each labelled, click to target, X to swap. Shared with Swatches. Selecting only text objects arms Text; selecting anything else moves Text back to Fill (JAN-1027)",
             "icons": []
           },
           {
@@ -12005,6 +12005,13 @@
         "placement": "group 3",
         "tabIcon": "panel-swatches",
         "controls": [
+          {
+            "label": "Target",
+            "type": "seg",
+            "count": 3,
+            "values": "Fill, Line, Text — the Colour panel's target, shared with it (JAN-1027)",
+            "icons": []
+          },
           {
             "label": "Palette",
             "type": "drop",
@@ -12873,7 +12880,7 @@
   },
   "panelCounts": {
     "panels": 23,
-    "panelControls": 217
+    "panelControls": 218
   },
   "statusBar": [
     {
