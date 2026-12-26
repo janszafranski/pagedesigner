@@ -607,6 +607,11 @@ Q_SIGNALS:
      *  dialog: the canvas knows what was clicked and the window knows what a
      *  dialog is, and this is the line between them. */
     void hyperlinkRequested(const QString &id);
+    /** A right-click that was not a pan, or the Menu key (JAN-1028). @a id
+     *  is the object under the pointer, already selected, or empty for bare
+     *  page; @a global is where the menu goes. The window builds the menu: it
+     *  owns the commands, and the canvas only knows what was clicked. */
+    void contextMenuRequested(const QString &id, const QPoint &global);
     /** The Guide tool's selection changed. */
     void guideSelectionChanged();
     /** The pointer moved to @a pagePoint — the status bar's cursor readout. */
@@ -638,6 +643,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
@@ -869,18 +875,13 @@ private:
      *  already means. A right-press cannot act and cannot pan either, so it
      *  arms a candidate and the pointer decides: past
      *  `QApplication::startDragDistance()` it is a pan and the right-click for
-     *  that press is cancelled for good; released under it, the press and the
-     *  release are replayed into this canvas as the click they turned out to
-     *  be. Nothing in this view answers the right button today — the press
-     *  handler hands it to `QAbstractScrollArea` and the base class does
-     *  nothing with it — and replaying rather than doing nothing is what keeps
-     *  that true on the day it does. */
+     *  that press is cancelled for good; released under it, it is the
+     *  right-click it turned out to be: `contextClick()`, at the place the
+     *  button went down (JAN-1028). */
     enum class RightPan { None, Armed, Panning };
     RightPan m_rightPan = RightPan::None;
     QPoint m_rightPressViewport;   // where it went down, in viewport pixels
     QPoint m_rightPanBars;         // the scroll bars when it went down
-    Qt::KeyboardModifiers m_rightPressMods = Qt::NoModifier;
-    bool m_rightReplay = false;    // inside the replay, so it cannot re-arm
 
     /** The object whose wrap outline is being edited, and which of its nodes
      *  is under the pointer. */
@@ -922,6 +923,9 @@ private:
     /** What a click on @a id selects: the object alone when the canvas is
      *  inside its group, and every member of the group from outside it. */
     QStringList pickFor(const QString &id);
+    /** JAN-1028: the right-click at @a vp, settled as a click and not a pan —
+     *  select what is under it, then ask for the menu at @a global. */
+    void contextClick(const QPoint &vp, const QPoint &global);
     /** Put the selected curve into @a edit, as one undo entry named @a name.
      *  Every node operation goes through here, so none of them can forget to
      *  keep the box on the curve or to push an undo entry. */

@@ -1850,6 +1850,27 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
     menus += visitMenusOffTheBar(&w, check);
     closeOpenMenus(&w);
 
+    // The canvas's (JAN-1028), which rightClickEverything() passes over —
+    // the canvas is a scroll area, and the menu is the right button's
+    // *release* — and which is filled per click, so it is provoked once over
+    // text, which carries every item it can have but one, and once over a
+    // text frame, which carries that one.
+    {
+        CanvasView *canvas = w.canvas();
+        const QString words = scene.artisticText(QRectF(60, 420, 300, 80), QStringLiteral("Hi"));
+        const QString frame = w.publication()->addTextFrame(QRectF(60, 540, 300, 80),
+                                                            ObjectType::TextFrame);
+        for (const QPointF &at : {QPointF(120, 460), QPointF(120, 580)}) {
+            const QPoint vp = canvas->toViewport(at).toPoint();
+            QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, vp);
+            QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier, vp);
+            QApplication::processEvents();
+            menus += visitMenusOffTheBar(&w, check);
+            closeOpenMenus(&w);
+        }
+        QVERIFY(!words.isEmpty() && !frame.isEmpty());
+    }
+
     bare.removeDuplicates();
     bare.sort();
     wontShow.removeDuplicates();
@@ -1907,6 +1928,7 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         // that is what menuOrigin() reaches for. §5's and §9's dropdowns read
         // as labels because those bars are generated and seat one.
         QStringLiteral("panel:character:Highlight"),
+        QStringLiteral("canvas:contextMenu"),   // JAN-1028 — right-click the canvas
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
         // The rail's eight flyouts are not here since JAN-996: they are rows
