@@ -267,11 +267,7 @@ Ink::Colour selectColour(QWidget *parent, const Ink::Colour &initial,
     auto *fromScreen = new QPushButton(QStringLiteral("Pick from Screen"), &dialog);
     fromScreen->setObjectName(QStringLiteral("colourPickFromScreen"));
     fromScreen->setIcon(Icons::icon(QStringLiteral("act-pick-from-screen")));
-    fromScreen->setEnabled(ScreenColour::isSupported());
-    fromScreen->setToolTip(ScreenColour::isSupported()
-                               ? QStringLiteral("Sample a colour from anywhere on the "
-                                                "screen.")
-                               : ScreenColour::unavailable());
+    fromScreen->setToolTip(ScreenColour::tooltip());
     auto *previewRow = new QHBoxLayout;
     previewRow->addWidget(preview, 1);
     previewRow->addWidget(fromScreen);

@@ -704,9 +704,10 @@ void InkColourPanel::build()
     // where a colour is chosen without opening a dialog at all.
     m_fromScreen = panelButton(this, QStringLiteral("Pick from Screen"),
                                QStringLiteral("act-pick-from-screen"));
-    m_fromScreen->setEnabled(ScreenColour::isSupported());
-    if (!ScreenColour::isSupported())
-        Hints::reseat(m_fromScreen, ScreenColour::unavailable());
+    // Always enabled: the page can always be sampled (JAN-1036). Where other
+    // windows cannot, the hint says so instead of the authored one.
+    if (!ScreenColour::otherWindows().isEmpty())
+        Hints::reseat(m_fromScreen, ScreenColour::tooltip());
     buttons->addWidget(m_addToPalette);
     buttons->addWidget(m_none);
     buttons->addWidget(m_fromScreen);

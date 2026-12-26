@@ -403,16 +403,16 @@ endif()
 # session's desktop portal is, over D-Bus
 # (`org.freedesktop.portal.Screenshot.PickColor`). Optional for the same reason
 # Qt SQL is: a machine without Qt's D-Bus module is a machine where a Wayland
-# session's Pick from Screen button is disabled and says why, rather than one
-# where the build fails. ScreenColour::isSupported() reports which build and
-# which session this is, and both buttons that offer the pick read it.
+# session's Pick from Screen picks from the page (and from hyprpicker, where it
+# is installed) and says why it cannot reach other windows, rather than one
+# where the build fails. ScreenColour::otherWindows() is that sentence.
 find_package(Qt6 6.5 QUIET COMPONENTS DBus)
 if(Qt6DBus_FOUND)
     message(STATUS "eyedropper: Qt D-Bus found, the Wayland portal route is available")
     target_link_libraries(pagedesigner-core PRIVATE Qt6::DBus)
     target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_QTDBUS)
 else()
-    message(STATUS "eyedropper: Qt D-Bus not found, no screen pick in a Wayland session\n"
+    message(STATUS "eyedropper: Qt D-Bus not found, no portal pick in a Wayland session\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qt6-base\n"
                    "   Debian/Ubuntu: sudo apt install qt6-base-dev")
 endif()
