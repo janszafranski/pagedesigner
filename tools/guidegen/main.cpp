@@ -381,6 +381,22 @@ void theWindow(Guide &g)
         "use the scroll bar or <b>Page Up</b> and <b>Page Down</b>; the Pan tool is "
         "there for getting about in any direction, and "
         "<b>View ▸ Fit Page</b> (<b>Ctrl+0</b>) always brings the whole page back."));
+
+    g.section(QStringLiteral("The right button"));
+    g.prose(QStringLiteral(
+        "<b>Right-click</b> anything on the page for a menu of what you can do to it: "
+        "Cut, Copy, Paste, Delete and Duplicate; Bring to Front and Send to Back; "
+        "Group, Ungroup and Lock Object; Fill… and Line and Border…; and Transform, "
+        "which shows the Transform panel. Text adds <b>Edit Text</b> at the top, and "
+        "a text frame adds Text Frame Properties…. Right-clicking something you have "
+        "not selected selects it first. Right-clicking inside a selection keeps all "
+        "of it, so the menu acts on everything selected. Right-click the empty page "
+        "for Paste, Select All and Layout Guides…. The <b>Menu</b> key opens the "
+        "same menu over what is selected."));
+    g.prose(QStringLiteral(
+        "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
+        "with the middle button. Once the pointer has moved a few pixels with the "
+        "button down, it is a pan and no menu opens."));
 }
 
 void theMenus(Guide &g)

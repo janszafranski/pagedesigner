@@ -311,6 +311,11 @@ private:
      *  §14.41's dialog over the selection, with a hint when there is nothing
      *  selected to link. */
     void editHyperlink();
+    /** JAN-1028: the canvas's right-click menu, for the object @a id (already
+     *  selected by the canvas) or, when @a id is empty, for the bare page.
+     *  Made of the menu bar's own actions, so every item is enabled, checked
+     *  and hinted exactly as it is there. */
+    void showCanvasMenu(const QString &id, const QPoint &global);
     /** §9.32's Hyperlink Manager: the list of every link in the publication,
      *  which turns the window to the one chosen (parity I). */
     void openHyperlinkManager();
@@ -912,6 +917,9 @@ private:
 
     QHash<QString, QWidget *> m_panels;
     PagesPanel *m_pagesPanel = nullptr;
+    /** JAN-1028: refilled on every right-click; kept so it is a child of the
+     *  window the hint sweep can reach. */
+    QMenu *m_canvasMenu = nullptr;
     LayersPanel *m_layersPanel = nullptr;
     PreflightPanel *m_preflightPanel = nullptr;
     ImagesPanel *m_imagesPanel = nullptr;

@@ -7,6 +7,7 @@
 #include "TextEditor.h"
 
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1344,19 +1345,17 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     // JAN-417: and so does the right button — but a right-press has not decided
     // yet, so it does nothing at all. It arms a candidate pan; `mouseMoveEvent`
     // turns that into a pan once the pointer passes the drag threshold, and
-    // `mouseReleaseEvent` replays the whole press as a right-click if it never
-    // did. `m_rightReplay` is that replay, which must fall through below.
+    // `mouseReleaseEvent` makes it a right-click, and so the context menu
+    // (JAN-1028), if it never did.
     //
     // `m_drag == Drag::None` because a right-press *during* somebody else's
     // drag is not a candidate pan: there is already a gesture in flight, and
     // hijacking it would be a change to what a chorded press does today.
-    if (event->button() == Qt::RightButton && !m_rightReplay
-        && m_drag == Drag::None) {
+    if (event->button() == Qt::RightButton && m_drag == Drag::None) {
         m_rightPan = RightPan::Armed;
         m_rightPressViewport = vp;
         m_rightPanBars = QPoint(horizontalScrollBar()->value(),
                                 verticalScrollBar()->value());
-        m_rightPressMods = event->modifiers();
         return;
     }
 
@@ -2043,11 +2042,73 @@ void CanvasView::setToolFill(const Ink::Fill &fill)
     m_toolFill = fill;
 }
 
+void CanvasView::contextClick(const QPoint &vp, const QPoint &global)
+{
+    // Booklet view is a preview of the printed order, and nothing on it is
+    // edited — the same rule the left button follows.
+    if (!m_publication || m_viewMode == ViewMode::Booklet)
+        return;
+    QPointF page = toPage(QPointF(vp));
+
+    // Inside the story being edited the menu is about its text: the caret and
+    // the text selection stay, so Cut and Copy take the selected words.
+    if (m_text && m_text->isActive()) {
+        const QString frame = m_text->frameAt(page);
+        if (!frame.isEmpty()) {
+            Q_EMIT contextMenuRequested(frame, global);
+            return;
+        }
+        endTextEdit();
+    }
+    if (!m_wrapOutlineId.isEmpty())
+        endWrapOutlineEdit();
+
+    // Another page of a spread becomes current first, as a left-click makes it.
+    if ((m_viewMode == ViewMode::Spread || m_viewMode == ViewMode::Multi)
+        && !m_publication->isEditingMaster()) {
+        const Placement under = placementAt(page + currentPageOrigin());
+        if (under.page >= 0 && under.page != m_publication->currentPageIndex()) {
+            m_publication->setCurrentPageIndex(under.page);
+            clearSelection();
+            page = toPage(QPointF(vp));
+        }
+    }
+
+    // What every desktop does: right-clicking something outside the selection
+    // selects it — the group it is in, as a left-click would — and
+    // right-clicking inside the selection keeps all of it, so a menu over one
+    // of three objects acts on all three. Empty paper clears the selection,
+    // so the page's own menu is not read as being about something else.
+    const QString hit = objectAt(page);
+    if (hit.isEmpty())
+        clearSelection();
+    else if (!m_selection.contains(hit))
+        setSelection(pickFor(hit));
+    Q_EMIT contextMenuRequested(hit, global);
+}
+
+void CanvasView::contextMenuEvent(QContextMenuEvent *event)
+{
+    // The mouse's own right-click is settled in `mouseReleaseEvent`, because
+    // only the release knows whether it was a pan (JAN-417) — and Qt sends
+    // this event on the *press* here, before that is known. So a mouse one is
+    // taken and dropped, and the keyboard's Menu key opens the menu over
+    // the selection, or over the middle of the view when there is none.
+    event->accept();
+    if (event->reason() == QContextMenuEvent::Mouse || !m_publication
+        || m_viewMode == ViewMode::Booklet)
+        return;
+    const QPoint at = m_selection.isEmpty()
+            ? viewport()->rect().center()
+            : toViewport(selectionBounds()).center().toPoint();
+    Q_EMIT contextMenuRequested(m_selection.value(0), viewport()->mapToGlobal(at));
+}
+
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
     // JAN-417: the right button comes up and the candidate is settled. A pan
-    // that happened eats the right-click. One that never started is replayed as
-    // the press-and-release pair the canvas would have had.
+    // that happened eats the right-click. One that never started is the
+    // right-click, at the place the button went down (JAN-1028).
     if (m_rightPan != RightPan::None) {
         const bool panned = m_rightPan == RightPan::Panning;
         m_rightPan = RightPan::None;
@@ -2055,16 +2116,8 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
             applyCursor();
             return;
         }
-        const QPointF at(m_rightPressViewport);
-        const QPointF global = event->globalPosition();
-        m_rightReplay = true;
-        QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::RightButton,
-                          Qt::RightButton, m_rightPressMods);
-        mousePressEvent(&press);
-        QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::RightButton,
-                            Qt::NoButton, m_rightPressMods);
-        mouseReleaseEvent(&release);
-        m_rightReplay = false;
+        contextClick(m_rightPressViewport,
+                     viewport()->mapToGlobal(m_rightPressViewport));
         return;
     }
 

@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QSignalBlocker>
 #include <QToolBar>
 #include <QToolButton>
@@ -344,6 +345,8 @@ void MainWindow::connectObjectActions()
     wire(QStringLiteral("insert.hyperlink"), [this] { editHyperlink(); });
     if (m_canvas) {
         connect(m_canvas, &CanvasView::hyperlinkRequested, this, [this] { editHyperlink(); });
+        connect(m_canvas, &CanvasView::contextMenuRequested, this,
+                &MainWindow::showCanvasMenu);
     }
 
     // --- Edit menu ---
@@ -558,6 +561,76 @@ void MainWindow::pasteObjects()
 }
 
 // ----------------------------------------------------------- hyperlinks ---
+
+void MainWindow::showCanvasMenu(const QString &id, const QPoint &global)
+{
+    if (!m_publication || !m_canvas)
+        return;
+    if (!m_canvasMenu) {
+        m_canvasMenu = new QMenu(this);
+        m_canvasMenu->setObjectName(QStringLiteral("canvas:contextMenu"));
+        Hints::showOnHover(m_canvasMenu);
+    }
+    // `clear()` deletes the two items made here, which the menu owns, and only
+    // takes the menu bar's actions off it.
+    m_canvasMenu->clear();
+    const auto add = [this](const char *action) {
+        if (QAction *a = m_actions.value(QLatin1String(action)))
+            m_canvasMenu->addAction(a);
+    };
+    const auto own = [this](const QString &key, const QString &label,
+                            const std::function<void()> &run) {
+        auto *a = new QAction(label, m_canvasMenu);
+        const QString name = QStringLiteral("canvas:contextMenu:") + key;
+        a->setObjectName(name);
+        a->setToolTip(Hints::forMenu(name, label));
+        connect(a, &QAction::triggered, this, run);
+        m_canvasMenu->addAction(a);
+    };
+
+    const PageObject *o = id.isEmpty() ? nullptr : m_publication->object(id);
+    if (!o) {
+        // Bare page: what can be put on it, and the whole of what is on it.
+        add("edit.paste");
+        add("edit.select-all");
+        m_canvasMenu->addSeparator();
+        add("file.layout-guides");
+    } else {
+        // Edit Text is the double-click, for the one textual object under the
+        // pointer — and absent while its text is already being edited, where
+        // the clipboard items act on the selected words instead.
+        if (Doc::isTextual(o->type) && o->field == Doc::Field::None
+            && !m_canvas->isEditingText()) {
+            own(QStringLiteral("editText"), QStringLiteral("Edit Text"),
+                [this, id] { m_canvas->beginTextEdit(id); });
+            m_canvasMenu->addSeparator();
+        }
+        add("edit.cut");
+        add("edit.copy");
+        add("edit.paste");
+        add("edit.delete");
+        add("edit.duplicate");
+        m_canvasMenu->addSeparator();
+        add("arrange.bring-to-front");
+        add("arrange.send-to-back");
+        m_canvasMenu->addSeparator();
+        add("arrange.group");
+        add("arrange.ungroup");
+        add("arrange.lock-object");
+        m_canvasMenu->addSeparator();
+        add("format.fill");
+        add("format.line-and-border");
+        m_canvasMenu->addSeparator();
+        if (QWidget *panel = m_panels.value(QStringLiteral("transform")))
+            own(QStringLiteral("transform"), QStringLiteral("Transform"),
+                [this, panel] { showPanel(panel); });
+        if (o->type == Doc::ObjectType::TextFrame)
+            add("text.text-frame-properties");
+    }
+    // `popup`, not `exec`: an `exec` is a nested event loop, and under the
+    // offscreen platform the suite runs there is nobody to dismiss one.
+    m_canvasMenu->popup(global);
+}
 
 void MainWindow::editHyperlink()
 {

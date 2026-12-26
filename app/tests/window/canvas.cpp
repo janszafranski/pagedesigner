@@ -430,6 +430,11 @@ void CanvasPanRow::aRightPressUnderTheThresholdNeverPans()
                                        "panned: %3 -> %4")
                             .arg(under * 2).arg(thr).arg(before)
                             .arg(canvas->horizontalScrollBar()->value())));
+    // It was a right-click, so it opened the canvas menu (JAN-1028). Shut it:
+    // an open popup holds the pointer grab and would take the next press.
+    if (QMenu *menu = w.findChild<QMenu *>(QStringLiteral("canvas:contextMenu")))
+        menu->close();
+    QApplication::processEvents();
 
     // One pixel the other side of the line and it is a pan.
     QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
@@ -443,6 +448,246 @@ void CanvasPanRow::aRightPressUnderTheThresholdNeverPans()
     QVERIFY2(canvas->horizontalScrollBar()->value() != before,
              qPrintable(QStringLiteral("a right-drag of %1px (threshold %2) did not pan")
                             .arg(thr * 2).arg(thr)));
+}
+
+// JAN-1028: the canvas's right-click menu
+class CanvasContextMenuRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aRightClickOnAnObjectSelectsItAndOffersItsCommands();
+    void aRightClickInsideTheSelectionKeepsAllOfIt();
+    void aRightClickOnBarePageOffersPasteAndSelectAll();
+    void aRightClickOnTextOffersEditText();
+    void aRightDragPansAndOpensNoMenu();
+    void theMenuKeyOpensItOverTheSelection();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(CanvasContextMenuRow, "canvas/CanvasContextMenuRow", 435, 6);
+
+namespace {
+
+/** Press and release the right button at @a page without moving: a click. */
+void rightClick(CanvasView *canvas, const QPointF &page)
+{
+    const QPoint at = canvas->toViewport(page).toPoint();
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, at);
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier, at);
+    QApplication::processEvents();
+}
+
+QMenu *canvasMenu(MainWindow *w)
+{
+    return w->findChild<QMenu *>(QStringLiteral("canvas:contextMenu"));
+}
+
+/** The menu's items by label, separators as "-". */
+QStringList itemsOf(const QMenu *menu)
+{
+    QStringList out;
+    for (const QAction *a : menu->actions())
+        out << (a->isSeparator() ? QStringLiteral("-") : a->text());
+    return out;
+}
+
+QAction *itemNamed(const QMenu *menu, const QString &label)
+{
+    for (QAction *a : menu->actions()) {
+        if (a->text() == label)
+            return a;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+void CanvasContextMenuRow::aRightClickOnAnObjectSelectsItAndOffersItsCommands()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    chooseTool(&w, QStringLiteral("pointer"));
+    CanvasView *canvas = w.canvas();
+    const QString below = scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 120, 80));
+    const QString above = scene.shape(QStringLiteral("rectangle"), QRectF(300, 60, 120, 80));
+    QVERIFY(canvas->selection().isEmpty());
+
+    rightClick(canvas, QPointF(120, 100));
+    QCOMPARE(canvas->selection(), QStringList{below});
+    QMenu *menu = canvasMenu(&w);
+    QVERIFY2(menu && menu->isVisible(), "a right-click on an object opened no menu");
+    QCOMPARE(itemsOf(menu),
+             (QStringList{QStringLiteral("Cut"), QStringLiteral("Copy"), QStringLiteral("Paste"),
+                          QStringLiteral("Delete"), QStringLiteral("Duplicate"),
+                          QStringLiteral("-"), QStringLiteral("Bring to Front"),
+                          QStringLiteral("Send to Back"), QStringLiteral("-"),
+                          QStringLiteral("Group"), QStringLiteral("Ungroup"),
+                          QStringLiteral("Lock Object"), QStringLiteral("-"),
+                          QStringLiteral("Fill…"), QStringLiteral("Line and Border…"),
+                          QStringLiteral("-"), QStringLiteral("Transform")}));
+    // The menu bar's own actions, so they are in the state the menu bar is in:
+    // one object can be brought forward and cannot be grouped on its own.
+    QCOMPARE(itemNamed(menu, QStringLiteral("Bring to Front")),
+             w.action(QStringLiteral("arrange.bring-to-front")));
+    QVERIFY(itemNamed(menu, QStringLiteral("Bring to Front"))->isEnabled());
+    QVERIFY(!itemNamed(menu, QStringLiteral("Group"))->isEnabled());
+
+    // And an item does what it says, to what was right-clicked.
+    QAction *front = itemNamed(menu, QStringLiteral("Bring to Front"));
+    menu->close();
+    front->trigger();
+    const QVector<PageObject> &objects = w.publication()->objects();
+    QCOMPARE(objects.last().id, below);
+    QVERIFY(w.publication()->object(above));
+
+    rightClick(canvas, QPointF(120, 100));
+    QAction *remove = itemNamed(canvasMenu(&w), QStringLiteral("Delete"));
+    QVERIFY(remove);
+    canvasMenu(&w)->close();
+    remove->trigger();
+    QVERIFY2(!w.publication()->object(below), "Delete from the right-click menu deleted nothing");
+
+    // Transform shows the panel that has the object's numbers in it.
+    rightClick(canvas, QPointF(360, 100));
+    QCOMPARE(canvas->selection(), QStringList{above});
+    QAction *transform = itemNamed(canvasMenu(&w), QStringLiteral("Transform"));
+    QVERIFY(transform);
+    QVERIFY(!transform->toolTip().isEmpty());
+    canvasMenu(&w)->close();
+    transform->trigger();
+    QApplication::processEvents();
+    QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
+    QVERIFY2(panel && panel->isVisible(), "Transform did not show the Transform panel");
+}
+
+void CanvasContextMenuRow::aRightClickInsideTheSelectionKeepsAllOfIt()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    chooseTool(&w, QStringLiteral("pointer"));
+    CanvasView *canvas = w.canvas();
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 120, 80));
+    const QString b = scene.shape(QStringLiteral("rectangle"), QRectF(300, 60, 120, 80));
+    canvas->setSelection({a, b});
+
+    rightClick(canvas, QPointF(360, 100));
+    QCOMPARE(canvas->selection(), (QStringList{a, b}));
+    QMenu *menu = canvasMenu(&w);
+    QVERIFY(menu && menu->isVisible());
+    // Two objects, so Group is live — the menu acts on the whole selection.
+    QAction *group = itemNamed(menu, QStringLiteral("Group"));
+    QVERIFY(group && group->isEnabled());
+    menu->close();
+    group->trigger();
+    QVERIFY(!w.publication()->outermostGroup(a).isEmpty());
+    QCOMPARE(w.publication()->outermostGroup(a), w.publication()->outermostGroup(b));
+}
+
+void CanvasContextMenuRow::aRightClickOnBarePageOffersPasteAndSelectAll()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    chooseTool(&w, QStringLiteral("pointer"));
+    CanvasView *canvas = w.canvas();
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 120, 80));
+    canvas->setSelection({a});
+
+    rightClick(canvas, QPointF(400, 500));
+    QVERIFY2(canvas->selection().isEmpty(), "a right-click on bare page kept the selection");
+    QMenu *menu = canvasMenu(&w);
+    QVERIFY2(menu && menu->isVisible(), "a right-click on bare page opened no menu");
+    QCOMPARE(itemsOf(menu), (QStringList{QStringLiteral("Paste"), QStringLiteral("Select All"),
+                                         QStringLiteral("-"),
+                                         w.action(QStringLiteral("file.layout-guides"))->text()}));
+    QAction *all = itemNamed(menu, QStringLiteral("Select All"));
+    menu->close();
+    all->trigger();
+    QCOMPARE(canvas->selection(), QStringList{a});
+}
+
+void CanvasContextMenuRow::aRightClickOnTextOffersEditText()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    chooseTool(&w, QStringLiteral("pointer"));
+    CanvasView *canvas = w.canvas();
+    const QString text = scene.artisticText(QRectF(60, 60, 300, 80), QStringLiteral("Hello"));
+    QVERIFY(!text.isEmpty());
+
+    rightClick(canvas, QPointF(120, 100));
+    QCOMPARE(canvas->selection(), QStringList{text});
+    QMenu *menu = canvasMenu(&w);
+    QVERIFY(menu && menu->isVisible());
+    QCOMPARE(itemsOf(menu).value(0), QStringLiteral("Edit Text"));
+    QAction *edit = itemNamed(menu, QStringLiteral("Edit Text"));
+    QVERIFY(!edit->toolTip().isEmpty());
+    menu->close();
+    edit->trigger();
+    QVERIFY2(canvas->isEditingText(), "Edit Text put no caret in the text");
+
+    // Inside the text being edited the menu is about the text: no Edit Text,
+    // and the caret stays.
+    rightClick(canvas, QPointF(120, 100));
+    QVERIFY(canvas->isEditingText());
+    QVERIFY(!itemNamed(canvasMenu(&w), QStringLiteral("Edit Text")));
+    QVERIFY(itemNamed(canvasMenu(&w), QStringLiteral("Copy")));
+    canvasMenu(&w)->close();
+
+    // A shape is not text, so it has no Edit Text.
+    const QString shape = scene.shape(QStringLiteral("rectangle"), QRectF(60, 400, 120, 80));
+    rightClick(canvas, QPointF(120, 440));
+    QCOMPARE(canvas->selection(), QStringList{shape});
+    QVERIFY(!canvas->isEditingText());
+    QVERIFY(!itemNamed(canvasMenu(&w), QStringLiteral("Edit Text")));
+    canvasMenu(&w)->close();
+}
+
+void CanvasContextMenuRow::aRightDragPansAndOpensNoMenu()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("view.actual-size"))->trigger();
+    chooseTool(&w, QStringLiteral("pointer"));
+    CanvasView *canvas = w.canvas();
+    QVERIFY(canvas->horizontalScrollBar()->maximum() > 0);
+    canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->maximum() / 2);
+    const int before = canvas->horizontalScrollBar()->value();
+
+    const QPoint from(400, 300);
+    QTest::mousePress(canvas->viewport(), Qt::RightButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(canvas->viewport(), from - QPoint(60 * step / 4, 0));
+    QTest::mouseRelease(canvas->viewport(), Qt::RightButton, Qt::NoModifier,
+                        from - QPoint(60, 0));
+    QApplication::processEvents();
+
+    QVERIFY(canvas->horizontalScrollBar()->value() > before);
+    QMenu *menu = canvasMenu(&w);
+    QVERIFY2(!menu || !menu->isVisible(), "a right-drag that panned opened the menu as well");
+}
+
+void CanvasContextMenuRow::theMenuKeyOpensItOverTheSelection()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 120, 80));
+    canvas->setSelection({a});
+
+    QContextMenuEvent key(QContextMenuEvent::Keyboard, QPoint(0, 0));
+    QApplication::sendEvent(canvas->viewport(), &key);
+    QApplication::processEvents();
+    QMenu *menu = canvasMenu(&w);
+    QVERIFY2(menu && menu->isVisible(), "the Menu key opened no menu");
+    QVERIFY(itemNamed(menu, QStringLiteral("Cut")));
+    QCOMPARE(canvas->selection(), QStringList{a});
+    menu->close();
 }
 
 // §12: the rulers and the page-to-viewport mapping
