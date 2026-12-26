@@ -305,6 +305,8 @@ set(APP_SOURCES
     src/ui/StartupAssistant.h
     src/ui/TemplateList.cpp
     src/ui/TemplateList.h
+    src/ui/ToolCursors.cpp
+    src/ui/ToolCursors.h
     src/ui/ThemeColours.cpp
     src/ui/ThemeColours.h
     src/ui/StudioDock.cpp

@@ -94,6 +94,9 @@ public:
     /** Finish, sealing the undo entry. */
     void end();
     bool isActive() const { return !m_storyId.isEmpty(); }
+    /** The caret's blink is running — it is on for as long as there is a
+     *  caret, at the platform's own rate. */
+    bool isCaretBlinking() const { return m_blink.isActive(); }
 
     QString frameId() const { return m_frameId; }
     QString storyId() const { return m_storyId; }

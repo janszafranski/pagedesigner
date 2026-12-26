@@ -5,9 +5,12 @@
 #include "Render.h"
 #include "SizingReadout.h"
 #include "TextEditor.h"
+#include "ToolCursors.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QCursor>
+#include <QHash>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -94,6 +97,8 @@ CanvasView::CanvasView(QWidget *parent)
             || name == QLatin1String("formatting-marks");
         m_viewOptions.insert(name, !off);
     }
+    // The starting tool's cursor, so cursorName() is never a cursor nobody set.
+    applyCursor();
 }
 
 void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *undo)
@@ -877,24 +882,113 @@ void CanvasView::setShapeKind(ObjectType type)
     m_shapeKind = type;
 }
 
-void CanvasView::applyCursor()
+QString CanvasView::toolCursorName(Qt::KeyboardModifiers modifiers) const
 {
-    if (m_tool == QLatin1String("pan") || m_spacePanning) {
-        viewport()->setCursor(m_drag == Drag::Pan ? Qt::ClosedHandCursor : Qt::OpenHandCursor);
-        return;
-    }
-    if (m_tool == QLatin1String("zoom")) {
-        viewport()->setCursor(Qt::CrossCursor);
-        return;
-    }
+    // A middle-drag pans whatever the tool is, and the hand says so.
+    if (m_drag == Drag::Pan)
+        return QStringLiteral("closed-hand");
+    if (m_tool == QLatin1String("pan") || m_spacePanning)
+        return QStringLiteral("open-hand");
+    if (m_tool == QLatin1String("zoom"))
+        return (modifiers & Qt::ShiftModifier) ? QStringLiteral("zoom-out")
+                                               : QStringLiteral("zoom-in");
     if (m_tool == QLatin1String("pointer")) {
         // The crosshair cursor is the current PAGEdesigner's own option
         // (docs/CARRY-OVER.md §1) and it is a help when placing by eye.
-        viewport()->setCursor(viewOption(QStringLiteral("crosshair")) ? Qt::CrossCursor
-                                                                      : Qt::ArrowCursor);
-        return;
+        return viewOption(QStringLiteral("crosshair")) ? QStringLiteral("cross")
+                                                       : QStringLiteral("arrow");
     }
-    viewport()->setCursor(Qt::CrossCursor);
+    if (m_tool == QLatin1String("guide"))
+        return QStringLiteral("cross");
+    // Every other tool wears its own: the crosshair or I-beam that says where
+    // the click lands, and the tool's rail icon beside it (JAN-1035).
+    return m_tool;
+}
+
+void CanvasView::setViewportCursor(const QString &name)
+{
+    // The system's own shapes where there is one, so a move or a resize looks
+    // like it does in every other window on the desktop.
+    static const QHash<QString, Qt::CursorShape> system = {
+        {QStringLiteral("arrow"), Qt::ArrowCursor},
+        {QStringLiteral("cross"), Qt::CrossCursor},
+        {QStringLiteral("ibeam"), Qt::IBeamCursor},
+        {QStringLiteral("open-hand"), Qt::OpenHandCursor},
+        {QStringLiteral("closed-hand"), Qt::ClosedHandCursor},
+        {QStringLiteral("move"), Qt::SizeAllCursor},
+        {QStringLiteral("resize-fdiag"), Qt::SizeFDiagCursor},
+        {QStringLiteral("resize-bdiag"), Qt::SizeBDiagCursor},
+        {QStringLiteral("resize-ver"), Qt::SizeVerCursor},
+        {QStringLiteral("resize-hor"), Qt::SizeHorCursor},
+        {QStringLiteral("split-h"), Qt::SplitHCursor},
+        {QStringLiteral("split-v"), Qt::SplitVCursor},
+    };
+    if (name == m_cursorName)
+        return;
+    m_cursorName = name;
+    const auto it = system.constFind(name);
+    if (it != system.cend())
+        viewport()->setCursor(*it);
+    else
+        viewport()->setCursor(ToolCursors::cursor(name));
+}
+
+void CanvasView::applyCursor()
+{
+    applyCursor(QGuiApplication::keyboardModifiers());
+}
+
+void CanvasView::applyCursor(Qt::KeyboardModifiers mods)
+{
+    // Where the pointer is, when it is over the canvas, so a tool switch or a
+    // modifier shows the hover cursor at once rather than on the next move.
+    const QPoint vp = viewport()->mapFromGlobal(QCursor::pos());
+    if (m_drag == Drag::None && m_publication && viewport()->rect().contains(vp))
+        setViewportCursor(hoverCursorName(vp, toPage(QPointF(vp)), mods));
+    else
+        setViewportCursor(toolCursorName(mods));
+}
+
+QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
+                                    Qt::KeyboardModifiers modifiers) const
+{
+    const bool textTool = m_tool == QLatin1String("frame-text")
+        || m_tool == QLatin1String("artistic-text");
+    if (m_spacePanning)
+        return toolCursorName(modifiers);
+    // Over the text being edited, the pointer and the text tools both place
+    // the caret, which blinks in the text (TextEditor).
+    if ((textTool || m_tool == QLatin1String("pointer")) && m_text && m_text->isActive()
+        && !m_text->frameAt(page).isEmpty())
+        return QStringLiteral("ibeam");
+    if (m_tool == QLatin1String("pointer")) {
+        const Handle h = handleAt(vp);
+        if (h != NoHandle)
+            return cursorForHandle(h);
+        const QString hit = objectAt(page);
+        if (hit.isEmpty())
+            return toolCursorName(modifiers);
+        // A double-click on text puts the caret in it (mouseDoubleClickEvent),
+        // so over text the Pointer says so; a drag still moves the frame.
+        const PageObject *o = m_publication ? m_publication->object(hit) : nullptr;
+        return o && Doc::isTextual(o->type) ? QStringLiteral("ibeam") : QStringLiteral("move");
+    }
+    if (textTool) {
+        // A click on a text object puts the caret in it (mousePressEvent).
+        const QString hit = objectAt(page);
+        const PageObject *o = hit.isEmpty() ? nullptr : m_publication->object(hit);
+        if (o && Doc::isTextual(o->type) && o->field == Doc::Field::None)
+            return QStringLiteral("ibeam");
+    }
+    if (m_tool == QLatin1String("guide")) {
+        const QString over = guideAt(page);
+        if (!over.isEmpty()) {
+            const Doc::Guide *g = m_publication ? m_publication->guide(over) : nullptr;
+            return g && g->orientation == Qt::Vertical ? QStringLiteral("split-h")
+                                                       : QStringLiteral("split-v");
+        }
+    }
+    return toolCursorName(modifiers);
 }
 
 // ---------------------------------------------------------------- selection
@@ -1298,24 +1392,26 @@ CanvasView::Handle CanvasView::handleAt(const QPoint &viewportPoint) const
     return NoHandle;
 }
 
-Qt::CursorShape CanvasView::cursorForHandle(Handle handle) const
+QString CanvasView::cursorForHandle(Handle handle) const
 {
     switch (handle) {
     case TopLeft:
     case BottomRight:
-        return Qt::SizeFDiagCursor;
+        return QStringLiteral("resize-fdiag");
     case TopRight:
     case BottomLeft:
-        return Qt::SizeBDiagCursor;
+        return QStringLiteral("resize-bdiag");
     case Top:
     case Bottom:
-        return Qt::SizeVerCursor;
+        return QStringLiteral("resize-ver");
     case Left:
     case Right:
-        return Qt::SizeHorCursor;
-    default:
-        return Qt::ArrowCursor;
+        return QStringLiteral("resize-hor");
+    case NoHandle:
+    case HandleCount:
+        break;
     }
+    return QStringLiteral("arrow");
 }
 
 // ------------------------------------------------------------------- input
@@ -1607,7 +1703,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
             if (moved.manhattanLength() < QApplication::startDragDistance())
                 return;
             m_rightPan = RightPan::Panning;
-            viewport()->setCursor(Qt::ClosedHandCursor);
+            setViewportCursor(QStringLiteral("closed-hand"));
         }
         // From where the button went down, so a right-drag covers exactly the
         // ground a middle-drag covers.
@@ -1650,25 +1746,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     }
 
     if (m_drag == Drag::None) {
-        if (m_tool == QLatin1String("pointer")) {
-            const Handle h = handleAt(vp);
-            viewport()->setCursor(
-                h == NoHandle
-                    ? (objectAt(page).isEmpty()
-                           ? (viewOption(QStringLiteral("crosshair")) ? Qt::CrossCursor
-                                                                      : Qt::ArrowCursor)
-                           : Qt::SizeAllCursor)
-                    : cursorForHandle(h));
-        } else if (m_tool == QLatin1String("guide")) {
-            const QString over = guideAt(page);
-            viewport()->setCursor(
-                over.isEmpty()
-                    ? Qt::CrossCursor
-                    : (m_publication && m_publication->guide(over)
-                               && m_publication->guide(over)->orientation == Qt::Vertical
-                           ? Qt::SplitHCursor
-                           : Qt::SplitVCursor));
-        }
+        setViewportCursor(hoverCursorName(vp, page, event->modifiers()));
         return;
     }
 
@@ -2626,6 +2704,12 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
             clearSelection();
         event->accept();
         return;
+    case Qt::Key_Shift:
+        // Shift is the Zoom tool's zoom-out, and its cursor shows the minus
+        // while the key is down. From the event, because on X11 a modifier's
+        // own press does not carry the modifier yet.
+        applyCursor(event->modifiers() | Qt::ShiftModifier);
+        break;
     case Qt::Key_Space:
         if (!event->isAutoRepeat() && !isEditingText()) {
             m_spacePanning = true;
@@ -2699,6 +2783,8 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
 
 void CanvasView::keyReleaseEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_Shift)
+        applyCursor(event->modifiers() & ~Qt::ShiftModifier);
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat() && m_spacePanning) {
         m_spacePanning = false;
         applyCursor();
