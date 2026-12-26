@@ -1723,7 +1723,7 @@ the body's controls change with the model.
 
 | Control | Type | Values |
 | --- | --- | --- |
-| Target | `compound` | overlapping line and fill swatches, 28px, click to target, X to swap |
+| Target | `compound` | Fill, Line and Text, each labelled, click to target, X to swap. Shared with Swatches. Selecting only text objects arms Text; selecting anything else moves Text back to Fill (JAN-1027) |
 | Model | `drop` | RGB, CMYK, HSL, Greyscale, Registration |
 | Channels | `compound` | 3, 4, 3 or 1 `spin` plus slider, per model; each slider paints its own gradient |
 | Hex | `text` | RGB and HSL only |
@@ -1740,6 +1740,7 @@ the body's controls change with the model.
 
 | Control | Type | Values |
 | --- | --- | --- |
+| Target | `seg` ×3 | Fill, Line, Text — the Colour panel's target, shared with it (JAN-1027) |
 | Palette | `drop` | Publication Palette, Standard RGB, Standard CMYK, the installed spot libraries, the current scheme |
 | Swatches | `grid` | 28px cells; spot colours marked, global colours marked |
 | Category | `seg` ×4 | Solid, Gradient, Bitmap, Scheme |

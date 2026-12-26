@@ -30,6 +30,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <utility>
+
 using Doc::PageObject;
 using Doc::Publication;
 
@@ -137,9 +139,17 @@ void makeExclusive(QToolButton **buttons, int count)
 
 ColourPanelBase::Target ColourPanelBase::s_target = ColourPanelBase::Target::Fill;
 
+QList<ColourPanelBase *> ColourPanelBase::s_panels;
+
 ColourPanelBase::ColourPanelBase(QWidget *parent)
     : QWidget(parent)
 {
+    s_panels.append(this);
+}
+
+ColourPanelBase::~ColourPanelBase()
+{
+    s_panels.removeOne(this);
 }
 
 void ColourPanelBase::setPublication(Publication *publication, Doc::UndoStack *undo)
@@ -162,10 +172,81 @@ void ColourPanelBase::setCanvas(CanvasView *canvas)
     if (m_canvas)
         m_canvas->disconnect(this);
     m_canvas = canvas;
-    if (m_canvas)
+    if (m_canvas) {
+        connect(m_canvas, &CanvasView::selectionChanged, this,
+                &ColourPanelBase::followSelection);
         connect(m_canvas, &CanvasView::selectionChanged, this,
                 &ColourPanelBase::scheduleRefresh);
+    }
     refresh();
+}
+
+void ColourPanelBase::followSelection()
+{
+    if (!m_publication)
+        return;
+    const QStringList ids = selection();
+    if (ids.isEmpty())
+        return;
+    bool allText = true;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o || !Doc::isTextual(o->type) || o->field != Doc::Field::None) {
+            allText = false;
+            break;
+        }
+    }
+    if (allText && s_target == Target::Fill)
+        setTarget(Target::Text);
+    else if (!allText && s_target == Target::Text)
+        setTarget(Target::Fill);
+}
+
+QHBoxLayout *ColourPanelBase::buildTargetSwitch(const QString &panel)
+{
+    auto *row = new QHBoxLayout;
+    row->setSpacing(2);
+    static const struct {
+        const char *label;
+        const char *icon;
+        Target target;
+    } kinds[] = {
+        {"Fill", "tool-fill", Target::Fill},
+        {"Line", "attr-line-colour", Target::Line},
+        {"Text", "text-bold", Target::Text},
+    };
+    for (int i = 0; i < 3; ++i) {
+        const QString label = QString::fromLatin1(kinds[i].label);
+        QToolButton *b = panelButton(this, label, QString::fromLatin1(kinds[i].icon), true,
+                                     kTarget);
+        // Words, not four bare icons: the switch decides where every colour
+        // on the panel goes, and an unlabelled one is how a red box came out
+        // of a click meant for a red letter (JAN-1027). Text only, because an
+        // icon beside each word pushed Swap off a 258px group.
+        b->setText(label);
+        b->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        b->setMinimumWidth(0);
+        b->setMaximumWidth(QWIDGETSIZE_MAX);
+        b->setChecked(s_target == kinds[i].target);
+        m_targetButton[i] = b;
+        row->addWidget(b);
+        const Target target = kinds[i].target;
+        PanelCensus::wire(b, panel, PanelCensus::part(kTarget, label), &QToolButton::clicked,
+                          this, [this, target] {
+                              setTarget(target);
+                              // A second click on the armed one would untick it.
+                              syncTargetSwitch();
+                          });
+    }
+    return row;
+}
+
+void ColourPanelBase::syncTargetSwitch()
+{
+    for (int i = 0; i < 3; ++i) {
+        if (m_targetButton[i])
+            m_targetButton[i]->setChecked(int(s_target) == i);
+    }
 }
 
 void ColourPanelBase::setTarget(Target target)
@@ -173,6 +254,8 @@ void ColourPanelBase::setTarget(Target target)
     if (s_target == target)
         return;
     s_target = target;
+    for (ColourPanelBase *panel : std::as_const(s_panels))
+        panel->syncTargetSwitch();
     Q_EMIT targetChanged();
     refresh();
 }
@@ -238,17 +321,24 @@ bool ColourPanelBase::applyColour(const Ink::Colour &colour)
     if (!m_publication || !m_undo)
         return false;
 
-    // The text target applies to the caret or the selected frames, which is
-    // the text editor's business rather than the object's.
+    // The text target: the caret's selection when there is a caret, which is
+    // the text editor's business; otherwise the whole story of every selected
+    // text object, which is what PagePlus does with a colour picked for a
+    // selected artistic text object (JAN-1027).
     if (s_target == Target::Text) {
+        Text::CharFormat format;
+        format.colour = colour;
         TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr;
         if (text && text->isActive()) {
-            Text::CharFormat format;
-            format.colour = colour;
             text->applyCharFormat(format, QStringLiteral("Text Colour"));
             return true;
         }
-        return false;
+        const QStringList stories = m_publication->storiesOfTextObjects(selection());
+        if (stories.isEmpty())
+            return false;
+        return run(QStringLiteral("Text Colour"), [this, &stories, &format] {
+            return m_publication->applyCharFormatToStories(stories, format) > 0;
+        });
     }
 
     const QStringList ids = selection();
@@ -413,31 +503,11 @@ void InkColourPanel::build()
     // so the X belongs to it; the text target is X9's and is counted in for the
     // same reason a part may only ever make the claim harder — four widgets to
     // claim where the specification itemises two is the safe direction.
-    auto *targets = new QHBoxLayout;
-    targets->setSpacing(2);
-    m_fill = panelButton(this, QStringLiteral("Fill"), QStringLiteral("tool-fill"), true,
-                         kTarget);
-    m_line = panelButton(this, QStringLiteral("Line"), QStringLiteral("attr-line-colour"),
-                         true, kTarget);
-    m_text = panelButton(this, QStringLiteral("Text"), QStringLiteral("text-bold"), true,
-                         kTarget);
+    QHBoxLayout *targets = buildTargetSwitch(kColour);
     m_swap = panelButton(this, QStringLiteral("Swap"), QStringLiteral("act-swap-all"));
-    m_fill->setChecked(target() == Target::Fill);
-    m_line->setChecked(target() == Target::Line);
-    m_text->setChecked(target() == Target::Text);
-    targets->addWidget(m_fill);
-    targets->addWidget(m_line);
-    targets->addWidget(m_text);
     targets->addWidget(m_swap);
     targets->addStretch(1);
     layout->addLayout(targets);
-
-    PanelCensus::wire(m_fill, kColour, PanelCensus::part(kTarget, QStringLiteral("Fill")),
-                      &QToolButton::clicked, this, [this] { setTarget(Target::Fill); });
-    PanelCensus::wire(m_line, kColour, PanelCensus::part(kTarget, QStringLiteral("Line")),
-                      &QToolButton::clicked, this, [this] { setTarget(Target::Line); });
-    PanelCensus::wire(m_text, kColour, PanelCensus::part(kTarget, QStringLiteral("Text")),
-                      &QToolButton::clicked, this, [this] { setTarget(Target::Text); });
     PanelCensus::wire(m_swap, kColour, PanelCensus::part(kTarget, QStringLiteral("Swap")),
                       &QToolButton::clicked, this, [this] {
         // X9's X: swap the object's line and fill. A real operation on the
@@ -869,12 +939,10 @@ void InkColourPanel::refresh()
 {
     if (!shouldRefresh())
         return;
-    if (!m_fill)
+    if (!m_picked)
         return;
     setUpdating(true);
-    m_fill->setChecked(target() == Target::Fill);
-    m_line->setChecked(target() == Target::Line);
-    m_text->setChecked(target() == Target::Text);
+    syncTargetSwitch();
 
     m_picked->clear();
     for (const Ink::Colour &c : s_picked) {
@@ -886,7 +954,15 @@ void InkColourPanel::refresh()
     // The panel shows the selection's own colour, which is what makes it a
     // view over the selection rather than a second place colour lives.
     const QStringList ids = selection();
-    if (m_publication && !ids.isEmpty()) {
+    const QStringList stories =
+        m_publication && target() == Target::Text ? m_publication->storiesOfTextObjects(ids)
+                                                  : QStringList();
+    if (!stories.isEmpty()) {
+        // With Text armed the panel shows the letters' colour, not the box's.
+        const Ink::Colour was = m_publication->storyCharFormat(stories.first()).colour;
+        if (was.isSet())
+            setColour(was);
+    } else if (m_publication && !ids.isEmpty()) {
         if (const PageObject *o = m_publication->object(ids.first())) {
             const Ink::Colour was = target() == Target::Line ? o->line.colour()
                                                              : o->fill.colour();
@@ -927,6 +1003,12 @@ void SwatchesPanel::build()
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(pad(), pad(), pad(), pad());
     layout->setSpacing(pad());
+
+    // The same switch as the Colour panel's, over the same shared target: a
+    // swatch clicked here goes wherever it says (JAN-1027).
+    QHBoxLayout *targets = buildTargetSwitch(kSwatches);
+    targets->addStretch(1);
+    layout->addLayout(targets);
 
     m_palette = new QComboBox(this);
     m_palette->addItem(QStringLiteral("Publication Palette"), QStringLiteral("publication"));
@@ -1172,6 +1254,7 @@ void SwatchesPanel::refresh()
         return;
     if (!m_swatches)
         return;
+    syncTargetSwitch();
     fillGrid();
     const bool editable = m_palette->currentData().toString() == QLatin1String("publication");
     m_newSwatch->setEnabled(m_publication && editable);

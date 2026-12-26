@@ -399,6 +399,46 @@ const Text::Story *Publication::storyForFrame(const QString &frameId) const
     return story(storyIdForFrame(frameId));
 }
 
+QStringList Publication::storiesOfTextObjects(const QStringList &ids) const
+{
+    QStringList out;
+    for (const QString &id : ids) {
+        const PageObject *o = object(id);
+        if (!o || !isTextual(o->type) || o->field != Field::None || o->storyId.isEmpty())
+            continue;
+        if (!out.contains(o->storyId))
+            out << o->storyId;
+    }
+    return out;
+}
+
+int Publication::applyCharFormatToStories(const QStringList &storyIds,
+                                          const Text::CharFormat &format)
+{
+    int changed = 0;
+    for (const QString &storyId : storyIds) {
+        const Text::Story *current = story(storyId);
+        if (!current || current->isEmpty())
+            continue;
+        Text::Story copy = *current;
+        copy.applyCharFormat(Text::Range(copy.begin(), copy.end()), format);
+        setStory(copy);
+        applyAutofit(storyId);
+        placeAnchoredObjects(storyId);
+        ++changed;
+    }
+    return changed;
+}
+
+Text::ResolvedChar Publication::storyCharFormat(const QString &storyId) const
+{
+    const Text::Story *s = story(storyId);
+    if (!s || s->paragraphs.isEmpty())
+        return {};
+    return m_textStyles.resolve(*s, s->paragraphs.first(),
+                                s->charFormatOf(Text::Range(s->begin(), s->end())));
+}
+
 QString Publication::addTextFrame(const QRectF &box, ObjectType type)
 {
     PageObject frame;

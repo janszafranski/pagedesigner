@@ -776,21 +776,49 @@ void CharacterPanel::showEvent(QShowEvent *event)
     refresh();
 }
 
+QStringList CharacterPanel::selectedStories() const
+{
+    Doc::Publication *doc = publication();
+    if (!doc || !m_canvas)
+        return {};
+    QStringList out;
+    for (const QString &id : doc->storiesOfTextObjects(m_canvas->selection())) {
+        const Text::Story *story = doc->story(id);
+        if (story && !story->isEmpty())
+            out << id;
+    }
+    return out;
+}
+
+Text::ResolvedChar CharacterPanel::shown() const
+{
+    if (TextEditor *text = editor(); text && text->isActive())
+        return text->resolvedCharFormat();
+    Doc::Publication *doc = publication();
+    if (!doc)
+        return {};
+    const QStringList stories = selectedStories();
+    if (!stories.isEmpty())
+        return doc->storyCharFormat(stories.first());
+    return doc->textStyles().resolveStyleChar(QStringLiteral("Normal"));
+}
+
 void CharacterPanel::refresh()
 {
     TextEditor *text = editor();
-    const bool live = text && text->isActive();
+    // Live with a caret, and live with a text object selected and no caret,
+    // when it formats the whole story — the same reading of §9.9 the context
+    // bar has had since JAN-644. Greyed out over a selected "6" was the last
+    // place a person looked for its colour (JAN-1027).
+    const bool live = (text && text->isActive()) || !selectedStories().isEmpty();
     setEnabled(live);
 
-    // With no caret the panel is disabled but still shows something true: the
-    // publication's own base formatting. A disabled control reading "1.00 pt"
-    // because that is its minimum looks like a bug, and a panel that looks
-    // broken is one nobody trusts when it is working.
+    // With nothing to format the panel is disabled but still shows something
+    // true: the publication's own base formatting. A disabled control reading
+    // "1.00 pt" because that is its minimum looks like a bug, and a panel that
+    // looks broken is one nobody trusts when it is working.
     setUpdating(true);
-    const Text::ResolvedChar resolved = live
-        ? text->resolvedCharFormat()
-        : (publication() ? publication()->textStyles().resolveStyleChar(QStringLiteral("Normal"))
-                         : Text::ResolvedChar());
+    const Text::ResolvedChar resolved = shown();
     if (m_fontsFilled)
         m_font->setCurrentText(resolved.family);
     else if (m_font->count() == 0)
@@ -829,13 +857,15 @@ void CharacterPanel::refresh()
 void CharacterPanel::apply()
 {
     TextEditor *text = editor();
-    if (!text || !text->isActive())
+    const bool caret = text && text->isActive();
+    const QStringList stories = caret ? QStringList() : selectedStories();
+    if (!caret && stories.isEmpty())
         return;
 
     // Everything the panel shows, as one format. Only what differs from the
     // resolved value is sent, so touching the size does not also stamp the
     // inherited face onto the run as a local override.
-    const Text::ResolvedChar before = text->resolvedCharFormat();
+    const Text::ResolvedChar before = shown();
     Text::CharFormat format;
     if (m_font->currentText() != before.family && !m_font->currentText().isEmpty())
         format.family = m_font->currentText();
@@ -887,7 +917,21 @@ void CharacterPanel::apply()
     if (m_featuresValue != before.features)
         format.features = m_featuresValue;
 
-    text->applyCharFormat(format, QStringLiteral("Character Formatting"));
+    if (caret) {
+        text->applyCharFormat(format, QStringLiteral("Character Formatting"));
+        return;
+    }
+    // No caret: the whole of every selected object's story, as one undo entry.
+    Doc::UndoStack *undo = m_canvas->undoStack();
+    if (format.isEmpty() || !undo)
+        return;
+    undo->begin();
+    if (publication()->applyCharFormatToStories(stories, format) == 0) {
+        undo->abandon();
+        return;
+    }
+    undo->commit(QStringLiteral("Character Formatting"));
+    undo->breakMerge();
 }
 
 // ------------------------------------------------------------ ParagraphPanel ---

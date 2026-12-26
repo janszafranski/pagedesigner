@@ -12,6 +12,7 @@ class CanvasView;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -44,15 +45,18 @@ class ColourPanelBase : public QWidget
 
 public:
     explicit ColourPanelBase(QWidget *parent = nullptr);
+    ~ColourPanelBase() override;
 
     void setPublication(Doc::Publication *publication, Doc::UndoStack *undo);
     void setCanvas(CanvasView *canvas);
 
     /** Where a colour applied from a panel goes. */
     enum class Target {
+        /** The inside of a shape, or the box behind a text object. */
         Fill,
         Line,
-        /** The text in the selected frames, or at the caret. */
+        /** The letters: the selection at the caret, or with no caret the
+         *  whole story of every selected text object (JAN-1027). */
         Text,
     };
     Target target() const { return s_target; }
@@ -101,6 +105,14 @@ protected:
      *  document change. */
     bool applyColour(const Ink::Colour &colour);
 
+    /** The Fill / Line / Text switch, as three labelled buttons, named for
+     *  @a panel's census under Target. Colour and Swatches both carry it —
+     *  X9 puts the pair at the top of both — and both drive the one shared
+     *  target. The caller adds the returned row to its layout. */
+    QHBoxLayout *buildTargetSwitch(const QString &panel);
+    /** Put the switch's buttons in step with the shared target. */
+    void syncTargetSwitch();
+
     /** A 20px swatch of @a colour, for a button or a grid cell. A `None`
      *  colour is drawn as the diagonal stroke that means no colour, so
      *  "nothing" and "white" are not the same picture. */
@@ -114,12 +126,25 @@ protected:
     QPointer<CanvasView> m_canvas;
 
 private:
+    /** The target follows the selection (JAN-1027). Select only text objects
+     *  and it arms Text, because a colour picked for a word is meant for its
+     *  letters, not the box behind them — Jan clicked red on an outline "6"
+     *  and the whole page went red. Select anything that is not text and a
+     *  Text target goes back to Fill, since it cannot apply there. Fill stays
+     *  one click away for the box. */
+    void followSelection();
+
+    QToolButton *m_targetButton[3] = {nullptr};
     bool m_updating = false;
     bool m_stale = false;
     bool m_refreshQueued = false;
     /** The target is shared across the panels, so it is static: arming Line in
      *  the Colour panel arms it in Swatches too, which is what X9 does. */
     static Target s_target;
+    /** Every live panel, so a target armed in one shows in every switch at
+     *  once — including a panel on a tab nobody is looking at, which skips its
+     *  refresh. */
+    static QList<ColourPanelBase *> s_panels;
 };
 
 /** The rainbow block: a two-dimensional spectrum — hue across, white along the
@@ -192,9 +217,6 @@ private:
     void fieldsChanged();
 
     Ink::Colour m_colour = Ink::Colour::cmykPercent(0, 0, 0, 100);
-    QToolButton *m_fill = nullptr;
-    QToolButton *m_line = nullptr;
-    QToolButton *m_text = nullptr;
     QToolButton *m_swap = nullptr;
     QComboBox *m_model = nullptr;
     QLabel *m_channelLabel[4] = {nullptr};

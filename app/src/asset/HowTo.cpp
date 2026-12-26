@@ -93,7 +93,8 @@ const Recipe kTopics[] = {
      "artistic text headline title heading font size path curve",
      {"Choose the Artistic Text tool. Click to type, or drag to set the size: "
       "artistic text scales as artwork.",
-      "Pick the face and size in the Character panel, or browse the Fonts panel.",
+      "Select it with the Pointer and the Character panel sets the face, size "
+      "and colour for all of it; a colour from Swatches colours its letters too.",
       "The path text tools in the same flyout run text along a line, a curve or "
       "a freehand path.",
       nullptr},
@@ -229,7 +230,9 @@ const Recipe kTopics[] = {
      "1 tool:smart-shapes;2 tool:pencil;3 tool:pointer"},
     {"fill-and-line", "Objects", "Colour, outline, transparency and shadow", "",
      "fill colour color gradient outline line border transparency fade shadow warp mesh",
-     {"Select the object and pick a colour in the Colour or Swatches panel.",
+     {"Select the object and pick a colour in the Colour or Swatches panel. "
+      "Fill, Line and Text at the top say where it goes; with text selected it "
+      "goes to the letters, and Fill colours the box behind them.",
       "The Line panel sets the outline's width and style.",
       "The Fill tool drags a gradient across the object; the Transparency tool "
       "fades it the same way.",

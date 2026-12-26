@@ -899,6 +899,22 @@ public:
     const Text::Story *storyForFrame(const QString &frameId) const;
     QString storyIdForFrame(const QString &frameId) const;
 
+    /** The stories behind the textual objects among @a ids — one entry per
+     *  story, not per frame, because two frames of one chain hold one story
+     *  and a whole-object format has to apply to it once. Fields are left
+     *  out: their text is generated. */
+    QStringList storiesOfTextObjects(const QStringList &ids) const;
+    /** Apply @a format to the whole of each of @a storyIds — what a character
+     *  format means for a selected text object with no caret in it (§9.9,
+     *  JAN-644, JAN-1027). Runs the autofit and places the anchored objects,
+     *  as every text edit does. Empty stories are skipped. Returns how many
+     *  stories changed. The caller owns the undo entry. */
+    int applyCharFormatToStories(const QStringList &storyIds, const Text::CharFormat &format);
+    /** What a whole story looks like: its first paragraph's formatting over
+     *  its runs, which is what the Character panel and the text bars show for
+     *  a selected object. Default-constructed for a missing or empty story. */
+    Text::ResolvedChar storyCharFormat(const QString &storyId) const;
+
     /** A text frame on the current page or master, with a story of its own.
      *  Returns the object's id. */
     QString addTextFrame(const QRectF &box, ObjectType type = ObjectType::TextFrame);
