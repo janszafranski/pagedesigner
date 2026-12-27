@@ -777,7 +777,7 @@ HowToPanel::HowToPanel(QWidget *parent)
                       [this] {
         const Asset::HowToTopic topic = currentTopic();
         if (!topic.action.isEmpty())
-            Q_EMIT runRequested(topic.action);
+            Q_EMIT runRequested(topic.action, topic.prompt);
     });
     PanelCensus::wire(guide, kHowTo, QStringLiteral("Open User Guide"),
                       &QToolButton::clicked, this, &HowToPanel::openUserGuideRequested);
@@ -1011,15 +1011,21 @@ void HowToPanel::showCurrent()
     // Do It runs the command the topic is about. A topic whose command this
     // build has not wired says which phase owns it rather than doing nothing,
     // which is the same rule the menus follow.
-    const bool live = !topic.action.isEmpty() && m_live.contains(topic.action);
+    // A `panel:<id>:<label>` topic is live when the window has that panel;
+    // the window lists its panels as `panel:<id>`.
+    const bool panel = topic.action.startsWith(QLatin1String("panel:"));
+    const QString wired = panel ? topic.action.section(QLatin1Char(':'), 0, 1) : topic.action;
+    const bool live = !topic.action.isEmpty() && m_live.contains(wired);
     m_doIt->setEnabled(live);
     Hints::reseat(m_doIt,
                   topic.action.isEmpty()
                           ? QStringLiteral("This one is something to read rather than a "
                                            "command.")
-                          : (live ? QStringLiteral("Do it: %1").arg(topic.action)
-                                  : QStringLiteral("%1 is not available in this build.")
-                                            .arg(topic.action)));
+                          : !live ? QStringLiteral("%1 is not available in this build.")
+                                            .arg(topic.action)
+                          : panel ? QStringLiteral("Do it: opens the panel at %1")
+                                            .arg(topic.action.section(QLatin1Char(':'), 2))
+                                  : QStringLiteral("Do it: %1").arg(topic.action));
 }
 
 // ---------------------------------------------------------------- Templates

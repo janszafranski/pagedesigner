@@ -257,8 +257,9 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 Q_SIGNALS:
-    /** Do It: the window triggers this action. */
-    void runRequested(const QString &actionId);
+    /** Do It: the window triggers this action, or says @a prompt in the hint
+     *  bar when it cannot run yet. */
+    void runRequested(const QString &actionId, const QString &prompt);
     void openUserGuideRequested();
 
 private:

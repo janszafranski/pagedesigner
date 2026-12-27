@@ -435,9 +435,10 @@ private Q_SLOTS:
     void theHowToPanelOnlyOffersCommandsThisBuildHas();
     void everyHowToPictureCanStillBeTaken();
     void theHowToPanelShowsAPictureUnderItsStep();
+    void doItSaysWhatToSelectAndOpensTheSpotRoute();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 4);
 
 void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
 {
@@ -460,6 +461,15 @@ void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
     for (const Asset::HowToTopic &topic : Asset::howToTopics()) {
         if (topic.action.isEmpty())
             continue;
+        // `panel:<id>:<label>` names a panel control, not an action — and
+        // the control has to be there for Do It to land on it.
+        if (topic.action.startsWith(QLatin1String("panel:"))) {
+            QVERIFY2(w.findChild<QWidget *>(PanelCensus::name(
+                             topic.action.section(QLatin1Char(':'), 1, 1),
+                             topic.action.section(QLatin1Char(':'), 2))),
+                     qPrintable(topic.action));
+            continue;
+        }
         QVERIFY2(ids.contains(topic.action), qPrintable(topic.action));
         if (w.isImplemented(topic.action))
             ++runnable;
@@ -481,6 +491,61 @@ void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
     // instead of doing nothing.
     panel->showTopic(QStringLiteral("crop-picture"));
     QVERIFY(!doIt->isEnabled());
+}
+
+void HowToRow::doItSaysWhatToSelectAndOpensTheSpotRoute()
+{
+    // JAN-1032, from the JAN-1026 sweep. Five Do It buttons did nothing and
+    // said nothing when the selection was not what their command works on,
+    // and Print in a spot colour opened Colour Schemes, which has no spot
+    // setting.
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.action(QStringLiteral("help.how-to-panel"))->trigger();
+    HowToPanel *panel = w.howToPanel();
+    auto *doIt = panel->findChild<QToolButton *>(
+        PanelCensus::name(QStringLiteral("how-to"), QStringLiteral("Do It")));
+    QVERIFY(doIt);
+    w.canvas()->clearSelection();
+
+    const struct
+    {
+        const char *topic;
+        const char *says;
+    } rows[] = {
+        // Ordered so no two neighbours say the same thing: the hint bar is
+        // not cleared between them, so a repeat would pass on the last one's.
+        {"flow-text", "two or more text frames"},
+        {"cutout", "Select a picture"},
+        {"placeholder-text", "Select a text frame"},
+        {"photo-filters", "Select a picture"},
+        {"arrange-objects", "two or more objects"},
+    };
+    for (const auto &row : rows) {
+        panel->showTopic(QLatin1String(row.topic));
+        QVERIFY2(doIt->isEnabled(), row.topic);
+        doIt->click();
+        QVERIFY2(w.hintText().contains(QLatin1String(row.says)),
+                 qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(row.topic),
+                                                         w.hintText())));
+        QVERIFY2(!QApplication::activeModalWidget(), row.topic);
+    }
+
+    // Focus is only given in the window QApplication thinks is active.
+    w.activateWindow();
+    QTRY_COMPARE(QApplication::activeWindow(), &w);
+    panel->showTopic(QStringLiteral("spot-colour"));
+    QVERIFY(doIt->isEnabled());
+    doIt->click();
+    QVERIFY(!QApplication::activeModalWidget()); // not Colour Schemes
+    QVERIFY(w.isPanelVisibleForTest(QStringLiteral("colour")));
+    QWidget *spot = w.findChild<QWidget *>(
+        PanelCensus::name(QStringLiteral("colour"), QStringLiteral("Spot Colour")));
+    QVERIFY(spot);
+    QVERIFY(spot->isVisible());
+    QTRY_VERIFY(spot->hasFocus());
+    QVERIFY2(w.hintText().contains(QStringLiteral("Spot Colour")), qPrintable(w.hintText()));
 }
 
 void HowToRow::everyHowToPictureCanStillBeTaken()

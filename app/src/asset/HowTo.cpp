@@ -288,9 +288,11 @@ const Recipe kTopics[] = {
       "Format ▸ Colour Schemes makes a new one from a colour you choose.",
       nullptr},
      "2 panel:schemes;3 menu:format.colour-schemes"},
-    {"spot-colour", "Colour", "Print in a spot colour", "tools.colour-schemes",
+    {"spot-colour", "Colour", "Print in a spot colour", "panel:colour:Spot Colour",
      "spot pantone ink plate separation cmyk",
-     {"In the Colour Selector, switch the model to Spot and name the ink.",
+     {"Select the object and tick Spot Colour in the Colour panel. To name the "
+      "ink — a Pantone number — open the Colour Selector from Fill or Line "
+      "Colour on the context toolbar, tick Spot Colour and type it in Ink.",
       "The ink's definition lives in the publication palette; an object holds "
       "its name and a tint, so 40% of it is still one plate.",
       "File ▸ Print ▸ Separations shows the plates the job will make.",
@@ -376,6 +378,30 @@ const Recipe kTopics[] = {
      "1 menu:help.user-guide;3 menu:help.settings"},
 };
 
+/** What the hint bar says when Do It is pressed and its command cannot run
+ *  yet — nearly always because the selection is not what it works on
+ *  (JAN-1032) — or, for a topic whose Do It opens a panel, what to do there.
+ *  A topic not listed gets a general sentence from the window. */
+struct Prompt
+{
+    const char *topic;
+    const char *text;
+};
+
+const Prompt kPrompts[] = {
+    {"flow-text", "Select two or more text frames first, in the order the text should "
+                  "read, then press Do It again."},
+    {"placeholder-text", "Select a text frame, or click into one, first — then press "
+                         "Do It again."},
+    {"cutout", "Select a picture first, then press Do It again."},
+    {"photo-filters", "Select a picture first, then press Do It again."},
+    {"arrange-objects", "Select two or more objects first — Shift-click them, or drag a "
+                        "loop round them with the Lasso — then press Do It again."},
+    {"spot-colour", "Tick Spot Colour to print the selected object's colour from its own "
+                    "plate. To name the ink, use Ink in the Colour Selector (Fill on the "
+                    "context toolbar)."},
+};
+
 const Recipe *recipeFor(const QString &id)
 {
     for (const Recipe &recipe : kTopics) {
@@ -392,6 +418,10 @@ HowToTopic topicFrom(const Recipe &recipe)
     topic.group = QString::fromUtf8(recipe.group);
     topic.title = QString::fromUtf8(recipe.title);
     topic.action = QString::fromLatin1(recipe.action);
+    for (const Prompt &prompt : kPrompts) {
+        if (qstrcmp(prompt.topic, recipe.id) == 0)
+            topic.prompt = QString::fromUtf8(prompt.text);
+    }
     topic.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '),
                                                                 Qt::SkipEmptyParts);
     for (const char *step : recipe.steps) {
