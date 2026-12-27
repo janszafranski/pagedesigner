@@ -576,25 +576,19 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
 
     // --- The eyedropper (G6) ---
     // Pick from Screen is the one affordance of Python's colour button this
-    // build did not have. What a test can hold it to without a screen to
-    // sample is the degradation, and that is the part worth pinning: the
-    // button is there, its enabled state is the session's own answer, and
-    // where it is disabled it carries the reason. A Pick from Screen that
-    // silently handed back black would be worse than no button at all, so
-    // `pick()` has to return an *invalid* colour where it cannot sample.
+    // build did not have. It is always enabled, because the page can always
+    // be sampled (JAN-1036, PickFromPageRow below); what depends on the
+    // session is only whether other windows can be, and where they cannot the
+    // hint says so in words.
     auto *fromScreen =
         w.findChild<QToolButton *>(QStringLiteral("panel:colour:Pick from Screen"));
     QVERIFY(fromScreen);
-    QCOMPARE(fromScreen->isEnabled(), ScreenColour::isSupported());
-    QCOMPARE(ScreenColour::unavailable().isEmpty(), ScreenColour::isSupported());
-    if (!ScreenColour::isSupported()) {
-        QCOMPARE(fromScreen->toolTip(), ScreenColour::unavailable());
-        QVERIFY(!ScreenColour::pick().isValid());
-    }
-    // This suite runs offscreen, where there is no screen on either route —
-    // so that is the branch the run above took.
+    QVERIFY(fromScreen->isEnabled());
+    if (!ScreenColour::otherWindows().isEmpty())
+        QCOMPARE(fromScreen->toolTip(), ScreenColour::tooltip());
+    // This suite runs offscreen, where no other window can be read.
     if (QGuiApplication::platformName() == QLatin1String("offscreen"))
-        QVERIFY(!ScreenColour::isSupported());
+        QVERIFY(!ScreenColour::otherWindows().isEmpty());
 
     // §14.33's own copy of the button, held to the same contract. The dialog
     // is modal, so it is inspected from a timer and then cancelled — and a
@@ -607,9 +601,8 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
             auto *pick =
                 dialog->findChild<QPushButton *>(QStringLiteral("colourPickFromScreen"));
             QVERIFY(pick);
-            QCOMPARE(pick->isEnabled(), ScreenColour::isSupported());
-            if (!ScreenColour::isSupported())
-                QCOMPARE(pick->toolTip(), ScreenColour::unavailable());
+            QVERIFY(pick->isEnabled());
+            QCOMPARE(pick->toolTip(), ScreenColour::tooltip());
             opened = true;
             dialog->reject();
         });
@@ -757,6 +750,89 @@ void ColourPanelRow::theSixColourPanelsApplyToTheSelection()
     QApplication::processEvents();
     QCOMPARE(w.publication()->object(id)->fill.colour().space, Ink::Space::Scheme);
     QCOMPARE(w.publication()->object(id)->fill.colour().slot, 2);
+}
+
+
+// JAN-1036: Pick from Screen picks off the page with no screen to read
+class PickFromPageRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void pickFromScreenSamplesThePageItself();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PickFromPageRow, "colour/PickFromPageRow", 1444, 1);
+
+void PickFromPageRow::pickFromScreenSamplesThePageItself()
+{
+    // Offscreen there is no screen on any route, which is exactly Jan's
+    // Hyprland session with no Screenshot portal: the page has to be
+    // sampleable from the window's own rendering, and a red rectangle on it
+    // has to come back red.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    PageObject red = *w.publication()->object(id);
+    red.fill = Ink::Fill::solidRgb(QColor(220, 20, 30));
+    w.publication()->updateObject(red);
+    w.canvas()->setSelection({});
+    w.activateWindow();
+    QApplication::processEvents();
+
+    const QPoint onRed = w.canvas()->viewport()->mapTo(
+        &w, w.canvas()->toViewport(QPointF(200, 160)).toPoint());
+
+    // Whatever the picker is doing, it is answered from a timer — and if it
+    // never comes up, Escape-from-a-timer would not reach it either, so a
+    // missing popup fails rather than hangs.
+    const auto clickWhenUp = [&w](const QPoint &where, bool *clicked) {
+        QTimer::singleShot(0, &w, [&w, where, clicked] {
+            auto *dropper = w.findChild<QWidget *>(QStringLiteral("screenColourDropper"));
+            if (!dropper || !dropper->isVisible())
+                return;
+            QCOMPARE(dropper->size(), w.size());
+            QTest::mouseClick(dropper, Qt::LeftButton, {}, where);
+            *clicked = true;
+        });
+    };
+
+    bool clicked = false;
+    clickWhenUp(onRed, &clicked);
+    const QColor sampled = ScreenColour::pick();
+    QVERIFY(clicked);
+    QVERIFY(sampled.isValid());
+    QCOMPARE(sampled, QColor(220, 20, 30));
+
+    // Escape is a cancel, and a cancel is an invalid colour, never black.
+    QTimer::singleShot(0, &w, [&w] {
+        if (auto *dropper = w.findChild<QWidget *>(QStringLiteral("screenColourDropper")))
+            QTest::keyClick(dropper, Qt::Key_Escape);
+    });
+    QVERIFY(!ScreenColour::pick().isValid());
+
+    // And from the Colour Selector, which is modal: the click has to reach
+    // the page behind it, and the colour lands in the dialog.
+    bool picked = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("colourSelectorDialog"));
+        QVERIFY(dialog);
+        auto *button = dialog->findChild<QPushButton *>(QStringLiteral("colourPickFromScreen"));
+        QVERIFY(button);
+        clickWhenUp(onRed, &picked);
+        button->click();
+        dialog->accept();
+    });
+    bool accepted = false;
+    const Ink::Colour back = ColourDialogs::selectColour(
+        &w, Ink::Colour::fromQColor(QColor(Qt::white)), w.publication(), QString(), &accepted);
+    QVERIFY(picked);
+    QVERIFY(accepted);
+    QCOMPARE(back.space, Ink::Space::Rgb);
+    QCOMPARE(qRound(back.red() * 255), 220);
+    QCOMPARE(qRound(back.green() * 255), 20);
+    QCOMPARE(qRound(back.blue() * 255), 30);
 }
 
 

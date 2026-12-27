@@ -12025,7 +12025,7 @@
             "label": "Pick from Screen",
             "type": "btn",
             "count": 1,
-            "values": "the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h`",
+            "values": "the eyedropper: one colour sampled off the screen, applied to the armed target. Always picks from the page; other windows where the session allows, and says so in plain words where it does not — `ScreenColour.h`",
             "icons": [
               "act-pick-from-screen"
             ]

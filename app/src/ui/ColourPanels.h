@@ -228,8 +228,8 @@ private:
     QLabel *m_gamut = nullptr;
     QToolButton *m_addToPalette = nullptr;
     QToolButton *m_none = nullptr;
-    /** The eyedropper (G6). Disabled, with the reason on it, where the session
-     *  cannot sample the screen — see `ScreenColour.h`. */
+    /** The eyedropper (G6). Always enabled — the page can always be sampled —
+     *  and saying so where other windows cannot be: see `ScreenColour.h`. */
     QToolButton *m_fromScreen = nullptr;
     SpectrumBlock *m_spectrum = nullptr;
     QListWidget *m_picked = nullptr;

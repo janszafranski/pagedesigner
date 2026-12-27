@@ -1736,7 +1736,7 @@ the body's controls change with the model.
 | Out of Gamut | `label` | shown with `--mark-out-of-gamut` when outside the output profile |
 | Add to Palette | `btn` | |
 | None | `btn` | |
-| Pick from Screen | `btn` | the eyedropper: one colour sampled off the screen, applied to the armed target. Disabled with its reason where the session cannot sample — `ScreenColour.h` |
+| Pick from Screen | `btn` | the eyedropper: one colour sampled off the screen, applied to the armed target. Always picks from the page; other windows where the session allows, and says so in plain words where it does not — `ScreenColour.h` |
 | Spectrum | `spectrum` | the rainbow block: hue across, white at the top, black at the foot. Dragging moves the panel's readout; releasing applies the colour, so a drag is one undo entry |
 | Picked Colours | `grid` | 20px cells, the last 20 colours used |
 
