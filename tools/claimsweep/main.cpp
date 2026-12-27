@@ -1251,6 +1251,7 @@ int main(int argc, char *argv[])
     writeSummary(states);
     log(QStringLiteral("## done"));
     fprintf(stdout, "claimsweep: done; %s/summary.md\n", qPrintable(OUT));
+    fflush(stdout); // std::_Exit below does not flush
     W->publication()->setModified(false);
     std::_Exit(0);
 }
