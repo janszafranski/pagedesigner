@@ -273,6 +273,9 @@ private:
     QToolButton *m_addUsed = nullptr;
     /** Which of Solid, Gradient, Bitmap and Scheme the grid is showing. */
     int m_shown = 0;
+    /** The publication the drop-down last chose a palette for. Each document
+     *  gets that choice once, when the panel first shows it (JAN-1030). */
+    QPointer<Doc::Publication> m_paletteFor;
 };
 
 /** Line — group 3 (§11.3). Every line property, and the photo border, which

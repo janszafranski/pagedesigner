@@ -372,6 +372,85 @@ void ShadowRow::theShadowToolsHandlesChangeTheShadow()
     QVERIFY(!w.publication()->object(id)->effects.effect(Doc::EffectKind::DropShadow));
 }
 
+// the palette the Swatches panel opens on (JAN-1030)
+class SwatchesOpeningRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void swatchesOpensOnAPaletteWithColoursInIt();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(SwatchesOpeningRow, "colour/SwatchesOpeningRow", 1442, 1);
+
+void SwatchesOpeningRow::swatchesOpensOnAPaletteWithColoursInIt()
+{
+    // Raise the Swatches tab the way a person clicks it.
+    const auto showSwatches = [](MainWindow &w) {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:swatches"));
+        QVERIFY(panel);
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->widget(i) == panel || tabs->widget(i)->isAncestorOf(panel))
+                    tabs->setCurrentIndex(i);
+        QApplication::processEvents();
+        QVERIFY(panel->isVisible());
+    };
+    const QString file = m_dir.filePath(QStringLiteral("own-palette.pagc"));
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+        QVERIFY(w.publication()->palette().swatches().size() < 8);
+        showSwatches(w);
+        auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+        auto *grid = w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
+        auto *newSwatch = w.findChild<QToolButton *>(QStringLiteral("panel:swatches:New Swatch"));
+        QVERIFY(palette && grid && newSwatch);
+
+        // A new document's own palette is a colour or two, so the panel opens
+        // on Standard RGB and red is a click away.
+        QCOMPARE(palette->currentData().toString(), QStringLiteral("standard-rgb"));
+        QVERIFY(grid->count() > 8);
+        QCOMPARE(grid->item(2)->toolTip(), QStringLiteral("Red"));
+        QVERIFY(!newSwatch->isEnabled());
+
+        // Switching to the Publication Palette makes it editable at once.
+        palette->setCurrentIndex(palette->findData(QStringLiteral("publication")));
+        QApplication::processEvents();
+        QVERIFY(newSwatch->isEnabled());
+        QCOMPARE(grid->count(), w.publication()->palette().swatches().size());
+
+        // Once chosen, the palette stays put while the document changes.
+        Ink::Palette own = w.publication()->palette();
+        for (int i = 0; i < 8; ++i)
+            own.add(Ink::Swatch{QStringLiteral("Brand %1").arg(i),
+                                Ink::Colour::rgb8(30 * i, 40, 200 - 20 * i), false});
+        w.publication()->setPalette(own);
+        palette->setCurrentIndex(palette->findData(QStringLiteral("standard-cmyk")));
+        QApplication::processEvents();
+        scene.shape(QStringLiteral("ellipse"), QRectF(400, 100, 100, 100));
+        QApplication::processEvents();
+        QCOMPARE(palette->currentData().toString(), QStringLiteral("standard-cmyk"));
+
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+    }
+    {
+        // A document that has a palette of its own opens on it.
+        MainWindow w;
+        w.resize(1440, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+        showSwatches(w);
+        auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+        QVERIFY(palette);
+        QCOMPARE(palette->currentData().toString(), QStringLiteral("publication"));
+    }
+}
+
 // the six colour panels
 class ColourPanelRow : public WindowTest
 {

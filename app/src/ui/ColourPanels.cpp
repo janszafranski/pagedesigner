@@ -988,6 +988,12 @@ namespace {
  *  to its 180px minimum. */
 constexpr int kSwatchCell = 28;
 
+/** Below this many colours the Publication Palette is not a palette to open
+ *  on: a new document collects black and little else, and a grid of one
+ *  swatch hides the colours behind a drop-down a new user won't try
+ *  (JAN-1030). Eight is one row across the Studio at its docked width. */
+constexpr int kOneRowOfSwatches = 8;
+
 } // namespace
 
 SwatchesPanel::SwatchesPanel(QWidget *parent)
@@ -1018,7 +1024,7 @@ void SwatchesPanel::build()
     m_palette->addItem(QStringLiteral("Scheme Colours"), QStringLiteral("scheme"));
     layout->addWidget(labelled(this, QStringLiteral("Palette"), m_palette));
     PanelCensus::wire(m_palette, kSwatches, QStringLiteral("Palette"),
-                      &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
+                      &QComboBox::currentIndexChanged, this, [this] { refresh(); });
 
     m_swatches = new QListWidget(this);
     m_swatches->setViewMode(QListView::IconMode);
@@ -1254,6 +1260,16 @@ void SwatchesPanel::refresh()
         return;
     if (!m_swatches)
         return;
+    if (m_publication != m_paletteFor) {
+        // A new document opens on its own palette when that has colours to
+        // choose between, and on Standard RGB when it has not.
+        m_paletteFor = m_publication;
+        const bool own = m_publication
+                         && m_publication->palette().swatches().size() >= kOneRowOfSwatches;
+        const QSignalBlocker quiet(m_palette);
+        m_palette->setCurrentIndex(m_palette->findData(
+            own ? QStringLiteral("publication") : QStringLiteral("standard-rgb")));
+    }
     syncTargetSwitch();
     fillGrid();
     const bool editable = m_palette->currentData().toString() == QLatin1String("publication");
