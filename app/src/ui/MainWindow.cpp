@@ -6146,6 +6146,16 @@ void MainWindow::adopt(Doc::Publication *publication)
     Doc::Publication *old = m_publication;
     Doc::UndoStack *oldUndo = m_undo;
 
+    // The preview keeps a bare pointer to the publication it shows, and the
+    // old one is deleted below. Opening or starting a publication goes back
+    // to the page, and the preview lets go of the old one even when it is
+    // hidden, so nothing it paints later can reach freed memory (JAN-1037).
+    if (m_preview) {
+        if (isPreviewing())
+            leavePrintPreview();
+        m_preview->setPublication(nullptr, m_preview->job());
+    }
+
     m_publication = publication;
     m_undo = new Doc::UndoStack(publication, this);
 
