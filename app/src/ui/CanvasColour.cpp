@@ -127,7 +127,7 @@ bool CanvasView::colourPress(QMouseEvent *event, const QPointF &page)
     // With nothing selected, the press selects what is under it — the tools
     // act on an object and clicking it is how you say which.
     QString id = colourTarget();
-    if (id.isEmpty() || !m_publication->object(id)->contains(page)) {
+    if (id.isEmpty() || !m_publication->hits(*m_publication->object(id), page)) {
         const QString hit = objectAt(page);
         if (!hit.isEmpty()) {
             setSelection({hit});
@@ -323,13 +323,13 @@ bool CanvasView::clickFill(const QPointF &page, const Ink::Colour &colour)
     // The object under the pointer, selected or not — the same choice the
     // press makes, so a click fills what it was on.
     QString id = colourTarget();
-    if (id.isEmpty() || !m_publication->object(id)->contains(page)) {
+    if (id.isEmpty() || !m_publication->hits(*m_publication->object(id), page)) {
         const QString hit = objectAt(page);
         if (hit.isEmpty())
             return false;
         setSelection({hit});
         id = colourTarget();
-        if (id.isEmpty() || !m_publication->object(id)->contains(page))
+        if (id.isEmpty() || !m_publication->hits(*m_publication->object(id), page))
             return false;
     }
     const PageObject *object = m_publication->object(id);

@@ -620,7 +620,16 @@ void CanvasContextMenuRow::aRightClickOnTextOffersEditText()
     const QString text = scene.artisticText(QRectF(60, 60, 300, 80), QStringLiteral("Hello"));
     QVERIFY(!text.isEmpty());
 
-    rightClick(canvas, QPointF(120, 100));
+    // Artistic text is clicked on its letters, not its box (JAN-1031), so
+    // aim at the ink rather than at a point that happens to be inside the box.
+    const Doc::PageObject *object = w.publication()->object(text);
+    QPointF onInk;
+    for (double y = 60; y < 140 && onInk.isNull(); y += 1.0)
+        for (double x = 60; x < 360 && onInk.isNull(); x += 1.0)
+            if (w.publication()->hits(*object, QPointF(x, y)))
+                onInk = QPointF(x, y);
+    QVERIFY2(!onInk.isNull(), "nowhere in the box is on the letters");
+    rightClick(canvas, onInk);
     QCOMPARE(canvas->selection(), QStringList{text});
     QMenu *menu = canvasMenu(&w);
     QVERIFY(menu && menu->isVisible());
