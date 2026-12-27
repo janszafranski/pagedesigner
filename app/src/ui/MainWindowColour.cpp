@@ -885,6 +885,28 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
                                           Qt::QueuedConnection);
             });
         }
+        // How a click spreads (JAN-1046). The tool's own settings, like the
+        // two colours: no selection needed and no undo entry.
+        if (label == QLatin1String("Tolerance")) {
+            if (!spin)
+                return false;
+            spin->setRange(0, 100);
+            spin->setDecimals(0);
+            spin->setSuffix(QStringLiteral("%"));
+            spin->setValue(m_canvas->fillTolerance());
+            connect(spin, &QDoubleSpinBox::valueChanged, this,
+                    [this](double v) { m_canvas->setFillTolerance(v); });
+            return true;
+        }
+        if (label == QLatin1String("Contiguous")) {
+            if (!button)
+                return false;
+            button->setCheckable(true);
+            button->setChecked(m_canvas->fillContiguous());
+            connect(button, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setFillContiguous(on); });
+            return true;
+        }
         if (label == QLatin1String("Fill Type")) {
             if (!combo)
                 return false;

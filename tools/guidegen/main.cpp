@@ -394,10 +394,14 @@ void theWindow(Guide &g)
         "for Paste, Select All and Layout Guides…. The <b>Menu</b> key opens the "
         "same menu over what is selected."));
     g.prose(QStringLiteral(
-        "With the <b>Fill</b> tool, right-clicking an object fills it with the "
-        "background colour instead, and a left click fills it with the foreground "
-        "colour. Both colours are on the Fill bar, with a button that swaps them. "
-        "Right-clicking the empty page still opens the menu."));
+        "With the <b>Fill</b> tool, a click recolours what is under the pointer "
+        "with the foreground colour, and a right-click with the background colour "
+        "instead of opening the menu: just the letter, the outline or the inside of "
+        "a shape you clicked, the patch of a picture whose colour matches within the "
+        "<b>Tolerance</b>, or on the empty page the page's background. With "
+        "<b>Contiguous</b> off it takes every matching colour in what you clicked. "
+        "The colours, Tolerance and Contiguous are on the Fill bar. The <b>Menu</b> "
+        "key still opens the menu."));
     g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "

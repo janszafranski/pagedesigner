@@ -4,6 +4,7 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include "text/TextOutline.h" // the letters a Fill click is aimed at
 #include "ui/ColourPanels.h" // SpectrumBlock, whose mapping is asserted below
 
 // §7: the colour tools on the rail
@@ -80,9 +81,11 @@ private Q_SLOTS:
     void theFillBarAppliesEveryFillType();
     void theFillToolDragsAGradientPathOnTheCanvas();
     void aClickFillsWithTheForegroundAndARightClickWithTheBackground();
+    void aClickRecoloursOnlyThePartUnderThePointer();
+    void aClickOnAPictureFloodFillsWithinTheTolerance();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(FillRow, "colour/FillRow", 1420, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(FillRow, "colour/FillRow", 1420, 5);
 
 void FillRow::theFillBarAppliesEveryFillType()
 {
@@ -256,10 +259,41 @@ void FillRow::aClickFillsWithTheForegroundAndARightClickWithTheBackground()
     QCOMPARE(w.publication()->object(left)->fill.type, Ink::FillType::Solid);
     QVERIFY(w.publication()->object(left)->fill.colour() == red);
 
-    // A click on bare page fills nothing, whatever is selected.
+    // A click on bare page fills the page's background (JAN-1046): a
+    // rectangle at the back covering the page and its bleed, one entry.
     w.undoStack()->clear();
+    const int count = w.publication()->objects().size();
     click(Qt::LeftButton, QPointF(320, 500));
-    QCOMPARE(w.undoStack()->count(), 0);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Page Background"));
+    QCOMPARE(w.publication()->objects().size(), count + 1);
+    const PageObject &background = w.publication()->objects().first();
+    QVERIFY(background.fill.colour() == red);
+    QVERIFY(background.box.contains(QRectF(QPointF(0, 0),
+                                           QSizeF(w.publication()->setup().width,
+                                                  w.publication()->setup().height))));
+    w.undoStack()->undo();
+    QCOMPARE(w.publication()->objects().size(), count);
+
+    // But not over a master's objects: a page's own objects are drawn above
+    // its master's, so a background there would hide them. The click says so
+    // and changes nothing.
+    {
+        Publication *pub = w.publication();
+        const QString master = pub->pages().at(pub->currentPageIndex()).masterId();
+        QVERIFY(!master.isEmpty());
+        pub->setEditingMaster(master);
+        PageObject banner;
+        banner.type = ObjectType::Rectangle;
+        banner.box = QRectF(0, 0, 100, 40);
+        banner.fill = Ink::Fill::solidRgb(Qt::gray);
+        pub->addObject(banner);
+        pub->setEditingMaster(QString());
+        w.undoStack()->clear();
+        click(Qt::LeftButton, QPointF(320, 500));
+        QCOMPARE(pub->objects().size(), count);
+        QCOMPARE(w.undoStack()->count(), 0);
+    }
 
     // The bar shows both colours and swaps them.
     w.findChild<QToolButton *>(QStringLiteral("context:Swap Colours"))->click();
@@ -289,6 +323,229 @@ void FillRow::aClickFillsWithTheForegroundAndARightClickWithTheBackground()
                         from + QPoint(60, 40));
     QApplication::processEvents();
     QCOMPARE(w.undoStack()->count(), 0);
+}
+
+void FillRow::aClickRecoloursOnlyThePartUnderThePointer()
+{
+    // JAN-1046: Jan clicked the black outline of his "6" with red and the
+    // whole page went red — the click set the fill of the text's box, which
+    // is bigger than the page. A click recolours the part under the pointer
+    // and nothing else: a shape's line or its inside, a letter of text, the
+    // box behind the letters where only the box shows.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    Publication *pub = w.publication();
+
+    const QString box = scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 200, 120));
+    {
+        PageObject o = *pub->object(box);
+        o.line = Ink::Stroke::solidRgb(Qt::black, 12);
+        pub->updateObject(o);
+    }
+    // Artistic text with a box fill bigger than its letters, as Jan's is.
+    const QString text = scene.artisticText(QRectF(60, 300, 400, 300), QStringLiteral("O"));
+    QVERIFY(!text.isEmpty());
+    {
+        PageObject o = *pub->object(text);
+        o.fill = Ink::Fill::solidRgb(QColor(255, 240, 240));
+        pub->updateObject(o);
+        Text::Story story = *pub->story(o.storyId);
+        Text::CharFormat big;
+        big.size = 200;
+        big.colour = Ink::Colour::fromQColor(Qt::black);
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), big);
+        pub->setStory(story);
+    }
+    chooseTool(&w, QStringLiteral("fill"));
+    QApplication::processEvents();
+    const Ink::Colour red = Ink::Colour::fromQColor(QColor(220, 20, 20));
+    canvas->setFillForeground(red);
+
+    const auto click = [canvas](const QPointF &page) {
+        const QPoint at = canvas->toViewport(page).toPoint();
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QApplication::processEvents();
+    };
+
+    // The shape's line: the line goes red, the inside stays as it was.
+    const Ink::Fill inside = pub->object(box)->fill;
+    QCOMPARE(canvas->fillTargetAt(QPointF(61, 120)).part, CanvasView::FillTarget::Part::Line);
+    w.undoStack()->clear();
+    click(QPointF(61, 120));
+    QVERIFY(pub->object(box)->line.colour() == red);
+    QVERIFY(pub->object(box)->fill == inside);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Line Colour"));
+
+    // The shape's inside: the fill, and only the fill.
+    QCOMPARE(canvas->fillTargetAt(QPointF(160, 120)).part, CanvasView::FillTarget::Part::Fill);
+    click(QPointF(160, 120));
+    QVERIFY(pub->object(box)->fill.colour() == red);
+
+    // A point on the letter's ink, found from the layout's own outline.
+    const PageObject *o = pub->object(text);
+    const Text::FrameResult *frame = pub->layoutFor(o->storyId).frame(o->id);
+    QVERIFY(frame && !frame->lines.isEmpty());
+    const QPainterPath letters = Text::glyphOutline(frame->lines.first());
+    QPointF onInk;
+    bool found = false;
+    const QRectF r = letters.boundingRect();
+    for (double y = r.top(); y < r.bottom() && !found; y += 2)
+        for (double x = r.left(); x < r.right() && !found; x += 2)
+            // Well inside the stroke, not on its edge.
+            if (letters.contains(QPointF(x, y)) && letters.contains(QPointF(x - 4, y))
+                && letters.contains(QPointF(x + 4, y)) && letters.contains(QPointF(x, y - 4))
+                && letters.contains(QPointF(x, y + 4))) {
+                onInk = QPointF(x, y);
+                found = true;
+            }
+    QVERIFY(found);
+
+    // Clicking the letter recolours the letter: the box behind it is untouched.
+    const Ink::Fill behind = o->fill;
+    QCOMPARE(canvas->fillTargetAt(onInk).part, CanvasView::FillTarget::Part::Text);
+    w.undoStack()->clear();
+    const QJsonObject before = pub->toJson();
+    click(onInk);
+    QVERIFY(pub->object(text)->fill == behind);
+    const Text::Story *story = pub->story(pub->object(text)->storyId);
+    QVERIFY(story->charFormatOf(Text::Range(story->begin(), story->end())).colour == red);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Text Colour"));
+    w.undoStack()->undo();
+    QVERIFY(pub->toJson() == before);
+
+    // The hole in the "O" is inside the letter: a paint bucket fills that
+    // closed area and only it, as a new shape just above the text — not the
+    // box, which would turn the whole background red.
+    const QPointF hole = r.center();
+    QVERIFY(!letters.contains(hole));
+    QCOMPARE(canvas->fillTargetAt(hole).part, CanvasView::FillTarget::Part::Enclosed);
+    const int count = pub->objects().size();
+    w.undoStack()->clear();
+    click(hole);
+    QCOMPARE(pub->objects().size(), count + 1);
+    QVERIFY(pub->object(text)->fill == behind);
+    int at = -1;
+    for (int i = 0; i < pub->objects().size(); ++i)
+        if (pub->objects().at(i).id == text)
+            at = i;
+    QVERIFY(at >= 0 && at + 1 < pub->objects().size());
+    const PageObject &counter = pub->objects().at(at + 1);
+    QCOMPARE(counter.type, ObjectType::Curves);
+    QVERIFY(counter.fill.colour() == red);
+    QVERIFY(counter.outline().contains(hole));
+    QVERIFY(!counter.bounds().contains(r)); // the counter, not the whole letter
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Region"));
+    w.undoStack()->undo();
+    QCOMPARE(pub->objects().size(), count);
+}
+
+void FillRow::aClickOnAPictureFloodFillsWithinTheTolerance()
+{
+    // JAN-1046: on a picture a click is a paint bucket — the connected patch
+    // of the clicked colour, within the Tolerance, and nothing else. The
+    // picture's file on disk is not touched: the filled picture is embedded.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    Publication *pub = w.publication();
+
+    // Left third pure red, middle third a red 20 levels off, right third
+    // blue, and an island of pure red inside the blue.
+    const QString path = m_dir.filePath(QStringLiteral("bucket.png"));
+    {
+        QImage image(300, 100, QImage::Format_ARGB32);
+        image.fill(QColor(200, 0, 0));
+        QPainter p(&image);
+        p.fillRect(100, 0, 100, 100, QColor(220, 0, 0));
+        p.fillRect(200, 0, 100, 100, QColor(0, 0, 200));
+        p.fillRect(240, 40, 20, 20, QColor(200, 0, 0));
+        p.end();
+        QVERIFY(image.save(path));
+    }
+    const QByteArray onDisk = [&path] {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }();
+    const QString id = scene.picture(path, QRectF(60, 60, 300, 100));
+    QVERIFY(!id.isEmpty());
+
+    chooseTool(&w, QStringLiteral("fill"));
+    QApplication::processEvents();
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(0, 200, 0)));
+    auto *tolerance = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"));
+    auto *contiguous = w.findChild<QToolButton *>(QStringLiteral("context:Contiguous"));
+    QVERIFY(tolerance && contiguous);
+    QVERIFY(contiguous->isCheckable() && contiguous->isChecked());
+
+    const auto click = [canvas](const QPointF &page) {
+        const QPoint at = canvas->toViewport(page).toPoint();
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QApplication::processEvents();
+    };
+    const auto pixel = [pub, id](int x, int y) {
+        return Doc::pictureBits(pub, *pub->object(id)).image.pixelColor(x, y);
+    };
+    const QColor green(0, 200, 0);
+
+    QCOMPARE(canvas->fillTargetAt(QPointF(110, 110)).part, CanvasView::FillTarget::Part::Picture);
+
+    // No tolerance: the left third only.
+    tolerance->setValue(0);
+    w.undoStack()->clear();
+    const QJsonObject before = pub->toJson();
+    click(QPointF(110, 110));
+    QCOMPARE(pixel(50, 50), green);
+    QCOMPARE(pixel(150, 50), QColor(220, 0, 0));
+    QCOMPARE(pixel(250, 50), QColor(200, 0, 0)); // the island is not connected
+    QCOMPARE(pixel(220, 50), QColor(0, 0, 200));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Picture"));
+    QVERIFY(pub->object(id)->picture.isEmbedded());
+    w.undoStack()->undo();
+    QVERIFY(pub->toJson() == before);
+
+    // A wider tolerance spreads into the near red, and still not the blue.
+    tolerance->setValue(50);
+    click(QPointF(110, 110));
+    QCOMPARE(pixel(50, 50), green);
+    QCOMPARE(pixel(150, 50), green);
+    QCOMPARE(pixel(220, 50), QColor(0, 0, 200));
+    QCOMPARE(pixel(250, 50), QColor(200, 0, 0));
+    w.undoStack()->undo();
+
+    // The pixel the click lands on is the one under the pointer: the island
+    // is 20 pixels across, and a click in its middle fills it and only it.
+    tolerance->setValue(0);
+    click(QPointF(60 + 250, 60 + 50));
+    QCOMPARE(pixel(250, 50), green);
+    QCOMPARE(pixel(241, 41), green);
+    QCOMPARE(pixel(238, 50), QColor(0, 0, 200));
+    QCOMPARE(pixel(50, 50), QColor(200, 0, 0));
+    w.undoStack()->undo();
+
+    // Contiguous off: every matching pixel, the island too.
+    tolerance->setValue(0);
+    contiguous->click();
+    QVERIFY(!canvas->fillContiguous());
+    click(QPointF(110, 110));
+    QCOMPARE(pixel(50, 50), green);
+    QCOMPARE(pixel(250, 50), green);
+    QCOMPARE(pixel(150, 50), QColor(220, 0, 0));
+
+    // And the linked file on disk is exactly as it was.
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QVERIFY(f.readAll() == onDisk);
 }
 
 // §9.28: the Shadow tool's handles

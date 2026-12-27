@@ -236,8 +236,11 @@ const Recipe kTopics[] = {
       "opens on Standard RGB until the publication has colours of its own; "
       "Palette at the top switches.",
       "The Line panel sets the outline's width and style.",
-      "With the Fill tool, click an object to fill it with the foreground colour, "
-      "or right-click it for the background colour; pick both on the Fill bar. "
+      "With the Fill tool, click a letter, an outline, the inside of a shape or a "
+      "patch of a picture to recolour just that with the foreground colour, or "
+      "right-click for the background colour; click the empty page for the page's "
+      "background. Pick both colours, and how far a picture fill spreads, on the "
+      "Fill bar. "
       "Drag across the object instead for a gradient, and the Transparency tool "
       "fades it the same way.",
       "The Shadow tool's nodes set blur, opacity and offset. Mesh Warp bends the "

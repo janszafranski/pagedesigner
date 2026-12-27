@@ -9,6 +9,7 @@
 
 #include <QAbstractScrollArea>
 #include <QHash>
+#include <QPainterPath>
 #include <QPointer>
 #include <QRectF>
 #include <QStringList>
@@ -1086,13 +1087,49 @@ public:
     void setFillForeground(const Ink::Colour &colour) { m_fillForeground = colour; }
     void setFillBackground(const Ink::Colour &colour) { m_fillBackground = colour; }
     void swapFillColours() { std::swap(m_fillForeground, m_fillBackground); }
+    /** How far a click with the Fill tool spreads into neighbouring colours,
+     *  0 … 100%, and whether it stays inside the connected region or takes
+     *  every matching colour in what was clicked (§9.26, JAN-1046). */
+    double fillTolerance() const { return m_fillTolerance; }
+    void setFillTolerance(double percent) { m_fillTolerance = qBound(0.0, percent, 100.0); }
+    bool fillContiguous() const { return m_fillContiguous; }
+    void setFillContiguous(bool on) { m_fillContiguous = on; }
+
+    /** What a click with the Fill tool at @a page would recolour (JAN-1046):
+     *  the topmost object that puts ink under the pointer, and which part of
+     *  it — its fill, its line, its letters or its picture's pixels — or the
+     *  bare page when nothing does. */
+    struct FillTarget
+    {
+        /** Enclosed: inside a letter but not on its ink — the hollow of an
+         *  outline face's "6", the counter of an "O". */
+        enum class Part { Page, Fill, Line, Text, Picture, Enclosed };
+        Part part = Part::Page;
+        QString objectId;
+        /** For Enclosed, the region, in page coordinates. */
+        QPainterPath region;
+    };
+    FillTarget fillTargetAt(const QPointF &page) const;
 
 private:
-    /** Fill the unlocked object at @a page solid with @a colour, selecting it
-     *  first, as one undo entry. False when there is nothing there to fill. */
+    /** Recolour what is under @a page with @a colour, as one undo entry
+     *  (JAN-1046): the part of the object the pointer is on, a flood fill of a
+     *  picture's pixels, or the page's background. */
     bool clickFill(const QPointF &page, const Ink::Colour &colour);
+    bool fillLetters(const Doc::PageObject &object, const QPointF &page,
+                     const Ink::Colour &colour);
+    bool fillPicture(const Doc::PageObject &object, const QPointF &page,
+                     const Ink::Colour &colour);
+    bool fillPage(const Ink::Colour &colour);
+    bool fillRegion(const Doc::PageObject &object, const QPainterPath &region,
+                    const Ink::Colour &colour);
+    /** The region inside a letter of @a object round @a page that is not the
+     *  letter's ink, in page coordinates, or an empty path. */
+    QPainterPath letterInterior(const Doc::PageObject &object, const QPointF &page) const;
     Ink::Colour m_fillForeground = Ink::Colour::cmykPercent(0, 0, 0, 100);
     Ink::Colour m_fillBackground = Ink::Colour::cmykPercent(0, 0, 0, 0);
+    double m_fillTolerance = 25.0;
+    bool m_fillContiguous = true;
 
     /** True while the Fill or the Transparency tool is the active one — both
      *  edit the same kind of path, which is why they are one code path. */
