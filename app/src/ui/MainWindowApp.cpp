@@ -35,6 +35,7 @@
 #include "../doc/PppImport.h"
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
+#include "PanelCensus.h"
 #include "PagesPanel.h"
 #include "Ruler.h"
 #include "StudioDock.h"
@@ -501,11 +502,34 @@ void MainWindow::wireAssetPanels()
         m_galleryPanel->refresh();
     });
 
-    connect(m_howToPanel, &HowToPanel::runRequested, this, [this](const QString &id) {
-        if (QAction *action = m_actions.value(id)) {
-            if (action->isEnabled())
-                action->trigger();
+    connect(m_howToPanel, &HowToPanel::runRequested, this,
+            [this](const QString &id, const QString &prompt) {
+        // `panel:<id>:<label>`: a topic whose way in is a panel control rather
+        // than a command — the Colour panel's Spot Colour (JAN-1032).
+        if (id.startsWith(QLatin1String("panel:"))) {
+            const QString panel = id.section(QLatin1Char(':'), 1, 1);
+            raisePanel(panel);
+            if (QWidget *control = findChild<QWidget *>(
+                        PanelCensus::name(panel, id.section(QLatin1Char(':'), 2))))
+                control->setFocus(Qt::OtherFocusReason);
+            if (!prompt.isEmpty())
+                showHint(prompt);
+            return;
         }
+        QAction *action = m_actions.value(id);
+        if (!action)
+            return;
+        if (action->isEnabled()) {
+            action->trigger();
+            return;
+        }
+        // Disabled because the selection is not what it works on. Saying
+        // nothing read as a broken button (JAN-1026), so say what to select.
+        showHint(prompt.isEmpty()
+                         ? QStringLiteral("%1 needs something selected first — select what "
+                                          "it works on, then press Do It again.")
+                                   .arg(action->text().remove(QLatin1Char('&')))
+                         : prompt);
     });
     connect(m_howToPanel, &HowToPanel::openUserGuideRequested, this, [this] {
         if (QAction *action = m_actions.value(QStringLiteral("help.user-guide")))
@@ -656,6 +680,8 @@ void MainWindow::showHowTo(const QString &topicId)
     QStringList live;
     for (const QString &id : m_implemented)
         live.append(id);
+    for (auto it = m_panelSites.cbegin(); it != m_panelSites.cend(); ++it)
+        live.append(QStringLiteral("panel:") + it.key());
     m_howToPanel->setLiveActions(live);
     if (!topicId.isEmpty())
         m_howToPanel->showTopic(topicId);

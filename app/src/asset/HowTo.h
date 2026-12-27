@@ -53,8 +53,12 @@ struct HowToTopic
     /** The numbered steps, in order. */
     QStringList steps;
     /** The action the Do It button triggers, or empty when the topic is
-     *  something to read rather than something to run. */
+     *  something to read rather than something to run. `panel:<id>:<label>`
+     *  opens a Studio panel at one of its controls instead (JAN-1032). */
     QString action;
+    /** What the hint bar says when Do It cannot run yet — what to select
+     *  first — or, for a panel, what to do in it. Empty for most topics. */
+    QString prompt;
     QStringList keywords;
     /** At least one per topic, in step order. */
     QVector<HowToShot> shots;
