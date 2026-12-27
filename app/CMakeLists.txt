@@ -631,6 +631,15 @@ target_link_libraries(shootreadout PRIVATE pagedesigner-core)
 qt_add_executable(shoothintline ${CMAKE_SOURCE_DIR}/tools/shoothintline/main.cpp)
 target_link_libraries(shoothintline PRIVATE pagedesigner-core)
 
+# claimsweep — presses every menu command (once per selection state), every
+# How To "Do It" and every rail tool, and measures what each one changed
+# (JAN-1026, JAN-1033). Here for surfacedump's reason: it links
+# `pagedesigner-core`, so what it presses is this build's window. Not in ALL:
+# it is an instrument, run by hand, and a full sweep takes most of an hour.
+qt_add_executable(claimsweep ${CMAKE_SOURCE_DIR}/tools/claimsweep/main.cpp)
+target_link_libraries(claimsweep PRIVATE pagedesigner-core)
+set_target_properties(claimsweep PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # Not ALL: writing four files into docs/ on every build would make every build
 # dirty the tree. `--target guides` regenerates them, and `ctest -R guides`
 # fails when they are stale, which is the same bargain the spec and the icons
