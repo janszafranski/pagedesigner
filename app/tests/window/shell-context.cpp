@@ -345,12 +345,15 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         // button pointed at the Arrange command would be live and silently
         // useless.
         {QStringLiteral("artistic-text"), {QStringLiteral("Convert to Curves")}},
+        // Nine became two with JAN-1034, and not by wiring anything: the seven
+        // were wired all along and want a frame, and the row was only ever
+        // reached here through the Frame Text tool with a shape selected. One
+        // selected frame under the Pointer is now §9.11 with §9.2 appended
+        // (§8.1 rule 4), so the §9.12 step above reaches the row in the state
+        // that makes it real. Previous and Next Frame want a linked chain,
+        // which this case does not build.
         {QStringLiteral("frame-text"),
-         {QStringLiteral("Balance Columns"), QStringLiteral("Columns"),
-          QStringLiteral("Convert to Table"), QStringLiteral("Frame Inset"),
-          QStringLiteral("Gutter"), QStringLiteral("Next Frame"),
-          QStringLiteral("Previous Frame"), QStringLiteral("Rotation"),
-          QStringLiteral("Vertical Alignment")}},
+         {QStringLiteral("Next Frame"), QStringLiteral("Previous Frame")}},
         // 37 of 37 live. Highlight was the one gap — a `swatch` on a row with no
         // swatch handling — and JAN-628 gave the row its swatch arm.
         {QStringLiteral("text-caret-or-range-in-text"), {}},
@@ -915,11 +918,12 @@ void ContextClaimActsRow::aClaimedContextControlIsOneThatCanAct()
 
     // Transform is the same shape spelled through the panel map rather than a
     // member pointer, and it is §9.2's rather than §9.3's — so it is asked for
-    // with one object selected, which is the state that row is shown in.
+    // with one object selected, which is the state that row is shown in. The
+    // object is a text frame, so since JAN-1034 the row is §9.11's with §9.2
+    // appended after it (§8.1 rule 4) — and Transform is still §9.2's.
     w.canvas()->setSelection({second});
     QApplication::processEvents();
-    QCOMPARE(bar->windowTitle(),
-             UiSpec::contextToolbarFor(QStringLiteral("pointer-one-object-selected"))->title);
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("frame-text"))->title);
     auto *transform = bar->findChild<QToolButton *>(QStringLiteral("context:Transform"));
     QVERIFY(transform && transform->isEnabled());
     QVERIFY(!w.contextInertLabels(QStringLiteral("pointer-one-object-selected"))
@@ -1667,9 +1671,10 @@ private Q_SLOTS:
     void theContextToolbarSwapsWithTheSelection();
     void theContextToolbarComesAndGoesWithTheSelection();
     void tickingContextTakesTheBarOffTheSelectionsHands();
+    void oneSelectedTextObjectShowsItsOwnRowWithTheGenericRunAppended();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ContextSwapRow, "shell-context/ContextSwapRow", 370, 4);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ContextSwapRow, "shell-context/ContextSwapRow", 370, 5);
 
 void ContextSwapRow::theContextToolbarSwapsWithTheTool()
 {
@@ -1786,6 +1791,85 @@ void ContextSwapRow::tickingContextTakesTheBarOffTheSelectionsHands()
     // And the tick still closes it.
     tick->trigger();
     QVERIFY(bar->isHidden());
+}
+
+void ContextSwapRow::oneSelectedTextObjectShowsItsOwnRowWithTheGenericRunAppended()
+{
+    // JAN-1034, found on Jan's "6" by JAN-1026: §8.1 rule 4 is "the bar for
+    // that object type shows, with the generic object run (§9.2) appended",
+    // and one selected text object under the Pointer showed §9.2 alone — no
+    // font, size or text colour until the person double-clicked into it.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    QCOMPARE(w.canvas()->tool(), QStringLiteral("pointer"));
+
+    const auto named = [&](const QString &label) {
+        return bar->findChildren<QWidget *>(QStringLiteral("context:%1").arg(label));
+    };
+    const auto liveOnce = [&](const QString &label) {
+        const QList<QWidget *> found = named(label);
+        QVERIFY2(found.size() == 1,
+                 qPrintable(QStringLiteral("%1 is on the bar %2 times").arg(label).arg(found.size())));
+        QVERIFY2(found.first()->isEnabled(), qPrintable(label));
+    };
+
+    // --- artistic text: §9.9, then §9.2 ------------------------------------
+    const QString art = scene.artisticText(QRectF(60, 60, 320, 90), QStringLiteral("6"));
+    QVERIFY(!art.isEmpty());
+    w.canvas()->setSelection({art});
+    QApplication::processEvents();
+    QVERIFY(!w.canvas()->isEditingText());
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("artistic-text"))->title);
+    for (const QString &label :
+         {QStringLiteral("Font"), QStringLiteral("Size"), QStringLiteral("Fill"),
+          QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Width"),
+          QStringLiteral("Height"), QStringLiteral("Rotation"),
+          QStringLiteral("Bring to Front")}) {
+        liveOnce(label);
+        if (QTest::currentTestFailed())
+            return;
+    }
+    // In that order: the type's row first, the generic run after it.
+    const QList<QAction *> actions = bar->actions();
+    const auto indexOf = [&](const QString &label) {
+        for (int i = 0; i < actions.size(); ++i) {
+            QWidget *widget = bar->widgetForAction(actions.at(i));
+            if (widget && widget->objectName() == QStringLiteral("context:%1").arg(label))
+                return i;
+        }
+        return -1;
+    };
+    QVERIFY(indexOf(QStringLiteral("Instant 3D")) < indexOf(QStringLiteral("X")));
+    // Each counted against the row it came from.
+    QVERIFY(!w.contextInertLabels(QStringLiteral("artistic-text")).contains(QStringLiteral("Fill")));
+    QVERIFY(!w.contextInertLabels(QStringLiteral("pointer-one-object-selected"))
+                 .contains(QStringLiteral("X")));
+
+    // --- a text frame: §9.11, then §9.2, with one Rotation and one Text Wrap -
+    const QString frame = p->addTextFrame(QRectF(60, 300, 300, 90));
+    w.canvas()->setSelection({frame});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(), UiSpec::contextToolbarFor(QStringLiteral("frame-text"))->title);
+    for (const QString &label :
+         {QStringLiteral("Columns"), QStringLiteral("Rotation"), QStringLiteral("Text Wrap"),
+          QStringLiteral("X"), QStringLiteral("Width"), QStringLiteral("Bring to Front")}) {
+        liveOnce(label);
+        if (QTest::currentTestFailed())
+            return;
+    }
+
+    // And a shape is still §9.2 on its own.
+    const QString shape = scene.shape(QStringLiteral("rectangle"), QRectF(400, 100, 80, 80));
+    w.canvas()->setSelection({shape});
+    QApplication::processEvents();
+    QCOMPARE(bar->windowTitle(),
+             UiSpec::contextToolbarFor(QStringLiteral("pointer-one-object-selected"))->title);
+    QVERIFY(named(QStringLiteral("Font")).isEmpty());
 }
 
 #include "shell-context.moc"
