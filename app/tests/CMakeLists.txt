@@ -118,6 +118,10 @@ target_compile_definitions(tst_ppack PRIVATE
     PAGEDESIGNER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
 add_dependencies(tst_ppack guidegen)
 
+# JAN-1045: a copy of the cover Jan saved, which tst_pagc opens as he did.
+target_compile_definitions(tst_pagc PRIVATE
+    PAGEDESIGNER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # The window is built out of spec/ui-spec.json, so its test is only meaningful
 # once the generator has produced a current one.
 #

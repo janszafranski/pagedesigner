@@ -3,6 +3,7 @@
 #include "../doc/Publication.h"
 
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
 
 #include <functional>
@@ -23,6 +24,12 @@ class UndoStack;
  *  and the buttons that act on the current one. Per page and not per
  *  publication (`X5` p. 55), so the panel follows the current page.
  *
+ *  Under each layer, its objects and groups, front to back, one row each: "you
+ *  can see objects (and grouped objects) under the layer on which they were
+ *  created … with a click, they can be selected on the page" (`X5` p. 48).
+ *  Without them a page of four objects on one layer showed as one row, which
+ *  is how Jan's cover read as "one merged object on one layer" (JAN-1045).
+ *
  *  The tree is listed front to back, which is the way every layers panel is
  *  read; the model keeps them back to front, which is the order they paint in.
  *  That inversion lives here and nowhere else.
@@ -36,11 +43,15 @@ public:
 
     void setPublication(Doc::Publication *publication, Doc::UndoStack *undo);
     /** The canvas, for "move the selected objects to this layer". */
-    void setCanvas(CanvasView *canvas) { m_canvas = canvas; }
+    void setCanvas(CanvasView *canvas);
 
 private:
     void build();
     void refresh();
+    /** refresh() once the event loop is back, however many changes asked. */
+    void queueRefresh();
+    /** Make the row of the canvas's selection current, without acting on it. */
+    void followSelection();
     /** Run @a body with the panel's own signals suppressed, then rebuild once
      *  the event loop is back in charge.
      *
@@ -60,4 +71,7 @@ private:
     QComboBox *m_moveTo = nullptr;
     QToolButton *m_editAll = nullptr;
     bool m_refreshing = false;
+    bool m_refreshQueued = false;
+    /** Layers the person has folded shut, kept across rebuilds of the tree. */
+    QSet<QString> m_collapsed;
 };

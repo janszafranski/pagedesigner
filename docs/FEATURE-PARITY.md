@@ -468,7 +468,7 @@ arithmetic, `app/src/doc/Snapping.{h,cpp}` the snapping model, and
 - [x] **Master pages**: multiple masters per publication, assign to one page or to many at once
 - [x] **Named** master pages, and swap-out / add-additional master across several pages in one operation (X9 new feature)
 - [x] Master page objects editable only on the master; promote repeated page objects to a master
-- [x] **Layers** per page: create, reorder, lock, hide, move objects between layers
+- [x] **Layers** per page: create, reorder, lock, hide, move objects between layers; each object and group listed under its layer, front to back, and selected on the page with a click (X5 p. 48; JAN-1045)
 - [x] Guides: ruler guides, sticky guides (snapped objects follow the guide), dynamic guides
 - [x] Ruler guides viewable independently of margin, row/column and bleed guides (X9 new feature)
 - [x] **Clean Design**: one button that hides the margins and all the guides together, and brings back the ones that were showing

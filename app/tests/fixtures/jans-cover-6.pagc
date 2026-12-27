@@ -1,0 +1,554 @@
+{
+    "app": "just a... PAGEdesigner",
+    "format": {
+        "name": "pagc",
+        "version": 4
+    },
+    "publication": {
+        "currentLayer": "074a9334",
+        "currentPage": 0,
+        "events": {
+            "events": [
+            ],
+            "types": [
+                {
+                    "colour": {
+                        "c": 0.85,
+                        "k": 0.05,
+                        "m": 0.45,
+                        "space": "cmyk",
+                        "y": 0
+                    },
+                    "name": "Business",
+                    "visible": true
+                },
+                {
+                    "colour": {
+                        "c": 0,
+                        "k": 0,
+                        "m": 0.7,
+                        "space": "cmyk",
+                        "y": 0.85
+                    },
+                    "name": "Personal",
+                    "visible": true
+                },
+                {
+                    "colour": {
+                        "c": 0.65,
+                        "k": 0.1,
+                        "m": 0.05,
+                        "space": "cmyk",
+                        "y": 0.8
+                    },
+                    "name": "World",
+                    "visible": true
+                },
+                {
+                    "colour": {
+                        "c": 0.1,
+                        "k": 0.1,
+                        "m": 0.85,
+                        "space": "cmyk",
+                        "y": 0.3
+                    },
+                    "holidays": true,
+                    "name": "Public Holidays",
+                    "region": "GB",
+                    "visible": false
+                }
+            ]
+        },
+        "masters": [
+            {
+                "id": "55c13ae8",
+                "name": "Master A",
+                "objects": [
+                ]
+            }
+        ],
+        "name": "Untitled Publication",
+        "page": {
+            "baselineSpacing": 16.799999999999997,
+            "baselineStart": 42.51968503937008,
+            "bleed": 8.503937007874017,
+            "facingPages": false,
+            "gridSpacing": 14.173228346456694,
+            "height": 841.8897637795277,
+            "imposition": {
+                "kind": "regular",
+                "mode": "none",
+                "stock": "a4"
+            },
+            "margins": {
+                "bottom": 42.51968503937008,
+                "left": 42.51968503937008,
+                "right": 42.51968503937008,
+                "top": 42.51968503937008
+            },
+            "width": 595.2755905511812
+        },
+        "pages": [
+            {
+                "id": "18d6efb1",
+                "layers": [
+                    {
+                        "id": "074a9334",
+                        "name": "Layer 1"
+                    }
+                ],
+                "master": "55c13ae8",
+                "objects": [
+                    {
+                        "fill": {
+                            "colour": {
+                                "b": 0.942443,
+                                "g": 0.948196,
+                                "r": 1,
+                                "space": "rgb"
+                            },
+                            "type": "solid"
+                        },
+                        "h": 5464.499999999999,
+                        "id": "a8faf0c9",
+                        "layer": "074a9334",
+                        "story": "e74d6009",
+                        "style": {
+                            "align": "left",
+                            "colour": {
+                                "k": 0.85,
+                                "space": "grey"
+                            },
+                            "family": "Noto Sans",
+                            "inset": 0,
+                            "lineHeight": 1.4,
+                            "size": 1664.8353521503634
+                        },
+                        "type": "artistic",
+                        "w": 3690,
+                        "x": -304.6110802866285,
+                        "y": -348.5551181102361
+                    },
+                    {
+                        "fill": {
+                            "colour": {
+                                "b": 0,
+                                "g": 0.177935,
+                                "r": 0.762585,
+                                "space": "rgb"
+                            },
+                            "type": "solid"
+                        },
+                        "h": 142.29326281741044,
+                        "id": "81ed33d5",
+                        "layer": "074a9334",
+                        "picture": {
+                            "alignment": 132,
+                            "fileModified": 1798201321,
+                            "fileSize": 44163,
+                            "fit": "scale-to-maximum",
+                            "link": "linked",
+                            "pixelHeight": 320,
+                            "pixelWidth": 1200
+                        },
+                        "source": "/home/jan/.local/share/pagedesigner/banner.png",
+                        "type": "picture",
+                        "w": 1299.8500749625186,
+                        "x": 24.39941446599537,
+                        "y": 521.5301797919935
+                    },
+                    {
+                        "fill": {
+                            "colour": {
+                                "b": 0,
+                                "g": 0.177935,
+                                "r": 0.762585,
+                                "space": "rgb"
+                            },
+                            "type": "solid"
+                        },
+                        "h": 170.65937503689102,
+                        "id": "7f67712b",
+                        "layer": "074a9334",
+                        "picture": {
+                            "alignment": 132,
+                            "fileModified": 1798201321,
+                            "fileSize": 44163,
+                            "fit": "scale-to-maximum",
+                            "link": "linked",
+                            "pixelHeight": 320,
+                            "pixelWidth": 1200
+                        },
+                        "source": "/home/jan/.local/share/pagedesigner/banner.png",
+                        "type": "picture",
+                        "w": 624.0268448452933,
+                        "x": -27.578757865161435,
+                        "y": 521.5301797919935
+                    },
+                    {
+                        "fill": {
+                            "colour": {
+                                "b": 0.899275,
+                                "g": 0.922774,
+                                "r": 1,
+                                "space": "rgb"
+                            },
+                            "type": "solid"
+                        },
+                        "h": 199.02548725637172,
+                        "id": "24a38830",
+                        "layer": "074a9334",
+                        "line": {
+                            "fill": {
+                                "colour": {
+                                    "b": 0.14902,
+                                    "g": 0.12549,
+                                    "r": 0.105882,
+                                    "space": "rgb"
+                                },
+                                "type": "solid"
+                            },
+                            "width": 0.5
+                        },
+                        "shape": "rectangle",
+                        "shapeParameters": [
+                            0
+                        ],
+                        "type": "shape",
+                        "w": 485.7571214392801,
+                        "x": 654.0845718872845,
+                        "y": 493.1640675725128
+                    }
+                ],
+                "title": "Page 1"
+            }
+        ],
+        "palette": {
+            "id": "publication",
+            "inks": [
+                {
+                    "alternate": {
+                        "b": 0.156863,
+                        "g": 0.141176,
+                        "r": 0.141176,
+                        "space": "rgb"
+                    },
+                    "name": "Spot 242428"
+                }
+            ],
+            "name": "Publication Palette",
+            "swatches": [
+                {
+                    "colour": {
+                        "ink": "Spot 242428",
+                        "space": "spot"
+                    },
+                    "global": true,
+                    "name": "Spot 242428"
+                }
+            ]
+        },
+        "scale": 1,
+        "stories": [
+            {
+                "frames": [
+                    "a8faf0c9"
+                ],
+                "id": "e74d6009",
+                "paragraphs": [
+                    {
+                        "runs": [
+                            {
+                                "format": {
+                                    "family": "Boulevard Outline SF",
+                                    "size": 1321.9600595229167
+                                },
+                                "n": 1
+                            }
+                        ],
+                        "text": "6"
+                    }
+                ]
+            }
+        ],
+        "textStyles": {
+            "base": {
+                "colour": {
+                    "k": 0.85,
+                    "space": "grey"
+                },
+                "family": "Noto Sans",
+                "gposKerning": true,
+                "language": "en_GB",
+                "size": 12
+            },
+            "baseParagraph": {
+                "align": "left",
+                "lineSpacing": 1,
+                "lineSpacingMode": "multiple"
+            },
+            "styles": [
+                {
+                    "builtIn": true,
+                    "character": {
+                        "colour": {
+                            "k": 0.85,
+                            "space": "grey"
+                        },
+                        "family": "Noto Serif",
+                        "size": 11
+                    },
+                    "kind": "paragraph",
+                    "name": "Normal",
+                    "paragraph": {
+                        "align": "left",
+                        "hyphenate": false,
+                        "lineSpacing": 1.2,
+                        "lineSpacingMode": "multiple"
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "bold": true,
+                        "colour": {
+                            "b": 0.188235,
+                            "g": 0.164706,
+                            "r": 0.121569,
+                            "space": "rgb"
+                        },
+                        "family": "Noto Sans",
+                        "size": 27
+                    },
+                    "kind": "paragraph",
+                    "name": "Title",
+                    "next": "Body",
+                    "paragraph": {
+                        "keepWithNext": true,
+                        "spaceAfter": 8
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "bold": true,
+                        "family": "Noto Sans",
+                        "size": 19.5
+                    },
+                    "kind": "paragraph",
+                    "name": "Heading 1",
+                    "next": "Body",
+                    "paragraph": {
+                        "keepWithNext": true,
+                        "spaceAfter": 6,
+                        "spaceBefore": 14,
+                        "suppressSpaceSameStyle": true
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "bold": true,
+                        "family": "Noto Sans",
+                        "size": 15
+                    },
+                    "kind": "paragraph",
+                    "name": "Heading 2",
+                    "next": "Body",
+                    "paragraph": {
+                        "keepWithNext": true,
+                        "spaceAfter": 5,
+                        "spaceBefore": 12,
+                        "suppressSpaceSameStyle": true
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "bold": true,
+                        "family": "Noto Sans",
+                        "size": 12
+                    },
+                    "kind": "paragraph",
+                    "name": "Heading 3",
+                    "next": "Body",
+                    "paragraph": {
+                        "keepWithNext": true,
+                        "spaceAfter": 4,
+                        "spaceBefore": 10,
+                        "suppressSpaceSameStyle": true
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "colour": {
+                            "b": 0.168627,
+                            "g": 0.168627,
+                            "r": 0.168627,
+                            "space": "rgb"
+                        },
+                        "size": 10.5
+                    },
+                    "kind": "paragraph",
+                    "name": "Body",
+                    "next": "Body",
+                    "paragraph": {
+                        "hyphenate": true,
+                        "orphanLines": 2,
+                        "spaceAfter": 6,
+                        "widowLines": 2
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "colour": {
+                            "b": 0.443137,
+                            "g": 0.415686,
+                            "r": 0.364706,
+                            "space": "rgb"
+                        },
+                        "italic": true,
+                        "size": 8.25
+                    },
+                    "kind": "paragraph",
+                    "name": "Caption",
+                    "next": "Body",
+                    "paragraph": {
+                        "spaceAfter": 4
+                    }
+                },
+                {
+                    "basedOn": "Body",
+                    "builtIn": true,
+                    "kind": "paragraph",
+                    "name": "Bulleted List",
+                    "next": "Bulleted List",
+                    "paragraph": {
+                        "list": {
+                            "levels": [
+                                {
+                                    "bullet": "•",
+                                    "kind": "bullet",
+                                    "suffix": "",
+                                    "textIndent": 18
+                                },
+                                {
+                                    "bullet": "◦",
+                                    "kind": "bullet",
+                                    "markerIndent": 18,
+                                    "suffix": "",
+                                    "textIndent": 36
+                                },
+                                {
+                                    "bullet": "▪",
+                                    "kind": "bullet",
+                                    "markerIndent": 36,
+                                    "suffix": "",
+                                    "textIndent": 54
+                                }
+                            ],
+                            "name": "Bullets"
+                        },
+                        "spaceAfter": 3
+                    }
+                },
+                {
+                    "basedOn": "Body",
+                    "builtIn": true,
+                    "kind": "paragraph",
+                    "name": "Numbered List",
+                    "next": "Numbered List",
+                    "paragraph": {
+                        "list": {
+                            "levels": [
+                                {
+                                    "format": "arabic",
+                                    "kind": "number",
+                                    "textIndent": 18
+                                },
+                                {
+                                    "format": "alpha-lower",
+                                    "kind": "number",
+                                    "markerIndent": 18,
+                                    "textIndent": 36
+                                },
+                                {
+                                    "format": "roman-lower",
+                                    "kind": "number",
+                                    "markerIndent": 36,
+                                    "textIndent": 54
+                                }
+                            ],
+                            "name": "Numbers"
+                        },
+                        "spaceAfter": 3
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "size": 8.5
+                    },
+                    "kind": "paragraph",
+                    "name": "Footnote Text",
+                    "next": "Footnote Text",
+                    "paragraph": {
+                        "hyphenate": true,
+                        "orphanLines": 1,
+                        "spaceAfter": 0,
+                        "widowLines": 1
+                    }
+                },
+                {
+                    "basedOn": "Normal",
+                    "builtIn": true,
+                    "character": {
+                        "size": 9
+                    },
+                    "kind": "paragraph",
+                    "name": "Endnote Text",
+                    "next": "Endnote Text",
+                    "paragraph": {
+                        "hyphenate": true,
+                        "spaceAfter": 3
+                    }
+                },
+                {
+                    "builtIn": true,
+                    "character": {
+                        "italic": true
+                    },
+                    "kind": "character",
+                    "name": "Emphasis"
+                },
+                {
+                    "builtIn": true,
+                    "character": {
+                        "bold": true
+                    },
+                    "kind": "character",
+                    "name": "Strong"
+                },
+                {
+                    "builtIn": true,
+                    "character": {
+                        "family": "Noto Sans Mono",
+                        "gposKerning": false
+                    },
+                    "kind": "character",
+                    "name": "Monospace"
+                }
+            ]
+        },
+        "unit": "mm"
+    }
+}

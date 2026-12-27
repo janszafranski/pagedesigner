@@ -238,9 +238,89 @@ class LayersPanelRow : public WindowTest
 
 private Q_SLOTS:
     void theLayersPanelShowsLocksAndReordersLayers();
+    void theLayersPanelListsEachObjectUnderItsLayer();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(LayersPanelRow, "pages/LayersPanelRow", 620, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(LayersPanelRow, "pages/LayersPanelRow", 620, 2);
+
+void LayersPanelRow::theLayersPanelListsEachObjectUnderItsLayer()
+{
+    // JAN-1045: Jan's cover — a "6", a banner, a second picture and a
+    // rectangle on one layer — showed in this panel as one row, "Layer 1",
+    // and read as "one merged object on one layer". X5 p. 48: objects and
+    // groups show under their layer, and a click selects one on the page.
+    const QString fixture =
+        QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/tests/fixtures/jans-cover-6.pagc");
+    const QString copy = m_dir.filePath(QStringLiteral("cover.pagc"));
+    QVERIFY(QFile::copy(fixture, copy));
+
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.openFile(copy));
+    QApplication::processEvents();
+
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
+    QVERIFY(tree);
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QTreeWidgetItem *layer = tree->topLevelItem(0);
+    QCOMPARE(layer->text(0), QStringLiteral("Layer 1"));
+    QVERIFY(layer->isExpanded());
+
+    // Four rows, front to back: the rectangle Smart Shape on top, then the
+    // two pictures, then the 6 at the back — each named so it can be told
+    // apart.
+    const QVector<Doc::PageObject> objs = w.publication()->objects();
+    QCOMPARE(layer->childCount(), 4);
+    for (int row = 0; row < 4; ++row)
+        QCOMPARE(layer->child(row)->data(0, Qt::UserRole).toString(), objs.at(3 - row).id);
+    QCOMPARE(layer->child(0)->text(0), QStringLiteral("Smart shape"));
+    QCOMPARE(layer->child(1)->text(0), QStringLiteral("Picture \u2014 banner.png"));
+    QCOMPARE(layer->child(3)->text(0), QStringLiteral("Artistic text \u2014 6"));
+
+    // A click on a row selects that object on the page, and only that one.
+    for (int row = 0; row < 4; ++row) {
+        QTreeWidgetItem *item = tree->topLevelItem(0)->child(row);
+        const QRect at = tree->visualItemRect(item);
+        QVERIFY(!at.isEmpty());
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier, at.center());
+        QApplication::processEvents();
+        QCOMPARE(w.canvas()->selection(), QStringList{objs.at(3 - row).id});
+    }
+    // ...and the layer is still the one new objects go onto.
+    QCOMPARE(w.publication()->currentLayer(), layer->data(0, Qt::UserRole).toString());
+
+    // Selecting on the canvas follows into the panel.
+    w.canvas()->setSelection({objs.at(1).id});
+    QApplication::processEvents();
+    QCOMPARE(tree->currentItem()->data(0, Qt::UserRole).toString(), objs.at(1).id);
+
+    // A group is one row with its members under it, and a click on it
+    // selects the whole group.
+    QVERIFY(!w.publication()->groupObjects({objs.at(1).id, objs.at(2).id}).isEmpty());
+    QApplication::processEvents();
+    layer = tree->topLevelItem(0);
+    QCOMPARE(layer->childCount(), 3);
+    QTreeWidgetItem *group = nullptr;
+    for (int row = 0; row < layer->childCount(); ++row) {
+        if (layer->child(row)->childCount() == 2)
+            group = layer->child(row);
+    }
+    QVERIFY(group);
+    w.canvas()->clearSelection();
+    tree->setCurrentItem(group);
+    QApplication::processEvents();
+    QStringList selected = w.canvas()->selection();
+    selected.sort();
+    QStringList members{objs.at(1).id, objs.at(2).id};
+    members.sort();
+    QCOMPARE(selected, members);
+
+    // Layer rows still own the toggles; object rows have none.
+    QCOMPARE(layer->checkState(1), Qt::Checked);
+    QVERIFY(!layer->child(0)->data(1, Qt::CheckStateRole).isValid());
+}
 
 void LayersPanelRow::theLayersPanelShowsLocksAndReordersLayers()
 {

@@ -2942,9 +2942,82 @@ private Q_SLOTS:
     void artisticTextTakesAFillTransparencyAndEffects();
     void artisticTextIsClickedOnItsLettersNotItsBox();
     void aSideHandleScalesTheBoxWithTheType();
+    void jansCoverReopensAsSeparatelySelectableObjects();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 4);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 5);
+
+void ArtisticTextRow::jansCoverReopensAsSeparatelySelectableObjects()
+{
+    // JAN-1045: Jan saved a cover — a 1322pt outline "6", a banner picture,
+    // a second picture and a rectangle — and on reopening it behaved as one
+    // lump. The file holds them as four objects; this opens a copy of it in
+    // the real window and clicks each one with the Pointer. Each click must
+    // select that object and nothing else.
+    const QString fixture =
+        QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/tests/fixtures/jans-cover-6.pagc");
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString copy = dir.filePath(QStringLiteral("cover.pagc"));
+    QVERIFY(QFile::copy(fixture, copy));
+
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY(w.openFile(copy));
+    QApplication::processEvents();
+
+    Doc::Publication *p = w.publication();
+    const QVector<PageObject> objs = p->objects();
+    QCOMPARE(objs.size(), 4);
+    const QString six = objs.at(0).id;
+    const QString banner = objs.at(1).id;
+    const QString second = objs.at(2).id;
+    const QString rectangle = objs.at(3).id;
+
+    // Everything but the 6's oversized box in view at once.
+    w.canvas()->zoomToRect(QRectF(-60, 0, 1220, 841));
+    QApplication::processEvents();
+
+    // A point on the 6's ink that no object above it covers.
+    const Text::FrameResult *laid = p->layoutFor(objs.at(0).storyId).frame(six);
+    QVERIFY(laid && !laid->lines.isEmpty());
+    const QPainterPath letters = Text::glyphOutline(laid->lines.first());
+    QPointF onTheSix;
+    for (double y = 60; y < 500 && onTheSix.isNull(); y += 4) {
+        for (double x = 0; x < 590; x += 2) {
+            if (letters.contains(QPointF(x, y))) {
+                onTheSix = QPointF(x + 1, y);
+                break;
+            }
+        }
+    }
+    QVERIFY(!onTheSix.isNull());
+
+    const struct {
+        QPointF at;
+        QString id;
+        const char *what;
+    } clicks[] = {
+        {onTheSix, six, "the 6"},
+        {QPointF(625, 590), banner, "the banner, right of the second picture"},
+        {QPointF(300, 590), second, "the second picture"},
+        {QPointF(900, 600), rectangle, "the rectangle"},
+    };
+    w.setTool(QStringLiteral("pointer"));
+    for (const auto &c : clicks) {
+        w.canvas()->setSelection({});
+        const QPoint at = w.canvas()->toViewport(c.at).toPoint();
+        QVERIFY2(w.canvas()->viewport()->rect().contains(at), c.what);
+        QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QApplication::processEvents();
+        QVERIFY2(w.canvas()->selection() == QStringList{c.id},
+                 qPrintable(QStringLiteral("clicking %1 selected [%2]")
+                                .arg(QLatin1String(c.what),
+                                     w.canvas()->selection().join(QLatin1Char(',')))));
+    }
+}
 
 void ArtisticTextRow::artisticTextIsClickedOnItsLettersNotItsBox()
 {
