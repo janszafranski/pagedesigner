@@ -341,6 +341,12 @@ bool ColourPanelBase::applyColour(const Ink::Colour &colour)
         });
     }
 
+    // Marching ants on a picture: the colour goes onto the pixels inside
+    // them, which is what a colour picked with part of a photograph selected
+    // means (JAN-1047).
+    if (s_target == Target::Fill && m_canvas && m_canvas->hasPixelSelection())
+        return m_canvas->fillPixelSelection(colour);
+
     const QStringList ids = selection();
     if (ids.isEmpty())
         return false;

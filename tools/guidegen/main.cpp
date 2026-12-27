@@ -403,6 +403,16 @@ void theWindow(Guide &g)
         "The colours, Tolerance and Contiguous are on the Fill bar. The <b>Menu</b> "
         "key still opens the menu."));
     g.prose(QStringLiteral(
+        "The <b>Lasso</b> and <b>Rectangle Select</b>, on the Pointer's flyout, select "
+        "part of a picture when the drag starts on one: marching ants stay round it "
+        "until you press <b>Esc</b>, choose Edit ▸ Deselect All or click away. Fill, "
+        "Delete, Cut, Copy and a colour from the Colour or Swatches panel then change "
+        "only what is inside them, and Paste puts copied pixels back where they came "
+        "from as a picture of their own. <b>Shift</b> adds to the selection, <b>Alt</b> "
+        "or <b>Ctrl</b> takes away, and both together keep only the overlap. Edit ▸ "
+        "Select All and Invert Selection work on the ants while they are there. A drag "
+        "that starts anywhere else selects the objects inside it."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

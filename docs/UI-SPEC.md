@@ -212,7 +212,7 @@ Read the Contents column as a `·`-separated sequence. `—` is a separator.
 | Menu | Contents |
 | --- | --- |
 | **File** | New… `[Ctrl+N]` · New from Template… · Theme Colours… · Open… `[Ctrl+O]` · Open Recent ▸ · Startup Assistant… · — · Close `[Ctrl+W]` · Save `[Ctrl+S]` · Save As… `[Ctrl+Shift+S]` · Save as Template… · Import Templates… · — · Publication Setup… `[Ctrl+Shift+P]` · Layout Guides… · — · Import ▸ (Text File…, Picture…, PDF…, PagePlus Publication…, From Canva…) · Export ▸ (PDF… `[Ctrl+E]`, eBook…, Picture…, EPS…, For Canva…) · Collect for Output… · — · Preflight Check… `[Ctrl+F9]` · Print/PDF Preview `[Ctrl+Alt+P]` · Print… `[Ctrl+P]` · — · Send by Email… · Publish ▸ (Publish to Social Media…, Open Social Scheduler) · Properties… · — · Exit `[Ctrl+Q]` |
-| **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit in PAINTcanvas… · Edit Story… `[Ctrl+Shift+W]` |
+| **Edit** | Undo `[Ctrl+Z]` · Redo `[Ctrl+Y]` · Undo History… · — · Cut `[Ctrl+X]` · Copy `[Ctrl+C]` · Paste `[Ctrl+V]` · Paste Special… `[Ctrl+Shift+V]` · Paste Format `[Ctrl+Alt+V]` · Delete `[Del]` · — · Duplicate `[Ctrl+D]` · Replicate… `[Ctrl+Shift+D]` · — · Select All `[Ctrl+A]` · Deselect All `[Ctrl+Shift+A]` · Invert Selection · Select ▸ (Objects on Page, Objects on Layer, Within Group, Next Object `[Tab]`, Previous Object `[Shift+Tab]`) · — · Find and Replace… `[Ctrl+H]` · Find Next `[F3]` · — · Edit in Cutout… · Edit in Photo Filters… · Edit in PAINTcanvas… · Edit Story… `[Ctrl+Shift+W]` |
 | **View** | Zoom In `[Ctrl+=]` · Zoom Out `[Ctrl+-]` · Actual Size `[Ctrl+1]` · Fit Page `[Ctrl+0]` · Fit Page Width `[Ctrl+2]` · Fit Spread `[Ctrl+3]` · Zoom Selection `[Ctrl+4]` · Previous Zoom `[Ctrl+5]` · — · Facing Pages · Booklet View · Multi-page View ▸ (1 × 2, 2 × 2, 2 × 3, 3 × 3, Custom…) · — · Rulers `[Ctrl+R]` · Ruler Guides · Margin Guides · Row and Column Guides · Bleed Guides · Clean Design · Dot Grid `[Ctrl+']` · Baseline Grid `[Ctrl+Shift+']` · — · Snapping `[Ctrl+;]` · Snap To ▸ (Grid, Guides, Margins, Objects, Dynamic Guides) · — · Crosshair · Frame Edges · Text Flow Indicators · Formatting Marks `[Ctrl+Shift+8]` · Master Page Objects · — · Toolbars ▸ (Standard, Attributes, Arrange, Tools, Publications, Context) · Studio ▸ · Hint Bar · Status Bar · — · Full Screen `[F11]` · Workspace ▸ (Default, Typography, Layout, Save Layout…, Manage Layouts…) |
 | **Insert** | Page… `[Ctrl+Shift+N]` · Master Page… · Headers and Footers… · — · Picture ▸ (From File… `[Ctrl+Shift+I]`, From Library…, Create with AI…, Empty Picture Frame, From Scanner…) · Place PDF… · — · Text File… `[Ctrl+T]` · Placeholder Text `[F5]` · — · Table… `[Ctrl+Shift+T]` · Chart… · Calendar… · QR Code… · — · Asset… · Gallery Item… · — · Page Number · Page Count · Date and Time… · User Detail ▸ · Variable ▸ · Special Character ▸ (Em Dash, En Dash, Non-breaking Space, Non-breaking Hyphen, Optional Hyphen, Em Space, En Space, Thin Space) · Symbol… · — · Column Break `[Ctrl+Return]` · Frame Break `[Alt+Return]` · Page Break `[Ctrl+Shift+Return]` · — · Footnote… `[Ctrl+Alt+F]` · Endnote… · Footnote and Endnote Options… · — · Cross-reference… · Anchor… · Hyperlink… `[Ctrl+K]` · — · Table of Contents… · Index… · Mail and Photo Merge Field ▸ |
 | **Format** | Character… `[Ctrl+Alt+C]` · Paragraph… `[Ctrl+Alt+M]` · Bullets and Numbering… · Tabs… · — · Text Styles ▸ · Text Style Palette… · Clear Formatting · Reapply Style · — · Bold `[Ctrl+B]` · Italic `[Ctrl+I]` · Underline `[Ctrl+U]` · Strikethrough · Case ▸ (Sentence, lower, UPPER, Title, tOGGLE, Small Caps) · Superscript `[Ctrl+Shift+=]` · Subscript `[Ctrl+Shift+-]` · OpenType Features ▸ · — · Align Left `[Ctrl+Shift+L]` · Align Centre `[Ctrl+Shift+E]` · Align Right `[Ctrl+Shift+R]` · Justify `[Ctrl+Shift+J]` · — · Line and Border… · Fill… · Transparency… · Filter Effects… · Instant 3D… · — · Object Style ▸ (Apply, Save as Style…, Clear) · Format Painter `[Ctrl+Shift+F]` · — · Colour Schemes… · Replace Colour… · — · Page Number Format… |
@@ -450,7 +450,7 @@ member becomes what a plain click activates (x5. 202).
 
 | # | Tool | Flyout members | Key |
 | --- | --- | --- | --- |
-| 1 | **Pointer** ▸ | Pointer · Lasso · Rotate | `P` |
+| 1 | **Pointer** ▸ | Pointer · Lasso · Rectangle Select · Rotate | `P` |
 | 2 | Pan | — | `H` |
 | 3 | Zoom | — | `Z` |
 | 4 | Guide | — | `G` |
@@ -700,11 +700,11 @@ bounding box and the **mixed** state per field (tokens §6).
 
 ### 9.4 Lasso
 
-`Icons: sel`. Freehand marquee selection (x5. 65).
+`Icons: sel`. Freehand marquee selection (x5. 65). Also the bar of the Rectangle Select tool, which is the same tool with a box instead of a loop (JAN-1047). A drag that starts on a picture leaves marching ants on its pixels, which Fill, Delete, Cut, Copy and the colour panels then keep inside; a drag that starts anywhere else selects objects. Shift adds, Alt or Ctrl subtracts, Shift with Alt intersects; Esc, Deselect All or a click away clears the ants.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Selection Mode | `radio` ×3 | A | Replace, Add, Subtract | Replace | `mode-select-replace`, `mode-select-add`, `mode-select-subtract` |
+| 1 | Selection Mode | `radio` ×4 | A | Replace, Add, Subtract, Intersect | Replace | `mode-select-replace`, `mode-select-add`, `mode-select-subtract`, `mode-select-intersect` |
 | 2 | Enclose Entirely | `tgl` | A | | on | off selects anything the loop touches |
 | 3 | Cross Layers | `tgl` | A | | off | otherwise the current layer only |
 | 4 | Include Locked | `tgl` | A | | off | |
@@ -2327,7 +2327,8 @@ Per-tool idle hints:
 | Tool | Hint |
 | --- | --- |
 | Pointer | Click to select. Drag a handle to resize; Shift keeps proportions. |
-| Lasso | Drag a loop around the objects to select. |
+| Lasso | Drag a loop over a picture to select part of it, or round objects to select them. |
+| Rectangle Select | Drag a box over a picture to select part of it, or across objects to select them. |
 | Rotate | Drag to rotate. Drag the centre crosshair to move the pivot. |
 | Pan | Drag to scroll the page. |
 | Zoom | Click to zoom in, Shift-click out, or drag a region. |

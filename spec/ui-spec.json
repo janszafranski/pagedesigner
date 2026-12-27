@@ -564,6 +564,12 @@
           "shortcut": "Ctrl+Shift+A"
         },
         {
+          "kind": "item",
+          "label": "Invert Selection",
+          "id": "invert-selection",
+          "shortcut": null
+        },
+        {
           "kind": "submenu",
           "label": "Select",
           "id": "select",
@@ -3170,6 +3176,11 @@
           "icon": "tool-lasso"
         },
         {
+          "label": "Rectangle Select",
+          "id": "rectangle-select",
+          "icon": "tool-rectangle-select"
+        },
+        {
           "label": "Rotate",
           "id": "rotate",
           "icon": "tool-rotate"
@@ -4473,24 +4484,25 @@
       "id": "lasso",
       "iconPrefix": "sel",
       "extendsPrevious": false,
-      "intro": "`Icons: sel`. Freehand marquee selection (x5. 65).",
+      "intro": "`Icons: sel`. Freehand marquee selection (x5. 65). Also the bar of the Rectangle Select tool, which is the same tool with a box instead of a loop (JAN-1047). A drag that starts on a picture leaves marching ants on its pixels, which Fill, Delete, Cut, Copy and the colour panels then keep inside; a drag that starts anywhere else selects objects. Shift adds, Alt or Ctrl subtracts, Shift with Alt intersects; Esc, Deselect All or a click away clears the ants.",
       "controls": [
         {
           "kind": "control",
           "n": 1,
           "label": "Selection Mode",
           "type": "radio",
-          "count": 3,
+          "count": 4,
           "zone": "A",
-          "values": "Replace, Add, Subtract",
+          "values": "Replace, Add, Subtract, Intersect",
           "default": "Replace",
-          "notes": "`mode-select-replace`, `mode-select-add`, `mode-select-subtract`",
+          "notes": "`mode-select-replace`, `mode-select-add`, `mode-select-subtract`, `mode-select-intersect`",
           "selectionOnly": true,
           "subSelectionOnly": true,
           "icons": [
             "mode-select-replace",
             "mode-select-add",
-            "mode-select-subtract"
+            "mode-select-subtract",
+            "mode-select-intersect"
           ]
         },
         {
@@ -13036,7 +13048,12 @@
     {
       "tool": "Lasso",
       "id": "lasso",
-      "hint": "Drag a loop around the objects to select."
+      "hint": "Drag a loop over a picture to select part of it, or round objects to select them."
+    },
+    {
+      "tool": "Rectangle Select",
+      "id": "rectangle-select",
+      "hint": "Drag a box over a picture to select part of it, or across objects to select them."
     },
     {
       "tool": "Rotate",
@@ -13481,10 +13498,10 @@
     }
   ],
   "counts": {
-    "menuItems": 304,
+    "menuItems": 305,
     "contextToolbars": 35,
     "contextControls": 438,
     "toolsRailSlots": 19,
-    "iconsNamed": 412
+    "iconsNamed": 414
   }
 }

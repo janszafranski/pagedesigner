@@ -1,0 +1,523 @@
+// The Lasso and the Rectangle Select tool, and the pixel selection they leave
+// on a picture (JAN-1047). The same class as CanvasView.cpp, split where the
+// subject changes, as CanvasTools.cpp and CanvasColour.cpp are.
+//
+// One gesture, two meanings, decided by where the drag starts — which is the
+// only thing a person has already said by the time the button goes down:
+//
+//   - **On a picture**, the area dragged out becomes a selection of that
+//     picture's pixels: marching ants that stay after the release, until Esc,
+//     Deselect All or a click away. Fill, Delete, Cut, Copy and a colour from
+//     the Colour or Swatches panel then change only what is inside them. That
+//     is Pinta's model (`Pinta.Core/Classes/Document/DocumentSelection.cs`:
+//     one selection path per document, combined by mode; `Pinta.Tools/Tools/
+//     SelectTool.cs` for the press/drag/release and the modifiers) and Krita's
+//     (`libs/ui/tool/kis_selection_tool_helper.cpp`, the four actions
+//     Replace / Add / Subtract / Intersect). Read, not copied: this tree has no
+//     licence file, so it is reimplemented.
+//   - **Anywhere else**, it selects the objects it reaches — Inkscape's
+//     rubberband (`src/ui/tools/select-tool.cpp`, touch vs. enclose) — so
+//     several can be moved or coloured together.
+//
+// The selection is kept in the picture's own frame, not in page points, so it
+// travels with the picture when the picture is moved, and it is clipped to the
+// part of the frame the picture is drawn in.
+
+#include "CanvasView.h"
+#include "../Tokens.h"
+#include "../doc/UndoStack.h"
+#include "../pic/ImageStore.h"
+#include "../pic/Picture.h"
+
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+
+using Doc::PageObject;
+
+namespace {
+
+QColor token(const char *name, const QColor &fallback)
+{
+    const QColor c = Tokens::colour(QLatin1String(name));
+    return c.isValid() ? c : fallback;
+}
+
+bool isSelectionTool(const QString &tool)
+{
+    return tool == QLatin1String("lasso") || tool == QLatin1String("rectangle-select");
+}
+
+/** The part of @a object's frame its picture is drawn in, in frame points. */
+QPainterPath visibleInFrame(const Doc::Publication *publication, const PageObject &object)
+{
+    const QRectF frame(QPointF(0, 0), object.box.normalized().size());
+    const QSizeF natural = Doc::pictureNaturalSize(publication, object);
+    const QRectF content = natural.isEmpty()
+        ? frame
+        : Pic::contentRect(frame, natural, object.picture).intersected(frame);
+    QPainterPath path;
+    if (!content.isEmpty())
+        path.addRect(content);
+    return path;
+}
+
+} // namespace
+
+const char *CanvasView::pixelsMime()
+{
+    return "application/x-pagedesigner-pixels";
+}
+
+QTransform CanvasView::frameToPage(const PageObject &object)
+{
+    const QRectF box = object.box.normalized();
+    return QTransform::fromTranslate(box.left(), box.top()) * object.transform();
+}
+
+CanvasView::PicturePixels CanvasView::picturePixels(const PageObject &object) const
+{
+    PicturePixels out;
+    if (!m_publication || object.type != Doc::ObjectType::Picture)
+        return out;
+    // The picture as placed, before its filters, cutout and straightening:
+    // those are settings applied on top, and they apply to the edited picture
+    // as they did to the old one.
+    const Pic::Bits bits = Doc::pictureBits(m_publication, object);
+    if (bits.image.isNull())
+        return out;
+    const QImage &image = bits.image;
+
+    // Page → frame → where the picture is drawn in the frame → its pixels,
+    // the renderer's own chain (Render.cpp, the Picture case) run backwards.
+    const QRectF box = object.box.normalized();
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, object);
+    const QRectF content =
+        Pic::contentRect(QRectF(QPointF(0, 0), box.size()), natural, object.picture);
+    if (content.isEmpty())
+        return out;
+    // Straightening turns the picture inside a bigger, turned image
+    // (Pic::Store::processed); the point is turned back the other way.
+    QSizeF drawn = image.size();
+    QTransform turn;
+    if (!qFuzzyIsNull(object.picture.straighten)) {
+        turn.rotate(object.picture.straighten);
+        drawn = turn.mapRect(QRectF(QPointF(0, 0), drawn)).size();
+    }
+    out.pageToPixel = frameToPage(object).inverted()
+        * QTransform::fromTranslate(-content.left(), -content.top())
+        * QTransform::fromScale(drawn.width() / content.width(),
+                                drawn.height() / content.height())
+        * QTransform::fromTranslate(-drawn.width() / 2.0, -drawn.height() / 2.0)
+        * turn.inverted()
+        * QTransform::fromTranslate(image.width() / 2.0, image.height() / 2.0);
+    out.image = image.convertToFormat(QImage::Format_ARGB32);
+    out.visible = frameToPage(object).map(visibleInFrame(m_publication, object));
+    return out;
+}
+
+bool CanvasView::replacePicture(const PageObject &object, const QImage &image,
+                                const QString &undoName)
+{
+    if (!m_publication || !m_undo)
+        return false;
+    const QString uri = Pic::toDataUri(image);
+    if (uri.isEmpty())
+        return false;
+    // Embedded, never written back: a linked picture's file is somebody's
+    // photograph on disk, and editing part of it on a page must not change
+    // it everywhere else it is used.
+    PageObject edited = object;
+    m_undo->begin();
+    edited.source = QStringLiteral("asset:") + m_publication->addAsset(uri);
+    edited.picture.link = Pic::Link::Embedded;
+    edited.picture.fileSize = 0;
+    edited.picture.fileModified = 0;
+    edited.picture.pixelWidth = image.width();
+    edited.picture.pixelHeight = image.height();
+    m_publication->updateObject(edited);
+    m_undo->commit(undoName);
+    m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
+QImage CanvasView::pixelMask(const PageObject &object, const PicturePixels &pixels) const
+{
+    if (object.id != m_pixelPicture || pixels.image.isNull())
+        return {};
+    QImage mask(pixels.image.size(), QImage::Format_Grayscale8);
+    mask.fill(0);
+    QPainter p(&mask);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setTransform(pixels.pageToPixel);
+    p.fillPath(pixelSelection(), Qt::white);
+    return mask;
+}
+
+// ----------------------------------------------------------------- state ---
+
+QPainterPath CanvasView::pixelSelection() const
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    return object ? frameToPage(*object).map(m_pixelArea) : QPainterPath();
+}
+
+void CanvasView::selectPixels(const QString &pictureId, const QPainterPath &pageArea,
+                              SelectionMode mode)
+{
+    const PageObject *object = m_publication ? m_publication->object(pictureId) : nullptr;
+    if (!object)
+        return;
+    const QPainterPath local = frameToPage(*object).inverted().map(pageArea);
+    // A different picture starts again whatever the mode: a selection is of
+    // one picture's pixels.
+    const QPainterPath was = pictureId == m_pixelPicture ? m_pixelArea : QPainterPath();
+    QPainterPath area;
+    switch (mode) {
+    case SelectionMode::Replace:
+        area = local;
+        break;
+    case SelectionMode::Add:
+        area = was.united(local);
+        break;
+    case SelectionMode::Subtract:
+        area = was.subtracted(local);
+        break;
+    case SelectionMode::Intersect:
+        area = was.intersected(local);
+        break;
+    }
+    area = area.intersected(visibleInFrame(m_publication, *object)).simplified();
+    if (area.isEmpty()) {
+        clearPixelSelection();
+        return;
+    }
+    m_pixelPicture = pictureId;
+    m_pixelArea = area;
+    if (!m_antsTimer) {
+        m_antsTimer = new QTimer(this);
+        m_antsTimer->setInterval(150);
+        connect(m_antsTimer, &QTimer::timeout, this, [this] {
+            m_antsPhase = (m_antsPhase + 1) % 8;
+            viewport()->update();
+        });
+    }
+    m_antsTimer->start();
+    setSelection({pictureId});
+    viewport()->update();
+    Q_EMIT pixelSelectionChanged();
+}
+
+void CanvasView::clearPixelSelection()
+{
+    if (!hasPixelSelection())
+        return;
+    m_pixelPicture.clear();
+    m_pixelArea = QPainterPath();
+    if (m_antsTimer)
+        m_antsTimer->stop();
+    viewport()->update();
+    Q_EMIT pixelSelectionChanged();
+}
+
+void CanvasView::selectAllPixels()
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    if (!object)
+        return;
+    selectPixels(object->id, frameToPage(*object).map(visibleInFrame(m_publication, *object)),
+                 SelectionMode::Replace);
+}
+
+void CanvasView::invertSelection()
+{
+    if (!m_publication)
+        return;
+    if (const PageObject *object =
+            hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr) {
+        const QTransform toPage = frameToPage(*object);
+        const QPainterPath rest =
+            visibleInFrame(m_publication, *object).subtracted(m_pixelArea);
+        selectPixels(object->id, toPage.map(rest), SelectionMode::Replace);
+        return;
+    }
+    QStringList ids;
+    for (const PageObject &o : m_publication->objects()) {
+        if (o.hidden || !m_publication->isSelectable(o) || m_selection.contains(o.id))
+            continue;
+        for (const QString &id : pickFor(o.id)) {
+            if (!ids.contains(id) && !m_selection.contains(id))
+                ids.append(id);
+        }
+    }
+    setSelection(ids);
+}
+
+// --------------------------------------------------------- the pixels ---
+
+bool CanvasView::fillPixelSelection(const Ink::Colour &colour)
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    if (!object)
+        return false;
+    PicturePixels pixels = picturePixels(*object);
+    if (pixels.image.isNull())
+        return false;
+    {
+        QPainter p(&pixels.image);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.setTransform(pixels.pageToPixel);
+        p.fillPath(pixelSelection(), Ink::display(colour, m_publication->inkContext()));
+    }
+    return replacePicture(*object, pixels.image, QStringLiteral("Fill Selection"));
+}
+
+bool CanvasView::copyPixels(bool cut)
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    if (!object)
+        return false;
+    PicturePixels pixels = picturePixels(*object);
+    if (pixels.image.isNull())
+        return false;
+    const QPainterPath inPixels = pixels.pageToPixel.map(pixelSelection());
+    const QRect crop = inPixels.boundingRect().toAlignedRect().intersected(pixels.image.rect());
+    if (crop.isEmpty())
+        return false;
+
+    // Only what is inside the ants; the rest of the box is transparent, so a
+    // lasso's loop pastes as the loop and not as its bounding rectangle.
+    QImage out(crop.size(), QImage::Format_ARGB32);
+    out.fill(Qt::transparent);
+    {
+        QPainter p(&out);
+        p.translate(-crop.topLeft());
+        p.setClipPath(inPixels);
+        p.drawImage(0, 0, pixels.image);
+    }
+    // Where it came from on the page, so Paste puts it back in place, as a
+    // paint program pastes onto the spot the pixels were copied from.
+    const QRectF where = pixels.pageToPixel.inverted().mapRect(QRectF(crop));
+    auto *data = new QMimeData;
+    data->setImageData(out);
+    data->setData(QLatin1String(pixelsMime()),
+                  QJsonDocument(QJsonArray{where.x(), where.y(), where.width(), where.height()})
+                      .toJson(QJsonDocument::Compact));
+    QGuiApplication::clipboard()->setMimeData(data);
+
+    if (!cut) {
+        Q_EMIT hint(QStringLiteral("The selected pixels are copied. Paste puts them on the "
+                                   "page as a picture of their own."));
+        return true;
+    }
+    {
+        QPainter p(&pixels.image);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.setTransform(pixels.pageToPixel);
+        p.fillPath(pixelSelection(), Qt::transparent);
+    }
+    return replacePicture(*object, pixels.image, QStringLiteral("Cut Pixels"));
+}
+
+// ---------------------------------------------------------- the gestures ---
+
+QString CanvasView::pictureAt(const QPointF &page) const
+{
+    if (!m_publication)
+        return {};
+    // The topmost *picture* there, looking through anything on top of it: on
+    // a cover a headline's box can be bigger than the page, and a drag over
+    // the photograph under it still means the photograph.
+    const QVector<PageObject> &objs = m_publication->objects();
+    for (int i = objs.size() - 1; i >= 0; --i) {
+        const PageObject &o = objs.at(i);
+        if (o.hidden || o.locked || !m_publication->isSelectable(o)
+            || o.type != Doc::ObjectType::Picture || o.isEmptyPictureFrame())
+            continue;
+        if (frameToPage(o).map(visibleInFrame(m_publication, o)).contains(page))
+            return o.id;
+    }
+    return {};
+}
+
+bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
+{
+    Q_UNUSED(event);
+    if (!isSelectionTool(m_tool))
+        return false;
+    m_drag = m_tool == QLatin1String("lasso") ? Drag::Lasso : Drag::RectSelect;
+    m_lasso.clear();
+    m_lasso << page;
+    m_marquee = QRectF(page, page);
+    m_dragPicture = pictureAt(page);
+    return true;
+}
+
+bool CanvasView::selectionMove(QMouseEvent *event, const QPointF &page)
+{
+    Q_UNUSED(event);
+    if (m_drag == Drag::Lasso) {
+        m_lasso << page;
+    } else if (m_drag == Drag::RectSelect) {
+        m_marquee = QRectF(m_dragStartPage, page).normalized();
+    } else {
+        return false;
+    }
+    m_dragMoved = true;
+    viewport()->update();
+    return true;
+}
+
+bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
+{
+    Q_UNUSED(page);
+    if (m_drag != Drag::Lasso && m_drag != Drag::RectSelect)
+        return false;
+    const bool lasso = m_drag == Drag::Lasso;
+    m_drag = Drag::None;
+
+    QPainterPath area;
+    if (lasso && m_lasso.size() > 2) {
+        area.addPolygon(m_lasso);
+        area.closeSubpath();
+    } else if (!lasso && m_marquee.width() > 0 && m_marquee.height() > 0) {
+        area.addRect(m_marquee);
+    }
+    m_lasso.clear();
+    m_marquee = QRectF();
+    const QString picture = m_dragPicture;
+    m_dragPicture.clear();
+    viewport()->update();
+    if (!m_publication)
+        return true;
+
+    // A click with either tool is a click away: it drops the selection, as
+    // it does in every paint program.
+    if (!m_dragMoved || area.isEmpty()) {
+        clearPixelSelection();
+        clearSelection();
+        return true;
+    }
+
+    // Shift adds and Alt subtracts — Krita's keys, and the card's — and both
+    // together intersect. Ctrl subtracts too, as this tool's Ctrl always has,
+    // because on many Linux desktops Alt-drag moves the window instead.
+    const Qt::KeyboardModifiers mods = event->modifiers();
+    SelectionMode mode = m_selectionMode;
+    const bool shift = mods & Qt::ShiftModifier;
+    const bool alt = mods & (Qt::AltModifier | Qt::ControlModifier);
+    if (shift && alt)
+        mode = SelectionMode::Intersect;
+    else if (shift)
+        mode = SelectionMode::Add;
+    else if (alt)
+        mode = SelectionMode::Subtract;
+
+    if (!picture.isEmpty()) {
+        selectPixels(picture, area, mode);
+        if (hasPixelSelection())
+            Q_EMIT hint(QStringLiteral("Selected. Fill, Delete, Cut, Copy and the colour panels "
+                                       "now work inside the marching ants. Esc deselects."));
+        return true;
+    }
+
+    // Objects. Enclose Entirely is §9.4's default, and Inkscape's rubberband
+    // rule: a box drawn across a page takes the objects inside it and not the
+    // page-sized background it started on. One that encloses nothing takes
+    // what it touches instead, because a drag selecting nothing at all reads
+    // as a broken tool — which is what JAN-1047 was.
+    clearPixelSelection();
+    const auto collect = [&](bool enclose) {
+        QStringList hit;
+        for (const PageObject &o : m_publication->objects()) {
+            if (o.hidden || !m_publication->isSelectable(o))
+                continue;
+            if (o.locked && !m_includeLocked)
+                continue;
+            QPainterPath outline;
+            outline.addRect(o.bounds());
+            const bool in = enclose ? area.contains(outline) : area.intersects(outline);
+            if (!in)
+                continue;
+            for (const QString &id : pickFor(o.id)) {
+                if (!hit.contains(id))
+                    hit.append(id);
+            }
+        }
+        return hit;
+    };
+    QStringList hit = collect(m_encloseEntirely);
+    if (hit.isEmpty() && m_encloseEntirely)
+        hit = collect(false);
+    switch (mode) {
+    case SelectionMode::Replace:
+        break;
+    case SelectionMode::Add:
+        hit = m_selection + hit;
+        break;
+    case SelectionMode::Subtract: {
+        QStringList left = m_selection;
+        for (const QString &id : hit)
+            left.removeAll(id);
+        hit = left;
+        break;
+    }
+    case SelectionMode::Intersect: {
+        QStringList both;
+        for (const QString &id : hit)
+            if (m_selection.contains(id))
+                both.append(id);
+        hit = both;
+        break;
+    }
+    }
+    setSelection(hit);
+    return true;
+}
+
+void CanvasView::paintPixelSelection(QPainter &p)
+{
+    // The rectangle being dragged out.
+    if (m_drag == Drag::RectSelect && !m_marquee.isNull()) {
+        QPen pen(token("selection", QColor("#2f6fd0")));
+        pen.setStyle(Qt::DashLine);
+        pen.setWidth(1);
+        p.setPen(pen);
+        p.setBrush(QColor(47, 111, 208, 28));
+        p.drawRect(QRectF(toViewport(m_marquee.topLeft()), toViewport(m_marquee.bottomRight())));
+    }
+
+    const QPainterPath area = pixelSelection();
+    if (area.isEmpty())
+        return;
+    // Marching ants: black dashes over white, the dashes walking round the
+    // outline so the edge reads against any picture, light or dark.
+    const double s = scale();
+    const QPointF origin = toViewport(QPointF(0, 0));
+    const QPainterPath onScreen =
+        (QTransform::fromScale(s, s) * QTransform::fromTranslate(origin.x(), origin.y()))
+            .map(area);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(Qt::white, 1));
+    p.drawPath(onScreen);
+    QPen ants(Qt::black, 1, Qt::CustomDashLine);
+    ants.setDashPattern({4, 4});
+    ants.setDashOffset(m_antsPhase);
+    p.setPen(ants);
+    p.drawPath(onScreen);
+    p.restore();
+}

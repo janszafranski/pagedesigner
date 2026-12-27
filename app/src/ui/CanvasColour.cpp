@@ -659,61 +659,27 @@ bool CanvasView::fillLetters(const PageObject &object, const QPointF &page,
 bool CanvasView::fillPicture(const PageObject &object, const QPointF &page,
                              const Ink::Colour &colour)
 {
-    // The picture as placed, before its filters, cutout and straightening:
-    // those are settings applied on top, and they apply to the filled picture
-    // as they did to the old one.
-    const Pic::Bits bits = Doc::pictureBits(m_publication, object);
-    if (bits.image.isNull())
+    PicturePixels pixels = picturePixels(object);
+    if (pixels.image.isNull())
         return false;
-    QImage image = bits.image;
-
-    // Page → frame → where the picture is drawn in the frame → its pixels,
-    // the renderer's own chain run backwards (Render.cpp, the Picture case).
-    const QRectF box = object.box.normalized();
-    const QPointF inFrame = object.transform().inverted().map(page) - box.topLeft();
-    const QSizeF natural = Doc::pictureNaturalSize(m_publication, object);
-    const QRectF content =
-        Pic::contentRect(QRectF(QPointF(0, 0), box.size()), natural, object.picture);
-    if (content.isEmpty())
-        return false;
-    // Straightening turns the picture inside a bigger, turned image
-    // (Pic::Store::processed); the point is turned back the other way.
-    QSizeF drawn = image.size();
-    QTransform turn;
-    if (!qFuzzyIsNull(object.picture.straighten)) {
-        turn.rotate(object.picture.straighten);
-        drawn = turn.mapRect(QRectF(QPointF(0, 0), drawn)).size();
-    }
-    const QPointF inDrawn((inFrame.x() - content.left()) / content.width() * drawn.width(),
-                          (inFrame.y() - content.top()) / content.height() * drawn.height());
-    const QPointF centre(drawn.width() / 2.0, drawn.height() / 2.0);
-    const QPointF pixel = turn.inverted().map(inDrawn - centre)
-        + QPointF(image.width() / 2.0, image.height() / 2.0);
+    const QPointF pixel = pixels.pageToPixel.map(page);
     const QPoint seed(int(std::floor(pixel.x())), int(std::floor(pixel.y())));
 
-    const QColor paint = Ink::display(colour, m_publication->inkContext());
-    if (Pic::floodFill(image, seed, paint, m_fillTolerance, m_fillContiguous) == 0)
+    // With marching ants on this picture the fill keeps inside them, as
+    // Pinta's does (JAN-1047); a click outside them changes nothing.
+    const QImage mask = pixelMask(object, pixels);
+    if (!mask.isNull() && (!mask.rect().contains(seed) || mask.constScanLine(seed.y())[seed.x()] < 128)) {
+        Q_EMIT hint(QStringLiteral("That is outside the selection. Click inside the marching "
+                                   "ants, or press Esc to deselect."));
         return true;
-    const QString uri = Pic::toDataUri(image);
-    if (uri.isEmpty())
-        return false;
+    }
 
-    // Embedded, never written back: a linked picture's file is somebody's
-    // photograph on disk, and filling a region of it on a page must not
-    // change it everywhere else it is used.
-    PageObject edited = object;
-    m_undo->begin();
-    edited.source = QStringLiteral("asset:") + m_publication->addAsset(uri);
-    edited.picture.link = Pic::Link::Embedded;
-    edited.picture.fileSize = 0;
-    edited.picture.fileModified = 0;
-    edited.picture.pixelWidth = image.width();
-    edited.picture.pixelHeight = image.height();
-    m_publication->updateObject(edited);
-    m_undo->commit(QStringLiteral("Fill Picture"));
-    m_undo->breakMerge();
-    viewport()->update();
-    return true;
+    const QColor paint = Ink::display(colour, m_publication->inkContext());
+    if (Pic::floodFill(pixels.image, seed, paint, m_fillTolerance, m_fillContiguous,
+                       mask.isNull() ? nullptr : &mask)
+        == 0)
+        return true;
+    return replacePicture(object, pixels.image, QStringLiteral("Fill Picture"));
 }
 
 QPainterPath CanvasView::letterInterior(const PageObject &object, const QPointF &page) const

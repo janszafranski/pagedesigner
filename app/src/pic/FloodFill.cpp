@@ -32,9 +32,17 @@ bool coloursMatch(const QColor &a, const QColor &b, double tolerancePercent)
 }
 
 int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double tolerancePercent,
-              bool contiguous)
+              bool contiguous, const QImage *mask)
 {
     if (image.isNull() || !image.rect().contains(seed))
+        return 0;
+    if (mask && mask->size() != image.size())
+        return 0;
+    const QImage inside = mask ? mask->convertToFormat(QImage::Format_Grayscale8) : QImage();
+    const auto selected = [&inside](int x, int y) {
+        return inside.isNull() || inside.constScanLine(y)[x] >= 128;
+    };
+    if (!selected(seed.x(), seed.y()))
         return 0;
     // Straight, not premultiplied, so that a half-transparent pixel is
     // compared by its colour and not by its colour darkened by its alpha.
@@ -53,7 +61,7 @@ int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double to
         for (int y = 0; y < h; ++y) {
             QRgb *line = row(y);
             for (int x = 0; x < w; ++x) {
-                if (line[x] != paint && distance(line[x], target) <= limit) {
+                if (line[x] != paint && selected(x, y) && distance(line[x], target) <= limit) {
                     line[x] = paint;
                     ++changed;
                 }
@@ -68,7 +76,8 @@ int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double to
     // ever.
     QVector<uchar> done(qsizetype(w) * h, 0);
     const auto matches = [&](int x, int y) {
-        return !done[qsizetype(y) * w + x] && distance(row(y)[x], target) <= limit;
+        return !done[qsizetype(y) * w + x] && selected(x, y)
+            && distance(row(y)[x], target) <= limit;
     };
 
     QVector<QPoint> stack{seed};
