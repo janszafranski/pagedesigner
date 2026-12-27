@@ -232,7 +232,9 @@ const Recipe kTopics[] = {
      "fill colour color gradient outline line border transparency fade shadow warp mesh",
      {"Select the object and pick a colour in the Colour or Swatches panel. "
       "Fill, Line and Text at the top say where it goes; with text selected it "
-      "goes to the letters, and Fill colours the box behind them.",
+      "goes to the letters, and Fill colours the box behind them. Swatches "
+      "opens on Standard RGB until the publication has colours of its own; "
+      "Palette at the top switches.",
       "The Line panel sets the outline's width and style.",
       "With the Fill tool, click an object to fill it with the foreground colour, "
       "or right-click it for the background colour; pick both on the Fill bar. "
