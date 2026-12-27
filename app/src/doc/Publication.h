@@ -961,6 +961,12 @@ public:
     /** @a storyId laid out through its frames, cached until the publication
      *  changes. This is what the canvas paints and what the caret walks. */
     const Text::Result &layoutFor(const QString &storyId) const;
+    /** True when a click at @a point (page coordinates) lands on @a object.
+     *  `PageObject::contains()` for everything but artistic text, which is
+     *  hit on its letters and not on its box: artistic text overhangs
+     *  its box as it pleases, so the box says nothing about where the letters
+     *  are, and a box six times the page took every click on it (JAN-1031). */
+    bool hits(const PageObject &object, const QPointF &point) const;
     /** True when @a storyId has more text than its frames hold. */
     bool storyOverflows(const QString &storyId) const;
     /** @a object's story set along its path (`X5` p. 114), character by

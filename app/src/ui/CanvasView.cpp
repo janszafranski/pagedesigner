@@ -1080,7 +1080,7 @@ QString CanvasView::objectAt(const QPointF &pagePoint) const
         const PageObject &o = objs.at(i);
         if (o.hidden || !m_publication->isSelectable(o))
             continue;
-        if (o.contains(pagePoint))
+        if (m_publication->hits(o, pagePoint))
             return o.id;
     }
     return {};
@@ -1959,7 +1959,23 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
             // in the story now, so the scale is applied to every run of it
             // and not to the object's own TextStyle, which only a field still
             // reads.
-            const double factor = qMin(sx, sy);
+            //
+            // A side handle scales by the one axis it moves; a corner by the
+            // smaller of the two. And the box takes the same single factor as
+            // the type, held on the edges the handle is not moving: a box
+            // stretched one way while its type stays put ends up nowhere
+            // near the letters (a "6" in a box six times the page, JAN-1031).
+            const bool horizontal = m_handle == Left || m_handle == Right;
+            const bool vertical = m_handle == Top || m_handle == Bottom;
+            const double factor = horizontal ? sx : vertical ? sy : qMin(sx, sy);
+            const bool fromLeft =
+                m_handle == Left || m_handle == TopLeft || m_handle == BottomLeft;
+            const bool fromTop = m_handle == Top || m_handle == TopLeft || m_handle == TopRight;
+            const QSizeF size = original.box.normalized().size() * factor;
+            const QRectF placed = sized.box.normalized();
+            sized.box = QRectF(fromLeft ? placed.right() - size.width() : placed.left(),
+                               fromTop ? placed.bottom() - size.height() : placed.top(),
+                               size.width(), size.height());
             sized.style.size = original.style.size * factor;
             const auto started = m_dragStories.constFind(sized.storyId);
             if (started != m_dragStories.cend() && !qFuzzyCompare(factor, 1.0)) {

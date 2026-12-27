@@ -1,6 +1,7 @@
 #include "Publication.h"
 
 #include "../text/FontCatalogue.h"
+#include "../text/TextOutline.h"
 
 #include <QFontMetricsF>
 #include <QJsonArray>
@@ -771,6 +772,52 @@ const Text::Result &Publication::layoutFor(const QString &storyId) const
         Text::layout(*story, frameBoxesFor(storyId), layoutOptions(storyId)));
     m_layouts.insert(storyId, result);
     return *result;
+}
+
+bool Publication::hits(const PageObject &object, const QPointF &point) const
+{
+    // Text on a path and a field have no lines of their own to test; their
+    // box is all there is.
+    if (object.type != ObjectType::ArtisticText || object.storyId.isEmpty()
+        || object.path.isOn())
+        return object.contains(point);
+    const Text::FrameResult *mine = layoutFor(object.storyId).frame(object.id);
+    if (!mine)
+        return object.contains(point);
+
+    // The lines are where the flow set them, before the object's rotation,
+    // so the point goes back through it — as `PageObject::contains()` does.
+    QPointF local = point;
+    const QTransform t = object.transform();
+    if (!t.isIdentity()) {
+        bool invertible = false;
+        const QTransform back = t.inverted(&invertible);
+        if (!invertible)
+            return false;
+        local = back.map(point);
+    }
+    // The letters themselves, not even the line's box round them: Jan's "6"
+    // is 1322pt of outline type, and a box round that one glyph is most of an
+    // A4 page on its own. The line's rect is only the cheap way of saying no.
+    // A couple of points of slack either way, so a hairline of small type is
+    // not a needle to thread.
+    const double slack = 2.0;
+    bool inked = false;
+    for (const Text::Line &line : mine->lines) {
+        if (line.width <= 0)
+            continue;
+        inked = true;
+        if (!line.rect().adjusted(-slack, -slack, slack, slack).contains(local))
+            continue;
+        const QPainterPath letters = Text::glyphOutline(line);
+        for (const QPointF &nudge : {QPointF(0, 0), QPointF(-slack, 0), QPointF(slack, 0),
+                                     QPointF(0, -slack), QPointF(0, slack)}) {
+            if (letters.contains(local + nudge))
+                return true;
+        }
+    }
+    // Nothing typed yet: the box is the only thing to click.
+    return !inked && object.contains(point);
 }
 
 bool Publication::storyOverflows(const QString &storyId) const

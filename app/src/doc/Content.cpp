@@ -618,7 +618,7 @@ bool Publication::connectionTargetAt(const QPointF &point, QString *objectId, in
         const PageObject &candidate = ordered.at(i);
         if (candidate.id == ignoreId || candidate.type == ObjectType::Connector)
             continue;
-        if (candidate.hidden || !candidate.contains(point))
+        if (candidate.hidden || !hits(candidate, point))
             continue;
         if (objectId)
             *objectId = candidate.id;

@@ -6,6 +6,7 @@
 
 #include "ui/Render.h"
 #include "text/FontCatalogue.h"
+#include "text/TextOutline.h"
 
 #include <QInputDialog>
 
@@ -2939,9 +2940,143 @@ class ArtisticTextRow : public WindowTest
 private Q_SLOTS:
     void artisticTextScalesItsTypeWithItsBox();
     void artisticTextTakesAFillTransparencyAndEffects();
+    void artisticTextIsClickedOnItsLettersNotItsBox();
+    void aSideHandleScalesTheBoxWithTheType();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 4);
+
+void ArtisticTextRow::artisticTextIsClickedOnItsLettersNotItsBox()
+{
+    // JAN-1031: in Jan's file a "6" sat in a box six times the page, and
+    // every click anywhere on the page landed on it — selecting it with the
+    // Pointer, editing it with either text tool. The letters are what is
+    // clicked, not the box.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(40, 40, 520, 760), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("O"));
+        Text::CharFormat format;
+        format.size = 200.0;
+        format.family = QStringLiteral("DejaVu Sans");
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    QApplication::processEvents();
+
+    const Text::FrameResult *laid = p->layoutFor(storyId).frame(id);
+    QVERIFY(laid && !laid->lines.isEmpty());
+    const QPainterPath letters = Text::glyphOutline(laid->lines.first());
+    const QRectF ink = letters.boundingRect();
+    QVERIFY(!ink.isEmpty());
+    // On the O's stroke: walk in from its left edge until the ink starts.
+    QPointF onTheLetter;
+    for (double x = ink.left(); x < ink.center().x(); x += 1.0) {
+        if (letters.contains(QPointF(x + 4, ink.center().y()))) {
+            onTheLetter = QPointF(x + 4, ink.center().y());
+            break;
+        }
+    }
+    QVERIFY(!onTheLetter.isNull());
+    // The O's hole is inside the tight box round it and is still not the O —
+    // which is the case that matters for Jan's 1322pt outline "6".
+    const QPointF inTheHole = ink.center();
+    QVERIFY(!letters.contains(inTheHole));
+    const QPointF emptyPaper(400, 600); // inside the box, nowhere near the O
+    QVERIFY(p->object(id)->box.contains(emptyPaper));
+    QVERIFY(!ink.adjusted(-10, -10, 10, 10).contains(emptyPaper));
+
+    QVERIFY(p->hits(*p->object(id), onTheLetter));
+    QVERIFY(!p->hits(*p->object(id), inTheHole));
+    QVERIFY(!p->hits(*p->object(id), emptyPaper));
+
+    // The Pointer: empty paper inside the box selects nothing.
+    w.setTool(QStringLiteral("pointer"));
+    w.canvas()->setSelection({});
+    const QPoint paper = w.canvas()->toViewport(emptyPaper).toPoint();
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, paper);
+    QApplication::processEvents();
+    QVERIFY2(w.canvas()->selection().isEmpty(),
+             "a click on empty paper inside an artistic text's box selected it");
+    // ...and the letter itself still does.
+    const QPoint six = w.canvas()->toViewport(onTheLetter).toPoint();
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, six);
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->selection(), QStringList{id});
+
+    // The Frame Text tool on the same empty paper draws a new frame rather
+    // than putting a caret in the O.
+    w.canvas()->setSelection({});
+    w.setTool(QStringLiteral("frame-text"));
+    const int before = p->objects().size();
+    const QPoint to = w.canvas()->toViewport(emptyPaper + QPointF(120, 80)).toPoint();
+    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, paper);
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(w.canvas()->viewport(), paper + (to - paper) * step / 4);
+    QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, to);
+    QApplication::processEvents();
+    QCOMPARE(p->objects().size(), before + 1);
+    QVERIFY(p->objects().last().id != id);
+    QCOMPARE(p->objects().last().type, ObjectType::TextFrame);
+}
+
+void ArtisticTextRow::aSideHandleScalesTheBoxWithTheType()
+{
+    // JAN-1031's second half: dragging a side handle used to stretch the box
+    // and leave the type alone, which is how a box drifts away from its
+    // letters. The type and the box take one factor between them.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->zoomToFitPage();
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(60, 60, 200, 40), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("Headline"));
+        Text::CharFormat format;
+        format.size = 20.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // Drag the bottom handle down to three times the height.
+    const QRectF box = p->object(id)->box;
+    const QPoint from = w.canvas()->toViewport(QPointF(box.center().x(), box.bottom())).toPoint();
+    const QPoint to =
+        w.canvas()->toViewport(QPointF(box.center().x(), box.top() + box.height() * 3)).toPoint();
+    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 4; ++step)
+        QTest::mouseMove(w.canvas()->viewport(), from + (to - from) * step / 4);
+    QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, to);
+    QApplication::processEvents();
+
+    const double size = *p->story(storyId)->paragraphs.at(0).formatAt(0).size;
+    const double factor = size / 20.0;
+    QVERIFY2(factor > 2.6 && factor < 3.4,
+             qPrintable(QStringLiteral("a 20pt headline tripled came out at %1pt").arg(size)));
+    const QRectF after = p->object(id)->box;
+    QVERIFY2(qAbs(after.width() / box.width() - factor) < 0.05
+                 && qAbs(after.height() / box.height() - factor) < 0.05,
+             qPrintable(QStringLiteral("box %1 x %2 for type scaled %3 times")
+                            .arg(after.width())
+                            .arg(after.height())
+                            .arg(factor)));
+    QVERIFY(qAbs(after.left() - box.left()) < 0.5 && qAbs(after.top() - box.top()) < 0.5);
+}
 
 void ArtisticTextRow::artisticTextScalesItsTypeWithItsBox()
 {
