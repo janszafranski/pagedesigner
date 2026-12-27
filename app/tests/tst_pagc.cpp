@@ -1,9 +1,11 @@
+#include "TestEnvironment.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -17,12 +19,16 @@ using namespace Doc;
 class TestPagc : public QObject
 {
     Q_OBJECT
+    PAGEDESIGNER_TEST_ENVIRONMENT
 
 private Q_SLOTS:
     void init();
     void writtenFileSaysWhatItIs();
     void aPublicationSurvivesTheRoundTrip();
     void aPageMasterGuideAndLayerSurviveTheFile();
+    void everyKindOfObjectSurvivesTheFile_data();
+    void everyKindOfObjectSurvivesTheFile();
+    void jansCoverOpensAsSeparateObjects();
     void theWriteIsAtomic();
     void aLegacyFileOpens();
     void aLegacyFileConvertsPixelsToPoints();
@@ -435,5 +441,203 @@ void TestPagc::aPageMasterGuideAndLayerSurviveTheFile()
     QCOMPARE(reopened.imposition().sheets.at(0).pages(), QVector<int>({3, 0}));
 }
 
-QTEST_APPLESS_MAIN(TestPagc)
+void TestPagc::everyKindOfObjectSurvivesTheFile_data()
+{
+    QTest::addColumn<int>("type");
+    for (int t = int(ObjectType::Rectangle); t <= int(ObjectType::Connector); ++t)
+        QTest::newRow(qPrintable(typeToken(ObjectType(t)))) << t;
+}
+
+void TestPagc::everyKindOfObjectSurvivesTheFile()
+{
+    // JAN-1045: Jan's cover — a big "6", a banner picture and a second picture,
+    // coloured — came back as what looked like one object. The file says it
+    // was saved as separate objects, and this holds every half of that down:
+    // save -> reopen keeps every object, its kind, its layer, its place in the
+    // stacking order, its colours and line, and its group, for every kind of
+    // object PAGEdesigner has.
+    QFETCH(int, type);
+    const ObjectType kind = ObjectType(type);
+
+    const QString png = path(QStringLiteral("banner.png"));
+    {
+        QImage banner(120, 32, QImage::Format_RGB32);
+        banner.fill(QColor(170, 40, 40));
+        QVERIFY(banner.save(png));
+    }
+
+    Publication p;
+    const QString textLayer = p.currentLayer();
+
+    // The "6": artistic text with a story, coloured, on the first layer.
+    const QString six = p.addTextFrame(QRectF(-300, -350, 900, 1300), ObjectType::ArtisticText);
+    QVERIFY(!six.isEmpty());
+    {
+        Text::Story story = *p.story(p.object(six)->storyId);
+        story.insert(story.begin(), QStringLiteral("6"));
+        Text::CharFormat format;
+        format.size = 1322.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p.setStory(story);
+        PageObject o = *p.object(six);
+        o.fill = Ink::Fill::solid(Ink::Colour::rgb(1.0, 0.948, 0.942));
+        p.updateObject(o);
+    }
+
+    // Two pictures and the object under test on a second layer.
+    const QString pictureLayer = p.addLayer(QStringLiteral("Pictures"));
+    p.setCurrentLayer(pictureLayer);
+    const QString banner = p.placePicture(QRectF(24, 520, 560, 150), png, false);
+    const QString second = p.placePicture(QRectF(-27, 520, 300, 170), png, true);
+    QVERIFY(!banner.isEmpty() && !second.isEmpty());
+    for (const QString &id : {banner, second}) {
+        PageObject o = *p.object(id);
+        o.fill = Ink::Fill::solid(Ink::Colour::cmyk(0.0, 0.85, 0.9, 0.2));
+        o.line = Ink::Stroke::solid(Ink::Colour::rgb(0.1, 0.12, 0.15), 1.5);
+        p.updateObject(o);
+    }
+
+    const QRectF box(300, 120, 160, 100);
+    QString subject;
+    switch (kind) {
+    case ObjectType::TextFrame:
+    case ObjectType::ArtisticText: {
+        subject = p.addTextFrame(box, kind);
+        Text::Story story = *p.story(p.object(subject)->storyId);
+        story.insert(story.begin(), QStringLiteral("Cover line"));
+        p.setStory(story);
+        break;
+    }
+    case ObjectType::Picture:
+        subject = p.placePicture(box, png, false);
+        break;
+    case ObjectType::QrCode: {
+        Pic::QrSettings qr;
+        qr.content.type = Pic::QrType::PlainText;
+        qr.content.fields.insert(Pic::QrContent::fieldsFor(Pic::QrType::PlainText).first(),
+                                 QStringLiteral("issue 6"));
+        subject = p.addQrCode(box, qr);
+        break;
+    }
+    case ObjectType::Table:
+        subject = p.addTable(box, 3, 2);
+        QVERIFY(p.setCellText(subject, 0, 0, QStringLiteral("Issue")));
+        break;
+    case ObjectType::Chart:
+        subject = p.addChart(box);
+        break;
+    case ObjectType::Calendar:
+        subject = p.addCalendar(box);
+        break;
+    case ObjectType::Connector: {
+        Content::Connector c;
+        c.kind = Content::ConnectorKind::Elbow;
+        c.startObject = banner;
+        c.startPoint = 0;
+        c.endFree = QPointF(500, 400);
+        subject = p.addConnector(c);
+        break;
+    }
+    default: {
+        PageObject o;
+        o.type = kind;
+        o.box = box;
+        if (kind == ObjectType::SmartShape)
+            o.shapeId = QStringLiteral("star");
+        else if (kind == ObjectType::Curves)
+            o.curve = Curve::polygon(QPolygonF({box.topLeft(), box.topRight(), box.bottomLeft()}));
+        else if (kind == ObjectType::Line)
+            o.curve = Curve::line(box.topLeft(), box.bottomRight());
+        else if (kind == ObjectType::Pdf)
+            o.source = path(QStringLiteral("insert.pdf"));
+        subject = p.addObject(o);
+        break;
+    }
+    }
+    QVERIFY2(!subject.isEmpty(), qPrintable(typeToken(kind)));
+    {
+        PageObject o = *p.object(subject);
+        o.fill = Ink::Fill::solid(Ink::Colour::cmyk(0.65, 0.05, 0.8, 0.1));
+        o.line = Ink::Stroke::solid(Ink::Colour::cmyk(0, 0, 0, 1), 2.0);
+        p.updateObject(o);
+    }
+    // The second picture and the subject are grouped; the banner and the 6
+    // are not, and must not come back in a group either.
+    const QString group = p.groupObjects({second, subject});
+    QVERIFY(!group.isEmpty());
+
+    const QVector<PageObject> before = p.objects();
+    QVERIFY(before.size() >= 4);
+
+    const QString file = path(QStringLiteral("cover.pagc"));
+    QString error;
+    QVERIFY2(PagcFile::write(file, &p, &error), qPrintable(error));
+
+    Publication reopened;
+    const PagcFile::ReadResult r = PagcFile::read(file, &reopened);
+    QVERIFY2(r.ok, qPrintable(r.error));
+
+    const QVector<PageObject> after = reopened.objects();
+    QCOMPARE(after.size(), before.size());
+    for (int i = 0; i < before.size(); ++i) {
+        const PageObject &a = before.at(i);
+        const PageObject &b = after.at(i);
+        // Same place in the stacking order, same kind, same layer, same group.
+        QCOMPARE(b.id, a.id);
+        QCOMPARE(typeToken(b.type), typeToken(a.type));
+        QCOMPARE(b.layerId, a.layerId);
+        QCOMPARE(b.groupId, a.groupId);
+        // And everything else the object is, colours and line included.
+        QCOMPARE(QJsonDocument(b.toJson()).toJson(), QJsonDocument(a.toJson()).toJson());
+    }
+    QCOMPARE(reopened.object(six)->layerId, textLayer);
+    QCOMPARE(reopened.object(banner)->layerId, pictureLayer);
+    QVERIFY(reopened.object(six)->groupId.isEmpty());
+    QVERIFY(reopened.object(banner)->groupId.isEmpty());
+    QCOMPARE(reopened.object(second)->groupId, group);
+    QCOMPARE(reopened.object(subject)->groupId, group);
+    QCOMPARE(reopened.object(six)->type, ObjectType::ArtisticText);
+    QCOMPARE(reopened.object(banner)->type, ObjectType::Picture);
+    QCOMPARE(reopened.object(second)->type, ObjectType::Picture);
+    QCOMPARE(reopened.object(subject)->type, kind);
+    // The 6 is still editable text, not a picture of one.
+    QCOMPARE(reopened.story(reopened.object(six)->storyId)->plainText(), QStringLiteral("6"));
+
+    QCOMPARE(reopened.layers().size(), 2);
+    QCOMPARE(reopened.groups().size(), 1);
+    QCOMPARE(reopened.objectsInGroup(group).size(), 2);
+
+    // Nothing at all is lost or added: the reopened publication writes out
+    // exactly what was read in.
+    QCOMPARE(QJsonDocument(reopened.toJson()).toJson(), QJsonDocument(p.toJson()).toJson());
+}
+
+void TestPagc::jansCoverOpensAsSeparateObjects()
+{
+    // A copy of the file Jan saved at 19:21 on 26 December (JAN-1045). It
+    // opens as the four objects it was saved as — the "6", the banner, the
+    // second picture and a rectangle Smart Shape — each one selectable on its own.
+    Publication p;
+    const PagcFile::ReadResult r =
+        PagcFile::read(QStringLiteral(PAGEDESIGNER_FIXTURES "/jans-cover-6.pagc"), &p);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    const QVector<PageObject> objs = p.objects();
+    QCOMPARE(objs.size(), 4);
+    QCOMPARE(objs.at(0).type, ObjectType::ArtisticText);
+    QCOMPARE(objs.at(1).type, ObjectType::Picture);
+    QCOMPARE(objs.at(2).type, ObjectType::Picture);
+    QCOMPARE(objs.at(3).type, ObjectType::SmartShape);
+    QCOMPARE(objs.at(3).shapeId, QStringLiteral("rectangle"));
+    QCOMPARE(p.story(objs.at(0).storyId)->plainText(), QStringLiteral("6"));
+    QVERIFY(p.groups().isEmpty());
+    for (const PageObject &o : objs) {
+        QVERIFY(o.groupId.isEmpty());
+        QVERIFY(p.isSelectable(o));
+        QCOMPARE(p.outermostGroup(o.id), QString());
+    }
+}
+
+// A table, a chart and a calendar lay their text out with real fonts, which
+// needs a QGuiApplication (offscreen under ctest).
+QTEST_MAIN(TestPagc)
 #include "tst_pagc.moc"

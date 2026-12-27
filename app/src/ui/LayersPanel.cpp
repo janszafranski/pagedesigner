@@ -11,6 +11,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -20,6 +21,7 @@
 #include <QSignalBlocker>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 namespace {
@@ -35,6 +37,35 @@ enum Column {
 /** §11.3's name for this panel, which is also the key its controls are
  *  censused under (JAN-632). */
 const QLatin1String kPanel("layers");
+
+/** What a row stands for. A layer row carries the layer id, an object row the
+ *  object id, a group row the group id — all in Qt::UserRole. */
+constexpr int KindRole = Qt::UserRole + 1;
+enum RowKind { LayerRow, ObjectRow, GroupRow };
+
+RowKind kindOf(const QTreeWidgetItem *item)
+{
+    return RowKind(item->data(NameColumn, KindRole).toInt());
+}
+
+/** The name an object row shows: its kind, and what tells two of a kind apart
+ *  — the start of its text, or its picture's file name. */
+QString objectLabel(const Doc::Publication &p, const Doc::PageObject &o)
+{
+    QString detail;
+    if (!o.storyId.isEmpty()) {
+        if (const Text::Story *story = p.story(o.storyId))
+            detail = story->plainText().simplified();
+    } else if (!o.text.isEmpty()) {
+        detail = o.text.simplified();
+    } else if (!o.source.isEmpty() && !o.source.startsWith(QLatin1String("asset:"))) {
+        detail = QFileInfo(o.source).fileName();
+    }
+    if (detail.size() > 24)
+        detail = detail.left(23) + QChar(0x2026);
+    const QString kind = Doc::typeName(o.type);
+    return detail.isEmpty() ? kind : QStringLiteral("%1 \u2014 %2").arg(kind, detail);
+}
 
 } // namespace
 
@@ -65,7 +96,7 @@ void LayersPanel::build()
         m_tree->header()->setSectionResizeMode(column, QHeaderView::Fixed);
         m_tree->header()->resizeSection(column, 34);
     }
-    m_tree->setRootIsDecorated(false);
+    m_tree->setRootIsDecorated(true);
     m_tree->setMinimumHeight(80);
     layout->addWidget(m_tree, 1);
 
@@ -232,20 +263,41 @@ void LayersPanel::build()
                           m_undo->breakMerge();
                       });
 
-    // The tree is two connections and one control: picking a row makes that
-    // layer current, and editing a row in place writes the name and the three
-    // toggle columns back. The census counts it once either way.
-    PanelCensus::wire(m_tree, kPanel, QStringLiteral("Layers"),
-                      &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
-                          if (m_refreshing || !m_publication || !item)
-                              return;
-                          const QString id = item->data(NameColumn, Qt::UserRole).toString();
-                          applyThenRefresh([&] { m_publication->setCurrentLayer(id); });
-                      });
+    // The tree is two connections and one control: picking a layer row makes
+    // that layer current, picking an object or group row selects it on the
+    // page (`X5` p. 48), and editing a layer row in place writes the name and
+    // the three toggle columns back. The census counts it once either way.
+    PanelCensus::wire(
+        m_tree, kPanel, QStringLiteral("Layers"), &QTreeWidget::currentItemChanged, this,
+        [this](QTreeWidgetItem *item) {
+            if (m_refreshing || !m_publication || !item)
+                return;
+            const QString id = item->data(NameColumn, Qt::UserRole).toString();
+            if (kindOf(item) == LayerRow) {
+                applyThenRefresh([&] { m_publication->setCurrentLayer(id); });
+                return;
+            }
+            if (!m_canvas)
+                return;
+            const QStringList ids = kindOf(item) == GroupRow
+                ? m_publication->objectsInGroup(id)
+                : QStringList{id};
+            m_refreshing = true;
+            m_canvas->setSelection(ids);
+            m_refreshing = false;
+        });
+    connect(m_tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) {
+        if (!m_refreshing && kindOf(item) == LayerRow)
+            m_collapsed.insert(item->data(NameColumn, Qt::UserRole).toString());
+    });
+    connect(m_tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
+        if (!m_refreshing && kindOf(item) == LayerRow)
+            m_collapsed.remove(item->data(NameColumn, Qt::UserRole).toString());
+    });
     PanelCensus::wire(
         m_tree, kPanel, QStringLiteral("Layers"), &QTreeWidget::itemChanged, this,
         [this](QTreeWidgetItem *item, int) {
-            if (m_refreshing || !m_publication || !m_undo || !item)
+            if (m_refreshing || !m_publication || !m_undo || !item || kindOf(item) != LayerRow)
                 return;
             // Everything is read off the row *before* anything is applied: the
             // first setter emits layersChanged, refresh() rebuilds the tree,
@@ -280,14 +332,69 @@ void LayersPanel::setPublication(Doc::Publication *publication, Doc::UndoStack *
                 &LayersPanel::refresh);
         connect(m_publication, &Doc::Publication::editingMasterChanged, this,
                 &LayersPanel::refresh);
+        // Objects come, go, move between layers and change order with any
+        // edit at all; one rebuild per turn of the event loop keeps a drag
+        // from rebuilding the tree on every mouse move.
+        connect(m_publication, &Doc::Publication::changed, this, &LayersPanel::queueRefresh);
     }
     refresh();
 }
 
+void LayersPanel::setCanvas(CanvasView *canvas)
+{
+    if (m_canvas)
+        m_canvas->disconnect(this);
+    m_canvas = canvas;
+    if (m_canvas)
+        connect(m_canvas, &CanvasView::selectionChanged, this, &LayersPanel::followSelection);
+}
+
+void LayersPanel::queueRefresh()
+{
+    if (m_refreshQueued)
+        return;
+    m_refreshQueued = true;
+    QMetaObject::invokeMethod(this, [this] {
+        m_refreshQueued = false;
+        refresh();
+    }, Qt::QueuedConnection);
+}
+
+void LayersPanel::followSelection()
+{
+    if (m_refreshing || !m_canvas || !m_publication)
+        return;
+    const QStringList selection = m_canvas->selection();
+    if (selection.isEmpty())
+        return;
+    // One object is its own row; a whole group is the group's row.
+    QString wanted = selection.size() == 1 ? selection.first() : QString();
+    RowKind kind = ObjectRow;
+    const QString group = m_publication->outermostGroup(selection.first());
+    if (!group.isEmpty() && m_publication->objectsInGroup(group).size() == selection.size()) {
+        wanted = group;
+        kind = GroupRow;
+    }
+    if (wanted.isEmpty())
+        return;
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (kindOf(*it) == kind && (*it)->data(NameColumn, Qt::UserRole).toString() == wanted) {
+            m_refreshing = true;
+            m_tree->setCurrentItem(*it);
+            m_refreshing = false;
+            return;
+        }
+    }
+}
+
 QString LayersPanel::currentLayerId() const
 {
-    if (QTreeWidgetItem *item = m_tree->currentItem())
+    if (QTreeWidgetItem *item = m_tree->currentItem()) {
+        // An object or group row stands under its layer's row.
+        while (kindOf(item) != LayerRow && item->parent())
+            item = item->parent();
         return item->data(NameColumn, Qt::UserRole).toString();
+    }
     return m_publication ? m_publication->currentLayer() : QString();
 }
 
@@ -319,8 +426,40 @@ void LayersPanel::refresh()
         item->setCheckState(VisibleColumn, l.visible ? Qt::Checked : Qt::Unchecked);
         item->setCheckState(LockedColumn, l.locked ? Qt::Checked : Qt::Unchecked);
         item->setCheckState(PrintableColumn, l.printable ? Qt::Checked : Qt::Unchecked);
+        item->setData(NameColumn, KindRole, LayerRow);
         if (l.id == current)
             m_tree->setCurrentItem(item);
+
+        // The layer's objects, front to back like the layers, a group as one
+        // row with its members under it.
+        const QVector<Doc::PageObject> &objects = m_publication->objects();
+        QHash<QString, QTreeWidgetItem *> groupRows;
+        for (int j = objects.size() - 1; j >= 0; --j) {
+            const Doc::PageObject &o = objects.at(j);
+            if (o.layerId != l.id && !(o.layerId.isEmpty() && i == 0))
+                continue;
+            QTreeWidgetItem *parent = item;
+            const QString group = m_publication->outermostGroup(o.id);
+            if (!group.isEmpty()) {
+                QTreeWidgetItem *&row = groupRows[group];
+                if (!row) {
+                    row = new QTreeWidgetItem(item);
+                    const Doc::Group *g = m_publication->group(group);
+                    row->setText(NameColumn, g && !g->name.isEmpty() ? g->name
+                                                                       : QStringLiteral("Group"));
+                    row->setData(NameColumn, Qt::UserRole, group);
+                    row->setData(NameColumn, KindRole, GroupRow);
+                }
+                parent = row;
+            }
+            auto *child = new QTreeWidgetItem(parent);
+            child->setText(NameColumn, objectLabel(*m_publication, o));
+            child->setData(NameColumn, Qt::UserRole, o.id);
+            child->setData(NameColumn, KindRole, ObjectRow);
+            if (o.hidden)
+                child->setDisabled(true);
+        }
+        item->setExpanded(!m_collapsed.contains(l.id));
     }
     // A master is edited as a page but has no layers of its own, so the panel
     // says so rather than showing an empty tree with live buttons.
@@ -344,4 +483,5 @@ void LayersPanel::refresh()
     m_editAll->setChecked(m_publication->editAllLayers());
 
     m_refreshing = false;
+    followSelection();
 }
