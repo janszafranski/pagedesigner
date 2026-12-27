@@ -179,6 +179,8 @@ set(APP_SOURCES
     src/pic/AiImage.h
     src/pic/Cutout.cpp
     src/pic/Cutout.h
+    src/pic/FloodFill.cpp
+    src/pic/FloodFill.h
     src/pic/ImageStore.cpp
     src/pic/ImageStore.h
     src/pic/JaiRender.cpp

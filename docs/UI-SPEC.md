@@ -1211,32 +1211,34 @@ appears under the Pointer when a curve node is selected, and to the right of
 
 ### 9.26 Fill
 
-`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click on an object fills it solid with the foreground colour, a right-click with the background colour, and a drag across it sets a gradient (JAN-1029).
+`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click recolours what is under the pointer with the foreground colour, a right-click with the background colour (JAN-1029): the part of an object it is on — its fill, its line or the letter of text — a flood fill of a picture's pixels within the Tolerance, or, on bare page, the page's background (JAN-1046). A drag across an object sets a gradient.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Foreground Colour | `swatch` | A | | black | what a click with the Fill tool fills with (JAN-1029) |
 | 2 | Background Colour | `swatch` | A | | white | what a right-click with the Fill tool fills with (JAN-1029) |
 | 3 | Swap Colours | `btn` | A | | | `act-swap-all`, swaps the foreground and background colours |
+| 4 | Tolerance | `slide` | A | 0 … 100% | 25% | how far a click spreads into neighbouring colours, on a picture's pixels and on matching colours (JAN-1046) |
+| 5 | Contiguous | `tgl` | A | | on | `act-contiguous`; on fills only the connected region under the pointer, off every matching colour in what was clicked (JAN-1046) |
 | | `sep` | `sep` | | | | |
-| 4 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
-| 5 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
-| 6 | End Colour | `swatch` | B | | — | sel, gradient types only |
-| 7 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
-| 8 | Tint | `slide` | B | −100 … 100% | 0 | sel |
+| 6 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
+| 7 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
+| 8 | End Colour | `swatch` | B | | — | sel, gradient types only |
+| 9 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
+| 10 | Tint | `slide` | B | −100 … 100% | 0 | sel |
 | | `sep` | `sep` | | | | |
-| 9 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
-| 10 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
-| 11 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
-| 12 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
+| 11 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
+| 12 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
+| 13 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
+| 14 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
 | | `sep` | `sep` | | | | |
-| 13 | Add Stop | `btn` | C | | | sub |
-| 14 | Delete Stop | `btn` | C | | | sub |
-| 15 | Reverse Gradient | `btn` | C | | | sel |
-| 16 | Reset Fill Path | `btn` | C | | | sel |
+| 15 | Add Stop | `btn` | C | | | sub |
+| 16 | Delete Stop | `btn` | C | | | sub |
+| 17 | Reverse Gradient | `btn` | C | | | sel |
+| 18 | Reset Fill Path | `btn` | C | | | sel |
 | | `sep` | `sep` | | | | |
-| 17 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
-| 18 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
+| 19 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
+| 20 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
 
 ### 9.27 Transparency
 
@@ -2347,7 +2349,7 @@ Per-tool idle hints:
 | Pen | Click for corners, drag for curves. Press 1, 2 or 3 to change segment type. |
 | Straight Line | Drag to draw a line. Shift constrains the angle. |
 | Smart Shapes | Drag to draw. Drag the diamond handles to change the shape. |
-| Fill | Click to fill with the foreground colour, right-click for the background. Drag for a gradient. |
+| Fill | Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient. |
 | Transparency | Drag across the object to fade it. |
 | Shadow | Drag the nodes to set blur, opacity and offset. |
 | Mesh Warp | Drag a mesh node to warp the object. |

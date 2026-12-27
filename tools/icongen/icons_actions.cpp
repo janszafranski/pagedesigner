@@ -199,6 +199,10 @@ void addActions(Table& t)
        p("b", "M9.4 13.4 11.4 8.4l2 5"), l("b", 10.1, 11.9, 12.7, 11.9),
        p("a", "M6.6 6.4h3.4M10 6.4 8.8 5.2M10 6.4 8.8 7.6")});
 
+    A(t, "act-contiguous", "Contiguous",
+      "Fill only the region the click is in, not every matching colour.",
+      {frame("b"), r("af", 3.5, 3.5, 4, 9), l("b", 9.5, 2.5, 9.5, 13.5)});
+
     A(t, "act-include-page", "Include Page",
       "Align and distribute against the page edges, not the end objects.",
       {frame("b"), r("af", 3.5, 6.5, 3, 3), r("af", 9.5, 6.5, 3, 3)});

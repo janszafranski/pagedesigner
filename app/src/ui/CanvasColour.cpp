@@ -1,12 +1,24 @@
 #include "CanvasView.h"
 
+#include "Render.h"
+
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "../pic/FloodFill.h"
+#include "../pic/ImageStore.h"
+#include "../pic/Picture.h"
+#include "../text/TextLayout.h"
+#include "../text/TextOutline.h"
 
 #include <QApplication>
+#include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QtMath>
+
+#include <cmath>
+#include <limits>
 
 // The canvas's colour tools: Fill, Transparency and Shadow — UI spec §9.26,
 // §9.27 and §9.28, and `X9` pp. 103-107.
@@ -134,8 +146,20 @@ bool CanvasView::colourPress(QMouseEvent *event, const QPointF &page)
             id = colourTarget();
         }
     }
-    if (id.isEmpty())
-        return true; // the tool took the click; there is nothing to apply it to
+    if (id.isEmpty()) {
+        // Nothing to drag a gradient across, but a click here still fills:
+        // the bare page's background, or a part of an object the selection
+        // hit test does not count, like the box behind artistic text
+        // (JAN-1046). The release decides, as it does for a click on an
+        // object.
+        if (isFillTool()) {
+            m_colourObject.clear();
+            m_dragMoved = false;
+            m_dragStartViewport = event->position().toPoint();
+            m_drag = Drag::FillPath;
+        }
+        return true;
+    }
 
     const PageObject *object = m_publication->object(id);
     if (!object)
@@ -198,18 +222,18 @@ bool CanvasView::colourMove(QMouseEvent *event, const QPointF &page)
     if (m_drag != Drag::FillHandle && m_drag != Drag::FillPath
         && m_drag != Drag::ShadowHandle)
         return false;
-    if (!m_publication || m_colourObject.isEmpty())
-        return false;
-    const PageObject *live = m_publication->object(m_colourObject);
-    if (!live)
-        return true;
-
     // The platform's drag distance, the one the right-button pan uses: a click
     // that wobbles a few pixels is still a click and fills (JAN-1029).
     if ((event->buttons() & Qt::LeftButton)
         && (event->position().toPoint() - m_dragStartViewport).manhattanLength()
                >= QApplication::startDragDistance())
         m_dragMoved = true;
+
+    if (!m_publication || m_colourObject.isEmpty())
+        return m_drag == Drag::FillPath; // a press on bare page: no gradient to drag
+    const PageObject *live = m_publication->object(m_colourObject);
+    if (!live)
+        return true;
 
     PageObject edited = *live;
     const QRectF box = edited.box.normalized();
@@ -316,31 +340,538 @@ bool CanvasView::colourMove(QMouseEvent *event, const QPointF &page)
     return true;
 }
 
+// ------------------------------------------------- click to fill (JAN-1046)
+//
+// A click with the Fill tool recolours what is under the pointer and nothing
+// else, as a paint program's bucket does. JAN-1029's first version set the
+// fill of whatever object the click hit, and an object's fill is its *box*:
+// on Jan's cover the "6" is artistic text whose box is bigger than the page,
+// so clicking the letter's black outline turned the whole page red behind it.
+//
+// So the question is asked of the pixels. Each object, topmost first, is
+// drawn on its own into a few pixels round the pointer at the canvas's zoom;
+// the first that leaves ink there is the one under the pointer. It is then
+// drawn again without its fill, and without its line, to say which of its
+// parts the ink was — the same "which part did you click" Inkscape's paint
+// bucket answers for a vector drawing, answered here by the renderer itself
+// rather than by a second copy of every object type's geometry.
+
+namespace {
+
+/** How many pixels across the probe is. Odd, so it has a centre pixel. */
+constexpr int kProbe = 5;
+
+struct ProbeInk
+{
+    int centre = 0; // alpha under the pointer itself
+    int near = 0;   // the most alpha anywhere in the probe
+};
+
+/** @a o drawn alone into the probe round @a page at @a scale. Its effects,
+ *  border and transparency are left off: a shadow is not the object, and a
+ *  faint object is still the one under the pointer. */
+ProbeInk probe(const Doc::Publication *publication, PageObject o, const QPointF &page,
+               double scale)
+{
+    o.effects.on = false;
+    o.border = Ink::Border();
+    o.opacity = 1.0;
+    o.transparency = Ink::Transparency();
+
+    QImage image(kProbe, kProbe, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    {
+        QPainter p(&image);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+        Render::Options options;
+        options.scale = scale;
+        options.origin = QPointF(kProbe / 2.0, kProbe / 2.0) - page * scale;
+        options.frameEdges = false;
+        options.flowIndicators = false;
+        Render::paintObject(p, publication, o, options);
+    }
+    ProbeInk ink;
+    ink.centre = qAlpha(image.pixel(kProbe / 2, kProbe / 2));
+    for (int y = 0; y < kProbe; ++y)
+        for (int x = 0; x < kProbe; ++x)
+            ink.near = qMax(ink.near, qAlpha(image.pixel(x, y)));
+    return ink;
+}
+
+} // namespace
+
+CanvasView::FillTarget CanvasView::fillTargetAt(const QPointF &page) const
+{
+    FillTarget target;
+    if (!m_publication)
+        return target;
+    const double s = scale();
+    const QVector<PageObject> objects = m_publication->isEditingMaster()
+        ? m_publication->objects()
+        : m_publication->objectsInPaintOrder(m_publication->currentPageIndex());
+
+    // Two passes: ink right under the pointer first, then ink a pixel or two
+    // away, so that a hairline does not have to be hit dead on — but a
+    // hairline beside a filled shape loses to the shape the pointer is in.
+    for (const bool exact : {true, false}) {
+        const auto inked = [&](const PageObject &o) {
+            const ProbeInk ink = probe(m_publication, o, page, s);
+            return exact ? ink.centre >= 128 : ink.near >= 64;
+        };
+        for (int i = objects.size() - 1; i >= 0; --i) {
+            const PageObject &o = objects.at(i);
+            if (o.hidden || !m_publication->isSelectable(o))
+                continue;
+            // The cheap no first: nowhere near the object's box, or its
+            // letters for artistic text, which overhang the box at will.
+            const double pad = o.line.width + kProbe / qMax(0.01, s);
+            if (!o.bounds().adjusted(-pad, -pad, pad, pad).contains(page)
+                && !m_publication->hits(o, page))
+                continue;
+            // Inside a letter and not on its ink is the letter's inside,
+            // whatever shows there — the text's box, or what is under it.
+            const auto inside = [&] {
+                if (exact) {
+                    const QPainterPath region = letterInterior(o, page);
+                    if (!region.isEmpty()) {
+                        target.objectId = o.id;
+                        target.part = FillTarget::Part::Enclosed;
+                        target.region = region;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (!inked(o)) {
+                if (inside())
+                    return target;
+                continue;
+            }
+
+            target.objectId = o.id;
+            PageObject bare = o;
+            bare.fill = Ink::Fill::none();
+            if (!inked(bare)) {
+                if (inside())
+                    return target;
+                target.part = FillTarget::Part::Fill;
+                return target;
+            }
+            bare.line = Ink::Stroke::none();
+            const bool content = inked(bare);
+            switch (o.type) {
+            case Doc::ObjectType::TextFrame:
+            case Doc::ObjectType::ArtisticText:
+                target.part = content ? FillTarget::Part::Text : FillTarget::Part::Line;
+                break;
+            case Doc::ObjectType::Picture:
+                // An empty frame draws its grey cross with no fill; that is
+                // the frame, and the frame's fill is what a click there sets.
+                target.part = !content           ? FillTarget::Part::Line
+                    : o.source.isEmpty()         ? FillTarget::Part::Fill
+                                                 : FillTarget::Part::Picture;
+                break;
+            default:
+                // A table's cells, a chart's bars, a QR code's modules: their
+                // colours are their own, so a click on them sets the object's
+                // fill as it did before.
+                target.part = content ? FillTarget::Part::Fill : FillTarget::Part::Line;
+                break;
+            }
+            return target;
+        }
+    }
+    return target; // the bare page
+}
+
 bool CanvasView::clickFill(const QPointF &page, const Ink::Colour &colour)
 {
     if (!m_publication || !m_undo || m_viewMode == ViewMode::Booklet)
         return false;
-    // The object under the pointer, selected or not — the same choice the
-    // press makes, so a click fills what it was on.
-    QString id = colourTarget();
-    if (id.isEmpty() || !m_publication->hits(*m_publication->object(id), page)) {
-        const QString hit = objectAt(page);
-        if (hit.isEmpty())
-            return false;
-        setSelection({hit});
-        id = colourTarget();
-        if (id.isEmpty() || !m_publication->hits(*m_publication->object(id), page))
-            return false;
+    const FillTarget target = fillTargetAt(page);
+    if (target.part == FillTarget::Part::Page)
+        return fillPage(colour);
+
+    const PageObject *object = m_publication->object(target.objectId);
+    if (!object)
+        return false;
+    if (object->locked) {
+        setFeedback(QStringLiteral("That object is locked"));
+        return true;
     }
-    const PageObject *object = m_publication->object(id);
+    // The object is selected, as JAN-1029's click did: it is how the bar's
+    // other controls come to show what was just filled.
+    if (!m_selection.contains(object->id))
+        setSelection({object->id});
+
+    switch (target.part) {
+    case FillTarget::Part::Enclosed:
+        return fillRegion(*object, target.region, colour);
+    case FillTarget::Part::Text:
+        return fillLetters(*object, page, colour);
+    case FillTarget::Part::Picture:
+        return fillPicture(*object, page, colour);
+    default:
+        break;
+    }
+
+    const bool line = target.part == FillTarget::Part::Line;
     PageObject edited = *object;
-    edited.fill = Ink::Fill::solid(colour);
-    if (edited.fill == object->fill)
+    const Ink::Context ink = m_publication->inkContext();
+    const QColor was = Ink::display(line ? object->line.colour() : object->fill.colour(), ink);
+    if (line)
+        edited.line.fill = Ink::Fill::solid(colour);
+    else
+        edited.fill = Ink::Fill::solid(colour);
+    // Contiguous off takes every matching colour in what was clicked: the
+    // other of the object's two parts too, when it is the same colour.
+    if (!m_fillContiguous) {
+        if (line && object->fill.isSet()
+            && Pic::coloursMatch(Ink::display(object->fill.colour(), ink), was, m_fillTolerance))
+            edited.fill = Ink::Fill::solid(colour);
+        if (!line && object->line.isSet()
+            && Pic::coloursMatch(Ink::display(object->line.colour(), ink), was, m_fillTolerance))
+            edited.line.fill = Ink::Fill::solid(colour);
+    }
+    if (edited.toJson() == object->toJson())
         return true;
     m_undo->begin();
     m_publication->updateObject(edited);
-    m_undo->commit(QStringLiteral("Fill Colour"));
+    m_undo->commit(line ? QStringLiteral("Line Colour") : QStringLiteral("Fill Colour"));
     m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
+bool CanvasView::fillLetters(const PageObject &object, const QPointF &page,
+                             const Ink::Colour &colour)
+{
+    const Text::Story *story =
+        object.storyId.isEmpty() ? nullptr : m_publication->story(object.storyId);
+    const Text::FrameResult *frame =
+        story && !object.path.isOn() ? m_publication->layoutFor(object.storyId).frame(object.id)
+                                     : nullptr;
+    Text::CharFormat format;
+    format.colour = colour;
+
+    if (!story || !frame) {
+        // A field object's one string, or text on a path, which has no lines
+        // to find a letter on: its text is recoloured as a whole.
+        m_undo->begin();
+        if (story) {
+            m_publication->applyCharFormatToStories({object.storyId}, format);
+        } else {
+            PageObject edited = object;
+            edited.style.colour = colour;
+            m_publication->updateObject(edited);
+        }
+        m_undo->commit(QStringLiteral("Text Colour"));
+        m_undo->breakMerge();
+        viewport()->update();
+        return true;
+    }
+
+    // The letter under the pointer, found the way Publication::hits() finds
+    // that there is one: each glyph's outline, in the object's own unrotated
+    // coordinates, with a couple of points of slack.
+    const QPointF local = object.transform().inverted().map(page);
+    constexpr double kOver = 16.0; // TextOutline's oversample, for the same reason
+    const Text::Item *hitItem = nullptr;
+    int hitOffset = -1;
+    double nearest = std::numeric_limits<double>::max();
+    for (const Text::Line &line : frame->lines) {
+        for (const Text::Item &item : line.items) {
+            if (item.isSpace || item.isTab || !item.anchoredObject.isEmpty()
+                || !item.noteId.isEmpty() || item.text.isEmpty())
+                continue;
+            const QFont font = item.format.font(kOver);
+            const QFontMetricsF metrics(font);
+            const double y = line.baseline + item.format.baselineOffset();
+            for (int k = 0; k < item.text.size(); ++k) {
+                if (item.text.at(k).isLowSurrogate())
+                    continue;
+                const int units = item.text.at(k).isHighSurrogate() ? 2 : 1;
+                const double x = item.x + metrics.horizontalAdvance(item.text.left(k)) / kOver;
+                QPainterPath glyph;
+                glyph.addText(QPointF(x, y) * kOver, font, item.text.mid(k, units));
+                glyph = QTransform::fromScale(1.0 / kOver, 1.0 / kOver).map(glyph);
+                const QRectF r = glyph.boundingRect();
+                const double d = r.contains(local)
+                    ? 0.0
+                    : QLineF(local, QPointF(qBound(r.left(), local.x(), r.right()),
+                                            qBound(r.top(), local.y(), r.bottom())))
+                          .length();
+                bool on = false;
+                for (const QPointF &nudge : {QPointF(0, 0), QPointF(-2, 0), QPointF(2, 0),
+                                             QPointF(0, -2), QPointF(0, 2)})
+                    on = on || glyph.contains(local + nudge);
+                if (on || d < nearest) {
+                    hitItem = &item;
+                    hitOffset = qMin(item.start + k, item.start + item.length - 1);
+                    nearest = on ? -1.0 : d;
+                }
+                if (on)
+                    break;
+            }
+            if (nearest < 0)
+                break;
+        }
+        if (nearest < 0)
+            break;
+    }
+    if (!hitItem)
+        return false;
+
+    Text::Story copy = *story;
+    if (m_fillContiguous) {
+        // One letter: in a paint program each letter is an island of its own.
+        copy.applyCharFormat(Text::Range(Text::Caret{hitItem->paragraph, hitOffset},
+                                         Text::Caret{hitItem->paragraph, hitOffset + 1}),
+                             format);
+    } else {
+        // Every letter in the story drawn in the clicked one's colour.
+        const Ink::Context ink = m_publication->inkContext();
+        const QColor was = Ink::display(hitItem->format.colour, ink);
+        for (const Text::FrameResult &f : m_publication->layoutFor(object.storyId).frames)
+            for (const Text::Line &line : f.lines)
+                for (const Text::Item &item : line.items) {
+                    if (item.isSpace || item.isTab || !item.anchoredObject.isEmpty()
+                        || !Pic::coloursMatch(Ink::display(item.format.colour, ink), was,
+                                              m_fillTolerance))
+                        continue;
+                    copy.applyCharFormat(
+                        Text::Range(Text::Caret{item.paragraph, item.start},
+                                    Text::Caret{item.paragraph, item.start + item.length}),
+                        format);
+                }
+    }
+    m_undo->begin();
+    m_publication->setStory(copy);
+    m_publication->applyAutofit(object.storyId);
+    m_publication->placeAnchoredObjects(object.storyId);
+    m_undo->commit(QStringLiteral("Text Colour"));
+    m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
+bool CanvasView::fillPicture(const PageObject &object, const QPointF &page,
+                             const Ink::Colour &colour)
+{
+    // The picture as placed, before its filters, cutout and straightening:
+    // those are settings applied on top, and they apply to the filled picture
+    // as they did to the old one.
+    const Pic::Bits bits = Doc::pictureBits(m_publication, object);
+    if (bits.image.isNull())
+        return false;
+    QImage image = bits.image;
+
+    // Page → frame → where the picture is drawn in the frame → its pixels,
+    // the renderer's own chain run backwards (Render.cpp, the Picture case).
+    const QRectF box = object.box.normalized();
+    const QPointF inFrame = object.transform().inverted().map(page) - box.topLeft();
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, object);
+    const QRectF content =
+        Pic::contentRect(QRectF(QPointF(0, 0), box.size()), natural, object.picture);
+    if (content.isEmpty())
+        return false;
+    // Straightening turns the picture inside a bigger, turned image
+    // (Pic::Store::processed); the point is turned back the other way.
+    QSizeF drawn = image.size();
+    QTransform turn;
+    if (!qFuzzyIsNull(object.picture.straighten)) {
+        turn.rotate(object.picture.straighten);
+        drawn = turn.mapRect(QRectF(QPointF(0, 0), drawn)).size();
+    }
+    const QPointF inDrawn((inFrame.x() - content.left()) / content.width() * drawn.width(),
+                          (inFrame.y() - content.top()) / content.height() * drawn.height());
+    const QPointF centre(drawn.width() / 2.0, drawn.height() / 2.0);
+    const QPointF pixel = turn.inverted().map(inDrawn - centre)
+        + QPointF(image.width() / 2.0, image.height() / 2.0);
+    const QPoint seed(int(std::floor(pixel.x())), int(std::floor(pixel.y())));
+
+    const QColor paint = Ink::display(colour, m_publication->inkContext());
+    if (Pic::floodFill(image, seed, paint, m_fillTolerance, m_fillContiguous) == 0)
+        return true;
+    const QString uri = Pic::toDataUri(image);
+    if (uri.isEmpty())
+        return false;
+
+    // Embedded, never written back: a linked picture's file is somebody's
+    // photograph on disk, and filling a region of it on a page must not
+    // change it everywhere else it is used.
+    PageObject edited = object;
+    m_undo->begin();
+    edited.source = QStringLiteral("asset:") + m_publication->addAsset(uri);
+    edited.picture.link = Pic::Link::Embedded;
+    edited.picture.fileSize = 0;
+    edited.picture.fileModified = 0;
+    edited.picture.pixelWidth = image.width();
+    edited.picture.pixelHeight = image.height();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Fill Picture"));
+    m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
+QPainterPath CanvasView::letterInterior(const PageObject &object, const QPointF &page) const
+{
+    if ((object.type != Doc::ObjectType::ArtisticText
+         && object.type != Doc::ObjectType::TextFrame)
+        || object.storyId.isEmpty() || object.path.isOn())
+        return {};
+    const Text::FrameResult *frame = m_publication->layoutFor(object.storyId).frame(object.id);
+    if (!frame)
+        return {};
+    bool invertible = false;
+    const QTransform toPage = object.transform();
+    const QTransform back = toPage.inverted(&invertible);
+    if (!invertible)
+        return {};
+    const QPointF local = back.map(page);
+
+    QPainterPath letters;
+    letters.setFillRule(Qt::WindingFill);
+    for (const Text::Line &line : frame->lines) {
+        // Generous: an artistic letter overhangs its line's box.
+        if (line.width > 0
+            && line.rect().adjusted(-line.height, -line.height, line.height, line.height)
+                   .contains(local))
+            letters.addPath(Text::glyphOutline(line));
+    }
+    if (letters.isEmpty() || letters.contains(local))
+        return {};
+
+    // The letters' contours one by one, curves kept: an outline face's "6" is
+    // an outer edge and an inner edge round its stroke, and the same again
+    // round the loop at its foot.
+    QVector<QPainterPath> contours;
+    for (int i = 0; i < letters.elementCount(); ++i) {
+        const QPainterPath::Element e = letters.elementAt(i);
+        if (e.isMoveTo()) {
+            contours.append(QPainterPath(QPointF(e.x, e.y)));
+        } else if (contours.isEmpty()) {
+            continue;
+        } else if (e.isLineTo()) {
+            contours.last().lineTo(e.x, e.y);
+        } else if (e.isCurveTo() && i + 2 < letters.elementCount()) {
+            const QPainterPath::Element c2 = letters.elementAt(i + 1);
+            const QPainterPath::Element end = letters.elementAt(i + 2);
+            contours.last().cubicTo(QPointF(e.x, e.y), QPointF(c2.x, c2.y),
+                                    QPointF(end.x, end.y));
+            i += 2;
+        }
+    }
+    const auto area = [](const QPainterPath &p) {
+        const QRectF r = p.boundingRect();
+        return r.width() * r.height();
+    };
+    // Contours of a letter never cross, so one inside another is told by a
+    // point of it and its bounds.
+    const auto within = [](const QPainterPath &inner, const QPainterPath &outer) {
+        return outer.boundingRect().contains(inner.boundingRect())
+            && outer.contains(inner.pointAtPercent(0));
+    };
+
+    // The innermost contour round the point is the region's outer edge...
+    int edge = -1;
+    for (int i = 0; i < contours.size(); ++i) {
+        contours[i].closeSubpath();
+        if (contours.at(i).contains(local)
+            && (edge < 0 || area(contours.at(i)) < area(contours.at(edge))))
+            edge = i;
+    }
+    if (edge < 0)
+        return {};
+    // ...and the contours directly inside it are holes in it: the loop of the
+    // "6" sits in its hollow and is not part of it. Even-odd over the edge
+    // and its direct children is exactly that, with the curves intact.
+    QPainterPath region = contours.at(edge);
+    region.setFillRule(Qt::OddEvenFill);
+    for (int i = 0; i < contours.size(); ++i) {
+        if (i == edge || !within(contours.at(i), contours.at(edge)))
+            continue;
+        bool direct = true;
+        for (int j = 0; j < contours.size() && direct; ++j)
+            direct = j == i || j == edge || !within(contours.at(i), contours.at(j))
+                || !within(contours.at(j), contours.at(edge));
+        if (direct)
+            region.addPath(contours.at(i));
+    }
+    return toPage.map(region);
+}
+
+bool CanvasView::fillRegion(const PageObject &object, const QPainterPath &region,
+                            const Ink::Colour &colour)
+{
+    // What Inkscape's paint bucket does with a closed area: a new filled
+    // shape, exactly the area, rather than a property of something that
+    // happens to be underneath. It goes just above the text, where the box
+    // behind the letters cannot hide it, and holds no ink of the letters, so
+    // it covers nothing.
+    PageObject inside;
+    inside.type = Doc::ObjectType::Curves;
+    inside.layerId = object.layerId;
+    inside.curve = Doc::Curve::fromPath(region);
+    inside.curve.fillRule = Qt::OddEvenFill;
+    const QRectF bounds = inside.curve.bounds();
+    inside.curve.normalise();
+    inside.box = bounds;
+    inside.fill = Ink::Fill::solid(colour);
+    inside.line = Ink::Stroke::none();
+
+    m_undo->begin();
+    const QString id = m_publication->addObject(inside);
+    const QVector<PageObject> &objects = m_publication->objects();
+    for (int i = 0; i < objects.size(); ++i) {
+        if (objects.at(i).id == object.id) {
+            m_publication->reorderObject(id, i + 1);
+            break;
+        }
+    }
+    m_undo->commit(QStringLiteral("Fill Region"));
+    m_undo->breakMerge();
+    viewport()->update();
+    return true;
+}
+
+bool CanvasView::fillPage(const Ink::Colour &colour)
+{
+    // The page has no colour of its own in this model, and giving it one
+    // would be a file-format change every exporter would have to learn. A
+    // page's background in a layout program is an object at the back that
+    // covers the page and its bleed, and that is what a click on bare page
+    // makes — the next click on it recolours it like any other fill.
+    const Doc::PageSetup setup = m_publication->setup();
+    if (setup.width <= 0 || setup.height <= 0)
+        return false;
+    // A page's own objects are drawn over its master's, so a background made
+    // on the page would hide whatever the master puts there. That page's
+    // background belongs on the master, where the same click makes it.
+    if (!m_publication->isEditingMaster()) {
+        for (const PageObject &o :
+             m_publication->masterObjectsForPage(m_publication->currentPageIndex())) {
+            if (!o.hidden) {
+                setFeedback(QStringLiteral("This page shows its master page's objects: "
+                                           "fill the background on the master instead"));
+                return true;
+            }
+        }
+    }
+    PageObject background;
+    background.type = Doc::ObjectType::Rectangle;
+    background.box = QRectF(-setup.bleed, -setup.bleed, setup.width + 2 * setup.bleed,
+                            setup.height + 2 * setup.bleed);
+    background.fill = Ink::Fill::solid(colour);
+    background.line = Ink::Stroke::none();
+    m_undo->begin();
+    const QString id = m_publication->addObject(background);
+    m_publication->reorderObject(id, 0);
+    m_undo->commit(QStringLiteral("Page Background"));
+    m_undo->breakMerge();
+    setSelection({id});
     viewport()->update();
     return true;
 }

@@ -3,6 +3,7 @@
 #include "doc/Publication.h"
 #include "pic/AiImage.h"
 #include "pic/Cutout.h"
+#include "pic/FloodFill.h"
 #include "pic/ImageStore.h"
 #include "pic/JxrDecode.h"
 #include "pic/Mask.h"
@@ -69,6 +70,7 @@ private Q_SLOTS:
 
     // --- the formats parity G names ---
     void everyNamedFormatIsInTheTable();
+    void aFloodFillKeepsToItsRegionAndItsTolerance();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -249,6 +251,62 @@ QString TestPictures::flatten(const QrCode &code)
 }
 
 // ------------------------------------------------------------- the formats
+
+void TestPictures::aFloodFillKeepsToItsRegionAndItsTolerance()
+{
+    // JAN-1046's paint bucket. A white square with a one-pixel black ring
+    // round its middle, a grey 10 levels off white in one corner, and a
+    // separate white island inside the ring.
+    QImage image(40, 40, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    QPainter p(&image);
+    p.setPen(Qt::black);
+    p.drawRect(10, 10, 20, 20); // the ring: inside it is cut off from outside
+    p.fillRect(0, 0, 5, 5, QColor(245, 245, 245));
+    p.end();
+    const QColor red(255, 0, 0);
+
+    // Tolerance 0, contiguous: the outside white only — not the grey corner,
+    // not the ring, not the inside of the ring.
+    QImage a = image;
+    const int changed = Pic::floodFill(a, QPoint(35, 35), red, 0, true);
+    QVERIFY(changed > 0);
+    QCOMPARE(a.pixelColor(35, 35), red);
+    QCOMPARE(a.pixelColor(2, 2), QColor(245, 245, 245));
+    QCOMPARE(a.pixelColor(10, 20), QColor(Qt::black));
+    QCOMPARE(a.pixelColor(20, 20), QColor(Qt::white));
+
+    // A tolerance that reaches 10 levels takes the corner too, but never the
+    // black ring, and the ring still walls off the inside.
+    QImage b = image;
+    Pic::floodFill(b, QPoint(35, 35), red, 30, true);
+    QCOMPARE(b.pixelColor(2, 2), red);
+    QCOMPARE(b.pixelColor(10, 20), QColor(Qt::black));
+    QCOMPARE(b.pixelColor(20, 20), QColor(Qt::white));
+
+    // Not contiguous: every white pixel, inside the ring as well.
+    QImage c = image;
+    Pic::floodFill(c, QPoint(35, 35), red, 0, false);
+    QCOMPARE(c.pixelColor(20, 20), red);
+    QCOMPARE(c.pixelColor(10, 20), QColor(Qt::black));
+
+    // Clicking the ring recolours the ring and nothing else — Jan's outline.
+    QImage d = image;
+    QCOMPARE(Pic::floodFill(d, QPoint(10, 20), red, 0, true), 4 * 20);
+    QCOMPARE(d.pixelColor(30, 30), red);
+    QCOMPARE(d.pixelColor(20, 20), QColor(Qt::white));
+
+    // A paint colour inside the tolerance of the target still terminates, and
+    // outside the image nothing happens.
+    QImage e = image;
+    QVERIFY(Pic::floodFill(e, QPoint(35, 35), QColor(250, 250, 250), 50, true) > 0);
+    QCOMPARE(Pic::floodFill(e, QPoint(-1, 3), red, 0, true), 0);
+
+    // 100% matches everything; the rule is Pinta's.
+    QVERIFY(Pic::coloursMatch(Qt::black, Qt::white, 100));
+    QVERIFY(!Pic::coloursMatch(Qt::black, Qt::white, 90));
+    QVERIFY(Pic::coloursMatch(QColor(10, 10, 10), QColor(10, 10, 10), 0));
+}
 
 void TestPictures::everyNamedFormatIsInTheTable()
 {
