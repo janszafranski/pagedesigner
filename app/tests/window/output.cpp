@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 
@@ -427,9 +428,10 @@ class PrintPreviewRow : public WindowTest
 private Q_SLOTS:
     void thePrintPreviewIsAModeWithItsOwnToolbars();
     void thePreviewStepsThroughTheMergeRecords();
+    void openingAPublicationFromThePreviewGoesBackToThePage();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PrintPreviewRow, "output/PrintPreviewRow", 1930, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PrintPreviewRow, "output/PrintPreviewRow", 1930, 3);
 
 void PrintPreviewRow::thePrintPreviewIsAModeWithItsOwnToolbars()
 {
@@ -633,6 +635,59 @@ void PrintPreviewRow::thePreviewStepsThroughTheMergeRecords()
     QCOMPARE(preview->sheetCount(), 1);
     QVERIFY2(preview->caption().contains(QStringLiteral("record 2")),
              qPrintable(preview->caption()));
+    preview->findChild<QAction *>(QStringLiteral("previewClose"))->trigger();
+}
+
+void PrintPreviewRow::openingAPublicationFromThePreviewGoesBackToThePage()
+{
+    // JAN-1037: File ▸ Open with the preview showing deleted the publication
+    // the preview was still painting, and the next repaint read freed memory
+    // (SIGSEGV in Out::paintSheetBody). The window has to leave the preview
+    // and the preview has to let go before the old publication goes.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString file = dir.filePath(QStringLiteral("other.pagc"));
+    {
+        MainWindow source;
+        Doc::PageObject block;
+        block.type = Doc::ObjectType::Rectangle;
+        block.box = QRectF(40, 40, 160, 90);
+        source.publication()->addObject(block);
+        source.publication()->setFilePath(file);
+        QVERIFY(source.save());
+    }
+
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    w.action(QStringLiteral("file.print-pdf-preview"))->trigger();
+    auto *preview = w.findChild<PrintPreview *>();
+    QVERIFY(preview);
+    QTRY_VERIFY(preview->isVisible());
+
+    const QPointer<Doc::Publication> old = w.publication();
+    w.publication()->setModified(false); // no Save Changes? question
+    QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+    // Let the old publication's deleteLater() run, then paint.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(old.isNull());
+
+    // Painted first, before anything that would fail more politely: this is
+    // the repaint that crashed, and grab() paints a hidden widget too.
+    QVERIFY(!preview->grab().isNull());
+    QVERIFY(!w.grab().isNull());
+    QCOMPARE(preview->sheetCount(), 0);
+    QVERIFY(!preview->isVisible());
+    QTRY_VERIFY(w.canvas()->isVisible());
+    QVERIFY(!w.action(QStringLiteral("file.print-pdf-preview"))->isChecked());
+
+    // And going back into the preview shows the publication just opened.
+    w.action(QStringLiteral("file.print-pdf-preview"))->trigger();
+    QTRY_VERIFY(preview->isVisible());
+    QCOMPARE(preview->sheetCount(), 1);
+    QVERIFY(!preview->grab().isNull());
     preview->findChild<QAction *>(QStringLiteral("previewClose"))->trigger();
 }
 
