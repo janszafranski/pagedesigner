@@ -9,7 +9,7 @@
 //  * **One menu sweep per selection state.** With a shape selected, 126
 //    commands were greyed out and so never tested. Here the whole menu bar is
 //    swept once for each of: nothing, a shape, artistic text, a text frame with
-//    a caret in it, a picture, a table and a group.
+//    a caret in it, a picture, a table, a table cell and a group.
 //  * **"No visible change" is measured, not looked at.** Before and after every
 //    command it reads the document, the undo stack, the zoom and scroll, the
 //    page, the selection, the text editor, the tool, the clipboard, the hint
@@ -115,7 +115,7 @@
 namespace {
 
 const QStringList kStates = {"nothing", "shape", "artistic-text", "text-editing",
-                             "picture", "table", "group"};
+                             "picture", "table", "table-cells", "group"};
 
 /** Commands that are not pressed: they close the window this program is
  *  driving, go online, or start another application. The sandbox catches
@@ -553,7 +553,7 @@ bool buildFixture()
     FX.picture = p->placePicture(QRectF(360, 60, 180, 135), png, true, &error);
     FX.table = p->addTable(QRectF(300, 320, 240, 120), 3, 3);
     FX.groupA = smartShape(QStringLiteral("ellipse"), QRectF(360, 480, 80, 80), QColor("#fbe4e4"));
-    FX.groupB = smartShape(QStringLiteral("ellipse"), QRectF(460, 480, 80, 80), QColor("#e4fbe8"));
+    FX.groupB = smartShape(QStringLiteral("ellipse"), QRectF(460, 500, 60, 70), QColor("#e4fbe8"));
     p->groupObjects({FX.groupA, FX.groupB});
     p->addPage();
     p->setCurrentPageIndex(0);
@@ -598,6 +598,7 @@ void enterState(const QString &state)
     CanvasView *c = W->canvas();
     if (c->isEditingText())
         c->endTextEdit();
+    c->clearCellSelection();
     W->setTool(QStringLiteral("pointer"));
     if (state == QLatin1String("nothing"))
         c->clearSelection();
@@ -609,7 +610,10 @@ void enterState(const QString &state)
         c->setSelection({FX.picture});
     else if (state == QLatin1String("table"))
         c->setSelection({FX.table});
-    else if (state == QLatin1String("group"))
+    else if (state == QLatin1String("table-cells")) {
+        c->setSelection({FX.table});
+        c->setCellSelection(0, 0);
+    } else if (state == QLatin1String("group"))
         c->setSelection({FX.groupA, FX.groupB});
     else if (state == QLatin1String("text-editing")) {
         c->setSelection({FX.frame});
