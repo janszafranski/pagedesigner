@@ -897,6 +897,8 @@ void MainWindow::refreshContextToolbar()
     // a row that does not exist.
     if (Pic::frameShape(id))
         id = QStringLiteral("picture-frame");
+    // §8.1 rule 4's "with the generic object run (§9.2) appended".
+    bool appendGeneric = false;
 
     // §9.34: Instant 3D replaces whatever bar was there while it is on, which
     // is what the specification says of it — "shown while the Attributes
@@ -993,7 +995,16 @@ void MainWindow::refreshContextToolbar()
             // bar wins, which the isEditingText() test has already settled.
             else if (one && Doc::isTextual(one->type) && one->path.isOn())
                 id = QStringLiteral("path-text");
-            else
+            // JAN-1034. The two text types' own bars, with §9.2 appended
+            // below — so a selected headline has its font, size and colour on
+            // the bar without being double-clicked into first.
+            else if (one && one->type == Doc::ObjectType::ArtisticText) {
+                id = QStringLiteral("artistic-text");
+                appendGeneric = true;
+            } else if (one && one->type == Doc::ObjectType::TextFrame) {
+                id = QStringLiteral("frame-text");
+                appendGeneric = true;
+            } else
                 id = QStringLiteral("pointer-one-object-selected");
         } else {
             id = QStringLiteral("pointer-several-objects-selected");
@@ -1006,20 +1017,39 @@ void MainWindow::refreshContextToolbar()
     if (!row)
         return;
 
-    for (const UiSpec::Control &c : row->controls) {
-        if (c.separator) {
-            m_contextBar->addSeparator();
-            continue;
+    // Each control is counted against the row it came from, so the census of
+    // §9.2 and of the type's own row stay what they are when appended. A label
+    // already on the bar is not built twice: §9.11 has its own Rotation and
+    // Text Wrap, which do the same as §9.2's, and two widgets of one name would
+    // leave `context:Rotation` meaning whichever was found first.
+    QSet<QString> onBar;
+    const auto addRow = [&](const UiSpec::ContextToolbar &from) {
+        for (const UiSpec::Control &c : from.controls) {
+            if (c.separator) {
+                m_contextBar->addSeparator();
+                continue;
+            }
+            if (onBar.contains(c.label))
+                continue;
+            onBar.insert(c.label);
+            QWidget *w = widgetForControl(c, m_contextBar);
+            w->setObjectName(QStringLiteral("context:%1").arg(c.label));
+            // Wired per phase, as each section is built: a control with nothing
+            // behind it is shown and disabled rather than present and inert.
+            const bool wired = wireContextControl(from.id, c.label, w);
+            noteContextControl(from.id, c.label, wired);
+            if (!wired)
+                w->setEnabled(false);
+            m_contextBar->addWidget(w);
         }
-        QWidget *w = widgetForControl(c, m_contextBar);
-        w->setObjectName(QStringLiteral("context:%1").arg(c.label));
-        // Wired per phase, as each section is built: a control with nothing
-        // behind it is shown and disabled rather than present and inert.
-        const bool wired = wireContextControl(row->id, c.label, w);
-        noteContextControl(row->id, c.label, wired);
-        if (!wired)
-            w->setEnabled(false);
-        m_contextBar->addWidget(w);
+    };
+    addRow(*row);
+    if (appendGeneric) {
+        if (const UiSpec::ContextToolbar *generic =
+                UiSpec::contextToolbarFor(QStringLiteral("pointer-one-object-selected"))) {
+            m_contextBar->addSeparator();
+            addRow(*generic);
+        }
     }
     m_contextBar->setWindowTitle(row->title);
     followSelection(row->id);

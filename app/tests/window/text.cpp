@@ -3184,9 +3184,10 @@ void PathTextRow::aTextObjectOnAPathBringsUpThePathTextBar()
     w.canvas()->setSelection({id});
     QApplication::processEvents();
 
-    // With no path on it, artistic text is §9.2's bar — which is what a text
-    // object on a path took as well, and the bug.
-    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
+    // With no path on it, artistic text is §9.9's bar with §9.2 appended
+    // (JAN-1034). Before JAN-626 a text object on a path took §9.2's as well,
+    // which was the bug.
+    QCOMPARE(barTitle(), QStringLiteral("Artistic Text"));
 
     // Text ▸ Path Text ▸ Top Circle, the route a person actually has to a
     // path, and the bar swaps as the path goes on.
@@ -3239,7 +3240,7 @@ void PathTextRow::aTextObjectOnAPathBringsUpThePathTextBar()
     QApplication::processEvents();
     QCOMPARE(p->object(id)->path.kind, Text::PathKind::None);
     QCOMPARE(p->story(storyId)->paragraphs.at(0).text, QStringLiteral("ON A PATH"));
-    QCOMPARE(barTitle(), QStringLiteral("Pointer — one object selected"));
+    QCOMPARE(barTitle(), QStringLiteral("Artistic Text"));
 }
 
 // a hundred pages of story, saved and reopened
