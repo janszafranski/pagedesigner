@@ -745,7 +745,7 @@ window.
 - [x] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *A helper process, not a second renderer: `graphicartist --export page.svg drawing.jai`, placed as a linked picture (`docs/FORMATS.md` §6, `pic/JaiRender.cpp`, `tst_jai`). SVG, so a vector design stays vector, and measured off the exported `viewBox` at 96 dpi. The export command itself was [JAN-215](/JAN/issues/JAN-215), on GRAPHICartist's board where it belonged; this side is [JAN-207](/JAN/issues/JAN-207). Effects SVG cannot express are left out by that exporter and named by it — `docs/FORMATS.md` §6.4.*
 - [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline
 - [x] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
-- [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
+- [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, hue/saturation with colourise, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
 - [x] Retouching: straighten, crop, red-eye, spot repair
 - [x] Image adjustments on the context toolbar for the common cases
 - [x] **Auto Levels and Auto Contrast** on the picture context toolbar, one click each

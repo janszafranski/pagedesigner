@@ -159,10 +159,11 @@ const Recipe kTopics[] = {
       nullptr},
      "1 menu:edit.edit-in-cutout@picture"},
     {"photo-filters", "Pictures", "Adjust a photograph", "edit.edit-in-photo-filters",
-     "filter photolab brightness contrast levels curves adjust",
+     "filter photolab brightness contrast levels curves hue saturation colourise adjust",
      {"Select the picture and choose Edit ▸ Photo Filters.",
-      "Add adjustments — brightness, contrast, levels, white balance — and "
-      "effects, in a stack you can reorder.",
+      "Add adjustments — brightness, contrast, levels, hue/saturation, white "
+      "balance — and effects, in a stack you can reorder. Hue/Saturation's "
+      "Colourise tints the whole picture one hue.",
       "Nothing is applied to the file. Switch the stack off and the original "
       "is back.",
       "To change only part of it, select that part first: a filter added "
