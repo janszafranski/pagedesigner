@@ -15,12 +15,14 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QTextOption>
 #include <QWheelEvent>
 #include <QtMath>
 
 #include <algorithm>
+#include <utility>
 
 using Doc::ObjectType;
 using Doc::PageObject;
@@ -182,15 +184,30 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
         // So the selection is stashed across the reload and put back after it.
         // setSelection() drops whatever the undo removed, which is what makes
         // undoing a Draw leave nothing selected rather than a dangling id.
+        //
+        // The same goes for a caret: Ctrl+Z while typing undoes the typing and
+        // leaves you typing, in every editor there is. The reload ended the
+        // edit, so it is opened again on the same object with the caret where
+        // it was, as near as the restored text allows. Without it the next
+        // Backspace went to the canvas and deleted the whole object (JAN-1055).
         connect(m_undo, &Doc::UndoStack::aboutToApplySnapshot, this, [this] {
             m_snapshotSelection = m_selection;
             m_snapshotGuideSelection = m_guideSelection;
+            const bool editing = m_text && m_text->isActive();
+            m_snapshotTextFrame = editing ? m_text->caretFrameId() : QString();
+            m_snapshotCaret = editing ? m_text->caret() : Text::Caret();
         });
         connect(m_undo, &Doc::UndoStack::snapshotApplied, this, [this] {
             setSelection(m_snapshotSelection);
             setGuideSelection(m_snapshotGuideSelection);
             m_snapshotSelection.clear();
             m_snapshotGuideSelection.clear();
+            const QString frame = std::exchange(m_snapshotTextFrame, QString());
+            if (!frame.isEmpty() && m_publication && m_publication->object(frame)) {
+                beginTextEdit(frame);
+                if (m_text && m_text->isActive())
+                    m_text->setCaret(m_snapshotCaret);
+            }
         });
     }
 
@@ -1424,8 +1441,31 @@ CanvasView::Handle CanvasView::handleAt(const QPoint &viewportPoint) const
                          - Tokens::px(QStringLiteral("handle"), 7))
         / 2.0;
     for (int i = 0; i < HandleCount; ++i) {
-        if (rects[i].adjusted(-grow, -grow, grow, grow).contains(QPointF(viewportPoint)))
-            return Handle(i);
+        if (!rects[i].adjusted(-grow, -grow, grow, grow).contains(QPointF(viewportPoint)))
+            continue;
+        // The grab margin round a handle gives way to the letters of a
+        // selected artistic text: a short headline at a fitted zoom is a box a
+        // few handles wide, and the margins covered its letters, so a drag
+        // meant to move it resized it instead (JAN-1055). The drawn handle
+        // itself is still a handle.
+        //
+        // And a selection drawn smaller than four handles across has no inside
+        // left that is not a handle, so there a press inside it on the object
+        // moves it and the handles are grabbed from outside the box.
+        if (m_tool == QLatin1String("pointer")) {
+            const QRectF onScreen = toViewport(bounds);
+            const double crowded = 4 * Tokens::px(QStringLiteral("handle"), 7);
+            const bool small = onScreen.width() < crowded || onScreen.height() < crowded;
+            const bool inside = onScreen.contains(QPointF(viewportPoint));
+            if (!rects[i].contains(QPointF(viewportPoint)) || (small && inside)) {
+                const QString hit = objectAt(toPage(QPointF(viewportPoint)));
+                const PageObject *o = hit.isEmpty() ? nullptr : m_publication->object(hit);
+                if (o && m_selection.contains(hit)
+                    && (small || o->type == ObjectType::ArtisticText))
+                    continue;
+            }
+        }
+        return Handle(i);
     }
     return NoHandle;
 }
@@ -1461,6 +1501,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
     setFocus(Qt::MouseFocusReason);
+    m_pointerDown = true;
 
     const QPoint vp = event->position().toPoint();
     const QPointF page = toPage(QPointF(vp));
@@ -1584,14 +1625,33 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
 
     if (m_tool == QLatin1String("frame-text") || m_tool == QLatin1String("artistic-text")) {
-        // Clicking an existing text frame with a text tool puts a caret in it;
-        // dragging on empty paper draws a new one. That is what PagePlus does
-        // and it is why the Text tool is not modal.
+        // With a text tool in hand every press in text is a text gesture: a
+        // caret, a drag across letters, a double-click for the word. That is
+        // the whole difference between this tool and the Pointer, whose drag
+        // moves the box (JAN-1055) — so it is asked before anything else.
+        if (textPress(event, page, false))
+            return;
+        // Clicking an existing text frame with a text tool puts a caret in it
+        // where it was clicked; dragging on empty paper draws a new one. That
+        // is what PagePlus does and it is why the Text tool is not modal.
         const QString hit = objectAt(page);
         const PageObject *over = hit.isEmpty() ? nullptr : m_publication->object(hit);
         if (over && Doc::isTextual(over->type) && over->field == Doc::Field::None) {
             setSelection({hit});
             beginTextEdit(hit);
+            // Counted, so that this press is the first rung of the click
+            // ladder and the double-click that follows it selects a word.
+            textClickStep(event);
+            if (m_text && m_text->isActive())
+                m_text->clickAt(page, false);
+            m_drag = Drag::None;
+            return;
+        }
+        // A click away from the text being edited finishes it, as the hint
+        // says. Only the next click draws a new object: otherwise every click
+        // that meant "done" leaves an empty text object behind on the page.
+        if (m_text && m_text->isActive()) {
+            endTextEdit();
             m_drag = Drag::None;
             return;
         }
@@ -1618,37 +1678,12 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
 
     // A click inside the text being edited moves the caret rather than
     // selecting the frame: once there is a caret in a story, the story is what
-    // the pointer is pointing at.
+    // the pointer is pointing at. Except that a *drag* on artistic text with
+    // the Pointer moves it (JAN-1055): artistic text is artwork, and the
+    // Pointer is the tool that moves artwork.
     if (m_text && m_text->isActive()) {
-        const bool extend = event->modifiers() & Qt::ShiftModifier;
-        // The odd steps of Serif's click ladder (JAN-931): Qt delivers the
-        // third and fifth clicks of a burst as ordinary presses, the second
-        // and fourth as double-clicks, so this is where the triple-click
-        // lands. It is counted before anything else is decided — a third
-        // click is inside the word the second one selected, so without this
-        // the press below reads it as the start of a drag of that word and
-        // the release collapses it to a caret.
-        const int step = textClickStep(event);
-        if (!extend && step >= 3 && !m_text->frameAt(page).isEmpty()) {
-            if (step == 3)
-                m_text->selectParagraphAt(page);
-            else
-                m_text->selectAll();
-            m_drag = Drag::None;
+        if (textPress(event, page, true))
             return;
-        }
-        // A press inside the selection might be the start of a drag of the
-        // text rather than a new caret, and only the release knows which.
-        if (!extend && m_text->isInSelection(page)) {
-            m_textDragPending = true;
-            m_drag = Drag::DragText;
-            return;
-        }
-        if (m_text->clickAt(page, extend)) {
-            m_drag = Drag::None;
-            Q_EMIT objectClicked(m_text->caretFrameId(), page);
-            return;
-        }
         endTextEdit();
     }
 
@@ -2238,6 +2273,11 @@ void CanvasView::contextMenuEvent(QContextMenuEvent *event)
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
+    // Whichever way the release below returns, the gesture is over once it has.
+    const auto released = qScopeGuard([this] {
+        if (std::exchange(m_pointerDown, false))
+            Q_EMIT pointerReleased();
+    });
     // JAN-417: the right button comes up and the candidate is settled. A pan
     // that happened eats the right-click. One that never started is the
     // right-click, at the place the button went down (JAN-1028).
@@ -2423,12 +2463,27 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         m_marquee = QRectF();
         m_snappedX = m_snappedY = false;
         setSelection({id});
-        // The tool goes back to Pointer *before* the editor opens: setTool()
-        // closes any open editor, so opening it first would close it again and
-        // "draw a frame and type" would need two gestures instead of one.
-        Q_EMIT toolFinished();
-        if (Doc::isTextual(o.type))
+        // A text tool stays in hand while its text is typed: the caret is in
+        // it, and every gesture in it — a drag across letters, a double-click
+        // on a word — is the text tool's (JAN-1055). Going back to the Pointer
+        // here made Jan's drag over what he had just typed move the box
+        // instead, and his double-click a Pointer double-click. PhotoCraft's
+        // and DesignCraft's type tools stay in hand the same way. Every other
+        // tool goes back to the Pointer.
+        if (Doc::isTextual(o.type)) {
             beginTextEdit(id);
+            // "Drag to set the size": the size the Artistic Text tool worked
+            // out from the drag is what the first letter typed takes. It was
+            // only ever written on the object, which the characters do not
+            // read, so every headline came out at the 11 pt body default.
+            if (o.type == ObjectType::ArtisticText && m_text && m_text->isActive()) {
+                Text::CharFormat size;
+                size.size = o.style.size;
+                m_text->applyCharFormat(size, QStringLiteral("Font Size"));
+            }
+        } else {
+            Q_EMIT toolFinished();
+        }
         break;
     }
 
@@ -2496,6 +2551,50 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     m_dragOriginals.clear();
 }
 
+bool CanvasView::textPress(QMouseEvent *event, const QPointF &page, bool pointer)
+{
+    if (!m_text || !m_text->isActive() || m_text->frameAt(page).isEmpty())
+        return false;
+    const bool extend = event->modifiers() & Qt::ShiftModifier;
+    // The odd steps of Serif's click ladder (JAN-931): Qt delivers the third
+    // and fifth clicks of a burst as ordinary presses, the second and fourth
+    // as double-clicks, so this is where the triple-click lands. It is counted
+    // before anything else is decided — a third click is inside the word the
+    // second one selected, so without this the press below reads it as the
+    // start of a drag of that word and the release collapses it to a caret.
+    const int step = textClickStep(event);
+    if (!extend && step >= 3) {
+        if (step == 3)
+            m_text->selectParagraphAt(page);
+        else
+            m_text->selectAll();
+        m_drag = Drag::None;
+        return true;
+    }
+    // A press inside the selection might be the start of a drag of the text
+    // rather than a new caret, and only the release knows which.
+    if (!extend && m_text->isInSelection(page)) {
+        m_textDragPending = true;
+        m_drag = Drag::DragText;
+        return true;
+    }
+    if (!m_text->clickAt(page, extend))
+        return false;
+    m_drag = Drag::None;
+    Q_EMIT objectClicked(m_text->caretFrameId(), page);
+    // The Pointer on artistic text: the caret goes where the click was, and
+    // if the button then travels the object goes with it. A release that has
+    // not moved leaves just the caret, so a click still edits.
+    const PageObject *o = m_publication->object(m_text->caretFrameId());
+    if (pointer && !extend && o && o->type == ObjectType::ArtisticText && !o->locked) {
+        setSelection({o->id});
+        m_drag = Drag::Move;
+        m_dragOriginals = {*o};
+        m_dragOriginalBounds = selectionBounds();
+    }
+    return true;
+}
+
 int CanvasView::textClickStep(const QMouseEvent *event)
 {
     // The same two questions Qt's own double-click detection asks — close
@@ -2514,11 +2613,21 @@ int CanvasView::textClickStep(const QMouseEvent *event)
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (!m_publication || m_tool != QLatin1String("pointer")) {
+    const bool textTool = m_tool == QLatin1String("frame-text")
+        || m_tool == QLatin1String("artistic-text");
+    if (!m_publication || (m_tool != QLatin1String("pointer") && !textTool)) {
         QAbstractScrollArea::mouseDoubleClickEvent(event);
         return;
     }
     const QPointF at = toPage(event->position());
+    // The text tools' double-click is the word, exactly as the Pointer's is
+    // once there is a caret (JAN-1055: it used to fall through to nothing, so
+    // a double-click on a word with the Artistic Text tool in hand did not
+    // select it). Anywhere else it is just a second click.
+    if (textTool && !(m_text && m_text->isActive() && !m_text->frameAt(at).isEmpty())) {
+        QAbstractScrollArea::mouseDoubleClickEvent(event);
+        return;
+    }
     // A double-click inside a selected table puts the caret in the cell —
     // the same gesture that puts one in a text frame (parity F).
     if (contentDoubleClick(at))

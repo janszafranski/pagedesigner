@@ -46,10 +46,14 @@ void SelectionGestureRow::drawingAFrameMakesAnObject()
     QVERIFY(qAbs(o.box.width() - 240) < 4);
     QVERIFY(qAbs(o.box.height() - 140) < 4);
 
-    // Drawing is undoable, and the tool goes back to Pointer, which is what
-    // every creation tool in PagePlus does.
+    // Drawing is undoable. The Frame Text tool stays in hand, with the caret
+    // in the new frame, so that what follows -- typing, a drag across the
+    // letters, a double-click on a word -- is the text tool's (JAN-1055).
+    // Every other creation tool goes back to the Pointer; the shape below
+    // says so.
     QVERIFY(w.undoStack()->canUndo());
-    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    QCOMPARE(w.activeTool(), QStringLiteral("frame-text"));
+    QVERIFY(w.canvas()->isEditingText());
     w.canvas()->endTextEdit();
     w.action(QStringLiteral("edit.undo"))->trigger();
     QCOMPARE(w.publication()->objects().size(), 0);
@@ -64,6 +68,7 @@ void SelectionGestureRow::drawingAFrameMakesAnObject()
     QCOMPARE(w.publication()->objects().size(), 2);
     QCOMPARE(w.publication()->objects().last().type, ObjectType::SmartShape);
     QCOMPARE(w.publication()->objects().last().shapeId, QStringLiteral("rectangle"));
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
 }
 
 void SelectionGestureRow::clickingSelectsAndClickingAwayDeselects()

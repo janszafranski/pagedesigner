@@ -85,6 +85,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 using Doc::ObjectType;
 using Doc::PageObject;
@@ -886,9 +887,22 @@ void MainWindow::refreshContextToolbar()
     // the next selection change would be a worse answer than none. Once that
     // tick has been touched, `m_contextBarFollowsSelection` is false and the
     // bar stays where the person put it.
+    //
+    // Not in the middle of a gesture, though. The row appearing pushes the
+    // canvas down by its height, so pressing on an unselected object and
+    // dragging it moved the page 32 px under the pointer the moment the press
+    // selected it, and the object landed that far from the hand (JAN-1055).
+    // So while a button is down the row stays as it is, and the release
+    // settles it.
     const auto followSelection = [this](const QString &rowId) {
-        if (m_contextBarFollowsSelection)
-            m_contextBar->setVisible(rowId != QLatin1String("pages-nothing-selected"));
+        if (!m_contextBarFollowsSelection)
+            return;
+        const bool show = rowId != QLatin1String("pages-nothing-selected");
+        if (show != m_contextBar->isVisible() && m_canvas && m_canvas->isPointerDown()) {
+            m_contextBarDeferred = true;
+            return;
+        }
+        m_contextBar->setVisible(show);
     };
 
     QString id = m_tool;
@@ -3297,6 +3311,10 @@ void MainWindow::buildCanvasArea()
     connect(m_canvas, &CanvasView::feedbackChanged, this, &MainWindow::showDragFeedback);
     connect(m_canvas, &CanvasView::toolFinished, this,
             [this] { setTool(QStringLiteral("pointer")); });
+    connect(m_canvas, &CanvasView::pointerReleased, this, [this] {
+        if (std::exchange(m_contextBarDeferred, false))
+            refreshContextToolbar();
+    });
 
     connect(m_canvas, &CanvasView::guideSelectionChanged, this, [this] {
         refreshContextToolbar();

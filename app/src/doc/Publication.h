@@ -947,8 +947,14 @@ public:
     int reflowAutoFrames(const QString &storyId);
 
     /** Apply the story's autofit, working out and storing the scale that
-     *  makes it fit. Returns true when the scale changed. */
+     *  makes it fit, and size an artistic-text object's box to its text.
+     *  Returns true when either changed. */
     bool applyAutofit(const QString &storyId);
+    /** Size the box of the artistic-text object showing @a storyId to the
+     *  text in it — no wrap, no dropped line — keeping the edge its text is
+     *  aligned to. Artistic text on a path, a frame, an empty story: nothing
+     *  to do. Returns true when the box changed. */
+    bool hugArtisticText(const QString &storyId);
     /** The one-off fitting operations on the Text menu: scale the text in
      *  @a storyId's frames so it exactly fills them. Unlike autofit this
      *  changes the type sizes in the story and leaves no scale behind. */

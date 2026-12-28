@@ -339,8 +339,14 @@ QVector<QRectF> selectionRects(const Result &result, const Range &range,
 /** The line @a caret falls on, or nullptr. */
 const Line *lineFor(const Result &result, const Caret &caret, QString *frameId = nullptr);
 /** One line up or down from @a caret, keeping the horizontal position — the
- *  up and down arrow keys, which have to cross a frame boundary. */
-Caret caretLineStep(const Result &result, const Caret &caret, int delta);
+ *  up and down arrow keys, which have to cross a frame boundary.
+ *
+ *  @a goal, when given, is the position along the line to keep: read when it
+ *  is not negative, and written with the caret's own when it is. That is the
+ *  column a run of Up and Down presses remembers, so a caret that passes a
+ *  short line comes back out where it went in (JAN-1055; PhotoCraft's
+ *  `line_step` keeps the starting caret's x the same way). */
+Caret caretLineStep(const Result &result, const Caret &caret, int delta, double *goal = nullptr);
 
 /** How many words, characters and paragraphs a story holds — Text ▸ Word
  *  Count. */
