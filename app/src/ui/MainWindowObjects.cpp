@@ -109,6 +109,7 @@ void MainWindow::connectObjectActions()
             qWarning("the specification names no action \"%s\"", qPrintable(id));
             return;
         }
+        noteWired(id);
         connect(a, &QAction::triggered, this, handler);
         m_implemented.insert(id);
     };

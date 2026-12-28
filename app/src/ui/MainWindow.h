@@ -101,6 +101,10 @@ public:
      *  test, which is what makes "no operation is missing from the stack" an
      *  assertion rather than a hope. */
     bool isImplemented(const QString &id) const { return m_implemented.contains(id); }
+    /** Ids a `wire()` connected to a handler more than once. Every connection
+     *  fires, so such an item does its job twice — File ▸ Export ▸ As Picture
+     *  asked for the file twice (JAN-1050). Empty is the only right answer. */
+    QStringList wiredTwice() const { return m_wiredTwice; }
 
     /** Load @a path, picking the reader by extension: `.pagc` opens, `.ppp`
      *  imports onto a new publication. Returns false having told the user why. */
@@ -429,9 +433,6 @@ private:
     /** §9.16's AutoFlow Pictures: choose several files and fill the empty
      *  frames with them. */
     void autoFlowPictures();
-    /** File ▸ Export ▸ Picture, and §9.17's Export as Picture: render the
-     *  selection — or the page, when nothing is selected — to a picture file. */
-    void exportAsPicture();
     /** Tools ▸ Convert to ▸ Picture: replace the selection with an embedded
      *  picture of it. */
     void convertToPicture();
@@ -624,6 +625,9 @@ private:
     bool isPreviewing() const;
     /** §14.23. */
     void publishPdfDialog();
+    /** File ▸ Export ▸ As Picture, and §9.17's Export as Picture button: the
+     *  options, then one file name — the selection, or the page when nothing
+     *  is selected. The one handler for `file.export.picture` (JAN-1050). */
     void exportPictureDialog();
     void exportEbookDialog();
     void exportEpsDialog();
@@ -836,6 +840,16 @@ private:
     QHash<QString, QAction *> m_actions;
     /** Ids whose action is wired to something that works. */
     QSet<QString> m_implemented;
+    /** What the `wire()` helpers have connected, and what they connected
+     *  again: see wiredTwice(). */
+    QSet<QString> m_wired;
+    QStringList m_wiredTwice;
+    void noteWired(const QString &id)
+    {
+        if (m_wired.contains(id))
+            m_wiredTwice << id;
+        m_wired.insert(id);
+    }
     /** Which phase owns an unimplemented action, from the parity document's
      *  section tags — used for the tooltip. */
     QString phaseFor(const QString &id) const;

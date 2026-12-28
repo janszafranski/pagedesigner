@@ -94,6 +94,7 @@ void MainWindow::connectOutputActions()
         if (existing.isEmpty() || existing == name || Hints::restatesLabel(name, existing))
             action->setToolTip(name);
         m_implemented.insert(id);
+        noteWired(id);
         connect(action, &QAction::triggered, this, what);
     };
 

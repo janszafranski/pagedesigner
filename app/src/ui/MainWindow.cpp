@@ -4388,6 +4388,7 @@ void MainWindow::connectActions()
             qWarning("the specification names no action \"%s\"", qPrintable(id));
             return;
         }
+        noteWired(id);
         connect(a, &QAction::triggered, this, handler);
         m_implemented.insert(id);
     };
@@ -4641,9 +4642,6 @@ void MainWindow::connectActions()
     wire(QStringLiteral("insert.page-count"), [this] { insertField(Doc::Field::PageCount); });
     wire(QStringLiteral("insert.place-pdf"), [this] { placePdf(); });
     wire(QStringLiteral("insert.picture.from-file"), [this] { insertPicture(); });
-    wire(QStringLiteral("insert.picture.empty-picture-frame"), [this] {
-        setTool(QStringLiteral("picture-frame"));
-    });
 
     // --- Format, and the one Arrange item this phase owns ---
     wire(QStringLiteral("format.page-number-format"), [this] {
@@ -5249,6 +5247,7 @@ void MainWindow::connectTextActions()
             qWarning("the specification names no action \"%s\"", qPrintable(id));
             return;
         }
+        noteWired(id);
         connect(a, &QAction::triggered, this, handler);
         m_implemented.insert(id);
     };

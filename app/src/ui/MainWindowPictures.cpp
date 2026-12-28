@@ -58,17 +58,6 @@
 using Doc::ObjectType;
 using Doc::PageObject;
 
-namespace {
-
-/** The suffix a picture should be saved with, defaulting to PNG. */
-QString pictureSuffix(const QString &path)
-{
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    return suffix.isEmpty() ? QStringLiteral("png") : suffix;
-}
-
-} // namespace
-
 QString MainWindow::pictureTarget() const
 {
     return m_canvas ? m_canvas->pictureTarget() : QString();
@@ -80,6 +69,7 @@ void MainWindow::connectPictureActions()
 {
     const auto wire = [this](const QString &id, auto &&handler) {
         if (QAction *a = m_actions.value(id)) {
+            noteWired(id);
             connect(a, &QAction::triggered, this, handler);
             m_implemented.insert(id);
         }
@@ -95,7 +85,6 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
     wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
-    wire(QStringLiteral("file.export.picture"), [this] { exportAsPicture(); });
     wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
 
     connect(m_canvas, &CanvasView::selectionChanged, this,
@@ -558,68 +547,6 @@ void MainWindow::goToObject(const QString &objectId, int page)
     const PageObject *object = m_publication->object(objectId);
     if (object)
         m_canvas->centreOn(object->box.center());
-}
-
-// --------------------------------------------------- rendering objects out
-
-void MainWindow::exportAsPicture()
-{
-    if (!m_publication || !m_canvas)
-        return;
-    const QStringList selection = m_canvas->selection();
-    const QString path = QFileDialog::getSaveFileName(
-        this, selection.isEmpty() ? QStringLiteral("Export the page as a picture")
-                                  : QStringLiteral("Export the selection as a picture"),
-        Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::saveFilter());
-    if (path.isEmpty())
-        return;
-
-    // 300 dpi, which is what a picture exported from a page-layout application
-    // is for. Points to pixels is 300/72.
-    const double scale = 300.0 / 72.0;
-    QRectF area = selection.isEmpty() ? QRectF(QPointF(0, 0), m_publication->setup().size())
-                                      : m_publication->boundsOf(selection);
-    if (area.isEmpty())
-        return;
-
-    QImage image(QSize(qMax(1, int(qRound(area.width() * scale))),
-                       qMax(1, int(qRound(area.height() * scale)))),
-                 QImage::Format_ARGB32);
-    // Transparent for a selection and white for a whole page: exporting one
-    // object is for putting it somewhere else, and exporting a page is for
-    // looking at the page.
-    image.fill(selection.isEmpty() ? Qt::white : Qt::transparent);
-    QPainter p(&image);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    Render::Options options;
-    options.scale = scale;
-    options.origin = -area.topLeft() * scale;
-    // None of the screen furniture: a frame edge is a guide and never ink.
-    options.frameEdges = false;
-    options.flowIndicators = false;
-    options.formattingMarks = false;
-    options.pageIndex = m_publication->currentPageIndex();
-    if (selection.isEmpty()) {
-        Render::paintPage(p, m_publication, m_publication->currentPageIndex(), options);
-    } else {
-        for (const PageObject &object : m_publication->objectsInPaintOrder(
-                 m_publication->currentPageIndex()))
-            if (selection.contains(object.id))
-                Render::paintObject(p, m_publication, object, options);
-    }
-    p.end();
-
-    if (!image.save(path, pictureSuffix(path).toUpper().toLatin1().constData())) {
-        QMessageBox::warning(this, QStringLiteral("Export as Picture"),
-                             QStringLiteral("Could not write %1.").arg(path));
-        return;
-    }
-    showHint(QStringLiteral("Exported %1 × %2 pixels at 300 dpi to %3.")
-                 .arg(image.width())
-                 .arg(image.height())
-                 .arg(QFileInfo(path).fileName()));
 }
 
 void MainWindow::convertToPicture()
@@ -1269,7 +1196,7 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
         if (label == QLatin1String("Edit in PAINTcanvas"))
             return button([this] { editInPaintCanvas(); });
         if (label == QLatin1String("Export as Picture"))
-            return button([this] { exportAsPicture(); });
+            return button([this] { exportPictureDialog(); });
         return false;
     }
 
