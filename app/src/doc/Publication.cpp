@@ -2291,8 +2291,16 @@ void Publication::updateObject(const PageObject &object)
     const int at = indexOfObject(object.id);
     if (at < 0)
         return;
-    mutableObjects()[at] = object;
+    PageObject &stored = mutableObjects()[at];
+    // A connector's route is derived from the boxes of the shapes it joins,
+    // so a shape that moved or changed size takes its connectors with it.
+    // Here rather than in each caller, because drag, resize, nudge, align and
+    // distribute all end in this call (JAN-1052).
+    const bool reroute = object.type != ObjectType::Connector && stored.box != object.box;
+    stored = object;
     touch();
+    if (reroute)
+        syncConnectors();
 }
 
 void Publication::reorderObject(const QString &id, int to)

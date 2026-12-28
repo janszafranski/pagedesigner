@@ -1087,10 +1087,19 @@ void JanStoriesRow::connectorJoinsTwoShapesAndFollowsThem()
     QVERIFY(near(s.pub()->object(b)->box.top(), 460, 4));
     s.shot(QStringLiteral("moved"));
     const QRectF after = s.pub()->object(connector.id)->box;
-    QEXPECT_FAIL("", "JAN-1052: a connector does not follow a shape dragged with the pointer",
-                 Abort);
     QVERIFY2(after.bottom() > before.bottom() + 100,
              qPrintable(QStringLiteral("connector bottom %1 -> %2").arg(before.bottom()).arg(after.bottom())));
+    // The arrow keys move the box too, and the line goes with it.
+    s.keys(QKeySequence(Qt::Key_Down));
+    QVERIFY2(s.pub()->object(connector.id)->box.bottom() > after.bottom(),
+             qPrintable(QStringLiteral("connector bottom %1 -> %2 after a nudge")
+                            .arg(after.bottom())
+                            .arg(s.pub()->object(connector.id)->box.bottom())));
+    // And undoing both puts the line back where it was drawn.
+    s.undo();
+    s.undo();
+    QVERIFY(near(s.pub()->object(b)->box.top(), 300, 1));
+    QCOMPARE(s.pub()->object(connector.id)->box, before);
 }
 
 void JanStoriesRow::qrCodeToolPlacesACode()

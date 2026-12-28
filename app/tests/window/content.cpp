@@ -777,7 +777,6 @@ void ConnectorRow::aConnectorKeepsHoldWhenItsShapesMove()
     // §9.30's promise: move a shape and the connector still joins it. The
     // move goes through the publication the way a drag does.
     QVERIFY(p->moveObjects({bottom}, QPointF(120, 80)));
-    p->syncConnectors();
     QApplication::processEvents();
 
     const QVector<QPointF> after = route();
