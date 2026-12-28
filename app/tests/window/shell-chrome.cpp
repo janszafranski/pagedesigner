@@ -65,9 +65,10 @@ class WindowMenuBarRow : public WindowTest
 private Q_SLOTS:
     void theMenuBarIsTheSpecifiedMenuBar();
     void everySpecifiedMenuItemHasAnAction();
+    void noMenuItemHasTwoHandlers();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(WindowMenuBarRow, "shell-chrome/WindowMenuBarRow", 120, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(WindowMenuBarRow, "shell-chrome/WindowMenuBarRow", 120, 3);
 
 void WindowMenuBarRow::theMenuBarIsTheSpecifiedMenuBar()
 {
@@ -128,6 +129,17 @@ void WindowMenuBarRow::everySpecifiedMenuItemHasAnAction()
     QVERIFY(tables != nullptr);
     QVERIFY(tables->isEnabled());
     QVERIFY(!tables->toolTip().contains(QStringLiteral("P7")));
+}
+
+// JAN-1050: `file.export.picture` was wired in MainWindowPictures.cpp and again
+// in MainWindowOutput.cpp. Both connections fired, so one click asked for the
+// file twice and wrote two pictures. Anything that only asks "is this item
+// wired?" cannot see that. (Counting `triggered` receivers cannot either: the
+// hint and How To machinery listen to every action, so 2-4 is normal.)
+void WindowMenuBarRow::noMenuItemHasTwoHandlers()
+{
+    MainWindow w;
+    QVERIFY2(w.wiredTwice().isEmpty(), qPrintable(w.wiredTwice().join(QStringLiteral(", "))));
 }
 
 // §5-§8: the toolbars and the publications strip

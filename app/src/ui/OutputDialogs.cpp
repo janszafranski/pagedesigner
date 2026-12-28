@@ -996,6 +996,11 @@ PictureChoice exportPicture(QWidget *parent, Doc::Publication *publication,
                       int(Out::PictureArea::Selection));
     area->addItem(Out::pictureAreaName(Out::PictureArea::Publication),
                   int(Out::PictureArea::Publication));
+    // With something selected, the selection is what is meant — Inkscape's
+    // Export opens on Selection too, and §9.17's Export as Picture button on
+    // the picture bar comes here (JAN-1050).
+    if (!selection.isEmpty())
+        area->setCurrentIndex(area->findData(int(Out::PictureArea::Selection)));
     form->addRow(QStringLiteral("Area"), area);
 
     auto *format = new QComboBox(&dialog);

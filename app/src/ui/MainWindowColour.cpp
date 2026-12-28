@@ -71,6 +71,7 @@ void MainWindow::connectColourActions()
 {
     const auto wire = [this](const QString &id, auto &&handler) {
         if (QAction *a = m_actions.value(id)) {
+            noteWired(id);
             connect(a, &QAction::triggered, this, handler);
             m_implemented.insert(id);
         }
