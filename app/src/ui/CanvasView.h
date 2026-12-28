@@ -926,6 +926,9 @@ private:
     /** Record which objects are stuck to which guides after a move, so a
      *  sticky guide can take them with it later. */
     void updateStickiness(const QStringList &ids);
+    /** The edit of @a frame has just ended: if it is the artistic text the
+     *  tool has just drawn and nothing was typed, take it away (JAN-1071). */
+    void dropNewArtisticIfEmpty(const QString &frame);
 
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
@@ -968,6 +971,11 @@ private:
     QString m_snapshotTextFrame;
     Text::Caret m_snapshotCaret;
     QStringList m_snapshotGuideSelection;
+    /** The artistic text the tool has just drawn and is still being typed
+     *  into, and the undo index its Draw entry left. If its edit ends with
+     *  nothing typed it is taken back off the stack (JAN-1071). */
+    QString m_newArtisticId;
+    int m_newArtisticIndex = -1;
 
     Drag m_drag = Drag::None;
     bool m_pointerDown = false;

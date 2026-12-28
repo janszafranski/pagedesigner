@@ -2523,6 +2523,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
                 size.size = o.style.size;
                 m_text->applyCharFormat(size, QStringLiteral("Font Size"));
             }
+            if (o.type == ObjectType::ArtisticText && m_text && m_text->isActive()) {
+                m_newArtisticId = id;
+                m_newArtisticIndex = m_undo->stack()->index();
+            }
         } else {
             Q_EMIT toolFinished();
         }
@@ -3165,6 +3169,10 @@ void CanvasView::beginTextEdit(const QString &id)
 {
     if (!m_publication || !m_text)
         return;
+    // Moving the caret to another frame ends this edit, and an empty new
+    // artistic text left behind goes the way it would on Escape (JAN-1071).
+    if (m_text->isActive() && m_text->frameId() != id)
+        endTextEdit();
     const PageObject *o = m_publication->object(id);
     if (!o || !Doc::isTextual(o->type))
         return;
@@ -3196,9 +3204,41 @@ void CanvasView::endTextEdit()
         return;
     // Nothing to write back: every keystroke went into the story as it was
     // typed, which is also why closing the window cannot lose anything.
+    const QString frame = m_text->frameId();
     m_text->end();
+    dropNewArtisticIfEmpty(frame);
     Q_EMIT textEditingChanged();
     viewport()->update();
+}
+
+void CanvasView::dropNewArtisticIfEmpty(const QString &frame)
+{
+    // An undo or redo reloading the publication ends the edit too; that is
+    // not the person finishing, and the stack is mid-change.
+    if (m_newArtisticId.isEmpty() || !m_publication || !m_undo || m_undo->isApplying())
+        return;
+    const QString id = std::exchange(m_newArtisticId, QString());
+    if (frame != id)
+        return;
+    const PageObject *o = m_publication->object(id);
+    const Text::Story *story = o ? m_publication->story(o->storyId) : nullptr;
+    if (!story || !story->isEmpty())
+        return;
+    // Artistic text with nothing in it is invisible and still there to be hit
+    // and selected, so ending its edit takes it away, as PhotoCraft does a
+    // point-text layer left empty. And if everything done since it was drawn
+    // was to it -- typing rubbed out again, a size chosen for letters never
+    // typed -- the Draw, those and the Delete add up to nothing and leave the
+    // undo stack together, so neither Ctrl+Z nor Ctrl+Y can bring back an
+    // empty box (JAN-1071).
+    const QString storyId = o->storyId;
+    m_undo->begin();
+    m_publication->removeObject(id);
+    m_publication->removeStory(storyId);
+    m_undo->commit(QStringLiteral("Delete Empty Text"));
+    m_undo->breakMerge();
+    m_undo->collapseFrom(m_newArtisticIndex - 1);
+    setSelection(m_selection);
 }
 
 void CanvasView::beginWrapOutlineEdit(const QString &id)

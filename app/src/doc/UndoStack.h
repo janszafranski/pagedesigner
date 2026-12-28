@@ -63,6 +63,15 @@ public:
 
     void undo();
     void redo();
+    /** Forget every entry from @a index up, when together they came to
+     *  nothing: the publication is now exactly what it was before entry
+     *  @a index, so neither Undo nor Redo has anything to go back to. Returns
+     *  whether it did; it does nothing if there is Redo above the top entry
+     *  or if the entries left anything changed. For an artistic text drawn
+     *  and then ended with nothing in it (JAN-1071). */
+    bool collapseFrom(int index);
+    /** True while undo or redo is reloading the publication. */
+    bool isApplying() const { return m_applying; }
     /** Forget everything — called after Open and after Save As. */
     void clear();
 
