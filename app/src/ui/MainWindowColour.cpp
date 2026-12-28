@@ -427,12 +427,15 @@ void MainWindow::connectAttributeControls()
         // it, and hinting it again here would be a second copy to keep in step.
         if (QAction *a = m_actions.value(QStringLiteral("arrange.crop-to-shape")))
             menu->addAction(a);
+        // So is Crop to Selection (JAN-1076): the crop to the marching ants
+        // belongs on the button Jan reaches for to crop.
+        if (QAction *a = m_actions.value(QStringLiteral("arrange.crop-to-selection")))
+            menu->addAction(a);
         // Remove Crop has no menu item of its own — it is §9.17's control —
         // so it is an action of this menu's own.
-        hintItem(menu->addAction(QStringLiteral("Remove Crop"), this, [this] {
-            if (!m_canvas->removeCrop())
-                showHint(QStringLiteral("Select a cropped picture first."));
-        }), QStringLiteral("Crop"));
+        hintItem(menu->addAction(QStringLiteral("Remove Crop"), this,
+                                 [this] { removeCropCommand(); }),
+                 QStringLiteral("Crop"));
         crop->setMenu(menu);
     }
 

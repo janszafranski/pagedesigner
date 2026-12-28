@@ -344,7 +344,12 @@ void MainWindow::connectObjectActions()
     // JAN-1066: PhotoCraft's Image ▸ Crop with a selection (`crop_with`), on
     // the picture the ants are on, in the shape of the ants.
     wire(QStringLiteral("arrange.crop-to-selection"), [this] {
-        if (!m_canvas->cropToPixelSelection(true))
+        if (m_canvas->cropToPixelSelection(true))
+            return;
+        if (m_canvas->hasPixelSelection())
+            showHint(QStringLiteral("Cannot crop to this selection: the picture is locked, or "
+                                    "the selection is smaller than a point."));
+        else
             showHint(QStringLiteral("Select part of a picture first, with the Lasso, a Select "
                                     "tool or the Magic Wand."));
     });
@@ -2013,5 +2018,14 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
     }
 
     // §9.16–§9.20: the picture, crop and QR-code bars (MainWindowPictures.cpp).
-    return wirePictureControl(rowId, label, widget);
+    const bool wired = wirePictureControl(rowId, label, widget);
+    // JAN-1076: a crop tool can be chosen with nothing selected, and then its
+    // bar's numbers and outline gallery have no picture to change. They are
+    // disabled rather than left to swallow the edit; the buttons say why when
+    // pressed, and the bar is built again when a picture is selected.
+    if (wired && (rowId == QLatin1String("square-crop") || rowId == QLatin1String("irregular-crop"))
+        && (qobject_cast<QDoubleSpinBox *>(widget) || qobject_cast<QListWidget *>(widget))
+        && pictureTarget().isEmpty())
+        widget->setEnabled(false);
+    return wired;
 }

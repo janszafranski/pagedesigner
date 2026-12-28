@@ -474,8 +474,10 @@ void theWindow(Guide &g)
         "closes in on the ants' edges and the ants go. Nothing is deleted. The picture "
         "stays where it was, and the handles still move every edge, outwards as well "
         "as in. <b>Irregular Crop</b> does the same and takes the ants' shape for its "
-        "outline, so a lasso loop becomes the crop. Arrange ▸ <b>Crop to Selection</b> "
-        "does it from any tool."));
+        "outline, so a lasso loop becomes the crop. <b>Crop to Selection</b> does it "
+        "from any tool: it is on the Crop button, on the selection tools' bar while the "
+        "ants are showing, and on the Arrange menu. If a crop control cannot act on what "
+        "is selected, the hint line at the bottom of the window says why."));
     g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "

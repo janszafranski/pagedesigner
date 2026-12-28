@@ -876,8 +876,18 @@ void CanvasView::setRulerOrigin(const QPointF &pagePoint)
 
 void CanvasView::setTool(const QString &id)
 {
-    if (m_tool == id)
+    // JAN-1066: a crop tool chosen with ants on show starts its frame at their
+    // bounds, as PhotoCraft's Crop tool does; the Irregular Crop takes their
+    // shape too. Choosing it again while it is already the tool — ants brought
+    // back by Select ▸ Reselect, say — crops as well (JAN-1076).
+    const bool cropToAnts =
+        (id == QLatin1String("square-crop") || id == QLatin1String("irregular-crop"))
+        && hasPixelSelection();
+    if (m_tool == id) {
+        if (cropToAnts)
+            cropToPixelSelection(id == QLatin1String("irregular-crop"));
         return;
+    }
     endTextEdit();
     // A curve part way through the Pen is kept, not thrown away: changing
     // tool is not a cancellation, and PagePlus keeps it too.
@@ -900,11 +910,7 @@ void CanvasView::setTool(const QString &id)
         m_guideSelection.clear();
         Q_EMIT guideSelectionChanged();
     }
-    // JAN-1066: a crop tool chosen with ants on show starts its frame at their
-    // bounds, as PhotoCraft's Crop tool does; the Irregular Crop takes their
-    // shape too.
-    if ((id == QLatin1String("square-crop") || id == QLatin1String("irregular-crop"))
-        && hasPixelSelection())
+    if (cropToAnts)
         cropToPixelSelection(id == QLatin1String("irregular-crop"));
     applyCursor();
     viewport()->update();

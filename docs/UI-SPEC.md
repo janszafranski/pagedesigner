@@ -711,6 +711,8 @@ bounding box and the **mixed** state per field (tokens §6).
 | 4 | Include Locked | `tgl` | A | | off | |
 | 5 | Anti-alias | `tgl` | A | | on | `act-anti-alias`; a loop's, a polygon's and an ellipse's edge pixels are selected by how much of them is inside; a box's edges are straight |
 | 6 | Feather | `slide` | A | 0 … 250 px | 0 | the new area's edge softened by a Gaussian of that many of the picture's pixels before it combines |
+| | `sep` | `sep` | | | | |
+| 7 | Crop to Selection | `btn` | C | | | `tool-square-crop`; Arrange ▸ Crop to Selection, enabled while there are marching ants (JAN-1076) |
 
 ### 9.5 Rotate
 
@@ -1072,21 +1074,22 @@ and the only difference a single tone curve can carry.
 
 ### 9.18 Square Crop
 
-`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection).
+`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection). Chosen with no picture selected, the hint line says to click one; a control on this bar or §9.19's that cannot act on what is selected says why there instead of doing nothing (JAN-1076).
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Crop Mode | `radio` ×2 | A | Crop Frame, Crop Content | Crop Frame | `mode-crop-frame`, `mode-crop-content` |
 | 2 | Aspect | `drop` | A | Free, Original, Square, 4:3, 3:2, 16:9, Custom… | Free | |
 | 3 | Feather | `slide` | B | 0 … 100 pt | 0 | applied outside the crop outline (x5. 80) |
-| 4 | Crop Left | `spin` | B2 | | 0 | sel |
+| 4 | Crop Left | `spin` | B2 | | 0 | sel, in Crop Frame moves that edge of the frame and keeps the pixels put, in Crop Content slides the picture — one that cannot change says why on the hint line (JAN-1076) |
 | 5 | Crop Right | `spin` | B2 | | 0 | sel |
 | 6 | Crop Top | `spin` | B2 | | 0 | sel |
 | 7 | Crop Bottom | `spin` | B2 | | 0 | sel |
 | | `sep` | `sep` | | | | |
 | 8 | Irregular Crop | `btn` | C | | | `tool-irregular-crop`, switches to §9.19 |
-| 9 | Remove Crop | `btn` | C | | | sel, `pic-remove-crop` |
-| 10 | Edit Wrap Outline | `btn` | C | | | sel, `crop-edit-wrap-outline`; the wrap outline is a separate curve from the crop outline |
+| 9 | Crop to Selection | `btn` | C | | | `tool-square-crop`; Arrange ▸ Crop to Selection, enabled while there are marching ants — Select ▸ Reselect brings them back with this tool chosen (JAN-1076) |
+| 10 | Remove Crop | `btn` | C | | | sel, `pic-remove-crop` |
+| 11 | Edit Wrap Outline | `btn` | C | | | sel, `crop-edit-wrap-outline`; the wrap outline is a separate curve from the crop outline |
 
 ### 9.19 Irregular Crop
 

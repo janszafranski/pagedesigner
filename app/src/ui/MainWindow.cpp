@@ -1205,6 +1205,18 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
         return true;
     };
 
+    // JAN-1076: Crop to Selection, on the selection tools' bar (§9.4) and the
+    // Square Crop bar (§9.18). It is Arrange ▸ Crop to Selection, and it is
+    // enabled only while there are marching ants for it to crop to.
+    if (label == QLatin1String("Crop to Selection")) {
+        QToolButton *b = asButton();
+        if (!b || !command("arrange.crop-to-selection"))
+            return false;
+        const auto follow = [this, b] { b->setEnabled(m_canvas->hasPixelSelection()); };
+        follow();
+        connect(m_canvas, &CanvasView::pixelSelectionChanged, b, follow);
+        return true;
+    }
 
     // --- §9.12, the Text bar: a caret or a range in text ---
     // These three rows are wired from one block because they are the same
@@ -2706,6 +2718,7 @@ void MainWindow::setTool(const QString &id)
     // a behaviour ("smart-shapes" drawing an ellipse). This is the one place
     // the two are mapped.
     m_tool = id;
+    const bool antsBefore = m_canvas && m_canvas->hasPixelSelection();
     QString canvasTool = id;
     QString shapeId;
     QString frameShape;
@@ -2743,8 +2756,26 @@ void MainWindow::setTool(const QString &id)
 
     refreshContextToolbar();
     refreshStatusBar();
-    const QString hint = UiSpec::toolHint(id);
-    showHint(hint.isEmpty() && slot ? UiSpec::toolHint(slot->id) : hint);
+    QString hint = UiSpec::toolHint(id);
+    if (hint.isEmpty() && slot)
+        hint = UiSpec::toolHint(slot->id);
+    // JAN-1076: "the crop button does nothing". A crop tool chosen with no
+    // picture selected only arms itself, and one chosen with ants either crops
+    // to them or cannot — so the line says which, rather than the tool's
+    // general sentence over a canvas that has not changed.
+    if (m_canvas
+        && (id == QLatin1String("square-crop") || id == QLatin1String("irregular-crop"))) {
+        if (antsBefore && !m_canvas->hasPixelSelection())
+            hint = QStringLiteral("Cropped to the selection. Drag the handles to adjust the "
+                                  "crop; Undo puts it back.");
+        else if (antsBefore)
+            hint = QStringLiteral("Cannot crop to this selection: the picture is locked, or "
+                                  "the selection is smaller than a point.");
+        else if (pictureTarget().isEmpty())
+            hint = QStringLiteral("Click a picture to crop it, then drag its handles. "
+                                  "Marching ants on a picture crop to the ants at once.");
+    }
+    showHint(hint);
 }
 
 void MainWindow::chooseTool(const QString &id)
