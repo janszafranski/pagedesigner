@@ -139,7 +139,7 @@ bool CanvasView::colourPress(QMouseEvent *event, const QPointF &page)
     // With nothing selected, the press selects what is under it — the tools
     // act on an object and clicking it is how you say which.
     QString id = colourTarget();
-    if (id.isEmpty() || !m_publication->hits(*m_publication->object(id), page)) {
+    if (id.isEmpty() || !hitsAtThisZoom(*m_publication->object(id), page)) {
         const QString hit = objectAt(page);
         if (!hit.isEmpty()) {
             setSelection({hit});

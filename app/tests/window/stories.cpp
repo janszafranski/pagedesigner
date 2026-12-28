@@ -1,5 +1,6 @@
 #include "WindowTest.h"
 #include "pic/SelectionMask.h"
+#include "text/TextOutline.h"
 
 #include <QClipboard>
 #include <cmath>
@@ -1515,11 +1516,12 @@ private Q_SLOTS:
     void doubleClickSelectsAWordTripleClickTheLine();
     void theCharacterPanelSizeResizesTheText();
     void dragMovesArtisticTextWithThePointer();
+    void aPressInALettersHoleTakesTheText();
     void theFrameTextToolDrawsAFrameThatWraps();
     void convertAFrameToArtisticTextAndBack();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 6);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 7);
 
 void JanTextBoxRow::shiftArrowsSelectTheLettersBeforeTheCaret()
 {
@@ -1759,6 +1761,80 @@ void JanTextBoxRow::dragMovesArtisticTextWithThePointer()
     const QString file = m_dir.filePath(QStringLiteral("jan1055-drag.pagc"));
     QVERIFY(s.saveAs(file));
     REOPEN_AND(file, { QCOMPARE(pub->objects().first().box, moved); });
+}
+
+void JanTextBoxRow::aPressInALettersHoleTakesTheText()
+{
+    // Story: "I type my headline and want to pick it up again. I press in the
+    // middle of the o, or between two letters, and that is the text -- I do
+    // not have to find a stroke of a letter." (JAN-1072). Jan's 1322pt "6"
+    // still lets a click through its hole: that is JAN-1031's test in
+    // text.cpp, and the line there is far taller than an inch on screen.
+    StoryWindow s(QStringLiteral("jan1072-letter-hole"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("Hello"));
+    QVERIFY(!id.isEmpty());
+    const QString storyId = s.pub()->object(id)->storyId;
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.w.undoStack()->breakMerge();
+    QVERIFY(!s.canvas()->isEditingText());
+
+    // The hole of the o: half-way between its top and bottom strokes, down
+    // the middle of the letter. Not ink -- by the letters alone it misses.
+    const PageObject *o = s.pub()->object(id);
+    const Text::FrameResult *laid = s.pub()->layoutFor(storyId).frame(id);
+    QVERIFY(laid && laid->lines.size() == 1);
+    const Text::Line &line = laid->lines.first();
+    const QPainterPath letters = Text::glyphOutline(line);
+    const double ox = letterAt(s.pub(), storyId, 0, 4).x();
+    const QRectF stroke =
+        letters.intersected(QPainterPath([&] {
+                   QPainterPath p;
+                   p.addRect(QRectF(ox - 0.25, line.top, 0.5, line.height));
+                   return p;
+               }()))
+            .boundingRect();
+    QVERIFY(!stroke.isEmpty());
+    const QPointF hole(ox, stroke.center().y());
+    QVERIFY2(!s.pub()->hits(*o, hole), "the middle of the o is on its ink");
+    // Between the l and the o, on the line.
+    const QPointF gap(Text::caretRect(s.pub()->layoutFor(storyId), Text::Caret{0, 4}).center().x(),
+                      hole.y());
+
+    s.w.setTool(QStringLiteral("pointer"));
+    s.canvas()->setSelection({});
+    s.click(hole);
+    s.shot(QStringLiteral("pointer-in-the-o"));
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    s.canvas()->setSelection({});
+    s.click(gap);
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+
+    // Dragged from the hole, it moves.
+    s.canvas()->setSelection({});
+    const QRectF start = s.pub()->object(id)->box;
+    s.drag(hole, hole + QPointF(60, 40));
+    s.shot(QStringLiteral("dragged-by-the-o"));
+    const QRectF moved = s.pub()->object(id)->box;
+    QVERIFY2(near(moved.x(), start.x() + 60, 4) && near(moved.y(), start.y() + 40, 4),
+             qPrintable(QStringLiteral("%1,%2 -> %3,%4")
+                            .arg(start.x()).arg(start.y()).arg(moved.x()).arg(moved.y())));
+
+    // The Artistic Text tool in the same hole edits this text, and does not
+    // start a second one.
+    s.canvas()->setSelection({});
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(hole + QPointF(60, 40));
+    QVERIFY(s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QCOMPARE(s.canvas()->textEditor()->storyId(), storyId);
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.keys(QKeySequence(Qt::Key_Escape));
+
+    s.undo();
+    QCOMPARE(s.pub()->object(id)->box, start);
+    s.redo();
+    QCOMPARE(s.pub()->object(id)->box, moved);
 }
 
 void JanTextBoxRow::theFrameTextToolDrawsAFrameThatWraps()

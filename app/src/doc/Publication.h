@@ -971,8 +971,12 @@ public:
      *  `PageObject::contains()` for everything but artistic text, which is
      *  hit on its letters and not on its box: artistic text overhangs
      *  its box as it pleases, so the box says nothing about where the letters
-     *  are, and a box six times the page took every click on it (JAN-1031). */
-    bool hits(const PageObject &object, const QPointF &point) const;
+     *  are, and a box six times the page took every click on it (JAN-1031).
+     *  A line of artistic text no taller than @a lineBoxBelow (page units) is
+     *  hit anywhere on its own box instead — the hole in an e, the gap between
+     *  two letters — because at that size the letters are too thin to aim at
+     *  (JAN-1072). The canvas passes a size on screen; zero is letters only. */
+    bool hits(const PageObject &object, const QPointF &point, double lineBoxBelow = 0) const;
     /** True when @a storyId has more text than its frames hold. */
     bool storyOverflows(const QString &storyId) const;
     /** @a object's story set along its path (`X5` p. 114), character by
