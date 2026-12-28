@@ -45,6 +45,13 @@ void addTools(Table& t)
       "Drag an ellipse over a picture to select part of it, or across objects to select them.",
       {c("b", 7, 7, 5, DASH), c("af", 12, 12, 2)});
 
+    // JAN-1061: the wand, and the sparkle where it touches the colour.
+    I(t, "tool-magic-wand", "tool", "Magic Wand",
+      "Click a colour in a picture to select it. Shift adds, Alt takes away.",
+      {l("b", 2.5, 13.5, 9.5, 6.5),
+       p("af", "M11.5 1.2l.95 2.35 2.35.95-2.35.95-.95 2.35-.95-2.35-2.35-.95 2.35-.95z"),
+       c("af", 5.2, 3.6, 0.9), c("af", 13.6, 10.2, 0.9)});
+
     I(t, "tool-rotate", "tool", "Rotate",
       "Drag to rotate. Drag the centre crosshair to move the pivot.",
       {p("b", "M12.5 4.9A5.5 5.5 0 1 0 13.4 10.7"),

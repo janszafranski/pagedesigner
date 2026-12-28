@@ -390,6 +390,19 @@ public:
     /** Whether a lasso picks up locked objects. */
     bool includesLocked() const { return m_includeLocked; }
     void setIncludesLocked(bool on) { m_includeLocked = on; }
+    /** The Magic Wand's settings (§9.36, JAN-1061): how far a click spreads,
+     *  in levels 0 … 255; whether it takes only the connected region or every
+     *  similar pixel of the picture; whether the pixels just round the region
+     *  that are at least half its colour join it; and the side of the square
+     *  whose average the click compares against (1, 3, 5, 11, 31, 51 or 101). */
+    int wandTolerance() const { return m_wandTolerance; }
+    void setWandTolerance(int levels) { m_wandTolerance = qBound(0, levels, 255); }
+    bool wandContiguous() const { return m_wandContiguous; }
+    void setWandContiguous(bool on) { m_wandContiguous = on; }
+    bool wandAntiAlias() const { return m_wandAntiAlias; }
+    void setWandAntiAlias(bool on) { m_wandAntiAlias = on; }
+    int wandSampleSize() const { return m_wandSampleSize; }
+    void setWandSampleSize(int side) { m_wandSampleSize = qBound(1, side, 101); }
 
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
@@ -1222,6 +1235,15 @@ private:
     bool selectionPress(QMouseEvent *event, const QPointF &page);
     bool selectionMove(QMouseEvent *event, const QPointF &page);
     bool selectionRelease(QMouseEvent *event, const QPointF &page);
+    /** The Magic Wand's click (CanvasWand.cpp). */
+    bool wandPress(QMouseEvent *event, const QPointF &page);
+    /** Make @a frameArea, in the picture's frame and already clipped to what
+     *  of it is drawn, the pixel selection on @a pictureId as it stands —
+     *  selectPixels() without the path arithmetic, which on a wand area of
+     *  thousands of pieces takes seconds (JAN-1061). Empty clears it.
+     *  @a smooth: its edge is anti-aliased for Fill, Delete, Cut and Copy. */
+    void setPixelArea(const QString &pictureId, const QPainterPath &frameArea,
+                      bool smooth = false);
     void paintPixelSelection(QPainter &p);
     /** The picture a selection drag starting at @a page is on, or empty: the
      *  topmost picture there. */
@@ -1323,6 +1345,10 @@ private:
     SelectionMode m_selectionMode = SelectionMode::Replace;
     bool m_encloseEntirely = true;
     bool m_includeLocked = false;
+    int m_wandTolerance = 32;
+    bool m_wandContiguous = true;
+    bool m_wandAntiAlias = true;
+    int m_wandSampleSize = 1;
 
     // --- structured content (parity F) -----------------------------------
     /** The cell selection: the anchor and the far corner, or -1 for none. */

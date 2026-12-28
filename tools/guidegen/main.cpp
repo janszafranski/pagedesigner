@@ -429,6 +429,14 @@ void theWindow(Guide &g)
         "<b>Shift</b> to keep the next side level, upright or at 45°. Shift, Alt or Ctrl "
         "on the first click add, take away or keep the overlap as with the Lasso."));
     g.prose(QStringLiteral(
+        "The <b>Magic Wand</b>, on the same flyout, selects by colour: click a picture "
+        "and the pixels like the one you clicked get the marching ants. "
+        "<b>Tolerance</b> (0 to 255) is how different a colour may be and still count, "
+        "<b>Contiguous</b> keeps to the connected patch round the click, and "
+        "<b>Sample Size</b> compares against the average of a square instead of one "
+        "pixel. Shift adds, Alt or Ctrl takes away, and both together keep the overlap. "
+        "A click on a transparent part selects the transparency."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

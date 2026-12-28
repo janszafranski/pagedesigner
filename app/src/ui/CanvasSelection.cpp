@@ -277,16 +277,23 @@ void CanvasView::selectPixels(const QString &pictureId, const QPainterPath &page
         area = was.intersected(local);
         break;
     }
-    area = area.intersected(visibleInFrame(m_publication, *object)).simplified();
-    if (area.isEmpty()) {
+    // Curved once an ellipse went in, until a Replace or another picture.
+    smooth = smooth
+        || (m_pixelSmooth && mode != SelectionMode::Replace && pictureId == m_pixelPicture);
+    setPixelArea(pictureId, area.intersected(visibleInFrame(m_publication, *object)).simplified(),
+                 smooth);
+}
+
+void CanvasView::setPixelArea(const QString &pictureId, const QPainterPath &frameArea,
+                              bool smooth)
+{
+    if (frameArea.isEmpty()) {
         clearPixelSelection();
         return;
     }
-    // Curved once an ellipse went in, until a Replace or another picture.
-    m_pixelSmooth = smooth
-        || (m_pixelSmooth && mode != SelectionMode::Replace && pictureId == m_pixelPicture);
+    m_pixelSmooth = smooth;
     m_pixelPicture = pictureId;
-    m_pixelArea = area;
+    m_pixelArea = frameArea;
     if (!m_antsTimer) {
         m_antsTimer = new QTimer(this);
         m_antsTimer->setInterval(150);

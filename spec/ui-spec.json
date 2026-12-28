@@ -3191,6 +3191,11 @@
           "icon": "tool-ellipse-select"
         },
         {
+          "label": "Magic Wand",
+          "id": "magic-wand",
+          "icon": "tool-magic-wand"
+        },
+        {
           "label": "Rotate",
           "id": "rotate",
           "icon": "tool-rotate"
@@ -10710,7 +10715,7 @@
       "id": "master-page-nothing-selected-editing-a-master",
       "iconPrefix": "page",
       "extendsPrevious": false,
-      "intro": "`Icons: page`. Replaces §9.1 while the canvas is showing a master page (x9. 32). Named masters and bulk assignment are X9's additions (x9. 10). ---",
+      "intro": "`Icons: page`. Replaces §9.1 while the canvas is showing a master page (x9. 32). Named masters and bulk assignment are X9's additions (x9. 10).",
       "controls": [
         {
           "kind": "control",
@@ -10891,6 +10896,95 @@
           "icons": [
             "panel-pages"
           ]
+        }
+      ]
+    },
+    {
+      "section": "9.36",
+      "title": "Magic Wand",
+      "id": "magic-wand",
+      "iconPrefix": "sel",
+      "extendsPrevious": false,
+      "intro": "`Icons: sel`. A click on a picture selects the pixels of a colour like the one clicked, PhotoCraft's Magic Wand (JAN-1061), and leaves the same marching ants as §9.4, which Fill, Delete, Cut, Copy and the colour panels then keep inside. Held at the click, Shift adds, Alt or Ctrl subtracts and Shift with Alt intersects; Subtract and Intersect grow only through the ants there are, and with no ants on that picture make a new selection. A transparent pixel selects only transparent pixels, whatever colour they hide. A click that leaves nothing selected says *No pixels are selected.*; one off every picture deselects. A selection here has a hard edge, so Anti-alias's fringe cannot stay partly selected: the fringe pixels at least half the clicked colour join the area and the rest stay out. ---",
+      "controls": [
+        {
+          "kind": "control",
+          "n": 1,
+          "label": "Selection Mode",
+          "type": "radio",
+          "count": 4,
+          "zone": "A",
+          "values": "Replace, Add, Subtract, Intersect",
+          "default": "Replace",
+          "notes": "`mode-select-replace`, `mode-select-add`, `mode-select-subtract`, `mode-select-intersect`; shared with §9.4",
+          "selectionOnly": true,
+          "subSelectionOnly": true,
+          "icons": [
+            "mode-select-replace",
+            "mode-select-add",
+            "mode-select-subtract",
+            "mode-select-intersect"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 2,
+          "label": "Tolerance",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "0 … 255 levels",
+          "default": "32",
+          "notes": "how far a click spreads into neighbouring colours; a change of hue counts twice a change of brightness",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 3,
+          "label": "Contiguous",
+          "type": "tgl",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "on",
+          "notes": "`act-contiguous`; on selects only the connected region under the pointer, off every similar pixel of the picture",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "act-contiguous"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 4,
+          "label": "Anti-alias",
+          "type": "tgl",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "on",
+          "notes": "`act-anti-alias`; on takes in the pixels just round the region that are at least half its colour",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "act-anti-alias"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 5,
+          "label": "Sample Size",
+          "type": "drop",
+          "count": 1,
+          "zone": "A",
+          "values": "Point Sample, 3 by 3 Average, 5 by 5 Average, 11 by 11 Average, 31 by 31 Average, 51 by 51 Average, 101 by 101 Average",
+          "default": "Point Sample",
+          "notes": "what the click compares against: the pixel, or the average of the square round it",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
         }
       ]
     }
@@ -13092,6 +13186,11 @@
       "hint": "Drag an ellipse over a picture to select part of it, or across objects to select them."
     },
     {
+      "tool": "Magic Wand",
+      "id": "magic-wand",
+      "hint": "Click a colour in a picture to select it. Shift adds, Alt takes away."
+    },
+    {
       "tool": "Rotate",
       "id": "rotate",
       "hint": "Drag to rotate. Drag the centre crosshair to move the pivot."
@@ -13535,9 +13634,9 @@
   ],
   "counts": {
     "menuItems": 305,
-    "contextToolbars": 35,
-    "contextControls": 439,
+    "contextToolbars": 36,
+    "contextControls": 444,
     "toolsRailSlots": 19,
-    "iconsNamed": 417
+    "iconsNamed": 418
   }
 }

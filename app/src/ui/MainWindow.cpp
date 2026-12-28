@@ -2585,6 +2585,7 @@ void MainWindow::buildToolsRail()
         QStringLiteral("pen"),           QStringLiteral("straight-line"),
         QStringLiteral("lasso"),         QStringLiteral("polygonal-lasso"),
         QStringLiteral("rectangle-select"), QStringLiteral("ellipse-select"),
+        QStringLiteral("magic-wand"),
         QStringLiteral("rotate"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),

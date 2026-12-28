@@ -2,6 +2,8 @@
 
 #include <QVector>
 
+#include <utility>
+
 namespace Pic {
 
 namespace {
@@ -79,6 +81,150 @@ QRgb blendOver(QRgb under, QRgb paint, double coverage)
                  mix(qBlue(paint), qBlue(under)), qBound(0, qRound(oa * 255.0), 255));
 }
 
+/** Mark in @a done (w × h, all 0) the pixels of the region round @a seed
+ *  that pass @a similar(x, y): the 4-connected region when @a contiguous,
+ *  every such pixel in the picture when not. Returns the box round them,
+ *  empty when there are none. The one walk floodFill() and wandMask() share.
+ *
+ *  A scanline fill (Krita's `KisScanlineFill` is one; so is PhotoCraft's
+ *  span fill in `region_levels_by_rule`): a run of matching pixels along a
+ *  row is taken at once, and the rows either side of it are searched for
+ *  runs to continue into. */
+template <typename Similar>
+QRect findRegion(int w, int h, const QPoint &seed, bool contiguous, QVector<uchar> &done,
+                 Similar similar)
+{
+    int bx0 = w, by0 = h, bx1 = -1, by1 = -1;
+    const auto take = [&](int y, int left, int right) {
+        bx0 = qMin(bx0, left);
+        bx1 = qMax(bx1, right);
+        by0 = qMin(by0, y);
+        by1 = qMax(by1, y);
+    };
+    if (!contiguous) {
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                if (!similar(x, y))
+                    continue;
+                done[qsizetype(y) * w + x] = 1;
+                take(y, x, x);
+            }
+        }
+        return bx1 < 0 ? QRect() : QRect(QPoint(bx0, by0), QPoint(bx1, by1));
+    }
+    const auto matches = [&](int x, int y) {
+        return !done[qsizetype(y) * w + x] && similar(x, y);
+    };
+    QVector<QPoint> stack{seed};
+    while (!stack.isEmpty()) {
+        const QPoint p = stack.takeLast();
+        if (!matches(p.x(), p.y()))
+            continue;
+        // The run through p, as far as it goes either way along the row.
+        int left = p.x();
+        int right = p.x();
+        while (left > 0 && matches(left - 1, p.y()))
+            --left;
+        while (right < w - 1 && matches(right + 1, p.y()))
+            ++right;
+        take(p.y(), left, right);
+        for (int x = left; x <= right; ++x)
+            done[qsizetype(p.y()) * w + x] = 1;
+        // One seed per run of matching pixels in the rows either side, not
+        // one per pixel: that is what keeps the stack to the region's
+        // outline rather than its area.
+        for (const int y : {p.y() - 1, p.y() + 1}) {
+            if (y < 0 || y >= h)
+                continue;
+            bool inRun = false;
+            for (int x = left; x <= right; ++x) {
+                const bool m = matches(x, y);
+                if (m && !inRun)
+                    stack.append(QPoint(x, y));
+                inRun = m;
+            }
+        }
+    }
+    return bx1 < 0 ? QRect() : QRect(QPoint(bx0, by0), QPoint(bx1, by1));
+}
+
+/** True when one of the eight neighbours of (@a x, @a y) is marked in
+ *  @a done. Ported from PhotoCraft, `crates/algo/src/selection.rs`,
+ *  `touches_region`. */
+bool touchesRegion(int x, int y, int w, int h, const QVector<uchar> &done)
+{
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int nx = x + dx, ny = y + dy;
+            if ((dx || dy) && nx >= 0 && ny >= 0 && nx < w && ny < h
+                && done[qsizetype(ny) * w + nx])
+                return true;
+        }
+    return false;
+}
+
+/** How far apart two colours are for the Magic Wand, in levels (0 … 255).
+ *
+ *  Ported from PhotoCraft, `crates/algo/src/selection.rs`,
+ *  `ColorDistance::rgb_levels` (`HalvedPairsVisible`, the one
+ *  `crates/engine-core/src/cmd/selection_cmds.rs` `wand_distance` picks for
+ *  an 8-bit RGB picture): the largest channel difference, or twice the
+ *  largest change in a halved channel pair ⌊(R − G) / 2⌋, ⌊(G − B) / 2⌋,
+ *  ⌊(B − R) / 2⌋, whichever is larger — so a change of hue counts more
+ *  than the same change of brightness. Between a visible colour and a fully
+ *  transparent one it is the largest channel difference alone. */
+int wandDistance(QRgb p, QRgb seed)
+{
+    const int pc[3] = {qRed(p), qGreen(p), qBlue(p)};
+    const int sc[3] = {qRed(seed), qGreen(seed), qBlue(seed)};
+    int largest = 0;
+    for (int c = 0; c < 3; ++c)
+        largest = qMax(largest, qAbs(pc[c] - sc[c]));
+    if (qAlpha(p) == 0 || qAlpha(seed) == 0)
+        return largest;
+    // Halves round towards minus infinity, as in the reference.
+    const auto half = [](const int *c, int i, int j) {
+        const int d = c[i] - c[j];
+        return d >= 0 ? d / 2 : -((-d + 1) / 2);
+    };
+    int pair = 0;
+    for (const auto &[i, j] : {std::pair{0, 1}, std::pair{1, 2}, std::pair{2, 0}})
+        pair = qMax(pair, qAbs(half(pc, i, j) - half(sc, i, j)));
+    return qMax(largest, 2 * pair);
+}
+
+/** The Magic Wand's Sample Size reference colour: the average of the @a size
+ *  by @a size square round @a at, clipped to @a image, weighted by alpha so
+ *  that transparent pixels do not pull it, with the clicked pixel's own
+ *  alpha. Ported from PhotoCraft,
+ *  `crates/engine-core/src/cmd/selection_cmds.rs`, `wand_average` (and
+ *  `sample_cmds.rs`, `sample_rect`, for the square). The clicked pixel itself
+ *  for a Point Sample or a square with nothing visible in it. */
+QRgb wandReference(const QImage &image, const QPoint &at, int size)
+{
+    const QRgb seed = image.pixel(at);
+    if (size <= 1)
+        return seed;
+    const int r = size / 2;
+    const QRect square = QRect(at.x() - r, at.y() - r, 2 * r + 1, 2 * r + 1) & image.rect();
+    quint64 sum[3] = {0, 0, 0};
+    quint64 weight = 0;
+    for (int y = square.top(); y <= square.bottom(); ++y) {
+        const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = square.left(); x <= square.right(); ++x) {
+            const quint64 a = qAlpha(line[x]);
+            sum[0] += quint64(qRed(line[x])) * a;
+            sum[1] += quint64(qGreen(line[x])) * a;
+            sum[2] += quint64(qBlue(line[x])) * a;
+            weight += a;
+        }
+    }
+    if (weight == 0)
+        return seed;
+    const auto mean = [&](int c) { return int(qMin<quint64>((sum[c] + weight / 2) / weight, 255)); };
+    return qRgba(mean(0), mean(1), mean(2), qAlpha(seed));
+}
+
 } // namespace
 
 bool coloursMatch(const QColor &a, const QColor &b, double tolerancePercent)
@@ -116,76 +262,23 @@ int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double to
     // a fill that tested the image would then walk back over its own work for
     // ever. The anti-aliased fringe below is found from it too.
     QVector<uchar> done(qsizetype(w) * h, 0);
-    // The box round what was taken, so the fringe pass looks only there.
-    int bx0 = w, by0 = h, bx1 = -1, by1 = -1;
-    const auto take = [&](int y, int left, int right) {
-        bx0 = qMin(bx0, left);
-        bx1 = qMax(bx1, right);
-        by0 = qMin(by0, y);
-        by1 = qMax(by1, y);
-    };
+    const QRect box = findRegion(w, h, seed, contiguous, done, [&](int x, int y) {
+        return selected(x, y) && distance(row(y)[x], target) <= limit;
+    });
+    const int bx0 = box.left(), by0 = box.top(), bx1 = box.right(), by1 = box.bottom();
 
     int changed = 0;
-    if (!contiguous) {
-        for (int y = 0; y < h; ++y) {
-            QRgb *line = row(y);
-            for (int x = 0; x < w; ++x) {
-                if (!selected(x, y) || distance(line[x], target) > limit)
-                    continue;
-                done[qsizetype(y) * w + x] = 1;
-                take(y, x, x);
-                if (line[x] != paint) {
-                    line[x] = paint;
-                    ++changed;
-                }
-            }
-        }
-    }
-    const auto matches = [&](int x, int y) {
-        return !done[qsizetype(y) * w + x] && selected(x, y)
-            && distance(row(y)[x], target) <= limit;
-    };
-
-    QVector<QPoint> stack;
-    if (contiguous)
-        stack.append(seed);
-    while (!stack.isEmpty()) {
-        const QPoint p = stack.takeLast();
-        if (!matches(p.x(), p.y()))
-            continue;
-        // The run through p, as far as it goes either way along the row.
-        int left = p.x();
-        int right = p.x();
-        while (left > 0 && matches(left - 1, p.y()))
-            --left;
-        while (right < w - 1 && matches(right + 1, p.y()))
-            ++right;
-        take(p.y(), left, right);
-        QRgb *line = row(p.y());
-        for (int x = left; x <= right; ++x) {
-            done[qsizetype(p.y()) * w + x] = 1;
-            if (line[x] != paint) {
+    for (int y = by0; y <= by1; ++y) {
+        QRgb *line = row(y);
+        for (int x = bx0; x <= bx1; ++x) {
+            if (done[qsizetype(y) * w + x] && line[x] != paint) {
                 line[x] = paint;
                 ++changed;
             }
         }
-        // One seed per run of matching pixels in the rows either side, not
-        // one per pixel: that is what keeps the stack to the region's
-        // outline rather than its area.
-        for (const int y : {p.y() - 1, p.y() + 1}) {
-            if (y < 0 || y >= h)
-                continue;
-            bool inRun = false;
-            for (int x = left; x <= right; ++x) {
-                const bool m = matches(x, y);
-                if (m && !inRun)
-                    stack.append(QPoint(x, y));
-                inRun = m;
-            }
-        }
     }
 
-    if (!antiAlias || bx1 < 0)
+    if (!antiAlias || box.isEmpty())
         return changed;
     // The fringe, ported from PhotoCraft (MIT): the one-pixel pad and
     // `touches_region` test at the end of `region_levels_by_rule` in
@@ -194,9 +287,6 @@ int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double to
     // that touches a taken one, diagonals included. Each reads only its own
     // colour and the marks, so it can be painted where it stands.
     const int tol = toleranceLevels(tolerancePercent);
-    const auto taken = [&](int x, int y) {
-        return x >= 0 && y >= 0 && x < w && y < h && done[qsizetype(y) * w + x];
-    };
     for (int y = qMax(0, by0 - 1); y <= qMin(h - 1, by1 + 1); ++y) {
         QRgb *line = row(y);
         for (int x = qMax(0, bx0 - 1); x <= qMin(w - 1, bx1 + 1); ++x) {
@@ -207,11 +297,7 @@ int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double to
             const double inMask = inside.isNull() ? 1.0 : inside.constScanLine(y)[x] / 255.0;
             if (inMask <= 0.0)
                 continue;
-            bool touches = false;
-            for (int dy = -1; dy <= 1 && !touches; ++dy)
-                for (int dx = -1; dx <= 1 && !touches; ++dx)
-                    touches = (dx || dy) && taken(x + dx, y + dy);
-            if (!touches)
+            if (!touchesRegion(x, y, w, h, done))
                 continue;
             const double k = fringeCoverage(line[x], target, tol) * inMask;
             if (k <= 0.0)
@@ -224,6 +310,79 @@ int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double to
         }
     }
     return changed;
+}
+
+QImage wandMask(const QImage &picture, const QPoint &seed, int tolerance, bool contiguous,
+                bool antiAlias, int sampleSize, const QImage *within)
+{
+    if (picture.isNull() || !picture.rect().contains(seed))
+        return {};
+    if (within && within->size() != picture.size())
+        return {};
+    // Straight alpha, as floodFill() compares it.
+    const QImage image = picture.convertToFormat(QImage::Format_ARGB32);
+    const int w = image.width();
+    const int h = image.height();
+    const auto pixel = [&image](int x, int y) {
+        return reinterpret_cast<const QRgb *>(image.constScanLine(y))[x];
+    };
+    // Subtract and Intersect grow the region only through the selection
+    // there is (PhotoCraft `magic_wand`, #11779); Contiguous off ignores it.
+    const QImage inside = within && contiguous
+        ? within->convertToFormat(QImage::Format_Grayscale8) : QImage();
+    const auto in = [&inside](int x, int y) {
+        return inside.isNull() || inside.constScanLine(y)[x] >= 128;
+    };
+    if (!in(seed.x(), seed.y()))
+        return {};
+
+    // Ported from PhotoCraft, `crates/algo/src/selection.rs`,
+    // `region_levels_by_rule` with `MatchRule::WandAnyOpacity` and
+    // `wand_max_diff` (`WandBound::AtMost`): a picture is a layer's own
+    // pixels, so opacity plays no part beyond visible or not. A visible seed
+    // takes every visible pixel within Tolerance of its colour; a transparent
+    // one takes only transparent pixels, whatever colour they hide.
+    const QRgb target = wandReference(image, seed, sampleSize);
+    const int tol = qMax(0, tolerance);
+    const auto similar = [&](QRgb p) {
+        const bool clear = qAlpha(target) == 0;
+        return clear == (qAlpha(p) == 0) && (clear || wandDistance(p, target) <= tol);
+    };
+    // The clicked pixel must itself be within Tolerance of a sampled average,
+    // or the click starts no region.
+    if (!similar(pixel(seed.x(), seed.y())))
+        return {};
+    QVector<uchar> done(qsizetype(w) * h, 0);
+    const QRect box = findRegion(w, h, seed, contiguous, done, [&](int x, int y) {
+        return in(x, y) && similar(pixel(x, y));
+    });
+    if (box.isEmpty())
+        return {};
+
+    QImage mask(image.size(), QImage::Format_Grayscale8);
+    mask.fill(0);
+    const QRect padded = antiAlias ? box.adjusted(-1, -1, 1, 1) & image.rect() : box;
+    for (int y = padded.top(); y <= padded.bottom(); ++y) {
+        uchar *out = mask.scanLine(y);
+        for (int x = padded.left(); x <= padded.right(); ++x) {
+            if (done[qsizetype(y) * w + x]) {
+                out[x] = 255;
+                continue;
+            }
+            // The fringe, as `region_levels_by_rule` pads it: a pixel just
+            // outside the region is selected partly, by how far its colour is
+            // past the tolerance (`fringe_coverage`), and not at all when it
+            // or the seed is transparent (`fringe_alpha` with any_opacity).
+            if (!antiAlias || !touchesRegion(x, y, w, h, done))
+                continue;
+            const QRgb p = pixel(x, y);
+            if (qAlpha(p) == 0 || qAlpha(target) == 0)
+                continue;
+            const double over = qMax(0, wandDistance(p, target) - tol);
+            out[x] = uchar(qRound(qBound(0.0, 1.0 - over / kFringeLevels, 1.0) * 255.0));
+        }
+    }
+    return mask;
 }
 
 } // namespace Pic

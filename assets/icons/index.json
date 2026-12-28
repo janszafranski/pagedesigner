@@ -4,6 +4,7 @@
   {"name": "tool-polygonal-lasso", "category": "tool", "label": "Polygonal Lasso", "hint": "Click corner to corner over a picture to select a straight-sided part of it."},
   {"name": "tool-rectangle-select", "category": "tool", "label": "Rectangle Select", "hint": "Drag a box over a picture to select part of it, or across objects to select them."},
   {"name": "tool-ellipse-select", "category": "tool", "label": "Ellipse Select", "hint": "Drag an ellipse over a picture to select part of it, or across objects to select them."},
+  {"name": "tool-magic-wand", "category": "tool", "label": "Magic Wand", "hint": "Click a colour in a picture to select it. Shift adds, Alt takes away."},
   {"name": "tool-rotate", "category": "tool", "label": "Rotate", "hint": "Drag to rotate. Drag the centre crosshair to move the pivot."},
   {"name": "tool-pan", "category": "tool", "label": "Pan", "hint": "Drag to scroll the page."},
   {"name": "tool-zoom", "category": "tool", "label": "Zoom", "hint": "Click to zoom in, Shift-click out, or drag a region."},

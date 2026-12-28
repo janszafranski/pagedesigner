@@ -450,7 +450,7 @@ member becomes what a plain click activates (x5. 202).
 
 | # | Tool | Flyout members | Key |
 | --- | --- | --- | --- |
-| 1 | **Pointer** ▸ | Pointer · Lasso · Polygonal Lasso · Rectangle Select · Ellipse Select · Rotate | `P` |
+| 1 | **Pointer** ▸ | Pointer · Lasso · Polygonal Lasso · Rectangle Select · Ellipse Select · Magic Wand · Rotate | `P` |
 | 2 | Pan | — | `H` |
 | 3 | Zoom | — | `Z` |
 | 4 | Guide | — | `G` |
@@ -551,8 +551,8 @@ rather than a rest state, and the bar is what says you are in it.
 Resolution order, first match wins:
 
 1. A **modal tool** is active — Zoom, Pan, Guide, Crop, Fill, Transparency,
-   Shadow, Mesh Warp, Connector, Connection Point, Hyperlink. The tool's own
-   bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31).
+   Shadow, Mesh Warp, Connector, Connection Point, Hyperlink, Magic Wand. The
+   tool's own bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31, 9.36).
 2. A **sub-selection** exists — a caret or range in text, a selected table
    cell, a selected curve node. The Text (§9.12), Table (§9.13) or Curve
    (§9.25) bar shows.
@@ -1415,6 +1415,18 @@ change with the category, which is why zone A's first control is the category.
 | 9 | Return to Page | `btn` | C | | | |
 | 10 | Layout Guides | `btn` | D | | | opens §14.3 |
 | 11 | Pages Panel | `btn` | D | | | `panel-pages` |
+
+### 9.36 Magic Wand
+
+`Icons: sel`. A click on a picture selects the pixels of a colour like the one clicked, PhotoCraft's Magic Wand (JAN-1061), and leaves the same marching ants as §9.4, which Fill, Delete, Cut, Copy and the colour panels then keep inside. Held at the click, Shift adds, Alt or Ctrl subtracts and Shift with Alt intersects; Subtract and Intersect grow only through the ants there are, and with no ants on that picture make a new selection. A transparent pixel selects only transparent pixels, whatever colour they hide. A click that leaves nothing selected says *No pixels are selected.*; one off every picture deselects. A selection here has a hard edge, so Anti-alias's fringe cannot stay partly selected: the fringe pixels at least half the clicked colour join the area and the rest stay out.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Selection Mode | `radio` ×4 | A | Replace, Add, Subtract, Intersect | Replace | `mode-select-replace`, `mode-select-add`, `mode-select-subtract`, `mode-select-intersect`; shared with §9.4 |
+| 2 | Tolerance | `slide` | A | 0 … 255 levels | 32 | how far a click spreads into neighbouring colours; a change of hue counts twice a change of brightness |
+| 3 | Contiguous | `tgl` | A | | on | `act-contiguous`; on selects only the connected region under the pointer, off every similar pixel of the picture |
+| 4 | Anti-alias | `tgl` | A | | on | `act-anti-alias`; on takes in the pixels just round the region that are at least half its colour |
+| 5 | Sample Size | `drop` | A | Point Sample, 3 by 3 Average, 5 by 5 Average, 11 by 11 Average, 31 by 31 Average, 51 by 51 Average, 101 by 101 Average | Point Sample | what the click compares against: the pixel, or the average of the square round it |
 
 ---
 
@@ -2332,6 +2344,7 @@ Per-tool idle hints:
 | Polygonal Lasso | Click corner to corner over a picture to select a straight-sided part of it. |
 | Rectangle Select | Drag a box over a picture to select part of it, or across objects to select them. |
 | Ellipse Select | Drag an ellipse over a picture to select part of it, or across objects to select them. |
+| Magic Wand | Click a colour in a picture to select it. Shift adds, Alt takes away. |
 | Rotate | Drag to rotate. Drag the centre crosshair to move the pivot. |
 | Pan | Drag to scroll the page. |
 | Zoom | Click to zoom in, Shift-click out, or drag a region. |

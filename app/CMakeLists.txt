@@ -229,6 +229,7 @@ set(APP_SOURCES
     src/ui/CanvasContent.cpp
     src/ui/CanvasPictures.cpp
     src/ui/CanvasSelection.cpp
+    src/ui/CanvasWand.cpp
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h

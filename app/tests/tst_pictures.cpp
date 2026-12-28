@@ -12,6 +12,8 @@
 #include "pic/PictureLibrary.h"
 #include "pic/QrCode.h"
 
+#include <tuple>
+
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDir>
@@ -73,6 +75,7 @@ private Q_SLOTS:
     void aFloodFillKeepsToItsRegionAndItsTolerance();
     void aFloodFillOnTransparencyIgnoresTheColourItHides();
     void anAntiAliasedFloodFillBlendsItsEdge();
+    void theMagicWandSelectsAColourAsPhotoCraftsDoes();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -417,6 +420,105 @@ void TestPictures::anAntiAliasedFloodFillBlendsItsEdge()
     ants.scanLine(0)[1] = 255;
     QCOMPARE(Pic::floodFill(masked, QPoint(0, 0), red, 0, true, &ants, true), 2);
     QCOMPARE(masked.pixel(2, 0), qRgb(128, 128, 128));
+}
+
+void TestPictures::theMagicWandSelectsAColourAsPhotoCraftsDoes()
+{
+    // JAN-1061. PhotoCraft's own measured case (algo
+    // `selection/wand_antialias_tests.rs`, the grey ramp): ten 40-pixel
+    // blocks of grey 100, 105, … 145 on transparency, clicked on the 100
+    // block at Tolerance 32. Blocks 100 … 130 are selected in full, the 135
+    // block is 3 levels past, so its first column is 1 − 3/216 = 251 — and the
+    // transparency round it gets no fringe at all.
+    QImage ramp(800, 600, QImage::Format_ARGB32);
+    ramp.fill(Qt::transparent);
+    for (int y = 350; y < 450; ++y)
+        for (int b = 0; b < 10; ++b)
+            for (int x = 100 + 40 * b; x < 140 + 40 * b; ++x)
+                ramp.setPixel(x, y, qRgb(100 + 5 * b, 100 + 5 * b, 100 + 5 * b));
+    const auto stats = [](const QImage &m) {
+        int full = 0, part = 0;
+        QRect touched;
+        for (int y = 0; y < m.height(); ++y)
+            for (int x = 0; x < m.width(); ++x) {
+                const uchar v = m.constScanLine(y)[x];
+                if (!v)
+                    continue;
+                touched |= QRect(x, y, 1, 1);
+                (v == 255 ? full : part) += 1;
+            }
+        return std::make_tuple(touched, full, part);
+    };
+    QImage m = Pic::wandMask(ramp, QPoint(110, 400), 32, true, true);
+    QCOMPARE(m.format(), QImage::Format_Grayscale8);
+    QCOMPARE(stats(m), std::make_tuple(QRect(100, 350, 281, 100), 280 * 100, 100));
+    QCOMPARE(int(m.constScanLine(400)[379]), 255);
+    QCOMPARE(int(m.constScanLine(400)[380]), 251);
+    // Anti-alias off: the same region and no fringe.
+    m = Pic::wandMask(ramp, QPoint(110, 400), 32, true, false);
+    QCOMPARE(stats(m), std::make_tuple(QRect(100, 350, 280, 100), 280 * 100, 0));
+    // Tolerance 0 is the block that was clicked.
+    m = Pic::wandMask(ramp, QPoint(110, 400), 0, true, false);
+    QCOMPARE(std::get<1>(stats(m)), 40 * 100);
+
+    // A transparent click takes every transparent pixel and nothing visible,
+    // whatever colour the transparency hides (`MatchRule::WandAnyOpacity`).
+    QImage hidden = ramp;
+    hidden.setPixel(5, 5, qRgba(255, 0, 0, 0));
+    m = Pic::wandMask(hidden, QPoint(0, 0), 0, true, false);
+    QCOMPARE(std::get<1>(stats(m)), 800 * 600 - 400 * 100);
+    QCOMPARE(int(m.constScanLine(5)[5]), 255);
+    QCOMPARE(int(m.constScanLine(400)[110]), 0);
+    // And a visible click ignores how visible: half-transparent grey 100 is
+    // the same colour as opaque grey 100.
+    hidden.setPixel(120, 400, qRgba(100, 100, 100, 128));
+    m = Pic::wandMask(hidden, QPoint(110, 400), 0, true, false);
+    QCOMPARE(int(m.constScanLine(400)[120]), 255);
+
+    // `HalvedPairsVisible`: a change of hue counts more than the same change
+    // of brightness. From grey 100, red 110 is 10 levels away, red 111 is 12
+    // (twice the change in ⌊(B − R) / 2⌋), grey 111 is 11.
+    QImage hue(4, 1, QImage::Format_ARGB32);
+    hue.setPixel(0, 0, qRgb(100, 100, 100));
+    hue.setPixel(1, 0, qRgb(110, 100, 100));
+    hue.setPixel(2, 0, qRgb(111, 100, 100));
+    hue.setPixel(3, 0, qRgb(111, 111, 111));
+    m = Pic::wandMask(hue, QPoint(0, 0), 11, false, false);
+    QCOMPARE(int(m.constScanLine(0)[1]), 255);
+    QCOMPARE(int(m.constScanLine(0)[2]), 0);
+    QCOMPARE(int(m.constScanLine(0)[3]), 255);
+
+    // Contiguous off takes every similar pixel, connected or not.
+    QImage islands(5, 1, QImage::Format_ARGB32);
+    islands.fill(qRgb(255, 255, 255));
+    islands.setPixel(2, 0, qRgb(0, 0, 0));
+    QCOMPARE(std::get<1>(stats(Pic::wandMask(islands, QPoint(0, 0), 0, true, false))), 2);
+    QCOMPARE(std::get<1>(stats(Pic::wandMask(islands, QPoint(0, 0), 0, false, false))), 4);
+
+    // Sample Size (`wand_average`): a 3 by 3 average over a single dark
+    // speck is the colour round it, so the speck itself is too far to start
+    // a region at Tolerance 0 — the click selects nothing.
+    QImage speck(9, 9, QImage::Format_ARGB32);
+    speck.fill(qRgb(200, 200, 200));
+    speck.setPixel(4, 4, qRgb(20, 20, 20));
+    QVERIFY(!Pic::wandMask(speck, QPoint(4, 4), 0, true, false, 1).isNull());
+    QVERIFY(Pic::wandMask(speck, QPoint(4, 4), 0, true, false, 3).isNull());
+    // Clicked beside the speck, the 180 average is 20 levels from the grey
+    // and 160 from the speck: at 25 the whole grey is taken and not the speck.
+    m = Pic::wandMask(speck, QPoint(3, 4), 25, true, false, 3);
+    QCOMPARE(std::get<1>(stats(m)), 80);
+    QCOMPARE(int(m.constScanLine(4)[4]), 0);
+
+    // Within a selection (Subtract, Intersect) a contiguous region grows only
+    // through it; a click outside it finds nothing.
+    QImage ants(5, 1, QImage::Format_Grayscale8);
+    ants.fill(0);
+    ants.scanLine(0)[0] = ants.scanLine(0)[1] = 255;
+    QCOMPARE(std::get<1>(stats(Pic::wandMask(islands, QPoint(0, 0), 0, true, false, 1, &ants))), 2);
+    QVERIFY(Pic::wandMask(islands, QPoint(4, 0), 0, true, false, 1, &ants).isNull());
+
+    // Outside the picture is no click at all.
+    QVERIFY(Pic::wandMask(islands, QPoint(9, 0), 32, true, true).isNull());
 }
 
 void TestPictures::everyNamedFormatIsInTheTable()
