@@ -25,6 +25,9 @@ constexpr int kMaxDabsPerSegment = 100000;
 constexpr double kTipShape[11][2] = {
     {0.00, 0.664}, {0.14, 0.58}, {0.28, 0.50}, {0.40, 0.44}, {0.52, 0.36}, {0.63, 0.29},
     {0.70, 0.24},  {0.78, 0.19}, {0.84, 0.15}, {0.89, 0.11}, {1.00, 0.0}};
+/** `MIN_BLOCK_EDGE` (`render.rs`): the smallest Block edge, 16 screen points at 25,600%. */
+constexpr double kMinBlockEdge = 1.0 / 16.0;
+
 /** `TIP_EDGE_PX`: the anti-aliased edge never narrows below this many pixels. */
 constexpr double kTipEdge = 1.2;
 /** `SMALL_TIP_RADIUS` (`render.rs`): smaller tips are taken by area. */
@@ -130,6 +133,39 @@ QPointF pixelGridCentre(const QPointF &p, double diameter)
     return {gridCell(p.x() - 0.5, 0.0), gridCell(p.y() - 0.5, 0.0)};
 }
 
+// Ported from PhotoCraft `crates/engine-paint/src/cmd/brush_cmds.rs`,
+// `block_size`: 16 screen points in the picture's pixels, not rounded, with
+// rounding noise at 1 px taken as 1. PhotoCraft's two measured edges at
+// 33.33% and 66.67% are left out: they are that application's zoom steps on
+// a document's own pixels, and a picture on a PAGE page is scaled by its frame
+// as well, so its pixels are not at those zooms.
+double blockEdge(double screenPerPixel)
+{
+    const double zoom = std::isfinite(screenPerPixel) && screenPerPixel > 0 ? screenPerPixel : 1.0;
+    const double edge = std::clamp(kBlockScreenPx / zoom, kMinBlockEdge, kMaxSize);
+    return std::abs(edge - 1.0) < 1e-5 ? 1.0 : edge;
+}
+
+// Ported from PhotoCraft `crates/paint/src/render.rs`, `block_square`, less
+// the measured 33.33% case (see blockEdge()).
+QRect blockSquare(const QPointF &p, double edge)
+{
+    const double e = std::isfinite(edge) ? std::clamp(edge, 0.0, 100000.0) : 1.0;
+    const double least = e < 1.0 ? 0.0 : 1.0;
+    const double before = e * 7.0 / 16.0;
+    const double after = e * 9.0 / 16.0;
+    const auto span = [&](double v, int *lo, int *hi) {
+        const double a = gridCell(v - before, 0.0);
+        *lo = int(a);
+        *hi = int(std::max(gridCell(v + after, 0.0), a + least));
+    };
+    int x0, x1, y0, y1;
+    span(p.x(), &x0, &x1);
+    span(p.y(), &y0, &y1);
+    // [x0, x1) as a QRect; empty when the two edges rounded together.
+    return QRect(QPoint(x0, y0), QPoint(x1 - 1, y1 - 1));
+}
+
 // Ported from PhotoCraft `crates/paint/src/lib.rs`, `tip_shape`.
 void tipShape(double radius, double hardness, double *core, double *shoulder)
 {
@@ -147,23 +183,44 @@ void tipShape(double radius, double hardness, double *core, double *shoulder)
 }
 
 BrushStroke::BrushStroke(const QSize &size, const BrushTip &tip, const QColor &colour,
-                         const QImage *clip)
-    : m_size(size), m_tip(tip), m_colour(colour)
+                         const QImage *clip, bool erase)
+    : m_size(size), m_tip(tip), m_erase(erase)
 {
-    m_tip.size = std::clamp(m_tip.size, 1.0, kMaxSize);
+    // The Eraser takes nothing from a colour (`composite`'s erase branch
+    // reads only the coverage), so it is opaque whatever was passed.
+    m_colour = erase ? QColor(Qt::black) : colour;
     m_tip.hardness = std::clamp(m_tip.hardness, 0.0, 1.0);
     m_tip.opacity = std::clamp(m_tip.opacity, 0.0, 1.0);
+    if (m_tip.block) {
+        // `block_brush`: a hard square; size, opacity and hardness do not
+        // apply, and the edge is not rounded.
+        m_tip.size = std::clamp(std::isfinite(m_tip.size) ? m_tip.size : 1.0, kMinBlockEdge, kMaxSize);
+        m_tip.pixel = false;
+        m_tip.opacity = 1.0;
+        m_tip.hardness = 1.0;
+    } else {
+        m_tip.size = std::clamp(m_tip.size, 1.0, kMaxSize);
+    }
     if (m_tip.pixel) {
         // The Pencil paints whole pixels at whole sizes, and its Opacity acts
-        // in steps of 1/255 (`pencil_brush`).
+        // in steps of 1/255 (`pencil_brush`) — the Brush's Pencil, that is:
+        // "The Eraser's Pencil mode was not measured" and keeps its own.
         m_tip.size = std::max(1.0, std::round(m_tip.size));
-        m_tip.opacity = std::round(m_tip.opacity * 255.0) / 255.0;
+        if (!erase)
+            m_tip.opacity = std::round(m_tip.opacity * 255.0) / 255.0;
     }
     if (clip && clip->size() == size)
         m_clip = clip->convertToFormat(QImage::Format_Grayscale8);
     m_coverage.assign(size_t(std::max(0, size.width())) * size_t(std::max(0, size.height())), 0.0f);
     // `nominal_step_len`: the diameter (at least a pixel) times the spacing.
     m_step = std::max(std::max(m_tip.size, 1.0) * kSpacing, kMinStep);
+    if (m_tip.block) {
+        // `block_brush`'s spacing: a screen pixel, a sixteenth of the edge,
+        // but at least a picture pixel and at most a quarter of the edge
+        // while the edge is a pixel or more.
+        const double e = m_tip.size;
+        m_step = e < 1.0 ? e / kBlockScreenPx : e * std::clamp(1.0 / e, 1.0 / kBlockScreenPx, 0.25);
+    }
 }
 
 // Ported from PhotoCraft `crates/paint/src/dynamics.rs`,
@@ -198,6 +255,10 @@ void BrushStroke::lineTo(const QPointF &p)
     // Cut short: the rest of the segment is skipped and spacing starts again
     // at its end, as the walk does at its cap.
     m_nextAt = emitted == kMaxDabsPerSegment && m_nextAt <= len + 1e-9 ? m_step : m_nextAt - len;
+    // The Block's walker has `end_step` (`block_brush`, #17667): the last dab
+    // goes on the segment's end, so the whole square is under the pointer.
+    if (m_tip.block && m_nextAt < m_step - 1e-9)
+        dab(p);
 }
 
 // Ported from PhotoCraft `crates/paint/src/render.rs`: `RoundTip::row` (the
@@ -206,6 +267,19 @@ void BrushStroke::lineTo(const QPointF &p)
 // `c ← c + v·(ceil − c)` with the ceiling at 1 and the flow at 100%.
 void BrushStroke::dab(const QPointF &at)
 {
+    if (m_tip.block) {
+        // `block_square`: every pixel of the square in full.
+        const QRect box = blockSquare(at, m_tip.size).intersected(QRect(QPoint(0, 0), m_size));
+        ++m_dabs;
+        if (box.isEmpty())
+            return;
+        const int w = m_size.width();
+        for (int y = box.top(); y <= box.bottom(); ++y)
+            std::fill_n(m_coverage.data() + size_t(y) * size_t(w) + size_t(box.left()), box.width(), 1.0f);
+        m_bounds = m_bounds.united(box);
+        m_stale = m_stale.united(box);
+        return;
+    }
     const double radius = m_tip.size / 2.0;
     const QPointF c = m_tip.pixel ? pixelGridCentre(at, m_tip.size) : at;
     // `dab_axes`: never less than half a pixel.
@@ -299,13 +373,56 @@ const QImage &BrushStroke::layer()
     return m_layer;
 }
 
+const QImage &BrushStroke::erasePreview(const QImage &picture, const QColor &backdrop)
+{
+    if (m_layer.isNull()) {
+        m_layer = QImage(m_size, QImage::Format_ARGB32_Premultiplied);
+        m_layer.fill(Qt::transparent);
+    }
+    const QImage from = picture.convertToFormat(QImage::Format_ARGB32);
+    const QRect todo = m_stale.intersected(m_layer.rect()).intersected(from.rect());
+    m_stale = QRect();
+    const double br = backdrop.red(), bg = backdrop.green(), bb = backdrop.blue();
+    for (int y = todo.top(); y <= todo.bottom(); ++y) {
+        const auto *src = reinterpret_cast<const QRgb *>(from.constScanLine(y));
+        auto *line = reinterpret_cast<QRgb *>(m_layer.scanLine(y));
+        for (int x = todo.left(); x <= todo.right(); ++x) {
+            const double k = alphaAt(x, y);
+            if (k <= 0.0) {
+                line[x] = 0;
+                continue;
+            }
+            // What is left of the pixel, over the backdrop.
+            const double a = qAlpha(src[x]) / 255.0 * (1.0 - k);
+            const auto over = [&](int s, double d) { return int(std::lround(s * a + d * (1.0 - a))); };
+            line[x] = qRgba(over(qRed(src[x]), br), over(qGreen(src[x]), bg), over(qBlue(src[x]), bb), 255);
+        }
+    }
+    return m_layer;
+}
+
 // Ported from PhotoCraft `crates/paint/src/render.rs`, `StrokeRenderer::composite`
 // in Normal mode: the colour over the pixels the stroke started from, at its
-// coverage times the opacity, through the selection.
+// coverage times the opacity, through the selection. For the Eraser, its
+// `b.erase` branch: the pixel's alpha times 1 − k, its colour left as it is.
 QImage BrushStroke::applyTo(const QImage &picture) const
 {
     QImage out = picture.convertToFormat(QImage::Format_ARGB32);
     const QRect area = m_bounds.intersected(out.rect());
+    if (m_erase) {
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            auto *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+            for (int x = area.left(); x <= area.right(); ++x) {
+                const double k = alphaAt(x, y);
+                if (k <= 0.0)
+                    continue;
+                const QRgb was = line[x];
+                line[x] = qRgba(qRed(was), qGreen(was), qBlue(was),
+                                int(std::lround(qAlpha(was) * (1.0 - std::min(k, 1.0)))));
+            }
+        }
+        return out;
+    }
     const double sr = m_colour.red(), sg = m_colour.green(), sb = m_colour.blue();
     for (int y = area.top(); y <= area.bottom(); ++y) {
         auto *line = reinterpret_cast<QRgb *>(out.scanLine(y));

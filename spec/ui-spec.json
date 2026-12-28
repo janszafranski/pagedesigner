@@ -3517,6 +3517,11 @@
           "label": "Brush",
           "id": "brush",
           "icon": "tool-brush"
+        },
+        {
+          "label": "Eraser",
+          "id": "eraser",
+          "icon": "tool-eraser"
         }
       ],
       "key": "N"
@@ -11085,7 +11090,7 @@
       "id": "brush",
       "iconPrefix": "fill",
       "extendsPrevious": false,
-      "intro": "`Icons: fill`. Paints a picture's pixels in the foreground colour, PhotoCraft's Brush (JAN-1064): a press on a picture starts a stroke, the drag paints it, and the release puts it on the picture as one undo step. Dabs go down every tenth of the tip's diameter along the pointer's path, and a stroke that crosses itself does not darken. With marching ants on the picture the stroke keeps inside them; otherwise it keeps to what of the picture its frame shows. A ring the size of the tip follows the pointer — with Pixel on, the square of pixels a dab there paints. Shift-click draws a straight line from where the last stroke on that picture ended; Shift-drag holds the stroke level or upright once the pointer has moved 3 screen pixels. `[` and `]` step the size through 1, 2 … 10, 15 … 50, 60 … 100, 125 … 200, 250, 300 and then every 100 px; Shift-`[` and Shift-`]` step the hardness by quarters. On bare page it paints nothing and says to pick a picture. The vector line the Pencil draws is the Pencil's (§9.21). ---",
+      "intro": "`Icons: fill`. Paints a picture's pixels in the foreground colour, PhotoCraft's Brush (JAN-1064): a press on a picture starts a stroke, the drag paints it, and the release puts it on the picture as one undo step. Dabs go down every tenth of the tip's diameter along the pointer's path, and a stroke that crosses itself does not darken. With marching ants on the picture the stroke keeps inside them; otherwise it keeps to what of the picture its frame shows. A ring the size of the tip follows the pointer — with Pixel on, the square of pixels a dab there paints. Shift-click draws a straight line from where the last stroke on that picture ended; Shift-drag holds the stroke level or upright once the pointer has moved 3 screen pixels. `[` and `]` step the size through 1, 2 … 10, 15 … 50, 60 … 100, 125 … 200, 250, 300 and then every 100 px; Shift-`[` and Shift-`]` step the hardness by quarters. On bare page it paints nothing and says to pick a picture. The vector line the Pencil draws is the Pencil's (§9.21).",
       "controls": [
         {
           "kind": "control",
@@ -11158,6 +11163,72 @@
           "icons": [
             "tool-pencil"
           ]
+        }
+      ]
+    },
+    {
+      "section": "9.38",
+      "title": "Eraser",
+      "id": "eraser",
+      "iconPrefix": "fill",
+      "extendsPrevious": false,
+      "intro": "`Icons: fill`. Rubs a picture's pixels out to transparent, PhotoCraft's Eraser (JAN-1065): the Brush's stroke (§9.37), but where the Brush would put paint on, the Eraser takes the pixel's opacity down by as much — a pixel the tip covers fully at 100% Brush Opacity is gone, one it covers half is half as opaque, and its colour is kept. A press on a picture starts a stroke, the drag erases, and the release puts it on the picture as one undo step. While the stroke is being made, what it has taken away shows the frame's solid fill, or else the paper. With marching ants on the picture it erases only inside them; otherwise only what the frame shows. Shift-click, Shift-drag and the ring are the Brush's; `[` and `]` step the Eraser's own size and Shift-`[` and Shift-`]` its hardness, which the Brush does not share. In Block mode the Eraser is a hard square of 16 screen pixels, so how much it takes depends on the zoom; Brush Size, Hardness and Brush Opacity do not apply to it and `[` and `]` leave them alone. On bare page it erases nothing and says to pick a picture. To remove a whole object, select it and press Delete. ---",
+      "controls": [
+        {
+          "kind": "control",
+          "n": 1,
+          "label": "Eraser Mode",
+          "type": "drop",
+          "count": 1,
+          "zone": "A",
+          "values": "Brush, Pencil, Block",
+          "default": "Brush",
+          "notes": "Brush is the soft round tip; Pencil the Pencil's hard whole pixels (§9.37 Pixel); Block a hard square of 16 screen pixels",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 2,
+          "label": "Brush Size",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "1 … 5000 px",
+          "default": "20 px",
+          "notes": "the tip's diameter, in the picture's pixels; not in Block mode",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 3,
+          "label": "Hardness",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "0 … 100%",
+          "default": "100%",
+          "notes": "how much of the tip is solid before its edge fades; Brush mode only",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 4,
+          "label": "Brush Opacity",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "0 … 100%",
+          "default": "100%",
+          "notes": "the most one stroke takes away; not in Block mode",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
         }
       ]
     }
@@ -13469,6 +13540,11 @@
       "hint": "Drag on a picture to paint its pixels. [ and ] change the size."
     },
     {
+      "tool": "Eraser",
+      "id": "eraser",
+      "hint": "Drag on a picture to rub its pixels out. [ and ] change the size."
+    },
+    {
       "tool": "Smart Shapes",
       "id": "smart-shapes",
       "hint": "Drag to draw. Drag the diamond handles to change the shape."
@@ -13812,9 +13888,9 @@
   ],
   "counts": {
     "menuItems": 313,
-    "contextToolbars": 37,
-    "contextControls": 451,
+    "contextToolbars": 38,
+    "contextControls": 455,
     "toolsRailSlots": 19,
-    "iconsNamed": 419
+    "iconsNamed": 420
   }
 }

@@ -155,6 +155,13 @@ void addTools(Table& t)
       {l("b", 13.5, 2.5, 9.2, 6.8), p("b", "M9.9 5.4l.7.7-2.4 2.4-.7-.7z"),
        p("af", "M6.9 8.2c-1.5-.2-2.9.8-3.1 2.4-.2 1.3-.8 2-1.8 2.3 1.8.9 4.4.6 5.5-.8.8-1 .7-2.5-.6-3.9z")});
 
+    // JAN-1065: an eraser tipped over on its rubbing end, the rubbed end in
+    // the accent, on the line it has rubbed along.
+    I(t, "tool-eraser", "tool", "Eraser",
+      "Drag on a picture to rub its pixels out. [ and ] change the size.",
+      {p("b", "M9.5 2.5l4 4L7 13 3 9z"), p("af", "M3 9l2.5-2.5 4 4L7 13z"),
+       l("b", 7, 13.5, 13.5, 13.5)});
+
     I(t, "tool-smart-shapes", "tool", "Smart Shapes",
       "Drag to draw. Drag the diamond handles to change the shape.",
       {r("b", 2.5, 2.5, 11, 11, 2.5), handle(5, 2.5), handle(13.5, 11)});

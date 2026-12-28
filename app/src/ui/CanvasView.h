@@ -406,14 +406,16 @@ public:
     void setWandSampleSize(int side) { m_wandSampleSize = qBound(1, side, 101); }
     /** The Brush's tip (§9.37, JAN-1064): its diameter in the picture's
      *  pixels, 1 … 5000; its hardness and opacity, 0 … 1; and Pixel, the
-     *  Pencil's hard, pixel-snapped tip. It paints in fillForeground(). */
-    double brushSize() const { return m_brushTip.size; }
+     *  Pencil's hard, pixel-snapped tip. It paints in fillForeground().
+     *  With the Eraser the tool (§9.38, JAN-1065) these are the Eraser's own
+     *  tip, which is kept apart from the Brush's. */
+    double brushSize() const { return activeTip().size; }
     void setBrushSize(double px);
-    double brushHardness() const { return m_brushTip.hardness; }
+    double brushHardness() const { return activeTip().hardness; }
     void setBrushHardness(double hardness);
-    double brushOpacity() const { return m_brushTip.opacity; }
+    double brushOpacity() const { return activeTip().opacity; }
     void setBrushOpacity(double opacity);
-    bool brushPixel() const { return m_brushTip.pixel; }
+    bool brushPixel() const { return activeTip().pixel; }
     void setBrushPixel(bool on);
     /** The selection tools' edge (§9.4, JAN-1063): whether a lasso's or an
      *  ellipse's edge pixels are selected by how much of them is inside, and
@@ -422,6 +424,11 @@ public:
     void setSelectAntiAlias(bool on) { m_selectAntiAlias = on; }
     double selectFeather() const { return m_selectFeather; }
     void setSelectFeather(double pixels) { m_selectFeather = qBound(0.0, pixels, 250.0); }
+    /** The Eraser's Mode (§9.38, PhotoCraft `eraser_mode`): "brush", soft
+     *  and anti-aliased, the default; "pencil", hard whole pixels; or
+     *  "block", a hard square of 16 screen points. */
+    QString eraserMode() const;
+    void setEraserMode(const QString &mode);
 
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
@@ -813,7 +820,8 @@ private:
          *  its own, or with Ctrl the pixels inside it (JAN-1062). */
         MoveAnts,
         MovePixels,
-        /** A stroke of the Brush on a picture's pixels (JAN-1064). */
+        /** A stroke of the Brush, or of the Eraser, on a picture's pixels
+         *  (JAN-1064, JAN-1065). */
         Brush,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
@@ -1310,6 +1318,11 @@ private:
     bool brushRelease(QMouseEvent *event, const QPointF &page);
     /** [ and ] for the size, Shift for the hardness, with the Brush. */
     bool brushKey(QKeyEvent *event);
+    /** Whether the tool is the Brush or the Eraser, which share a gesture. */
+    bool pixelBrushTool() const;
+    /** The Brush's tip, or with the Eraser the Eraser's. */
+    const Pic::BrushTip &activeTip() const;
+    Pic::BrushTip &activeTip();
     /** The stroke being painted, and the ring round the pointer. */
     void paintBrush(QPainter &p);
     /** Make @a frameArea, in the picture's frame and already clipped to what
@@ -1462,6 +1475,12 @@ private:
     bool m_wandAntiAlias = true;
     int m_wandSampleSize = 1;
     Pic::BrushTip m_brushTip;
+    /** The Eraser's tip: its Brush mode is a plain tip, Pencil sets `pixel`
+     *  and Block sets `block` (JAN-1065). */
+    Pic::BrushTip m_eraserTip;
+    /** What an Eraser stroke shows where it has taken pixels away: the
+     *  frame's solid fill, or the paper. */
+    QColor m_brushBackdrop;
     /** The stroke in progress, on m_brushPicture, from m_brushBefore. */
     std::unique_ptr<Pic::BrushStroke> m_brushStroke;
     QString m_brushPicture;

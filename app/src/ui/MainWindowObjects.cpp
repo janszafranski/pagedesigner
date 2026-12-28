@@ -1882,11 +1882,33 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
     // and no undo entry. The Foreground Colour is the Fill tool's, wired with
     // it (MainWindowColour.cpp). [ and ] change the size and the hardness on
     // the canvas, and the bar is rebuilt to show them (brushTipChanged).
-    if (rowId == QLatin1String("brush")) {
+    // §9.38, the Eraser (JAN-1065), has the same tip controls and they set
+    // its own tip (CanvasView::activeTip()), with its Mode in place of the
+    // colour and of Pixel. In Block mode the square is 16 screen pixels and
+    // the tip's controls do not apply, so they are shown greyed.
+    const bool eraserRow = rowId == QLatin1String("eraser");
+    if (eraserRow && label == QLatin1String("Eraser Mode")) {
+        QComboBox *c = asCombo();
+        if (!c)
+            return false;
+        c->addItem(QStringLiteral("Brush"), QStringLiteral("brush"));
+        c->addItem(QStringLiteral("Pencil"), QStringLiteral("pencil"));
+        c->addItem(QStringLiteral("Block"), QStringLiteral("block"));
+        c->setCurrentIndex(qMax(0, c->findData(m_canvas->eraserMode())));
+        connect(c, &QComboBox::currentIndexChanged, this, [this, c] {
+            m_canvas->setEraserMode(c->currentData().toString());
+            // The bar is rebuilt to grey the tip's controls in Block mode.
+            Q_EMIT m_canvas->brushTipChanged();
+        });
+        return true;
+    }
+    if (rowId == QLatin1String("brush") || eraserRow) {
+        const bool block = eraserRow && m_canvas->eraserMode() == QLatin1String("block");
         const auto percent = [&](double value, void (CanvasView::*set)(double)) {
             QDoubleSpinBox *s = asSpin();
             if (!s)
                 return false;
+            s->setEnabled(!block);
             s->setRange(0, 100);
             s->setDecimals(0);
             s->setSuffix(QStringLiteral("%"));
@@ -1903,6 +1925,7 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             s->setDecimals(0);
             s->setSuffix(QStringLiteral(" px"));
             s->setValue(m_canvas->brushSize());
+            s->setEnabled(!block);
             connect(s, &QDoubleSpinBox::valueChanged, m_canvas, &CanvasView::setBrushSize);
             return true;
         }

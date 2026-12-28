@@ -36,6 +36,16 @@
 //     buffer goes onto the picture once, at the opacity, through the
 //     selection (`composite`).
 //
+// The Eraser (JAN-1065) is the same stroke with `erase` on, as PhotoCraft's
+// is the Brush's `BrushSettings` with `erase` set (`brush_cmds.rs`,
+// `b.erase = flag(p, "erase", false)`): where the paint would have gone, the
+// picture's alpha is multiplied by 1 − k instead (`render.rs`, `composite`,
+// the `b.erase` branch, `px[a] *= 1.0 - k`), so its colour stays and its
+// pixels become transparent. Its Pencil mode is the Pixel tip without the
+// 1/255 opacity steps (`pencil_brush`: "The Eraser's Pencil mode was not
+// measured"), and its Block mode is a hard square of 16 screen pixels
+// (`block_brush`, `block_square`).
+//
 // Not ported: pressure, the shape and scattering dynamics, texture, the
 // Airbrush and smoothing. PhotoCraft's smoothing is off by default; its
 // corner rounding of a fast pointer's path (`smooth_points`) is not here, so a
@@ -53,7 +63,21 @@ struct BrushTip {
     double opacity = 1.0;
     /** The Pencil's hard, pixel-snapped tip instead of the anti-aliased one. */
     bool pixel = false;
+    /** The Eraser's Block (`block_brush`): a hard square whose edge is
+     *  `size` pixels, not rounded, placed by blockSquare(). Hardness and
+     *  opacity do not apply. */
+    bool block = false;
 };
+
+/** PhotoCraft's `BLOCK_SCREEN_PX`: the Eraser's Block is 16 screen points. */
+constexpr double kBlockScreenPx = 16.0;
+/** `block_size` without its two measured zooms: the Block's edge in a
+ *  picture's pixels when one of them is @a screenPerPixel screen points. */
+double blockEdge(double screenPerPixel);
+/** `block_square`: the whole pixels [x0, x1) × [y0, y1) the Block of
+ *  @a edge pixels covers with the pointer at @a p, the edges 7/16 of it
+ *  before and 9/16 after, each rounded to the nearest pixel edge. */
+QRect blockSquare(const QPointF &p, double edge);
 
 /** PhotoCraft's `[` and `]` (`brush_key_cmds.rs`, `size_step`): the diameter
  *  rounded to a whole pixel, then the next smaller or larger size of 1, 2 …
@@ -80,7 +104,7 @@ public:
     /** @a clip, when not null, is a Grayscale8 mask of the picture's size:
      *  the stroke paints through it, 255 in full and 0 not at all. */
     BrushStroke(const QSize &size, const BrushTip &tip, const QColor &colour,
-                const QImage *clip = nullptr);
+                const QImage *clip = nullptr, bool erase = false);
 
     /** Carry the stroke on to @a p. The first point puts the first dab down. */
     void lineTo(const QPointF &p);
@@ -93,8 +117,14 @@ public:
      *  stroke's coverage, opacity and clip. Premultiplied, the picture's size,
      *  up to date inside bounds(). */
     const QImage &layer();
-    /** @a picture with the stroke painted onto it. */
+    /** The Eraser's stroke as it is being made: @a picture's pixels where
+     *  the stroke has been, their alpha already taken down and laid over
+     *  @a backdrop, and transparent everywhere else. Premultiplied, the
+     *  picture's size, up to date inside bounds(). */
+    const QImage &erasePreview(const QImage &picture, const QColor &backdrop);
+    /** @a picture with the stroke painted onto it, or erased out of it. */
     QImage applyTo(const QImage &picture) const;
+    bool erases() const { return m_erase; }
     /** The coverage of the pixel at @a x, @a y, 0 … 1, before opacity and clip. */
     double coverage(int x, int y) const;
     /** The point the stroke ends at, as the last lineTo() left it. */
@@ -109,6 +139,7 @@ private:
 
     QSize m_size;
     BrushTip m_tip;
+    bool m_erase = false;
     QColor m_colour;
     QImage m_clip;
     std::vector<float> m_coverage;

@@ -25,6 +25,12 @@
 //
 // On bare page the Brush paints nothing and says to pick a picture: PAGE's
 // lines and shapes are the Pencil's and the Pen's.
+//
+// The Eraser (JAN-1065) is the same gesture on its own tip, with the stroke
+// erasing instead of painting (Pic::BrushStroke's `erase`; PhotoCraft
+// `crates/ui-egui/src/tools/eraser_ui.rs`, `pencil_mode`, `block_mode`). Its
+// Block mode is a square of 16 screen points whatever the zoom, so [ and ]
+// leave it alone (`block_mode_ignores_key`).
 
 #include "CanvasView.h"
 
@@ -79,43 +85,86 @@ double ringRadius(double size, double hardness)
     return soft + (hard - soft) * h;
 }
 
+/** Screen points per pixel of a picture drawn through @a pageToPixel at a
+ *  view @a scale (screen points per page unit). */
+double screenPerPixel(const QTransform &pageToPixel, double scale)
+{
+    const double pixelsPerUnit = std::sqrt(std::abs(pageToPixel.determinant()));
+    return pixelsPerUnit > 0 ? scale / pixelsPerUnit : 1.0;
+}
+
 } // namespace
+
+bool CanvasView::pixelBrushTool() const
+{
+    return m_tool == QLatin1String("brush") || m_tool == QLatin1String("eraser");
+}
+
+const Pic::BrushTip &CanvasView::activeTip() const
+{
+    return m_tool == QLatin1String("eraser") ? m_eraserTip : m_brushTip;
+}
+
+Pic::BrushTip &CanvasView::activeTip()
+{
+    return m_tool == QLatin1String("eraser") ? m_eraserTip : m_brushTip;
+}
 
 void CanvasView::setBrushSize(double px)
 {
-    m_brushTip.size = std::clamp(px, 1.0, 5000.0);
+    activeTip().size = std::clamp(px, 1.0, 5000.0);
     viewport()->update();
 }
 
 void CanvasView::setBrushHardness(double hardness)
 {
-    m_brushTip.hardness = std::clamp(hardness, 0.0, 1.0);
+    activeTip().hardness = std::clamp(hardness, 0.0, 1.0);
     viewport()->update();
 }
 
 void CanvasView::setBrushOpacity(double opacity)
 {
-    m_brushTip.opacity = std::clamp(opacity, 0.0, 1.0);
+    activeTip().opacity = std::clamp(opacity, 0.0, 1.0);
 }
 
 void CanvasView::setBrushPixel(bool on)
 {
-    m_brushTip.pixel = on;
+    activeTip().pixel = on;
+    viewport()->update();
+}
+
+QString CanvasView::eraserMode() const
+{
+    if (m_eraserTip.block)
+        return QStringLiteral("block");
+    return m_eraserTip.pixel ? QStringLiteral("pencil") : QStringLiteral("brush");
+}
+
+// PhotoCraft `crates/ui-egui/src/tools/eraser_ui.rs`, `pencil_mode` and
+// `block_mode`; anything else is the default, Brush (`default_eraser_mode`).
+void CanvasView::setEraserMode(const QString &mode)
+{
+    m_eraserTip.pixel = mode == QLatin1String("pencil");
+    m_eraserTip.block = mode == QLatin1String("block");
     viewport()->update();
 }
 
 bool CanvasView::brushPress(QMouseEvent *event, const QPointF &page)
 {
-    if (m_tool != QLatin1String("brush"))
+    if (!pixelBrushTool())
         return false;
     if (!m_publication || event->button() != Qt::LeftButton)
         return true;
+    const bool erase = m_tool == QLatin1String("eraser");
 
     const QString picture = pictureAt(page);
     const PageObject *object = picture.isEmpty() ? nullptr : m_publication->object(picture);
     if (!object) {
-        Q_EMIT hint(QStringLiteral("Pick a picture to paint on: the Brush paints a picture's "
-                                   "pixels. The Pencil draws lines on the page."));
+        Q_EMIT hint(erase ? QStringLiteral("Pick a picture to erase: the Eraser rubs out a "
+                                           "picture's pixels. To remove an object, select it "
+                                           "and press Delete.")
+                          : QStringLiteral("Pick a picture to paint on: the Brush paints a picture's "
+                                           "pixels. The Pencil draws lines on the page."));
         return true;
     }
     if (object->locked) {
@@ -137,8 +186,19 @@ bool CanvasView::brushPress(QMouseEvent *event, const QPointF &page)
         p.fillPath(pixels.visible, Qt::white);
     }
     const QColor colour = Ink::display(m_fillForeground, m_publication->inkContext());
-    m_brushStroke = std::make_unique<Pic::BrushStroke>(pixels.image.size(), m_brushTip, colour,
-                                                       &clip);
+    Pic::BrushTip tip = activeTip();
+    // The Block is 16 screen points at the zoom the stroke starts at
+    // (`block_brush`'s `zoom`).
+    if (tip.block)
+        tip.size = Pic::blockEdge(screenPerPixel(pixels.pageToPixel, scale()));
+    m_brushStroke = std::make_unique<Pic::BrushStroke>(pixels.image.size(), tip, colour, &clip,
+                                                       erase);
+    // Where the Eraser has been, the stroke shows what transparency will
+    // there: the frame's own fill when it has a solid one, else the paper —
+    // as a cut with the ants does (CanvasSelection.cpp).
+    m_brushBackdrop = object->fill.type == Ink::FillType::Solid
+        ? Ink::display(object->fill.colour(), m_publication->inkContext())
+        : QColor(Qt::white);
     m_brushPicture = picture;
     m_brushBefore = pixels.image;
     m_brushPageToPixel = pixels.pageToPixel;
@@ -159,7 +219,7 @@ bool CanvasView::brushPress(QMouseEvent *event, const QPointF &page)
 
 bool CanvasView::brushMove(QMouseEvent *event, const QPointF &page)
 {
-    if (m_tool != QLatin1String("brush"))
+    if (!pixelBrushTool())
         return false;
     m_brushHover = page;
     if (m_drag != Drag::Brush || !m_brushStroke) {
@@ -215,17 +275,21 @@ bool CanvasView::brushRelease(QMouseEvent *event, const QPointF &page)
     m_brushLastEnd = stroke->last();
     if (!stroke->paintsAnything()) {
         if (hasPixelSelection() && m_pixelPicture == m_brushPicture)
-            Q_EMIT hint(QStringLiteral("That is outside the selection. Paint inside the marching "
-                                       "ants, or press Esc to deselect."));
+            Q_EMIT hint(stroke->erases()
+                            ? QStringLiteral("That is outside the selection. Erase inside the "
+                                             "marching ants, or press Esc to deselect.")
+                            : QStringLiteral("That is outside the selection. Paint inside the "
+                                             "marching ants, or press Esc to deselect."));
         return true;
     }
-    replacePicture(*object, stroke->applyTo(before), QStringLiteral("Brush Stroke"));
+    replacePicture(*object, stroke->applyTo(before),
+                   stroke->erases() ? QStringLiteral("Eraser Stroke") : QStringLiteral("Brush Stroke"));
     return true;
 }
 
 bool CanvasView::brushKey(QKeyEvent *event)
 {
-    if (m_tool != QLatin1String("brush"))
+    if (!pixelBrushTool())
         return false;
     const int key = event->key();
     // Shift-[ arrives as { on most keyboards.
@@ -234,13 +298,24 @@ bool CanvasView::brushKey(QKeyEvent *event)
         return false;
     if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
         return false;
+    // Ported from PhotoCraft `eraser_ui.rs`, `block_mode_ignores_key`: the
+    // Block is 16 screen points whatever the tip, so the keys change nothing
+    // and the tip stays as Brush and Pencil mode left it.
+    if (activeTip().block) {
+        Q_EMIT hint(QStringLiteral("The Block is always 16 screen pixels. Zoom in or out to "
+                                   "erase less or more."));
+        return true;
+    }
     const bool up = key == Qt::Key_BracketRight || key == Qt::Key_BraceRight;
     if (brace || (event->modifiers() & Qt::ShiftModifier)) {
-        setBrushHardness(Pic::brushHardnessStep(m_brushTip.hardness, up));
-        Q_EMIT hint(QStringLiteral("Hardness %1%").arg(qRound(m_brushTip.hardness * 100)));
+        setBrushHardness(Pic::brushHardnessStep(activeTip().hardness, up));
+        Q_EMIT hint(QStringLiteral("Hardness %1%").arg(qRound(activeTip().hardness * 100)));
     } else {
-        setBrushSize(Pic::brushSizeStep(m_brushTip.size, up));
-        Q_EMIT hint(QStringLiteral("Brush size %1 px").arg(m_brushTip.size));
+        setBrushSize(Pic::brushSizeStep(activeTip().size, up));
+        Q_EMIT hint(QStringLiteral("%1 size %2 px")
+                        .arg(m_tool == QLatin1String("eraser") ? QStringLiteral("Eraser")
+                                                               : QStringLiteral("Brush"))
+                        .arg(activeTip().size));
     }
     Q_EMIT brushTipChanged();
     return true;
@@ -248,7 +323,7 @@ bool CanvasView::brushKey(QKeyEvent *event)
 
 void CanvasView::paintBrush(QPainter &p)
 {
-    if (m_tool != QLatin1String("brush") || !m_publication)
+    if (!pixelBrushTool() || !m_publication)
         return;
     const double s = scale();
     const QPointF origin = toViewport(QPointF(0, 0));
@@ -257,7 +332,9 @@ void CanvasView::paintBrush(QPainter &p)
     // The stroke being painted, over the picture as it is drawn.
     if (m_drag == Drag::Brush && m_brushStroke && !m_brushStroke->bounds().isEmpty()) {
         const QRect bounds = m_brushStroke->bounds();
-        const QImage &layer = m_brushStroke->layer();
+        const QImage &layer = m_brushStroke->erases()
+            ? m_brushStroke->erasePreview(m_brushBefore, m_brushBackdrop)
+            : m_brushStroke->layer();
         p.save();
         p.setClipPath(view.map(m_brushVisible));
         // Smoothed when a screen pixel holds several of the picture's, and
@@ -285,15 +362,22 @@ void CanvasView::paintBrush(QPainter &p)
             return;
     }
     const QPointF at = pageToPixel.map(page);
+    const Pic::BrushTip &tip = activeTip();
     QPainterPath ring;
-    if (m_brushTip.pixel) {
+    if (tip.block) {
+        // The Block's square (`eraser_ui.rs`, `block_size`: what it erases,
+        // but never drawn under a pixel).
+        const double edge = std::max(1.0, Pic::blockEdge(screenPerPixel(pageToPixel, scale())));
+        const QRect square = Pic::blockSquare(at, edge);
+        ring.addRect(QRectF(square.x(), square.y(), square.width(), square.height()));
+    } else if (tip.pixel) {
         // Ported from PhotoCraft `crates/paint/src/render.rs`, `grid_square`:
         // the whole pixels a dab of this size there paints.
-        const double n = std::max(1.0, std::round(m_brushTip.size));
+        const double n = std::max(1.0, std::round(tip.size));
         const QPointF c = Pic::pixelGridCentre(at, n);
         ring.addRect(QRectF(c.x() - n / 2.0, c.y() - n / 2.0, n, n));
     } else {
-        const double r = ringRadius(m_brushTip.size, m_brushTip.hardness);
+        const double r = ringRadius(tip.size, tip.hardness);
         ring.addEllipse(at, r, r);
     }
     const QPainterPath onScreen = (pageToPixel.inverted() * view).map(ring);

@@ -86,6 +86,7 @@ private Q_SLOTS:
     void borderIsABandEachSideOfTheEdge();
     void smoothRemovesSpecksAndRoundsCorners();
     void growAndSimilarTakeInMatchingColours();
+    void theEraserRubsPixelsOutAsPhotoCraftsDoes();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -430,6 +431,156 @@ void TestPictures::anAntiAliasedFloodFillBlendsItsEdge()
     ants.scanLine(0)[1] = 255;
     QCOMPARE(Pic::floodFill(masked, QPoint(0, 0), red, 0, true, &ants, true), 2);
     QCOMPARE(masked.pixel(2, 0), qRgb(128, 128, 128));
+}
+
+void TestPictures::theEraserRubsPixelsOutAsPhotoCraftsDoes()
+{
+    // JAN-1065: PhotoCraft's Eraser (`storytold/photocraft` @ `0214f0e`) is
+    // the Brush's stroke with `erase` on: `px[a] *= 1 − k` (render.rs
+    // `composite`), and the Block is `block_square` / `block_brush`.
+    QImage picture(60, 40, QImage::Format_ARGB32);
+    picture.fill(qRgba(200, 40, 10, 255));
+
+    // A hard 10 px tip at full opacity takes the middle out entirely and
+    // leaves the colour as it was; a pixel far off is untouched.
+    Pic::BrushTip hard;
+    hard.size = 10;
+    {
+        Pic::BrushStroke stroke(picture.size(), hard, Qt::red, nullptr, true);
+        QVERIFY(stroke.erases());
+        stroke.lineTo(QPointF(20, 20));
+        QVERIFY(stroke.paintsAnything());
+        const QImage out = stroke.applyTo(picture);
+        QCOMPARE(qAlpha(out.pixel(20, 20)), 0);
+        QCOMPARE(qRed(out.pixel(20, 20)), 200);
+        QCOMPARE(out.pixel(50, 5), qRgba(200, 40, 10, 255));
+        // And the Brush's colour is not what it erases with: the same stroke
+        // as paint would have turned it red.
+        QCOMPARE(qGreen(out.pixel(20, 20)), 40);
+    }
+
+    // Opacity: 50% takes half the alpha, and a second stroke half again —
+    // one stroke over itself does not take more (one layer per stroke).
+    hard.opacity = 0.5;
+    QImage twice = picture;
+    for (int i = 0; i < 2; ++i) {
+        Pic::BrushStroke stroke(picture.size(), hard, Qt::black, nullptr, true);
+        stroke.lineTo(QPointF(20, 20));
+        stroke.lineTo(QPointF(40, 20));
+        stroke.lineTo(QPointF(20, 20));
+        twice = stroke.applyTo(twice);
+        QCOMPARE(qAlpha(twice.pixel(30, 20)), i == 0 ? 128 : 64);
+    }
+
+    // A soft tip fades: less goes at the edge than in the middle.
+    Pic::BrushTip soft;
+    soft.size = 20;
+    soft.hardness = 0;
+    {
+        Pic::BrushStroke stroke(picture.size(), soft, Qt::black, nullptr, true);
+        stroke.lineTo(QPointF(30, 20));
+        const QImage out = stroke.applyTo(picture);
+        QVERIFY(qAlpha(out.pixel(30, 20)) < qAlpha(out.pixel(36, 20)));
+        QVERIFY(qAlpha(out.pixel(36, 20)) < 255);
+    }
+
+    // The clip: only where the ants are.
+    QImage ants(picture.size(), QImage::Format_Grayscale8);
+    ants.fill(0);
+    for (int y = 0; y < ants.height(); ++y)
+        std::fill_n(ants.scanLine(y), 20, uchar(255));
+    {
+        hard.opacity = 1.0;
+        Pic::BrushStroke stroke(picture.size(), hard, Qt::black, &ants, true);
+        stroke.lineTo(QPointF(20, 20));
+        const QImage out = stroke.applyTo(picture);
+        QCOMPARE(qAlpha(out.pixel(17, 20)), 0);
+        QCOMPARE(qAlpha(out.pixel(22, 20)), 255);
+    }
+
+    // The Eraser's Pencil keeps its Opacity as set (`pencil_brush`: "The
+    // Eraser's Pencil mode was not measured"); the Brush's goes in 1/255s.
+    // Either way a Pixel tip is all or nothing at each pixel.
+    Pic::BrushTip pencil;
+    pencil.pixel = true;
+    pencil.size = 3;
+    pencil.opacity = 0.4;
+    {
+        Pic::BrushStroke stroke(picture.size(), pencil, Qt::black, nullptr, true);
+        stroke.lineTo(QPointF(10.2, 10.7));
+        const QImage out = stroke.applyTo(picture);
+        QCOMPARE(qAlpha(out.pixel(10, 10)), 153);
+        QCOMPARE(qAlpha(out.pixel(9, 9)), 153);
+        QCOMPARE(qAlpha(out.pixel(12, 10)), 255);
+    }
+
+    // `block_size`: 16 screen points, in the picture's pixels.
+    QCOMPARE(Pic::blockEdge(1.0), 16.0);
+    QCOMPARE(Pic::blockEdge(4.0), 4.0);
+    QCOMPARE(Pic::blockEdge(16.0), 1.0);
+    QCOMPARE(Pic::blockEdge(1000.0), 1.0 / 16.0);
+    QCOMPARE(Pic::blockEdge(0.0), 16.0);
+
+    // `block_square`: 7/16 of the edge before the pointer, 9/16 after, each
+    // edge rounded to a pixel edge on its own, so at 300% (an edge of 5⅓)
+    // the square is 5 or 6 pixels wide by where in its pixel the pointer is.
+    QCOMPARE(Pic::blockSquare(QPointF(100.3, 50.0), 16), QRect(QPoint(93, 43), QPoint(108, 58)));
+    QCOMPARE(Pic::blockSquare(QPointF(10.0, 10.0), 16.0 / 3).width(), 5);
+    QCOMPARE(Pic::blockSquare(QPointF(10.6, 10.0), 16.0 / 3).width(), 6);
+    // An edge of a pixel or more covers one at least; under a pixel it may
+    // cover none (#28498).
+    QCOMPARE(Pic::blockSquare(QPointF(10.5, 10.5), 1).width(), 1);
+    QVERIFY(Pic::blockSquare(QPointF(10.0, 10.0), 0.2).isEmpty());
+
+    // Block: every pixel of the square at full strength, whatever the
+    // opacity and hardness say.
+    Pic::BrushTip block;
+    block.block = true;
+    block.size = 16;
+    block.opacity = 0.25;
+    block.hardness = 0;
+    {
+        Pic::BrushStroke stroke(picture.size(), block, Qt::black, nullptr, true);
+        stroke.lineTo(QPointF(20.3, 20.0));
+        const QImage out = stroke.applyTo(picture);
+        for (int x = 0; x < 60; ++x) {
+            const bool in = x >= 13 && x <= 28;
+            QCOMPARE(qAlpha(out.pixel(x, 20)), in ? 0 : 255);
+        }
+        QCOMPARE(stroke.bounds(), QRect(QPoint(13, 13), QPoint(28, 28)));
+    }
+
+    // PhotoCraft's own block_square_tests: a Block line at 400% ends on the
+    // pointer's square, even where the spaced dabs stop short of its end.
+    const auto line = [&](QPointF a, QPointF z) {
+        block.size = 4;
+        Pic::BrushStroke stroke(QSize(256, 256), block, Qt::black, nullptr, true);
+        stroke.lineTo(a);
+        stroke.lineTo(z);
+        return stroke.bounds();
+    };
+    const auto expected = [](QPointF a, QPointF z) {
+        const QRect sa = Pic::blockSquare(a, 4), sz = Pic::blockSquare(z, 4);
+        return QRect(sa.topLeft(), QPoint(sz.right(), sa.bottom()));
+    };
+    QCOMPARE(line({100.25, 100.25}, {110.25, 100.25}), expected({100.25, 100.25}, {110.25, 100.25}));
+    QVERIFY(Pic::blockSquare(QPointF(110.7, 100.25), 4).right()
+            > Pic::blockSquare(QPointF(109.8, 100.25), 4).right());
+    QCOMPARE(line({100.8, 100.25}, {110.7, 100.25}), expected({100.8, 100.25}, {110.7, 100.25}));
+
+    // The preview: where the stroke has been, what is left over the backdrop;
+    // elsewhere nothing.
+    {
+        hard.opacity = 0.5;
+        Pic::BrushStroke stroke(picture.size(), hard, Qt::black, nullptr, true);
+        stroke.lineTo(QPointF(20, 20));
+        const QImage &shown = stroke.erasePreview(picture, Qt::white);
+        QCOMPARE(qAlpha(shown.pixel(50, 5)), 0);
+        const QRgb mid = shown.pixel(20, 20);
+        QCOMPARE(qAlpha(mid), 255);
+        QVERIFY(qAbs(qRed(mid) - 228) <= 1); // 200 at half over 255
+        QVERIFY(qAbs(qGreen(mid) - 147) <= 1);
+    }
 }
 
 void TestPictures::theBrushPaintsPixelsAsPhotoCraftsDoes()
