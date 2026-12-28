@@ -119,6 +119,7 @@ private Q_SLOTS:
     void greyscaleIsNotAnIdentityDespiteHavingNoParameters();
     void theStackAppliesInOrder();
     void aBrushedFilterOnlyTouchesWhatWasBrushed();
+    void aFilterAddedUnderTheAntsOnlyChangesTheSelection();
     void theFingerprintChangesWhenThePictureWould();
     void aFilterStackSurvivesJson();
 
@@ -1984,6 +1985,64 @@ void TestPictures::aBrushedFilterOnlyTouchesWhatWasBrushed()
     Stack back;
     back.filters << rubbed;
     QCOMPARE(qRed(back.apply(image).pixel(16, 16)), 120);
+}
+
+void TestPictures::aFilterAddedUnderTheAntsOnlyChangesTheSelection()
+{
+    // JAN-1068: the marching ants as the filter's mask, as PhotoCraft's
+    // adjustment takes the selection as its mask (adjust_preview.rs
+    // base_document). A 64 × 64 grey picture, the left half selected, with a
+    // ramp from 255 to 0 across x = 32 … 39 for a feathered edge.
+    QImage image(64, 64, QImage::Format_ARGB32);
+    image.fill(QColor(120, 120, 120));
+    QImage ants(64, 64, QImage::Format_Grayscale8);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            ants.scanLine(y)[x] = uchar(x < 32 ? 255 : x < 40 ? 255 - (x - 31) * 28 : 0);
+
+    Filter white = Filter::make(FilterKind::Brightness);
+    white.setValue(0, 1.0);
+    white.mask.setCoverage(ants);
+    QVERIFY(!white.mask.isWholePicture());
+    QCOMPARE(white.mask.rasterise(QSize(64, 64)), ants);
+
+    Stack stack;
+    stack.filters << white;
+    QImage out = stack.apply(image);
+    QCOMPARE(qRed(out.pixel(10, 10)), 255);  // inside: the whole filter
+    QCOMPARE(qRed(out.pixel(60, 10)), 120);  // outside: untouched
+    // On the feathered edge, in proportion: 227 of 255 at x = 32.
+    QCOMPARE(qRed(out.pixel(32, 10)), qRound(120 + (255 - 120) * 227 / 255.0));
+    QVERIFY(qRed(out.pixel(36, 10)) > 120 && qRed(out.pixel(36, 10)) < qRed(out.pixel(32, 10)));
+
+    // At another size (a thumbnail, the press) it means the same place.
+    QImage half(32, 32, QImage::Format_ARGB32);
+    half.fill(QColor(120, 120, 120));
+    const QImage small = stack.apply(half);
+    QCOMPARE(qRed(small.pixel(5, 5)), 255);
+    QCOMPARE(qRed(small.pixel(30, 5)), 120);
+
+    // The brush still edits it: a dab adds outside, a rub takes away inside.
+    Stroke dab;
+    dab.points << QPointF(0.9, 0.9);
+    dab.radius = 0.06;
+    dab.hardness = 1.0;
+    Stroke rub = dab;
+    rub.points = {QPointF(0.1, 0.9)};
+    rub.add = false;
+    stack.filters[0].mask.strokes << dab << rub;
+    out = stack.apply(image);
+    QCOMPARE(qRed(out.pixel(58, 58)), 255);
+    QCOMPARE(qRed(out.pixel(6, 58)), 120);
+    QCOMPARE(qRed(out.pixel(10, 10)), 255);
+
+    // It is kept in the file, and the fingerprint knows it.
+    const Stack back = Stack::fromJson(stack.toJson());
+    QCOMPARE(back.filters.first().mask.coverage, stack.filters.first().mask.coverage);
+    QCOMPARE(back.apply(image), out);
+    Stack whole = stack;
+    whole.filters[0].mask.setCoverage(QImage());
+    QVERIFY(whole.fingerprint() != stack.fingerprint());
 }
 
 void TestPictures::theFingerprintChangesWhenThePictureWould()

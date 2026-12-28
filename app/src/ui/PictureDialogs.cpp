@@ -467,7 +467,7 @@ bool cutout(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo
 // ----------------------------------------------------- §14.16 Photo Filters
 
 bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
-                  const QString &objectId)
+                  const QString &objectId, const QImage &selection)
 {
     const Doc::PageObject *object = pictureAt(publication, objectId);
     if (!object)
@@ -552,6 +552,22 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
     brushForm->addRow(brushErase);
     right->addWidget(brush);
 
+    // The ants as a mask, encoded once for every filter added under them.
+    Pic::Mask inAnts;
+    inAnts.setCoverage(selection);
+    if (!inAnts.coverage.isEmpty()) {
+        // PhotoCraft's adjustment previews and applies through the selection
+        // as its mask (adjust_preview.rs `base_document`, adjust_params.rs
+        // `destructive_adjust`); here a filter added under the ants starts
+        // with them as its mask, which the brush then edits (JAN-1068).
+        auto *note = new QLabel(QStringLiteral("A filter you add applies inside the marching "
+                                               "ants. Brush to change where."),
+                                brush);
+        note->setObjectName(QStringLiteral("filterSelectionNote"));
+        note->setWordWrap(true);
+        brushForm->addRow(note);
+    }
+
     auto *favouriteRow = new QHBoxLayout;
     auto *saveFavourite = new QPushButton(QStringLiteral("Save as favourite"), &dialog);
     saveFavourite->setObjectName(QStringLiteral("filterSaveFavourite"));
@@ -571,7 +587,9 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
             QString label = d ? d->label : QStringLiteral("Filter");
             if (!filter.enabled)
                 label += QStringLiteral(" (off)");
-            if (!filter.mask.isWholePicture())
+            if (!filter.mask.coverage.isEmpty() && filter.mask.strokes.isEmpty())
+                label += QStringLiteral(" (in the selection)");
+            else if (!filter.mask.isWholePicture())
                 label += QStringLiteral(" (brushed)");
             applied->addItem(label);
         }
@@ -659,6 +677,7 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
         if (!item)
             return;
         const QString id = item->data(Qt::UserRole).toString();
+        const qsizetype from = stack.filters.size();
         if (category->currentData().toInt() < 0) {
             // A favourite is a whole stack, which is the point of it: "the
             // three things I always do to a photograph", in one click.
@@ -667,6 +686,12 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
         } else if (const Pic::FilterDefinition *d = Pic::filterDefinition(id)) {
             stack.filters.append(Pic::Filter::make(d->kind));
         }
+        // Under the ants, what was added applies only inside them, unless a
+        // favourite brought brushwork of its own.
+        if (!inAnts.coverage.isEmpty())
+            for (qsizetype i = from; i < stack.filters.size(); ++i)
+                if (stack.filters[i].mask.isWholePicture())
+                    stack.filters[i].mask = inAnts;
         refreshStack();
         applied->setCurrentRow(stack.filters.size() - 1);
         refreshParameters();

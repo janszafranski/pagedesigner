@@ -1,5 +1,6 @@
 #include "Mask.h"
 
+#include <QBuffer>
 #include <QJsonArray>
 #include <QPainter>
 #include <QPainterPath>
@@ -124,7 +125,27 @@ QImage Mask::rasterise(const QSize &size) const
     if (canvas.isNull())
         return QImage();
     const bool startFull = strokes.isEmpty() ? emptyIsEverywhere : false;
-    canvas.fill(startFull ? QColor(255, 255, 255, 255) : QColor(255, 255, 255, 0));
+    QImage start;
+    if (!coverage.isEmpty())
+        start = QImage::fromData(coverage, "PNG").convertToFormat(QImage::Format_Grayscale8);
+    if (!start.isNull()) {
+        // The ants a filter was added under, at the size being drawn:
+        // premultiplied white at each pixel's coverage, so a subtractive
+        // stroke rubs it out as it rubs out brushwork. Follows PhotoCraft
+        // (MIT; docs/THIRD-PARTY.md) adjust_preview.rs `base_document`,
+        // where the selection is the adjustment layer's mask (JAN-1068).
+        if (start.size() != size)
+            start = start.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        for (int y = 0; y < size.height(); ++y) {
+            const uchar *in = start.constScanLine(y);
+            QRgb *out = reinterpret_cast<QRgb *>(canvas.scanLine(y));
+            for (int x = 0; x < size.width(); ++x)
+                out[x] = qRgba(in[x], in[x], in[x], in[x]);
+        }
+    } else {
+        canvas.fill(startFull && coverage.isEmpty() ? QColor(255, 255, 255, 255)
+                                                    : QColor(255, 255, 255, 0));
+    }
 
     if (!strokes.isEmpty()) {
         const double longer = qMax(size.width(), size.height());
@@ -209,7 +230,21 @@ QJsonObject Mask::toJson() const
         o[QStringLiteral("feather")] = feather;
     if (inverted)
         o[QStringLiteral("inverted")] = true;
+    if (!coverage.isEmpty())
+        o[QStringLiteral("coverage")] = QString::fromLatin1(coverage.toBase64());
     return o;
+}
+
+// The selection as a filter's mask (JAN-1068). Follows PhotoCraft (MIT)
+// adjust_preview.rs `base_document` (`LayerMask { surface: sel.clone() }`).
+void Mask::setCoverage(const QImage &map)
+{
+    coverage.clear();
+    if (map.isNull())
+        return;
+    QBuffer buffer(&coverage);
+    buffer.open(QIODevice::WriteOnly);
+    map.convertToFormat(QImage::Format_Grayscale8).save(&buffer, "PNG");
 }
 
 Mask Mask::fromJson(const QJsonObject &o)
@@ -221,6 +256,8 @@ Mask Mask::fromJson(const QJsonObject &o)
     mask.emptyIsEverywhere = !o.value(QStringLiteral("emptyIsNowhere")).toBool(false);
     mask.feather = o.value(QStringLiteral("feather")).toDouble(0);
     mask.inverted = o.value(QStringLiteral("inverted")).toBool(false);
+    mask.coverage =
+        QByteArray::fromBase64(o.value(QStringLiteral("coverage")).toString().toLatin1());
     return mask;
 }
 
