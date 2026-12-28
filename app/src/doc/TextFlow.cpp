@@ -774,7 +774,7 @@ const Text::Result &Publication::layoutFor(const QString &storyId) const
     return *result;
 }
 
-bool Publication::hits(const PageObject &object, const QPointF &point) const
+bool Publication::hits(const PageObject &object, const QPointF &point, double lineBoxBelow) const
 {
     // Text on a path and a field have no lines of their own to test; their
     // box is all there is.
@@ -798,7 +798,9 @@ bool Publication::hits(const PageObject &object, const QPointF &point) const
     }
     // The letters themselves, not even the line's box round them: Jan's "6"
     // is 1322pt of outline type, and a box round that one glyph is most of an
-    // A4 page on its own. The line's rect is only the cheap way of saying no.
+    // A4 page on its own. The line's rect is the cheap way of saying no — and
+    // the whole answer for a line small on screen, where the eye takes the box
+    // as the text (JAN-1072).
     // A couple of points of slack either way, so a hairline of small type is
     // not a needle to thread.
     const double slack = 2.0;
@@ -809,6 +811,8 @@ bool Publication::hits(const PageObject &object, const QPointF &point) const
         inked = true;
         if (!line.rect().adjusted(-slack, -slack, slack, slack).contains(local))
             continue;
+        if (line.height <= lineBoxBelow)
+            return true;
         const QPainterPath letters = Text::glyphOutline(line);
         for (const QPointF &nudge : {QPointF(0, 0), QPointF(-slack, 0), QPointF(slack, 0),
                                      QPointF(0, -slack), QPointF(0, slack)}) {

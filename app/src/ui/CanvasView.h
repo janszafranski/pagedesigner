@@ -890,6 +890,10 @@ private:
     /** The topmost object at @a pagePoint on the current page, or an empty
      *  string. Honours the layers' visible, locked and current state. */
     QString objectAt(const QPointF &pagePoint) const;
+    /** True when a click at @a pagePoint lands on @a object at this zoom:
+     *  `Publication::hits()`, with a line of artistic text under an inch tall
+     *  on screen hit on its box rather than only on its letters (JAN-1072). */
+    bool hitsAtThisZoom(const Doc::PageObject &object, const QPointF &pagePoint) const;
     /** The guide within a few pixels of @a pagePoint, or an empty string. */
     QString guideAt(const QPointF &pagePoint) const;
     /** Which handle of the selection @a viewportPoint is on. */

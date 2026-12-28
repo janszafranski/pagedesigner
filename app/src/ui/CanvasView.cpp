@@ -1167,10 +1167,20 @@ QString CanvasView::objectAt(const QPointF &pagePoint) const
         const PageObject &o = objs.at(i);
         if (o.hidden || !m_publication->isSelectable(o))
             continue;
-        if (m_publication->hits(o, pagePoint))
+        if (hitsAtThisZoom(o, pagePoint))
             return o.id;
     }
     return {};
+}
+
+bool CanvasView::hitsAtThisZoom(const PageObject &object, const QPointF &pagePoint) const
+{
+    // An inch on screen: body text and headings at any working zoom are taken
+    // by their line's box, so the hole in an e or the gap between two letters
+    // is the text. Display type bigger than that is hit on its letters, as
+    // Jan's 1322pt "6" has to be (JAN-1031) — its line's box is the page.
+    const double lineBoxBelow = 96.0 / qMax(0.01, scale());
+    return m_publication->hits(object, pagePoint, lineBoxBelow);
 }
 
 // ------------------------------------------------------------------- guides
