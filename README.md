@@ -231,8 +231,9 @@ What works, in one list:
 - the **Rotate tool** (corners turn, sides shear, a draggable centre), the
   **Mesh Warp tool**, node editing under the Pointer, the **Lasso** with
   Replace/Add/Subtract, Enclose Entirely and Include Locked, the **Magic
-  Wand**, which selects a picture's pixels by colour, and the **Brush**, which
-  paints them, soft-edged or a pencil's hard pixels — plus X9's **tool
+  Wand**, which selects a picture's pixels by colour, the **Brush**, which
+  paints them, soft-edged or a pencil's hard pixels, and the **Eraser**, which
+  rubs them out to transparent — plus X9's **tool
   feedback**, the live readout beside the pointer while something is being
   resized, turned, warped or modified;
 - an **object clipboard** in a MIME type of our own, holding a fragment of a
@@ -441,7 +442,7 @@ generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
-| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 430 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 431 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
 | the specification, `app/src/asset/`, `app/src/app/` | `guidegen` | `docs/guide/` — the User Guide and the Quick Start, HTML and PDF |
@@ -922,7 +923,7 @@ just-a-pagedesigner/
 │                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
-│   └── icons/            430 generated SVGs, sprite, index, .qrc   (P0)
+│   └── icons/            431 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)

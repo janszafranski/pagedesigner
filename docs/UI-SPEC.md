@@ -465,7 +465,7 @@ member becomes what a plain click activates (x5. 202).
 | 10 | **Square Crop** ▸ | Square Crop · Irregular Crop | `C` |
 | 11 | QR Code | — | `Q` |
 | | `sep` | — | |
-| 12 | **Pencil** ▸ | Pencil · Pen · Straight Line · Brush | `N` |
+| 12 | **Pencil** ▸ | Pencil · Pen · Straight Line · Brush · Eraser | `N` |
 | 13 | **Smart Shapes** ▸ | Rectangle · Ellipse · Triangle · Right Triangle · Diamond · Pentagon · Hexagon · Octagon · Star 5 · Star 6 · Arrow · Double Arrow · Chevron · Cross · Parallelogram · Trapezoid · Heart · Lightning · Speech Bubble · Cloud · Starburst · Seal · Ribbon · Pennant | `S` |
 | | `sep` | — | |
 | 14 | Fill | — | `L` |
@@ -552,8 +552,8 @@ Resolution order, first match wins:
 
 1. A **modal tool** is active — Zoom, Pan, Guide, Crop, Fill, Transparency,
    Shadow, Mesh Warp, Connector, Connection Point, Hyperlink, Magic Wand,
-   Brush. The tool's own bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31,
-   9.36–9.37).
+   Brush, Eraser. The tool's own bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31,
+   9.36–9.38).
 2. A **sub-selection** exists — a caret or range in text, a selected table
    cell, a selected curve node. The Text (§9.12), Table (§9.13) or Curve
    (§9.25) bar shows.
@@ -1442,6 +1442,17 @@ change with the category, which is why zone A's first control is the category.
 | 3 | Hardness | `slide` | A | 0 … 100% | 100% | how much of the tip is solid before its edge fades |
 | 4 | Brush Opacity | `slide` | A | 0 … 100% | 100% | the most one stroke covers what is under it |
 | 5 | Pixel | `tgl` | A | | off | `tool-pencil`; the Pencil's tip — every pixel it touches in full, none partly, on the pixel grid, the opacity in steps of 1/255 |
+
+### 9.38 Eraser
+
+`Icons: fill`. Rubs a picture's pixels out to transparent, PhotoCraft's Eraser (JAN-1065): the Brush's stroke (§9.37), but where the Brush would put paint on, the Eraser takes the pixel's opacity down by as much — a pixel the tip covers fully at 100% Brush Opacity is gone, one it covers half is half as opaque, and its colour is kept. A press on a picture starts a stroke, the drag erases, and the release puts it on the picture as one undo step. While the stroke is being made, what it has taken away shows the frame's solid fill, or else the paper. With marching ants on the picture it erases only inside them; otherwise only what the frame shows. Shift-click, Shift-drag and the ring are the Brush's; `[` and `]` step the Eraser's own size and Shift-`[` and Shift-`]` its hardness, which the Brush does not share. In Block mode the Eraser is a hard square of 16 screen pixels, so how much it takes depends on the zoom; Brush Size, Hardness and Brush Opacity do not apply to it and `[` and `]` leave them alone. On bare page it erases nothing and says to pick a picture. To remove a whole object, select it and press Delete.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Eraser Mode | `drop` | A | Brush, Pencil, Block | Brush | Brush is the soft round tip; Pencil the Pencil's hard whole pixels (§9.37 Pixel); Block a hard square of 16 screen pixels |
+| 2 | Brush Size | `slide` | A | 1 … 5000 px | 20 px | the tip's diameter, in the picture's pixels; not in Block mode |
+| 3 | Hardness | `slide` | A | 0 … 100% | 100% | how much of the tip is solid before its edge fades; Brush mode only |
+| 4 | Brush Opacity | `slide` | A | 0 … 100% | 100% | the most one stroke takes away; not in Block mode |
 
 ---
 
@@ -2381,6 +2392,7 @@ Per-tool idle hints:
 | Pen | Click for corners, drag for curves. Press 1, 2 or 3 to change segment type. |
 | Straight Line | Drag to draw a line. Shift constrains the angle. |
 | Brush | Drag on a picture to paint its pixels. [ and ] change the size. |
+| Eraser | Drag on a picture to rub its pixels out. [ and ] change the size. |
 | Smart Shapes | Drag to draw. Drag the diamond handles to change the shape. |
 | Fill | Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient. |
 | Transparency | Drag across the object to fade it. |

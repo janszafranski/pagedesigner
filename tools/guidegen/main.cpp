@@ -461,6 +461,15 @@ void theWindow(Guide &g)
         "picture the paint stays inside them. The Pencil itself still draws lines on "
         "the page."));
     g.prose(QStringLiteral(
+        "The <b>Eraser</b>, beside the Brush, rubs a picture's pixels out to "
+        "transparent, so whatever is behind the picture shows through. It has the "
+        "Brush's size, hardness, opacity, ring, Shift-click and Shift-drag, kept apart "
+        "from the Brush's own. <b>Eraser Mode</b> picks a soft round tip, the "
+        "<b>Pencil</b>'s hard whole pixels, or a <b>Block</b>, a square 16 screen pixels "
+        "across whatever the zoom. One Undo puts a whole stroke back, and with marching "
+        "ants on the picture only the pixels inside them go. To remove a whole object, "
+        "select it and press Delete."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

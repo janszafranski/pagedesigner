@@ -2587,8 +2587,9 @@ void MainWindow::buildToolsRail()
         QStringLiteral("rectangle-select"), QStringLiteral("ellipse-select"),
         QStringLiteral("magic-wand"),
         QStringLiteral("rotate"),
-        // JAN-1064: the Brush, which paints a picture's pixels.
-        QStringLiteral("brush"),
+        // JAN-1064: the Brush, which paints a picture's pixels, and JAN-1065
+        // the Eraser, which rubs them out.
+        QStringLiteral("brush"),         QStringLiteral("eraser"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),
         QStringLiteral("irregular-crop"), QStringLiteral("qr-code"),

@@ -383,9 +383,10 @@ private Q_SLOTS:
     void magicWandSelectsAColourInAPicture();
     void brushPaintsAPicturesPixels();
     void aSelectionHasASoftEdgeAndSelectModifyChangesIt();
+    void eraserRubsOutAPicturesPixels();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 43);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 44);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -2420,4 +2421,213 @@ void JanStoriesRow::brushPaintsAPicturesPixels()
     s.stroke({QPointF(300, 300), QPointF(330, 310), QPointF(360, 330), QPointF(390, 360)});
     QCOMPARE(s.pub()->objects().size(), objects + 1);
     QCOMPARE(pixelAt(QPointF(70.5, 80.5)), paint);
+}
+
+void JanStoriesRow::eraserRubsOutAPicturesPixels()
+{
+    // Story (JAN-1065): "I pick the Eraser from the Pencil's flyout and rub
+    // out part of a photograph, and the page shows through. One Undo puts the
+    // whole stroke back. Its size is its own, not the Brush's. Half opacity
+    // takes half away. With marching ants only the inside goes. Pencil rubs
+    // out whole pixels and Block a square that stays 16 screen pixels
+    // whatever I set. It is still rubbed out after I save and reopen."
+    // PhotoCraft's Eraser (eraser_ui.rs pencil_mode, block_mode,
+    // block_mode_ignores_key; render.rs composite's erase branch,
+    // block_square; brush_cmds.rs block_brush).
+    StoryWindow s(QStringLiteral("eraser"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // 200 × 100 opaque red pixels at one point each, at (50, 50) on the page.
+    QImage drawn(200, 100, QImage::Format_ARGB32);
+    drawn.fill(QColor(200, 30, 30));
+    const QString path = m_dir.filePath(QStringLiteral("eraser.png"));
+    QVERIFY(drawn.save(path));
+    const QString id = scene.picture(path, QRectF(50, 50, 200, 100));
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    QWidget *vp = canvas->viewport();
+    const auto pixels = [&] {
+        return Doc::pictureBits(s.pub(), *s.pub()->object(id)).image.convertToFormat(
+            QImage::Format_ARGB32);
+    };
+    const auto alphaAt = [&](const QPointF &page) {
+        const QPointF local = page - s.pub()->object(id)->box.topLeft();
+        return qAlpha(pixels().pixel(QPoint(int(std::floor(local.x())), int(std::floor(local.y())))));
+    };
+    const auto transparent = [](const QImage &image) {
+        int n = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                n += qAlpha(image.pixel(x, y)) == 0;
+        return n;
+    };
+    const auto spin = [&](const char *label) {
+        return s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:") + QLatin1String(label));
+    };
+    const auto mode = [&] { return s.w.findChild<QComboBox *>(QStringLiteral("context:Eraser Mode")); };
+
+    // On the Pencil's flyout, with PhotoCraft's defaults on its bar: Brush
+    // mode, 20 px, hardness and opacity 100%. No colour: it paints none.
+    chooseTool(&s.w, QStringLiteral("eraser"));
+    QCOMPARE(s.w.activeTool(), QStringLiteral("eraser"));
+    QVERIFY(mode() && spin("Brush Size") && spin("Hardness") && spin("Brush Opacity"));
+    QCOMPARE(mode()->currentText(), QStringLiteral("Brush"));
+    QCOMPARE(canvas->eraserMode(), QStringLiteral("brush"));
+    QVERIFY(!s.w.findChild<QToolButton *>(QStringLiteral("context:Foreground Colour")));
+    QCOMPARE(spin("Brush Size")->value(), 20.0);
+    QCOMPARE(spin("Hardness")->value(), 100.0);
+    QCOMPARE(spin("Brush Opacity")->value(), 100.0);
+
+    // The ring, as the Brush's. The pointer goes somewhere else first: a
+    // move to where the last story left it is not delivered.
+    const QPointF hover(150, 120);
+    QTest::mouseMove(vp, s.at(QPointF(20, 20)));
+    QTest::mouseMove(vp, s.at(hover));
+    s.settle();
+    {
+        const QImage screen = vp->grab().toImage();
+        const double r = 9.8 * canvas->scale();
+        const QPoint c = s.at(hover);
+        int darkest = 255;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                darkest = qMin(darkest, qGray(screen.pixel(c.x() + qRound(r) + dx, c.y() + dy)));
+        QVERIFY2(darkest < 60, qPrintable(QString::number(darkest)));
+    }
+    s.shot(QStringLiteral("ring"));
+
+    // A drag rubs the pixels out to transparent, and the page shows through;
+    // one Undo puts the whole stroke back.
+    const int before = s.w.undoStack()->count();
+    s.drag(QPointF(70.5, 80.5), QPointF(200.5, 80.5), 12);
+    s.shot(QStringLiteral("stroke"));
+    QCOMPARE(s.w.undoStack()->count(), before + 1);
+    QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Eraser Stroke"));
+    QCOMPARE(alphaAt(QPointF(70.5, 80.5)), 0);
+    QCOMPARE(alphaAt(QPointF(135.5, 80.5)), 0);
+    QCOMPARE(alphaAt(QPointF(200.5, 80.5)), 0);
+    QCOMPARE(alphaAt(QPointF(135.5, 88.5)), 0);
+    QCOMPARE(alphaAt(QPointF(135.5, 96.5)), 255);
+    QCOMPARE(qGray(s.pixel(QPointF(135.5, 80.5)).rgb()), 255);
+    QVERIFY(isReddish(s.pixel(QPointF(135.5, 110.5))));
+    s.undo();
+    QCOMPARE(alphaAt(QPointF(135.5, 80.5)), 255);
+    s.redo();
+    QCOMPARE(alphaAt(QPointF(135.5, 80.5)), 0);
+
+    // Shift-click: a straight line on from where that stroke ended.
+    s.click(QPointF(200.5, 135.5), Qt::ShiftModifier);
+    QCOMPARE(alphaAt(QPointF(200.5, 108.5)), 0);
+    QCOMPARE(alphaAt(QPointF(220.5, 108.5)), 255);
+    s.undo();
+
+    // Half opacity takes half the alpha.
+    spin("Brush Opacity")->setValue(50);
+    s.drag(QPointF(70.5, 120.5), QPointF(120.5, 120.5), 6);
+    QVERIFY(qAbs(alphaAt(QPointF(95.5, 120.5)) - 128) <= 1);
+    s.undo();
+    spin("Brush Opacity")->setValue(100);
+
+    // Its tip is its own: ] makes the Eraser 25 px and leaves the Brush at 20.
+    s.keys(QKeySequence(Qt::Key_BracketRight));
+    QCOMPARE(canvas->brushSize(), 25.0);
+    chooseTool(&s.w, QStringLiteral("brush"));
+    QCOMPARE(canvas->brushSize(), 20.0);
+    chooseTool(&s.w, QStringLiteral("eraser"));
+    QCOMPARE(canvas->brushSize(), 25.0);
+    QCOMPARE(spin("Brush Size")->value(), 25.0);
+    spin("Brush Size")->setValue(20);
+
+    // With marching ants on the left half only the inside goes.
+    QPainterPath left;
+    left.addRect(QRectF(50, 50, 100, 100));
+    canvas->selectPixels(id, left, CanvasView::SelectionMode::Replace);
+    s.drag(QPointF(70.5, 125.5), QPointF(200.5, 125.5), 12);
+    s.shot(QStringLiteral("ants"));
+    QCOMPARE(alphaAt(QPointF(149.5, 125.5)), 0);
+    QCOMPARE(alphaAt(QPointF(150.5, 125.5)), 255);
+    QCOMPARE(alphaAt(QPointF(190.5, 125.5)), 255);
+    s.undo();
+    canvas->clearPixelSelection();
+
+    // Pencil: a 1 px click takes the one pixel under the pointer and none of
+    // its neighbours.
+    mode()->setCurrentIndex(mode()->findData(QStringLiteral("pencil")));
+    QCOMPARE(canvas->eraserMode(), QStringLiteral("pencil"));
+    s.settle();
+    spin("Brush Size")->setValue(1);
+    // The first stroke is still there, redone above.
+    const int erased = transparent(pixels());
+    s.click(QPointF(60.3, 60.7));
+    QCOMPARE(alphaAt(QPointF(60.5, 60.5)), 0);
+    QCOMPARE(alphaAt(QPointF(61.5, 60.5)), 255);
+    QCOMPARE(alphaAt(QPointF(59.5, 59.5)), 255);
+    QCOMPARE(transparent(pixels()), erased + 1);
+    s.undo();
+    spin("Brush Size")->setValue(20);
+
+    // Block: a hard square of 16 screen pixels, whatever the size says. The
+    // tip's controls are greyed and [ ] leave them alone.
+    mode()->setCurrentIndex(mode()->findData(QStringLiteral("block")));
+    s.settle();
+    QCOMPARE(canvas->eraserMode(), QStringLiteral("block"));
+    QVERIFY(!spin("Brush Size")->isEnabled());
+    QVERIFY(!spin("Brush Opacity")->isEnabled());
+    s.keys(QKeySequence(Qt::Key_BracketRight));
+    QCOMPARE(canvas->brushSize(), 20.0);
+    s.click(QPointF(100.5, 100.5));
+    s.shot(QStringLiteral("block"));
+    {
+        const double edge = Pic::blockEdge(canvas->scale());
+        const int gone = transparent(pixels()) - erased;
+        QVERIFY2(gone >= int(std::floor(edge)) * int(std::floor(edge))
+                     && gone <= int(std::ceil(edge) + 1) * int(std::ceil(edge) + 1),
+                 qPrintable(QStringLiteral("%1 pixels for an edge of %2").arg(gone).arg(edge)));
+        QCOMPARE(alphaAt(QPointF(100.5, 100.5)), 0);
+    }
+    s.undo();
+    // Zoomed in twice as far, the square takes a quarter as many pixels.
+    {
+        const double was = canvas->scale();
+        canvas->setZoom(canvas->zoom() * 2);
+        s.settle();
+        QVERIFY(qAbs(canvas->scale() - 2 * was) < 1e-6);
+        s.click(QPointF(100.5, 100.5));
+        const double edge = Pic::blockEdge(canvas->scale());
+        const int gone = transparent(pixels()) - erased;
+        QVERIFY2(gone >= int(std::floor(edge)) * int(std::floor(edge))
+                     && gone <= int(std::ceil(edge) + 1) * int(std::ceil(edge) + 1),
+                 qPrintable(QStringLiteral("%1 pixels for an edge of %2").arg(gone).arg(edge)));
+        s.undo();
+        canvas->setZoom(canvas->zoom() / 2);
+        s.settle();
+    }
+    mode()->setCurrentIndex(mode()->findData(QStringLiteral("brush")));
+    s.settle();
+    QVERIFY(spin("Brush Size")->isEnabled());
+
+    // On bare page it erases nothing, adds nothing and says to pick a picture.
+    {
+        QSignalSpy hints(canvas, &CanvasView::hint);
+        const int was = s.w.undoStack()->count();
+        s.drag(QPointF(300.5, 300.5), QPointF(350.5, 320.5), 6);
+        QCOMPARE(s.w.undoStack()->count(), was);
+        QVERIFY(!hints.isEmpty());
+        QVERIFY(hints.last().at(0).toString().startsWith(QStringLiteral("Pick a picture to erase")));
+    }
+
+    // Rubbed out, saved, reopened: still rubbed out.
+    s.drag(QPointF(70.5, 80.5), QPointF(200.5, 80.5), 12);
+    QCOMPARE(alphaAt(QPointF(135.5, 80.5)), 0);
+    const QString file = m_dir.filePath(QStringLiteral("eraser.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const PageObject *o = pub->object(id);
+        QVERIFY(o);
+        const QImage image = Doc::pictureBits(pub, *o).image.convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(qAlpha(image.pixel(85, 30)), 0);
+        QCOMPARE(qAlpha(image.pixel(85, 46)), 255);
+        QCOMPARE(qRed(image.pixel(85, 46)), 200);
+    });
 }
