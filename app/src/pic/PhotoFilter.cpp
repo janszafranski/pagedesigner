@@ -49,6 +49,18 @@ QVector<FilterDefinition> buildDefinitions()
         {param(QStringLiteral("Temperature"), -1, 1, 0), param(QStringLiteral("Tint"), -1, 1, 0)});
     add(FilterKind::Saturation, "saturation", "Saturation", FilterCategory::Adjustment,
         {param(QStringLiteral("Amount"), -1, 1, 0, pc)});
+    // PhotoCraft's Hue/Saturation (crates/engine-core/src/cmd/table/image/
+    // adjustments.rs, `hueSaturation`): a hue turn of -180..180°, saturation
+    // and lightness of -100..100%, and Colourise, which takes its own hue of
+    // 0..360° — PhotoCraft keeps the two sets apart too (`masterValues`,
+    // `colorizeValues`), so ticking Colourise does not lose the turn.
+    FilterParameter colourise = param(QStringLiteral("Colourise"), 0, 1, 0);
+    colourise.isSwitch = true;
+    add(FilterKind::HueSaturation, "hue-saturation", "Hue/Saturation", FilterCategory::Adjustment,
+        {param(QStringLiteral("Hue"), -180, 180, 0, QStringLiteral("°")),
+         param(QStringLiteral("Saturation"), -1, 1, 0, pc),
+         param(QStringLiteral("Lightness"), -1, 1, 0, pc), colourise,
+         param(QStringLiteral("Colourise hue"), 0, 360, 0, QStringLiteral("°"))});
     add(FilterKind::Sharpen, "sharpen", "Sharpen", FilterCategory::Adjustment,
         {param(QStringLiteral("Amount"), 0, 1, 0.4, pc)});
     add(FilterKind::Blur, "blur", "Blur", FilterCategory::Adjustment,
@@ -230,6 +242,95 @@ void blendThroughMask(QImage &under, const QImage &over, const QImage &mask)
                          clamp8(qAlpha(u[x]) * (1 - t) + qAlpha(o[x]) * t));
         }
     }
+}
+
+// Ported from PhotoCraft crates/compose/src/adjust/color.rs: `rgb_to_hsl`.
+// Channels and results in 0..1, hue as a fraction of a turn.
+void rgbToHsl(const double c[3], double &h, double &s, double &l)
+{
+    const double max = std::max({c[0], c[1], c[2]});
+    const double min = std::min({c[0], c[1], c[2]});
+    l = (max + min) / 2.0;
+    if (std::abs(max - min) < 1e-7) {
+        h = s = 0.0;
+        return;
+    }
+    const double d = max - min;
+    s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
+    double sector;
+    if (max == c[0])
+        sector = std::fmod((c[1] - c[2]) / d + 6.0, 6.0);
+    else if (max == c[1])
+        sector = (c[2] - c[0]) / d + 2.0;
+    else
+        sector = (c[0] - c[1]) / d + 4.0;
+    h = sector / 6.0;
+}
+
+/** @a v wrapped into 0..1, as Rust's `rem_euclid(1.0)`. */
+double wrapTurn(double v)
+{
+    v = std::fmod(v, 1.0);
+    return v < 0 ? v + 1.0 : v;
+}
+
+// Ported from PhotoCraft crates/compose/src/adjust/color.rs: `hue_rgb` — the
+// colour of hue @a h with its smallest channel at @a p and its largest at @a q.
+void hueRgb(double h, double p, double q, double out[3])
+{
+    const auto f = [p, q](double t) {
+        t = wrapTurn(t);
+        if (t < 1.0 / 6.0)
+            return p + (q - p) * 6.0 * t;
+        if (t < 0.5)
+            return q;
+        if (t < 2.0 / 3.0)
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        return p;
+    };
+    out[0] = f(h + 1.0 / 3.0);
+    out[1] = f(h);
+    out[2] = f(h - 1.0 / 3.0);
+}
+
+// Ported from PhotoCraft crates/compose/src/adjust/color.rs: `hsl_to_rgb`.
+void hslToRgb(double h, double s, double l, double out[3])
+{
+    if (s <= 0.0) {
+        out[0] = out[1] = out[2] = l;
+        return;
+    }
+    const double q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+    hueRgb(h, 2.0 * l - q, q, out);
+}
+
+// Ported from PhotoCraft crates/compose/src/adjust/color.rs:
+// `hue_saturation_in`, the 8- and 16-bit path with no colour ranges (the
+// `lighten`, hue-rotate and `scale` lambdas and the Colorize branch). @a hue
+// in degrees, @a s and @a l in -1..1, channels in 0..1.
+void hueSaturation(double c[3], double hue, double s, double l, bool colourise)
+{
+    const auto lighten = [l](double v) { return l > 0.0 ? v + (1.0 - v) * l : v * (1.0 + l); };
+    double hh, ss, ll;
+    if (colourise) {
+        // Colorize builds the colour at the lightened (or darkened)
+        // lightness, so black with Lightness +30 becomes a 30% lightness
+        // colour, not grey.
+        rgbToHsl(c, hh, ss, ll);
+        hslToRgb(wrapTurn(hue / 360.0), std::min(std::abs(s), 1.0), lighten(ll), c);
+        return;
+    }
+    // Lightness first, then the hue turn and the saturation scale of the
+    // result: Hue +40, Saturation +25, Lightness -10 turns (240, 160, 30) into
+    // (173, 243, 0), as PhotoCraft measured in Photoshop.
+    for (int i = 0; i < 3; ++i)
+        c[i] = lighten(c[i]);
+    rgbToHsl(c, hh, ss, ll);
+    hh = wrapTurn(hh + hue / 360.0);
+    // Raising saturation divides by 1 - s, lowering it multiplies by 1 + s:
+    // +50% doubles it, +100% saturates any colour that has some.
+    ss = s > 0.0 ? ss / std::max(1.0 - s, 1.0 / 512.0) : ss * (1.0 + s);
+    hslToRgb(hh, qBound(0.0, ss, 1.0), ll, c);
 }
 
 } // namespace
@@ -444,6 +545,32 @@ QImage applyFilter(const QImage &source, const Filter &filter)
                 line[x] = qRgba(clamp8(luma + (qRed(p) - luma) * factor),
                                 clamp8(luma + (qGreen(p) - luma) * factor),
                                 clamp8(luma + (qBlue(p) - luma) * factor), qAlpha(p));
+            }
+        }
+        break;
+    }
+    case FilterKind::HueSaturation: {
+        const bool colourise = filter.value(3) >= 0.5;
+        const double hue = colourise ? filter.value(4) : filter.value(0);
+        const double s = filter.value(1);
+        const double l = filter.value(2);
+        // A photograph repeats colours a great deal, and the HSL round trip is
+        // the slow part, so the last colour's answer is kept. `lastIn` starts
+        // at 0, which no opaque-ised pixel below can equal.
+        QRgb lastIn = 0, lastOut = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x) {
+                const QRgb p = line[x];
+                const QRgb rgb = p | 0xff000000u;
+                if (rgb != lastIn) {
+                    double c[3] = {qRed(p) / 255.0, qGreen(p) / 255.0, qBlue(p) / 255.0};
+                    hueSaturation(c, hue, s, l, colourise);
+                    lastIn = rgb;
+                    lastOut = qRgb(clamp8(c[0] * 255.0), clamp8(c[1] * 255.0),
+                                   clamp8(c[2] * 255.0));
+                }
+                line[x] = (lastOut & 0x00ffffffu) | (p & 0xff000000u);
             }
         }
         break;

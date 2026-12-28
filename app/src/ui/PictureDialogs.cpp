@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QToolButton>
@@ -581,6 +582,11 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
 
     const auto refreshStack = [&] {
         const int keep = applied->currentRow();
+        // Quiet, so relabelling the list does not rebuild the parameter form:
+        // a value change lands here, and rebuilding would delete the spin box
+        // or tick box mid-edit (typing "120" lost the box after the "1").
+        // Adding, removing and moving rebuild the form themselves.
+        const QSignalBlocker quiet(applied);
         applied->clear();
         for (const Pic::Filter &filter : stack.filters) {
             const Pic::FilterDefinition *d = Pic::filterDefinition(filter.kind);
@@ -628,8 +634,40 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
 
         if (!d)
             return;
+        // Hue/Saturation's two hues: the turn while Colourise is off, the
+        // colour while it is on, so only the one in use can be edited.
+        const auto showHues = [parameters, &filter] {
+            if (filter.kind != Pic::FilterKind::HueSaturation)
+                return;
+            const bool colourise = filter.value(3) >= 0.5;
+            if (auto *turn = parameters->findChild<QWidget *>(QStringLiteral("filterValue0")))
+                turn->setEnabled(!colourise);
+            if (auto *colour = parameters->findChild<QWidget *>(QStringLiteral("filterValue4")))
+                colour->setEnabled(colourise);
+        };
         for (int i = 0; i < d->parameters.size(); ++i) {
             const Pic::FilterParameter &parameter = d->parameters.at(i);
+            if (parameter.isSwitch) {
+                auto *box = new QCheckBox(parameter.name, parameters);
+                box->setObjectName(QStringLiteral("filterValue%1").arg(i));
+                box->setChecked(filter.value(i) >= 0.5);
+                QObject::connect(box, &QCheckBox::toggled, parameters,
+                                 [&filter, i, parameters, showHues, &refreshStack](bool on) {
+                                     filter.setValue(i, on ? 1.0 : 0.0);
+                                     // PhotoCraft: ticking Colorize starts the
+                                     // saturation at 25%, so the tick shows.
+                                     if (on && filter.kind == Pic::FilterKind::HueSaturation
+                                         && qFuzzyIsNull(filter.value(1))) {
+                                         if (auto *sat = parameters->findChild<QDoubleSpinBox *>(
+                                                 QStringLiteral("filterValue1")))
+                                             sat->setValue(0.25);
+                                     }
+                                     showHues();
+                                     refreshStack();
+                                 });
+                parameterForm->addRow(box);
+                continue;
+            }
             auto *spin = new QDoubleSpinBox(parameters);
             spin->setObjectName(QStringLiteral("filterValue%1").arg(i));
             spin->setDecimals(2);
@@ -645,6 +683,7 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
                              });
             parameterForm->addRow(parameter.name, spin);
         }
+        showHues();
 
         brushOn->setChecked(!filter.mask.isWholePicture());
         preview->setTarget(brushOn->isChecked() ? &filter.mask : nullptr);

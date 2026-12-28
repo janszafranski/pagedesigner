@@ -2,6 +2,10 @@
 #include "pic/SelectionMask.h"
 
 #include <QClipboard>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QListWidget>
 #include <cmath>
 #include <QInputDialog>
 #include <QTimer>
@@ -171,8 +175,13 @@ struct StoryWindow
         }
         if (path.size() < 2)
             return false;
-        QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier,
-                          bar->actionGeometry(path.first()).center());
+        // The pointer goes to the menu's title first, as a hand does. A menu
+        // ignores its items until the pointer has moved from where it was when
+        // the menu opened, and offscreen only a move moves it: without this,
+        // the same item clicked a second time was never reached (JAN-1069).
+        const QPoint title = bar->actionGeometry(path.first()).center();
+        QTest::mouseMove(bar, title);
+        QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, title);
         settle();
         QMenu *menu = path.first()->menu();
         for (int i = 1; i < path.size(); ++i) {
@@ -387,9 +396,10 @@ private Q_SLOTS:
     void cropWithMarchingAntsCropsToThem();
     void photoFiltersUnderTheAntsChangeOnlyTheSelection();
     void everyCropControlCropsOrSaysWhy();
+    void hueSaturationTurnsAndColourisesAPicture();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 47);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 48);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -2637,6 +2647,170 @@ void JanStoriesRow::everyCropControlCropsOrSaysWhy()
     QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Crop to Selection"));
     s.undo();
     QCOMPARE(box(), placed);
+}
+
+void JanStoriesRow::hueSaturationTurnsAndColourisesAPicture()
+{
+    // Story (JAN-1069): "I click the photograph, open Edit in Photo Filters,
+    // add Hue/Saturation and turn the Hue to +120: the orange goes green.
+    // Then I tick Colourise, the Saturation starts at 25%, the Hue I turned
+    // greys out and the Colourise hue is the one I set: 240 makes it blue.
+    // Undo brings the green back, and it is still blue when I open the file
+    // again."
+    // PhotoCraft: compose/src/adjust/color.rs `hue_saturation_in`.
+    StoryWindow s(QStringLiteral("hue-saturation"));
+    Scene scene(&s.w);
+    QImage drawn(120, 80, QImage::Format_ARGB32);
+    drawn.fill(QColor(200, 100, 50));
+    const QString path = m_dir.filePath(QStringLiteral("orange.png"));
+    QVERIFY(drawn.save(path));
+    const QRectF placed(100, 100, 240, 160);
+    const QString id = scene.picture(path, placed);
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    QVERIFY2(s.pixel(placed.center()).red() > 150, qPrintable(describe(s.pixel(placed.center()))));
+
+    chooseTool(&s.w, QStringLiteral("pointer"));
+    s.click(placed.center());
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    s.w.undoStack()->clear();
+
+    // Type into a spin box the way a person does: select it all, type, Tab
+    // on. (Return would press the dialog's OK while the spin box still has
+    // the key.)
+    const auto typeInto = [](QDoubleSpinBox *spin, const QString &text) {
+        spin->setFocus();
+        spin->selectAll();
+        QTest::keyClicks(spin, text);
+        QTest::keyClick(spin, Qt::Key_Tab);
+    };
+    // Do @a fill once the Photo Filters dialog is on screen. A zero timer is
+    // not enough: clickMenu() settles while the menu is still open, so the
+    // timer would fire before the dialog exists.
+    const auto whenOpen = [&s](std::function<void(QDialog *)> fill) {
+        auto *poll = new QTimer(&s.w);
+        poll->setInterval(50);
+        QObject::connect(poll, &QTimer::timeout, poll, [poll, fill, &s] {
+            auto *dialog = s.w.findChild<QDialog *>(QStringLiteral("photoFiltersDialog"));
+            if (!dialog || !dialog->isVisible())
+                return;
+            poll->stop();
+            poll->deleteLater();
+            fill(dialog);
+            // A check that failed in @a fill left it open; close it so the
+            // story reports the failure instead of hanging on exec().
+            if (dialog->isVisible())
+                dialog->reject();
+        });
+        poll->start();
+    };
+    const auto clickOk = [](QDialog *dialog) {
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+    };
+
+    // Add Hue/Saturation from the Adjustments and turn the hue +120°.
+    bool added = false;
+    whenOpen([&](QDialog *dialog) {
+        auto *catalogue = dialog->findChild<QListWidget *>(QStringLiteral("filterCatalogue"));
+        QVERIFY(catalogue);
+        const QList<QListWidgetItem *> found =
+            catalogue->findItems(QStringLiteral("Hue/Saturation"), Qt::MatchExactly);
+        QCOMPARE(found.size(), 1);
+        catalogue->scrollToItem(found.first());
+        QTest::mouseClick(catalogue->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          catalogue->visualItemRect(found.first()).center());
+        QTest::mouseClick(dialog->findChild<QPushButton *>(QStringLiteral("filterAdd")),
+                          Qt::LeftButton);
+        auto *hue = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"));
+        auto *colourise = dialog->findChild<QCheckBox *>(QStringLiteral("filterValue3"));
+        auto *colourHue = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue4"));
+        QVERIFY(hue && colourise && colourHue);
+        QVERIFY(!colourise->isChecked());
+        QVERIFY(hue->isEnabled());
+        QVERIFY2(!colourHue->isEnabled(), "the Colourise hue waits for Colourise");
+        typeInto(hue, QStringLiteral("120"));
+        QCOMPARE(hue->value(), 120.0);
+        added = true;
+        clickOk(dialog);
+    });
+    QVERIFY(s.clickMenu(QStringLiteral("edit.edit-in-photo-filters")));
+    s.settle();
+    QVERIFY2(added, "the Photo Filters dialog never opened");
+    s.shot(QStringLiteral("turned"));
+
+    const auto filters = [&](Doc::Publication *pub) { return pub->object(id)->picture.filters.filters; };
+    QCOMPARE(filters(s.pub()).size(), 1);
+    QCOMPARE(filters(s.pub()).first().kind, Pic::FilterKind::HueSaturation);
+    QCOMPARE(filters(s.pub()).first().value(0), 120.0);
+    QCOMPARE(s.w.undoStack()->count(), 1);
+    const auto isGreen = [](const QColor &c) {
+        return c.green() > 150 && c.red() < 110 && c.blue() < 150 && c.blue() > c.red();
+    };
+    const auto isBlue = [](const QColor &c) {
+        return c.blue() > 150 && c.red() < 110 && c.green() < 110;
+    };
+    QVERIFY2(isGreen(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+
+    // Colourise: click the picture again, open the dialog again, pick the
+    // filter in the stack, tick it.
+    s.click(placed.center());
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    bool colourised = false;
+    whenOpen([&](QDialog *dialog) {
+        auto *stack = dialog->findChild<QListWidget *>(QStringLiteral("filterStack"));
+        QVERIFY(stack && stack->count() == 1);
+        QTest::mouseClick(stack->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          stack->visualItemRect(stack->item(0)).center());
+        auto *hue = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"));
+        auto *saturation = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue1"));
+        auto *colourise = dialog->findChild<QCheckBox *>(QStringLiteral("filterValue3"));
+        auto *colourHue = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue4"));
+        QVERIFY(hue && saturation && colourise && colourHue);
+        QCOMPARE(hue->value(), 120.0);
+        QTest::mouseClick(colourise, Qt::LeftButton, Qt::NoModifier,
+                          QPoint(8, colourise->height() / 2));
+        QVERIFY(colourise->isChecked());
+        QCOMPARE(saturation->value(), 0.25);
+        QVERIFY2(!hue->isEnabled(), "the turn is not used while Colourise is on");
+        QVERIFY(colourHue->isEnabled());
+        typeInto(colourHue, QStringLiteral("240"));
+        typeInto(saturation, QStringLiteral("0.6"));
+        colourised = true;
+        clickOk(dialog);
+    });
+    QVERIFY(s.clickMenu(QStringLiteral("edit.edit-in-photo-filters")));
+    s.settle();
+    QVERIFY2(colourised, "the Photo Filters dialog never opened the second time");
+    s.shot(QStringLiteral("colourised"));
+    QCOMPARE(filters(s.pub()).first().value(3), 1.0);
+    QCOMPARE(filters(s.pub()).first().value(4), 240.0);
+    QCOMPARE(filters(s.pub()).first().value(1), 0.6);
+    // The turn is kept for when Colourise goes off again.
+    QCOMPARE(filters(s.pub()).first().value(0), 120.0);
+    QVERIFY2(isBlue(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+
+    s.undo();
+    QCOMPARE(filters(s.pub()).first().value(3), 0.0);
+    QVERIFY2(isGreen(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+    s.redo();
+    QVERIFY2(isBlue(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+
+    // Saved and opened again, it is the same filter with the same values --
+    // Colourise on, and the +120 turn kept underneath -- and still blue.
+    const QString file = m_dir.filePath(QStringLiteral("hue-saturation.pagc"));
+    QVERIFY(s.saveAs(file));
+    const QList<Pic::Filter> saved = filters(s.pub());
+    REOPEN_AND(file, {
+        const QList<Pic::Filter> back = filters(pub);
+        QCOMPARE(back.size(), 1);
+        QCOMPARE(back.first().kind, Pic::FilterKind::HueSaturation);
+        QCOMPARE(back.first().values, saved.first().values);
+        again.settle();
+        QVERIFY2(isBlue(again.pixel(placed.center())),
+                 qPrintable(describe(again.pixel(placed.center()))));
+    });
 }
 
 #include "stories.moc"

@@ -48,6 +48,10 @@ enum class FilterKind {
     Curves,
     WhiteBalance,
     Saturation,
+    /** Hue/Saturation: turns the hue, scales the saturation and lifts or
+     *  drops the lightness, or with Colourise sets one hue over the whole
+     *  picture. Saturation above stays for files that already use it. */
+    HueSaturation,
     Sharpen,
     Blur,
     Greyscale,
@@ -83,6 +87,9 @@ struct FilterParameter
     /** What the slider's number means to a person: "%" , "px", "°", or empty
      *  for a bare number. */
     QString unit;
+    /** An on/off switch rather than a number: 0 is off and 1 is on, and the
+     *  dialog shows it as a tick box. */
+    bool isSwitch = false;
 };
 
 /** What a filter is, apart from its values: its token, its label, its

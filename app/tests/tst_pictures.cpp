@@ -25,6 +25,7 @@
 #include <QHash>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonDocument>
 #include <QPainter>
 #include <QProcess>
 #include <QSet>
@@ -122,6 +123,8 @@ private Q_SLOTS:
     void aFilterAddedUnderTheAntsOnlyChangesTheSelection();
     void theFingerprintChangesWhenThePictureWould();
     void aFilterStackSurvivesJson();
+    void hueSaturationTurnsAndColourises();
+    void anOldSaturationFilterStillOpens();
 
     // --- the cutout ---
     void aUniformBackgroundIsSampledFromTheCorners();
@@ -2110,6 +2113,104 @@ void TestPictures::aFilterStackSurvivesJson()
              stack.fingerprint());
     Favourites::remove(QStringLiteral("Test Favourite"));
     QVERIFY(!Favourites::names().contains(QStringLiteral("Test Favourite")));
+}
+
+void TestPictures::hueSaturationTurnsAndColourises()
+{
+    // JAN-1069, after PhotoCraft's `hue_saturation_in` (compose/src/adjust/
+    // color.rs). One colour, (200, 100, 50): hue 20°, through each control.
+    QImage image(4, 4, QImage::Format_ARGB32);
+    image.fill(QColor(200, 100, 50));
+    const auto out = [&image](const Filter &f) { return QColor(applyFilter(image, f).pixel(1, 1)); };
+
+    Filter hs = Filter::make(FilterKind::HueSaturation);
+    QVERIFY(hs.isIdentity());
+    QCOMPARE(out(hs), QColor(200, 100, 50));
+
+    // A +120° turn moves each channel's job one place along: red-orange
+    // becomes green, at the same saturation and lightness.
+    hs.setValue(0, 120);
+    QVERIFY(!hs.isIdentity());
+    QCOMPARE(out(hs), QColor(50, 200, 100));
+    hs.setValue(0, -120);
+    QCOMPARE(out(hs), QColor(100, 50, 200));
+    // The turn is limited to half a circle either way.
+    hs.setValue(0, 400);
+    QCOMPARE(hs.value(0), 180.0);
+
+    // Saturation: -100% is grey at the colour's HSL lightness; +50% doubles
+    // the HSL saturation, which here pins it at full.
+    Filter grey = Filter::make(FilterKind::HueSaturation);
+    grey.setValue(1, -1.0);
+    QCOMPARE(out(grey), QColor(125, 125, 125));
+    Filter vivid = Filter::make(FilterKind::HueSaturation);
+    vivid.setValue(1, 0.5);
+    QCOMPARE(out(vivid), QColor(250, 83, 0));
+
+    // Lightness comes first, then the hue and saturation: PhotoCraft's pin
+    // from Photoshop, Hue +40, Saturation +25, Lightness -10 turns
+    // (240, 160, 30) into (173, 243, 0). PAGE rounds where Photoshop does not,
+    // so red is allowed one level.
+    QImage orange(2, 2, QImage::Format_ARGB32);
+    orange.fill(QColor(240, 160, 30));
+    Filter all = Filter::make(FilterKind::HueSaturation);
+    all.setValue(0, 40);
+    all.setValue(1, 0.25);
+    all.setValue(2, -0.1);
+    const QColor turned(applyFilter(orange, all).pixel(0, 0));
+    QVERIFY2(qAbs(turned.red() - 173) <= 1 && turned.green() == 243 && turned.blue() == 0,
+             qPrintable(turned.name()));
+
+    // Colourise: the colour's own hue goes and the Colourise hue takes its
+    // place, at the colour's lightness. Hue 240° at 60% makes it blue.
+    Filter colour = Filter::make(FilterKind::HueSaturation);
+    colour.setValue(3, 1.0);
+    colour.setValue(4, 240);
+    colour.setValue(1, 0.6);
+    QCOMPARE(out(colour), QColor(50, 50, 200));
+    // The turn is not used while Colourise is on.
+    colour.setValue(0, 90);
+    QCOMPARE(out(colour), QColor(50, 50, 200));
+    // And Lightness lifts black into a colour, not a grey: Lightness +30 at
+    // 50% saturation and hue 200°.
+    QImage black(2, 2, QImage::Format_ARGB32);
+    black.fill(Qt::black);
+    Filter lift = Filter::make(FilterKind::HueSaturation);
+    lift.setValue(3, 1.0);
+    lift.setValue(4, 200);
+    lift.setValue(1, 0.5);
+    lift.setValue(2, 0.3);
+    QCOMPARE(QColor(applyFilter(black, lift).pixel(0, 0)), QColor(38, 89, 115));
+
+    // Alpha is the picture's own.
+    QImage clear(2, 2, QImage::Format_ARGB32);
+    clear.fill(QColor(200, 100, 50, 90));
+    QCOMPARE(qAlpha(applyFilter(clear, hs).pixel(0, 0)), 90);
+
+    // In the stack, through the file and back, every value kept.
+    Stack stack;
+    stack.filters << colour;
+    const Stack back = Stack::fromJson(stack.toJson());
+    QCOMPARE(back.filters.size(), 1);
+    QCOMPARE(back.filters.at(0).kind, FilterKind::HueSaturation);
+    QCOMPARE(back.filters.at(0).values, colour.values);
+    QCOMPARE(back.fingerprint(), stack.fingerprint());
+    QCOMPARE(filterToken(FilterKind::HueSaturation), QStringLiteral("hue-saturation"));
+}
+
+void TestPictures::anOldSaturationFilterStillOpens()
+{
+    // A file written before JAN-1069 stores the luma Saturation filter under
+    // its own token. It still opens as that filter and draws as it did.
+    const QJsonObject old = QJsonDocument::fromJson(
+        R"({"filters":[{"kind":"saturation","values":[-1]}]})").object();
+    const Stack stack = Stack::fromJson(old);
+    QCOMPARE(stack.filters.size(), 1);
+    QCOMPARE(stack.filters.at(0).kind, FilterKind::Saturation);
+    QImage image(2, 2, QImage::Format_ARGB32);
+    image.fill(QColor(200, 100, 50));
+    // Luma 601 of (200, 100, 50) is 124.2, so every channel lands on 124.
+    QCOMPARE(QColor(stack.apply(image).pixel(0, 0)), QColor(124, 124, 124));
 }
 
 // ------------------------------------------------------------- the cutout
