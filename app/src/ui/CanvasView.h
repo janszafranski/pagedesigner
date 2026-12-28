@@ -559,6 +559,9 @@ public:
     // so it moves with it, and limits what Fill, Delete, Cut, Copy and a
     // colour from the Colour or Swatches panel do to the pixels inside it.
     bool hasPixelSelection() const { return !m_pixelPicture.isEmpty(); }
+    /** The corners of the Polygonal Lasso's open outline, in page points;
+     *  empty when none is open (JAN-1060). */
+    QPolygonF polygonCorners() const { return m_polygon; }
     /** The picture the ants are on, or empty. */
     QString pixelSelectionPicture() const { return m_pixelPicture; }
     /** The selected area in page points, clipped to the picture; empty when
@@ -750,6 +753,9 @@ private:
         /** The Rectangle Select tool's box (JAN-1047), and the Ellipse
          *  Select tool's, which selects the ellipse inside it (JAN-1059). */
         RectSelect,
+        /** The Polygonal Lasso's corner, carried while the button is down
+         *  (JAN-1060). */
+        PolygonCorner,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
         CropHandle,
@@ -1230,6 +1236,38 @@ private:
     /** A Shift, Alt or Ctrl press or release during a box drag: the box
      *  follows it without waiting for the pointer to move. */
     bool selectionKey(QKeyEvent *event, bool down);
+    /** Select with a finished area (@a box for Rectangle and Ellipse Select,
+     *  @a ellipse for an anti-aliased ellipse edge): the pixels of @a picture, or of the
+     *  picture the area reaches, or else the objects (JAN-1047, JAN-1054). */
+    void commitSelectionArea(const QPainterPath &area, QString picture, SelectionMode mode,
+                             bool box = false, bool ellipse = false);
+    // --- the Polygonal Lasso (JAN-1060) ---
+    bool polygonPress(QMouseEvent *event, const QPointF &page);
+    /** The modifiers that still count: those held since the first click
+     *  only chose the mode. */
+    Qt::KeyboardModifiers polygonMods(Qt::KeyboardModifiers mods);
+    /** Where a click at @a page puts the corner after @a from: Shift snaps
+     *  it to 45°. */
+    QPointF polygonCorner(const QPointF &from, const QPointF &page,
+                          Qt::KeyboardModifiers mods) const;
+    /** Whether a click at @a page would close the outline on its first corner. */
+    bool polygonNearStart(const QPointF &page) const;
+    void closePolygon();
+    /** A double-click at @a page: its corner, unless it is on the last one,
+     *  then the outline closes. */
+    void closePolygonAt(const QPointF &page, Qt::KeyboardModifiers mods);
+    void cancelPolygon();
+    /** Backspace or Delete: take back the last corner; the last one cancels. */
+    void retractPolygonCorner();
+    QPolygonF m_polygon;
+    /** The rubber band's free end, in page points. */
+    QPointF m_polygonCursor;
+    /** The mode the first click latched. */
+    SelectionMode m_polygonMode = SelectionMode::Replace;
+    /** Shift or Ctrl held since the first click: it chose the mode, and
+     *  neither snaps nor closes until it is let go (PhotoCraft's
+     *  `shift_from_press`). */
+    Qt::KeyboardModifiers m_polygonHeldFromPress;
     QString m_pixelPicture;
     /** The ants' edge is anti-aliased (an ellipse went into it). */
     bool m_pixelSmooth = false;

@@ -25,6 +25,13 @@ void addTools(Table& t)
        p("b", "M4.6 11.4c-1.1 1.3-1.1 2.5 0 3.1"),
        c("af", 4.6, 11.4, 1.5)});
 
+    // JAN-1060: straight sides from corner to corner, the last side still
+    // open, and the first corner the one a click closes on.
+    I(t, "tool-polygonal-lasso", "tool", "Polygonal Lasso",
+      "Click corner to corner over a picture to select a straight-sided part of it.",
+      {p("b", "M4.5 12.5 2.5 4.5 9.5 2.5 13.5 8.5 9 13.5"),
+       c("af", 4.5, 12.5, 1.5)});
+
     // JAN-1047: the marching-ants box, with the corner the drag is pulling.
     I(t, "tool-rectangle-select", "tool", "Rectangle Select",
       "Drag a box over a picture to select part of it, or across objects to select them.",

@@ -450,7 +450,7 @@ member becomes what a plain click activates (x5. 202).
 
 | # | Tool | Flyout members | Key |
 | --- | --- | --- | --- |
-| 1 | **Pointer** ▸ | Pointer · Lasso · Rectangle Select · Ellipse Select · Rotate | `P` |
+| 1 | **Pointer** ▸ | Pointer · Lasso · Polygonal Lasso · Rectangle Select · Ellipse Select · Rotate | `P` |
 | 2 | Pan | — | `H` |
 | 3 | Zoom | — | `Z` |
 | 4 | Guide | — | `G` |
@@ -700,7 +700,7 @@ bounding box and the **mixed** state per field (tokens §6).
 
 ### 9.4 Lasso
 
-`Icons: sel`. Freehand marquee selection (x5. 65). Also the bar of the Rectangle Select and Ellipse Select tools, which are the same tool with a box or an ellipse instead of a loop (JAN-1047, JAN-1059). A drag that starts on a picture leaves marching ants on its pixels, which Fill, Delete, Cut, Copy and the colour panels then keep inside; a drag that starts anywhere else selects objects. The keys held when the button goes down decide the mode: Shift adds, Alt or Ctrl subtracts, Shift with Alt intersects. With no ants on show — or pressed again after the press — Shift makes the box a square (the ellipse a circle) and Alt or Ctrl draws it out from the press point; Space held while dragging moves the box. An ellipse's edge is anti-aliased. Esc, Deselect All or a click away clears the ants.
+`Icons: sel`. Freehand marquee selection (x5. 65). Also the bar of the Rectangle Select and Ellipse Select tools, which are the same tool with a box or an ellipse instead of a loop (JAN-1047, JAN-1059). A drag that starts on a picture leaves marching ants on its pixels, which Fill, Delete, Cut, Copy and the colour panels then keep inside; a drag that starts anywhere else selects objects. The keys held when the button goes down decide the mode: Shift adds, Alt or Ctrl subtracts, Shift with Alt intersects. With no ants on show — or pressed again after the press — Shift makes the box a square (the ellipse a circle) and Alt or Ctrl draws it out from the press point; Space held while dragging moves the box. An ellipse's edge is anti-aliased. Esc, Deselect All or a click away clears the ants. The Polygonal Lasso shares the bar too (JAN-1060): each click adds a corner, and a click on the first corner (the cursor shows a ring there) or on the last, Enter, a double-click or a Ctrl-click closes the outline. Backspace or Delete takes back the last corner, Esc drops the outline, Shift puts the next corner on the nearest 45° line, and the first click's Shift, Alt or Ctrl sets the mode as the Lasso's do.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2329,6 +2329,7 @@ Per-tool idle hints:
 | --- | --- |
 | Pointer | Click to select. Drag a handle to resize; Shift keeps proportions. |
 | Lasso | Drag a loop over a picture to select part of it, or round objects to select them. |
+| Polygonal Lasso | Click corner to corner over a picture to select a straight-sided part of it. |
 | Rectangle Select | Drag a box over a picture to select part of it, or across objects to select them. |
 | Ellipse Select | Drag an ellipse over a picture to select part of it, or across objects to select them. |
 | Rotate | Drag to rotate. Drag the centre crosshair to move the pivot. |

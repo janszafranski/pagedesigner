@@ -2,6 +2,7 @@
 <qresource prefix="/icons">
   <file>tool-pointer.svg</file>
   <file>tool-lasso.svg</file>
+  <file>tool-polygonal-lasso.svg</file>
   <file>tool-rectangle-select.svg</file>
   <file>tool-ellipse-select.svg</file>
   <file>tool-rotate.svg</file>

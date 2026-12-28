@@ -145,6 +145,17 @@ Apache-2.0; taken here under MIT).
 | --- | --- | --- |
 | `app/src/pic/FloodFill.cpp` — the transparent-pixels rule in `distance`, `fringeCoverage`, `blendOver` and the fringe pass of `floodFill` | `crates/algo/src/selection.rs`: `region_levels_by_rule` (`MatchRule::Bucket`), `fringe_coverage`, `FRINGE_LEVELS`, `touches_region`; `crates/algo/src/paint.rs`: `bucket_find`, `rim_ring`, `fill_region` | JAN-1058 |
 | `app/src/ui/CanvasSelection.cpp` — in `selectionRelease`, a box with Alt and no ants on the picture starts a new selection; the anti-aliased ellipse edge in `fillPixelSelection`, `copyPixels` and `pixelMask` | `crates/ui-egui/src/canvas/tools/selection.rs`: `run_commit`; `crates/algo/src/selection/marquee.rs`: `ellipse_surface` | JAN-1059 |
+| `app/src/ui/CanvasSelection.cpp` — what the Polygonal Lasso's closed outline selects in `closePolygon` (a two-corner line selects nothing) | `crates/ui-egui/src/canvas/tools/selection.rs`: `run_commit` (`SelectionShape::Polygon`) | JAN-1060 |
+
+PhotoCraft's gesture code lives in its companion repository, **craft-libs**,
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors, MIT.
+Upstream: `storytold/craft-libs` at commit `a7a019e` (dual MIT OR
+Apache-2.0; taken here under MIT). Its licence is the MIT text below with that
+copyright line.
+
+| Here | From craft-libs | Card |
+| --- | --- | --- |
+| `app/src/ui/CanvasSelection.cpp` — the Polygonal Lasso: `polygonPress`, `polygonMods`, `polygonCorner`, `polygonNearStart`, `closePolygon`, `cancelPolygon`, `retractPolygonCorner`, `polygonStep`; its keys and double-click in `app/src/ui/CanvasView.cpp`; the close cursor in `app/src/ui/ToolCursors.cpp` | `crates/imaging/src/ui/select/polygon.rs`: `PolygonLassoTool` (`press`, `key`, `cursor`); `crates/behavior/src/geometry/draft.rs`: `OutlineDraft` (`press`, `held`, `shift_step`, `follow`, `close`, `close_at`, `cancel`, `retract`, `near_start`, `close_reach`); `crates/behavior/src/geometry/lock.rs`: `polygon_step` | JAN-1060 |
 
 ```text
 MIT License

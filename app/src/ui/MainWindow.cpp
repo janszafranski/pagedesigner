@@ -912,8 +912,10 @@ void MainWindow::refreshContextToolbar()
     if (Pic::frameShape(id))
         id = QStringLiteral("picture-frame");
     // Rectangle Select and Ellipse Select are the Lasso with a box or an
-    // ellipse instead of a loop, and their controls are §9.4's (JAN-1047).
-    if (id == QLatin1String("rectangle-select") || id == QLatin1String("ellipse-select"))
+    // ellipse instead of a loop, the Polygonal Lasso one with straight sides,
+    // and their controls are §9.4's (JAN-1047, JAN-1059, JAN-1060).
+    if (id == QLatin1String("rectangle-select") || id == QLatin1String("ellipse-select")
+        || id == QLatin1String("polygonal-lasso"))
         id = QStringLiteral("lasso");
     // §8.1 rule 4's "with the generic object run (§9.2) appended".
     bool appendGeneric = false;
@@ -2581,8 +2583,8 @@ void MainWindow::buildToolsRail()
         QStringLiteral("frame-text"),    QStringLiteral("artistic-text"),
         QStringLiteral("smart-shapes"),  QStringLiteral("pencil"),
         QStringLiteral("pen"),           QStringLiteral("straight-line"),
-        QStringLiteral("lasso"),         QStringLiteral("rectangle-select"),
-        QStringLiteral("ellipse-select"),
+        QStringLiteral("lasso"),         QStringLiteral("polygonal-lasso"),
+        QStringLiteral("rectangle-select"), QStringLiteral("ellipse-select"),
         QStringLiteral("rotate"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),
