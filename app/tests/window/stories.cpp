@@ -932,8 +932,6 @@ void JanStoriesRow::exportThePageAsAPicture()
     QVERIFY2(red > 0, "the exported picture has no red in it");
     // One menu click, one save dialog. Two handlers answering the same action
     // ask for the file twice.
-    QEXPECT_FAIL("", "JAN-1050: file.export.picture is wired twice and asks for the file twice",
-                 Abort);
     QVERIFY2(saves == 1, qPrintable(seen.join(QStringLiteral(" -> "))));
 }
 
