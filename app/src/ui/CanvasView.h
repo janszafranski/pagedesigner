@@ -594,6 +594,10 @@ public:
     void selectAllPixels();
     /** Paint the selected pixels with @a colour, one undo entry. */
     bool fillPixelSelection(const Ink::Colour &colour);
+    /** Arrange ▸ Flip and Rotate with ants on show: turn the pixels inside
+     *  them, about the middle of the ants, as one undo entry (JAN-1062). */
+    bool flipPixelSelection(Qt::Orientation orientation);
+    bool rotatePixelSelection(double degrees);
     /** Put the selected pixels on the clipboard, and with @a cut make them
      *  transparent. */
     bool copyPixels(bool cut);
@@ -769,6 +773,10 @@ private:
         /** The Polygonal Lasso's corner, carried while the button is down
          *  (JAN-1060). */
         PolygonCorner,
+        /** A selection tool's drag inside the marching ants: the outline on
+         *  its own, or with Ctrl the pixels inside it (JAN-1062). */
+        MoveAnts,
+        MovePixels,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
         CropHandle,
@@ -1245,6 +1253,30 @@ private:
     void setPixelArea(const QString &pictureId, const QPainterPath &frameArea,
                       bool smooth = false);
     void paintPixelSelection(QPainter &p);
+    /** @a pageT, made exact on the picture's pixel grid: a move by whole
+     *  pixels, a flip or quarter turn that lands on pixel corners. */
+    static QTransform pixelExact(const QTransform &pageToPixel, const QTransform &pageT);
+    /** Apply @a pageT to the selected pixels and their ants — cut out, or
+     *  with @a copy copied, and put down over the picture, leaving
+     *  transparency behind — as one undo entry named @a undoName. */
+    bool transformSelectedPixels(const QTransform &pageT, bool copy, const QString &undoName);
+    /** The middle of the whole pixels inside the ants, in page points. */
+    QPointF pixelSelectionMiddle() const;
+    /** Whether a press with @a mods at @a page, inside the ants, drags the
+     *  ants or their pixels rather than starting a selection; starts it. */
+    bool antsPress(Qt::KeyboardModifiers mods, const QPointF &page);
+    /** Esc during an ants drag: drop it, nothing changes. */
+    bool cancelAntsDrag();
+    /** The move of the ants drag so far, exact in the picture's pixels. */
+    QTransform antsDragTransform() const;
+    QPointF m_antsDragStart;
+    QPointF m_antsDragEnd;
+    QTransform m_antsDragToPixel;
+    bool m_antsDragCopy = false;
+    /** The keys held at the press, for a Magic Wand press that ends as a click. */
+    Qt::KeyboardModifiers m_antsDragMods;
+    /** Drag::MovePixels: the pixels that move, in the picture's pixels. */
+    QImage m_antsDragPiece;
     /** The picture a selection drag starting at @a page is on, or empty: the
      *  topmost picture there. */
     QString pictureAt(const QPointF &page) const;

@@ -681,6 +681,7 @@ private Q_SLOTS:
     void aMarqueeSelectsObjectsAndTheEditMenuMatches();
     void aLoopFromBesideThePictureStillSelectsItsPixels();
     void aPolygonalLassoClosesEveryWayAndTakesBackCorners();
+    void theAntsAndThePixelsInsideThemMoveFlipAndTurn();
 
 private:
     /** A 300 × 100 picture of flat red at (60, 60), one point a pixel. */
@@ -716,7 +717,7 @@ private:
     }
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 6);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 7);
 
 void PixelSelectionRow::aRectangleOverAPictureLeavesAntsThatLimitTheFill()
 {
@@ -1183,3 +1184,178 @@ void PixelSelectionRow::aPolygonalLassoClosesEveryWayAndTakesBackCorners()
 }
 
 #include "selection.moc"
+
+void PixelSelectionRow::theAntsAndThePixelsInsideThemMoveFlipAndTurn()
+{
+    // JAN-1062, PhotoCraft's selection drag (ui-egui canvas/tools/
+    // selection.rs, `drag_kind`, `begin_drag`, `finish_drag`): a drag inside
+    // the ants moves them; Ctrl-drag moves the pixels, Ctrl+Alt a copy, each
+    // one undo step; Arrange ▸ Flip and Rotate turn the pixels in the ants.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    // Red, with a blue block and a green one beside it in pixels 20..60 ×
+    // 10..40 — page (80, 70) to (120, 100).
+    const QString path = m_dir.filePath(QStringLiteral("blocks.png"));
+    {
+        QImage image(300, 100, QImage::Format_ARGB32);
+        image.fill(QColor(200, 0, 0));
+        QPainter p(&image);
+        p.fillRect(QRect(20, 10, 20, 30), QColor(0, 0, 200));
+        p.fillRect(QRect(40, 10, 20, 30), QColor(0, 200, 0));
+        p.end();
+        QVERIFY(image.save(path));
+    }
+    const QString id = scene.picture(path, QRectF(60, 60, 300, 100));
+    QVERIFY(!id.isEmpty());
+    const QColor red(200, 0, 0), blue(0, 0, 200), green(0, 200, 0);
+    const auto clear = [&](int x, int y) { return pixel(w, id, x, y).alpha() == 0; };
+    const auto ants = [canvas] { return canvas->pixelSelection().boundingRect(); };
+    // A drag lands within a screen pixel of where it was aimed, which at this
+    // zoom is more than a point; the checks read where the ants went.
+    const auto near = [](const QRectF &got, const QRectF &want) {
+        return qAbs(got.left() - want.left()) < 2.5 && qAbs(got.top() - want.top()) < 2.5
+            && qAbs(got.right() - want.right()) < 2.5 && qAbs(got.bottom() - want.bottom()) < 2.5;
+    };
+    // The ants' top left and middle, in the picture's pixels.
+    const auto corner = [&] { return (ants().topLeft() - QPointF(60, 60)).toPoint(); };
+    const auto middle = [&] { return (ants().center() - QPointF(60, 60)).toPoint(); };
+    const PageObject placed = *w.publication()->object(id);
+
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(80, 70), QPointF(120, 100));
+    QVERIFY(near(ants(), QRectF(80, 70, 40, 30)));
+    w.undoStack()->clear();
+
+    // Inside the ants the cursor says the drag moves.
+    {
+        const QPoint at = canvas->toViewport(QPointF(100, 85)).toPoint();
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), canvas->viewport()->mapToGlobal(QPointF(at)),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas->viewport(), &move);
+        QCOMPARE(canvas->cursorName(), QStringLiteral("move"));
+    }
+
+    // (1) A plain drag inside moves the ants and nothing else.
+    dragOnCanvas(canvas, QPointF(100, 85), QPointF(130, 85));
+    QVERIFY2(near(ants(), QRectF(110, 70, 40, 30)), "the ants did not move");
+    QCOMPARE(pixel(w, id, 25, 20), blue);
+    QCOMPARE(pixel(w, id, 45, 20), green);
+    QCOMPARE(w.undoStack()->count(), 0);
+    dragOnCanvas(canvas, QPointF(130, 85), QPointF(100, 85));
+    QVERIFY(near(ants(), QRectF(80, 70, 40, 30)));
+
+    // (2) Ctrl-drag moves the pixels, leaving transparency, as one step.
+    loop(canvas, {QPointF(100, 85), QPointF(150, 95), QPointF(200, 105)}, Qt::ControlModifier);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Move Pixels"));
+    QVERIFY(near(ants(), QRectF(180, 90, 40, 30)));
+    const QPoint moved = corner();
+    QVERIFY(clear(25, 20));
+    QVERIFY(clear(55, 35));
+    QCOMPARE(pixel(w, id, moved.x() + 5, moved.y() + 10), blue);
+    QCOMPARE(pixel(w, id, moved.x() + 25, moved.y() + 10), green);
+    QCOMPARE(pixel(w, id, moved.x() - 5, moved.y() + 10), red);
+    w.undoStack()->stack()->undo();
+    QCOMPARE(pixel(w, id, 25, 20), blue);
+    QCOMPARE(pixel(w, id, moved.x() + 5, moved.y() + 10), red);
+    w.undoStack()->stack()->redo();
+    QCOMPARE(pixel(w, id, moved.x() + 5, moved.y() + 10), blue);
+
+    // Ctrl+Alt moves a copy: the pixels stay where they were too.
+    loop(canvas, {QPointF(200, 105), QPointF(260, 105)}, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(w.undoStack()->count(), 2);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Duplicate Pixels"));
+    QVERIFY(near(ants(), QRectF(240, 90, 40, 30)));
+    const QPoint copied = corner();
+    QCOMPARE(pixel(w, id, moved.x() + 5, moved.y() + 10), blue);
+    QCOMPARE(pixel(w, id, copied.x() + 5, copied.y() + 10), blue);
+    QCOMPARE(pixel(w, id, copied.x() + 25, copied.y() + 10), green);
+
+    // Esc in the middle of a drag drops it.
+    {
+        const QPoint from = canvas->toViewport(QPointF(260, 105)).toPoint();
+        const QPoint to = canvas->toViewport(QPointF(300, 105)).toPoint();
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::ControlModifier, from);
+        QMouseEvent move(QEvent::MouseMove, QPointF(to), canvas->viewport()->mapToGlobal(QPointF(to)),
+                         Qt::NoButton, Qt::LeftButton, Qt::ControlModifier);
+        QApplication::sendEvent(canvas->viewport(), &move);
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::ControlModifier, to);
+        QApplication::processEvents();
+        QCOMPARE(w.undoStack()->count(), 2);
+        QCOMPARE(corner(), copied);
+        QCOMPARE(pixel(w, id, copied.x() + 5, copied.y() + 10), blue);
+    }
+
+    // (3) Flip Horizontal mirrors the pixels in the ants, not the picture.
+    const QPoint at = copied;
+    w.action(QStringLiteral("arrange.flip-horizontal"))->trigger();
+    QCOMPARE(w.undoStack()->count(), 3);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Flip Horizontal"));
+    QCOMPARE(pixel(w, id, at.x() + 5, at.y() + 10), green);
+    QCOMPARE(pixel(w, id, at.x() + 35, at.y() + 10), blue);
+    QCOMPARE(pixel(w, id, moved.x() + 5, moved.y() + 10), blue);   // outside the ants
+    {
+        const PageObject *o = w.publication()->object(id);
+        QVERIFY(!o->flipH && !o->flipV);
+        QCOMPARE(o->box, placed.box);
+        QCOMPARE(o->rotation, placed.rotation);
+    }
+    // Flip Vertical: the blocks fill the ants top to bottom, so still green
+    // on the left — no pixel changes, and so no undo step either.
+    w.action(QStringLiteral("arrange.flip-vertical"))->trigger();
+    QCOMPARE(w.undoStack()->count(), 3);
+    QCOMPARE(pixel(w, id, at.x() + 5, at.y() + 10), green);
+    QVERIFY((corner() - at).manhattanLength() <= 1);
+
+    // Rotate Right turns them a quarter clockwise about the ants' middle:
+    // the left half goes to the top.
+    const QPoint c = middle();
+    w.action(QStringLiteral("arrange.rotate-right"))->trigger();
+    QCOMPARE(w.undoStack()->count(), 4);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Rotate Right"));
+    QCOMPARE(pixel(w, id, c.x(), c.y() - 12), green);
+    QCOMPARE(pixel(w, id, c.x(), c.y() + 12), blue);
+    QVERIFY(clear(c.x() - 18, c.y() - 10));   // in the old box, not in the turned one
+    QVERIFY(near(ants(), QRectF(c.x() + 60 - 15, c.y() + 60 - 20, 30, 40)));
+    {
+        const PageObject *o = w.publication()->object(id);
+        QCOMPARE(o->rotation, placed.rotation);
+        QCOMPARE(o->box, placed.box);
+    }
+    // Rotate Left takes it back; Rotate 180 twice is where it was.
+    w.action(QStringLiteral("arrange.rotate-left"))->trigger();
+    QVERIFY(near(ants(), QRectF(at.x() + 60, at.y() + 60, 40, 30)));
+    QCOMPARE(pixel(w, id, at.x() + 5, at.y() + 10), green);
+    w.action(QStringLiteral("arrange.rotate-180"))->trigger();
+    QCOMPARE(pixel(w, id, at.x() + 35, at.y() + 10), green);
+    QCOMPARE(pixel(w, id, at.x() + 5, at.y() + 10), blue);
+    w.action(QStringLiteral("arrange.rotate-180"))->trigger();
+    QCOMPARE(pixel(w, id, at.x() + 5, at.y() + 10), green);
+
+    // The Magic Wand drags the ants too; a click inside them is still its
+    // click, which selects the colour under it afresh.
+    chooseTool(&w, QStringLiteral("magic-wand"));
+    const QRectF before = ants();
+    dragOnCanvas(canvas, before.center(), before.center() + QPointF(-20, 0));
+    QVERIFY(near(ants(), before.translated(-20, 0)));
+    {
+        const QPoint at = canvas->toViewport(ants().topLeft() + QPointF(25, 10)).toPoint();
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QApplication::processEvents();
+    }
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(ants() != before.translated(-20, 0));
+
+    // (4) Without ants the same commands turn the object, as before.
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(canvas->selection(), QStringList{id});
+    w.action(QStringLiteral("arrange.flip-horizontal"))->trigger();
+    QVERIFY(w.publication()->object(id)->flipH);
+}
+
