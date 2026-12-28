@@ -470,6 +470,13 @@ void theWindow(Guide &g)
         "ants on the picture only the pixels inside them go. To remove a whole object, "
         "select it and press Delete."));
     g.prose(QStringLiteral(
+        "To crop a picture to the marching ants, choose <b>Square Crop</b>: the frame "
+        "closes in on the ants' edges and the ants go. Nothing is deleted. The picture "
+        "stays where it was, and the handles still move every edge, outwards as well "
+        "as in. <b>Irregular Crop</b> does the same and takes the ants' shape for its "
+        "outline, so a lasso loop becomes the crop. Arrange ▸ <b>Crop to Selection</b> "
+        "does it from any tool."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

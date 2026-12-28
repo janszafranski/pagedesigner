@@ -674,6 +674,7 @@
     "arrange.align.middles-vertically": "Line their middles up on one horizontal line",
     "arrange.align.right-edges": "Line them all up on the rightmost right edge",
     "arrange.align.top-edges": "Line them all up on the highest top edge",
+    "arrange.crop-to-selection": "Crop the picture to the marching ants, in their shape, without deleting any pixels",
     "arrange.distribute": "Even the gaps between the selected objects out",
     "arrange.join-outlines.add": "Weld the selected outlines into one",
     "arrange.join-outlines.exclude": "Keep everything but where the outlines overlap",

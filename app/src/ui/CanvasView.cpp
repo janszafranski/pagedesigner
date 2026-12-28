@@ -900,6 +900,12 @@ void CanvasView::setTool(const QString &id)
         m_guideSelection.clear();
         Q_EMIT guideSelectionChanged();
     }
+    // JAN-1066: a crop tool chosen with ants on show starts its frame at their
+    // bounds, as PhotoCraft's Crop tool does; the Irregular Crop takes their
+    // shape too.
+    if ((id == QLatin1String("square-crop") || id == QLatin1String("irregular-crop"))
+        && hasPixelSelection())
+        cropToPixelSelection(id == QLatin1String("irregular-crop"));
     applyCursor();
     viewport()->update();
 }
