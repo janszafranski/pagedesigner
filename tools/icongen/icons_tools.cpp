@@ -30,6 +30,12 @@ void addTools(Table& t)
       "Drag a box over a picture to select part of it, or across objects to select them.",
       {r("b", 2.5, 2.5, 9, 9, 0, DASH), r("af", 10, 10, 4, 4)});
 
+    // JAN-1059: the marching-ants ellipse, with the box corner the drag is
+    // pulling sitting on it.
+    I(t, "tool-ellipse-select", "tool", "Ellipse Select",
+      "Drag an ellipse over a picture to select part of it, or across objects to select them.",
+      {c("b", 7, 7, 5, DASH), r("af", 10, 10, 4, 4)});
+
     I(t, "tool-rotate", "tool", "Rotate",
       "Drag to rotate. Drag the centre crosshair to move the pivot.",
       {p("b", "M12.5 4.9A5.5 5.5 0 1 0 13.4 10.7"),

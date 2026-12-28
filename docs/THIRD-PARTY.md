@@ -144,11 +144,47 @@ Apache-2.0; taken here under MIT).
 | Here | From PhotoCraft | Card |
 | --- | --- | --- |
 | `app/src/pic/FloodFill.cpp` — the transparent-pixels rule in `distance`, `fringeCoverage`, `blendOver` and the fringe pass of `floodFill` | `crates/algo/src/selection.rs`: `region_levels_by_rule` (`MatchRule::Bucket`), `fringe_coverage`, `FRINGE_LEVELS`, `touches_region`; `crates/algo/src/paint.rs`: `bucket_find`, `rim_ring`, `fill_region` | JAN-1058 |
+| `app/src/ui/CanvasSelection.cpp` — in `selectionRelease`, a box with Alt and no ants on the picture starts a new selection; the anti-aliased ellipse edge in `fillPixelSelection`, `copyPixels` and `pixelMask` | `crates/ui-egui/src/canvas/tools/selection.rs`: `run_commit`; `crates/algo/src/selection/marquee.rs`: `ellipse_surface` | JAN-1059 |
 
 ```text
 MIT License
 
 Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### 3.2 craft-libs — MIT
+
+PhotoCraft's gesture code is in its own repository. craft-libs, Copyright (c)
+2026 ArtCraft Team and the craft-libs contributors, MIT. Upstream:
+`storytold/craft-libs` at commit `a7a019e` (dual MIT OR Apache-2.0; taken here
+under MIT).
+
+| Here | From craft-libs | Card |
+| --- | --- | --- |
+| `app/src/ui/CanvasSelection.cpp` — `resolveMode`, `marqueeBox`, `selectionPress`, `followMarquee` | `crates/behavior/src/geometry/selection_op.rs`: `SelectionOperation::resolve`; `crates/behavior/src/geometry/marquee.rs`: `Constraint::marquee_corners`, `MarqueeGesture::follow`, `square_and_centre`, `size_to`; `crates/imaging/src/ui/select/marquee.rs`: `MarqueeTool::press` | JAN-1059 |
+
+```text
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

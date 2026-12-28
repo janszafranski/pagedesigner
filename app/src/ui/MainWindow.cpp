@@ -911,9 +911,9 @@ void MainWindow::refreshContextToolbar()
     // a row that does not exist.
     if (Pic::frameShape(id))
         id = QStringLiteral("picture-frame");
-    // Rectangle Select is the Lasso with a box instead of a loop, and its
-    // controls are §9.4's (JAN-1047).
-    if (id == QLatin1String("rectangle-select"))
+    // Rectangle Select and Ellipse Select are the Lasso with a box or an
+    // ellipse instead of a loop, and their controls are §9.4's (JAN-1047).
+    if (id == QLatin1String("rectangle-select") || id == QLatin1String("ellipse-select"))
         id = QStringLiteral("lasso");
     // §8.1 rule 4's "with the generic object run (§9.2) appended".
     bool appendGeneric = false;
@@ -2582,6 +2582,7 @@ void MainWindow::buildToolsRail()
         QStringLiteral("smart-shapes"),  QStringLiteral("pencil"),
         QStringLiteral("pen"),           QStringLiteral("straight-line"),
         QStringLiteral("lasso"),         QStringLiteral("rectangle-select"),
+        QStringLiteral("ellipse-select"),
         QStringLiteral("rotate"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),

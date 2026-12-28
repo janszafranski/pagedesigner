@@ -373,9 +373,10 @@ private Q_SLOTS:
     void insertPictureFromFileMenu();
     void lassoOverThePictureLeavesAFreehandArea();
     void fillOnAPictureHasASmoothEdgeAndFillsTransparency();
+    void marqueeKeysSquareCentreMoveAndEllipse();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 38);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 39);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -1716,3 +1717,129 @@ void JanTextBoxRow::theFrameTextToolDrawsAFrameThatWraps()
 }
 
 #include "stories.moc"
+
+void JanStoriesRow::marqueeKeysSquareCentreMoveAndEllipse()
+{
+    // Story (JAN-1059): "With nothing selected I hold Shift and drag a box on
+    // the banner and get a square; Alt grows it from where I pressed. With
+    // ants already there Shift adds and Alt takes away instead. Holding Space
+    // while I drag moves the box. Ellipse Select, on the Pointer flyout, does
+    // the same with a circle, and its edge is smooth." PhotoCraft's marquee
+    // (craft-libs imaging ui/select/marquee.rs MarqueeTool, behavior geometry
+    // marquee.rs MarqueeGesture; photocraft tools/selection.rs run_commit).
+    StoryWindow s(QStringLiteral("marquee-keys"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("banner.png"), 600, 200);
+    const QString banner = scene.picture(path, QRectF(0, 500, 600, 200));
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    QWidget *vp = canvas->viewport();
+    // The keys are held through the moves, as the window system reports them.
+    const auto moveTo = [&](const QPointF &page, Qt::KeyboardModifiers mods) {
+        const QPoint at = s.at(page);
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), vp->mapToGlobal(QPointF(at)),
+                         Qt::NoButton, Qt::LeftButton, mods);
+        QApplication::sendEvent(vp, &move);
+    };
+    const auto drag = [&](const QPointF &from, const QPointF &to, Qt::KeyboardModifiers mods) {
+        QTest::mousePress(vp, Qt::LeftButton, mods, s.at(from));
+        for (int step = 1; step <= 4; ++step)
+            moveTo(from + (to - from) * step / 4, mods);
+        QTest::mouseRelease(vp, Qt::LeftButton, mods, s.at(to));
+        s.settle();
+    };
+    const auto ants = [&] { return canvas->pixelSelection(); };
+
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.shot(QStringLiteral("before"));
+
+    // Shift, nothing selected: a square of the drag's shorter side, 90 x 90.
+    drag(QPointF(100, 550), QPointF(260, 640), Qt::ShiftModifier);
+    s.shot(QStringLiteral("shift-square"));
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionPicture(), banner);
+    QVERIFY(ants().contains(QPointF(185, 630)));
+    QVERIFY(!ants().contains(QPointF(220, 600)));   // the drag's box, past the square
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QVERIFY(!canvas->hasPixelSelection());
+
+    // Alt, nothing selected: from the centre, so the box reaches back past the press.
+    drag(QPointF(300, 600), QPointF(340, 630), Qt::AltModifier);
+    s.shot(QStringLiteral("alt-centre"));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(ants().contains(QPointF(270, 580)));
+    QVERIFY(ants().contains(QPointF(330, 620)));
+    QVERIFY(!ants().contains(QPointF(350, 600)));
+
+    // With ants on show Shift at the press adds — the 100 x 20 box is not squared.
+    drag(QPointF(400, 520), QPointF(500, 540), Qt::ShiftModifier);
+    s.shot(QStringLiteral("shift-adds"));
+    QVERIFY(ants().contains(QPointF(270, 580)));
+    QVERIFY(ants().contains(QPointF(490, 535)));
+    // ... and Alt takes away, from the corner it was pressed at.
+    drag(QPointF(265, 575), QPointF(300, 600), Qt::AltModifier);
+    s.shot(QStringLiteral("alt-subtracts"));
+    QVERIFY(!ants().contains(QPointF(280, 590)));
+    QVERIFY(ants().contains(QPointF(330, 620)));
+    QVERIFY(ants().contains(QPointF(490, 535)));
+    s.keys(QKeySequence(Qt::Key_Escape));
+
+    // Space held moves the box: 50 x 50, carried 100 to the right, then 10 more of drag.
+    QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, s.at(QPointF(100, 550)));
+    moveTo(QPointF(125, 575), Qt::NoModifier);
+    moveTo(QPointF(150, 600), Qt::NoModifier);
+    QTest::keyPress(canvas, Qt::Key_Space);
+    moveTo(QPointF(200, 600), Qt::NoModifier);
+    moveTo(QPointF(250, 600), Qt::NoModifier);
+    QTest::keyRelease(canvas, Qt::Key_Space);
+    moveTo(QPointF(260, 610), Qt::NoModifier);
+    s.shot(QStringLiteral("space-moving"));
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, s.at(QPointF(260, 610)));
+    s.settle();
+    s.shot(QStringLiteral("space-moved"));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(ants().contains(QPointF(230, 580)));
+    QVERIFY(ants().contains(QPointF(255, 605)));
+    QVERIFY(!ants().contains(QPointF(120, 560)));   // where the drag began
+    s.keys(QKeySequence(Qt::Key_Escape));
+
+    // Ellipse Select from the Pointer flyout; Shift makes a circle, radius 85.
+    chooseTool(&s.w, QStringLiteral("ellipse-select"));
+    QCOMPARE(s.w.activeTool(), QStringLiteral("ellipse-select"));
+    drag(QPointF(100, 520), QPointF(300, 690), Qt::ShiftModifier);
+    s.shot(QStringLiteral("circle"));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(canvas->pixelSelectionIsSmooth());
+    QVERIFY(ants().contains(QPointF(185, 605)));    // the centre
+    QVERIFY(ants().contains(QPointF(105, 605)));    // just inside the left edge
+    QVERIFY(!ants().contains(QPointF(110, 530)));   // the box's corner, outside the circle
+    QVERIFY(!ants().contains(QPointF(280, 605)));   // past the circle, inside the drag
+
+    // Delete clears inside it, and the edge is anti-aliased: some pixels on
+    // the row through the centre are only partly cleared.
+    s.keys(QKeySequence(Qt::Key_Delete));
+    s.shot(QStringLiteral("circle-deleted"));
+    const QImage image = Doc::pictureBits(s.pub(), *s.pub()->object(banner))
+                             .image.convertToFormat(QImage::Format_ARGB32);
+    QCOMPARE(qAlpha(image.pixel(185, 105)), 0);
+    QCOMPARE(qAlpha(image.pixel(40, 105)), 255);
+    int partial = 0;
+    // Row 50 is 55 above the centre: the edge crosses it at x = 185 - 64.8.
+    for (int x = 110; x < 130; ++x) {
+        const int a = qAlpha(image.pixel(x, 50));
+        partial += a > 0 && a < 255;
+    }
+    QVERIFY2(partial > 0, "no anti-aliased pixel on the ellipse's edge");
+    s.undo();
+    QCOMPARE(qAlpha(Doc::pictureBits(s.pub(), *s.pub()->object(banner)).image.pixel(185, 105)), 255);
+
+    // An ellipse that reaches no picture selects the objects inside it.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    const QString box = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 80));
+    QVERIFY(!box.isEmpty());
+    s.settle();
+    drag(QPointF(60, 60), QPointF(240, 220), Qt::NoModifier);
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(canvas->selection(), QStringList{box});
+}
