@@ -149,6 +149,12 @@ void addTools(Table& t)
       "Drag to draw a line. Shift constrains the angle.",
       {l("b", 3.5, 12.5, 12.5, 3.5), r("af", 2, 11, 3, 3), r("af", 11, 2, 3, 3)});
 
+    // JAN-1064: a round brush, its handle and ferrule, and the paint at its tip.
+    I(t, "tool-brush", "tool", "Brush",
+      "Drag on a picture to paint its pixels. [ and ] change the size.",
+      {l("b", 13.5, 2.5, 9.2, 6.8), p("b", "M9.9 5.4l.7.7-2.4 2.4-.7-.7z"),
+       p("af", "M6.9 8.2c-1.5-.2-2.9.8-3.1 2.4-.2 1.3-.8 2-1.8 2.3 1.8.9 4.4.6 5.5-.8.8-1 .7-2.5-.6-3.9z")});
+
     I(t, "tool-smart-shapes", "tool", "Smart Shapes",
       "Drag to draw. Drag the diamond handles to change the shape.",
       {r("b", 2.5, 2.5, 11, 11, 2.5), handle(5, 2.5), handle(13.5, 11)});

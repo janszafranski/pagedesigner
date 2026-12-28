@@ -2,6 +2,7 @@
 
 #include "doc/Publication.h"
 #include "pic/AiImage.h"
+#include "pic/Brush.h"
 #include "pic/Cutout.h"
 #include "pic/FloodFill.h"
 #include "pic/ImageStore.h"
@@ -76,6 +77,7 @@ private Q_SLOTS:
     void aFloodFillOnTransparencyIgnoresTheColourItHides();
     void anAntiAliasedFloodFillBlendsItsEdge();
     void theMagicWandSelectsAColourAsPhotoCraftsDoes();
+    void theBrushPaintsPixelsAsPhotoCraftsDoes();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -420,6 +422,150 @@ void TestPictures::anAntiAliasedFloodFillBlendsItsEdge()
     ants.scanLine(0)[1] = 255;
     QCOMPARE(Pic::floodFill(masked, QPoint(0, 0), red, 0, true, &ants, true), 2);
     QCOMPARE(masked.pixel(2, 0), qRgb(128, 128, 128));
+}
+
+void TestPictures::theBrushPaintsPixelsAsPhotoCraftsDoes()
+{
+    // JAN-1064: PhotoCraft's Brush and Pencil (`storytold/photocraft` @
+    // `0214f0e`, crates/paint), ported in pic/Brush.cpp.
+
+    // `tip_shape`: a hard tip is solid to 1.2 px inside its edge; a soft one
+    // has no core and a shoulder of 0.664 of the radius; a tiny one keeps a
+    // narrower edge.
+    double core = 0, shoulder = 0;
+    Pic::tipShape(10, 1.0, &core, &shoulder);
+    QCOMPARE(core, 8.8);
+    QCOMPARE(shoulder, 1.2);
+    Pic::tipShape(10, 0.0, &core, &shoulder);
+    QCOMPARE(core, 0.0);
+    QVERIFY(qAbs(shoulder - 6.64) < 1e-9);
+    Pic::tipShape(1, 1.0, &core, &shoulder);
+    QVERIFY(qAbs(core - 0.7) < 1e-9);
+    QVERIFY(qAbs(shoulder - 0.3) < 1e-9);
+
+    // `size_step` and `hardness_step`, the [ ] keys.
+    QCOMPARE(Pic::brushSizeStep(20, true), 25.0);
+    QCOMPARE(Pic::brushSizeStep(20, false), 15.0);
+    QCOMPARE(Pic::brushSizeStep(12.4, true), 15.0);
+    QCOMPARE(Pic::brushSizeStep(300, true), 400.0);
+    QCOMPARE(Pic::brushSizeStep(1, false), 1.0);
+    QCOMPARE(Pic::brushSizeStep(5000, true), 5000.0);
+    QCOMPARE(Pic::brushHardnessStep(1.0, false), 0.75);
+    QCOMPARE(Pic::brushHardnessStep(0.6, true), 0.75);
+    QCOMPARE(Pic::brushHardnessStep(0.6, false), 0.5);
+    QCOMPARE(Pic::brushHardnessStep(0.0, false), 0.0);
+
+    // `grid_center`: an odd size on the pixel's centre, an even one on its
+    // top-left corner.
+    QCOMPARE(Pic::pixelGridCentre(QPointF(10.7, 20.2), 1), QPointF(10.5, 20.5));
+    QCOMPARE(Pic::pixelGridCentre(QPointF(10.7, 20.2), 2), QPointF(10, 20));
+    QCOMPARE(Pic::pixelGridCentre(QPointF(10.7, 20.2), 3), QPointF(10.5, 20.5));
+
+    QImage white(120, 60, QImage::Format_ARGB32);
+    white.fill(Qt::white);
+    const QColor black(0, 0, 0);
+
+    // Spacing: a dab every 10% of the diameter, the first at the press —
+    // 100 px with a 20 px tip is 1 + 50 dabs, however the path is chopped.
+    {
+        Pic::BrushStroke whole(white.size(), Pic::BrushTip{}, black);
+        whole.lineTo(QPointF(10, 30));
+        whole.lineTo(QPointF(110, 30));
+        QCOMPARE(whole.dabs(), 51);
+        Pic::BrushStroke chopped(white.size(), Pic::BrushTip{}, black);
+        for (double x = 10; x <= 110.0001; x += 0.7)
+            chopped.lineTo(QPointF(x, 30));
+        chopped.lineTo(QPointF(110, 30));
+        QCOMPARE(chopped.dabs(), 51);
+        const QImage out = whole.applyTo(white);
+        QCOMPARE(out.pixelColor(60, 30), black);
+        QCOMPARE(out.pixelColor(60, 38), black);       // inside the 10 px radius
+        QCOMPARE(out.pixelColor(60, 45), QColor(Qt::white));
+    }
+
+    // One stroke is one layer: at 50% opacity where it crosses itself is the
+    // same grey as anywhere else on it.
+    {
+        Pic::BrushTip tip;
+        tip.opacity = 0.5;
+        Pic::BrushStroke cross(white.size(), tip, black);
+        cross.lineTo(QPointF(20, 30));
+        cross.lineTo(QPointF(100, 30));
+        cross.lineTo(QPointF(60, 5));
+        cross.lineTo(QPointF(60, 55));
+        const QImage out = cross.applyTo(white);
+        QCOMPARE(out.pixelColor(60, 30), QColor(128, 128, 128));
+        QCOMPARE(out.pixelColor(30, 30), QColor(128, 128, 128));
+    }
+
+    // A soft tip fades past its nominal edge: full in the middle, partly at
+    // the radius, and nothing well outside.
+    {
+        Pic::BrushTip tip;
+        tip.hardness = 0.0;
+        Pic::BrushStroke soft(white.size(), tip, black);
+        soft.lineTo(QPointF(60.5, 30.5));
+        QCOMPARE(soft.coverage(60, 30), 1.0);
+        const double rim = soft.coverage(70, 30);
+        QVERIFY2(rim > 0.05 && rim < 0.2, qPrintable(QString::number(rim)));
+        QCOMPARE(soft.coverage(60 + 30, 30), 0.0);
+    }
+
+    // Pixel: whole pixels, on the grid. A 1 px dab is the one pixel under the
+    // point, a 2 px one the four round the corner, a 3 px one the 3 × 3
+    // square; no pixel is partly painted.
+    {
+        Pic::BrushTip tip;
+        tip.pixel = true;
+        for (const int size : {1, 2, 3}) {
+            tip.size = size;
+            Pic::BrushStroke dot(white.size(), tip, black);
+            dot.lineTo(QPointF(10.7, 20.2));
+            const QImage out = dot.applyTo(white);
+            int painted = 0;
+            for (int y = 0; y < out.height(); ++y)
+                for (int x = 0; x < out.width(); ++x) {
+                    const QColor c = out.pixelColor(x, y);
+                    QVERIFY(c == black || c == QColor(Qt::white));
+                    painted += c == black;
+                }
+            QCOMPARE(painted, size * size);
+            QCOMPARE(out.pixelColor(10, 20), black);
+        }
+        // A one-pixel line is one pixel wide.
+        tip.size = 1;
+        Pic::BrushStroke line(white.size(), tip, black);
+        line.lineTo(QPointF(5.2, 40.6));
+        line.lineTo(QPointF(105.9, 40.6));
+        const QImage out = line.applyTo(white);
+        for (int x = 5; x <= 105; ++x) {
+            QCOMPARE(out.pixelColor(x, 40), black);
+            QCOMPARE(out.pixelColor(x, 39), QColor(Qt::white));
+            QCOMPARE(out.pixelColor(x, 41), QColor(Qt::white));
+        }
+        // Its opacity goes in steps of 1/255.
+        tip.opacity = 0.5;
+        Pic::BrushStroke half(white.size(), tip, black);
+        half.lineTo(QPointF(60.5, 30.5));
+        QCOMPARE(half.applyTo(white).pixelColor(60, 30), QColor(127, 127, 127));
+    }
+
+    // The clip: nothing through a 0, all through a 255.
+    {
+        QImage clip(white.size(), QImage::Format_Grayscale8);
+        clip.fill(0);
+        QPainter(&clip).fillRect(0, 0, 60, 60, Qt::white);
+        Pic::BrushStroke clipped(white.size(), Pic::BrushTip{}, black, &clip);
+        clipped.lineTo(QPointF(10, 30));
+        clipped.lineTo(QPointF(110, 30));
+        const QImage out = clipped.applyTo(white);
+        QCOMPARE(out.pixelColor(50, 30), black);
+        QCOMPARE(out.pixelColor(70, 30), QColor(Qt::white));
+        QVERIFY(clipped.paintsAnything());
+        Pic::BrushStroke outside(white.size(), Pic::BrushTip{}, black, &clip);
+        outside.lineTo(QPointF(100, 30));
+        QVERIFY(!outside.paintsAnything());
+    }
 }
 
 void TestPictures::theMagicWandSelectsAColourAsPhotoCraftsDoes()

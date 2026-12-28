@@ -181,6 +181,8 @@ set(APP_SOURCES
     src/pic/Cutout.h
     src/pic/FloodFill.cpp
     src/pic/FloodFill.h
+    src/pic/Brush.cpp
+    src/pic/Brush.h
     src/pic/ImageStore.cpp
     src/pic/ImageStore.h
     src/pic/JaiRender.cpp
@@ -230,6 +232,7 @@ set(APP_SOURCES
     src/ui/CanvasPictures.cpp
     src/ui/CanvasSelection.cpp
     src/ui/CanvasWand.cpp
+    src/ui/CanvasBrush.cpp
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h

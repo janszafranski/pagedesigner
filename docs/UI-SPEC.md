@@ -465,7 +465,7 @@ member becomes what a plain click activates (x5. 202).
 | 10 | **Square Crop** ▸ | Square Crop · Irregular Crop | `C` |
 | 11 | QR Code | — | `Q` |
 | | `sep` | — | |
-| 12 | **Pencil** ▸ | Pencil · Pen · Straight Line | `N` |
+| 12 | **Pencil** ▸ | Pencil · Pen · Straight Line · Brush | `N` |
 | 13 | **Smart Shapes** ▸ | Rectangle · Ellipse · Triangle · Right Triangle · Diamond · Pentagon · Hexagon · Octagon · Star 5 · Star 6 · Arrow · Double Arrow · Chevron · Cross · Parallelogram · Trapezoid · Heart · Lightning · Speech Bubble · Cloud · Starburst · Seal · Ribbon · Pennant | `S` |
 | | `sep` | — | |
 | 14 | Fill | — | `L` |
@@ -551,8 +551,9 @@ rather than a rest state, and the bar is what says you are in it.
 Resolution order, first match wins:
 
 1. A **modal tool** is active — Zoom, Pan, Guide, Crop, Fill, Transparency,
-   Shadow, Mesh Warp, Connector, Connection Point, Hyperlink, Magic Wand. The
-   tool's own bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31, 9.36).
+   Shadow, Mesh Warp, Connector, Connection Point, Hyperlink, Magic Wand,
+   Brush. The tool's own bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31,
+   9.36–9.37).
 2. A **sub-selection** exists — a caret or range in text, a selected table
    cell, a selected curve node. The Text (§9.12), Table (§9.13) or Curve
    (§9.25) bar shows.
@@ -1427,6 +1428,18 @@ change with the category, which is why zone A's first control is the category.
 | 3 | Contiguous | `tgl` | A | | on | `act-contiguous`; on selects only the connected region under the pointer, off every similar pixel of the picture |
 | 4 | Anti-alias | `tgl` | A | | on | `act-anti-alias`; on takes in the pixels just round the region that are at least half its colour |
 | 5 | Sample Size | `drop` | A | Point Sample, 3 by 3 Average, 5 by 5 Average, 11 by 11 Average, 31 by 31 Average, 51 by 51 Average, 101 by 101 Average | Point Sample | what the click compares against: the pixel, or the average of the square round it |
+
+### 9.37 Brush
+
+`Icons: fill`. Paints a picture's pixels in the foreground colour, PhotoCraft's Brush (JAN-1064): a press on a picture starts a stroke, the drag paints it, and the release puts it on the picture as one undo step. Dabs go down every tenth of the tip's diameter along the pointer's path, and a stroke that crosses itself does not darken. With marching ants on the picture the stroke keeps inside them; otherwise it keeps to what of the picture its frame shows. A ring the size of the tip follows the pointer — with Pixel on, the square of pixels a dab there paints. Shift-click draws a straight line from where the last stroke on that picture ended; Shift-drag holds the stroke level or upright once the pointer has moved 3 screen pixels. `[` and `]` step the size through 1, 2 … 10, 15 … 50, 60 … 100, 125 … 200, 250, 300 and then every 100 px; Shift-`[` and Shift-`]` step the hardness by quarters. On bare page it paints nothing and says to pick a picture. The vector line the Pencil draws is the Pencil's (§9.21).
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Foreground Colour | `swatch` | A | | black | the colour it paints; the Fill tool's own (§9.26) |
+| 2 | Brush Size | `slide` | A | 1 … 5000 px | 20 px | the tip's diameter, in the picture's pixels |
+| 3 | Hardness | `slide` | A | 0 … 100% | 100% | how much of the tip is solid before its edge fades |
+| 4 | Brush Opacity | `slide` | A | 0 … 100% | 100% | the most one stroke covers what is under it |
+| 5 | Pixel | `tgl` | A | | off | `tool-pencil`; the Pencil's tip — every pixel it touches in full, none partly, on the pixel grid, the opacity in steps of 1/255 |
 
 ---
 
@@ -2365,6 +2378,7 @@ Per-tool idle hints:
 | Pencil | Drag to draw freehand. Smoothness controls the curve fit. |
 | Pen | Click for corners, drag for curves. Press 1, 2 or 3 to change segment type. |
 | Straight Line | Drag to draw a line. Shift constrains the angle. |
+| Brush | Drag on a picture to paint its pixels. [ and ] change the size. |
 | Smart Shapes | Drag to draw. Drag the diamond handles to change the shape. |
 | Fill | Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient. |
 | Transparency | Drag across the object to fade it. |

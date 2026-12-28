@@ -931,6 +931,7 @@ void CanvasCursorRow::everyToolHasACursorOfItsOwn()
         {QStringLiteral("rectangle-select"), QStringLiteral("rectangle-select")},
         {QStringLiteral("ellipse-select"), QStringLiteral("ellipse-select")},
         {QStringLiteral("magic-wand"), QStringLiteral("magic-wand")},
+        {QStringLiteral("brush"), QStringLiteral("brush")},
         {QStringLiteral("rotate"), QStringLiteral("rotate")},
         {QStringLiteral("mesh-warp"), QStringLiteral("mesh-warp")},
         {QStringLiteral("picture-frame"), QStringLiteral("picture-frame")},
