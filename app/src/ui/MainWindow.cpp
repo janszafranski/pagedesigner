@@ -2635,7 +2635,7 @@ void MainWindow::buildToolsRail()
         if (!b->isEnabled())
             b->setToolTip(QStringLiteral("%1 — %2").arg(tip, phaseFor(id)));
 
-        connect(b, &QToolButton::clicked, this, [this, id] { setTool(id); });
+        connect(b, &QToolButton::clicked, this, [this, id] { chooseTool(id); });
 
         if (slot.flyout && !slot.members.isEmpty()) {
             // The flyout is a row of icons that opens on hover (JAN-996), and
@@ -2656,7 +2656,7 @@ void MainWindow::buildToolsRail()
             }
             auto *row = new ToolFlyout(b, items, this);
             connect(row, &ToolFlyout::chosen, this, [this](const QString &member) {
-                setTool(member);
+                chooseTool(member);
             });
             connect(b, &QToolButton::clicked, row, &ToolFlyout::dismiss);
             m_toolFlyouts.append(row);
@@ -2666,7 +2666,7 @@ void MainWindow::buildToolsRail()
             auto *shortcut = new QAction(this);
             shortcut->setShortcut(QKeySequence(slot.key));
             shortcut->setEnabled(b->isEnabled());
-            connect(shortcut, &QAction::triggered, this, [this, id] { setTool(id); });
+            connect(shortcut, &QAction::triggered, this, [this, id] { chooseTool(id); });
             addAction(shortcut);
         }
 
@@ -2703,6 +2703,9 @@ void MainWindow::setTool(const QString &id)
     }
 
     if (m_canvas) {
+        // Armed by chooseTool() for the Picture tool, and by nothing else: any
+        // other tool must not put that photograph into the frame it draws.
+        m_canvas->setPendingPicture(QString());
         if (!shapeId.isEmpty())
             m_canvas->setShapeId(shapeId);
         if (!frameShape.isEmpty())
@@ -2720,6 +2723,28 @@ void MainWindow::setTool(const QString &id)
     refreshStatusBar();
     const QString hint = UiSpec::toolHint(id);
     showHint(hint.isEmpty() && slot ? UiSpec::toolHint(slot->id) : hint);
+}
+
+void MainWindow::chooseTool(const QString &id)
+{
+    setTool(id);
+    // The Picture tool asks for the file first and then places it, as X9's
+    // does (Insert ▸ Picture ▸ From File, then the placement cursor). Without
+    // a file it would only draw the empty frame the Picture Frame tool is
+    // for, so cancelling goes back to the Pointer (JAN-1051). It is here and
+    // not in setTool() because a dialog belongs to a person choosing the
+    // tool, not to the code that sets one.
+    if (id != QLatin1String("picture") || !m_canvas)
+        return;
+    QSize pixels;
+    const QString path = choosePictureFile(&pixels);
+    if (path.isEmpty()) {
+        setTool(QStringLiteral("pointer"));
+        return;
+    }
+    m_canvas->setPendingPicture(path);
+    showHint(QStringLiteral("Drag to place %1 at a size, or click to place it at full size.")
+                 .arg(QFileInfo(path).fileName()));
 }
 
 // -------------------------------------------------------------- studio dock
@@ -6653,25 +6678,14 @@ void MainWindow::placePdf()
                       Units::format(o.box.height(), m_publication->unit())));
 }
 
-void MainWindow::insertPicture()
+QString MainWindow::choosePictureFile(QSize *pixels)
 {
-    if (!m_publication || !m_undo)
-        return;
     const QString path = QFileDialog::getOpenFileName(
         this, QStringLiteral("Insert a Picture"),
         Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::openFilter());
     if (path.isEmpty())
-        return;
-
-    // Either a new picture or a replacement for the selected frame's: §9.17's
-    // Replace Picture and Insert ▸ Picture ▸ From File are the same operation
-    // with and without a frame to put it in, which is also why §9.16's Insert
-    // Picture button comes here.
-    const QString frame = pictureTarget();
-
-    QSize pixels;
-    QSizeF natural;
-    if (!Pic::probe(path, &pixels, &natural)) {
+        return QString();
+    if (!Pic::probe(path, pixels, nullptr)) {
         const Pic::Format *format = Pic::formatFor(path);
         QMessageBox::warning(
             this, QStringLiteral("just a... PAGEdesigner"),
@@ -6681,8 +6695,25 @@ void MainWindow::insertPicture()
                       .arg(QFileInfo(path).fileName(), format->name, format->how)
                 : QStringLiteral("%1 could not be read as a picture.")
                       .arg(QFileInfo(path).fileName()));
-        return;
+        return QString();
     }
+    return path;
+}
+
+void MainWindow::insertPicture()
+{
+    if (!m_publication || !m_undo)
+        return;
+    QSize pixels;
+    const QString path = choosePictureFile(&pixels);
+    if (path.isEmpty())
+        return;
+
+    // Either a new picture or a replacement for the selected frame's: §9.17's
+    // Replace Picture and Insert ▸ Picture ▸ From File are the same operation
+    // with and without a frame to put it in, which is also why §9.16's Insert
+    // Picture button comes here.
+    const QString frame = pictureTarget();
 
     QString error;
     QString id;
@@ -6691,16 +6722,9 @@ void MainWindow::insertPicture()
         if (m_publication->setPictureSource(frame, path, false, &error))
             id = frame;
     } else {
-        // Placed at 300 dpi, the resolution a press wants, and shrunk to the
-        // margins if that makes it bigger than the page.
-        QSizeF box(pixels.width() * 72.0 / 300.0, pixels.height() * 72.0 / 300.0);
         const QRectF margins = m_publication->setup().marginRect();
-        if (box.width() > margins.width() || box.height() > margins.height()) {
-            const double fit =
-                qMin(margins.width() / box.width(), margins.height() / box.height());
-            box *= fit;
-        }
-        id = m_publication->placePicture(QRectF(margins.topLeft(), box), path, false, &error);
+        id = m_publication->placePicture(
+            QRectF(margins.topLeft(), m_canvas->placedPictureSize(pixels)), path, false, &error);
     }
     if (id.isEmpty()) {
         m_undo->abandon();

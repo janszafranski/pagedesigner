@@ -2,6 +2,7 @@
 
 #include "../Tokens.h"
 #include "Render.h"
+#include "../pic/ImageStore.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -43,6 +44,17 @@ bool isCropTool(const QString &tool)
 void CanvasView::setPendingPicture(const QString &path)
 {
     m_pendingPicture = path;
+}
+
+QSizeF CanvasView::placedPictureSize(const QSize &pixels) const
+{
+    QSizeF box(pixels.width() * 72.0 / 300.0, pixels.height() * 72.0 / 300.0);
+    if (!m_publication || box.isEmpty())
+        return box;
+    const QRectF margins = m_publication->setup().marginRect();
+    if (box.width() > margins.width() || box.height() > margins.height())
+        box *= qMin(margins.width() / box.width(), margins.height() / box.height());
+    return box;
 }
 
 void CanvasView::setFrameShape(const QString &shapeId)

@@ -942,6 +942,10 @@ void JanStoriesRow::eachToolsKeyPicksIt()
     // way Pinta's, Krita's and Inkscape's tools all have one.
     StoryWindow s(QStringLiteral("tool-keys"));
     QStringList wrong;
+    // I is the Picture tool, which asks for its picture first (JAN-1051).
+    QStringList seen;
+    int files = 0;
+    QTimer *answerer = s.answerDialogs({testPicture(QStringLiteral("keys.png"))}, &seen, &files);
     for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
         if (slot.key.isEmpty())
             continue;
@@ -951,6 +955,7 @@ void JanStoriesRow::eachToolsKeyPicksIt()
             wrong << QStringLiteral("%1 -> %2 (wanted %3)").arg(slot.key, s.w.activeTool(), slot.id);
         s.keys(QKeySequence(Qt::Key_Escape));
     }
+    StoryWindow::finishDialogs(answerer);
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("; "))));
 }
 
@@ -1027,7 +1032,6 @@ void JanStoriesRow::pictureToolPlacesAPictureFromFile()
     const PageObject *o = onlyObject(s.pub());
     QVERIFY2(o, qPrintable(seen.join(QStringLiteral(" -> "))));
     QCOMPARE(o->type, ObjectType::Picture);
-    QEXPECT_FAIL("", "JAN-1051: the Picture tool is never armed and draws an empty frame", Abort);
     QVERIFY2(isReddish(s.pixel(o->box.topLeft() + QPointF(10, 10))),
              qPrintable(describe(s.pixel(o->box.topLeft() + QPointF(10, 10)))));
     const QString file = m_dir.filePath(QStringLiteral("picture.pagc"));

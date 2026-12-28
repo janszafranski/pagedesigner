@@ -181,6 +181,11 @@ public:
      *  the gesture belongs to the canvas, so this is where they meet. */
     QString pendingPicture() const { return m_pendingPicture; }
     void setPendingPicture(const QString &path);
+    /** The size a picture @a pixels big is placed at when nobody drags one:
+     *  300 dpi, the resolution a press wants, shrunk to the margins if that
+     *  is bigger than the page. Insert ▸ Picture ▸ From File and a click with
+     *  the Picture tool both use it, so "full size" means one thing. */
+    QSizeF placedPictureSize(const QSize &pixels) const;
     /** Whether the picture the tool places is embedded or linked. */
     void setPendingPictureEmbedded(bool embed) { m_pendingEmbed = embed; }
     /** Which of §9.16's fourteen frame shapes the Picture Frame tool draws.

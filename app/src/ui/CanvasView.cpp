@@ -2,6 +2,7 @@
 
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "../pic/ImageStore.h"
 #include "Render.h"
 #include "SizingReadout.h"
 #include "TextEditor.h"
@@ -2361,9 +2362,15 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         if (!m_dragMoved || box.width() < 2 || box.height() < 2) {
             // A click rather than a drag gets a default-sized object there,
             // which is how PagePlus's text and shape tools behave.
-            const QSizeF fallback = m_tool == QLatin1String("artistic-text")
+            QSizeF fallback = m_tool == QLatin1String("artistic-text")
                 ? QSizeF(180, 40)
                 : QSizeF(200, 120);
+            // The Picture tool's click places the armed picture at full size,
+            // as its hint says and as X9's placement cursor does.
+            QSize pixels;
+            if (m_tool == QLatin1String("picture") && !m_pendingPicture.isEmpty()
+                && Pic::probe(m_pendingPicture, &pixels, nullptr) && !pixels.isEmpty())
+                fallback = placedPictureSize(pixels);
             box = QRectF(m_dragStartPage, fallback);
         }
         // The Table, Chart and Calendar tools are made by the publication

@@ -465,9 +465,19 @@ void WindowToolsRailRow::everyButtonWithAMenuOpensItOnOneClick()
         }
     };
     sweep(QStringLiteral("the opening window"));
+    // The Picture tool asks for its picture before it is the tool (JAN-1051).
+    const QString picture = testPicture(QStringLiteral("rail.png"));
     for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
         if (slot.separator || !railButton(&w, slot.id)->isEnabled())
             continue;
+        if (slot.id == QLatin1String("picture")) {
+            QTimer::singleShot(0, &w, [&] {
+                auto *chooser = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                QVERIFY(chooser);
+                chooser->selectFile(picture);
+                QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+            });
+        }
         chooseTool(&w, slot.id);
         QApplication::processEvents();
         sweep(slot.id);

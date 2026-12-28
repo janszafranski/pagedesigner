@@ -116,9 +116,10 @@ private Q_SLOTS:
     void theToolsRailOffersThePictureTools();
     void theContextToolbarSwapsToThePictureBars();
     void autoLevelsAndAutoContrastSetTheLevelsFilterFromThePicture();
+    void thePictureToolAsksForAPictureAndPlacesIt();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PictureToolRow, "pictures/PictureToolRow", 1310, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureToolRow, "pictures/PictureToolRow", 1310, 4);
 
 void PictureToolRow::theToolsRailOffersThePictureTools()
 {
@@ -151,6 +152,85 @@ void PictureToolRow::theToolsRailOffersThePictureTools()
     QCOMPARE(w.canvas()->tool(), QStringLiteral("irregular-crop"));
     chooseTool(&w, QStringLiteral("square-crop"));
     QCOMPARE(w.canvas()->tool(), QStringLiteral("square-crop"));
+}
+
+void PictureToolRow::thePictureToolAsksForAPictureAndPlacesIt()
+{
+    // JAN-1051: choosing the Picture tool opened nothing, so a drag drew the
+    // same empty frame the Picture Frame tool draws. X9's asks for the file
+    // first and then places it where it is dragged, or at full size on a click.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    w.canvas()->zoomActualSize();
+    const QString path = testPicture(QStringLiteral("tool.png"), 400, 200);
+    QVERIFY(!path.isEmpty());
+
+    // Answers the next file chooser with @a file, or cancels it when empty.
+    int asked = 0;
+    const auto answerWith = [&](const QString &file) {
+        QTimer::singleShot(0, &w, [&, file] {
+            auto *chooser = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            QVERIFY(chooser);
+            ++asked;
+            if (file.isEmpty()) {
+                chooser->reject();
+                return;
+            }
+            chooser->selectFile(file);
+            QVERIFY(QMetaObject::invokeMethod(chooser, "accept"));
+        });
+    };
+
+    // Cancelled: nothing to place, so it is back on the Pointer rather than
+    // being a second Picture Frame tool.
+    answerWith(QString());
+    railButton(&w, QStringLiteral("picture"))->click();
+    QCOMPARE(asked, 1);
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    QVERIFY(w.canvas()->pendingPicture().isEmpty());
+
+    // Chosen, then dragged: the picture, at the dragged size, as one step.
+    answerWith(path);
+    chooseTool(&w, QStringLiteral("picture"));
+    QCOMPARE(asked, 2);
+    QCOMPARE(w.canvas()->pendingPicture(), path);
+    dragOnCanvas(w.canvas(), QPointF(80, 80), QPointF(280, 230));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->objects().size(), 1);
+    const PageObject dragged = w.publication()->objects().first();
+    QCOMPARE(dragged.type, ObjectType::Picture);
+    QVERIFY(!dragged.isEmptyPictureFrame());
+    QCOMPARE(dragged.picture.pixelWidth, 400);
+    QVERIFY(qAbs(dragged.box.width() - 200) < 2 && qAbs(dragged.box.height() - 150) < 2);
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Place Picture"));
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    QVERIFY(w.canvas()->pendingPicture().isEmpty());
+
+    // Chosen, then clicked: full size, which is Insert ▸ Picture ▸ From
+    // File's 300 dpi — 400 × 200 pixels is 96 × 48 points.
+    answerWith(path);
+    chooseTool(&w, QStringLiteral("picture"));
+    dragOnCanvas(w.canvas(), QPointF(320, 300), QPointF(320, 300));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->objects().size(), 2);
+    const PageObject clicked = w.publication()->objects().last();
+    QVERIFY(!clicked.isEmptyPictureFrame());
+    QVERIFY2(qAbs(clicked.box.width() - 96) < 0.5 && qAbs(clicked.box.height() - 48) < 0.5,
+             qPrintable(QStringLiteral("%1 x %2").arg(clicked.box.width()).arg(clicked.box.height())));
+
+    // Armed and then left for another tool: the Picture Frame tool draws its
+    // empty frame, not the photograph the Picture tool was holding.
+    answerWith(path);
+    chooseTool(&w, QStringLiteral("picture"));
+    chooseTool(&w, QStringLiteral("picture-frame"));
+    QVERIFY(w.canvas()->pendingPicture().isEmpty());
+    dragOnCanvas(w.canvas(), QPointF(80, 400), QPointF(200, 480));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->objects().size(), 3);
+    QVERIFY(w.publication()->objects().last().isEmptyPictureFrame());
 }
 
 void PictureToolRow::theContextToolbarSwapsToThePictureBars()

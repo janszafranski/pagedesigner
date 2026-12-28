@@ -119,6 +119,9 @@ public:
     /** Choose a tool by its id in the Tools rail. The rail buttons and the
      *  keyboard shortcuts both go through this, and so do the tests. */
     void setTool(const QString &id);
+    /** setTool() as a person does it, from the rail, a flyout or the tool's
+     *  key: the Picture tool asks for its picture first (JAN-1051). */
+    void chooseTool(const QString &id);
     QString activeTool() const { return m_tool; }
 
     bool save();
@@ -830,6 +833,9 @@ private:
     void importPagePlus();
     void placePdf();
     void insertPicture();
+    /** Ask for a picture file and check it can be read, saying why not if it
+     *  cannot. Empty when cancelled or unreadable; @a pixels is its size. */
+    QString choosePictureFile(QSize *pixels);
     void publicationSetupDialog();
     void addRecent(const QString &path);
     void rebuildRecentMenu();
