@@ -1455,11 +1455,12 @@ void TestModel::aConnectorFollowsTheShapesItJoins()
     QVERIFY(!doc->object(id)->connectorRoute.isEmpty());
 
     // Move B. The connector follows, with nothing to maintain: its box and its
-    // route are derived from the two shapes.
+    // route are derived from the two shapes, and moving B re-derives them, so
+    // a sync afterwards finds nothing left to do (JAN-1052).
     PageObject moved = *doc->object(bId);
     moved.box.translate(120, 60);
     doc->updateObject(moved);
-    QVERIFY(doc->syncConnectors() >= 1);
+    QCOMPARE(doc->syncConnectors(), 0);
     QVERIFY(doc->object(id)->box != boxBefore);
     const QPainterPath after = doc->connectorPath(id);
     QCOMPARE(after.currentPosition().x(), 420.0);
