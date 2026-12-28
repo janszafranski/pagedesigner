@@ -483,8 +483,13 @@ void PictureCropRow::theSquareCropToolCropsTheFrameAndThenTheContent()
     QCOMPARE(qRound(cropped->box.width()), 340);
     const QRectF contentAfter =
         cropped->contentRect(Doc::pictureNaturalSize(w.publication(), *cropped));
-    QVERIFY2(qAbs(contentAfter.left() - contentBefore.left()) < 1.5,
-             "Crop Frame has to leave the picture where it was on the page");
+    // All four edges, not only the left: a frame that re-fits its picture
+    // keeps the left edge and squeezes the rest (JAN-1049).
+    QVERIFY2(qAbs(contentAfter.left() - contentBefore.left()) < 1.5
+                 && qAbs(contentAfter.top() - contentBefore.top()) < 1.5
+                 && qAbs(contentAfter.width() - contentBefore.width()) < 1.5
+                 && qAbs(contentAfter.height() - contentBefore.height()) < 1.5,
+             "Crop Frame has to leave the picture where it was on the page, the size it was");
     QCOMPARE(qRound(w.canvas()->cropAmount(Qt::LeftEdge)), 60);
     QVERIFY(w.undoStack()->count() >= 1);
 

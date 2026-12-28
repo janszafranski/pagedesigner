@@ -449,6 +449,7 @@ bool CanvasView::picturePress(QMouseEvent *event, const QPointF &page)
             m_handle = handle;
             m_cropStart = object->picture;
             m_cropStartBox = object->box.normalized();
+            m_cropStartClip = object->clip;
             m_dragMoved = false;
             return true;
         }
@@ -578,15 +579,22 @@ bool CanvasView::pictureMove(QMouseEvent *event, const QPointF &page)
         if (box.width() < 4 || box.height() < 4)
             break;
         edited.box = box;
-        edited.picture = m_cropStart;
-        // The content stayed where it was on the page, so the pan has to move
-        // by however far the frame's top left did.
-        edited.picture.pan = m_cropStart.pan + (m_cropStartBox.topLeft() - box.topLeft());
-        // Scaling the geometry would scale the pan again, so the crop outline
-        // is scaled on its own.
-        if (!edited.clip.isEmpty() && !m_cropStartBox.size().isEmpty())
-            edited.clip.scale(box.width() / m_cropStartBox.width(),
-                              box.height() / m_cropStartBox.height());
+        // The content stays where it was on the page and the size it was. The
+        // fit and the alignment both follow the frame, so moving the pan by
+        // however far the top left went is not enough: a narrower frame would
+        // re-fit and re-centre the picture (JAN-1049).
+        {
+            const QRectF startFrame(QPointF(0, 0), m_cropStartBox.size());
+            const QRectF content = Pic::contentRect(startFrame, natural, m_cropStart)
+                                       .translated(m_cropStartBox.topLeft() - box.topLeft());
+            edited.picture = Pic::keepContent(QRectF(QPointF(0, 0), box.size()), natural,
+                                              m_cropStart, content);
+        }
+        // A crop outline is drawn on the picture, so it stays with the pixels:
+        // it is in the frame's coordinates, and the frame's top left moved.
+        edited.clip = m_cropStartClip;
+        if (!edited.clip.isEmpty())
+            edited.clip.translate(m_cropStartBox.topLeft() - box.topLeft());
         setFeedback(QStringLiteral("%1 × %2")
                         .arg(Units::format(box.width(), m_publication->unit(), false),
                              Units::format(box.height(), m_publication->unit())));

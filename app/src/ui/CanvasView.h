@@ -1092,9 +1092,11 @@ private:
     /** The crop node under the pointer, and the outline being dragged. */
     int m_cropNode = -1;
     Doc::Curve m_cropNodes;
-    /** The picture's settings and box when a crop or pan drag started. */
+    /** The picture's settings, box and crop outline when a crop or pan drag
+     *  started. */
     Pic::Settings m_cropStart;
     QRectF m_cropStartBox;
+    Doc::Curve m_cropStartClip;
 
     // --- `P6`: the Fill, Transparency and Shadow tools (parity H) --------
     // The implementation of this section is in CanvasColour.cpp. It is the

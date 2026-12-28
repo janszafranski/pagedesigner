@@ -185,4 +185,12 @@ double effectiveDpi(const QRectF &frame, const QSizeF &natural, const Settings &
  *  show frame where picture ought to be. Returns the clamped pan. */
 QPointF clampPan(const QRectF &frame, const QSizeF &natural, const Settings &settings);
 
+/** @a settings with the zoom and pan changed so that, in @a frame, the
+ *  content lands exactly on @a content (in the same coordinates as @a frame).
+ *  Square Crop's Crop Frame mode: the frame closes in and the pixels stay the
+ *  size they were and where they were, so what the edge passed is hidden
+ *  rather than squeezed in (`X9` p. 80, JAN-1049). */
+Settings keepContent(const QRectF &frame, const QSizeF &natural, const Settings &settings,
+                     const QRectF &content);
+
 } // namespace Pic
