@@ -371,9 +371,10 @@ private Q_SLOTS:
     void qrCodeToolPlacesACode();
     void insertPictureFromFileMenu();
     void lassoOverThePictureLeavesAFreehandArea();
+    void fillOnAPictureHasASmoothEdgeAndFillsTransparency();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 37);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 38);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -1215,6 +1216,122 @@ void JanStoriesRow::lassoOverThePictureLeavesAFreehandArea()
     s.keys(QKeySequence(Qt::Key_Escape));
     s.shot(QStringLiteral("cleared"));
     QVERIFY(!canvas->hasPixelSelection());
+}
+
+void JanStoriesRow::fillOnAPictureHasASmoothEdgeAndFillsTransparency()
+{
+    // Story (JAN-1058): "I fill round a drawing in a picture and the new
+    // colour has a smooth edge against the line, not a jagged one. I click
+    // the see-through part and all of it fills, not just a patch." The rules
+    // are PhotoCraft's paint bucket (algo selection.rs fringe_coverage and
+    // MatchRule::Bucket, paint.rs bucket_find and rim_ring).
+    StoryWindow s(QStringLiteral("fill-antialias"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // 200×100 pixels at one point each. The left half is white round an
+    // anti-aliased black disc; the right half is transparent, hiding red in
+    // its first 50 columns and blue in its last 50, as an erased picture does.
+    QImage drawn(200, 100, QImage::Format_ARGB32);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 200; ++x)
+            drawn.setPixel(x, y, x < 100 ? qRgb(255, 255, 255)
+                                 : x < 150 ? qRgba(255, 0, 0, 0)
+                                           : qRgba(0, 0, 255, 0));
+    {
+        QPainter p(&drawn);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::black);
+        p.drawEllipse(QPointF(50, 50), 30.5, 30.5);
+    }
+    const QString path = m_dir.filePath(QStringLiteral("drawing.png"));
+    QVERIFY(drawn.save(path));
+    const QString id = scene.picture(path, QRectF(50, 50, 200, 100));
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    const auto bits = [&] { return Doc::pictureBits(s.pub(), *s.pub()->object(id)).image; };
+    const QImage before = bits().convertToFormat(QImage::Format_ARGB32);
+    // The disc's soft edge: grey pixels touching the white, light enough
+    // (above 39) for the fringe to reach.
+    QVector<QPoint> edge;
+    for (int y = 1; y < 99; ++y)
+        for (int x = 1; x < 99; ++x) {
+            const QRgb c = before.pixel(x, y);
+            if (qRed(c) <= 39 || qRed(c) >= 255)
+                continue;
+            bool touchesWhite = false;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    touchesWhite = touchesWhite || before.pixel(x + dx, y + dy) == qRgb(255, 255, 255);
+            if (touchesWhite)
+                edge.append(QPoint(x, y));
+        }
+    QVERIFY2(edge.size() > 20, qPrintable(QString::number(edge.size())));
+
+    chooseTool(&s.w, QStringLiteral("fill"));
+    auto *antiAlias = s.w.findChild<QToolButton *>(QStringLiteral("context:Anti-alias"));
+    QVERIFY(antiAlias);
+    QVERIFY(antiAlias->isCheckable() && antiAlias->isChecked()); // on by default
+    QVERIFY(s.canvas()->fillAntiAlias());
+    s.canvas()->setFillForeground(Ink::Colour::fromQColor(QColor(0, 200, 0)));
+    s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"))->setValue(0);
+    s.shot(QStringLiteral("before"));
+
+    // Fill the white: every grey edge pixel is blended toward the green, the
+    // disc's black middle is not touched.
+    s.click(QPointF(55, 55));
+    s.shot(QStringLiteral("smooth"));
+    QImage after = bits().convertToFormat(QImage::Format_ARGB32);
+    QCOMPARE(after.pixelColor(5, 5), QColor(0, 200, 0));
+    QCOMPARE(after.pixel(50, 50), qRgb(0, 0, 0));
+    int blended = 0;
+    for (const QPoint &pt : edge) {
+        const QRgb was = before.pixel(pt);
+        const QRgb now = after.pixel(pt);
+        if (now != was && qGreen(now) > qRed(now) && now != qRgb(0, 200, 0))
+            ++blended;
+    }
+    QCOMPARE(blended, edge.size());
+    s.undo();
+    QVERIFY(bits().convertToFormat(QImage::Format_ARGB32) == before);
+
+    // With Anti-alias off the same click leaves the old stair-step.
+    antiAlias->click();
+    QVERIFY(!s.canvas()->fillAntiAlias());
+    s.click(QPointF(55, 55));
+    s.shot(QStringLiteral("jagged"));
+    after = bits().convertToFormat(QImage::Format_ARGB32);
+    for (const QPoint &pt : edge)
+        QCOMPARE(after.pixel(pt), before.pixel(pt));
+    s.undo();
+    antiAlias->click();
+    QVERIFY(s.canvas()->fillAntiAlias());
+
+    // The hidden colours are really there to trip over.
+    QCOMPARE(before.pixel(120, 50), qRgba(255, 0, 0, 0));
+    QCOMPARE(before.pixel(175, 50), qRgba(0, 0, 255, 0));
+
+    // Not selected, the picture's transparency is a window onto the page
+    // under it, and a click there is not the picture's.
+    s.canvas()->setSelection({});
+    QCOMPARE(s.canvas()->fillTargetAt(QPointF(50 + 120, 50 + 50)).part,
+             CanvasView::FillTarget::Part::Page);
+
+    // Selected — the picture being worked on, as the earlier click made it —
+    // a click on the transparent half fills all of it, across the line where
+    // the hidden red turns to hidden blue; the white beside it stays white.
+    s.canvas()->setSelection({id});
+    QCOMPARE(s.canvas()->fillTargetAt(QPointF(50 + 120, 50 + 50)).part,
+             CanvasView::FillTarget::Part::Picture);
+    s.click(QPointF(50 + 120, 50 + 50));
+    s.shot(QStringLiteral("transparent"));
+    after = bits().convertToFormat(QImage::Format_ARGB32);
+    QCOMPARE(after.pixelColor(120, 50), QColor(0, 200, 0));
+    QCOMPARE(after.pixelColor(175, 50), QColor(0, 200, 0));
+    QCOMPARE(after.pixelColor(199, 99), QColor(0, 200, 0));
+    QCOMPARE(after.pixel(99, 50), qRgb(255, 255, 255));
+    s.undo();
+    QVERIFY(bits().convertToFormat(QImage::Format_ARGB32) == before);
 }
 
 #include "stories.moc"

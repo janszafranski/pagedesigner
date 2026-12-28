@@ -24,6 +24,22 @@
 //     diagonal line is a wall, which is what a person drawing an outline means.
 //   - **Contiguous off is Pinta's "global" mode**: every matching pixel in the
 //     picture, connected or not.
+//
+// Two rules are PhotoCraft's (JAN-1058), ported from `storytold/photocraft` @
+// `0214f0e`, MIT (see docs/THIRD-PARTY.md, *Ported code*):
+//
+//   - **Transparency is one region.** Two fully transparent pixels always
+//     match, whatever colour they hide, as `MatchRule::Bucket` in
+//     `crates/algo/src/selection.rs` has it: a picture cut out by an eraser or
+//     a cutout keeps the old colours under alpha 0, and a fill clicked there
+//     must not stop at a line nobody can see.
+//   - **Anti-alias softens the edge** (`fringe_coverage` and
+//     `region_levels_by_rule` there, `bucket_find`, `rim_ring` and
+//     `fill_region` in `crates/algo/src/paint.rs`): the region itself fills in
+//     full, and each pixel just outside it, diagonals included, takes the
+//     paint partly — by how far its colour is past the tolerance, so the grey
+//     of an anti-aliased outline blends with the new colour rather than
+//     leaving a stair-stepped ring of the old one.
 namespace Pic {
 
 /** Recolour, in @a image, the pixels that match the colour at @a seed within
@@ -33,9 +49,13 @@ namespace Pic {
  *
  *  @a mask, when given, is a selection the size of @a image (JAN-1047): a
  *  pixel whose mask value is under 128 is outside it and is a wall, so the
- *  fill stops at the selection's edge as Pinta's does at its marching ants. */
+ *  fill stops at the selection's edge as Pinta's does at its marching ants.
+ *
+ *  With @a antiAlias, the pixels 8-adjacent to the region (and inside the
+ *  mask) are blended with @a colour at a partial coverage — see the header
+ *  comment; without it, nothing outside the region changes. */
 int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double tolerancePercent,
-              bool contiguous, const QImage *mask = nullptr);
+              bool contiguous, const QImage *mask = nullptr, bool antiAlias = false);
 
 /** True when @a a and @a b match within @a tolerancePercent, by the rule
  *  floodFill() uses. Exposed so that a vector object's colours can be matched

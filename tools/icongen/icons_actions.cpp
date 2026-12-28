@@ -203,6 +203,10 @@ void addActions(Table& t)
       "Fill only the region the click is in, not every matching colour.",
       {frame("b"), r("af", 3.5, 3.5, 4, 9), l("b", 9.5, 2.5, 9.5, 13.5)});
 
+    A(t, "act-anti-alias", "Anti-alias",
+      "Soften the edge of a fill, so it does not leave a stair-stepped ring.",
+      {frame("b"), p("af", "M3.5 12.5 12.5 3.5v9z"), l("a", 3.5, 12.5, 12.5, 3.5)});
+
     A(t, "act-include-page", "Include Page",
       "Align and distribute against the page edges, not the end objects.",
       {frame("b"), r("af", 3.5, 6.5, 3, 3), r("af", 9.5, 6.5, 3, 3)});

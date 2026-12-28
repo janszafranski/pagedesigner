@@ -908,6 +908,15 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
                     [this](bool on) { m_canvas->setFillContiguous(on); });
             return true;
         }
+        if (label == QLatin1String("Anti-alias")) {
+            if (!button)
+                return false;
+            button->setCheckable(true);
+            button->setChecked(m_canvas->fillAntiAlias());
+            connect(button, &QToolButton::toggled, this,
+                    [this](bool on) { m_canvas->setFillAntiAlias(on); });
+            return true;
+        }
         if (label == QLatin1String("Fill Type")) {
             if (!combo)
                 return false;

@@ -129,7 +129,49 @@ licence to add any other Serif content: §2.3 still holds for every item in it.
 
 ---
 
-## 3. The rule, restated
+## 3. Ported code
+
+Code that was read and carried across function by function, rather than only
+studied. Each ported function names its source file and function in a comment
+beside it, and the pull request that brought it in cites them too.
+
+### 3.1 PhotoCraft — MIT
+
+PhotoCraft, Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors,
+MIT. Upstream: `storytold/photocraft` at commit `0214f0e` (dual MIT OR
+Apache-2.0; taken here under MIT).
+
+| Here | From PhotoCraft | Card |
+| --- | --- | --- |
+| `app/src/pic/FloodFill.cpp` — the transparent-pixels rule in `distance`, `fringeCoverage`, `blendOver` and the fringe pass of `floodFill` | `crates/algo/src/selection.rs`: `region_levels_by_rule` (`MatchRule::Bucket`), `fringe_coverage`, `FRINGE_LEVELS`, `touches_region`; `crates/algo/src/paint.rs`: `bucket_find`, `rim_ring`, `fill_region` | JAN-1058 |
+
+```text
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## 4. The rule, restated
 
 If a change would add a dependency, it goes in the table above with its licence
 **in the same commit**. If the licence is not MIT, BSD, Apache-2.0, ISC, zlib

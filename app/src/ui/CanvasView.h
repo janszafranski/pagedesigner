@@ -1139,6 +1139,11 @@ public:
     void setFillTolerance(double percent) { m_fillTolerance = qBound(0.0, percent, 100.0); }
     bool fillContiguous() const { return m_fillContiguous; }
     void setFillContiguous(bool on) { m_fillContiguous = on; }
+    /** Whether a fill of a picture's pixels blends the pixels just outside
+     *  the region partly, so its edge is smooth, not stair-stepped (§9.26,
+     *  JAN-1058). */
+    bool fillAntiAlias() const { return m_fillAntiAlias; }
+    void setFillAntiAlias(bool on) { m_fillAntiAlias = on; }
 
     /** What a click with the Fill tool at @a page would recolour (JAN-1046):
      *  the topmost object that puts ink under the pointer, and which part of
@@ -1212,6 +1217,7 @@ private:
     Ink::Colour m_fillBackground = Ink::Colour::cmykPercent(0, 0, 0, 0);
     double m_fillTolerance = 25.0;
     bool m_fillContiguous = true;
+    bool m_fillAntiAlias = true;
 
     /** True while the Fill or the Transparency tool is the active one — both
      *  edit the same kind of path, which is why they are one code path. */
