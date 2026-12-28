@@ -204,8 +204,9 @@ public:
      *  the caller holds a "formatting for the next character typed" itself,
      *  because this class has no caret. */
     void applyCharFormat(const Range &range, const CharFormat &format);
-    /** Clear local character formatting over @a range, back to what the styles
-     *  say — Format ▸ Clear Formatting. */
+    /** Clear local character formatting *and the character style* over
+     *  @a range, back to what the paragraph style says — Format ▸ Clear
+     *  Formatting. Anchors, note marks and index entries survive. */
     void clearCharFormat(const Range &range);
     /** Set every field @a format sets on each paragraph @a range touches. */
     void applyParaFormat(const Range &range, const ParaFormat &format);

@@ -2278,16 +2278,19 @@ void TextStylesPanelReachRow::theCurrentFormatReadoutNamesBothStylesAndWhatIsOve
     // included, so this is "Strip the text back to Normal" as the Format menu's
     // own hint says and as the panel's button now says too.
     //
-    // It is **not** what `TextStyles.h`'s resolution order says — that reads
-    // "Clear Formatting empties 3 and 5 and leaves the styles alone", and the
-    // run's character style chain is layer 4. One of the comment and the code is
-    // wrong and it is older than this card, so what the panel does is held to
-    // what the Format menu has always done rather than quietly changed under a
-    // card about a missing widget. Raised separately.
+    // That is the guide's definition: Clear Formatting "reverts the text to
+    // Normal style", Reapply Style to "its current name style" (X5 p. 138).
+    // `TextStyles.h` used to say it "leaves the styles alone"; JAN-975 kept the
+    // behaviour and corrected the header, so this case now holds both to it.
     text->clearFormatting();
     QApplication::processEvents();
     QTRY_COMPARE(readout->text(), QStringLiteral("Body"));
-    QCOMPARE(w.publication()->story(storyId)->paragraphs.at(0).style, QStringLiteral("Body"));
+    const Text::Paragraph &cleared = w.publication()->story(storyId)->paragraphs.at(0);
+    QCOMPARE(cleared.style, QStringLiteral("Body"));
+    for (const Text::Run &run : cleared.runs) {
+        QVERIFY(!run.format.charStyle);
+        QVERIFY(!run.format.italic);
+    }
 }
 
 void TextStylesPanelReachRow::applyToDecidesWhichOfTheCaretsTwoStyleSlotsApplyFills()

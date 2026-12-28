@@ -30,8 +30,15 @@
 //   4. the run's character style chain, base first
 //   5. the run's own local character formatting
 //
-// Later wins. "Clear Formatting" empties 3 and 5 and leaves the styles alone,
-// which is exactly what a person means by it.
+// Later wins. "Clear Formatting" empties 3, 4 and 5: the local formatting
+// *and* the character style go, and only the paragraph style is left. That is
+// the guide's own definition — "where Clear Formatting reverts the text to
+// Normal style, Reapply styles reverts the text back to its current name
+// style" (X5 p. 138), which UI-SPEC §14 writes down as "reverts to Normal".
+// A character style is the one named style that sits *in* the run, so if
+// Clear Formatting kept it, nothing would take it off except applying another.
+// (JAN-975: this paragraph used to say "leaves the styles alone", and the code
+// has never done that.)
 namespace Text {
 
 enum class StyleKind {
