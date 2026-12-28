@@ -3,6 +3,7 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QSharedPointer>
+#include <QWindow>
 
 // JAN-1048: every tool, the way Jan would use it.
 //
@@ -1332,6 +1333,386 @@ void JanStoriesRow::fillOnAPictureHasASmoothEdgeAndFillsTransparency()
     QCOMPARE(after.pixel(99, 50), qRgb(255, 255, 255));
     s.undo();
     QVERIFY(bits().convertToFormat(QImage::Format_ARGB32) == before);
+}
+
+// JAN-1055: Jan, 28 Dec, *"the text box is way too flakey and incomplete. Fix
+// it."* One story per thing he found, told the way he did it -- the Artistic
+// Text tool, a click, typing -- and then each of the five checked against
+// Ctrl+Z, Ctrl+Y and a save and reopen.
+
+namespace {
+
+/** The story the one text object on the page holds. */
+const Text::Story *onlyStory(Doc::Publication *pub)
+{
+    const PageObject *o = onlyObject(pub);
+    return o ? pub->story(o->storyId) : nullptr;
+}
+
+/** Where on the page the character at @a offset of paragraph @a paragraph is
+ *  drawn: half-way along it, half-way up its line. Where a person aims. */
+QPointF letterAt(Doc::Publication *pub, const QString &storyId, int paragraph, int offset)
+{
+    const Text::Result &laid = pub->layoutFor(storyId);
+    const QRectF left = Text::caretRect(laid, Text::Caret{paragraph, offset});
+    const QRectF right = Text::caretRect(laid, Text::Caret{paragraph, offset + 1});
+    return QPointF((left.center().x() + right.center().x()) / 2, left.center().y());
+}
+
+QString selectedText(CanvasView *canvas, Doc::Publication *pub)
+{
+    TextEditor *text = canvas->textEditor();
+    if (!text || !text->isActive())
+        return QStringLiteral("<not editing>");
+    const Text::Story *story = pub->story(text->storyId());
+    return story ? story->textOf(text->selection()) : QStringLiteral("<no story>");
+}
+
+/** @a clicks clicks at @a page, close enough together to be one burst --
+ *  sent through the window, because only clicks that go out through QPA are
+ *  turned into double-clicks by QGuiApplication, as a real mouse's are. 10 ms
+ *  apart on QTest's synthetic clock (see text.cpp's click ladder, JAN-931). */
+void clickBurst(StoryWindow &s, const QPointF &page, int clicks)
+{
+    QWindow *window = s.w.windowHandle();
+    const QPoint at = window->mapFromGlobal(s.canvas()->viewport()->mapToGlobal(s.at(page)));
+    for (int i = 0; i < clicks; ++i) {
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at, 9);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, at, 1);
+        QApplication::processEvents();
+    }
+    // And a pause the length of a burst, so the next gesture starts afresh.
+    QTest::mouseMove(window, at, QApplication::doubleClickInterval() + 100);
+    s.settle();
+}
+
+/** The height of the first line @a id's text is set in, or -1. */
+double firstLineHeight(Doc::Publication *pub, const QString &id)
+{
+    const PageObject *o = pub->object(id);
+    const Text::FrameResult *laid = o ? pub->layoutFor(o->storyId).frame(id) : nullptr;
+    return laid && !laid->lines.isEmpty() ? laid->lines.first().rect().height() : -1.0;
+}
+
+/** Pick Artistic Text, click on the page and type @a words -- Jan's way in. */
+QString typeArtisticText(StoryWindow &s, WindowTest *t, const QString &words)
+{
+    Q_UNUSED(t);
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 150));
+    s.type(words);
+    const PageObject *o = onlyObject(s.pub());
+    return o ? o->id : QString();
+}
+
+} // namespace
+
+class JanTextBoxRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void shiftArrowsSelectTheLettersBeforeTheCaret();
+    void doubleClickSelectsAWordTripleClickTheLine();
+    void theCharacterPanelSizeResizesTheText();
+    void dragMovesArtisticTextWithThePointer();
+    void theFrameTextToolDrawsAFrameThatWraps();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 5);
+
+void JanTextBoxRow::shiftArrowsSelectTheLettersBeforeTheCaret()
+{
+    // Story: "I type Hello world, hold Shift and press Left five times, and
+    // world is selected. Ctrl+Shift+Left takes a word at a time, Shift+Home
+    // the whole line. What I type next replaces the selection."
+    StoryWindow s(QStringLiteral("jan1055-shift-select"));
+    QVERIFY(!typeArtisticText(s, this, QStringLiteral("Hello world")).isEmpty());
+    QVERIFY(s.canvas()->isEditingText());
+    // The tool's 28 pt (a click is a 40 pt high box, and the type is 0.7 of
+    // it) and not the 11 pt body default.
+    {
+        const Text::Story *story = onlyStory(s.pub());
+        QCOMPARE(s.pub()->textStyles().resolve(*story, story->paragraphs.at(0),
+                                               story->paragraphs.at(0).formatAt(0)).size,
+                 28.0);
+    }
+    // And still the Artistic Text tool: the caret is in the text.
+    QCOMPARE(s.w.activeTool(), QStringLiteral("artistic-text"));
+
+    for (int i = 0; i < 5; ++i)
+        s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Left));
+    s.shot(QStringLiteral("shift-left"));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Right));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("orld"));
+
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Left));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Left));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello world"));
+
+    s.keys(QKeySequence(Qt::Key_Home));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Right));
+    QVERIFY2(selectedText(s.canvas(), s.pub()).startsWith(QStringLiteral("Hello")),
+             qPrintable(selectedText(s.canvas(), s.pub())));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_End));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello world"));
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Home));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello world"));
+
+    // Shift+Backspace is what Jan pressed: it deletes, as Backspace does,
+    // in every text box on his desktop -- PhotoCraft's and DesignCraft's too.
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Backspace));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello worl"));
+    s.undo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+    // Ctrl+Z while typing leaves the caret in the text, as every editor does.
+    QVERIFY2(s.canvas()->isEditingText(), "Ctrl+Z threw the caret out of the text");
+    // And Ctrl+Backspace takes the whole word, as Ctrl+Left walks over it.
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_Backspace));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello "));
+    s.undo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+
+    // Two lines, and Shift+Up reaches the first.
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::Key_Return));
+    s.type(QStringLiteral("again"));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Up));
+    TextEditor *text = s.canvas()->textEditor();
+    QCOMPARE(text->selection().from.paragraph, 0);
+    QCOMPARE(text->selection().to.paragraph, 1);
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Down));
+    QVERIFY(!text->hasSelection());
+
+    // Select "world" and type over it; Ctrl+Z gives it back, Ctrl+Y takes it
+    // away again.
+    s.keys(QKeySequence(Qt::Key_Up));
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Left));
+    s.type(QStringLiteral("Jan"));
+    s.shot(QStringLiteral("typed-over"));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello Jan\nagain"));
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.undo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world\nagain"));
+    s.redo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello Jan\nagain"));
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1055-shift.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->story(pub->objects().first().storyId)->plainText(),
+                 QStringLiteral("Hello Jan\nagain"));
+    });
+}
+
+void JanTextBoxRow::doubleClickSelectsAWordTripleClickTheLine()
+{
+    // Story: "I double-click a word and it is selected; three clicks take the
+    // line; a drag takes what I drag over." With the text tool still in hand
+    // straight after typing, and again after picking the tool afresh.
+    StoryWindow s(QStringLiteral("jan1055-double-click"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    const QString storyId = s.pub()->object(id)->storyId;
+    const QPointF w = letterAt(s.pub(), storyId, 0, 8); // the r of world
+    const QPointF h = letterAt(s.pub(), storyId, 0, 1); // the e of Hello
+
+    clickBurst(s, w, 2);
+    s.shot(QStringLiteral("double"));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+
+    // Three clicks take the line.
+    clickBurst(s, w, 3);
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello world"));
+
+    // Finish, then come back with the Artistic Text tool: the same again --
+    // the first click of the two is the one that puts the caret in.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QVERIFY(!s.canvas()->isEditingText());
+    s.w.setTool(QStringLiteral("artistic-text"));
+    clickBurst(s, h, 2);
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello"));
+
+    // A drag with the text tool selects what it crosses -- and does not move
+    // the box. From a caret: a press inside a selection drags the selected
+    // text instead, as it does in every editor.
+    clickBurst(s, w, 1);
+    const QRectF box = s.pub()->object(id)->box;
+    s.drag(letterAt(s.pub(), storyId, 0, 0) - QPointF(1, 0), letterAt(s.pub(), storyId, 0, 3));
+    s.shot(QStringLiteral("drag-range"));
+    QVERIFY2(selectedText(s.canvas(), s.pub()).startsWith(QStringLiteral("Hel")),
+             qPrintable(selectedText(s.canvas(), s.pub())));
+    QCOMPARE(s.pub()->object(id)->box, box);
+
+    // And a single click is a caret again.
+    clickBurst(s, w, 1);
+    QVERIFY(!s.canvas()->textEditor()->hasSelection());
+}
+
+void JanTextBoxRow::theCharacterPanelSizeResizesTheText()
+{
+    // Story: "I pick a new size in the text panel and the text changes size --
+    // the letters I selected, or all of it when I have the box selected."
+    StoryWindow s(QStringLiteral("jan1055-size"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    const QString storyId = s.pub()->object(id)->storyId;
+    s.showPanel(QStringLiteral("character"));
+    auto *size = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:character:Size"));
+    QVERIFY(size);
+    const auto setSize = [&](double points) {
+        QVERIFY(size->isEnabled());
+        size->setFocus();
+        size->selectAll();
+        QTest::keyClicks(size, QString::number(points));
+        QTest::keyClick(size, Qt::Key_Return);
+        s.settle();
+    };
+    const auto sizeAt = [&](int offset) {
+        const Text::Story *story = s.pub()->story(storyId);
+        return s.pub()->textStyles().resolve(*story, story->paragraphs.at(0),
+                                             story->paragraphs.at(0).formatAt(offset)).size;
+    };
+
+    // Letters first: "Hello" selected, 60 pt.
+    s.canvas()->viewport()->setFocus();
+    s.keys(QKeySequence(Qt::Key_Home));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Right));
+    QVERIFY(s.canvas()->isEditingText());
+    const double was = sizeAt(8);
+    setSize(60);
+    s.shot(QStringLiteral("selected-60"));
+    QCOMPARE(sizeAt(0), 60.0);
+    QCOMPARE(sizeAt(8), was);
+
+    // Then the box: Escape, click it with the Pointer, 30 pt for all of it.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.w.setTool(QStringLiteral("pointer"));
+    s.canvas()->setSelection({id});
+    s.settle();
+    QVERIFY(!s.canvas()->isEditingText());
+    const double lineBefore = firstLineHeight(s.pub(), id);
+    QVERIFY(lineBefore > 0);
+    setSize(30);
+    s.shot(QStringLiteral("box-30"));
+    QCOMPARE(sizeAt(0), 30.0);
+    QCOMPARE(sizeAt(8), 30.0);
+    const double lineAfter = firstLineHeight(s.pub(), id);
+    QVERIFY2(lineAfter < lineBefore, qPrintable(QStringLiteral("%1 -> %2").arg(lineBefore).arg(lineAfter)));
+    QCOMPARE(size->value(), 30.0);
+
+    s.undo();
+    QCOMPARE(sizeAt(0), 60.0);
+    s.redo();
+    QCOMPARE(sizeAt(8), 30.0);
+    const QString file = m_dir.filePath(QStringLiteral("jan1055-size.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const Text::Story *story = pub->story(pub->objects().first().storyId);
+        QCOMPARE(pub->textStyles().resolve(*story, story->paragraphs.at(0),
+                                           story->paragraphs.at(0).formatAt(8)).size, 30.0);
+    });
+}
+
+void JanTextBoxRow::dragMovesArtisticTextWithThePointer()
+{
+    // Story: "I type my headline, take the Pointer and drag it somewhere
+    // else." Straight after typing -- the caret still in it -- and again
+    // later when it is just an object on the page.
+    StoryWindow s(QStringLiteral("jan1055-drag"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("Hello"));
+    QVERIFY(!id.isEmpty());
+    const QString storyId = s.pub()->object(id)->storyId;
+    s.w.undoStack()->breakMerge();
+    s.w.setTool(QStringLiteral("pointer"));
+    const QRectF start = s.pub()->object(id)->box;
+    s.drag(letterAt(s.pub(), storyId, 0, 1), letterAt(s.pub(), storyId, 0, 1) + QPointF(80, 60));
+    s.shot(QStringLiteral("moved-while-editing"));
+    QRectF moved = s.pub()->object(id)->box;
+    QVERIFY2(near(moved.x(), start.x() + 80, 4) && near(moved.y(), start.y() + 60, 4),
+             qPrintable(QStringLiteral("%1,%2 -> %3,%4")
+                            .arg(start.x()).arg(start.y()).arg(moved.x()).arg(moved.y())));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello"));
+
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.keys(QKeySequence(Qt::Key_Escape));
+    const QRectF second = s.pub()->object(id)->box;
+    // On the stem of the first l: artistic text is picked up by its letters,
+    // not by the hole in an e (JAN-1031).
+    s.drag(letterAt(s.pub(), storyId, 0, 2), letterAt(s.pub(), storyId, 0, 2) + QPointF(-40, 30));
+    moved = s.pub()->object(id)->box;
+    QVERIFY2(near(moved.x(), second.x() - 40, 4) && near(moved.y(), second.y() + 30, 4),
+             qPrintable(QStringLiteral("%1,%2").arg(moved.x()).arg(moved.y())));
+
+    s.undo();
+    QCOMPARE(s.pub()->object(id)->box, second);
+    s.redo();
+    QCOMPARE(s.pub()->object(id)->box, moved);
+    const QString file = m_dir.filePath(QStringLiteral("jan1055-drag.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, { QCOMPARE(pub->objects().first().box, moved); });
+}
+
+void JanTextBoxRow::theFrameTextToolDrawsAFrameThatWraps()
+{
+    // Story: "I click the Frame Text tool on the left, drag a frame, type a
+    // long sentence and it wraps inside the frame. Dragging a side handle
+    // makes the frame wider and the lines longer."
+    StoryWindow s(QStringLiteral("jan1055-frame-text"));
+    QToolButton *rail = railButton(&s.w, QStringLiteral("frame-text"));
+    QVERIFY(rail);
+    QVERIFY2(rail->isEnabled(), "the Frame Text tool is greyed out");
+    QTest::mouseClick(rail, Qt::LeftButton);
+    s.settle();
+    QCOMPARE(s.w.activeTool(), QStringLiteral("frame-text"));
+    s.drag(QPointF(100, 100), QPointF(260, 300));
+    QVERIFY(s.canvas()->isEditingText());
+    const QString words = QStringLiteral(
+        "The quick brown fox jumps over the lazy dog and keeps on running");
+    s.type(words);
+    s.shot(QStringLiteral("typed"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->type, ObjectType::TextFrame);
+    const QString id = o->id;
+    const QString storyId = o->storyId;
+    QCOMPARE(s.pub()->story(storyId)->plainText(), words);
+    const int narrowLines = s.pub()->layoutFor(storyId).frame(id)->lines.size();
+    QVERIFY2(narrowLines >= 2, qPrintable(QString::number(narrowLines)));
+    for (const Text::Line &line : s.pub()->layoutFor(storyId).frame(id)->lines)
+        QVERIFY(line.rect().right() <= o->box.right() + 0.5);
+
+    // The right-hand side handle, dragged out with the Pointer.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.w.setTool(QStringLiteral("pointer"));
+    s.canvas()->setSelection({id});
+    s.settle();
+    const QRectF box = s.pub()->object(id)->box;
+    s.drag(QPointF(box.right(), box.center().y()), QPointF(box.right() + 250, box.center().y()));
+    s.shot(QStringLiteral("wider"));
+    const QRectF wider = s.pub()->object(id)->box;
+    QVERIFY2(near(wider.width(), box.width() + 250, 4), qPrintable(QString::number(wider.width())));
+    QVERIFY(s.pub()->layoutFor(storyId).frame(id)->lines.size() < narrowLines);
+
+    s.undo();
+    QCOMPARE(s.pub()->object(id)->box, box);
+    s.redo();
+    QCOMPARE(s.pub()->object(id)->box, wider);
+    const QString file = m_dir.filePath(QStringLiteral("jan1055-frame.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().first().type, ObjectType::TextFrame);
+        QCOMPARE(pub->story(pub->objects().first().storyId)->plainText(), words);
+        QCOMPARE(pub->objects().first().box, wider);
+    });
 }
 
 #include "stories.moc"

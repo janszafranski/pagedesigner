@@ -1063,18 +1063,99 @@ int Publication::reflowAutoFrames(const QString &storyId)
     return now - before;
 }
 
-bool Publication::applyAutofit(const QString &storyId)
+bool Publication::hugArtisticText(const QString &storyId)
 {
     const Text::Story *story = this->story(storyId);
-    if (!story)
+    if (!story || story->isEmpty() || story->frames.size() != 1)
         return false;
+    PageObject *object = nullptr;
+    for (PageObject *candidate : allTextObjects())
+        if (candidate->id == story->frames.first())
+            object = candidate;
+    if (!object || object->type != ObjectType::ArtisticText || object->path.isOn())
+        return false;
+
+    // Laid out with all the room in the world, so nothing wraps and no line
+    // is dropped for want of height: what is left is the text's own size.
+    QVector<Text::FrameBox> boxes = frameBoxesFor(storyId);
+    if (boxes.size() != 1)
+        return false;
+    const double room = 1.0e6;
+    const QRectF textRect = boxes.first().rect;
+    boxes.first().rect.setSize(QSizeF(room, room));
+    boxes.first().obstacles.clear();
+    boxes.first().columns = 1;
+    // Measured from the top: a box a million points high with its text
+    // centred would put the lines half a million points down.
+    const Text::VerticalAlign vertical = boxes.first().verticalAlign;
+    boxes.first().verticalAlign = Text::VerticalAlign::Top;
+    const Text::Result natural = Text::layout(*story, boxes, layoutOptions(storyId));
+    const Text::FrameResult *laid = natural.frame(object->id);
+    if (!laid || laid->lines.isEmpty())
+        return false;
+    double left = room, right = -room;
+    for (const Text::Line &line : laid->lines)
+        for (const Text::Item &item : line.items) {
+            left = qMin(left, item.x);
+            right = qMax(right, item.x + item.width);
+        }
+    // From the top of the text area, not of the first line, so that space
+    // above the first line is kept; and the paragraph's indents on the width,
+    // or the narrower box would wrap what they push in.
+    const Text::Line &last = laid->lines.last();
+    const double textHeight = last.top + last.height - textRect.top();
+    const Text::ResolvedPara para = m_textStyles.resolve(*story, story->paragraphs.first());
+    const double textWidth = right - left + qMax(0.0, para.indentLeft)
+        + qMax(0.0, para.indentRight);
+    if (textWidth <= 0 || textHeight <= 0)
+        return false;
+
+    // A point of slack each way, or rounding could wrap the last word of the
+    // longest line, or drop the last line, on the next layout — and the text
+    // would vanish for exactly the reason this exists.
+    const double inset = qMax(0.0, object->style.inset);
+    QRectF box = object->box.normalized();
+    const QSizeF size(textWidth + 1.0 + 2 * inset, textHeight + 1.0 + 2 * inset);
+    if (qAbs(size.width() - box.width()) < 0.01 && qAbs(size.height() - box.height()) < 0.01)
+        return false;
+    // The box keeps the edge its text is aligned to, so centred text grows
+    // both ways and right-aligned text grows to the left, as it does in Serif.
+    // And the edge it is set against vertically, so text centred or bottomed
+    // in its box stays where it was on the page.
+    const QPointF centre = box.center();
+    const QPointF bottomRight = box.bottomRight();
+    box.setSize(size);
+    if (para.align == Text::Align::Centre)
+        box.moveLeft(centre.x() - size.width() / 2);
+    else if (para.align == Text::Align::Right)
+        box.moveRight(bottomRight.x());
+    if (vertical == Text::VerticalAlign::Centre)
+        box.moveTop(centre.y() - size.height() / 2);
+    else if (vertical == Text::VerticalAlign::Bottom)
+        box.moveBottom(bottomRight.y());
+    object->box = box;
+    touch();
+    Q_EMIT storiesChanged();
+    return true;
+}
+
+bool Publication::applyAutofit(const QString &storyId)
+{
+    // Artistic text is artwork and does not wrap: its box is the size of its
+    // text, whatever the text is set in (JAN-1055). Before this a bigger size
+    // from the Character panel made the line too tall for the box the text
+    // tool had drawn, and the layout dropped it — so the text vanished.
+    const bool hugged = hugArtisticText(storyId);
+    const Text::Story *story = this->story(storyId);
+    if (!story)
+        return hugged;
     if (story->autofit == Text::Autofit::AutoFrame) {
         reflowAutoFrames(storyId);
         return true;
     }
     if (story->autofit == Text::Autofit::None) {
         if (qFuzzyCompare(story->fitScale, 100.0))
-            return false;
+            return hugged;
         Text::Story updated = *story;
         updated.fitScale = 100.0;
         setStory(updated);
@@ -1091,7 +1172,7 @@ bool Publication::applyAutofit(const QString &storyId)
         Text::fitScale(unscaled, frameBoxesFor(storyId), options, story->autofit);
     const double percent = scale * 100.0;
     if (qAbs(percent - story->fitScale) < 0.05)
-        return false;
+        return hugged;
     Text::Story updated = *story;
     updated.fitScale = percent;
     setStory(updated);

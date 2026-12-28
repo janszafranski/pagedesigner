@@ -55,7 +55,9 @@ void addTools(Table& t)
 
     I(t, "tool-frame-text", "tool", "Frame Text",
       "Drag to draw a text frame, then type. Text wraps and flows.",
-      {r("b", 2.5, 2.5, 11, 11, 0.5, DASH),
+      // A solid edge (JAN-1055): drawn dashed it was the one tool on the rail
+      // that looked disabled, and Jan took it for greyed out.
+      {r("b", 2.5, 2.5, 11, 11, 0.5),
        lines("a", 4.5, 5.5, {7, 7, 7, 4}, 2.2)});
 
     I(t, "tool-straight-path-text", "tool", "Straight Path Text",

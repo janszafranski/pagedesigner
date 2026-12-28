@@ -217,6 +217,9 @@ private:
     /** Keep the caret on screen: switch page if its frame is on another one,
      *  and scroll to it. */
     void revealCaret();
+    /** End the current run of typing, so the next keystroke is a new undo
+     *  entry. Called whenever the caret is moved rather than typed along. */
+    void breakTypingRun();
     /** Everything that has to happen after a story changes: autofit,
      *  auto-flowing frames, anchored objects. */
     void afterChange();
@@ -231,6 +234,9 @@ private:
      *  typing. Cleared by any caret movement, as it is everywhere. */
     Text::CharFormat m_pending;
     bool m_hasPending = false;
+    /** The position along the line a run of Up and Down presses keeps, or -1
+     *  when the last move was anything else. */
+    double m_goalAlong = -1.0;
     /** The caret blinks, and nothing else about it changes, so the timer
      *  only invalidates the caret's own rectangle. */
     QTimer m_blink;

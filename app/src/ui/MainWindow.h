@@ -892,6 +892,9 @@ private:
      *  hands — once a person has said whether they want the row, it stays
      *  where they put it. */
     bool m_contextBarFollowsSelection = true;
+    /** The context row was due to appear or go while a button was down on the
+     *  canvas, and waits for the release (JAN-1055). */
+    bool m_contextBarDeferred = false;
     /** The control census for §8-§10, by row id: every label the wiring claimed
      *  as the row was built. Accumulated for the life of the window — a row is
      *  rebuilt on every selection change, and what one build claims is what any

@@ -45,6 +45,43 @@ int wordEnd(const QString &text, int offset)
     return finder.position();
 }
 
+/** A letter of a word, for Ctrl+Left and Ctrl+Right: letters, digits and the
+ *  apostrophes inside "don't" — DesignCraft's `is_word`
+ *  (crates/engine/src/cmd/text/caret.rs). */
+bool isWordCharacter(QChar c)
+{
+    return c.isLetterOrNumber() || c == QLatin1Char('\'') || c == QChar(0x2019);
+}
+
+/** Where Ctrl+Left stops: the start of the word the caret is in, or of the
+ *  word before it when it is already at one. Unlike `wordStart()`, a run of
+ *  spaces is not a stop of its own (JAN-1055: from the start of "world" in
+ *  "Hello world" it went to the space, and selected " world"). */
+int previousWordStop(const QString &text, int offset)
+{
+    int at = qBound(0, offset, int(text.size()));
+    while (at > 0 && !isWordCharacter(text.at(at - 1)))
+        --at;
+    while (at > 0 && isWordCharacter(text.at(at - 1)))
+        --at;
+    return at;
+}
+
+/** Where Ctrl+Right stops: the start of the next word, past the end of this
+ *  one and the spaces after it — what every text box on Windows and Linux
+ *  does, PhotoCraft's `next_word_start` included. The end of the paragraph
+ *  when there is no next word. */
+int nextWordStop(const QString &text, int offset)
+{
+    const int size = int(text.size());
+    int at = qBound(0, offset, size);
+    while (at < size && isWordCharacter(text.at(at)))
+        ++at;
+    while (at < size && !isWordCharacter(text.at(at)))
+        ++at;
+    return at;
+}
+
 } // namespace
 
 TextEditor::TextEditor(TextEditorHost *host, QObject *parent)
@@ -164,12 +201,25 @@ void TextEditor::setCaret(const Text::Caret &caret, bool extend)
     if (!extend)
         m_anchor = m_caret;
     m_hasPending = false;
+    breakTypingRun();
     m_blinkOn = true;
     m_blink.start();
     revealCaret();
     if (m_host)
         m_host->repaintStory();
     Q_EMIT changed();
+}
+
+void TextEditor::breakTypingRun()
+{
+    m_goalAlong = -1.0;
+    // Typing merges into one undo entry, Returns and all — but only while the
+    // caret is where the typing left it. Moving it starts a new run, so Ctrl+Z
+    // takes back what was typed *there* and not everything typed since the
+    // text was opened (JAN-1055). `edit()` moves the caret itself and does
+    // not come through here, which is what keeps a burst of typing one entry.
+    if (m_host && m_host->undoStack())
+        m_host->undoStack()->breakMerge();
 }
 
 void TextEditor::setSelection(const Text::Range &range)
@@ -180,6 +230,7 @@ void TextEditor::setSelection(const Text::Range &range)
     m_anchor = story->clamp(range.from);
     m_caret = story->clamp(range.to);
     m_hasPending = false;
+    breakTypingRun();
     if (m_host)
         m_host->repaintStory();
     Q_EMIT changed();
@@ -327,6 +378,7 @@ void TextEditor::edit(const std::function<Text::Caret(Text::Story &)> &body, con
     doc->setStory(copy);
     m_caret = copy.clamp(after);
     m_anchor = m_caret;
+    m_goalAlong = -1.0;
     afterChange();
     if (undo)
         undo->commit(what, mergeKey);
@@ -795,7 +847,7 @@ bool TextEditor::keyPress(QKeyEvent *event)
     case Qt::Key_Left: {
         Text::Caret at = m_caret;
         if (control) {
-            at.offset = wordStart(current->paragraphs.at(at.paragraph).text, at.offset);
+            at.offset = previousWordStop(current->paragraphs.at(at.paragraph).text, at.offset);
             if (at == m_caret && at.paragraph > 0) {
                 --at.paragraph;
                 at.offset = current->paragraphs.at(at.paragraph).length();
@@ -813,7 +865,7 @@ bool TextEditor::keyPress(QKeyEvent *event)
         Text::Caret at = m_caret;
         const int length = current->paragraphs.at(at.paragraph).length();
         if (control) {
-            at.offset = wordEnd(current->paragraphs.at(at.paragraph).text, at.offset);
+            at.offset = nextWordStop(current->paragraphs.at(at.paragraph).text, at.offset);
             if (at == m_caret && at.paragraph + 1 < current->paragraphCount()) {
                 ++at.paragraph;
                 at.offset = 0;
@@ -832,8 +884,11 @@ bool TextEditor::keyPress(QKeyEvent *event)
         const Text::Result *laid = result();
         if (!laid)
             return true;
-        setCaret(Text::caretLineStep(*laid, m_caret, event->key() == Qt::Key_Down ? 1 : -1),
-                 shift);
+        double goal = m_goalAlong;
+        const Text::Caret to =
+            Text::caretLineStep(*laid, m_caret, event->key() == Qt::Key_Down ? 1 : -1, &goal);
+        setCaret(to, shift);
+        m_goalAlong = goal;
         return true;
     }
     case Qt::Key_Home: {
@@ -871,9 +926,11 @@ bool TextEditor::keyPress(QKeyEvent *event)
         // A screenful, counted in lines, which is what a page key means in a
         // document whose pages are not the same thing as the viewport.
         const int lines = m_host ? qMax(1, m_host->storyPageStep()) : 1;
-        setCaret(Text::caretLineStep(*laid, m_caret,
-                                     event->key() == Qt::Key_PageDown ? lines : -lines),
-                 shift);
+        double goal = m_goalAlong;
+        const Text::Caret to = Text::caretLineStep(
+            *laid, m_caret, event->key() == Qt::Key_PageDown ? lines : -lines, &goal);
+        setCaret(to, shift);
+        m_goalAlong = goal;
         return true;
     }
 
@@ -884,7 +941,11 @@ bool TextEditor::keyPress(QKeyEvent *event)
         }
         Text::Caret from = m_caret;
         if (from.offset > 0) {
-            --from.offset;
+            // Ctrl+Backspace takes the word before the caret, as Ctrl+Left
+            // walks to its start.
+            from.offset = control
+                ? previousWordStop(current->paragraphs.at(from.paragraph).text, from.offset)
+                : from.offset - 1;
         } else if (from.paragraph > 0) {
             --from.paragraph;
             from.offset = current->paragraphs.at(from.paragraph).length();
@@ -904,7 +965,9 @@ bool TextEditor::keyPress(QKeyEvent *event)
         Text::Caret to = m_caret;
         const int length = current->paragraphs.at(to.paragraph).length();
         if (to.offset < length) {
-            ++to.offset;
+            // Ctrl+Delete takes the rest of the word and the space after it.
+            to.offset = control ? nextWordStop(current->paragraphs.at(to.paragraph).text, to.offset)
+                                : to.offset + 1;
         } else if (to.paragraph + 1 < current->paragraphCount()) {
             ++to.paragraph;
             to.offset = 0;

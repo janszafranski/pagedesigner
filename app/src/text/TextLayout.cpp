@@ -2612,7 +2612,7 @@ QVector<QRectF> selectionRects(const Result &result, const Range &range, const Q
     return rects;
 }
 
-Caret caretLineStep(const Result &result, const Caret &caret, int delta)
+Caret caretLineStep(const Result &result, const Caret &caret, int delta, double *goal)
 {
     const QVector<const Line *> lines = result.allLines();
     if (lines.isEmpty())
@@ -2635,7 +2635,11 @@ Caret caretLineStep(const Result &result, const Caret &caret, int delta)
     // the line — not keep the page coordinate, which would walk the caret off
     // the end of a frame that happens to sit further left.
     const Line *from = lines.at(at);
-    const double along = xForOffset(*from, caret.offset) - from->x;
+    double along = xForOffset(*from, caret.offset) - from->x;
+    if (goal && *goal >= 0)
+        along = *goal;
+    else if (goal)
+        *goal = along;
     const int target = qBound(0, at + delta, lines.size() - 1);
     if (target == at)
         return caret;

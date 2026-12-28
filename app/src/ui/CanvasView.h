@@ -51,6 +51,8 @@ public:
      *  "zoom", "guide", "frame-text", "artistic-text", "smart-shapes",
      *  "pencil", "pen", "straight-line", "rotate", "mesh-warp", "lasso". */
     QString tool() const { return m_tool; }
+    /** A mouse button is down on the canvas — a gesture is under way. */
+    bool isPointerDown() const { return m_pointerDown; }
     /** Which cursor the canvas is wearing, by the name setViewportCursor()
      *  was given — the drawn ones are all Qt::BitmapCursor, so the shape
      *  alone cannot tell the Fill tool's from the Pen's. */
@@ -676,6 +678,10 @@ Q_SIGNALS:
     /** A tool finished its one action and the rail should go back to Pointer,
      *  which is what every creation tool in PagePlus does. */
     void toolFinished();
+    /** A mouse button that went down on the canvas has come up again: the
+     *  gesture is over, and anything that was held back so as not to move the
+     *  page under the pointer can happen now (JAN-1055). */
+    void pointerReleased();
 
 protected:
     /** Only to claim the keystrokes the text editor needs. A single-letter
@@ -867,9 +873,15 @@ private:
     /** The two selections as they were when undo/redo started reloading the
      *  publication, so they can be put back once it has. */
     QStringList m_snapshotSelection;
+    /** The text being edited across an undo's reload, and where its caret
+     *  was, so that Ctrl+Z while typing leaves the caret in the text rather
+     *  than throwing it out (JAN-1055). Empty when nothing was being edited. */
+    QString m_snapshotTextFrame;
+    Text::Caret m_snapshotCaret;
     QStringList m_snapshotGuideSelection;
 
     Drag m_drag = Drag::None;
+    bool m_pointerDown = false;
     Handle m_handle = NoHandle;
     QPoint m_dragStartViewport;
     QPointF m_dragStartPage;
@@ -914,6 +926,11 @@ private:
      *  is a millisecond clock that QTest drives synthetically, so a test
      *  measures the rule rather than how fast the machine it runs on is. */
     int textClickStep(const QMouseEvent *event);
+    /** A press on the text being edited: the click ladder, a drag of the
+     *  selected text, or a caret. With @a pointer, a press on artistic text
+     *  also arms a move, so the Pointer's drag moves it while its click still
+     *  edits (JAN-1055). False when the press is not in the story's text. */
+    bool textPress(QMouseEvent *event, const QPointF &page, bool pointer);
     /** Where a burst of clicks in text has got to on that ladder, and the
      *  timestamp and position of the click that took it there. */
     int m_textClickStep = 0;
