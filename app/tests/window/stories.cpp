@@ -384,9 +384,10 @@ private Q_SLOTS:
     void brushPaintsAPicturesPixels();
     void aSelectionHasASoftEdgeAndSelectModifyChangesIt();
     void eraserRubsOutAPicturesPixels();
+    void cropWithMarchingAntsCropsToThem();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 44);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 45);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -2102,6 +2103,121 @@ void JanStoriesRow::aSelectionHasASoftEdgeAndSelectModifyChangesIt()
     for (int y = 0; y < hard.height(); ++y)
         for (int x = 0; x < hard.width(); ++x)
             QVERIFY(hard.constScanLine(y)[x] == 0 || hard.constScanLine(y)[x] == 255);
+}
+
+void JanStoriesRow::cropWithMarchingAntsCropsToThem()
+{
+    // Story (JAN-1066): "I box part of the photograph with Rectangle Select
+    // and choose Square Crop: the frame closes in on the ants, the pixels stay
+    // where they were, the ants go, and I can still drag the left edge back
+    // out. With a lasso loop, Irregular Crop takes the loop's shape. Arrange ▸
+    // Crop to Selection does it from any tool." PhotoCraft: with a selection
+    // the Crop tool's frame is its bounds (craft-libs crop/tool.rs `CropTool`,
+    // image_cmds.rs `crop_with`).
+    StoryWindow s(QStringLiteral("crop-to-ants"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // 300 × 200 pixels at one point each: red, green and blue thirds.
+    QImage drawn(300, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 300; ++x)
+            drawn.setPixel(x, y, x < 100 ? qRgb(220, 30, 30)
+                                         : (x < 200 ? qRgb(30, 200, 30) : qRgb(30, 30, 220)));
+    const QString path = m_dir.filePath(QStringLiteral("thirds.png"));
+    QVERIFY(drawn.save(path));
+    const QRectF placed(50, 50, 300, 200);
+    const QString id = scene.picture(path, placed);
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    const auto object = [&] { return s.pub()->object(id); };
+    const auto contentOnPage = [&] {
+        const PageObject *o = object();
+        const QRectF box = o->box.normalized();
+        return Pic::contentRect(QRectF(QPointF(0, 0), box.size()),
+                                Doc::pictureNaturalSize(s.pub(), *o), o->picture)
+            .translated(box.topLeft());
+    };
+    const auto nearRect = [](const QRectF &a, const QRectF &b, double slack) {
+        return near(a.left(), b.left(), slack) && near(a.top(), b.top(), slack)
+            && near(a.width(), b.width(), slack) && near(a.height(), b.height(), slack);
+    };
+    const auto text = [](const QRectF &r) {
+        return QStringLiteral("%1,%2 %3x%4").arg(r.left()).arg(r.top()).arg(r.width()).arg(r.height());
+    };
+    const QImage pixelsBefore = Doc::pictureBits(s.pub(), *object()).image;
+
+    // A box across the red and green thirds, then Square Crop.
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.drag(QPointF(120, 80), QPointF(220, 140));
+    QVERIFY(canvas->hasPixelSelection());
+    s.shot(QStringLiteral("ants"));
+    chooseTool(&s.w, QStringLiteral("square-crop"));
+    s.shot(QStringLiteral("cropped"));
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(canvas->selection(), QStringList{id});
+    QVERIFY2(nearRect(object()->box, QRectF(120, 80, 100, 60), 1.5), qPrintable(text(object()->box)));
+    QVERIFY(object()->clip.isEmpty());
+    // Non-destructive: the same pixels, in the same place on the page.
+    QCOMPARE(Doc::pictureBits(s.pub(), *object()).image, pixelsBefore);
+    QVERIFY2(nearRect(contentOnPage(), placed, 0.01), qPrintable(text(contentOnPage())));
+    QVERIFY2(isReddish(s.pixel(QPointF(135, 110))), qPrintable(describe(s.pixel(QPointF(135, 110)))));
+    QVERIFY(s.pixel(QPointF(200, 110)).green() > 150);
+    QVERIFY2(!isReddish(s.pixel(QPointF(100, 110))), qPrintable(describe(s.pixel(QPointF(100, 110)))));
+    QVERIFY(near(canvas->cropAmount(Qt::LeftEdge), 70, 1.5));
+
+    // Still a crop the handles adjust, out as well as in.
+    s.drag(QPointF(object()->box.left(), 110), QPointF(70, 110));
+    s.shot(QStringLiteral("handle"));
+    QVERIFY2(near(object()->box.left(), 70, 1.5), qPrintable(text(object()->box)));
+    QVERIFY2(nearRect(contentOnPage(), placed, 0.01), qPrintable(text(contentOnPage())));
+    QVERIFY2(isReddish(s.pixel(QPointF(80, 110))), qPrintable(describe(s.pixel(QPointF(80, 110)))));
+    // But not past the picture: that would be a resize.
+    s.drag(QPointF(object()->box.left(), 110), QPointF(10, 110));
+    QVERIFY2(near(object()->box.left(), 50, 0.5), qPrintable(text(object()->box)));
+    s.undo();
+    s.undo();
+    QVERIFY2(nearRect(object()->box, QRectF(120, 80, 100, 60), 1.5), qPrintable(text(object()->box)));
+    s.undo();
+    QVERIFY2(nearRect(object()->box, placed, 0.01), qPrintable(text(object()->box)));
+    s.redo();
+    QVERIFY2(nearRect(object()->box, QRectF(120, 80, 100, 60), 1.5), qPrintable(text(object()->box)));
+    s.undo();
+
+    // A lasso triangle, then Irregular Crop: the frame is the triangle's
+    // bounds and the outline is the triangle.
+    chooseTool(&s.w, QStringLiteral("lasso"));
+    s.stroke({QPointF(100, 70), QPointF(175, 70), QPointF(250, 70), QPointF(212, 145),
+              QPointF(175, 220), QPointF(137, 145), QPointF(100, 71)});
+    QVERIFY(canvas->hasPixelSelection());
+    chooseTool(&s.w, QStringLiteral("irregular-crop"));
+    s.shot(QStringLiteral("lasso-cropped"));
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY2(nearRect(object()->box, QRectF(100, 70, 150, 150), 2.5), qPrintable(text(object()->box)));
+    QVERIFY(!object()->clip.isEmpty());
+    const QPainterPath outline = object()->clip.path();
+    QVERIFY(outline.contains(QPointF(75, 30)));     // inside the triangle
+    QVERIFY(!outline.contains(QPointF(10, 140)));   // the bounds' bottom left
+    QVERIFY(!outline.contains(QPointF(140, 140)));  // and bottom right
+    QVERIFY2(nearRect(contentOnPage(), placed, 0.01), qPrintable(text(contentOnPage())));
+    QVERIFY2(!isReddish(s.pixel(QPointF(106, 210))), qPrintable(describe(s.pixel(QPointF(106, 210)))));
+    s.undo();
+    QVERIFY2(nearRect(object()->box, placed, 0.01), qPrintable(text(object()->box)));
+    QVERIFY(object()->clip.isEmpty());
+
+    // Arrange ▸ Crop to Selection, from the selection tool itself.
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.drag(QPointF(60, 60), QPointF(160, 160));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(s.clickMenu(QStringLiteral("arrange.crop-to-selection")));
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY2(nearRect(object()->box, QRectF(60, 60, 100, 100), 1.5), qPrintable(text(object()->box)));
+    QVERIFY(object()->clip.isEmpty());
+    QCOMPARE(Doc::pictureBits(s.pub(), *object()).image, pixelsBefore);
+    // Without ants it says what to do and changes nothing.
+    const QRectF cropped = object()->box;
+    QVERIFY(s.clickMenu(QStringLiteral("arrange.crop-to-selection")));
+    QCOMPARE(object()->box, cropped);
 }
 
 #include "stories.moc"

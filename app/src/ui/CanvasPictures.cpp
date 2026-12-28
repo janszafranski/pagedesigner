@@ -3,6 +3,7 @@
 #include "../Tokens.h"
 #include "Render.h"
 #include "../pic/ImageStore.h"
+#include "../pic/SelectionMask.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -325,6 +326,76 @@ bool CanvasView::resetCropOutline()
     return setCropOutline(QStringLiteral("rectangle"));
 }
 
+// JAN-1066, after PhotoCraft: with a selection the Crop tool's frame starts at
+// the selection's bounds (craft-libs `crates/draw/src/ui/crop/tool.rs`,
+// `CropTool`), and Image ▸ Crop crops to them (`crates/engine-core/src/cmd/
+// image_cmds.rs`, `crop_with`, which takes `selection.content_bounds()`). Here
+// the frame closes in on the ants and the pan keeps the pixels where they are,
+// as a Crop Frame drag does, so nothing is deleted and the handles can still
+// move every edge.
+bool CanvasView::cropToPixelSelection(bool outline)
+{
+    if (!m_publication || !m_undo || !hasPixelSelection())
+        return false;
+    const PageObject *object = m_publication->object(m_pixelPicture);
+    if (!object || object->locked)
+        return false;
+    const QRectF frame(QPointF(0, 0), object->box.normalized().size());
+
+    // The ants' area in the frame's coordinates. A soft selection counts every
+    // pixel it touches at all, as PhotoCraft's `content_bounds` does, not only
+    // the ones the ants go round.
+    QRectF bounds = m_pixelArea.boundingRect();
+    if (const QRect soft = Pic::maskBounds(m_pixelCoverage); !soft.isEmpty()) {
+        const PicturePixels pixels = picturePixels(*object);
+        if (!pixels.image.isNull())
+            bounds = bounds.united(
+                (pixels.pageToPixel.inverted() * frameToPage(*object).inverted())
+                    .mapRect(QRectF(soft)));
+    }
+    bounds = bounds.intersected(frame);
+    if (bounds.width() < 1 || bounds.height() < 1)
+        return false;
+
+    PageObject edited = *object;
+    // Placed by its middle, so a turned, sheared or flipped picture — whose
+    // transform is about the box's centre — stays put on the page too.
+    const QPointF middle = frameToPage(*object).map(bounds.center());
+    edited.box = QRectF(QPointF(0, 0), bounds.size());
+    edited.box.moveCenter(middle);
+    const QSizeF natural = Doc::pictureNaturalSize(m_publication, *object);
+    const QRectF content =
+        Pic::contentRect(frame, natural, object->picture).translated(-bounds.topLeft());
+    edited.picture = Pic::keepContent(QRectF(QPointF(0, 0), bounds.size()), natural,
+                                      object->picture, content);
+    if (outline) {
+        // A lasso's shape becomes the Irregular Crop outline; a box's is the
+        // frame itself and needs none.
+        QPainterPath box;
+        box.addRect(bounds);
+        const QPainterPath area = m_pixelArea.isEmpty() ? box : m_pixelArea.intersected(box);
+        const bool rectangular = box.subtracted(area).boundingRect().isEmpty();
+        edited.clip = rectangular ? Doc::Curve()
+                                  : Doc::Curve::fromPath(area.translated(-bounds.topLeft()));
+    } else if (!edited.clip.isEmpty()) {
+        edited.clip.translate(-bounds.topLeft());
+    }
+
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Crop to Selection"));
+    m_undo->breakMerge();
+    // The ants go, as they do after PhotoCraft's Crop tool; moved into the new
+    // frame first, so Reselect brings back the same pixels.
+    m_pixelArea.translate(-bounds.topLeft());
+    clearPixelSelection();
+    m_cropNodes = edited.clip;
+    m_cropNode = -1;
+    viewport()->update();
+    Q_EMIT hint(QStringLiteral("Cropped to the selection. Drag the handles to adjust the crop."));
+    return true;
+}
+
 bool CanvasView::copyCropToWrapOutline()
 {
     const QString id = pictureTarget();
@@ -578,9 +649,14 @@ bool CanvasView::pictureMove(QMouseEvent *event, const QPointF &page)
         default:
             break;
         }
-        // A crop may not grow past the frame it started from: that would be a
-        // resize, and the Pointer already does resizes.
-        box = box.intersected(m_cropStartBox).normalized();
+        // A crop may grow back over the picture it hid (JAN-1066: a crop to
+        // the ants stays adjustable), but not past the picture and the frame
+        // it started from: that would be a resize, and the Pointer already
+        // does resizes.
+        const QRectF picture =
+            Pic::contentRect(QRectF(QPointF(0, 0), m_cropStartBox.size()), natural, m_cropStart)
+                .translated(m_cropStartBox.topLeft());
+        box = box.intersected(m_cropStartBox.united(picture)).normalized();
         if (m_cropAspect > 0) {
             const double height = box.width() / m_cropAspect;
             if (height <= m_cropStartBox.height())

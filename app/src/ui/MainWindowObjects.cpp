@@ -341,6 +341,13 @@ void MainWindow::connectObjectActions()
             return m_publication->cropToShape(ids) > 0;
         });
     });
+    // JAN-1066: PhotoCraft's Image ▸ Crop with a selection (`crop_with`), on
+    // the picture the ants are on, in the shape of the ants.
+    wire(QStringLiteral("arrange.crop-to-selection"), [this] {
+        if (!m_canvas->cropToPixelSelection(true))
+            showHint(QStringLiteral("Select part of a picture first, with the Lasso, a Select "
+                                    "tool or the Magic Wand."));
+    });
     wire(QStringLiteral("arrange.split"), [this, operation] {
         const QStringList ids = objectTargets();
         QStringList pieces;
@@ -861,6 +868,7 @@ void MainWindow::refreshObjectActions()
                               QStringLiteral("arrange.convert-to-curves"),
                               QStringLiteral("arrange.lock-object"),
                               QStringLiteral("arrange.split"),
+                              QStringLiteral("arrange.crop-to-selection"),
                               QStringLiteral("edit.replicate"),
                               QStringLiteral("insert.hyperlink")})
         enable(id, any);

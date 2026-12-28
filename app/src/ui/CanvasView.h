@@ -245,6 +245,12 @@ public:
     /** §9.19's Copy to Wrap Outline — the one operation that deliberately
      *  links the crop outline and the wrap outline. */
     bool copyCropToWrapOutline();
+    /** Crop the picture under the marching ants to their bounds, as one undo
+     *  step, and drop the ants (JAN-1066, PhotoCraft's Crop with a selection).
+     *  Non-destructive: the frame closes in and the pixels stay where they
+     *  are. With @a outline a lasso-shaped selection also becomes the
+     *  Irregular Crop outline. False without ants. */
+    bool cropToPixelSelection(bool outline);
 
     // --- structured content (§9.13–§9.15, §9.30, §9.31; parity F) --------
     /** The selected table or calendar, or empty. What every control on

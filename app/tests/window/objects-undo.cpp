@@ -77,6 +77,7 @@ void UndoCensusRow::theUndoCensusCoversEveryObjectOperation()
         ACombined,   //!< one curve of two subpaths
         Locked,      //!< one locked shape
         Copied,      //!< one shape, already on the clipboard
+        Ants,        //!< a picture with marching ants on part of it
     };
     struct Case
     {
@@ -114,6 +115,7 @@ void UndoCensusRow::theUndoCensusCoversEveryObjectOperation()
         {"arrange.join-outlines.exclude", TwoShapes},
         {"arrange.crop-to-shape", TwoShapes},
         {"arrange.split", ACombined},
+        {"arrange.crop-to-selection", Ants},
         {"edit.duplicate", OneShape},
         {"edit.delete", OneShape},
         {"edit.cut", OneShape},
@@ -202,6 +204,15 @@ void UndoCensusRow::theUndoCensusCoversEveryObjectOperation()
             w.canvas()->setSelection(selection);
             w.action(QStringLiteral("edit.copy"))->trigger();
             break;
+        case Ants: {
+            const QString picture = scene.picture(testPicture(QStringLiteral("census.png")),
+                                                  QRectF(100, 100, 200, 100));
+            selection << picture;
+            QPainterPath part;
+            part.addRect(QRectF(140, 120, 60, 40));
+            w.canvas()->selectPixels(picture, part, CanvasView::SelectionMode::Replace);
+            break;
+        }
         }
         w.canvas()->setSelection(selection);
         w.undoStack()->clear();

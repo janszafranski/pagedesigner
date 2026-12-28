@@ -2485,6 +2485,12 @@
         },
         {
           "kind": "item",
+          "label": "Crop to Selection",
+          "id": "crop-to-selection",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Split",
           "id": "split",
           "shortcut": null
@@ -7976,7 +7982,7 @@
       "id": "square-crop",
       "iconPrefix": "crop",
       "extendsPrevious": false,
-      "intro": "`Icons: crop`. Crops by dragging the eight handles (x9. 83).",
+      "intro": "`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection).",
       "controls": [
         {
           "kind": "control",
@@ -13887,7 +13893,7 @@
     }
   ],
   "counts": {
-    "menuItems": 313,
+    "menuItems": 314,
     "contextToolbars": 38,
     "contextControls": 455,
     "toolsRailSlots": 19,
