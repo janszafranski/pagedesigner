@@ -930,6 +930,7 @@ void CanvasCursorRow::everyToolHasACursorOfItsOwn()
         {QStringLiteral("polygonal-lasso"), QStringLiteral("polygonal-lasso")},
         {QStringLiteral("rectangle-select"), QStringLiteral("rectangle-select")},
         {QStringLiteral("ellipse-select"), QStringLiteral("ellipse-select")},
+        {QStringLiteral("magic-wand"), QStringLiteral("magic-wand")},
         {QStringLiteral("rotate"), QStringLiteral("rotate")},
         {QStringLiteral("mesh-warp"), QStringLiteral("mesh-warp")},
         {QStringLiteral("picture-frame"), QStringLiteral("picture-frame")},

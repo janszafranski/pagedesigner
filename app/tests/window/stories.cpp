@@ -1,5 +1,6 @@
 #include "WindowTest.h"
 
+#include <QClipboard>
 #include <QLineEdit>
 #include <QPointer>
 #include <QSharedPointer>
@@ -375,9 +376,10 @@ private Q_SLOTS:
     void polygonalLassoClicksCornerToCorner();
     void fillOnAPictureHasASmoothEdgeAndFillsTransparency();
     void marqueeKeysSquareCentreMoveAndEllipse();
+    void magicWandSelectsAColourInAPicture();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 40);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 41);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -1800,6 +1802,149 @@ void JanTextBoxRow::theFrameTextToolDrawsAFrameThatWraps()
         QCOMPARE(pub->story(pub->objects().first().storyId)->plainText(), words);
         QCOMPARE(pub->objects().first().box, wider);
     });
+}
+
+void JanStoriesRow::magicWandSelectsAColourInAPicture()
+{
+    // Story (JAN-1061): "I pick the Magic Wand and click the red in a
+    // picture. The ants go round the red and nothing else. Shift-click adds
+    // the green, Alt-click takes it away again. Delete, Copy and Fill then
+    // work on what I picked." PhotoCraft's Magic Wand (ui-egui
+    // tools/selection.rs wand_click, engine-core selection_cmds.rs
+    // magic_wand, algo selection.rs wand_region_on).
+    StoryWindow s(QStringLiteral("magic-wand"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // 300×200 pixels at one point each: red on the left with a green square
+    // in it, blue on the right with a red island and a one-pixel black speck.
+    const QRgb red = qRgb(220, 30, 30), blue = qRgb(30, 30, 220), green = qRgb(30, 200, 30);
+    QImage drawn(300, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 300; ++x) {
+            QRgb c = x < 150 ? red : blue;
+            if (x >= 20 && x < 60 && y >= 20 && y < 60)
+                c = green;
+            if (x >= 200 && x < 220 && y >= 20 && y < 40)
+                c = red;
+            drawn.setPixel(x, y, c);
+        }
+    drawn.setPixel(250, 150, qRgb(0, 0, 0));
+    const QString path = m_dir.filePath(QStringLiteral("wand.png"));
+    QVERIFY(drawn.save(path));
+    const QString id = scene.picture(path, QRectF(50, 50, 300, 200));
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    const auto pixelAt = [&](const QPointF &page) {
+        const PageObject *o = s.pub()->object(id);
+        return Doc::pictureBits(s.pub(), *o).image.pixelColor((page - o->box.topLeft()).toPoint());
+    };
+    const QPointF onRed(150, 200), onGreen(90, 90), onBlue(320, 220), onIsland(260, 80),
+        onSpeck(300.5, 200.5);
+
+    // The tool is on the Pointer flyout, and its bar has PhotoCraft's
+    // defaults: Tolerance 32, Contiguous and Anti-alias on, Point Sample.
+    chooseTool(&s.w, QStringLiteral("magic-wand"));
+    QCOMPARE(s.w.activeTool(), QStringLiteral("magic-wand"));
+    auto *tolerance = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"));
+    auto *contiguous = s.w.findChild<QToolButton *>(QStringLiteral("context:Contiguous"));
+    auto *antiAlias = s.w.findChild<QToolButton *>(QStringLiteral("context:Anti-alias"));
+    auto *sampleSize = s.w.findChild<QComboBox *>(QStringLiteral("context:Sample Size"));
+    QVERIFY(tolerance && contiguous && antiAlias && sampleSize);
+    QCOMPARE(tolerance->maximum(), 255.0);
+    QCOMPARE(tolerance->value(), 32.0);
+    QVERIFY(contiguous->isChecked() && antiAlias->isChecked());
+    QCOMPARE(sampleSize->currentText(), QStringLiteral("Point Sample"));
+    s.shot(QStringLiteral("before"));
+
+    // A click on the red: the ants go round the red, not the green inside it,
+    // the blue beside it or the red island in the blue.
+    s.click(onRed);
+    s.shot(QStringLiteral("red"));
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionPicture(), id);
+    QPainterPath ants = canvas->pixelSelection();
+    QVERIFY(ants.contains(onRed));
+    QVERIFY(ants.contains(QPointF(55, 245)));
+    QVERIFY(!ants.contains(onGreen));
+    QVERIFY(!ants.contains(onBlue));
+    QVERIFY(!ants.contains(onIsland));
+    QCOMPARE(ants.boundingRect(), QRectF(50, 50, 150, 200));
+
+    // Shift adds the green; Alt takes it away again.
+    s.click(onGreen, Qt::ShiftModifier);
+    QVERIFY(canvas->pixelSelection().contains(onGreen));
+    QVERIFY(canvas->pixelSelection().contains(onRed));
+    s.click(onGreen, Qt::AltModifier);
+    s.shot(QStringLiteral("added-and-taken"));
+    QVERIFY(!canvas->pixelSelection().contains(onGreen));
+    QVERIFY(canvas->pixelSelection().contains(onRed));
+
+    // Contiguous off: every red in the picture, the island too.
+    contiguous->click();
+    QVERIFY(!canvas->wandContiguous());
+    s.click(onRed);
+    QVERIFY(canvas->pixelSelection().contains(onIsland));
+    QVERIFY(!canvas->pixelSelection().contains(onBlue));
+    contiguous->click();
+    QVERIFY(canvas->wandContiguous());
+    s.click(onRed);
+    QVERIFY(!canvas->pixelSelection().contains(onIsland));
+
+    // Delete clears the red and nothing else.
+    QTest::keyClick(canvas, Qt::Key_Delete);
+    s.shot(QStringLiteral("deleted"));
+    QCOMPARE(pixelAt(onRed).alpha(), 0);
+    QCOMPARE(pixelAt(onGreen), QColor(green));
+    QCOMPARE(pixelAt(onBlue), QColor(blue));
+    s.undo();
+    QCOMPARE(pixelAt(onRed), QColor(red));
+
+    // Copy puts just the red on the clipboard: its 150 × 200 box, the green
+    // hole in it transparent.
+    QVERIFY(canvas->hasPixelSelection());
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_C));
+    const QImage copied = QGuiApplication::clipboard()->image();
+    QCOMPARE(copied.size(), QSize(150, 200));
+    QCOMPARE(copied.pixelColor(10, 10), QColor(red));
+    QCOMPARE(copied.pixelColor(40, 40).alpha(), 0);
+
+    // The Fill tool, at full Tolerance, still keeps inside the ants.
+    chooseTool(&s.w, QStringLiteral("fill"));
+    QVERIFY(canvas->hasPixelSelection());
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(255, 255, 255)));
+    s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"))->setValue(100);
+    s.click(onRed);
+    s.shot(QStringLiteral("filled"));
+    QCOMPARE(pixelAt(onRed), QColor(255, 255, 255));
+    QCOMPARE(pixelAt(onGreen), QColor(green));
+    QCOMPARE(pixelAt(onBlue), QColor(blue));
+    s.undo();
+    QCOMPARE(pixelAt(onRed), QColor(red));
+
+    // A click that finds nothing says so: the 3 by 3 average round the black
+    // speck is blue, too far from the speck at Tolerance 0 to start a region.
+    chooseTool(&s.w, QStringLiteral("magic-wand"));
+    tolerance = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"));
+    sampleSize = s.w.findChild<QComboBox *>(QStringLiteral("context:Sample Size"));
+    tolerance->setValue(0);
+    sampleSize->setCurrentIndex(sampleSize->findData(3));
+    QCOMPARE(canvas->wandSampleSize(), 3);
+    QSignalSpy hints(canvas, &CanvasView::hint);
+    s.click(onSpeck);
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY(!hints.isEmpty());
+    QCOMPARE(hints.last().at(0).toString(), QStringLiteral("No pixels are selected."));
+    // At Point Sample the speck is a region of its own.
+    sampleSize->setCurrentIndex(0);
+    s.click(onSpeck);
+    QVERIFY(canvas->pixelSelection().contains(onSpeck));
+    QCOMPARE(canvas->pixelSelection().boundingRect(), QRectF(300, 200, 1, 1));
+
+    // A click off the picture deselects.
+    s.click(QPointF(450, 450));
+    s.shot(QStringLiteral("cleared"));
+    QVERIFY(!canvas->hasPixelSelection());
 }
 
 #include "stories.moc"

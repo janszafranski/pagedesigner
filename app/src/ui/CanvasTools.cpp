@@ -844,6 +844,9 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
     // The Lasso and Rectangle Select (CanvasSelection.cpp).
     if (selectionPress(event, page))
         return true;
+    // The Magic Wand (CanvasWand.cpp).
+    if (wandPress(event, page))
+        return true;
 
     if (m_tool == QLatin1String("pencil") || m_tool == QLatin1String("straight-line")) {
         m_drag = Drag::Freehand;

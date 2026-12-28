@@ -229,8 +229,9 @@ What works, in one list:
   **Enter Group** steps inside it, Escape steps back out, and the z-order
   gathers a group's members so nothing can sit between them;
 - the **Rotate tool** (corners turn, sides shear, a draggable centre), the
-  **Mesh Warp tool**, node editing under the Pointer, and the **Lasso** with
-  Replace/Add/Subtract, Enclose Entirely and Include Locked — plus X9's **tool
+  **Mesh Warp tool**, node editing under the Pointer, the **Lasso** with
+  Replace/Add/Subtract, Enclose Entirely and Include Locked, and the **Magic
+  Wand**, which selects a picture's pixels by colour — plus X9's **tool
   feedback**, the live readout beside the pointer while something is being
   resized, turned, warped or modified;
 - an **object clipboard** in a MIME type of our own, holding a fragment of a
@@ -439,7 +440,7 @@ generators are C++17 host tools built by the same CMake project.
 
 | Input | Tool | Output |
 | --- | --- | --- |
-| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 428 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
+| `tools/icongen/icons_*.cpp` | `icongen` | `assets/icons/` — 429 SVGs, `sprite.svg`, `index.json`, `icons.qrc`, `contact-sheet.html` |
 | `docs/UI-SPEC.md` | `specgen` | `spec/ui-spec.json` |
 | `docs/DESIGN-TOKENS.md` | `specgen` | `spec/tokens.json` |
 | the specification, `app/src/asset/`, `app/src/app/` | `guidegen` | `docs/guide/` — the User Guide and the Quick Start, HTML and PDF |
@@ -920,7 +921,7 @@ just-a-pagedesigner/
 │                         pictures, colour, content, publish, the window
 ├── assets/
 │   ├── brand/icon.svg    the application icon                      (P1)
-│   └── icons/            428 generated SVGs, sprite, index, .qrc   (P0)
+│   └── icons/            429 generated SVGs, sprite, index, .qrc   (P0)
 ├── docs/                 the specification, and Serif's guides
 │   ├── UI-SPEC.md  DESIGN-TOKENS.md  ICONS.md                      (P0)
 │   ├── FORMATS.md        .pagc, .ppp and PDF, and why each is so   (P1)

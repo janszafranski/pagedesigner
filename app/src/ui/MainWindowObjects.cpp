@@ -1768,8 +1768,52 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
         return false;
     }
 
+    // --- §9.36: the Magic Wand (JAN-1061) --------------------------------
+    // The tool's own settings, like the Fill tool's: no selection needed and
+    // no undo entry.
+    if (rowId == QLatin1String("magic-wand")) {
+        const auto toggle = [&](bool on, void (CanvasView::*set)(bool)) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(on);
+            connect(b, &QToolButton::toggled, m_canvas, set);
+            return true;
+        };
+        if (label == QLatin1String("Tolerance")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(0, 255);
+            s->setDecimals(0);
+            s->setValue(m_canvas->wandTolerance());
+            connect(s, &QDoubleSpinBox::valueChanged, this,
+                    [this](double v) { m_canvas->setWandTolerance(qRound(v)); });
+            return true;
+        }
+        if (label == QLatin1String("Contiguous"))
+            return toggle(m_canvas->wandContiguous(), &CanvasView::setWandContiguous);
+        if (label == QLatin1String("Anti-alias"))
+            return toggle(m_canvas->wandAntiAlias(), &CanvasView::setWandAntiAlias);
+        if (label == QLatin1String("Sample Size")) {
+            QComboBox *c = asCombo();
+            if (!c)
+                return false;
+            // PhotoCraft's `SAMPLE_SIZES` (engine-core `sample_cmds.rs`).
+            c->addItem(QStringLiteral("Point Sample"), 1);
+            for (const int side : {3, 5, 11, 31, 51, 101})
+                c->addItem(QStringLiteral("%1 by %1 Average").arg(side), side);
+            c->setCurrentIndex(qMax(0, c->findData(m_canvas->wandSampleSize())));
+            connect(c, &QComboBox::currentIndexChanged, this,
+                    [this, c] { m_canvas->setWandSampleSize(c->currentData().toInt()); });
+            return true;
+        }
+        // Selection Mode is the Lasso's own, and falls through to it.
+    }
+
     // --- §9.4: the Lasso -------------------------------------------------
-    if (rowId == QLatin1String("lasso")) {
+    if (rowId == QLatin1String("lasso") || rowId == QLatin1String("magic-wand")) {
         if (label == QLatin1String("Selection Mode")) {
             const QStringList names = {QStringLiteral("Replace"), QStringLiteral("Add"),
                                        QStringLiteral("Subtract"), QStringLiteral("Intersect")};

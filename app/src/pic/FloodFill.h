@@ -57,6 +57,25 @@ namespace Pic {
 int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double tolerancePercent,
               bool contiguous, const QImage *mask = nullptr, bool antiAlias = false);
 
+/** The Magic Wand (JAN-1061): the region floodFill() would find, as a mask
+ *  the size of @a picture — 255 in the region, 0 outside it, and with
+ *  @a antiAlias a partial value on the pixels just round it — or a null image
+ *  when the click selects nothing.
+ *
+ *  Its rule is PhotoCraft's Magic Wand on a layer's own pixels, ported from
+ *  `storytold/photocraft` @ `0214f0e`, MIT (`crates/algo/src/selection.rs`
+ *  `wand_region_on`, `region_levels_by_rule`, `ColorDistance::
+ *  HalvedPairsVisible`; `crates/engine-core/src/cmd/selection_cmds.rs`
+ *  `magic_wand`, `wand_average`): @a tolerance is in levels, 0 … 255 (32 by
+ *  default there), a difference of exactly @a tolerance still matches, a
+ *  change of hue counts double, and a transparent click takes only
+ *  transparent pixels. @a sampleSize 1 compares against the clicked pixel;
+ *  3 … 101 against the alpha-weighted average of that square round it.
+ *  @a within, when given, is the selection there is: a contiguous region
+ *  grows only through its pixels of 128 or more (Subtract and Intersect). */
+QImage wandMask(const QImage &picture, const QPoint &seed, int tolerance, bool contiguous,
+                bool antiAlias, int sampleSize = 1, const QImage *within = nullptr);
+
 /** True when @a a and @a b match within @a tolerancePercent, by the rule
  *  floodFill() uses. Exposed so that a vector object's colours can be matched
  *  by the same rule as a picture's pixels. */
