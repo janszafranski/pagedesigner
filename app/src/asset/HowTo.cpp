@@ -249,8 +249,10 @@ const Recipe kTopics[] = {
      "1 panel:colour;2 panel:line;3 tool:fill;4 tool:shadow"},
     {"arrange-objects", "Objects", "Move, align and group objects",
      "arrange.align-and-distribute",
-     "move align distribute group ungroup rotate transform arrange select lasso position",
-     {"Select with the Pointer, or drag a loop round several objects with the Lasso.",
+     "move align distribute group ungroup rotate transform arrange select lasso marquee "
+     "rectangle position",
+     {"Select with the Pointer, or drag a loop round several objects with the Lasso, "
+      "or a box across them with Rectangle Select.",
       "The Transform panel sets position, size and angle exactly; the Rotate tool "
       "turns an object by hand.",
       "The Align panel, or Arrange ▸ Align, lines several objects up.",

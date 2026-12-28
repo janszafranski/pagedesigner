@@ -897,6 +897,10 @@ void MainWindow::refreshContextToolbar()
     // a row that does not exist.
     if (Pic::frameShape(id))
         id = QStringLiteral("picture-frame");
+    // Rectangle Select is the Lasso with a box instead of a loop, and its
+    // controls are §9.4's (JAN-1047).
+    if (id == QLatin1String("rectangle-select"))
+        id = QStringLiteral("lasso");
     // §8.1 rule 4's "with the generic object run (§9.2) appended".
     bool appendGeneric = false;
 
@@ -2563,7 +2567,8 @@ void MainWindow::buildToolsRail()
         QStringLiteral("frame-text"),    QStringLiteral("artistic-text"),
         QStringLiteral("smart-shapes"),  QStringLiteral("pencil"),
         QStringLiteral("pen"),           QStringLiteral("straight-line"),
-        QStringLiteral("lasso"),         QStringLiteral("rotate"),
+        QStringLiteral("lasso"),         QStringLiteral("rectangle-select"),
+        QStringLiteral("rotate"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),
         QStringLiteral("irregular-crop"), QStringLiteral("qr-code"),
@@ -4417,10 +4422,21 @@ void MainWindow::connectActions()
     });
     wire(QStringLiteral("edit.delete"), [this] { m_canvas->deleteSelection(); });
     wire(QStringLiteral("edit.select-all"), [this] { m_canvas->selectAll(); });
-    wire(QStringLiteral("edit.deselect-all"), [this] { m_canvas->clearSelection(); });
+    wire(QStringLiteral("edit.deselect-all"), [this] {
+        m_canvas->clearPixelSelection();
+        m_canvas->clearSelection();
+    });
+    wire(QStringLiteral("edit.invert-selection"), [this] { m_canvas->invertSelection(); });
     wire(QStringLiteral("edit.duplicate"), [this] {
         if (!m_publication || !m_undo)
             return;
+        // Ctrl+D is Duplicate here and Deselect in every paint program. With
+        // marching ants on show there is no object to duplicate in what the
+        // person is doing, so the paint program's meaning wins (JAN-1047).
+        if (m_canvas->hasPixelSelection()) {
+            m_canvas->clearPixelSelection();
+            return;
+        }
         const QStringList selection = m_canvas->selection();
         if (selection.isEmpty())
             return;

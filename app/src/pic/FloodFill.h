@@ -29,9 +29,13 @@ namespace Pic {
 /** Recolour, in @a image, the pixels that match the colour at @a seed within
  *  @a tolerancePercent (0 … 100) — the connected region round @a seed when
  *  @a contiguous, every matching pixel when not — with @a colour. Returns how
- *  many pixels changed; 0 when @a seed is outside the image. */
+ *  many pixels changed; 0 when @a seed is outside the image.
+ *
+ *  @a mask, when given, is a selection the size of @a image (JAN-1047): a
+ *  pixel whose mask value is under 128 is outside it and is a wall, so the
+ *  fill stops at the selection's edge as Pinta's does at its marching ants. */
 int floodFill(QImage &image, const QPoint &seed, const QColor &colour, double tolerancePercent,
-              bool contiguous);
+              bool contiguous, const QImage *mask = nullptr);
 
 /** True when @a a and @a b match within @a tolerancePercent, by the rule
  *  floodFill() uses. Exposed so that a vector object's colours can be matched

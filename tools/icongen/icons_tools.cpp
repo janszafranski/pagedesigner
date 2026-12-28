@@ -19,10 +19,16 @@ void addTools(Table& t)
       {p("bf", "M4 1.4 4 12.2 6.9 9.4 8.9 13.7 10.9 12.8 8.9 8.6 12.8 8.3z"),
        r("af", 11, 11, 3.5, 3.5)});
 
-    I(t, "tool-lasso", "tool", "Lasso", "Drag a loop around the objects to select.",
+    I(t, "tool-lasso", "tool", "Lasso",
+      "Drag a loop over a picture to select part of it, or round objects to select them.",
       {p("b", "M4.6 11.4C1.8 9.1 2.6 4.2 7.2 3.3c4.1-0.8 7.6 1.9 6.6 5.1-0.8 2.6-4.7 4-7.8 3.3"),
        p("b", "M4.6 11.4c-1.1 1.3-1.1 2.5 0 3.1"),
        c("af", 4.6, 11.4, 1.5)});
+
+    // JAN-1047: the marching-ants box, with the corner the drag is pulling.
+    I(t, "tool-rectangle-select", "tool", "Rectangle Select",
+      "Drag a box over a picture to select part of it, or across objects to select them.",
+      {r("b", 2.5, 2.5, 9, 9, 0, DASH), r("af", 10, 10, 4, 4)});
 
     I(t, "tool-rotate", "tool", "Rotate",
       "Drag to rotate. Drag the centre crosshair to move the pivot.",

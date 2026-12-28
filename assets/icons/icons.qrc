@@ -2,6 +2,7 @@
 <qresource prefix="/icons">
   <file>tool-pointer.svg</file>
   <file>tool-lasso.svg</file>
+  <file>tool-rectangle-select.svg</file>
   <file>tool-rotate.svg</file>
   <file>tool-pan.svg</file>
   <file>tool-zoom.svg</file>
@@ -390,6 +391,7 @@
   <file>mode-select-replace.svg</file>
   <file>mode-select-add.svg</file>
   <file>mode-select-subtract.svg</file>
+  <file>mode-select-intersect.svg</file>
   <file>mode-embedded.svg</file>
   <file>mode-linked.svg</file>
   <file>mode-crop-frame.svg</file>

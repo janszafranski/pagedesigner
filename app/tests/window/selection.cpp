@@ -4,6 +4,8 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QClipboard>
+
 // drawing, selecting, dragging, nudging, deleting, undoing
 class SelectionGestureRow : public WindowTest
 {
@@ -659,6 +661,314 @@ void PageNavigationRow::theWindowRendersALaidOutPage()
     const QString out = QStringLiteral(PAGEDESIGNER_BINARY_DIR "/window.png");
     QVERIFY2(shot.save(out), qPrintable(out));
     qInfo("the window was rendered to %s", qPrintable(out));
+}
+
+// JAN-1047: the Lasso and Rectangle Select leave marching ants on a picture,
+// and select objects everywhere else
+class PixelSelectionRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aRectangleOverAPictureLeavesAntsThatLimitTheFill();
+    void aLassoStaysAndTheModifiersCombine();
+    void deleteCutCopyPasteAndColourStayInsideTheAnts();
+    void aMarqueeSelectsObjectsAndTheEditMenuMatches();
+
+private:
+    /** A 300 × 100 picture of flat red at (60, 60), one point a pixel. */
+    QString redPicture(Scene &scene) const
+    {
+        const QString path = m_dir.filePath(QStringLiteral("red.png"));
+        QImage image(300, 100, QImage::Format_ARGB32);
+        image.fill(QColor(200, 0, 0));
+        if (!image.save(path))
+            return {};
+        return scene.picture(path, QRectF(60, 60, 300, 100));
+    }
+    QColor pixel(MainWindow &w, const QString &id, int x, int y) const
+    {
+        return Doc::pictureBits(w.publication(), *w.publication()->object(id))
+            .image.pixelColor(x, y);
+    }
+    void loop(CanvasView *canvas, const QList<QPointF> &points,
+              Qt::KeyboardModifiers modifiers = Qt::NoModifier) const
+    {
+        const QPoint from = canvas->toViewport(points.first()).toPoint();
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, modifiers, from);
+        for (const QPointF &page : points.mid(1)) {
+            const QPoint at = canvas->toViewport(page).toPoint();
+            QMouseEvent move(QEvent::MouseMove, QPointF(at),
+                             canvas->viewport()->mapToGlobal(QPointF(at)), Qt::NoButton,
+                             Qt::LeftButton, modifiers);
+            QApplication::sendEvent(canvas->viewport(), &move);
+        }
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, modifiers,
+                            canvas->toViewport(points.last()).toPoint());
+        QApplication::processEvents();
+    }
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 4);
+
+void PixelSelectionRow::aRectangleOverAPictureLeavesAntsThatLimitTheFill()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    const QString id = redPicture(scene);
+    QVERIFY(!id.isEmpty());
+
+    // A page-sized shape *over* the picture, as the "6" is over Jan's cover:
+    // the drag still means the picture under it.
+    PageObject over;
+    over.type = ObjectType::Rectangle;
+    over.box = QRectF(0, 0, 500, 400);
+    w.publication()->addObject(over);
+
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    QCOMPARE(w.activeTool(), QStringLiteral("rectangle-select"));
+    // The Lasso's bar, which is §9.4's for both tools.
+    QVERIFY(w.findChild<QToolButton *>(QStringLiteral("context:Selection Mode")));
+
+    dragOnCanvas(canvas, QPointF(80, 70), QPointF(160, 130));
+    // The ants are still there after the button is up.
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionPicture(), id);
+    QCOMPARE(canvas->selection(), QStringList{id});
+    const QRectF ants = canvas->pixelSelection().boundingRect();
+    QVERIFY2(qAbs(ants.left() - 80) < 2 && qAbs(ants.top() - 70) < 2
+                 && qAbs(ants.right() - 160) < 2 && qAbs(ants.bottom() - 130) < 2,
+             qPrintable(QStringLiteral("ants at %1,%2 %3x%4")
+                            .arg(ants.x()).arg(ants.y()).arg(ants.width()).arg(ants.height())));
+
+    // And they are drawn: black and white along the edge, on a red picture.
+    const QImage shot = canvas->viewport()->grab().toImage();
+    const QPoint edge = canvas->toViewport(QPointF(80, 100)).toPoint();
+    bool black = false, white = false;
+    for (int dy = -12; dy <= 12; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const QColor c = shot.pixelColor(edge + QPoint(dx, dy));
+            black = black || c == QColor(Qt::black);
+            white = white || c == QColor(Qt::white);
+        }
+    QVERIFY(black && white);
+
+    // Moving to the Fill tool keeps them, and the fill stays inside.
+    chooseTool(&w, QStringLiteral("fill"));
+    QVERIFY(canvas->hasPixelSelection());
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(0, 200, 0)));
+    w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"))->setValue(0);
+    w.undoStack()->clear();
+    const auto click = [canvas](const QPointF &page) {
+        const QPoint at = canvas->toViewport(page).toPoint();
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QApplication::processEvents();
+    };
+    click(QPointF(120, 100));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(pixel(w, id, 60, 40), QColor(0, 200, 0));   // inside
+    QCOMPARE(pixel(w, id, 10, 40), QColor(200, 0, 0));   // left of it
+    QCOMPARE(pixel(w, id, 150, 40), QColor(200, 0, 0));  // right of it
+    QCOMPARE(pixel(w, id, 60, 90), QColor(200, 0, 0));   // below it
+    // A click outside the ants changes nothing.
+    click(QPointF(300, 100));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(pixel(w, id, 240, 40), QColor(200, 0, 0));
+
+    // Esc clears them; a second Esc clears the object selection.
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(canvas->selection(), QStringList{id});
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    QVERIFY(canvas->selection().isEmpty());
+}
+
+void PixelSelectionRow::aLassoStaysAndTheModifiersCombine()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    const QString id = redPicture(scene);
+    QVERIFY(!id.isEmpty());
+
+    // The reported fault: the loop drew, and vanished on release.
+    chooseTool(&w, QStringLiteral("lasso"));
+    loop(canvas, {QPointF(80, 70), QPointF(140, 72), QPointF(150, 130), QPointF(85, 128),
+                  QPointF(80, 72)});
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(canvas->pixelSelection().contains(QPointF(110, 100)));
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(200, 100)));
+
+    // Shift adds a second area, on the same picture.
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(200, 80), QPointF(250, 120), Qt::ShiftModifier);
+    QVERIFY(canvas->pixelSelection().contains(QPointF(110, 100)));
+    QVERIFY(canvas->pixelSelection().contains(QPointF(225, 100)));
+
+    // Ctrl (and Alt) takes a piece out.
+    dragOnCanvas(canvas, QPointF(100, 60), QPointF(120, 150), Qt::ControlModifier);
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(110, 100)));
+    QVERIFY(canvas->pixelSelection().contains(QPointF(90, 100)));
+    QVERIFY(canvas->pixelSelection().contains(QPointF(225, 100)));
+
+    // Shift with Ctrl keeps only what both have.
+    dragOnCanvas(canvas, QPointF(215, 60), QPointF(400, 150),
+                 Qt::ShiftModifier | Qt::ControlModifier);
+    QVERIFY(canvas->pixelSelection().contains(QPointF(225, 100)));
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(205, 100)));
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(90, 100)));
+
+    // The bar's Intersect is the same thing, as the fourth mode.
+    QCOMPARE(int(CanvasView::SelectionMode::Intersect), 3);
+
+    // The ants are kept in the picture's frame: moving it moves them.
+    PageObject moved = *w.publication()->object(id);
+    moved.box.translate(40, 0);
+    w.publication()->updateObject(moved);
+    QVERIFY(canvas->pixelSelection().contains(QPointF(265, 100)));
+
+    // A click away drops them.
+    const QPoint away = canvas->toViewport(QPointF(450, 300)).toPoint();
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, away);
+    QApplication::processEvents();
+    QVERIFY(!canvas->hasPixelSelection());
+}
+
+void PixelSelectionRow::deleteCutCopyPasteAndColourStayInsideTheAnts()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    Publication *pub = w.publication();
+    const QString id = redPicture(scene);
+    QVERIFY(!id.isEmpty());
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(80, 70), QPointF(160, 130));
+    QVERIFY(canvas->hasPixelSelection());
+
+    // Delete clears the pixels inside and keeps the picture and the ants.
+    w.undoStack()->clear();
+    const QJsonObject before = pub->toJson();
+    QTest::keyClick(canvas, Qt::Key_Delete);
+    QVERIFY(pub->object(id));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Delete Pixels"));
+    QCOMPARE(pixel(w, id, 60, 40).alpha(), 0);
+    QCOMPARE(pixel(w, id, 10, 40), QColor(200, 0, 0));
+    QVERIFY(canvas->hasPixelSelection());
+    w.undoStack()->undo();
+    QVERIFY(pub->toJson() == before);
+
+    // A colour from the Colour panel fills the ants, not the frame.
+    w.undoStack()->clear();
+    QVERIFY(canvas->fillPixelSelection(Ink::Colour::fromQColor(QColor(0, 0, 200))));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Selection"));
+    QCOMPARE(pixel(w, id, 60, 40), QColor(0, 0, 200));
+    QCOMPARE(pixel(w, id, 150, 40), QColor(200, 0, 0));
+    w.undoStack()->undo();
+
+    // Copy puts only the selected pixels on the clipboard; Paste puts them
+    // back on the page where they were, as a picture of their own.
+    const int objects = pub->objects().size();
+    w.action(QStringLiteral("edit.copy"))->trigger();
+    const QImage copied = QGuiApplication::clipboard()->image();
+    QVERIFY(qAbs(copied.width() - 80) <= 2 && qAbs(copied.height() - 60) <= 2);
+    QCOMPARE(pub->objects().size(), objects);
+    w.action(QStringLiteral("edit.paste"))->trigger();
+    QCOMPARE(pub->objects().size(), objects + 1);
+    const PageObject &pasted = pub->objects().last();
+    QCOMPARE(pasted.type, ObjectType::Picture);
+    QVERIFY(qAbs(pasted.box.left() - 80) < 2 && qAbs(pasted.box.top() - 70) < 2);
+    QVERIFY(qAbs(pasted.box.width() - 80) < 3);
+    QVERIFY(!canvas->hasPixelSelection());
+
+    // Cut copies and leaves a hole.
+    canvas->setSelection({id});
+    dragOnCanvas(canvas, QPointF(200, 80), QPointF(240, 120));
+    QCOMPARE(canvas->pixelSelectionPicture(), id);
+    w.action(QStringLiteral("edit.cut"))->trigger();
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Cut Pixels"));
+    QCOMPARE(pixel(w, id, 160, 40).alpha(), 0);
+    QCOMPARE(pixel(w, id, 100, 40), QColor(200, 0, 0));
+    QVERIFY(!QGuiApplication::clipboard()->image().isNull());
+}
+
+void PixelSelectionRow::aMarqueeSelectsObjectsAndTheEditMenuMatches()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    Publication *pub = w.publication();
+
+    // A page-sized background, as on Jan's cover, and three shapes on it.
+    PageObject back;
+    back.type = ObjectType::Rectangle;
+    back.box = QRectF(0, 0, 600, 800);
+    const QString background = pub->addObject(back);
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 400, 60, 40));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(200, 420, 60, 40));
+    const QString c = scene.shape(QStringLiteral("rectangle"), QRectF(400, 600, 60, 40));
+
+    // The drag starts on the background and takes the two it encloses — not
+    // the background, and not the third.
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(80, 380), QPointF(300, 500));
+    QStringList got = canvas->selection();
+    got.sort();
+    QStringList want{a, b};
+    want.sort();
+    QCOMPARE(got, want);
+    QVERIFY(!canvas->hasPixelSelection());
+
+    // The Lasso does the same with a loop.
+    chooseTool(&w, QStringLiteral("lasso"));
+    loop(canvas, {QPointF(380, 580), QPointF(480, 580), QPointF(480, 660), QPointF(380, 660)});
+    QCOMPARE(canvas->selection(), QStringList{c});
+
+    // Edit ▸ Invert Selection on objects: everything else on the page.
+    w.action(QStringLiteral("edit.invert-selection"))->trigger();
+    got = canvas->selection();
+    got.sort();
+    want = QStringList{background, a, b};
+    want.sort();
+    QCOMPARE(got, want);
+
+    // On a picture the three Edit items work on the ants.
+    const QString path = m_dir.filePath(QStringLiteral("red.png"));
+    QImage image(300, 100, QImage::Format_ARGB32);
+    image.fill(QColor(200, 0, 0));
+    QVERIFY(image.save(path));
+    const QString pic = scene.picture(path, QRectF(60, 60, 300, 100));
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(80, 70), QPointF(160, 130));
+    QCOMPARE(canvas->pixelSelectionPicture(), pic);
+    w.action(QStringLiteral("edit.invert-selection"))->trigger();
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(120, 100)));
+    QVERIFY(canvas->pixelSelection().contains(QPointF(300, 100)));
+    w.action(QStringLiteral("edit.select-all"))->trigger();
+    QVERIFY(canvas->pixelSelection().contains(QPointF(120, 100)));
+    QVERIFY(canvas->pixelSelection().contains(QPointF(300, 100)));
+    QCOMPARE(canvas->selection(), QStringList{pic});
+    w.action(QStringLiteral("edit.deselect-all"))->trigger();
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY(canvas->selection().isEmpty());
+
+    // Ctrl+D, the paint programs' Deselect, drops the ants rather than
+    // duplicating the picture.
+    dragOnCanvas(canvas, QPointF(80, 70), QPointF(160, 130));
+    const int objects = pub->objects().size();
+    w.action(QStringLiteral("edit.duplicate"))->trigger();
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(pub->objects().size(), objects);
 }
 
 #include "selection.moc"

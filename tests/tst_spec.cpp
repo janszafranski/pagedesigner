@@ -201,7 +201,7 @@ void TestSpec::everyToolsRailSlotHasAKeyAndAnIcon()
         }
     }
     QCOMPARE(slotCount, 19);
-    QCOMPARE(memberCount, 56);
+    QCOMPARE(memberCount, 57);
 }
 
 void TestSpec::everyPanelHasATabIconAndControls()

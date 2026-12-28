@@ -680,6 +680,7 @@
     "arrange.unlock-all": "Release every locked object on the page",
     "edit.delete": "Take the selection off the page",
     "edit.deselect-all": "Let go of the selection, leaving nothing selected",
+    "edit.invert-selection": "Select the rest instead: the rest of the picture, or the page's other objects",
     "edit.duplicate": "Drop a copy of the selection beside the original",
     "edit.edit-in-cutout": "Open the picture in the cutout studio to knock its background out",
     "edit.edit-in-photo-filters": "Open the picture in the filter studio to adjust it",

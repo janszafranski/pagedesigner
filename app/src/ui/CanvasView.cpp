@@ -112,6 +112,7 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
     m_undo = undo;
     m_selection.clear();
     m_guideSelection.clear();
+    clearPixelSelection();
     invalidateLayout();
     endTextEdit();
 
@@ -127,6 +128,9 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
                 m_selection = live;
                 Q_EMIT selectionChanged();
             }
+            // Undo can take away the picture the ants are on, too.
+            if (hasPixelSelection() && !m_publication->object(m_pixelPicture))
+                clearPixelSelection();
             viewport()->update();
         });
         connect(m_publication, &Doc::Publication::structureChanged, this, [this] {
@@ -1000,6 +1004,9 @@ void CanvasView::setSelection(const QStringList &ids)
         if (m_publication && m_publication->object(id) && !live.contains(id))
             live.append(id);
     }
+    // The ants are on one picture, and go when it stops being selected.
+    if (hasPixelSelection() && !live.contains(m_pixelPicture))
+        clearPixelSelection();
     if (live == m_selection)
         return;
     m_selection = live;
@@ -1021,6 +1028,12 @@ void CanvasView::selectAll()
 {
     if (!m_publication)
         return;
+    // With marching ants on show, Select All is the whole picture, as in a
+    // paint program; otherwise it is every object on the page.
+    if (hasPixelSelection()) {
+        selectAllPixels();
+        return;
+    }
     QStringList ids;
     for (const PageObject &o : m_publication->objects()) {
         if (!o.hidden && m_publication->isSelectable(o))
@@ -1050,6 +1063,30 @@ void CanvasView::deleteSelection()
 {
     if (!m_publication || !m_undo || m_selection.isEmpty())
         return;
+    // Delete with ants on a picture clears the pixels inside them and keeps
+    // the picture and the selection, as Pinta's Erase Selection does.
+    if (hasPixelSelection()) {
+        const PageObject *object = m_publication->object(m_pixelPicture);
+        if (!object)
+            return;
+        if (object->locked) {
+            Q_EMIT hint(QStringLiteral("That picture is locked. Unlock it before deleting part "
+                                       "of it."));
+            return;
+        }
+        PicturePixels pixels = picturePixels(*object);
+        if (pixels.image.isNull())
+            return;
+        {
+            QPainter p(&pixels.image);
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.setCompositionMode(QPainter::CompositionMode_Clear);
+            p.setTransform(pixels.pageToPixel);
+            p.fillPath(pixelSelection(), Qt::transparent);
+        }
+        replacePicture(*object, pixels.image, QStringLiteral("Delete Pixels"));
+        return;
+    }
     QStringList removable;
     for (const QString &id : m_selection) {
         const PageObject *o = m_publication->object(id);
@@ -2719,6 +2756,8 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
             endTextEdit();
         else if (m_tool == QLatin1String("guide"))
             setGuideSelection({});
+        else if (hasPixelSelection())
+            clearPixelSelection();
         else if (!m_nodeSelection.isEmpty())
             setNodeSelection({});
         else if (!m_groupContext.isEmpty())
@@ -3112,6 +3151,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     paintSelection(p);
     paintWrapOutline(p);
     paintTools(p);
+    paintPixelSelection(p);
     paintPictureTools(p);
     paintColourTools(p);
     paintContentTools(p);

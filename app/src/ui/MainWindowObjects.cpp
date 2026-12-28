@@ -17,6 +17,8 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QTemporaryFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -441,6 +443,11 @@ void MainWindow::copyObjects(bool cut)
 {
     if (!m_publication || !m_canvas)
         return;
+    // Marching ants on a picture: the pixels inside them, not the object.
+    if (m_canvas->hasPixelSelection()) {
+        m_canvas->copyPixels(cut);
+        return;
+    }
     const QStringList ids = objectTargets();
     if (ids.isEmpty())
         return;
@@ -500,8 +507,13 @@ void MainWindow::pasteObjects()
     if (!m_publication || !m_undo || !m_canvas)
         return;
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
-    if (!data || !data->hasFormat(QLatin1String(kObjectMime)))
+    if (!data)
         return;
+    if (!data->hasFormat(QLatin1String(kObjectMime))) {
+        if (data->hasImage())
+            pastePixels(data);
+        return;
+    }
     const QJsonObject payload =
         QJsonDocument::fromJson(data->data(QLatin1String(kObjectMime))).object();
     const QJsonArray objects = payload.value(QStringLiteral("objects")).toArray();
@@ -558,6 +570,38 @@ void MainWindow::pasteObjects()
     m_undo->commit(QStringLiteral("Paste"));
     m_undo->breakMerge();
     m_canvas->setSelection(made);
+}
+
+void MainWindow::pastePixels(const QMimeData *data)
+{
+    // A picture on the clipboard: pixels copied from inside marching ants, or
+    // a picture from another program. It arrives as a picture of its own —
+    // where it was copied from when it came from here, in the margin's corner
+    // when it did not (JAN-1047).
+    const QImage image = data->imageData().value<QImage>();
+    if (image.isNull())
+        return;
+    QRectF box(m_publication->setup().marginRect().topLeft(), QSizeF());
+    const QJsonArray where =
+        QJsonDocument::fromJson(data->data(QLatin1String(CanvasView::pixelsMime()))).array();
+    if (where.size() == 4)
+        box = QRectF(where.at(0).toDouble(), where.at(1).toDouble(), where.at(2).toDouble(),
+                     where.at(3).toDouble());
+    // Embedded, because a clipboard picture has no file to link to; the file
+    // is only the way in, and goes again at once.
+    QTemporaryFile file(QDir::tempPath() + QStringLiteral("/pagedesigner-paste-XXXXXX.png"));
+    if (!file.open() || !image.save(&file, "PNG"))
+        return;
+    file.close();
+    m_undo->begin();
+    const QString id = m_publication->placePicture(box, file.fileName(), /*embed=*/true);
+    if (id.isEmpty()) {
+        m_undo->abandon();
+        return;
+    }
+    m_undo->commit(QStringLiteral("Paste Picture"));
+    m_undo->breakMerge();
+    m_canvas->setSelection({id});
 }
 
 // ----------------------------------------------------------- hyperlinks ---
@@ -1727,7 +1771,7 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
     if (rowId == QLatin1String("lasso")) {
         if (label == QLatin1String("Selection Mode")) {
             const QStringList names = {QStringLiteral("Replace"), QStringLiteral("Add"),
-                                       QStringLiteral("Subtract")};
+                                       QStringLiteral("Subtract"), QStringLiteral("Intersect")};
             return cycle(names, int(m_canvas->selectionMode()), [this](int index) {
                 m_canvas->setSelectionMode(CanvasView::SelectionMode(index));
                 refreshContextToolbar();

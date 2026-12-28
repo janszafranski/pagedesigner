@@ -344,6 +344,9 @@ void addActions(Table& t)
     M(t, "mode-select-subtract", "Subtract from Selection",
       "Take what you pick out of the selection.",
       {r("bf", 2.5, 2.5, 7, 7), r("b", 2.5, 2.5, 7, 7), minus("a", 11.5, 11.5, 2.4)});
+    M(t, "mode-select-intersect", "Intersect with Selection",
+      "Keep only what you pick that is already selected.",
+      {r("b", 2.5, 2.5, 7.5, 7.5), r("b", 6, 6, 7.5, 7.5), r("af", 6, 6, 4, 4)});
 
     // --------------------------------------------------------- link states ---
     M(t, "mode-embedded", "Embedded", "The picture is stored in the publication.",

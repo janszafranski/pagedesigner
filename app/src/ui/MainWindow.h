@@ -51,6 +51,7 @@ class TransformPanel;
 class Ruler;
 class RulerCorner;
 class QTimer;
+class QMimeData;
 class QAction;
 class QFileSystemWatcher;
 class QActionGroup;
@@ -461,6 +462,7 @@ private:
     void copyObjects(bool cut);
     /** Put the clipboard's objects on the current page, with fresh ids. */
     void pasteObjects();
+    void pastePixels(const QMimeData *data);
     /** Enable or disable the text actions for where the caret is and what is
      *  selected, and put the checkable ones in step with it. */
     void refreshTextActions();

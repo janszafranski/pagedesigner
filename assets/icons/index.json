@@ -1,6 +1,7 @@
 [
   {"name": "tool-pointer", "category": "tool", "label": "Pointer", "hint": "Click to select. Drag a handle to resize; Shift keeps proportions."},
-  {"name": "tool-lasso", "category": "tool", "label": "Lasso", "hint": "Drag a loop around the objects to select."},
+  {"name": "tool-lasso", "category": "tool", "label": "Lasso", "hint": "Drag a loop over a picture to select part of it, or round objects to select them."},
+  {"name": "tool-rectangle-select", "category": "tool", "label": "Rectangle Select", "hint": "Drag a box over a picture to select part of it, or across objects to select them."},
   {"name": "tool-rotate", "category": "tool", "label": "Rotate", "hint": "Drag to rotate. Drag the centre crosshair to move the pivot."},
   {"name": "tool-pan", "category": "tool", "label": "Pan", "hint": "Drag to scroll the page."},
   {"name": "tool-zoom", "category": "tool", "label": "Zoom", "hint": "Click to zoom in, Shift-click out, or drag a region."},
@@ -389,6 +390,7 @@
   {"name": "mode-select-replace", "category": "mode", "label": "Replace Selection", "hint": "Start a new selection."},
   {"name": "mode-select-add", "category": "mode", "label": "Add to Selection", "hint": "Add what you pick to the selection."},
   {"name": "mode-select-subtract", "category": "mode", "label": "Subtract from Selection", "hint": "Take what you pick out of the selection."},
+  {"name": "mode-select-intersect", "category": "mode", "label": "Intersect with Selection", "hint": "Keep only what you pick that is already selected."},
   {"name": "mode-embedded", "category": "mode", "label": "Embedded", "hint": "The picture is stored in the publication."},
   {"name": "mode-linked", "category": "mode", "label": "Linked", "hint": "The picture stays in its own file."},
   {"name": "mode-crop-frame", "category": "mode", "label": "Crop Frame", "hint": "Resize the frame and clip the picture."},

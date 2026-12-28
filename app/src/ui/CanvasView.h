@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QRectF>
 #include <QStringList>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -370,6 +371,8 @@ public:
         Replace,
         Add,
         Subtract,
+        /** Keep only what the new area and the old selection share (JAN-1047). */
+        Intersect,
     };
     SelectionMode selectionMode() const { return m_selectionMode; }
     void setSelectionMode(SelectionMode mode) { m_selectionMode = mode; }
@@ -536,8 +539,39 @@ public:
     /** The bounding box of the selection, in page points. */
     QRectF selectionBounds() const;
 
-    /** Delete the selected objects, as one undo entry. */
+    /** Delete the selected objects, as one undo entry — or, with a pixel
+     *  selection, the pixels inside it. */
     void deleteSelection();
+    /** Edit ▸ Invert Selection: the rest of the picture when there is a pixel
+     *  selection, the page's other objects when there is not. */
+    void invertSelection();
+
+    // --- the pixel selection (JAN-1047, CanvasSelection.cpp) --------------
+    // The marching ants the Lasso and the Rectangle Select tool leave on a
+    // picture. It belongs to one picture, is kept in that picture's own frame
+    // so it moves with it, and limits what Fill, Delete, Cut, Copy and a
+    // colour from the Colour or Swatches panel do to the pixels inside it.
+    bool hasPixelSelection() const { return !m_pixelPicture.isEmpty(); }
+    /** The picture the ants are on, or empty. */
+    QString pixelSelectionPicture() const { return m_pixelPicture; }
+    /** The selected area in page points, clipped to the picture; empty when
+     *  there is none. */
+    QPainterPath pixelSelection() const;
+    /** Combine @a pageArea with the pixel selection on @a pictureId by
+     *  @a mode, as a drag with the two tools does. Selects the picture. */
+    void selectPixels(const QString &pictureId, const QPainterPath &pageArea,
+                      SelectionMode mode);
+    void clearPixelSelection();
+    /** The whole visible picture, for Select All with ants on show. */
+    void selectAllPixels();
+    /** Paint the selected pixels with @a colour, one undo entry. */
+    bool fillPixelSelection(const Ink::Colour &colour);
+    /** Put the selected pixels on the clipboard, and with @a cut make them
+     *  transparent. */
+    bool copyPixels(bool cut);
+    /** The clipboard format that says where copied pixels came from, so
+     *  Paste puts them back on the page where they were. */
+    static const char *pixelsMime();
 
     // --- guides ----------------------------------------------------------
     /** The guides the Guide tool has selected. */
@@ -626,6 +660,8 @@ Q_SIGNALS:
     void viewChanged();
     /** One line for the hint bar. */
     void hint(const QString &text);
+    /** The marching ants appeared, changed or went (JAN-1047). */
+    void pixelSelectionChanged();
     /** The live readout changed to @a text, or to empty when the gesture that
      *  was reporting it ended. The window puts it on the Hintline for the
      *  length of the drag, which is where Serif puts tool feedback — see
@@ -695,6 +731,8 @@ private:
         Pivot,
         /** The Lasso's freehand marquee. */
         Lasso,
+        /** The Rectangle Select tool's box (JAN-1047). */
+        RectSelect,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
         CropHandle,
@@ -1121,6 +1159,39 @@ private:
     bool fillPicture(const Doc::PageObject &object, const QPointF &page,
                      const Ink::Colour &colour);
     bool fillPage(const Ink::Colour &colour);
+    /** The picture's own pixels and the map from page points onto them —
+     *  the renderer's chain (Render.cpp, the Picture case) run backwards. */
+    struct PicturePixels {
+        QImage image;
+        QTransform pageToPixel;
+        /** The part of the frame the picture is drawn in, in page points. */
+        QPainterPath visible;
+    };
+    PicturePixels picturePixels(const Doc::PageObject &object) const;
+    /** Store @a image as @a object's picture, embedded, as one undo entry. */
+    bool replacePicture(const Doc::PageObject &object, const QImage &image,
+                        const QString &undoName);
+    /** The pixel selection drawn into a mask the size of @a pixels.image:
+     *  255 inside, 0 outside. Null without a selection on @a object. */
+    QImage pixelMask(const Doc::PageObject &object, const PicturePixels &pixels) const;
+    /** Map from the picture's frame (its box from its top left, unturned)
+     *  to the page. */
+    static QTransform frameToPage(const Doc::PageObject &object);
+    /** The two selection tools' gestures. */
+    bool selectionPress(QMouseEvent *event, const QPointF &page);
+    bool selectionMove(QMouseEvent *event, const QPointF &page);
+    bool selectionRelease(QMouseEvent *event, const QPointF &page);
+    void paintPixelSelection(QPainter &p);
+    /** The picture a selection drag starting at @a page is on, or empty: the
+     *  topmost picture there. */
+    QString pictureAt(const QPointF &page) const;
+    QString m_pixelPicture;
+    /** The picture under the press of the selection drag in progress. */
+    QString m_dragPicture;
+    /** In the picture's frame (frameToPage()), so it moves with the picture. */
+    QPainterPath m_pixelArea;
+    QTimer *m_antsTimer = nullptr;
+    int m_antsPhase = 0;
     bool fillRegion(const Doc::PageObject &object, const QPainterPath &region,
                     const Ink::Colour &colour);
     /** The region inside a letter of @a object round @a page that is not the

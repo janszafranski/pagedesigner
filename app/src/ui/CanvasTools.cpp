@@ -841,12 +841,9 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
     if (!m_publication || !m_undo)
         return false;
 
-    if (m_tool == QLatin1String("lasso")) {
-        m_drag = Drag::Lasso;
-        m_lasso.clear();
-        m_lasso << page;
+    // The Lasso and Rectangle Select (CanvasSelection.cpp).
+    if (selectionPress(event, page))
         return true;
-    }
 
     if (m_tool == QLatin1String("pencil") || m_tool == QLatin1String("straight-line")) {
         m_drag = Drag::Freehand;
@@ -994,12 +991,10 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
         return false;
     const bool shift = event->modifiers() & Qt::ShiftModifier;
 
-    switch (m_drag) {
-    case Drag::Lasso:
-        m_lasso << page;
-        m_dragMoved = true;
-        viewport()->update();
+    if (selectionMove(event, page))
         return true;
+
+    switch (m_drag) {
 
     case Drag::Freehand: {
         if (m_tool == QLatin1String("straight-line")) {
@@ -1200,56 +1195,11 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
 
 bool CanvasView::toolRelease(QMouseEvent *event, const QPointF &page)
 {
-    Q_UNUSED(page);
+    if (selectionRelease(event, page))
+        return true;
     const Drag was = m_drag;
 
     switch (was) {
-    case Drag::Lasso: {
-        m_drag = Drag::None;
-        if (m_publication && m_dragMoved && m_lasso.size() > 2) {
-            QPainterPath loop;
-            loop.addPolygon(m_lasso);
-            loop.closeSubpath();
-            QStringList hit;
-            for (const PageObject &o : m_publication->objects()) {
-                if (o.hidden || !m_publication->isSelectable(o))
-                    continue;
-                if (o.locked && !m_includeLocked)
-                    continue;
-                // Enclosed entirely is §9.4's default: a loop drawn round a
-                // group of objects takes the ones inside it and not the ones
-                // it happens to cross.
-                const bool inside = m_encloseEntirely ? loop.contains(o.bounds())
-                                                      : loop.intersects(o.bounds());
-                if (!inside)
-                    continue;
-                for (const QString &id : pickFor(o.id)) {
-                    if (!hit.contains(id))
-                        hit.append(id);
-                }
-            }
-            SelectionMode mode = m_selectionMode;
-            // Shift and Control add and subtract whatever the bar says, the
-            // convention every selection surface uses.
-            if (event->modifiers() & Qt::ShiftModifier)
-                mode = SelectionMode::Add;
-            else if (event->modifiers() & Qt::ControlModifier)
-                mode = SelectionMode::Subtract;
-            if (mode == SelectionMode::Add) {
-                hit = m_selection + hit;
-            } else if (mode == SelectionMode::Subtract) {
-                QStringList left = m_selection;
-                for (const QString &id : hit)
-                    left.removeAll(id);
-                hit = left;
-            }
-            setSelection(hit);
-        }
-        m_lasso.clear();
-        viewport()->update();
-        return true;
-    }
-
     case Drag::Freehand: {
         m_drag = Drag::None;
         setFeedback(QString());
