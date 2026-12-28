@@ -1327,22 +1327,16 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             return true;
         }
         if (label == QLatin1String("Convert To")) {
-            return button([this] {
-                const QStringList targets = objectTargets();
-                m_undo->begin();
-                int done = 0;
-                for (const QString &id : targets)
-                    done += m_publication->convertToCurves(id) ? 1 : 0;
-                if (done > 0) {
-                    m_undo->commit(QStringLiteral("Convert to Curves"));
-                    m_undo->breakMerge();
-                } else {
-                    m_undo->abandon();
-                    showHint(QStringLiteral("Curves is the conversion this phase brings; a "
-                                            "picture, a table or a text frame is P5 or P7."));
-                }
-                refreshContextToolbar();
-            });
+            // The split drops down Tools ▸ Convert to itself, so the bar and
+            // the menu are one set of conversions — Curves, Picture, Table,
+            // Text Frame and Artistic Text — and not two that could drift.
+            QToolButton *b = asButton();
+            QAction *submenu = m_actions.value(QStringLiteral("tools.convert-to"));
+            if (!b || !submenu || !submenu->menu())
+                return false;
+            b->setMenu(submenu->menu());
+            b->setPopupMode(QToolButton::InstantPopup);
+            return true;
         }
         if (label == QLatin1String("Scale Line Widths") || label == QLatin1String("Scale Text")) {
             QToolButton *b = asButton();

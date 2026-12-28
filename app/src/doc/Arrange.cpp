@@ -1000,6 +1000,117 @@ bool Publication::convertTextToCurves(const QString &id, QString *reason)
     return true;
 }
 
+bool Publication::convertTextObject(const QString &id, ObjectType to, QString *reason,
+                                    int *dropped)
+{
+    const auto refuse = [reason](const QString &why) {
+        if (reason)
+            *reason = why;
+        return false;
+    };
+    if (dropped)
+        *dropped = 0;
+
+    const PageObject *current = object(id);
+    if (!current || !isTextual(current->type)
+        || (to != ObjectType::TextFrame && to != ObjectType::ArtisticText))
+        return refuse(QStringLiteral("Only text can be converted this way."));
+    if (current->type == to)
+        return refuse(to == ObjectType::TextFrame ? QStringLiteral("That is a text frame already.")
+                                                  : QStringLiteral("That is artistic text already."));
+
+    PageObject next = *current;
+    next.type = to;
+    const double inset = qMax(0.0, current->style.inset);
+
+    if (to == ObjectType::TextFrame) {
+        // A frame needs air between its edge and its text; artistic text has
+        // none because it is set as artwork. The box takes that air on as well,
+        // so the text stays where it was and the longest line still fits.
+        if (qFuzzyIsNull(next.style.inset))
+            next.style.inset = 2.0;
+        const double grow = next.style.inset - inset;
+        next.box = current->box.normalized().adjusted(-grow, -grow, grow, grow);
+        updateObject(next);
+        return true;
+    }
+
+    const QString storyId = current->storyId;
+    const Text::Story *writing = story(storyId);
+    if (writing && writing->frames.size() > 1)
+        return refuse(QStringLiteral(
+            "This frame is linked to others, and they share one story. Unlink it first; "
+            "artistic text holds a story on its own."));
+
+    // Read the lines before anything writes: `layoutFor()` hands back a
+    // reference into the cache the first `touch()` empties.
+    Text::Story edited;
+    int gone = 0;
+    if (writing && !current->path.isOn()) {
+        edited = *writing;
+        const Text::Result &flow = layoutFor(storyId);
+        const Text::FrameResult *mine = flow.frame(id);
+        const QVector<Text::Line> lines = mine ? mine->lines : QVector<Text::Line>();
+        // What the frame could not show goes, as PhotoCraft's `to_point` drops
+        // the lines its box hides: artistic text would otherwise show text
+        // nobody had seen on the page.
+        if (flow.overflows) {
+            if (lines.isEmpty())
+                return refuse(QStringLiteral(
+                    "The frame is too small to show any of its text, so there is nothing "
+                    "to keep. Make it bigger and convert then."));
+            const Text::Caret end{lines.last().paragraph,
+                                  lines.last().start + lines.last().length};
+            const Text::Range hidden(end, edited.end());
+            gone = edited.toOffset(hidden.to) - edited.toOffset(hidden.from);
+            edited.remove(hidden);
+        }
+        // Every wrap inside a paragraph becomes a soft return, from the last
+        // back so the offsets still to come stand. A soft return and not a
+        // paragraph break: the paragraph's spacing and first-line indent are
+        // not spent again on each line, so the lines stay where they were.
+        for (int i = lines.size() - 1; i > 0; --i) {
+            const Text::Line &before = lines.at(i - 1);
+            const Text::Line &line = lines.at(i);
+            if (line.paragraph != before.paragraph || before.softBreak || line.start <= 0)
+                continue;
+            const QChar previous = edited.paragraphs.at(line.paragraph).text.at(line.start - 1);
+            const Text::Caret at{line.paragraph, line.start};
+            // A word broken by the hyphenator keeps the hyphen it was drawn with.
+            const QString wrap = before.hyphenated ? QStringLiteral("-") + Text::lineBreak()
+                                                   : QString(Text::lineBreak());
+            if (previous == QLatin1Char(' ') || previous == QChar(0x00AD))
+                edited.replace(Text::Range(Text::Caret{line.paragraph, line.start - 1}, at), wrap);
+            else
+                edited.insert(at, wrap);
+        }
+        // Autofit is a frame's: artistic text is the size of its text.
+        edited.autofit = Text::Autofit::None;
+        edited.fitScale = 100.0;
+    }
+
+    // Artistic text has no inset, so the box comes in by the frame's to keep
+    // the text where it was; hugArtisticText() then makes it the text's size,
+    // holding the edge the text is aligned to.
+    const QRectF box = current->box.normalized();
+    next.box = box.adjusted(qMin(inset, box.width() / 2), qMin(inset, box.height() / 2),
+                            -qMin(inset, box.width() / 2), -qMin(inset, box.height() / 2));
+    next.style.inset = 0.0;
+    next.style.columns = 1;
+    next.balanceColumns = false;
+
+    beginBulk();
+    if (writing && !current->path.isOn())
+        setStory(edited);
+    updateObject(next);
+    if (!storyId.isEmpty())
+        hugArtisticText(storyId);
+    endBulk();
+    if (dropped)
+        *dropped = gone;
+    return true;
+}
+
 QString Publication::combineCurves(const QStringList &ids)
 {
     const QStringList ordered = inPaintOrder(objects(), ids);

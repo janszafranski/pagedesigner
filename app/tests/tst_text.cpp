@@ -121,6 +121,8 @@ private Q_SLOTS:
     void theGlyphOutlineIsTheLettersAndTheirCounters();
     void convertToCurvesOutlinesTheWordsAndTakesTheStoryWithThem();
     void convertToCurvesFollowsThePathTheTextIsSetOn();
+    void convertArtisticTextToAFrameGivesItRoomForItsInset();
+    void convertAFrameToArtisticTextKeepsEachLineWhereItWas();
     void convertToCurvesRefusesRatherThanLoseOrDoubleTheWords();
 
     // --- footnotes and endnotes (§14.43) ---
@@ -2055,6 +2057,127 @@ void TestText::convertToCurvesRefusesRatherThanLoseOrDoubleTheWords()
     QVERIFY2(why.contains(QStringLiteral("linked")), qPrintable(why));
     QCOMPARE(p->object(first)->type, Doc::ObjectType::TextFrame);
     QCOMPARE(p->storyForFrame(first)->frames.size(), 2);
+}
+
+namespace {
+/** The ink of @a id's text in page coordinates. */
+QRectF inkOf(Doc::Publication *p, const QString &id)
+{
+    return glyphOutline(p->layoutFor(p->object(id)->storyId), id).boundingRect();
+}
+bool sameRect(const QRectF &a, const QRectF &b, double within)
+{
+    return qAbs(a.x() - b.x()) < within && qAbs(a.y() - b.y()) < within
+        && qAbs(a.width() - b.width()) < within && qAbs(a.height() - b.height()) < within;
+}
+QString rectText(const QRectF &r)
+{
+    return QStringLiteral("%1,%2 %3×%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+}
+} // namespace
+
+void TestText::convertArtisticTextToAFrameGivesItRoomForItsInset()
+{
+    // JAN-1070. Artistic text's box is exactly its text, so a frame made of it
+    // without room for the frame's inset wrapped the line it had just shown.
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id = p->addTextFrame(QRectF(40, 60, 50, 20), Doc::ObjectType::ArtisticText);
+    const QString storyId = p->storyIdForFrame(id);
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), QStringLiteral("A headline that fits on one line"));
+    p->setStory(words);
+    p->applyAutofit(storyId);
+    QCOMPARE(p->layoutFor(storyId).frame(id)->lines.size(), 1);
+    const QRectF box = p->object(id)->box;
+    const QRectF ink = inkOf(p.data(), id);
+
+    QVERIFY(p->convertTextObject(id, Doc::ObjectType::TextFrame));
+    const Doc::PageObject *o = p->object(id);
+    QCOMPARE(o->type, Doc::ObjectType::TextFrame);
+    QCOMPARE(o->storyId, storyId);
+    QCOMPARE(o->style.inset, 2.0);
+    QVERIFY2(sameRect(o->box, box.adjusted(-2, -2, 2, 2), 0.01), qPrintable(rectText(o->box)));
+    QCOMPARE(p->layoutFor(storyId).frame(id)->lines.size(), 1);
+    QVERIFY(!p->storyOverflows(storyId));
+    QVERIFY2(sameRect(inkOf(p.data(), id), ink, 0.6), qPrintable(rectText(inkOf(p.data(), id))));
+    QCOMPARE(p->story(storyId)->plainText(), QStringLiteral("A headline that fits on one line"));
+
+    QString why;
+    QVERIFY(!p->convertTextObject(id, Doc::ObjectType::TextFrame, &why));
+    QVERIFY2(why.contains(QStringLiteral("already")), qPrintable(why));
+}
+
+void TestText::convertAFrameToArtisticTextKeepsEachLineWhereItWas()
+{
+    // PhotoCraft's Convert to Point Text (`type_extra_cmds.rs` `to_point`):
+    // artistic text does not wrap, so each wrap becomes a return in place of
+    // the space it broke at, and what the frame could not show is dropped.
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id = p->addTextFrame(QRectF(40, 60, 160, 200));
+    const QString storyId = p->storyIdForFrame(id);
+    const QString sentence =
+        QStringLiteral("The quick brown fox jumps over the lazy dog and keeps on running");
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), sentence + QStringLiteral("\nA second paragraph"));
+    p->setStory(words);
+    const QVector<Line> before = p->layoutFor(storyId).frame(id)->lines;
+    QVERIFY2(before.size() >= 4, qPrintable(QString::number(before.size())));
+    const QRectF ink = inkOf(p.data(), id);
+    int wraps = 0;
+    for (int i = 1; i < before.size(); ++i)
+        wraps += before.at(i).paragraph == before.at(i - 1).paragraph ? 1 : 0;
+
+    int dropped = -1;
+    QVERIFY(p->convertTextObject(id, Doc::ObjectType::ArtisticText, nullptr, &dropped));
+    QCOMPARE(dropped, 0);
+    const Doc::PageObject *o = p->object(id);
+    QCOMPARE(o->type, Doc::ObjectType::ArtisticText);
+    QCOMPARE(o->storyId, storyId);
+    QCOMPARE(o->style.inset, 0.0);
+    const Story *after = p->story(storyId);
+    QCOMPARE(after->paragraphCount(), 2);
+    QCOMPARE(after->paragraphs.first().text.count(lineBreak()), wraps);
+    // The words are the same words: each soft return stands where a space was.
+    QString joined = after->plainText();
+    joined.replace(lineBreak(), QLatin1Char(' '));
+    QCOMPARE(joined, sentence + QStringLiteral("\nA second paragraph"));
+    // Same lines, in the same places, in a box the size of the text.
+    const QVector<Line> now = p->layoutFor(storyId).frame(id)->lines;
+    QCOMPARE(now.size(), before.size());
+    for (int i = 0; i < now.size(); ++i)
+        QVERIFY2(qAbs(now.at(i).baseline - before.at(i).baseline) < 0.6,
+                 qPrintable(QStringLiteral("line %1: %2 -> %3")
+                                .arg(i).arg(before.at(i).baseline).arg(now.at(i).baseline)));
+    QVERIFY2(sameRect(inkOf(p.data(), id), ink, 0.6),
+             qPrintable(rectText(ink) + QStringLiteral(" -> ") + rectText(inkOf(p.data(), id))));
+    QVERIFY(o->box.width() < 160 && o->box.height() < 200);
+
+    // And back: the frame it becomes holds the same lines without wrapping
+    // any of them again.
+    QVERIFY(p->convertTextObject(id, Doc::ObjectType::TextFrame));
+    QCOMPARE(p->layoutFor(storyId).frame(id)->lines.size(), before.size());
+    QVERIFY(!p->storyOverflows(storyId));
+
+    // Overflow is dropped, and counted.
+    const QString small = p->addTextFrame(QRectF(300, 60, 120, 40));
+    Story tooMuch = *p->storyForFrame(small);
+    tooMuch.insert(tooMuch.begin(), Placeholder::text(2, 4, 0));
+    p->setStory(tooMuch);
+    QVERIFY(p->storyOverflows(p->storyIdForFrame(small)));
+    const int shown = p->layoutFor(p->storyIdForFrame(small)).frame(small)->lines.size();
+    QVERIFY(p->convertTextObject(small, Doc::ObjectType::ArtisticText, nullptr, &dropped));
+    QVERIFY2(dropped > 0, qPrintable(QString::number(dropped)));
+    QVERIFY(!p->storyOverflows(p->storyIdForFrame(small)));
+    QCOMPARE(p->layoutFor(p->storyIdForFrame(small)).frame(small)->lines.size(), shown);
+
+    // One frame of a chain is refused, and nothing changes.
+    const QString first = p->addTextFrame(QRectF(10, 300, 200, 40));
+    const QString second = p->addTextFrame(QRectF(10, 360, 200, 40));
+    QVERIFY(p->linkFrames(first, second));
+    QString why;
+    QVERIFY(!p->convertTextObject(first, Doc::ObjectType::ArtisticText, &why));
+    QVERIFY2(why.contains(QStringLiteral("linked")), qPrintable(why));
+    QCOMPARE(p->object(first)->type, Doc::ObjectType::TextFrame);
 }
 
 void TestText::convertToCurvesFollowsThePathTheTextIsSetOn()

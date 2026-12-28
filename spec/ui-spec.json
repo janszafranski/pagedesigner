@@ -2226,6 +2226,12 @@
               "label": "Text Frame",
               "id": "text-frame",
               "shortcut": null
+            },
+            {
+              "kind": "item",
+              "label": "Artistic Text",
+              "id": "artistic-text",
+              "shortcut": null
             }
           ],
           "shortcut": null
@@ -4194,9 +4200,9 @@
           "type": "split",
           "count": 1,
           "zone": "C",
-          "values": "Curves, Picture, Table, Text Frame",
+          "values": "Curves, Picture, Table, Text Frame, Artistic Text",
           "default": null,
-          "notes": "sel",
+          "notes": "sel, drops down Tools ▸ Convert to",
           "selectionOnly": true,
           "subSelectionOnly": false,
           "icons": [
@@ -13893,7 +13899,7 @@
     }
   ],
   "counts": {
-    "menuItems": 314,
+    "menuItems": 315,
     "contextToolbars": 38,
     "contextControls": 455,
     "toolsRailSlots": 19,
