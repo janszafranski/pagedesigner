@@ -67,14 +67,24 @@ struct Mask
     /** Swap what is inside and what is outside, which is how one brush serves
      *  "keep this" and "keep everything but this". */
     bool inverted = false;
+    /** Where the mask starts before the strokes, as a PNG of an 8-bit
+     *  coverage map: the marching ants a Photo Filter was added under
+     *  (JAN-1068), feathered edge and all. Empty for a mask that starts from
+     *  `emptyIsEverywhere`. Kept encoded so the stack's fingerprint and the
+     *  `.pagc` do not encode it again on every redraw; it is scaled to the
+     *  size being drawn, as a stroke is. */
+    QByteArray coverage;
 
-    bool isEmpty() const { return strokes.isEmpty(); }
+    bool isEmpty() const { return strokes.isEmpty() && coverage.isEmpty(); }
     /** True when this mask does not restrict anything, so a caller may skip
      *  rasterising it altogether. */
     bool isWholePicture() const
     {
-        return strokes.isEmpty() && emptyIsEverywhere && !inverted && qFuzzyIsNull(feather);
+        return strokes.isEmpty() && coverage.isEmpty() && emptyIsEverywhere && !inverted
+            && qFuzzyIsNull(feather);
     }
+    /** Start the mask from @a map, 0 … 255 per pixel; a null map clears it. */
+    void setCoverage(const QImage &map);
 
     /** The mask as an 8-bit alpha map @a size pixels across: 255 where it
      *  applies fully, 0 where it does not. */

@@ -385,9 +385,10 @@ private Q_SLOTS:
     void aSelectionHasASoftEdgeAndSelectModifyChangesIt();
     void eraserRubsOutAPicturesPixels();
     void cropWithMarchingAntsCropsToThem();
+    void photoFiltersUnderTheAntsChangeOnlyTheSelection();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 45);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 46);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -2218,6 +2219,155 @@ void JanStoriesRow::cropWithMarchingAntsCropsToThem()
     const QRectF cropped = object()->box;
     QVERIFY(s.clickMenu(QStringLiteral("arrange.crop-to-selection")));
     QCOMPARE(object()->box, cropped);
+}
+
+void JanStoriesRow::photoFiltersUnderTheAntsChangeOnlyTheSelection()
+{
+    // Story (JAN-1068): "I put feathered ants round the left of the
+    // photograph and choose Edit in Photo Filters. The Brightness I add
+    // lightens only inside the ants, fading at their edge, in the preview and
+    // then on the page, and I can still brush it on somewhere else. Without
+    // ants a filter does the whole picture, as before." PhotoCraft: the
+    // adjustment's mask is the selection (adjust_preview.rs base_document,
+    // adjust_params.rs destructive_adjust).
+    StoryWindow s(QStringLiteral("filters-in-ants"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QRgb grey = qRgb(120, 120, 120);
+    QImage drawn(300, 200, QImage::Format_ARGB32);
+    drawn.fill(grey);
+    const QString path = m_dir.filePath(QStringLiteral("grey.png"));
+    QVERIFY(drawn.save(path));
+    const QString id = scene.picture(path, QRectF(50, 50, 300, 200));
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    // The picture as drawn, its filters applied, at its own pixels.
+    const auto shown = [&](int x, int y) {
+        const PageObject *o = s.pub()->object(id);
+        return QColor(o->picture.filters.apply(Doc::pictureBits(s.pub(), *o).image).pixel(x, y));
+    };
+
+    // Feathered ants over pixels 20 … 120 across, 20 … 180 down.
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Feather"))->setValue(6);
+    s.drag(QPointF(70, 70), QPointF(170, 230));
+    QVERIFY(canvas->hasPixelSelection());
+    const QImage ants = canvas->pixelSelectionMask();
+    QCOMPARE(int(ants.constScanLine(100)[60]), 255);
+    QVERIFY(ants.constScanLine(100)[120] > 0 && ants.constScanLine(100)[120] < 255);
+    QCOMPARE(int(ants.constScanLine(100)[250]), 0);
+
+    // Photo Filters: Brightness to full, a dab of the brush at the right.
+    // What the preview shows is read off the widget, where the picture is
+    // fitted into it.
+    struct Seen {
+        bool opened = false, note = false, brushOn = false;
+        QString row;
+        QColor inside, outside, edge;
+    };
+    const auto filters = [&](Seen *seen, bool dab) {
+        auto *poll = new QTimer;
+        QObject::connect(poll, &QTimer::timeout, poll, [poll, seen, dab] {
+            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!d || d->objectName() != QLatin1String("photoFiltersDialog"))
+                return;
+            poll->deleteLater();
+            seen->opened = true;
+            seen->note = d->findChild<QLabel *>(QStringLiteral("filterSelectionNote"));
+            d->findChild<QListWidget *>(QStringLiteral("filterCatalogue"))->setCurrentRow(0);
+            d->findChild<QPushButton *>(QStringLiteral("filterAdd"))->click();
+            d->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"))->setValue(1.0);
+            seen->brushOn = d->findChild<QCheckBox *>(QStringLiteral("filterBrushOn"))->isChecked();
+            seen->row = d->findChild<QListWidget *>(QStringLiteral("filterStack"))->item(0)->text();
+            QWidget *preview = d->findChild<QWidget *>(QStringLiteral("brushPreview"));
+            QSizeF size(300, 200);
+            size.scale(preview->size(), Qt::KeepAspectRatio);
+            QRectF fit(QPointF(0, 0), size);
+            fit.moveCenter(QRectF(preview->rect()).center());
+            const auto atPixel = [&](double x, double y) {
+                return QPointF(fit.left() + x / 300 * fit.width(), fit.top() + y / 200 * fit.height())
+                    .toPoint();
+            };
+            // Painted first, as on a screen: the brush lands where the
+            // picture was last drawn.
+            preview->grab();
+            if (dab)
+                QTest::mouseClick(preview, Qt::LeftButton, Qt::NoModifier, atPixel(250, 100));
+            QApplication::processEvents();
+            const QImage grabbed = preview->grab().toImage();
+            seen->inside = grabbed.pixelColor(atPixel(60, 100));
+            seen->outside = grabbed.pixelColor(atPixel(200, 100));
+            seen->edge = grabbed.pixelColor(atPixel(120, 100));
+            d->accept();
+        });
+        poll->start(20);
+    };
+
+    Seen seen;
+    filters(&seen, true);
+    QVERIFY(s.clickMenu(QStringLiteral("edit.edit-in-photo-filters")));
+    QTRY_VERIFY(seen.opened);
+    s.settle();
+    s.shot(QStringLiteral("filtered"));
+    QVERIFY2(seen.note, "the dialog says a filter goes inside the ants");
+    QVERIFY(seen.brushOn);
+    QVERIFY2(seen.row.contains(QLatin1String("selection")), qPrintable(seen.row));
+    // The preview: lighter inside, the same grey outside, between on the edge.
+    QCOMPARE(seen.inside, QColor(255, 255, 255));
+    QCOMPARE(seen.outside, QColor(grey));
+    QVERIFY2(seen.edge.red() > 120 && seen.edge.red() < 255, qPrintable(seen.edge.name()));
+
+    // On the page: the same, with the brushed dab lit as well.
+    const PageObject *o = s.pub()->object(id);
+    QCOMPARE(o->picture.filters.filters.size(), 1);
+    QCOMPARE(o->picture.filters.filters.first().mask.rasterise(ants.size()).constScanLine(100)[60],
+             uchar(255));
+    QCOMPARE(shown(60, 100), QColor(255, 255, 255));
+    QCOMPARE(shown(200, 100), QColor(grey));
+    QCOMPARE(shown(250, 100), QColor(255, 255, 255));
+    QVERIFY2(shown(120, 100).red() > 120 && shown(120, 100).red() < 255,
+             qPrintable(shown(120, 100).name()));
+    QVERIFY2(s.pixel(QPointF(110, 150)).red() > s.pixel(QPointF(250, 150)).red() + 60,
+             qPrintable(describe(s.pixel(QPointF(110, 150)))));
+    QVERIFY(canvas->hasPixelSelection());  // the ants are still there
+
+    // Saved now, opened again at the end.
+    const QString file = m_dir.filePath(QStringLiteral("filters-in-ants.pagc"));
+    QVERIFY(s.saveAs(file));
+
+    // One undo puts the picture back.
+    s.undo();
+    QVERIFY(s.pub()->object(id)->picture.filters.isEmpty());
+    QCOMPARE(shown(60, 100), QColor(grey));
+
+    // Without ants, the filter does the whole picture.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QVERIFY(!canvas->hasPixelSelection());
+    canvas->setSelection({id});
+    s.settle();
+    Seen whole;
+    filters(&whole, false);
+    // The pointer goes back to the page first: a menu ignores a click from
+    // a pointer that has not moved since it opened under it.
+    QTest::mouseMove(canvas->viewport(), s.at(QPointF(400, 400)));
+    QVERIFY(s.clickMenu(QStringLiteral("edit.edit-in-photo-filters")));
+    QTRY_VERIFY(whole.opened);
+    s.settle();
+    QVERIFY(!whole.note);
+    QVERIFY(!whole.brushOn);
+    QCOMPARE(whole.outside, QColor(255, 255, 255));
+    QVERIFY(s.pub()->object(id)->picture.filters.filters.first().mask.isWholePicture());
+    QCOMPARE(shown(200, 100), QColor(255, 255, 255));
+
+    // The file saved under the ants has the ants' mask, and the dab.
+    REOPEN_AND(file, {
+        const Pic::Filter &f = pub->objects().first().picture.filters.filters.first();
+        QVERIFY(!f.mask.coverage.isEmpty());
+        QCOMPARE(f.mask.rasterise(QSize(300, 200)).constScanLine(100)[60], uchar(255));
+        QCOMPARE(f.mask.rasterise(QSize(300, 200)).constScanLine(100)[250], uchar(255));
+        QCOMPARE(f.mask.rasterise(QSize(300, 200)).constScanLine(100)[200], uchar(0));
+    });
 }
 
 #include "stories.moc"

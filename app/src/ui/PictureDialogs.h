@@ -2,6 +2,7 @@
 
 #include "../pic/QrCode.h"
 
+#include <QImage>
 #include <QString>
 
 class QWidget;
@@ -40,9 +41,11 @@ bool cutout(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo
             const QString &objectId);
 
 /** §14.16 Photo Filters: the filter stack, the Adjustments and Effects
- *  categories, brush masking and savable favourites (`X9` p. 86). */
+ *  categories, brush masking and savable favourites (`X9` p. 86).
+ *  @a selection: the marching ants on the picture as a coverage map in its
+ *  pixels, or null; a filter added starts with it as its mask (JAN-1068). */
 bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
-                  const QString &objectId);
+                  const QString &objectId, const QImage &selection = QImage());
 
 /** §14.17 QR Code Content: the seven code types, each with its own fields.
  *  @a objectId empty means "a code that has not been made yet": the settings

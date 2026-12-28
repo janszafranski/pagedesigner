@@ -163,6 +163,8 @@ const Recipe kTopics[] = {
       "effects, in a stack you can reorder.",
       "Nothing is applied to the file. Switch the stack off and the original "
       "is back.",
+      "To change only part of it, select that part first: a filter added "
+      "with marching ants on the picture applies inside them.",
       nullptr},
      "1 menu:edit.edit-in-photo-filters@picture"},
     {"edit-in-paintcanvas", "Pictures", "Edit a picture in another application",

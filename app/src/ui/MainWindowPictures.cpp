@@ -356,7 +356,12 @@ void MainWindow::editInPhotoFilters()
     const QString id = pictureTarget();
     if (id.isEmpty())
         return;
-    PictureDialogs::photoFilters(this, m_publication, m_undo, id);
+    // With ants on the picture, a filter added applies inside them
+    // (JAN-1068, PhotoCraft's adjustments through the selection).
+    const QImage selection =
+        m_canvas && m_canvas->pixelSelectionPicture() == id ? m_canvas->pixelSelectionMask()
+                                                            : QImage();
+    PictureDialogs::photoFilters(this, m_publication, m_undo, id, selection);
 }
 
 QString MainWindow::pictureEditPath(const PageObject &object)
