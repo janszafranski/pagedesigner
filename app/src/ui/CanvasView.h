@@ -415,6 +415,13 @@ public:
     void setBrushOpacity(double opacity);
     bool brushPixel() const { return m_brushTip.pixel; }
     void setBrushPixel(bool on);
+    /** The selection tools' edge (§9.4, JAN-1063): whether a lasso's or an
+     *  ellipse's edge pixels are selected by how much of them is inside, and
+     *  how many of the picture's pixels a new area is feathered by. */
+    bool selectAntiAlias() const { return m_selectAntiAlias; }
+    void setSelectAntiAlias(bool on) { m_selectAntiAlias = on; }
+    double selectFeather() const { return m_selectFeather; }
+    void setSelectFeather(double pixels) { m_selectFeather = qBound(0.0, pixels, 250.0); }
 
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
@@ -595,9 +602,10 @@ public:
     /** Combine @a pageArea with the pixel selection on @a pictureId by
      *  @a mode, as a drag with the selection tools does. Selects the picture.
      *  @a smooth: the area has curved edges (an ellipse) that Fill, Delete,
-     *  Cut and Copy then anti-alias (JAN-1059). */
+     *  Cut and Copy then anti-alias (JAN-1059). @a feather: the area is
+     *  feathered by that many of the picture's pixels first (JAN-1063). */
     void selectPixels(const QString &pictureId, const QPainterPath &pageArea,
-                      SelectionMode mode, bool smooth = false);
+                      SelectionMode mode, bool smooth = false, double feather = 0);
     /** Whether the pixel selection's edge is anti-aliased: an Ellipse Select
      *  went into it. */
     bool pixelSelectionIsSmooth() const { return m_pixelSmooth; }
@@ -611,8 +619,21 @@ public:
     bool flipPixelSelection(Qt::Orientation orientation);
     bool rotatePixelSelection(double degrees);
     /** Put the selected pixels on the clipboard, and with @a cut make them
-     *  transparent. */
+     *  transparent and deselect. */
     bool copyPixels(bool cut);
+    /** How much of each of the picture's pixels is selected, 0 … 255, the
+     *  size of the picture's pixels (JAN-1063). Null without ants. */
+    QImage pixelSelectionMask() const;
+    /** Edit ▸ Modify Selection (JAN-1063), by @a radius of the picture's
+     *  pixels. False when there is no pixel selection. */
+    enum class SelectionModify { Expand, Contract, Feather, Border, Smooth };
+    bool modifyPixelSelection(SelectionModify op, double radius);
+    /** Edit ▸ Select ▸ Grow (@a contiguous) and Similar: the pixels within
+     *  the Magic Wand's Tolerance of a selected colour. */
+    bool growPixelSelection(bool contiguous);
+    /** Edit ▸ Select ▸ Reselect: the ants last cleared, back. */
+    bool canReselectPixels() const;
+    bool reselectPixels();
     /** The clipboard format that says where copied pixels came from, so
      *  Paste puts them back on the page where they were. */
     static const char *pixelsMime();
@@ -1254,9 +1275,23 @@ private:
     /** Store @a image as @a object's picture, embedded, as one undo entry. */
     bool replacePicture(const Doc::PageObject &object, const QImage &image,
                         const QString &undoName);
-    /** The pixel selection drawn into a mask the size of @a pixels.image:
-     *  255 inside, 0 outside. Null without a selection on @a object. */
+    /** The pixel selection as a mask the size of @a pixels.image: how much
+     *  of each pixel is selected, 0 … 255. Null without a selection on
+     *  @a object. */
     QImage pixelMask(const Doc::PageObject &object, const PicturePixels &pixels) const;
+    /** @a pageArea drawn into a mask the size of @a pixels.image, its edge
+     *  anti-aliased when @a smooth. */
+    static QImage rasterise(const QPainterPath &pageArea, const PicturePixels &pixels,
+                            bool smooth);
+    /** Take from each pixel of @a image as much opacity as @a mask selects. */
+    static void eraseByMask(QImage &image, const QImage &mask);
+    /** Move the ants by @a pageT, a soft selection's coverage with them. */
+    void moveAnts(const QTransform &pageT);
+    /** Make @a mask, already kept to what of the picture is drawn, the
+     *  selection on @a object: the ants go round its pixels that are at
+     *  least half selected. Says so when none is (JAN-1063). */
+    void setPixelCoverage(const Doc::PageObject &object, const PicturePixels &pixels,
+                          const QImage &mask);
     /** Map from the picture's frame (its box from its top left, unturned)
      *  to the page. */
     static QTransform frameToPage(const Doc::PageObject &object);
@@ -1283,7 +1318,7 @@ private:
      *  thousands of pieces takes seconds (JAN-1061). Empty clears it.
      *  @a smooth: its edge is anti-aliased for Fill, Delete, Cut and Copy. */
     void setPixelArea(const QString &pictureId, const QPainterPath &frameArea,
-                      bool smooth = false);
+                      bool smooth = false, const QImage &coverage = QImage());
     void paintPixelSelection(QPainter &p);
     /** @a pageT, made exact on the picture's pixel grid: a move by whole
      *  pixels, a flip or quarter turn that lands on pixel corners. */
@@ -1371,6 +1406,19 @@ private:
     QString m_dragPicture;
     /** In the picture's frame (frameToPage()), so it moves with the picture. */
     QPainterPath m_pixelArea;
+    /** When not null, how much of each of the picture's pixels is selected
+     *  (JAN-1063): a feather, a soft wand edge, a Modify. m_pixelArea is then
+     *  the outline of its pixels at least half selected, for the ants. */
+    QImage m_pixelCoverage;
+    /** What Reselect brings back: the ants as they were last cleared. */
+    struct LastPixels {
+        QString picture;
+        QPainterPath area;
+        bool smooth = false;
+        QImage coverage;
+    } m_lastPixels;
+    bool m_selectAntiAlias = true;
+    double m_selectFeather = 0;
     QTimer *m_antsTimer = nullptr;
     int m_antsPhase = 0;
     bool fillRegion(const Doc::PageObject &object, const QPainterPath &region,

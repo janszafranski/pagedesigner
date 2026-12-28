@@ -421,6 +421,18 @@ void theWindow(Guide &g)
         "Select All and Invert Selection work on the ants while they are there. A drag "
         "that starts anywhere else selects the objects inside it."));
     g.prose(QStringLiteral(
+        "A selection's edge is soft. With <b>Anti-alias</b> on, the edge pixels of a "
+        "loop or an ellipse are selected by how much of them is inside, and "
+        "<b>Feather</b>, on the same bar, softens the edge of the next area you drag by "
+        "that many pixels. Fill, Delete and Cut fade out across the soft edge; the "
+        "ants go round the pixels at least half selected. Cut deselects, and Edit ▸ "
+        "Select ▸ <b>Reselect</b> brings the ants back. Edit ▸ Modify Selection "
+        "<b>Expands</b>, <b>Contracts</b>, <b>Feathers</b>, <b>Borders</b> (a ring "
+        "along the edge) or <b>Smooths</b> the selection by the radius you type. Edit "
+        "▸ Select ▸ <b>Grow</b> adds the pixels joined to it whose colour is within the "
+        "Magic Wand's Tolerance of a selected one, and <b>Similar</b> every such pixel "
+        "of the picture."));
+    g.prose(QStringLiteral(
         "The <b>Polygonal Lasso</b>, on the same flyout, selects a straight-sided area: "
         "click at each corner. Click on the first corner again (a ring on the cursor "
         "shows when the next click will close), click twice on the last, press "

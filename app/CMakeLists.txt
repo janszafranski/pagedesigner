@@ -199,6 +199,8 @@ set(APP_SOURCES
     src/pic/PictureLibrary.h
     src/pic/QrCode.cpp
     src/pic/QrCode.h
+    src/pic/SelectionMask.cpp
+    src/pic/SelectionMask.h
     src/pic/Texture.cpp
     src/pic/Texture.h
     src/text/FindReplace.cpp

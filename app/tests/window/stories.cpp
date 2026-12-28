@@ -1,7 +1,10 @@
 #include "WindowTest.h"
+#include "pic/SelectionMask.h"
 
 #include <QClipboard>
 #include <cmath>
+#include <QInputDialog>
+#include <QTimer>
 #include <QLineEdit>
 #include <QPointer>
 #include <QSharedPointer>
@@ -379,9 +382,10 @@ private Q_SLOTS:
     void marqueeKeysSquareCentreMoveAndEllipse();
     void magicWandSelectsAColourInAPicture();
     void brushPaintsAPicturesPixels();
+    void aSelectionHasASoftEdgeAndSelectModifyChangesIt();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 42);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 43);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -1947,6 +1951,156 @@ void JanStoriesRow::magicWandSelectsAColourInAPicture()
     s.click(QPointF(450, 450));
     s.shot(QStringLiteral("cleared"));
     QVERIFY(!canvas->hasPixelSelection());
+}
+
+void JanStoriesRow::aSelectionHasASoftEdgeAndSelectModifyChangesIt()
+{
+    // Story (JAN-1063): "I set Feather to 6, drag an ellipse over the sky
+    // and fill it with white: the edge fades into the sky, it is not a hard
+    // ring. I cut it out, the ants go, and Reselect brings them back. A box
+    // in the sky, Modify Selection ▸ Expand by 10 makes it bigger, Contract
+    // brings it back, Border makes a ring, and Grow takes in the whole sky."
+    // PhotoCraft's mask (select_menu.rs select.rect, selection_cmds.rs
+    // modify and grow_similar, extra_cmds.rs select.reselect, edit_cmds.rs
+    // edit.cut).
+    StoryWindow s(QStringLiteral("soft-selection"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // 300 × 200 pixels at one point each: sky over grass.
+    const QRgb sky = qRgb(100, 150, 230), grass = qRgb(40, 160, 40);
+    QImage drawn(300, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 300; ++x)
+            drawn.setPixel(x, y, y < 100 ? sky : grass);
+    const QString path = m_dir.filePath(QStringLiteral("sky.png"));
+    QVERIFY(drawn.save(path));
+    const QString id = scene.picture(path, QRectF(50, 50, 300, 200));
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    const auto pixel = [&](int x, int y) {
+        return Doc::pictureBits(s.pub(), *s.pub()->object(id)).image.pixelColor(x, y);
+    };
+    const auto level = [&](int x, int y) {
+        return int(canvas->pixelSelectionMask().constScanLine(y)[x]);
+    };
+    // A Modify item asks for its radius; the answer is typed into the dialog.
+    const auto answer = [](double radius) {
+        auto *poll = new QTimer;
+        QObject::connect(poll, &QTimer::timeout, poll, [poll, radius] {
+            if (auto *d = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                d->setDoubleValue(radius);
+                d->accept();
+                poll->deleteLater();
+            }
+        });
+        poll->start(20);
+    };
+
+    // The selection tools' bar: Anti-alias on and Feather 0 to begin with.
+    chooseTool(&s.w, QStringLiteral("ellipse-select"));
+    auto *antiAlias = s.w.findChild<QToolButton *>(QStringLiteral("context:Anti-alias"));
+    auto *feather = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Feather"));
+    QVERIFY(antiAlias && feather);
+    QVERIFY(antiAlias->isChecked());
+    QCOMPARE(feather->value(), 0.0);
+    feather->setValue(6);
+    QCOMPARE(canvas->selectFeather(), 6.0);
+
+    // An ellipse over the sky, 100 × 80 pixels round (100, 90).
+    s.drag(QPointF(100, 100), QPointF(200, 180));
+    s.shot(QStringLiteral("feathered"));
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(level(100, 90), 255);
+    QVERIFY2(qAbs(level(50, 90) - 128) < 30, qPrintable(QString::number(level(50, 90))));
+    QVERIFY(level(44, 90) > 0 && level(44, 90) < level(50, 90));
+    QCOMPARE(level(25, 90), 0);
+    // The ants go round the pixels at least half selected.
+    QVERIFY(canvas->pixelSelection().contains(QPointF(150, 140)));
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(96, 140)));
+
+    // White fills the middle in full and fades into the sky at the edge.
+    QVERIFY(canvas->fillPixelSelection(Ink::Colour::fromQColor(Qt::white)));
+    s.shot(QStringLiteral("filled"));
+    QCOMPARE(pixel(100, 90), QColor(Qt::white));
+    QVERIFY2(pixel(50, 90).red() > 130 && pixel(50, 90).red() < 230,
+             qPrintable(pixel(50, 90).name()));
+    QCOMPARE(pixel(25, 90), QColor(sky));
+    s.undo();
+    QCOMPARE(pixel(100, 90), QColor(sky));
+
+    // Cut takes the pixels by how much they are selected, and deselects.
+    const QImage before = canvas->pixelSelectionMask();
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_X));
+    s.shot(QStringLiteral("cut"));
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(pixel(100, 90).alpha(), 0);
+    QVERIFY(pixel(50, 90).alpha() > 60 && pixel(50, 90).alpha() < 200);
+    QCOMPARE(pixel(25, 90).alpha(), 255);
+    // Reselect brings back the same ants, feather and all.
+    QVERIFY(s.clickMenu(QStringLiteral("edit.select.reselect")));
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionMask(), before);
+    s.undo();
+    QCOMPARE(pixel(100, 90), QColor(sky));
+
+    // A hard box in the sky, 60 × 40 pixels at (50, 30).
+    // (The bar is built again as the selection changes, so it is found again.)
+    s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Feather"))->setValue(0);
+    QCOMPARE(canvas->selectFeather(), 0.0);
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.drag(QPointF(100, 80), QPointF(160, 120));
+    // The drag snaps outwards to whole pixels, as PhotoCraft's marquee does
+    // (craft-libs behavior geometry/marquee.rs `marquee_pixels`), so it is
+    // 60 × 40 give or take the pixel the pointer landed in.
+    const QRect box = Pic::maskBounds(canvas->pixelSelectionMask());
+    QVERIFY2(qAbs(box.left() - 50) <= 1 && qAbs(box.top() - 30) <= 1
+                 && qAbs(box.width() - 60) <= 1 && qAbs(box.height() - 40) <= 1,
+             qPrintable(QStringLiteral("%1,%2 %3x%4").arg(box.left()).arg(box.top())
+                            .arg(box.width()).arg(box.height())));
+
+    // Modify Selection ▸ Expand by 10, from the menu.
+    answer(10);
+    QVERIFY(s.clickMenu(QStringLiteral("edit.modify-selection.expand")));
+    s.shot(QStringLiteral("expanded"));
+    QCOMPARE(Pic::maskBounds(canvas->pixelSelectionMask()), box.adjusted(-10, -10, 10, 10));
+    QCOMPARE(level(box.left() - 10, 50), 255);
+    QCOMPARE(level(box.left() - 10, box.top() - 10), 0);  // the octagon cuts the corner
+    answer(10);
+    QVERIFY(s.clickMenu(QStringLiteral("edit.modify-selection.contract")));
+    QCOMPARE(Pic::maskBounds(canvas->pixelSelectionMask()), box);
+    // Border 3: a ring, full on the edge and empty in the middle.
+    answer(3);
+    QVERIFY(s.clickMenu(QStringLiteral("edit.modify-selection.border")));
+    s.shot(QStringLiteral("border"));
+    QCOMPARE(level(box.left(), 50), 255);
+    QCOMPARE(level(box.left() - 1, 50), 255);
+    QCOMPARE(level(80, 50), 0);
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(130, 100)));
+
+    // Grow takes in every sky pixel joined to the box, not the grass. (Esc
+    // first: a drag that starts on the ring would move it.)
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QVERIFY(!canvas->hasPixelSelection());
+    s.drag(QPointF(100, 80), QPointF(160, 120));
+    QVERIFY(s.clickMenu(QStringLiteral("edit.select.grow")));
+    s.shot(QStringLiteral("grown"));
+    QCOMPARE(Pic::maskBounds(canvas->pixelSelectionMask()), QRect(0, 0, 300, 100));
+    // And Similar, from a box in the grass, every grass pixel.
+    s.drag(QPointF(100, 200), QPointF(120, 220));
+    QVERIFY(s.clickMenu(QStringLiteral("edit.select.similar")));
+    QCOMPARE(Pic::maskBounds(canvas->pixelSelectionMask()), QRect(0, 100, 300, 100));
+
+    // With Anti-alias off an ellipse's edge is hard.
+    chooseTool(&s.w, QStringLiteral("ellipse-select"));
+    antiAlias = s.w.findChild<QToolButton *>(QStringLiteral("context:Anti-alias"));
+    antiAlias->click();
+    QVERIFY(!canvas->selectAntiAlias());
+    s.drag(QPointF(100, 100), QPointF(200, 180));
+    const QImage hard = canvas->pixelSelectionMask();
+    for (int y = 0; y < hard.height(); ++y)
+        for (int x = 0; x < hard.width(); ++x)
+            QVERIFY(hard.constScanLine(y)[x] == 0 || hard.constScanLine(y)[x] == 255);
 }
 
 #include "stories.moc"

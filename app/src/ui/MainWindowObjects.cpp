@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QTemporaryFile>
 #include <QGuiApplication>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
@@ -389,6 +390,56 @@ void MainWindow::connectObjectActions()
     wire(QStringLiteral("edit.select.previous-object"), [this] {
         m_canvas->selectNextObject(true);
     });
+    // JAN-1063: PhotoCraft's Select ▸ Grow, Similar and Reselect, and its
+    // Select ▸ Modify (`selection_cmds.rs`, `modify`), which asks for the
+    // radius in the picture's pixels within PhotoCraft's ranges.
+    const auto needsAnts = [this] {
+        if (m_canvas->hasPixelSelection())
+            return true;
+        showHint(QStringLiteral("Select part of a picture first, with the Lasso, a Select tool "
+                                "or the Magic Wand."));
+        return false;
+    };
+    wire(QStringLiteral("edit.select.grow"), [this, needsAnts] {
+        if (needsAnts())
+            m_canvas->growPixelSelection(true);
+    });
+    wire(QStringLiteral("edit.select.similar"), [this, needsAnts] {
+        if (needsAnts())
+            m_canvas->growPixelSelection(false);
+    });
+    wire(QStringLiteral("edit.select.reselect"), [this] {
+        if (!m_canvas->reselectPixels())
+            showHint(m_canvas->hasPixelSelection()
+                         ? QStringLiteral("Reselect brings back the last selection once nothing "
+                                          "is selected.")
+                         : QStringLiteral("There is no selection to bring back."));
+    });
+    const auto modify = [this, wire, needsAnts](const QString &id, CanvasView::SelectionModify op,
+                                          const QString &title, double from, double to,
+                                          int decimals) {
+        wire(id, [this, needsAnts, op, title, from, to, decimals] {
+            if (!needsAnts())
+                return;
+            bool ok = false;
+            const double radius = QInputDialog::getDouble(
+                this, title, QStringLiteral("Radius (pixels):"), from < 1 ? 1 : from, from, to,
+                decimals, &ok);
+            if (ok)
+                m_canvas->modifyPixelSelection(op, radius);
+        });
+    };
+    using Op = CanvasView::SelectionModify;
+    modify(QStringLiteral("edit.modify-selection.expand"), Op::Expand,
+           QStringLiteral("Expand Selection"), 1, 500, 0);
+    modify(QStringLiteral("edit.modify-selection.contract"), Op::Contract,
+           QStringLiteral("Contract Selection"), 1, 500, 0);
+    modify(QStringLiteral("edit.modify-selection.feather"), Op::Feather,
+           QStringLiteral("Feather Selection"), 0.1, 250, 1);
+    modify(QStringLiteral("edit.modify-selection.border"), Op::Border,
+           QStringLiteral("Border Selection"), 1, 200, 0);
+    modify(QStringLiteral("edit.modify-selection.smooth"), Op::Smooth,
+           QStringLiteral("Smooth Selection"), 1, 100, 0);
 
     // --- the clipboard, for objects ---------------------------------------
     // With a caret in a story the text's clipboard has these (see
@@ -1889,6 +1940,28 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             b->setChecked(m_canvas->enclosesEntirely());
             connect(b, &QToolButton::toggled, this,
                     [this](bool on) { m_canvas->setEnclosesEntirely(on); });
+            return true;
+        }
+        // JAN-1063: the selection tools' edge, PhotoCraft's options bar
+        // (`select.rect`'s `antiAlias` and `feather`).
+        if (label == QLatin1String("Anti-alias")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_canvas->selectAntiAlias());
+            connect(b, &QToolButton::toggled, m_canvas, &CanvasView::setSelectAntiAlias);
+            return true;
+        }
+        if (label == QLatin1String("Feather")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(0, 250);
+            s->setDecimals(1);
+            s->setSuffix(QStringLiteral(" px"));
+            s->setValue(m_canvas->selectFeather());
+            connect(s, &QDoubleSpinBox::valueChanged, m_canvas, &CanvasView::setSelectFeather);
             return true;
         }
         if (label == QLatin1String("Include Locked")) {
