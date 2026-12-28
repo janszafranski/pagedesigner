@@ -62,7 +62,8 @@ set(tst_window_SOURCES
     window/assets-assistant.cpp
     window/assets-browser.cpp
     window/app-preferences.cpp
-    window/output.cpp)
+    window/output.cpp
+    window/stories.cpp)
 
 foreach(test ${APP_TESTS})
     if(DEFINED ${test}_SOURCES)

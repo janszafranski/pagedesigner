@@ -1,0 +1,1146 @@
+#include "WindowTest.h"
+
+#include <QLineEdit>
+#include <QPointer>
+#include <QSharedPointer>
+
+// JAN-1048: every tool, the way Jan would use it.
+//
+// JAN-1026 checked that every command *exists and opens*, and passed while
+// Fill, selection and save/reopen were broken in Jan's hands. These rows check
+// that a command *does the job*, end to end, the way a person does it:
+//
+//   1. the gesture, with real input -- a click on the rail button, a drag on
+//      the canvas, the keyboard shortcut, the toolbar button -- never the
+//      function behind it;
+//   2. the result, read from the document *and* from the pixels on screen;
+//   3. Ctrl+Z puts it back and Ctrl+Y does it again;
+//   4. Ctrl+S, then a window that has never seen the publication opens the
+//      file and finds the same result.
+//
+// A story that fails today is marked QEXPECT_FAIL with the fix card that owns
+// it. When the fix lands the story passes, QTest reports XPASS, and the run
+// goes red until the marker is taken out -- so a story cannot be fixed and
+// then quietly break again, and a fix cannot be claimed without this row
+// saying so.
+//
+// Set PAGEDESIGNER_STORY_SHOTS to a directory to keep a before/after
+// screenshot of every story (the JAN-1048 report is built from those).
+
+namespace {
+
+/** The window a story is told in: a page, fitted, active, so that keyboard
+ *  shortcuts reach it the way they reach Jan's. */
+struct StoryWindow
+{
+    MainWindow w;
+    QString story;
+
+    explicit StoryWindow(const QString &name)
+        : story(name)
+    {
+        w.resize(1200, 900);
+        w.show();
+        w.activateWindow();
+        QTest::qWaitForWindowExposed(&w);
+        QTest::qWaitForWindowActive(&w);
+        w.canvas()->zoomToFitPage();
+        settle();
+    }
+
+    CanvasView *canvas() const { return w.canvas(); }
+    Doc::Publication *pub() const { return w.publication(); }
+
+    static void settle()
+    {
+        for (int i = 0; i < 3; ++i)
+            QApplication::processEvents();
+    }
+
+    /** A screenshot of the whole window into $PAGEDESIGNER_STORY_SHOTS. */
+    void shot(const QString &step)
+    {
+        const QString dir = qEnvironmentVariable("PAGEDESIGNER_STORY_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QDir().mkpath(dir);
+        settle();
+        w.grab().save(QDir(dir).filePath(QStringLiteral("%1-%2.png").arg(story, step)));
+    }
+
+    QPoint at(const QPointF &page) const { return canvas()->toViewport(page).toPoint(); }
+
+    void click(const QPointF &page, Qt::KeyboardModifiers mods = Qt::NoModifier,
+               Qt::MouseButton button = Qt::LeftButton)
+    {
+        QTest::mouseClick(canvas()->viewport(), button, mods, at(page));
+        settle();
+    }
+
+    void doubleClick(const QPointF &page)
+    {
+        QTest::mouseDClick(canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, at(page));
+        settle();
+    }
+
+    /** A drag as a stream of moves, as WindowTest::dragOnCanvas does. */
+    void drag(const QPointF &fromPage, const QPointF &toPage, int steps = 6)
+    {
+        const QPoint from = at(fromPage);
+        const QPoint to = at(toPage);
+        QWidget *vp = canvas()->viewport();
+        QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, from);
+        for (int step = 1; step <= steps; ++step)
+            QTest::mouseMove(vp, from + (to - from) * step / steps);
+        QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, to);
+        settle();
+    }
+
+    /** A freehand stroke through @a points. */
+    void stroke(const QVector<QPointF> &points)
+    {
+        QWidget *vp = canvas()->viewport();
+        QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, at(points.first()));
+        for (const QPointF &p : points)
+            QTest::mouseMove(vp, at(p));
+        QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, at(points.last()));
+        settle();
+    }
+
+    /** Keys pressed with the canvas focused, which is where a person's hands
+     *  are after clicking on the page. Shortcuts go through Qt's shortcut map
+     *  exactly as a real key press does. */
+    void keys(const QKeySequence &sequence)
+    {
+        // After a dialog closes the window manager hands the main window back
+        // its activation; the offscreen platform has no window manager, so
+        // that is done here.
+        if (QApplication::activeWindow() != &w) {
+            w.activateWindow();
+            QTest::qWaitForWindowActive(&w);
+        }
+        canvas()->viewport()->setFocus();
+        QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget()
+                                                      : canvas()->viewport();
+        QTest::keySequence(target, sequence);
+        settle();
+    }
+    void type(const QString &text)
+    {
+        QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget()
+                                                      : canvas()->viewport();
+        QTest::keyClicks(target, text);
+        settle();
+    }
+    void undo() { keys(QKeySequence(Qt::CTRL | Qt::Key_Z)); }
+    void redo() { keys(QKeySequence(Qt::CTRL | Qt::Key_Y)); }
+
+    /** Choose action @a id from the menu bar with the mouse: open the top
+     *  menu, walk the submenus, click the item. */
+    bool clickMenu(const QString &id)
+    {
+        QAction *target = w.action(id);
+        if (!target)
+            return false;
+        QList<QAction *> path;
+        const std::function<bool(QMenu *)> find = [&](QMenu *menu) -> bool {
+            for (QAction *a : menu->actions()) {
+                if (a == target) {
+                    path << a;
+                    return true;
+                }
+                if (a->menu() && find(a->menu())) {
+                    path.prepend(a);
+                    return true;
+                }
+            }
+            return false;
+        };
+        QMenuBar *bar = w.menuBar();
+        for (QAction *top : bar->actions()) {
+            if (top->menu() && find(top->menu())) {
+                path.prepend(top);
+                break;
+            }
+        }
+        if (path.size() < 2)
+            return false;
+        QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier,
+                          bar->actionGeometry(path.first()).center());
+        settle();
+        QMenu *menu = path.first()->menu();
+        for (int i = 1; i < path.size(); ++i) {
+            if (!menu->isVisible())
+                return false;
+            // A menu fills itself when it is about to show, so the geometry is
+            // asked for after it has opened.
+            const QRect r = menu->actionGeometry(path.at(i));
+            if (!r.isValid())
+                return false;
+            if (i + 1 < path.size()) {
+                QTest::mouseMove(menu, r.center());
+                QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, r.center());
+                QTest::qWait(50);
+                settle();
+                menu = path.at(i)->menu();
+            } else {
+                QTest::mouseMove(menu, r.center());
+                QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, r.center());
+                settle();
+            }
+        }
+        return true;
+    }
+
+    /** Bring a Studio panel to the front of its group, as a click on its tab
+     *  does. */
+    void showPanel(const QString &name)
+    {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:%1").arg(name));
+        if (!panel)
+            return;
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->widget(i) == panel || tabs->widget(i)->isAncestorOf(panel)) {
+                    QTest::mouseClick(tabs->tabBar(), Qt::LeftButton, Qt::NoModifier,
+                                      tabs->tabBar()->tabRect(i).center());
+                }
+        settle();
+    }
+
+    /** A page point inside @a box where something dark is drawn -- where the
+     *  letters are, which is where a person aims. */
+    QPointF inkAt(const QRectF &box)
+    {
+        settle();
+        const QImage image = canvas()->viewport()->grab().toImage();
+        const QRect r = canvas()->toViewport(box).toRect() & image.rect().adjusted(1, 1, -1, -1);
+        const auto dark = [&](int x, int y) { return qGray(image.pixel(x, y)) < 100; };
+        // The darkest-surrounded pixel: the middle of a stroke, not its edge.
+        QPoint best(-1, -1);
+        int bestScore = 0;
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x) {
+                if (!dark(x, y))
+                    continue;
+                int score = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        score += dark(x + dx, y + dy) ? 1 : 0;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = QPoint(x, y);
+                }
+            }
+        return best.x() < 0 ? box.center() : canvas()->toPage(QPointF(best));
+    }
+
+    /** Answer every dialog the next gesture raises, the way a person
+     *  finishes it: a file dialog with @a files in turn, a message with OK,
+     *  anything else with its default button. What was raised is written to
+     *  @a seen, and the count of file dialogs to @a fileDialogs. */
+    QTimer *answerDialogs(const QStringList &files, QStringList *seen, int *fileDialogs)
+    {
+        auto *timer = new QTimer(&w);
+        timer->setInterval(50);
+        auto last = QSharedPointer<QPointer<QWidget>>::create();
+        QObject::connect(timer, &QTimer::timeout, timer, [=] {
+            QWidget *modal = QApplication::activeModalWidget();
+            if (!modal || modal == *last)
+                return;
+            *last = modal;
+            *seen << QStringLiteral("%1 \"%2\"").arg(
+                QString::fromLatin1(modal->metaObject()->className()), modal->windowTitle());
+            if (auto *dialog = qobject_cast<QFileDialog *>(modal)) {
+                // Type the name into the box, the way Jan does: selectFile() is
+                // lost when the dialog opens with a suggested name already in it.
+                const QString file = files.value(*fileDialogs, files.value(0));
+                dialog->selectFile(file);
+                if (auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                    name->setText(file);
+                ++*fileDialogs;
+                QMetaObject::invokeMethod(dialog, "accept", Qt::QueuedConnection);
+                return;
+            }
+            if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+                QMetaObject::invokeMethod(box, "accept", Qt::QueuedConnection);
+                return;
+            }
+            for (QPushButton *button : modal->findChildren<QPushButton *>())
+                if (button->isVisible() && button->isDefault()) {
+                    QTest::mouseClick(button, Qt::LeftButton);
+                    return;
+                }
+            QMetaObject::invokeMethod(modal, "accept", Qt::QueuedConnection);
+        });
+        timer->start();
+        return timer;
+    }
+    /** Wait until no dialog is open, then stop @a answerer. */
+    static void finishDialogs(QTimer *answerer)
+    {
+        QTest::qWait(150);
+        for (int i = 0; i < 100 && QApplication::activeModalWidget(); ++i)
+            QTest::qWait(50);
+        QTest::qWait(200);
+        answerer->stop();
+        answerer->deleteLater();
+    }
+
+    /** What is on screen at a page point. */
+    QColor pixel(const QPointF &page)
+    {
+        settle();
+        const QImage image = canvas()->viewport()->grab().toImage();
+        return image.pixelColor(at(page));
+    }
+
+    /** Ctrl+S to @a file. The path is set the way Save As would have set it,
+     *  so that the key press does not stop at a file dialog. */
+    bool saveAs(const QString &file)
+    {
+        pub()->setFilePath(file);
+        pub()->setModified(true);
+        keys(QKeySequence(Qt::CTRL | Qt::Key_S));
+        return QFileInfo::exists(file) && !pub()->isModified();
+    }
+};
+
+bool near(double a, double b, double slack = 3.0) { return qAbs(a - b) <= slack; }
+
+bool isReddish(const QColor &c) { return c.red() > 180 && c.green() < 90 && c.blue() < 90; }
+
+QString describe(const QColor &c) { return c.name(); }
+
+const PageObject *onlyObject(Doc::Publication *pub)
+{
+    return pub->objects().size() == 1 ? &pub->objects().first() : nullptr;
+}
+
+/** A story's last step: the file opens in a new window and @a check holds. */
+#define REOPEN_AND(file, check)                                                              \
+    do {                                                                                      \
+        StoryWindow again(QStringLiteral("reopen"));                                          \
+        QVERIFY2(again.w.openFile(file), qPrintable(again.w.hintText()));                     \
+        Doc::Publication *pub = again.pub();                                                  \
+        Q_UNUSED(pub);                                                                        \
+        check;                                                                                \
+    } while (false)
+
+} // namespace
+
+class JanStoriesRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void drawARectangleThenUndoRedoAndReopen();
+    void shiftDragDrawsASquare();
+    void drawAStraightLine();
+    void drawFreehandWithThePencil();
+    void clickToTypeArtisticText();
+    void doubleClickTextToEditItAgain();
+    void dragAnObjectToMoveIt();
+    void arrowKeysNudgeAndUndo();
+    void deleteKeyRemovesAndUndoBringsBack();
+    void copyAndPasteMakesASecondObject();
+    void duplicateWithCtrlD();
+    void groupTwoObjectsAndMoveThemTogether();
+    void ungroupGivesBackTheObjects();
+    void bringToFrontPutsItOnTop();
+    void sendToBackPutsItUnderneath();
+    void alignLeftEdgesFromTheMenu();
+    void rotateRightFromTheArrangeMenu();
+    void flipHorizontalFromTheArrangeMenu();
+    void lockStopsTheObjectMoving();
+    void setLineWidthFromTheLinePanel();
+    void colourTheOutlineFromTheColourPanel();
+    void squareCropHidesPartOfThePicture();
+    void zoomToolClickZoomsIn();
+    void panToolDragScrollsThePage();
+    void newLayerAndDrawOnIt();
+    void cutRemovesAndPastePutsBack();
+    void exportThePageAsAPicture();
+    void eachToolsKeyPicksIt();
+    void rotateToolDragTurnsTheObject();
+    void tableToolDragsATable();
+    void pictureFrameToolDrawsAFrame();
+    void pictureToolPlacesAPictureFromFile();
+    void transparencyToolDragFadesTheObject();
+    void connectorJoinsTwoShapesAndFollowsThem();
+    void qrCodeToolPlacesACode();
+    void insertPictureFromFileMenu();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 36);
+
+void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
+{
+    // Story: "I pick the rectangle, drag a box on the page, and there it is.
+    // Ctrl+Z takes it away, Ctrl+Y brings it back, and it is still there when
+    // I open the file tomorrow."
+    StoryWindow s(QStringLiteral("rectangle"));
+    s.shot(QStringLiteral("before"));
+    chooseTool(&s.w, QStringLiteral("smart-shapes"));
+    s.drag(QPointF(100, 100), QPointF(300, 220));
+    s.shot(QStringLiteral("after"));
+
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->type, ObjectType::SmartShape);
+    QVERIFY(near(o->box.width(), 200, 4) && near(o->box.height(), 120, 4));
+    const QRectF drawn = o->box;
+    // It is drawn: the middle of the box is not the bare page any more.
+    const QColor middle = s.pixel(drawn.center());
+    QVERIFY2(middle != QColor(Qt::white), qPrintable(describe(middle)));
+
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.redo();
+    QCOMPARE(s.pub()->objects().size(), 1);
+
+    const QString file = m_dir.filePath(QStringLiteral("rectangle.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->objects().first().type, ObjectType::SmartShape);
+        QCOMPARE(pub->objects().first().box, drawn);
+    });
+}
+
+void JanStoriesRow::shiftDragDrawsASquare()
+{
+    // Story: "I hold Shift while I drag the rectangle and I get a square." Every
+    // reference does this: Inkscape with Ctrl, Pinta, Krita and PagePlus with
+    // Shift.
+    StoryWindow s(QStringLiteral("square"));
+    chooseTool(&s.w, QStringLiteral("smart-shapes"));
+    dragOnCanvas(s.canvas(), QPointF(100, 100), QPointF(300, 180), Qt::ShiftModifier);
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QVERIFY2(near(o->box.width(), o->box.height(), 2),
+             qPrintable(QStringLiteral("%1 x %2").arg(o->box.width()).arg(o->box.height())));
+}
+
+void JanStoriesRow::drawAStraightLine()
+{
+    // Story: "I pick the line tool, drag from here to there, and get a line
+    // that I can see, that undoes, and that is still a line when reopened."
+    StoryWindow s(QStringLiteral("line"));
+    chooseTool(&s.w, QStringLiteral("straight-line"));
+    s.drag(QPointF(100, 300), QPointF(400, 300));
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QVERIFY2(o->line.isSet(), "the line has no stroke");
+    const ObjectType drawnType = o->type;
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.redo();
+    const QString file = m_dir.filePath(QStringLiteral("line.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->objects().first().type, drawnType);
+    });
+}
+
+void JanStoriesRow::drawFreehandWithThePencil()
+{
+    StoryWindow s(QStringLiteral("pencil"));
+    chooseTool(&s.w, QStringLiteral("pencil"));
+    QVector<QPointF> squiggle;
+    for (int i = 0; i <= 20; ++i)
+        squiggle << QPointF(100 + i * 10, 300 + ((i % 2) ? 20 : -20));
+    s.stroke(squiggle);
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->type, ObjectType::Curves);
+    QVERIFY(o->curve.nodeCount() >= 2);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+}
+
+void JanStoriesRow::clickToTypeArtisticText()
+{
+    // Story: "I pick Artistic Text, click on the page and type Hello. I see
+    // Hello. It is still editable text after I save and reopen."
+    StoryWindow s(QStringLiteral("artistic-text"));
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 150));
+    s.type(QStringLiteral("Hello"));
+    s.shot(QStringLiteral("typing"));
+    s.canvas()->endTextEdit();
+    s.settle();
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->type, ObjectType::ArtisticText);
+    QVERIFY(s.pub()->story(o->storyId));
+    QCOMPARE(s.pub()->story(o->storyId)->plainText(), QStringLiteral("Hello"));
+
+    const QString file = m_dir.filePath(QStringLiteral("hello.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->objects().first().type, ObjectType::ArtisticText);
+        QCOMPARE(pub->story(pub->objects().first().storyId)->plainText(),
+                 QStringLiteral("Hello"));
+    });
+}
+
+void JanStoriesRow::doubleClickTextToEditItAgain()
+{
+    // Story: "I double-click my text with the pointer, the caret goes in, and
+    // what I type is added to it." Inkscape and PagePlus both do this.
+    StoryWindow s(QStringLiteral("edit-text"));
+    Scene scene(&s.w);
+    const QString id = scene.artisticText(QRectF(100, 100, 300, 80), QStringLiteral("Hello"));
+    s.settle();
+    chooseTool(&s.w, QStringLiteral("pointer"));
+    const QRectF box = s.pub()->object(id)->box;
+    // 11 pt text is a few pixels tall on a fitted page, so Jan zooms in on it
+    // first -- that is setting the scene, not the gesture being tested.
+    s.canvas()->setZoom(3.0, s.at(box.topLeft() + QPointF(10, 6)));
+    s.settle();
+    const QPointF ink = s.inkAt(box);
+    s.shot(QStringLiteral("before"));
+    s.doubleClick(ink);
+    QVERIFY2(s.canvas()->isEditingText(), "a double-click did not open the text");
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_End);
+    s.type(QStringLiteral(" Jan"));
+    s.canvas()->endTextEdit();
+    s.shot(QStringLiteral("after"));
+    QCOMPARE(s.pub()->story(s.pub()->object(id)->storyId)->plainText(),
+             QStringLiteral("Hello Jan"));
+    s.undo();
+    QCOMPARE(s.pub()->story(s.pub()->object(id)->storyId)->plainText(), QStringLiteral("Hello"));
+}
+
+void JanStoriesRow::dragAnObjectToMoveIt()
+{
+    StoryWindow s(QStringLiteral("move"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.w.undoStack()->clear();
+    chooseTool(&s.w, QStringLiteral("pointer"));
+    s.click(QPointF(175, 150));
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    s.drag(QPointF(175, 150), QPointF(295, 210));
+    s.shot(QStringLiteral("after"));
+    const QRectF moved = s.pub()->object(id)->box;
+    QVERIFY2(near(moved.x(), 220, 4) && near(moved.y(), 160, 4),
+             qPrintable(QStringLiteral("%1,%2").arg(moved.x()).arg(moved.y())));
+    s.undo();
+    QVERIFY(near(s.pub()->object(id)->box.x(), 100, 0.5));
+    s.redo();
+    const QString file = m_dir.filePath(QStringLiteral("move.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, { QCOMPARE(pub->objects().first().box, moved); });
+}
+
+void JanStoriesRow::arrowKeysNudgeAndUndo()
+{
+    StoryWindow s(QStringLiteral("nudge"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.click(QPointF(175, 150));
+    const double x = s.pub()->object(id)->box.x();
+    s.keys(QKeySequence(Qt::Key_Right));
+    s.keys(QKeySequence(Qt::Key_Right));
+    QVERIFY(s.pub()->object(id)->box.x() > x);
+    s.undo();
+    s.undo();
+    QVERIFY(near(s.pub()->object(id)->box.x(), x, 0.01));
+}
+
+void JanStoriesRow::deleteKeyRemovesAndUndoBringsBack()
+{
+    StoryWindow s(QStringLiteral("delete"));
+    Scene scene(&s.w);
+    scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.click(QPointF(175, 150));
+    s.keys(QKeySequence(Qt::Key_Delete));
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 1);
+}
+
+void JanStoriesRow::copyAndPasteMakesASecondObject()
+{
+    StoryWindow s(QStringLiteral("copy-paste"));
+    Scene scene(&s.w);
+    scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.click(QPointF(175, 150));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_C));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_V));
+    s.shot(QStringLiteral("after"));
+    QCOMPARE(s.pub()->objects().size(), 2);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 1);
+}
+
+void JanStoriesRow::duplicateWithCtrlD()
+{
+    StoryWindow s(QStringLiteral("duplicate"));
+    Scene scene(&s.w);
+    scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.click(QPointF(175, 150));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_D));
+    QCOMPARE(s.pub()->objects().size(), 2);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 1);
+}
+
+void JanStoriesRow::groupTwoObjectsAndMoveThemTogether()
+{
+    // Story: "I click one shape, Shift-click the other, press Ctrl+G. Now a
+    // click on either picks up both, and dragging moves both. It is still a
+    // group after I reopen."
+    StoryWindow s(QStringLiteral("group"));
+    Scene scene(&s.w);
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 80));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(300, 100, 100, 80));
+    s.click(QPointF(150, 140));
+    s.click(QPointF(350, 140), Qt::ShiftModifier);
+    QCOMPARE(s.canvas()->selection().size(), 2);
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_G));
+    QVERIFY(!s.pub()->object(a)->groupId.isEmpty());
+    QCOMPARE(s.pub()->object(a)->groupId, s.pub()->object(b)->groupId);
+
+    s.click(QPointF(500, 600));
+    s.click(QPointF(150, 140));
+    s.drag(QPointF(150, 140), QPointF(150, 240));
+    s.shot(QStringLiteral("after"));
+    QVERIFY(near(s.pub()->object(a)->box.y(), 200, 4));
+    QVERIFY2(near(s.pub()->object(b)->box.y(), 200, 4), "the other member did not move");
+
+    const QString file = m_dir.filePath(QStringLiteral("group.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 2);
+        QVERIFY(!pub->objects().at(0).groupId.isEmpty());
+        QCOMPARE(pub->objects().at(0).groupId, pub->objects().at(1).groupId);
+    });
+}
+
+void JanStoriesRow::ungroupGivesBackTheObjects()
+{
+    StoryWindow s(QStringLiteral("ungroup"));
+    Scene scene(&s.w);
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 80));
+    const QString b = scene.shape(QStringLiteral("ellipse"), QRectF(300, 100, 100, 80));
+    s.click(QPointF(150, 140));
+    s.click(QPointF(350, 140), Qt::ShiftModifier);
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_G));
+    s.click(QPointF(150, 140));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G));
+    QVERIFY(s.pub()->object(a)->groupId.isEmpty());
+    QVERIFY(s.pub()->object(b)->groupId.isEmpty());
+    s.undo();
+    QVERIFY(!s.pub()->object(a)->groupId.isEmpty());
+}
+
+void JanStoriesRow::bringToFrontPutsItOnTop()
+{
+    // Story: "Two shapes overlap. I click the one underneath, press Bring to
+    // Front, and now I can see all of it."
+    StoryWindow s(QStringLiteral("bring-to-front"));
+    Scene scene(&s.w);
+    const QString under = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 150));
+    s.pub()->setObjectFill({under}, Ink::Fill::solidRgb(Qt::red));
+    const QString over = scene.shape(QStringLiteral("rectangle"), QRectF(200, 150, 200, 150));
+    s.pub()->setObjectFill({over}, Ink::Fill::solidRgb(Qt::blue));
+    s.w.undoStack()->clear();
+    s.settle();
+    const QPointF overlap(250, 200);
+    QVERIFY2(!isReddish(s.pixel(overlap)), qPrintable(describe(s.pixel(overlap))));
+    s.click(QPointF(130, 120));
+    QCOMPARE(s.canvas()->selection(), QStringList{under});
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketRight));
+    s.canvas()->setSelection({});
+    s.shot(QStringLiteral("after"));
+    QVERIFY2(isReddish(s.pixel(overlap)), qPrintable(describe(s.pixel(overlap))));
+    QCOMPARE(s.pub()->objects().last().id, under);
+    s.undo();
+    QCOMPARE(s.pub()->objects().last().id, over);
+    s.redo();
+    const QString file = m_dir.filePath(QStringLiteral("front.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, { QCOMPARE(pub->objects().last().id, under); });
+}
+
+void JanStoriesRow::sendToBackPutsItUnderneath()
+{
+    StoryWindow s(QStringLiteral("send-to-back"));
+    Scene scene(&s.w);
+    const QString under = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 150));
+    const QString over = scene.shape(QStringLiteral("rectangle"), QRectF(200, 150, 200, 150));
+    s.click(QPointF(380, 280));
+    QCOMPARE(s.canvas()->selection(), QStringList{over});
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_BracketLeft));
+    QCOMPARE(s.pub()->objects().first().id, over);
+    Q_UNUSED(under);
+}
+
+void JanStoriesRow::alignLeftEdgesFromTheMenu()
+{
+    // Story: "I select two shapes and choose Arrange > Align > Left Edges.
+    // Their left edges line up." PagePlus aligns to the leftmost; Inkscape's
+    // default anchor is the last selected. Both agree they line up.
+    StoryWindow s(QStringLiteral("align-left"));
+    Scene scene(&s.w);
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 80));
+    const QString b = scene.shape(QStringLiteral("rectangle"), QRectF(260, 260, 100, 80));
+    s.click(QPointF(150, 140));
+    s.click(QPointF(310, 300), Qt::ShiftModifier);
+    QCOMPARE(s.canvas()->selection().size(), 2);
+    QVERIFY2(s.clickMenu(QStringLiteral("arrange.align.left-edges")),
+             "Arrange > Align > Left Edges is not reachable from the menu bar");
+    s.shot(QStringLiteral("after"));
+    QVERIFY(near(s.pub()->object(a)->box.left(), s.pub()->object(b)->box.left(), 0.5));
+    QVERIFY(near(s.pub()->object(b)->box.left(), 100, 0.5));
+    s.undo();
+    QVERIFY(near(s.pub()->object(b)->box.left(), 260, 0.5));
+}
+
+void JanStoriesRow::rotateRightFromTheArrangeMenu()
+{
+    StoryWindow s(QStringLiteral("rotate-right"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 80));
+    s.click(QPointF(200, 140));
+    // The Arrange toolbar is hidden in a fresh window (Clean Design), so the
+    // way Jan reaches it is the Arrange menu.
+    QVERIFY2(s.clickMenu(QStringLiteral("arrange.rotate-right")),
+             "Arrange > Rotate Right is not reachable from the menu bar");
+    s.shot(QStringLiteral("after"));
+    const double turned = s.pub()->object(id)->rotation;
+    QVERIFY2(near(qAbs(turned), 90, 0.5) || near(turned, 270, 0.5), qPrintable(QString::number(turned)));
+    s.undo();
+    QVERIFY(near(s.pub()->object(id)->rotation, 0, 0.01));
+    s.redo();
+    const QString file = m_dir.filePath(QStringLiteral("rotate.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, { QVERIFY(near(pub->objects().first().rotation, turned, 0.01)); });
+}
+
+void JanStoriesRow::flipHorizontalFromTheArrangeMenu()
+{
+    StoryWindow s(QStringLiteral("flip-h"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("right-arrow"), QRectF(100, 100, 200, 80));
+    s.click(QPointF(200, 140));
+    QVERIFY2(s.clickMenu(QStringLiteral("arrange.flip-horizontal")),
+             "Arrange > Flip Horizontal is not reachable from the menu bar");
+    QVERIFY(s.pub()->object(id)->flipH);
+    s.undo();
+    QVERIFY(!s.pub()->object(id)->flipH);
+}
+
+void JanStoriesRow::lockStopsTheObjectMoving()
+{
+    StoryWindow s(QStringLiteral("lock"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.click(QPointF(175, 150));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_L));
+    QVERIFY(s.pub()->object(id)->locked);
+    s.drag(QPointF(175, 150), QPointF(300, 300));
+    QVERIFY(near(s.pub()->object(id)->box.x(), 100, 0.5));
+}
+
+void JanStoriesRow::setLineWidthFromTheLinePanel()
+{
+    // Story: "I click my shape and type 4 in the Line panel's width box. The
+    // outline gets thicker." (The Attributes bar that also has one is hidden
+    // in a fresh window.)
+    StoryWindow s(QStringLiteral("line-width"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    s.click(QPointF(200, 160));
+    s.showPanel(QStringLiteral("line"));
+    auto *width = s.w.findChild<QComboBox *>(QStringLiteral("panel:line:Width"));
+    QVERIFY2(width && width->isVisible(), "no visible Width box on the Line panel");
+    width->setFocus();
+    width->lineEdit()->selectAll();
+    QTest::keyClicks(width->lineEdit(), QStringLiteral("4"));
+    QTest::keyClick(width->lineEdit(), Qt::Key_Return);
+    s.settle();
+    s.shot(QStringLiteral("after"));
+    QVERIFY2(near(s.pub()->object(id)->line.width, 4, 0.01),
+             qPrintable(QString::number(s.pub()->object(id)->line.width)));
+    s.undo();
+    QVERIFY(!near(s.pub()->object(id)->line.width, 4, 0.01));
+}
+
+void JanStoriesRow::colourTheOutlineFromTheColourPanel()
+{
+    // Story: "I click my shape, pick Line in the Colour panel and drag the
+    // red channel up. The outline goes red, the fill does not change."
+    StoryWindow s(QStringLiteral("outline-colour"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 120));
+    s.click(QPointF(200, 160));
+    const Ink::Colour fillBefore = s.pub()->object(id)->fill.colour();
+    auto *lineTarget = s.w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Line"));
+    QVERIFY(lineTarget);
+    QTest::mouseClick(lineTarget, Qt::LeftButton);
+    auto *model = s.w.findChild<QComboBox *>(QStringLiteral("panel:colour:Model"));
+    QVERIFY(model);
+    model->setCurrentIndex(model->findData(int(Ink::Space::Rgb)));
+    auto *red = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:colour:Channels:Channel 1"));
+    QVERIFY(red);
+    red->setFocus();
+    QTest::keyClick(red, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClicks(red, QStringLiteral("255"));
+    QTest::keyClick(red, Qt::Key_Return);
+    s.settle();
+    QVERIFY2(s.pub()->object(id)->line.colour().rgbApproximation().red() == 255,
+             qPrintable(s.pub()->object(id)->line.colour().rgbApproximation().name()));
+    QVERIFY(s.pub()->object(id)->fill.colour() == fillBefore);
+}
+
+void JanStoriesRow::squareCropHidesPartOfThePicture()
+{
+    // Story: "I pick Square Crop, drag the right edge of my picture inwards.
+    // The right half is hidden, not squashed. Undo brings it back." PagePlus
+    // (X9 manual p. 80), Inkscape's clip and Krita's crop all keep the pixels
+    // the size they were.
+    StoryWindow s(QStringLiteral("square-crop"));
+    Scene scene(&s.w);
+    const QString path = testPicture(QStringLiteral("crop.png"), 400, 200);
+    const QString id = scene.picture(path, QRectF(100, 100, 200, 100));
+    s.settle();
+    s.click(QPointF(200, 150));
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    chooseTool(&s.w, QStringLiteral("square-crop"));
+    s.shot(QStringLiteral("before"));
+    s.drag(QPointF(300, 150), QPointF(200, 150));
+    s.shot(QStringLiteral("after"));
+    const QRectF box = s.pub()->object(id)->box;
+    QVERIFY2(near(box.width(), 100, 3), qPrintable(QString::number(box.width())));
+    // Not squashed: the top-left quarter (red) still fills the top-left of
+    // what is left, and nothing green from the right half is shown.
+    QVERIFY2(isReddish(s.pixel(QPointF(150, 120))), qPrintable(describe(s.pixel(QPointF(150, 120)))));
+    QVERIFY2(isReddish(s.pixel(QPointF(195, 120))), qPrintable(describe(s.pixel(QPointF(195, 120)))));
+    s.undo();
+    QVERIFY(near(s.pub()->object(id)->box.width(), 200, 0.5));
+}
+
+void JanStoriesRow::zoomToolClickZoomsIn()
+{
+    StoryWindow s(QStringLiteral("zoom"));
+    chooseTool(&s.w, QStringLiteral("zoom"));
+    const double before = s.canvas()->scale();
+    // One click is one step up the zoom ladder: from the fitted page that is
+    // the next stop, not a fixed factor.
+    s.click(QPointF(200, 200));
+    QVERIFY2(s.canvas()->scale() > before * 1.01, qPrintable(QString::number(s.canvas()->scale())));
+    const double in = s.canvas()->scale();
+    s.click(QPointF(200, 200), Qt::ShiftModifier);
+    QVERIFY(s.canvas()->scale() < in);
+}
+
+void JanStoriesRow::panToolDragScrollsThePage()
+{
+    StoryWindow s(QStringLiteral("pan"));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_Equal));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_Equal));
+    chooseTool(&s.w, QStringLiteral("pan"));
+    const QPointF before = s.canvas()->toViewport(QPointF(0, 0));
+    QWidget *vp = s.canvas()->viewport();
+    const QPoint from(vp->width() / 2, vp->height() / 2);
+    QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, from);
+    for (int i = 1; i <= 6; ++i)
+        QTest::mouseMove(vp, from + QPoint(i * 15, i * 10));
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, from + QPoint(90, 60));
+    s.settle();
+    const QPointF after = s.canvas()->toViewport(QPointF(0, 0));
+    QVERIFY2((after - before).manhattanLength() > 40,
+             qPrintable(QStringLiteral("moved %1,%2").arg(after.x() - before.x()).arg(after.y() - before.y())));
+}
+
+void JanStoriesRow::newLayerAndDrawOnIt()
+{
+    // Story: "I press New Layer in the Layers panel and draw a shape. The shape
+    // is on the new layer, and still is after I reopen."
+    StoryWindow s(QStringLiteral("layer"));
+    auto *newLayer = s.w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"));
+    QVERIFY(newLayer);
+    const int layers = s.pub()->layers().size();
+    QTest::mouseClick(newLayer, Qt::LeftButton);
+    s.settle();
+    // A name dialog, if there is one, is accepted as it stands.
+    if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+        dialog->accept();
+    s.settle();
+    QCOMPARE(s.pub()->layers().size(), layers + 1);
+    const QString layer = s.pub()->currentLayer();
+    chooseTool(&s.w, QStringLiteral("smart-shapes"));
+    s.drag(QPointF(100, 100), QPointF(200, 200));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->layerId, layer);
+    const QString file = m_dir.filePath(QStringLiteral("layer.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->layers().size(), layers + 1);
+        QCOMPARE(pub->objects().first().layerId, layer);
+    });
+}
+
+void JanStoriesRow::cutRemovesAndPastePutsBack()
+{
+    StoryWindow s(QStringLiteral("cut-paste"));
+    Scene scene(&s.w);
+    scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 150, 100));
+    s.click(QPointF(175, 150));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_X));
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_V));
+    QCOMPARE(s.pub()->objects().size(), 1);
+}
+
+void JanStoriesRow::exportThePageAsAPicture()
+{
+    // Story: "I draw a red box and choose File > Export > As Picture, save it
+    // as a PNG. The PNG has my red box in it."
+    StoryWindow s(QStringLiteral("export"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 200, 150));
+    s.pub()->setObjectFill({id}, Ink::Fill::solidRgb(Qt::red));
+    const QString png = m_dir.filePath(QStringLiteral("export.png"));
+    QFile::remove(png);
+
+    // How many dialogs one menu click raises is part of the story.
+    QStringList seen;
+    int saves = 0;
+    QTimer *answerer = s.answerDialogs({png, png + QStringLiteral(".second.png")}, &seen, &saves);
+    QVERIFY2(s.clickMenu(QStringLiteral("file.export.picture")),
+             "File > Export > As Picture is not reachable from the menu bar");
+    StoryWindow::finishDialogs(answerer);
+    qInfo().noquote() << "dialogs raised by one Export as Picture:" << seen.join(QStringLiteral(" -> "));
+    QVERIFY2(QFileInfo::exists(png), "no PNG was written");
+    const QImage image(png);
+    QVERIFY(!image.isNull());
+    int red = 0;
+    for (int y = 0; y < image.height(); y += 4)
+        for (int x = 0; x < image.width(); x += 4)
+            red += isReddish(image.pixelColor(x, y)) ? 1 : 0;
+    QVERIFY2(red > 0, "the exported picture has no red in it");
+    // One menu click, one save dialog. Two handlers answering the same action
+    // ask for the file twice.
+    QEXPECT_FAIL("", "JAN-1050: file.export.picture is wired twice and asks for the file twice",
+                 Abort);
+    QVERIFY2(saves == 1, qPrintable(seen.join(QStringLiteral(" -> "))));
+}
+
+void JanStoriesRow::eachToolsKeyPicksIt()
+{
+    // Story: "I press T and I have the text frame tool, P and I am back on the
+    // pointer." Every slot on the rail names a key in the specification, the
+    // way Pinta's, Krita's and Inkscape's tools all have one.
+    StoryWindow s(QStringLiteral("tool-keys"));
+    QStringList wrong;
+    for (const UiSpec::ToolSlot &slot : UiSpec::toolsRail()) {
+        if (slot.key.isEmpty())
+            continue;
+        s.keys(QKeySequence(slot.key));
+        const UiSpec::ToolSlot *picked = UiSpec::slotForTool(s.w.activeTool());
+        if (!picked || picked->id != slot.id)
+            wrong << QStringLiteral("%1 -> %2 (wanted %3)").arg(slot.key, s.w.activeTool(), slot.id);
+        s.keys(QKeySequence(Qt::Key_Escape));
+    }
+    QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("; "))));
+}
+
+void JanStoriesRow::rotateToolDragTurnsTheObject()
+{
+    // Story: "I pick the Rotate tool, drag round my shape and it turns."
+    StoryWindow s(QStringLiteral("rotate-tool"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(150, 150, 200, 100));
+    s.click(QPointF(250, 200));
+    chooseTool(&s.w, QStringLiteral("rotate"));
+    // From the right of the centre, a quarter turn round to below it.
+    QVector<QPointF> arc;
+    for (int i = 0; i <= 8; ++i) {
+        const double a = qDegreesToRadians(i * 90.0 / 8);
+        arc << QPointF(250, 200) + QPointF(qCos(a), qSin(a)) * 140;
+    }
+    s.stroke(arc);
+    s.shot(QStringLiteral("after"));
+    const double turned = s.pub()->object(id)->rotation;
+    QVERIFY2(qAbs(turned) > 30, qPrintable(QString::number(turned)));
+    s.undo();
+    QVERIFY(near(s.pub()->object(id)->rotation, 0, 0.01));
+}
+
+void JanStoriesRow::tableToolDragsATable()
+{
+    // Story: "I pick the Table tool, drag a box, pick a format, and get a
+    // table I can type in. It is still a table when I reopen."
+    StoryWindow s(QStringLiteral("table"));
+    chooseTool(&s.w, QStringLiteral("table"));
+    QStringList seen;
+    int files = 0;
+    QTimer *answerer = s.answerDialogs({}, &seen, &files);
+    s.drag(QPointF(80, 80), QPointF(380, 260));
+    StoryWindow::finishDialogs(answerer);
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY2(o, qPrintable(seen.join(QStringLiteral(" -> "))));
+    QCOMPARE(o->type, ObjectType::Table);
+    s.canvas()->endTextEdit();
+    const QString file = m_dir.filePath(QStringLiteral("table.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, { QCOMPARE(pub->objects().first().type, ObjectType::Table); });
+}
+
+void JanStoriesRow::pictureFrameToolDrawsAFrame()
+{
+    StoryWindow s(QStringLiteral("picture-frame"));
+    chooseTool(&s.w, QStringLiteral("ellipse-frame"));
+    s.drag(QPointF(100, 100), QPointF(260, 220));
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->type, ObjectType::Picture);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+}
+
+void JanStoriesRow::pictureToolPlacesAPictureFromFile()
+{
+    // Story: "I pick the Picture tool, choose my photo in the file box, drag
+    // where I want it, and there it is. It is still there after I reopen."
+    StoryWindow s(QStringLiteral("picture"));
+    const QString path = testPicture(QStringLiteral("place.png"), 400, 200);
+    QStringList seen;
+    int files = 0;
+    QTimer *answerer = s.answerDialogs({path}, &seen, &files);
+    chooseTool(&s.w, QStringLiteral("picture"));
+    QTest::qWait(200);
+    s.drag(QPointF(100, 100), QPointF(300, 200));
+    StoryWindow::finishDialogs(answerer);
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY2(o, qPrintable(seen.join(QStringLiteral(" -> "))));
+    QCOMPARE(o->type, ObjectType::Picture);
+    QEXPECT_FAIL("", "JAN-1051: the Picture tool is never armed and draws an empty frame", Abort);
+    QVERIFY2(isReddish(s.pixel(o->box.topLeft() + QPointF(10, 10))),
+             qPrintable(describe(s.pixel(o->box.topLeft() + QPointF(10, 10)))));
+    const QString file = m_dir.filePath(QStringLiteral("picture.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->objects().first().type, ObjectType::Picture);
+    });
+}
+
+void JanStoriesRow::transparencyToolDragFadesTheObject()
+{
+    // Story: "I pick the Transparency tool and drag across my shape. It fades
+    // from solid to see-through." (Inkscape's gradient tool on opacity; Krita's
+    // transparency mask.)
+    StoryWindow s(QStringLiteral("transparency"));
+    Scene scene(&s.w);
+    const QString id = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 300, 150));
+    s.pub()->setObjectFill({id}, Ink::Fill::solidRgb(Qt::red));
+    s.w.undoStack()->clear();
+    s.click(QPointF(250, 175));
+    chooseTool(&s.w, QStringLiteral("transparency"));
+    s.drag(QPointF(110, 175), QPointF(390, 175));
+    s.shot(QStringLiteral("after"));
+    QVERIFY(!s.pub()->object(id)->transparency.isNone());
+    const QColor left = s.pixel(QPointF(120, 175));
+    const QColor right = s.pixel(QPointF(380, 175));
+    QVERIFY2(left != right, qPrintable(describe(left) + QStringLiteral(" / ") + describe(right)));
+    s.undo();
+    QVERIFY(s.pub()->object(id)->transparency.isNone());
+}
+
+void JanStoriesRow::connectorJoinsTwoShapesAndFollowsThem()
+{
+    // Story: "I pick the Connector, drag from one box to the other. When I
+    // move a box, the line stays joined." That is what connectors are for in
+    // PagePlus (X9 p. 63) and Inkscape's connector tool.
+    StoryWindow s(QStringLiteral("connector"));
+    Scene scene(&s.w);
+    const QString a = scene.shape(QStringLiteral("rectangle"), QRectF(100, 100, 100, 80));
+    const QString b = scene.shape(QStringLiteral("rectangle"), QRectF(350, 300, 100, 80));
+    chooseTool(&s.w, QStringLiteral("connector"));
+    s.drag(QPointF(150, 140), QPointF(400, 340));
+    s.shot(QStringLiteral("after"));
+    QCOMPARE(s.pub()->objects().size(), 3);
+    const PageObject connector = s.pub()->objects().last();
+    QCOMPARE(connector.type, ObjectType::Connector);
+    const QRectF before = connector.box;
+    QCOMPARE(connector.connector.startObject, a);
+    QCOMPARE(connector.connector.endObject, b);
+    chooseTool(&s.w, QStringLiteral("pointer"));
+    // The far corner of the second box, clear of the connector that now lies
+    // over its middle.
+    s.click(QPointF(440, 372));
+    QCOMPARE(s.canvas()->selection(), QStringList{b});
+    s.drag(QPointF(440, 372), QPointF(440, 532));
+    QVERIFY(near(s.pub()->object(b)->box.top(), 460, 4));
+    s.shot(QStringLiteral("moved"));
+    const QRectF after = s.pub()->object(connector.id)->box;
+    QEXPECT_FAIL("", "JAN-1052: a connector does not follow a shape dragged with the pointer",
+                 Abort);
+    QVERIFY2(after.bottom() > before.bottom() + 100,
+             qPrintable(QStringLiteral("connector bottom %1 -> %2").arg(before.bottom()).arg(after.bottom())));
+}
+
+void JanStoriesRow::qrCodeToolPlacesACode()
+{
+    StoryWindow s(QStringLiteral("qr-code"));
+    chooseTool(&s.w, QStringLiteral("qr-code"));
+    QStringList seen;
+    int files = 0;
+    QTimer *answerer = s.answerDialogs({}, &seen, &files);
+    s.click(QPointF(200, 200));
+    StoryWindow::finishDialogs(answerer);
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY2(o, qPrintable(seen.join(QStringLiteral(" -> "))));
+    QCOMPARE(o->type, ObjectType::QrCode);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+}
+
+void JanStoriesRow::insertPictureFromFileMenu()
+{
+    // Story: "Insert > Picture > From File, I pick my photo, and it is on the
+    // page, and still there after I reopen."
+    StoryWindow s(QStringLiteral("insert-picture"));
+    const QString path = testPicture(QStringLiteral("insert.png"), 400, 200);
+    QStringList seen;
+    int files = 0;
+    QTimer *answerer = s.answerDialogs({path}, &seen, &files);
+    QVERIFY(s.clickMenu(QStringLiteral("insert.picture.from-file")));
+    StoryWindow::finishDialogs(answerer);
+    // Some applications arm the pointer and wait for a click to place.
+    if (s.pub()->objects().isEmpty())
+        s.click(QPointF(150, 150));
+    s.shot(QStringLiteral("after"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY2(o, qPrintable(seen.join(QStringLiteral(" -> "))));
+    QCOMPARE(o->type, ObjectType::Picture);
+    const QPointF inside = o->box.topLeft() + QPointF(o->box.width() / 4, o->box.height() / 4);
+    QVERIFY2(isReddish(s.pixel(inside)), qPrintable(describe(s.pixel(inside))));
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.redo();
+    const QString file = m_dir.filePath(QStringLiteral("insert.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->objects().first().type, ObjectType::Picture);
+    });
+}
+
+#include "stories.moc"
