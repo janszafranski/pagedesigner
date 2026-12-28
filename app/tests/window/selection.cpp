@@ -680,6 +680,7 @@ private Q_SLOTS:
     void deleteCutCopyPasteAndColourStayInsideTheAnts();
     void aMarqueeSelectsObjectsAndTheEditMenuMatches();
     void aLoopFromBesideThePictureStillSelectsItsPixels();
+    void aPolygonalLassoClosesEveryWayAndTakesBackCorners();
 
 private:
     /** A 300 × 100 picture of flat red at (60, 60), one point a pixel. */
@@ -715,7 +716,7 @@ private:
     }
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 5);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 6);
 
 void PixelSelectionRow::aRectangleOverAPictureLeavesAntsThatLimitTheFill()
 {
@@ -1017,6 +1018,168 @@ void PixelSelectionRow::aLoopFromBesideThePictureStillSelectsItsPixels()
     loop(canvas, {QPointF(380, 230), QPointF(460, 230), QPointF(460, 310), QPointF(380, 310)});
     QVERIFY(!canvas->hasPixelSelection());
     QCOMPARE(canvas->selection(), QStringList{shape});
+}
+
+
+void PixelSelectionRow::aPolygonalLassoClosesEveryWayAndTakesBackCorners()
+{
+    // JAN-1060, PhotoCraft's Polygonal Lasso (craft-libs polygon.rs,
+    // draft.rs): every way of closing the outline, Backspace, Esc, Shift's
+    // 45° and the first click's mode.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    const QString id = redPicture(scene);
+    QVERIFY(!id.isEmpty());
+
+    // In the Pointer's flyout, with the Lasso's bar.
+    chooseTool(&w, QStringLiteral("polygonal-lasso"));
+    QVERIFY(w.findChild<QToolButton *>(QStringLiteral("context:Selection Mode")));
+
+    const auto clickAt = [canvas](const QPoint &at, Qt::KeyboardModifiers mods) {
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, mods, at);
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, mods, at);
+        QApplication::processEvents();
+    };
+    const auto click = [&](const QPointF &page, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+        clickAt(canvas->toViewport(page).toPoint(), mods);
+    };
+    const auto hover = [canvas](const QPoint &at, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+        QMouseEvent move(QEvent::MouseMove, QPointF(at),
+                         canvas->viewport()->mapToGlobal(QPointF(at)), Qt::NoButton,
+                         Qt::NoButton, mods);
+        QApplication::sendEvent(canvas->viewport(), &move);
+        QApplication::processEvents();
+    };
+    const auto firstCorner = [canvas] {
+        return canvas->toViewport(canvas->polygonCorners().first()).toPoint();
+    };
+    const auto antsContain = [canvas](const QPointF &page) {
+        return canvas->pixelSelection().contains(page);
+    };
+
+    // Three corners; Backspace takes the last back, a click puts it again.
+    click(QPointF(80, 70));
+    QVERIFY(!canvas->hasPixelSelection());
+    click(QPointF(200, 70));
+    click(QPointF(120, 100));
+    QCOMPARE(canvas->polygonCorners().size(), 3);
+    QTest::keyClick(canvas, Qt::Key_Backspace);
+    QCOMPARE(canvas->polygonCorners().size(), 2);
+    QVERIFY2(w.publication()->object(id), "Backspace must not delete the picture");
+    click(QPointF(200, 140));
+    QCOMPARE(canvas->polygonCorners().size(), 3);
+    // Near the first corner the cursor wears the close badge; a click 2 px
+    // off it closes the outline.
+    hover(firstCorner() + QPoint(2, -2));
+    QCOMPARE(canvas->cursorName(), QStringLiteral("polygonal-lasso-close"));
+    hover(firstCorner() + QPoint(30, 30));
+    QCOMPARE(canvas->cursorName(), QStringLiteral("polygonal-lasso"));
+    clickAt(firstCorner() + QPoint(2, -2), Qt::NoModifier);
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionPicture(), id);
+    // A triangle, not its box.
+    QVERIFY(antsContain(QPointF(180, 85)));
+    QVERIFY(!antsContain(QPointF(100, 130)));
+    QVERIFY(!antsContain(QPointF(195, 150)));   // in the box, below the slant
+
+    // Esc drops an open outline and leaves the ants and the undo stack alone.
+    const QPainterPath before = canvas->pixelSelection();
+    const int steps = w.undoStack()->count();
+    click(QPointF(250, 70));
+    click(QPointF(300, 70));
+    click(QPointF(300, 140));
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QCOMPARE(canvas->pixelSelection(), before);
+    QCOMPARE(w.undoStack()->count(), steps);
+
+    // Enter closes, and Replace drops the old ants.
+    click(QPointF(250, 70));
+    click(QPointF(330, 70));
+    click(QPointF(330, 150));
+    QTest::keyClick(canvas, Qt::Key_Return);
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(antsContain(QPointF(320, 80)));
+    QVERIFY(!antsContain(QPointF(180, 85)));
+
+    // A click on the last corner closes.
+    click(QPointF(80, 70));
+    click(QPointF(150, 70));
+    click(QPointF(150, 140));
+    click(QPointF(150, 140));
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(antsContain(QPointF(140, 80)));
+
+    // A double-click closes, on the corner its first click put.
+    click(QPointF(220, 70));
+    click(QPointF(300, 70));
+    QTest::mouseDClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       canvas->toViewport(QPointF(300, 150)).toPoint());
+    QApplication::processEvents();
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(antsContain(QPointF(290, 80)));
+    QVERIFY(!antsContain(QPointF(140, 80)));
+
+    // A Ctrl-click closes with its point as the last corner.
+    click(QPointF(80, 70));
+    click(QPointF(160, 70));
+    click(QPointF(160, 150), Qt::ControlModifier);
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(antsContain(QPointF(150, 80)));
+    QVERIFY(!antsContain(QPointF(85, 140)));
+
+    // Two corners are a line: Enter selects nothing.
+    click(QPointF(80, 70));
+    click(QPointF(160, 120));
+    QTest::keyClick(canvas, Qt::Key_Enter);
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(!canvas->hasPixelSelection());
+
+    // Shift puts the next corner on the axis or the diagonal from the last.
+    click(QPointF(80, 70));
+    click(QPointF(200, 78), Qt::ShiftModifier);   // a shallow slope: level
+    QCOMPARE(canvas->polygonCorners().size(), 2);
+    QCOMPARE(canvas->polygonCorners().at(1).y(), canvas->polygonCorners().at(0).y());
+    click(QPointF(240, 110), Qt::ShiftModifier);  // steep and wide: 45°
+    {
+        const QPointF d = canvas->polygonCorners().at(2) - canvas->polygonCorners().at(1);
+        QVERIFY2(qFuzzyCompare(qAbs(d.x()), qAbs(d.y())),
+                 qPrintable(QStringLiteral("%1,%2").arg(d.x()).arg(d.y())));
+    }
+    QTest::keyClick(canvas, Qt::Key_Escape);
+
+    // The first click's Shift adds (and does not snap while it is held), Alt
+    // takes away, as with the Lasso.
+    click(QPointF(80, 70));
+    click(QPointF(150, 70));
+    click(QPointF(150, 140));
+    QTest::keyClick(canvas, Qt::Key_Return);
+    QVERIFY(antsContain(QPointF(140, 80)));
+    click(QPointF(250, 70), Qt::ShiftModifier);
+    click(QPointF(330, 90), Qt::ShiftModifier);
+    QVERIFY2(canvas->polygonCorners().at(1).y() > canvas->polygonCorners().at(0).y() + 10,
+             "Shift held from the first click chose Add; it must not snap");
+    click(QPointF(330, 150), Qt::ShiftModifier);
+    QTest::keyClick(canvas, Qt::Key_Return);
+    QVERIFY(antsContain(QPointF(140, 80)));
+    QVERIFY(antsContain(QPointF(320, 100)));
+    click(QPointF(70, 65), Qt::AltModifier);
+    click(QPointF(200, 65), Qt::AltModifier);
+    click(QPointF(200, 90), Qt::AltModifier);
+    click(QPointF(70, 90), Qt::AltModifier);
+    QTest::keyClick(canvas, Qt::Key_Return);
+    QVERIFY(!antsContain(QPointF(140, 80)));
+    QVERIFY(antsContain(QPointF(145, 130)));
+    QVERIFY(antsContain(QPointF(320, 100)));
+
+    // Changing tool drops an open outline.
+    click(QPointF(80, 70));
+    chooseTool(&w, QStringLiteral("lasso"));
+    QVERIFY(canvas->polygonCorners().isEmpty());
 }
 
 #include "selection.moc"

@@ -421,6 +421,14 @@ void theWindow(Guide &g)
         "Select All and Invert Selection work on the ants while they are there. A drag "
         "that starts anywhere else selects the objects inside it."));
     g.prose(QStringLiteral(
+        "The <b>Polygonal Lasso</b>, on the same flyout, selects a straight-sided area: "
+        "click at each corner. Click on the first corner again (a ring on the cursor "
+        "shows when the next click will close), click twice on the last, press "
+        "<b>Enter</b> or <b>Ctrl</b>-click to close it. <b>Backspace</b> or "
+        "<b>Delete</b> takes back the last corner and <b>Esc</b> starts again. Hold "
+        "<b>Shift</b> to keep the next side level, upright or at 45°. Shift, Alt or Ctrl "
+        "on the first click add, take away or keep the overlap as with the Lasso."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

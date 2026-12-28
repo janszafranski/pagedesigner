@@ -116,6 +116,7 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
     m_selection.clear();
     m_guideSelection.clear();
     clearPixelSelection();
+    m_polygon.clear();
     invalidateLayout();
     endTextEdit();
 
@@ -884,6 +885,7 @@ void CanvasView::setTool(const QString &id)
     m_drag = Drag::None;
     m_stroke.clear();
     m_lasso.clear();
+    m_polygon.clear();
     m_dragNode = -1;
     m_dragSlider = -1;
     m_dragMeshNode = -1;
@@ -1001,6 +1003,14 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
         const PageObject *o = hit.isEmpty() ? nullptr : m_publication->object(hit);
         if (o && Doc::isTextual(o->type) && o->field == Doc::Field::None)
             return QStringLiteral("ibeam");
+    }
+    // The Polygonal Lasso's close badge, where the next click closes the
+    // outline: near its first corner, or with Ctrl held (JAN-1060; PhotoCraft
+    // polygon.rs `cursor()`).
+    if (m_tool == QLatin1String("polygonal-lasso") && !m_polygon.isEmpty()) {
+        const bool ctrl = (modifiers & ~m_polygonHeldFromPress) & Qt::ControlModifier;
+        if ((ctrl && m_polygon.size() >= 2) || polygonNearStart(page))
+            return QStringLiteral("polygonal-lasso-close");
     }
     if (m_tool == QLatin1String("guide")) {
         const QString over = guideAt(page);
@@ -2614,6 +2624,15 @@ int CanvasView::textClickStep(const QMouseEvent *event)
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    // The Polygonal Lasso: a double-click puts a corner where it is and
+    // closes the outline (JAN-1060). A desktop's double-click has already
+    // done both through its presses (the second lands on the last corner), so
+    // this only acts when the double-click comes without them.
+    if (m_tool == QLatin1String("polygonal-lasso") && !m_polygon.isEmpty()
+        && event->button() == Qt::LeftButton) {
+        closePolygonAt(toPage(event->position()), event->modifiers());
+        return;
+    }
     const bool textTool = m_tool == QLatin1String("frame-text")
         || m_tool == QLatin1String("artistic-text");
     if (!m_publication || (m_tool != QLatin1String("pointer") && !textTool)) {
@@ -2796,6 +2815,24 @@ void CanvasView::wheelEvent(QWheelEvent *event)
 
 bool CanvasView::event(QEvent *event)
 {
+    // With a Polygonal Lasso outline open, Enter, Esc, Backspace and Delete
+    // are the outline's, not Edit ▸ Delete's (JAN-1060).
+    if (event->type() == QEvent::ShortcutOverride && !m_polygon.isEmpty()) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->modifiers() == Qt::NoModifier || key->modifiers() == Qt::KeypadModifier) {
+            switch (key->key()) {
+            case Qt::Key_Backspace:
+            case Qt::Key_Delete:
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+            case Qt::Key_Escape:
+                event->accept();
+                return true;
+            default:
+                break;
+            }
+        }
+    }
     // Typing an "s" into a text frame and pressing the Smart Shapes tool's
     // shortcut are the same key press, and Qt offers it to the shortcut
     // first. While there is a caret in a story the text wins: a letter is a
@@ -2849,6 +2886,30 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    // The Polygonal Lasso's open outline (CanvasSelection.cpp; PhotoCraft
+    // polygon.rs `key()`): Enter closes it, Esc drops it, Backspace and
+    // Delete take back the last corner.
+    if (!m_polygon.isEmpty()) {
+        switch (event->key()) {
+        case Qt::Key_Backspace:
+        case Qt::Key_Delete:
+            retractPolygonCorner();
+            event->accept();
+            return;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            closePolygon();
+            event->accept();
+            return;
+        case Qt::Key_Escape:
+            cancelPolygon();
+            event->accept();
+            return;
+        default:
+            break;
+        }
+    }
+
     switch (event->key()) {
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
@@ -2890,6 +2951,10 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
             clearSelection();
         event->accept();
         return;
+    case Qt::Key_Control:
+        // Ctrl is the Polygonal Lasso's close, and its cursor says so.
+        applyCursor(event->modifiers() | Qt::ControlModifier);
+        break;
     case Qt::Key_Shift:
         // Shift is the Zoom tool's zoom-out, and its cursor shows the minus
         // while the key is down. From the event, because on X11 a modifier's
@@ -2975,6 +3040,8 @@ void CanvasView::keyReleaseEvent(QKeyEvent *event)
     }
     if (event->key() == Qt::Key_Shift)
         applyCursor(event->modifiers() & ~Qt::ShiftModifier);
+    if (event->key() == Qt::Key_Control)
+        applyCursor(event->modifiers() & ~Qt::ControlModifier);
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat() && m_spacePanning) {
         m_spacePanning = false;
         applyCursor();

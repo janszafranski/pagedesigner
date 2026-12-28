@@ -372,11 +372,12 @@ private Q_SLOTS:
     void qrCodeToolPlacesACode();
     void insertPictureFromFileMenu();
     void lassoOverThePictureLeavesAFreehandArea();
+    void polygonalLassoClicksCornerToCorner();
     void fillOnAPictureHasASmoothEdgeAndFillsTransparency();
     void marqueeKeysSquareCentreMoveAndEllipse();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 39);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 40);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -1215,6 +1216,91 @@ void JanStoriesRow::lassoOverThePictureLeavesAFreehandArea()
     QCOMPARE(bannerPixel(QPointF(150, 560)), QColor(255, 0, 0));
 
     // Esc clears the ants.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.shot(QStringLiteral("cleared"));
+    QVERIFY(!canvas->hasPixelSelection());
+}
+
+void JanStoriesRow::polygonalLassoClicksCornerToCorner()
+{
+    // Story (JAN-1060): "I pick the Polygonal Lasso from the Pointer flyout and
+    // click from corner to corner round part of the banner, starting above it
+    // on the big 6. I put one corner in the wrong place and Backspace takes it
+    // back. When I come back to the first corner the cursor shows a ring, and
+    // that click closes it. The ants have straight sides and Fill changes only
+    // inside them. A half-drawn outline goes with Esc and leaves nothing to
+    // undo." PhotoCraft's Polygonal Lasso, craft-libs polygon.rs and draft.rs.
+    StoryWindow s(QStringLiteral("polygonal-lasso"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    const QString six = scene.artisticText(QRectF(-300, -350, 1200, 1700), QStringLiteral("6"));
+    QVERIFY(!six.isEmpty());
+    const QString path = testPicture(QStringLiteral("banner.png"), 600, 200);
+    const QString banner = scene.picture(path, QRectF(0, 500, 600, 200));
+    s.settle();
+    chooseTool(&s.w, QStringLiteral("polygonal-lasso"));
+    CanvasView *canvas = s.canvas();
+    s.shot(QStringLiteral("before"));
+
+    // Four corners, the first on the 6 above the banner, and one mistake.
+    s.click(QPointF(100, 450));
+    s.click(QPointF(250, 560));
+    s.click(QPointF(400, 520));                  // wrong
+    s.keys(QKeySequence(Qt::Key_Backspace));
+    QCOMPARE(canvas->polygonCorners().size(), 2);
+    QVERIFY(s.pub()->object(banner) && s.pub()->object(six));
+    s.click(QPointF(180, 640));
+    s.click(QPointF(60, 600));
+    QCOMPARE(canvas->polygonCorners().size(), 4);
+    const QPoint first = s.at(QPointF(100, 450)) + QPoint(1, 1);
+    QTest::mouseMove(canvas->viewport(), first);
+    s.settle();
+    QCOMPARE(canvas->cursorName(), QStringLiteral("polygonal-lasso-close"));
+    s.shot(QStringLiteral("closing"));
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, first);
+    s.settle();
+    s.shot(QStringLiteral("after"));
+
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY2(canvas->hasPixelSelection(), qPrintable(canvas->selection().join(u',')));
+    QCOMPARE(canvas->pixelSelectionPicture(), banner);
+    const QPainterPath ants = canvas->pixelSelection();
+    QVERIFY(ants.contains(QPointF(150, 580)));    // inside the outline
+    QVERIFY(!ants.contains(QPointF(240, 630)));   // in its box, outside it
+    QVERIFY(!ants.contains(QPointF(200, 520)));   // above its top side
+    QVERIFY(!ants.contains(QPointF(120, 480)));   // inside it, off the banner
+    QVERIFY(!ants.contains(QPointF(275, 570)));   // what the wrong corner would have taken
+
+    // Fill: green, only inside.
+    chooseTool(&s.w, QStringLiteral("fill"));
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(0, 200, 0)));
+    s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"))->setValue(0);
+    s.click(QPointF(150, 560));
+    s.shot(QStringLiteral("filled"));
+    const auto bannerPixel = [&](const QPointF &page) {
+        const PageObject *o = s.pub()->object(banner);
+        return Doc::pictureBits(s.pub(), *o).image.pixelColor((page - o->box.topLeft()).toPoint());
+    };
+    QCOMPARE(bannerPixel(QPointF(150, 560)), QColor(0, 200, 0));
+    QCOMPARE(bannerPixel(QPointF(120, 520)), QColor(0, 200, 0));
+    QCOMPARE(bannerPixel(QPointF(200, 520)), QColor(255, 0, 0));
+    QCOMPARE(bannerPixel(QPointF(40, 560)), QColor(255, 0, 0));
+    QVERIFY2(!isReddish(s.pixel(QPointF(150, 560))), qPrintable(describe(s.pixel(QPointF(150, 560)))));
+    QVERIFY2(isReddish(s.pixel(QPointF(200, 520))), qPrintable(describe(s.pixel(QPointF(200, 520)))));
+    s.undo();
+    QCOMPARE(bannerPixel(QPointF(150, 560)), QColor(255, 0, 0));
+
+    // A half-drawn outline: Esc drops it, the ants stay, nothing to undo.
+    chooseTool(&s.w, QStringLiteral("polygonal-lasso"));
+    const int steps = s.w.undoStack()->count();
+    s.click(QPointF(300, 520));
+    s.click(QPointF(450, 520));
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QVERIFY(canvas->polygonCorners().isEmpty());
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(s.w.undoStack()->count(), steps);
+
+    // And a second Esc clears the ants.
     s.keys(QKeySequence(Qt::Key_Escape));
     s.shot(QStringLiteral("cleared"));
     QVERIFY(!canvas->hasPixelSelection());

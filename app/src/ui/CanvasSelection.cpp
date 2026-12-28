@@ -1,5 +1,6 @@
-// The Lasso, the Rectangle Select and Ellipse Select tools, and the pixel
-// selection they leave on a picture (JAN-1047, JAN-1059). The same class as CanvasView.cpp, split where the
+// The Lasso, the Polygonal Lasso, the Rectangle Select and Ellipse Select
+// tools, and the pixel selection they leave on a picture (JAN-1047, JAN-1059,
+// JAN-1060). The same class as CanvasView.cpp, split where the
 // subject changes, as CanvasTools.cpp and CanvasColour.cpp are.
 //
 // One gesture, two meanings, decided by what the drag reaches:
@@ -44,6 +45,9 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+
+#include <cmath>
+#include <utility>
 
 using Doc::PageObject;
 
@@ -105,6 +109,31 @@ QRectF marqueeBox(const QPointF &start, const QPointF &end, bool square, bool ce
         return QRectF(start, e).normalized();
     const QPointF d = e - start;
     return QRectF(start - d, start + d).normalized();
+}
+
+/** How near a click must be to the first or the last corner to close the
+ *  Polygonal Lasso's outline, in screen pixels (PhotoCraft: the tool's slop). */
+constexpr double kPolygonReach = 3.0;
+
+// Ported from PhotoCraft, craft-libs `crates/behavior/src/geometry/lock.rs`,
+// `polygon_step()` (MIT; docs/THIRD-PARTY.md).
+/** Shift's corner: @a point moved onto the horizontal, vertical or 45° line
+ *  through @a from. With the shorter offset at most half the longer one it
+ *  goes onto the axis and keeps its coordinate along it; otherwise onto the
+ *  diagonal, at the shorter offset on both axes. */
+QPointF polygonStep(const QPointF &from, const QPointF &point)
+{
+    const QPointF delta = point - from;
+    if (!qIsFinite(delta.x()) || !qIsFinite(delta.y()) || delta.isNull())
+        return point;
+    const double ax = qAbs(delta.x());
+    const double ay = qAbs(delta.y());
+    if (ay * 2.0 <= ax)
+        return QPointF(point.x(), from.y());
+    if (ax * 2.0 <= ay)
+        return QPointF(from.x(), point.y());
+    const double shorter = qMin(ax, ay);
+    return from + QPointF(std::copysign(shorter, delta.x()), std::copysign(shorter, delta.y()));
 }
 
 /** The part of @a object's frame its picture is drawn in, in frame points. */
@@ -443,6 +472,8 @@ QString CanvasView::pictureReached(const QPainterPath &area, SelectionMode mode)
 // selection to combine with.
 bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
 {
+    if (m_tool == QLatin1String("polygonal-lasso"))
+        return polygonPress(event, page);
     if (!isSelectionTool(m_tool))
         return false;
     m_drag = m_tool == QLatin1String("lasso") ? Drag::Lasso : Drag::RectSelect;
@@ -510,6 +541,26 @@ bool CanvasView::selectionKey(QKeyEvent *event, bool down)
 
 bool CanvasView::selectionMove(QMouseEvent *event, const QPointF &page)
 {
+    if (!m_polygon.isEmpty()) {
+        const Qt::KeyboardModifiers mods = polygonMods(event->modifiers());
+        if (m_drag == Drag::PolygonCorner) {
+            // The corner just clicked follows the button until it goes up,
+            // as PhotoCraft's does (`OutlineDraft::follow`).
+            const QPointF from = m_polygon.size() > 1 ? m_polygon.at(m_polygon.size() - 2)
+                                                      : QPointF();
+            m_polygon.last() = m_polygon.size() > 1 ? polygonCorner(from, page, mods) : page;
+            m_polygonCursor = m_polygon.last();
+            viewport()->update();
+            return true;
+        }
+        // Button up: the rubber band follows the pointer to where a click
+        // would put the corner, and the hover cursor is worked out as usual.
+        if (m_drag == Drag::None && m_tool == QLatin1String("polygonal-lasso")) {
+            m_polygonCursor = polygonCorner(m_polygon.last(), page, mods);
+            viewport()->update();
+        }
+        return false;
+    }
     if (m_drag == Drag::Lasso) {
         m_lasso << page;
     } else if (m_drag == Drag::RectSelect) {
@@ -526,6 +577,14 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
 {
     Q_UNUSED(event);
     Q_UNUSED(page);
+    // The Polygonal Lasso's corner is set where the button went up; the
+    // outline waits for the next click.
+    if (m_drag == Drag::PolygonCorner) {
+        polygonMods(event->modifiers());
+        m_drag = Drag::None;
+        viewport()->update();
+        return true;
+    }
     if (m_drag != Drag::Lasso && m_drag != Drag::RectSelect)
         return false;
     const bool lasso = m_drag == Drag::Lasso;
@@ -560,8 +619,15 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
 
     // The mode the press latched (resolveMode): Shift adds, Alt or Ctrl
     // subtracts, both intersect.
-    SelectionMode mode = m_dragMode;
+    commitSelectionArea(area, picture, m_dragMode, !lasso, ellipse);
+    return true;
+}
 
+void CanvasView::commitSelectionArea(const QPainterPath &area, QString picture,
+                                     SelectionMode mode, bool box, bool ellipse)
+{
+    if (!m_publication)
+        return;
     // JAN-1054: a loop that *starts* beside the picture — on the page, or on
     // the "6" — and goes round part of it still means the picture's pixels.
     // PhotoCraft's Lasso selects the outline wherever the drag began and keeps
@@ -574,13 +640,13 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
         // A box with Alt and no ants on this picture is Alt's centre, not a
         // subtraction from nothing: it starts a new selection. PhotoCraft,
         // `crates/ui-egui/src/canvas/tools/selection.rs`, `run_commit` (MIT).
-        if (!lasso && mode == SelectionMode::Subtract && picture != m_pixelPicture)
+        if (box && mode == SelectionMode::Subtract && picture != m_pixelPicture)
             mode = SelectionMode::Replace;
         selectPixels(picture, area, mode, ellipse);
         if (hasPixelSelection())
             Q_EMIT hint(QStringLiteral("Selected. Fill, Delete, Cut, Copy and the colour panels "
                                        "now work inside the marching ants. Esc deselects."));
-        return true;
+        return;
     }
 
     // Objects. Enclose Entirely is §9.4's default, and Inkscape's rubberband
@@ -634,7 +700,170 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
     }
     }
     setSelection(hit);
+}
+
+// ------------------------------------------------- the Polygonal Lasso ---
+//
+// JAN-1060. Ported from PhotoCraft (MIT; docs/THIRD-PARTY.md): craft-libs
+// `crates/imaging/src/ui/select/polygon.rs`, `PolygonLassoTool`, and the
+// state machine under it, `crates/behavior/src/geometry/draft.rs`,
+// `OutlineDraft` with `DraftKind::Polygonal`. Each click adds a corner. A
+// click near the first corner or on the last one, Enter, a double-click or a
+// Ctrl-click closes the outline; Backspace or Delete takes back the last
+// corner and Esc drops the outline. Shift puts the next corner on the 45°
+// line nearest the pointer. The mode is the first click's, by the Lasso's
+// keys, and the closed outline goes where a Lasso loop goes
+// (commitSelectionArea()). PhotoCraft's Alt-drag freehand part and its
+// right-click retract are not here: Alt subtracts in this tool, and the right
+// button pans.
+
+Qt::KeyboardModifiers CanvasView::polygonMods(Qt::KeyboardModifiers mods)
+{
+    // Ported from `OutlineDraft::held()`: Shift or Ctrl held since the first
+    // click chose the mode, so it neither snaps nor closes until let go.
+    m_polygonHeldFromPress &= mods;
+    return mods & ~m_polygonHeldFromPress;
+}
+
+QPointF CanvasView::polygonCorner(const QPointF &from, const QPointF &page,
+                                  Qt::KeyboardModifiers mods) const
+{
+    // `OutlineDraft::shift_step()`.
+    return (mods & Qt::ShiftModifier) ? polygonStep(from, page) : page;
+}
+
+bool CanvasView::polygonNearStart(const QPointF &page) const
+{
+    // Ported from `OutlineDraft::near_start()` and `close_reach()`: a square
+    // round the first corner, kPolygonReach screen pixels each way, shrunk to
+    // a quarter of the outline's narrower side on screen so that a small
+    // outline's corners stay corners.
+    if (m_polygon.size() < 3)
+        return false;
+    const double zoom = qMax(0.01, scale());
+    const QRectF bounds = m_polygon.boundingRect();
+    const double narrow = qMin(bounds.width(), bounds.height()) * zoom;
+    const double reach = (qMin(qMax(narrow / 4.0, 1.0), kPolygonReach) + 1e-3) / zoom;
+    const QPointF off = page - m_polygon.first();
+    return qAbs(off.x()) <= reach && qAbs(off.y()) <= reach;
+}
+
+bool CanvasView::polygonPress(QMouseEvent *event, const QPointF &page)
+{
+    // Ported from `PolygonLassoTool::press()` and `OutlineDraft::press()`.
+    if (m_polygon.isEmpty()) {
+        m_polygonMode = resolveMode(m_selectionMode, event->modifiers(),
+                                    hasPixelSelection() || !m_selection.isEmpty());
+        m_polygonHeldFromPress = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
+        m_polygon << page;
+        m_polygonCursor = page;
+        m_drag = Drag::PolygonCorner;
+        viewport()->update();
+        return true;
+    }
+    const Qt::KeyboardModifiers mods = polygonMods(event->modifiers());
+    const double zoom = qMax(0.01, scale());
+    const bool onLast = QLineF(m_polygon.last(), page).length() * zoom < kPolygonReach;
+    const bool hitsStart = m_polygon.size() >= 3 && (polygonNearStart(page) || onLast);
+    if (mods & Qt::ControlModifier) {
+        if (m_polygon.size() < 2) {
+            // One corner and the click's point enclose nothing: the outline
+            // ends, and a Replace one deselects, as a click that draws nothing
+            // does (photocraft#21652).
+            const bool replace = m_polygonMode == SelectionMode::Replace;
+            cancelPolygon();
+            if (replace) {
+                clearPixelSelection();
+                clearSelection();
+            }
+            return true;
+        }
+        // `OutlineDraft::close_at()`: the click's corner is the last one.
+        if (!hitsStart) {
+            const QPointF corner = polygonCorner(m_polygon.last(), page, mods);
+            if (corner != m_polygon.last())
+                m_polygon << corner;
+        }
+        closePolygon();
+        return true;
+    }
+    if (hitsStart) {
+        closePolygon();
+        return true;
+    }
+    const QPointF corner = polygonCorner(m_polygon.last(), page, mods);
+    if (corner != m_polygon.last())
+        m_polygon << corner;
+    m_polygonCursor = corner;
+    m_drag = Drag::PolygonCorner;
+    viewport()->update();
     return true;
+}
+
+void CanvasView::closePolygonAt(const QPointF &page, Qt::KeyboardModifiers mods)
+{
+    const double zoom = qMax(0.01, scale());
+    if (QLineF(m_polygon.last(), page).length() * zoom >= kPolygonReach)
+        m_polygon << polygonCorner(m_polygon.last(), page, polygonMods(mods));
+    closePolygon();
+}
+
+void CanvasView::closePolygon()
+{
+    // `OutlineDraft::close()`, and PhotoCraft's `run_commit()` for what the
+    // outline selects (ui-egui `canvas/tools/selection.rs`).
+    const QPolygonF corners = std::exchange(m_polygon, QPolygonF());
+    if (m_drag == Drag::PolygonCorner)
+        m_drag = Drag::None;
+    m_polygonHeldFromPress = Qt::NoModifier;
+    viewport()->update();
+    applyCursor();
+    if (corners.size() < 2)
+        return;
+    if (corners.size() == 2) {
+        // Two corners are a line, which encloses nothing (photocraft#18113):
+        // a Replace one leaves nothing selected and says so, the other modes
+        // leave the selection alone.
+        if (m_polygonMode == SelectionMode::Replace) {
+            clearPixelSelection();
+            clearSelection();
+            Q_EMIT hint(QStringLiteral("No pixels are selected: two corners make a line, which "
+                                       "encloses nothing."));
+        }
+        return;
+    }
+    QPainterPath area;
+    area.addPolygon(corners);
+    area.closeSubpath();
+    commitSelectionArea(area, pictureAt(corners.first()), m_polygonMode);
+}
+
+void CanvasView::cancelPolygon()
+{
+    // `OutlineDraft::cancel()`: nothing in the document changes, so there is
+    // nothing to undo.
+    if (m_polygon.isEmpty())
+        return;
+    m_polygon.clear();
+    if (m_drag == Drag::PolygonCorner)
+        m_drag = Drag::None;
+    m_polygonHeldFromPress = Qt::NoModifier;
+    viewport()->update();
+    applyCursor();
+}
+
+void CanvasView::retractPolygonCorner()
+{
+    // `OutlineDraft::retract()`: between clicks only; the last corner cancels.
+    if (m_polygon.isEmpty() || m_drag == Drag::PolygonCorner)
+        return;
+    if (m_polygon.size() == 1) {
+        cancelPolygon();
+        return;
+    }
+    m_polygon.removeLast();
+    viewport()->update();
+    applyCursor();
 }
 
 void CanvasView::paintPixelSelection(QPainter &p)
@@ -651,6 +880,27 @@ void CanvasView::paintPixelSelection(QPainter &p)
             p.drawEllipse(onScreen);
         else
             p.drawRect(onScreen);
+    }
+
+    // The Polygonal Lasso's open outline, with the rubber band from the last
+    // corner to where the next click would put one.
+    if (!m_polygon.isEmpty()) {
+        QPolygonF screen;
+        for (const QPointF &at : m_polygon)
+            screen << toViewport(at);
+        if (m_drag != Drag::PolygonCorner)
+            screen << toViewport(m_polygonCursor);
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Qt::white, 1));
+        p.drawPolyline(screen);
+        QPen pen(token("selection", QColor("#2f6fd0")));
+        pen.setStyle(Qt::DashLine);
+        pen.setWidth(1);
+        p.setPen(pen);
+        p.drawPolyline(screen);
+        p.restore();
     }
 
     const QPainterPath area = pixelSelection();

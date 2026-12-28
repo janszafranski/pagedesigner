@@ -927,6 +927,7 @@ void CanvasCursorRow::everyToolHasACursorOfItsOwn()
         {QStringLiteral("pen"), QStringLiteral("pen")},
         {QStringLiteral("straight-line"), QStringLiteral("straight-line")},
         {QStringLiteral("lasso"), QStringLiteral("lasso")},
+        {QStringLiteral("polygonal-lasso"), QStringLiteral("polygonal-lasso")},
         {QStringLiteral("rectangle-select"), QStringLiteral("rectangle-select")},
         {QStringLiteral("ellipse-select"), QStringLiteral("ellipse-select")},
         {QStringLiteral("rotate"), QStringLiteral("rotate")},

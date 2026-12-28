@@ -19,6 +19,7 @@ struct Recipe
     Mark mark = Mark::Cross;
     QString badge;   // icon id drawn on the tile, empty for none
     int zoomSign = 0; // +1 a plus in the glass, -1 a minus
+    bool close = false; // the ring that says the next click closes an outline
 };
 
 Recipe recipeFor(const QString &name)
@@ -29,6 +30,10 @@ Recipe recipeFor(const QString &name)
         return {Mark::Zoom, {}, -1};
     if (name == QLatin1String("eyedropper"))
         return {Mark::Cross, QStringLiteral("act-pick-from-screen"), 0};
+    // The Polygonal Lasso where a click closes its outline: PhotoCraft's
+    // close badge (polygon.rs `cursor()`, `CursorBadge::Close`), JAN-1060.
+    if (name == QLatin1String("polygonal-lasso-close"))
+        return {Mark::Cross, QStringLiteral("tool-polygonal-lasso"), 0, true};
     const QString icon = QStringLiteral("tool-") + name;
     const bool text = name == QLatin1String("frame-text")
         || name == QLatin1String("artistic-text");
@@ -155,6 +160,12 @@ QCursor cursor(const QString &name)
             // their 16px grid, so this puts each on one pixel column, not two.
             svg.render(&p, QRectF(14, 14, 16, 16));
         }
+    }
+    if (r.close) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath ring;
+        ring.addEllipse(QPointF(12.5, 12.5), 2.5, 2.5);
+        outlined(p, ring, 1.2);
     }
     p.end();
 
