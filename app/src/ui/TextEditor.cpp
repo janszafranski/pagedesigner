@@ -1018,13 +1018,25 @@ bool TextEditor::keyPress(QKeyEvent *event)
                 && m_caret.offset >= current->paragraphs.at(m_caret.paragraph).length())
                 next = style->nextStyle;
         }
+        // The letters typed on the new line look like the ones before the
+        // caret. An empty paragraph has no run to hold that, so it is armed as
+        // the typing format -- without it a 28 pt headline's second line came
+        // out at the 11 pt body default (JAN-1073). PhotoCraft gets the same
+        // by keeping the break as a '\n' inside the styled runs
+        // (`type_tool/editing.rs`).
+        const bool hadPending = m_hasPending;
+        Text::CharFormat carry = m_pending;
+        bool emptyLine = false;
         edit(
             [&](Text::Story &story) {
                 const Text::Caret at = range.isEmpty() ? story.clamp(range.from)
                                                        : story.remove(range);
+                if (!hadPending)
+                    carry = story.paragraphs.at(at.paragraph).formatAt(at.offset);
                 const Text::Caret after = story.splitParagraph(at);
                 if (!next.isEmpty())
                     story.paragraphs[after.paragraph].style = next;
+                emptyLine = story.paragraphs.at(after.paragraph).text.isEmpty();
                 return after;
             },
             // The same merge key as typing: a burst of typing is one undo
@@ -1033,6 +1045,11 @@ bool TextEditor::keyPress(QKeyEvent *event)
             // a sentence. Leaving the frame, or any other operation, ends the
             // run through UndoStack::breakMerge().
             QStringLiteral("New Paragraph"), QStringLiteral("type:") + m_storyId);
+        if (emptyLine && !carry.isEmpty()) {
+            m_pending = carry;
+            m_hasPending = true;
+            Q_EMIT changed();
+        }
         return true;
     }
 

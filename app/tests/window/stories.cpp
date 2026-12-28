@@ -1530,9 +1530,13 @@ private Q_SLOTS:
     void theFrameTextToolDrawsAFrameThatWraps();
     void convertAFrameToArtisticTextAndBack();
     void anArtisticTextLeftEmptyIsNotLeftOnThePage();
+    void cutCopyAndPasteWordsInsideTheText();
+    void alignTheLinesFromTheParagraphPanelAndTheMenu();
+    void lineSpacingFromTheParagraphPanelSpreadsTheLines();
+    void aSwatchColoursOnlyTheSelectedLetters();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 8);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 12);
 
 void JanTextBoxRow::shiftArrowsSelectTheLettersBeforeTheCaret()
 {
@@ -2085,6 +2089,314 @@ void JanTextBoxRow::anArtisticTextLeftEmptyIsNotLeftOnThePage()
     const QString file = m_dir.filePath(QStringLiteral("jan1071-empty.pagc"));
     QVERIFY(s.saveAs(file));
     REOPEN_AND(file, { QCOMPARE(pub->objects().size(), 2); });
+}
+
+// JAN-1073: the four text actions JAN-1055 found with unit tests and no story.
+
+namespace {
+
+/** The resolved character format at @a offset of paragraph @a paragraph. */
+Text::ResolvedChar charAt(Doc::Publication *pub, const QString &storyId, int paragraph, int offset)
+{
+    const Text::Story *story = pub->story(storyId);
+    const Text::Paragraph &para = story->paragraphs.at(paragraph);
+    return pub->textStyles().resolve(*story, para, para.formatAt(offset));
+}
+
+/** Where the line holding paragraph @a paragraph starts, on the page. */
+double lineStartX(Doc::Publication *pub, const QString &storyId, int paragraph)
+{
+    return Text::caretRect(pub->layoutFor(storyId), Text::Caret{paragraph, 0}).center().x();
+}
+
+} // namespace
+
+void JanTextBoxRow::cutCopyAndPasteWordsInsideTheText()
+{
+    // Story: "I type Hello world, select world and press Ctrl+X: it goes. I
+    // put the caret at the start and Ctrl+V puts it there. I copy Hello with
+    // Ctrl+C and paste it at the end from the Edit menu. Each one is a single
+    // Ctrl+Z, and Ctrl+Y does it again."
+    StoryWindow s(QStringLiteral("jan1073-clipboard"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    QApplication::clipboard()->clear();
+
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Left));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_X));
+    s.shot(QStringLiteral("cut"));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello "));
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("world"));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QVERIFY2(s.canvas()->isEditingText(), "Ctrl+X threw the caret out of the text");
+
+    s.keys(QKeySequence(Qt::Key_Home));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_V));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldHello "));
+    // Pasted text, not a second object.
+    QCOMPARE(s.pub()->objects().size(), 1);
+
+    s.undo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello "));
+    s.undo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+    s.redo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello "));
+    s.redo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldHello "));
+    QVERIFY(s.canvas()->isEditingText());
+
+    // Copy "world" (it is the first five letters now) and paste it at the end
+    // from Edit > Paste, with the mouse.
+    s.keys(QKeySequence(Qt::Key_Home));
+    for (int i = 0; i < 5; ++i)
+        s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Right));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+    QApplication::clipboard()->clear();
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_C));
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("world"));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldHello "));
+    s.keys(QKeySequence(Qt::Key_End));
+    QVERIFY2(s.clickMenu(QStringLiteral("edit.paste")), "Edit > Paste is not on the menu bar");
+    s.shot(QStringLiteral("pasted-from-the-menu"));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldHello world"));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QVERIFY2(s.canvas()->isEditingText(), "Edit > Paste threw the caret out of the text");
+
+    s.undo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldHello "));
+    s.redo();
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldHello world"));
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1073-clipboard.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        QCOMPARE(pub->objects().size(), 1);
+        QCOMPARE(pub->story(pub->objects().first().storyId)->plainText(),
+                 QStringLiteral("worldHello world"));
+    });
+}
+
+void JanTextBoxRow::alignTheLinesFromTheParagraphPanelAndTheMenu()
+{
+    // Story: "I draw a text frame and type two short lines. With the caret in
+    // the second I click Centre in the Paragraph panel and only that line
+    // moves to the middle. Then Format > Align Right sends it to the right."
+    StoryWindow s(QStringLiteral("jan1073-align"));
+    s.w.setTool(QStringLiteral("frame-text"));
+    s.drag(QPointF(100, 100), QPointF(400, 300));
+    QVERIFY(s.canvas()->isEditingText());
+    s.type(QStringLiteral("Title"));
+    s.keys(QKeySequence(Qt::Key_Return));
+    s.type(QStringLiteral("Second"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    const QString id = o->id;
+    const QString storyId = o->storyId;
+    const QRectF box = o->box;
+    const double left0 = lineStartX(s.pub(), storyId, 0);
+    const double left1 = lineStartX(s.pub(), storyId, 1);
+    QVERIFY2(near(left0, left1, 0.5), qPrintable(QStringLiteral("%1 %2").arg(left0).arg(left1)));
+
+    s.showPanel(QStringLiteral("paragraph"));
+    auto *centre = s.w.findChild<QToolButton *>(QStringLiteral("panel:paragraph:Alignment:Centre"));
+    QVERIFY(centre);
+    QVERIFY2(centre->isEnabled(), "the Paragraph panel is greyed out with the caret in text");
+    QTest::mouseClick(centre, Qt::LeftButton);
+    s.settle();
+    s.shot(QStringLiteral("centred"));
+    QVERIFY2(s.canvas()->isEditingText(), "clicking Centre threw the caret out of the text");
+    QCOMPARE(charAt(s.pub(), storyId, 0, 0).size, charAt(s.pub(), storyId, 1, 0).size);
+    QCOMPARE(s.pub()->story(storyId)->paragraphs.size(), 2);
+    const auto alignOf = [&](int paragraph) {
+        const Text::Story *story = s.pub()->story(storyId);
+        return s.pub()->textStyles().resolve(*story, story->paragraphs.at(paragraph)).align;
+    };
+    QCOMPARE(alignOf(1), Text::Align::Centre);
+    QCOMPARE(alignOf(0), Text::Align::Left);
+    const double centred = lineStartX(s.pub(), storyId, 1);
+    QVERIFY2(centred > left1 + 40, qPrintable(QString::number(centred)));
+    QVERIFY(near(lineStartX(s.pub(), storyId, 0), left0, 0.5));
+    QVERIFY(centre->isChecked());
+
+    QVERIFY2(s.clickMenu(QStringLiteral("format.align-right")),
+             "Format > Align Right is not reachable from the menu bar");
+    s.shot(QStringLiteral("right"));
+    QCOMPARE(alignOf(1), Text::Align::Right);
+    const double right = lineStartX(s.pub(), storyId, 1);
+    QVERIFY2(right > centred + 20, qPrintable(QString::number(right)));
+    QVERIFY(right < box.right());
+    QVERIFY(s.w.action(QStringLiteral("format.align-right"))->isChecked());
+
+    s.undo();
+    QCOMPARE(alignOf(1), Text::Align::Centre);
+    s.undo();
+    QCOMPARE(alignOf(1), Text::Align::Left);
+    s.redo();
+    s.redo();
+    QCOMPARE(alignOf(1), Text::Align::Right);
+    QCOMPARE(alignOf(0), Text::Align::Left);
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1073-align.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const PageObject &back = pub->objects().first();
+        const Text::Story *story = pub->story(back.storyId);
+        QCOMPARE(pub->textStyles().resolve(*story, story->paragraphs.at(1)).align,
+                 Text::Align::Right);
+        QCOMPARE(pub->textStyles().resolve(*story, story->paragraphs.at(0)).align,
+                 Text::Align::Left);
+        QVERIFY(near(lineStartX(pub, back.storyId, 1), right, 0.5));
+    });
+    Q_UNUSED(id);
+}
+
+void JanTextBoxRow::lineSpacingFromTheParagraphPanelSpreadsTheLines()
+{
+    // Story: "I type two lines, select them and double the number in the
+    // Paragraph panel's line spacing. The second line moves down, twice as
+    // far from the first."
+    StoryWindow s(QStringLiteral("jan1073-line-spacing"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("First line"));
+    QVERIFY(!id.isEmpty());
+    s.keys(QKeySequence(Qt::Key_Return));
+    s.type(QStringLiteral("Second line"));
+    const QString storyId = s.pub()->object(id)->storyId;
+    // The line after Return is in the headline's size, not the 11 pt body
+    // default (JAN-1073).
+    QCOMPARE(charAt(s.pub(), storyId, 1, 0).size, charAt(s.pub(), storyId, 0, 0).size);
+    QCOMPARE(charAt(s.pub(), storyId, 1, 0).size, 28.0);
+    const auto gap = [&] {
+        const Text::FrameResult *laid = s.pub()->layoutFor(storyId).frame(id);
+        return laid && laid->lines.size() == 2 ? laid->lines.at(1).baseline - laid->lines.at(0).baseline
+                                               : -1.0;
+    };
+    const double before = gap();
+    QVERIFY2(before > 0, qPrintable(QString::number(before)));
+    const QRectF boxBefore = s.pub()->object(id)->box;
+    // Both paragraphs, as a person selects them: Ctrl+A with the caret in the
+    // text is all of the text, not every object on the page (JAN-1073).
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_A));
+    QVERIFY(s.canvas()->isEditingText());
+    QCOMPARE(selectedText(s.canvas(), s.pub()), onlyStory(s.pub())->plainText());
+
+    s.showPanel(QStringLiteral("paragraph"));
+    auto *mode = s.w.findChild<QComboBox *>(QStringLiteral("panel:paragraph:Line Spacing Mode"));
+    auto *spacing = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("panel:paragraph:Line Spacing"));
+    QVERIFY(mode && spacing);
+    QVERIFY2(spacing->isEnabled(), "the line spacing box is greyed out with the caret in text");
+    QCOMPARE(mode->currentData().toInt(), int(Text::LineSpacing::Multiple));
+    // Twice whatever it is now, which is twice as far apart.
+    const double was = spacing->value();
+    QVERIFY(was > 0);
+    spacing->setFocus();
+    spacing->selectAll();
+    QTest::keyClicks(spacing, QString::number(2 * was));
+    QTest::keyClick(spacing, Qt::Key_Return);
+    s.settle();
+    s.shot(QStringLiteral("double"));
+    QVERIFY2(s.canvas()->isEditingText(), "the line spacing box threw the caret out of the text");
+    const double after = gap();
+    QVERIFY2(near(after, 2 * before, 0.6),
+             qPrintable(QStringLiteral("%1 -> %2").arg(before).arg(after)));
+    // The artistic text's box grows to hold the spread lines.
+    QVERIFY(s.pub()->object(id)->box.height() > boxBefore.height());
+    QCOMPARE(spacing->value(), 2 * was);
+
+    s.undo();
+    QVERIFY2(near(gap(), before, 0.01), qPrintable(QString::number(gap())));
+    s.redo();
+    QVERIFY(near(gap(), after, 0.01));
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1073-spacing.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const PageObject &back = pub->objects().first();
+        const Text::FrameResult *laid = pub->layoutFor(back.storyId).frame(back.id);
+        QVERIFY(laid && laid->lines.size() == 2);
+        QVERIFY(near(laid->lines.at(1).baseline - laid->lines.at(0).baseline, after, 0.01));
+    });
+}
+
+void JanTextBoxRow::aSwatchColoursOnlyTheSelectedLetters()
+{
+    // Story: "I type Hello world, select world, pick Text on the Swatches
+    // panel and click the red swatch. world goes red, Hello stays black, and
+    // the box itself does not change."
+    StoryWindow s(QStringLiteral("jan1073-text-colour"));
+    const QString id = typeArtisticText(s, this, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    const QString storyId = s.pub()->object(id)->storyId;
+    const Ink::Fill boxFill = s.pub()->object(id)->fill;
+    const QColor helloWas = charAt(s.pub(), storyId, 0, 1).colour.rgbApproximation();
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Left));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+
+    s.showPanel(QStringLiteral("swatches"));
+    auto *textTarget = s.w.findChild<QToolButton *>(QStringLiteral("panel:swatches:Target:Text"));
+    auto *palette = s.w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+    auto *grid = s.w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
+    QVERIFY(textTarget && palette && grid);
+    // Text on the panel's switch, clicked as a person does. The switch is
+    // shared and remembers Line from an outline coloured earlier -- only Fill
+    // gives way to Text by itself (JAN-1027) -- so it is not assumed.
+    QTest::mouseClick(textTarget, Qt::LeftButton);
+    s.settle();
+    QVERIFY(textTarget->isChecked());
+    QVERIFY2(s.canvas()->isEditingText(), "the Text switch threw the caret out of the text");
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+    palette->setCurrentIndex(palette->findData(QStringLiteral("standard-rgb")));
+    s.settle();
+    QListWidgetItem *red = nullptr;
+    for (int i = 0; i < grid->count(); ++i)
+        if (grid->item(i)->toolTip() == QLatin1String("Red"))
+            red = grid->item(i);
+    QVERIFY(red);
+    const QRect cell = grid->visualItemRect(red);
+    QVERIFY(cell.isValid());
+    QTest::mouseClick(grid->viewport(), Qt::LeftButton, Qt::NoModifier, cell.center());
+    s.settle();
+    s.shot(QStringLiteral("red"));
+
+    QVERIFY2(s.canvas()->isEditingText(), "the swatch click threw the caret out of the text");
+    const auto colourAt = [&](int offset) {
+        return charAt(s.pub(), storyId, 0, offset).colour.rgbApproximation();
+    };
+    QCOMPARE(colourAt(8), QColor(255, 0, 0));
+    QCOMPARE(colourAt(6), QColor(255, 0, 0));
+    QCOMPARE(colourAt(1), helloWas);
+    QCOMPARE(colourAt(5), helloWas);
+    QVERIFY(s.pub()->object(id)->fill == boxFill);
+    // And on screen: the r of world is red, the e of Hello is not.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.keys(QKeySequence(Qt::Key_Escape));
+    const QRectF worldBox(letterAt(s.pub(), storyId, 0, 6) - QPointF(4, 10), QSizeF(60, 20));
+    const QRectF helloBox(letterAt(s.pub(), storyId, 0, 0) - QPointF(4, 10), QSizeF(60, 20));
+    const QImage screen = s.canvas()->viewport()->grab().toImage();
+    const auto anyRed = [&](const QRectF &page) {
+        const QRect r = s.canvas()->toViewport(page).toRect() & screen.rect();
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                if (isReddish(screen.pixelColor(x, y)))
+                    return true;
+        return false;
+    };
+    QVERIFY2(anyRed(worldBox), "no red on screen where world is drawn");
+    QVERIFY2(!anyRed(helloBox), "Hello went red too");
+
+    s.undo();
+    QCOMPARE(colourAt(8), helloWas);
+    s.redo();
+    QCOMPARE(colourAt(8), QColor(255, 0, 0));
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1073-colour.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const PageObject &back = pub->objects().first();
+        QCOMPARE(charAt(pub, back.storyId, 0, 8).colour.rgbApproximation(), QColor(255, 0, 0));
+        QCOMPARE(charAt(pub, back.storyId, 0, 1).colour.rgbApproximation(), helloWas);
+    });
 }
 
 void JanStoriesRow::magicWandSelectsAColourInAPicture()
