@@ -30,11 +30,13 @@ void addTools(Table& t)
       "Drag a box over a picture to select part of it, or across objects to select them.",
       {r("b", 2.5, 2.5, 9, 9, 0, DASH), r("af", 10, 10, 4, 4)});
 
-    // JAN-1059: the marching-ants ellipse, with the box corner the drag is
-    // pulling sitting on it.
+    // JAN-1059: the marching-ants ellipse, with the point the drag is
+    // pulling. A dot, not Rectangle Select's square: Qt 6.9's SVG renderer
+    // (the Windows build's) drops dashed strokes, and with the same accent
+    // the two would draw as one icon and one cursor there.
     I(t, "tool-ellipse-select", "tool", "Ellipse Select",
       "Drag an ellipse over a picture to select part of it, or across objects to select them.",
-      {c("b", 7, 7, 5, DASH), r("af", 10, 10, 4, 4)});
+      {c("b", 7, 7, 5, DASH), c("af", 12, 12, 2)});
 
     I(t, "tool-rotate", "tool", "Rotate",
       "Drag to rotate. Drag the centre crosshair to move the pivot.",

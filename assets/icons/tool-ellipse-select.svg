@@ -2,4 +2,4 @@
 .b{stroke:var(--icon-base,#5a646f)}
 .a{stroke:var(--icon-accent,#3d7ad6)}
 .bf{fill:var(--icon-base,#5a646f);stroke:none}
-.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><circle class="b" cx="7" cy="7" r="5" stroke-dasharray="2 1.6"/><rect class="af" x="10" y="10" width="4" height="4"/></svg>
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><circle class="b" cx="7" cy="7" r="5" stroke-dasharray="2 1.6"/><circle class="af" cx="12" cy="12" r="2"/></svg>
