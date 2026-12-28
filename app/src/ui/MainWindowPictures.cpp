@@ -35,11 +35,14 @@
 #include <QProcess>
 #include <QProgressDialog>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
+
+#include <cmath>
 
 // The window's half of section G: the menu items that place, replace, adjust
 // and export a picture, the Images panel, and the five context toolbars
@@ -61,6 +64,19 @@ using Doc::PageObject;
 QString MainWindow::pictureTarget() const
 {
     return m_canvas ? m_canvas->pictureTarget() : QString();
+}
+
+void MainWindow::cropCommand(const std::function<bool()> &done, const QString &whyNot)
+{
+    if (done())
+        return;
+    showHint(pictureTarget().isEmpty() ? QStringLiteral("Select a picture first.") : whyNot);
+}
+
+void MainWindow::removeCropCommand()
+{
+    cropCommand([this] { return m_canvas->removeCrop(); },
+                QStringLiteral("This picture is not cropped, so there is no crop to remove."));
 }
 
 // ----------------------------------------------------------- the menu items
@@ -787,8 +803,23 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
         s->setDecimals(Units::decimals(unit) + 1);
         s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
         s->setValue(Units::fromPoints(m_canvas->cropAmount(edge), unit));
-        connect(s, &QDoubleSpinBox::valueChanged, this, [this, edge, unit](double v) {
-            m_canvas->setCropAmount(edge, Units::pointsFrom(v, unit));
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, s, edge, unit](double v) {
+            if (m_canvas->setCropAmount(edge, Units::pointsFrom(v, unit)))
+                return;
+            // Nothing changed: put the true amount back and say why, rather
+            // than leave a number on the bar that the picture ignores.
+            const double actual = Units::fromPoints(m_canvas->cropAmount(edge), unit);
+            if (qAbs(actual - v) < 0.5 * std::pow(10.0, -s->decimals()))
+                return;
+            const QSignalBlocker quiet(s);
+            s->setValue(actual);
+            cropCommand([] { return false; },
+                        m_canvas->cropMode() == CanvasView::CropMode::Content
+                            ? QStringLiteral("The picture fills its frame, so there is nothing to "
+                                             "slide. Zoom it in first, or turn Crop Mode off to "
+                                             "crop the frame.")
+                            : QStringLiteral("The frame cannot be cropped past the picture's "
+                                             "edge, or down to nothing."));
         });
         return true;
     };
@@ -1138,10 +1169,13 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
             // objects; this is the picture's own crop outline taking a shape,
             // which is the same words meaning a different thing — so it is
             // §9.19's outline rather than arrange.crop-to-shape.
-            return button([this] { m_canvas->setCropOutline(QStringLiteral("ellipse")); });
+            return button([this] {
+                cropCommand([this] { return m_canvas->setCropOutline(QStringLiteral("ellipse")); },
+                            QStringLiteral("This picture cannot take a crop outline."));
+            });
         }
         if (label == QLatin1String("Remove Crop"))
-            return button([this] { m_canvas->removeCrop(); });
+            return button([this] { removeCropCommand(); });
         if (label == QLatin1String("Straighten"))
             return pictureSpin(
                 picture ? picture->picture.straighten : 0.0, -45, 45, QStringLiteral("°"),
@@ -1258,12 +1292,21 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
         if (label == QLatin1String("Irregular Crop"))
             return button([this] { setTool(QStringLiteral("irregular-crop")); });
         if (label == QLatin1String("Remove Crop"))
-            return button([this] { m_canvas->removeCrop(); });
+            return button([this] { removeCropCommand(); });
         if (label == QLatin1String("Edit Wrap Outline"))
             return button([this] {
-                const QString id = pictureTarget();
-                if (!id.isEmpty())
-                    m_canvas->beginWrapOutlineEdit(id);
+                cropCommand(
+                    [this] {
+                        const QString id = pictureTarget();
+                        const PageObject *object =
+                            id.isEmpty() ? nullptr : m_publication->object(id);
+                        if (!object || object->wrap.outline.isEmpty())
+                            return false;
+                        m_canvas->beginWrapOutlineEdit(id);
+                        return true;
+                    },
+                    QStringLiteral("This picture has no wrap outline yet. Turn its text wrap "
+                                   "on, or use the Irregular Crop bar's Copy to Wrap Outline."));
             });
         return false;
     }
@@ -1279,11 +1322,17 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
                 [](Pic::Settings &s, double v) { s.cropFeather = qBound(0.0, v, 100.0); },
                 QStringLiteral("Crop Feather"));
         if (label == QLatin1String("Reset Outline"))
-            return button([this] { m_canvas->resetCropOutline(); });
+            return button([this] {
+                cropCommand([this] { return m_canvas->resetCropOutline(); },
+                            QStringLiteral("This picture cannot take a crop outline."));
+            });
         if (label == QLatin1String("Remove Crop"))
-            return button([this] { m_canvas->removeCrop(); });
+            return button([this] { removeCropCommand(); });
         if (label == QLatin1String("Copy to Wrap Outline"))
-            return button([this] { m_canvas->copyCropToWrapOutline(); });
+            return button([this] {
+                cropCommand([this] { return m_canvas->copyCropToWrapOutline(); },
+                            QStringLiteral("This picture has no crop outline to copy."));
+            });
         return false;
     }
 

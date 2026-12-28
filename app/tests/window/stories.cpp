@@ -386,9 +386,10 @@ private Q_SLOTS:
     void eraserRubsOutAPicturesPixels();
     void cropWithMarchingAntsCropsToThem();
     void photoFiltersUnderTheAntsChangeOnlyTheSelection();
+    void everyCropControlCropsOrSaysWhy();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 46);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 47);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -2465,6 +2466,177 @@ void JanStoriesRow::photoFiltersUnderTheAntsChangeOnlyTheSelection()
         QCOMPARE(f.mask.rasterise(QSize(300, 200)).constScanLine(100)[250], uchar(255));
         QCOMPARE(f.mask.rasterise(QSize(300, 200)).constScanLine(100)[200], uchar(0));
     });
+}
+
+void JanStoriesRow::everyCropControlCropsOrSaysWhy()
+{
+    // Story (JAN-1076): "on PAGE... the crop button does nothing." Every way
+    // in to a crop — the Crop button's menu, the crop bars' buttons, the
+    // selection bar's Crop to Selection and Arrange ▸ Crop to Selection —
+    // with ants and without, with the picture selected and with nothing:
+    // each one crops, or is disabled, or says on the hint line why it cannot.
+    StoryWindow s(QStringLiteral("crop-entry-points"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    QImage drawn(300, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 300; ++x)
+            drawn.setPixel(x, y, x < 100 ? qRgb(220, 30, 30)
+                                         : (x < 200 ? qRgb(30, 200, 30) : qRgb(30, 30, 220)));
+    const QString path = m_dir.filePath(QStringLiteral("thirds-entry.png"));
+    QVERIFY(drawn.save(path));
+    const QRectF placed(50, 50, 300, 200);
+    const QString id = scene.picture(path, placed);
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    const auto box = [&] { return s.pub()->object(id)->box.normalized(); };
+    const auto cropped = [&] { return box().width() < placed.width() - 1; };
+    const auto hint = [&] { return s.w.hintText(); };
+
+    auto *crop = s.w.findChild<QToolButton *>(QStringLiteral("attributesToolbar:Crop"));
+    QVERIFY(crop && crop->isEnabled() && crop->menu());
+    const auto item = [&](const QString &text) -> QAction * {
+        for (QAction *a : crop->menu()->actions())
+            if (a->text() == text)
+                return a;
+        return nullptr;
+    };
+    for (const char *text :
+         {"Square Crop", "Irregular Crop", "Crop to Shape", "Crop to Selection", "Remove Crop"})
+        QVERIFY2(item(QLatin1String(text)), text);
+    const auto bar = [&](const QString &label) {
+        return s.w.findChild<QToolButton *>(QStringLiteral("context:") + label);
+    };
+
+    // Nothing selected. Square Crop arms the tool and says to click a picture;
+    // the bar's numbers have nothing to change, so they are off.
+    canvas->setSelection({});
+    s.settle();
+    item(QStringLiteral("Square Crop"))->trigger();
+    s.settle();
+    QVERIFY2(hint().contains(QStringLiteral("Click a picture")), qPrintable(hint()));
+    auto *left = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Crop Left"));
+    QVERIFY(left);
+    QVERIFY(!left->isEnabled());
+    QVERIFY(bar(QStringLiteral("Crop to Selection")));
+    QVERIFY(!bar(QStringLiteral("Crop to Selection"))->isEnabled());
+    bar(QStringLiteral("Remove Crop"))->click();
+    QCOMPARE(hint(), QStringLiteral("Select a picture first."));
+    bar(QStringLiteral("Edit Wrap Outline"))->click();
+    QCOMPARE(hint(), QStringLiteral("Select a picture first."));
+    item(QStringLiteral("Remove Crop"))->trigger();
+    QCOMPARE(hint(), QStringLiteral("Select a picture first."));
+    // Crop to Shape and Crop to Selection need a selection, and are greyed.
+    QVERIFY(!item(QStringLiteral("Crop to Shape"))->isEnabled());
+    QVERIFY(!item(QStringLiteral("Crop to Selection"))->isEnabled());
+    item(QStringLiteral("Irregular Crop"))->trigger();
+    s.settle();
+    QVERIFY2(hint().contains(QStringLiteral("Click a picture")), qPrintable(hint()));
+    bar(QStringLiteral("Reset Outline"))->click();
+    QCOMPARE(hint(), QStringLiteral("Select a picture first."));
+    bar(QStringLiteral("Copy to Wrap Outline"))->click();
+    QCOMPARE(hint(), QStringLiteral("Select a picture first."));
+    QCOMPARE(box(), placed);
+
+    // The picture, no ants. A click with the crop tool selects it and the
+    // bar comes alive; what cannot act still says why.
+    item(QStringLiteral("Square Crop"))->trigger();
+    s.click(QPointF(200, 150));
+    QCOMPARE(canvas->selection(), QStringList{id});
+    left = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Crop Left"));
+    QVERIFY(left && left->isEnabled());
+    bar(QStringLiteral("Remove Crop"))->click();
+    QVERIFY2(hint().contains(QStringLiteral("not cropped")), qPrintable(hint()));
+    bar(QStringLiteral("Edit Wrap Outline"))->click();
+    QVERIFY2(hint().contains(QStringLiteral("no wrap outline")), qPrintable(hint()));
+    QVERIFY(!bar(QStringLiteral("Crop to Selection"))->isEnabled());
+    item(QStringLiteral("Crop to Selection"))->trigger();
+    QVERIFY2(hint().contains(QStringLiteral("Select part of a picture")), qPrintable(hint()));
+    QCOMPARE(box(), placed);
+    // Crop Left crops the frame's left edge in, the pixels staying put, even
+    // though this picture exactly fills its frame and has nothing to pan.
+    left->setValue(40);
+    s.settle();
+    // 40 in the publication's unit; the right edge does not move.
+    const double cut = canvas->cropAmount(Qt::LeftEdge);
+    QVERIFY2(cut > 1 && near(box().left(), placed.left() + cut, 0.5)
+                 && near(box().right(), placed.right(), 0.5),
+             qPrintable(QStringLiteral("%1 %2").arg(cut).arg(box().width())));
+    s.shot(QStringLiteral("bar-crop-left"));
+    QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Crop Picture"));
+    s.undo();
+    QCOMPARE(box(), placed);
+    // In Content mode the same box has nothing to slide, and says so.
+    auto *mode = bar(QStringLiteral("Crop Mode"));
+    QVERIFY(mode);
+    mode->click();
+    QCOMPARE(canvas->cropMode(), CanvasView::CropMode::Content);
+    left = s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Crop Left"));
+    left->setValue(40);
+    s.settle();
+    QVERIFY2(hint().contains(QStringLiteral("nothing to slide")), qPrintable(hint()));
+    QVERIFY(near(left->value(), 0, 0.01));
+    QCOMPARE(box(), placed);
+    mode->click();
+    QCOMPARE(canvas->cropMode(), CanvasView::CropMode::Frame);
+    // The picture bar's Crop to Shape gives it an elliptical outline, and
+    // the Crop menu's Remove Crop takes that off again.
+    s.w.setTool(QStringLiteral("pointer"));
+    s.settle();
+    bar(QStringLiteral("Crop to Shape"))->click();
+    QVERIFY(!s.pub()->object(id)->clip.isEmpty());
+    item(QStringLiteral("Remove Crop"))->trigger();
+    QVERIFY(s.pub()->object(id)->clip.isEmpty());
+
+    // Ants, then the Crop button's Square Crop: cropped to them at once.
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.drag(QPointF(120, 80), QPointF(220, 140));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(bar(QStringLiteral("Crop to Selection")));
+    QVERIFY(bar(QStringLiteral("Crop to Selection"))->isEnabled());
+    s.shot(QStringLiteral("ants"));
+    item(QStringLiteral("Square Crop"))->trigger();
+    s.settle();
+    s.shot(QStringLiteral("menu-square-crop"));
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY2(near(box().left(), 120, 1.5) && near(box().width(), 100, 1.5),
+             qPrintable(QString::number(box().width())));
+    QVERIFY2(hint().contains(QStringLiteral("Cropped to the selection")), qPrintable(hint()));
+    s.undo();
+    QCOMPARE(box(), placed);
+
+    // Ants, then the selection bar's own Crop to Selection button.
+    chooseTool(&s.w, QStringLiteral("rectangle-select"));
+    s.drag(QPointF(120, 80), QPointF(220, 140));
+    QVERIFY(canvas->hasPixelSelection());
+    QToolButton *toSelection = bar(QStringLiteral("Crop to Selection"));
+    QVERIFY(toSelection && toSelection->isEnabled());
+    toSelection->click();
+    s.settle();
+    s.shot(QStringLiteral("bar-crop-to-selection"));
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY(!toSelection->isEnabled());
+    QVERIFY2(near(box().left(), 120, 1.5) && near(box().width(), 100, 1.5),
+             qPrintable(QString::number(box().width())));
+    s.undo();
+    QCOMPARE(box(), placed);
+
+    // Ants brought back while Square Crop is already the tool: the bar's
+    // Crop to Selection lights up, and choosing Square Crop again crops too.
+    item(QStringLiteral("Square Crop"))->trigger();
+    canvas->setSelection({});
+    s.settle();
+    QVERIFY(s.clickMenu(QStringLiteral("edit.select.reselect")));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(bar(QStringLiteral("Crop to Selection"))->isEnabled());
+    item(QStringLiteral("Square Crop"))->trigger();
+    s.settle();
+    QVERIFY(!canvas->hasPixelSelection());
+    QVERIFY2(cropped(), qPrintable(QString::number(box().width())));
+    QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Crop to Selection"));
+    s.undo();
+    QCOMPARE(box(), placed);
 }
 
 #include "stories.moc"

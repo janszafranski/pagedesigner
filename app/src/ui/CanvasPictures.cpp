@@ -205,6 +205,50 @@ bool CanvasView::setCropAmount(Qt::Edge edge, double points)
         return false;
     const QSizeF natural = Doc::pictureNaturalSize(m_publication, *object);
     const QRectF frame(QPointF(0, 0), object->box.normalized().size());
+    if (m_cropMode == CropMode::Frame && !natural.isEmpty() && !frame.isEmpty()) {
+        // Cropping the frame, as the handles do: that edge of the frame moves
+        // and the pixels stay where they are. Panning instead does nothing to
+        // a picture that exactly fills its frame — the pan is clamped to it —
+        // which is the usual case and was "the crop does nothing" (JAN-1076).
+        const QRectF content = Pic::contentRect(frame, natural, object->picture);
+        const double current = cropAmount(edge);
+        // Not out past the picture into nothing, unless it is already there.
+        const double delta = qMax(points, qMin(0.0, current)) - current;
+        QRectF to = frame;
+        switch (edge) {
+        case Qt::LeftEdge:
+            to.setLeft(qMin(frame.left() + delta, frame.right() - 1));
+            break;
+        case Qt::RightEdge:
+            to.setRight(qMax(frame.right() - delta, frame.left() + 1));
+            break;
+        case Qt::TopEdge:
+            to.setTop(qMin(frame.top() + delta, frame.bottom() - 1));
+            break;
+        case Qt::BottomEdge:
+            to.setBottom(qMax(frame.bottom() - delta, frame.top() + 1));
+            break;
+        }
+        if (to == frame || !m_undo)
+            return false;
+        PageObject edited = *object;
+        // Placed by its middle, as cropToPixelSelection does, so a turned or
+        // flipped picture stays put on the page.
+        const QPointF middle = frameToPage(*object).map(to.center());
+        edited.box = QRectF(QPointF(0, 0), to.size());
+        edited.box.moveCenter(middle);
+        edited.picture = Pic::keepContent(QRectF(QPointF(0, 0), to.size()), natural,
+                                          object->picture, content.translated(-to.topLeft()));
+        if (!edited.clip.isEmpty())
+            edited.clip.translate(-to.topLeft());
+        m_undo->begin();
+        m_publication->updateObject(edited);
+        m_undo->commit(QStringLiteral("Crop Picture"),
+                       QStringLiteral("picture:Crop Picture:%1").arg(id));
+        m_cropNodes = edited.clip;
+        viewport()->update();
+        return true;
+    }
     return editPicture(
         [&frame, &natural, edge, points](Pic::Settings &settings) {
             settings.pan = Pic::panForCrop(frame, natural, settings, edge, points);

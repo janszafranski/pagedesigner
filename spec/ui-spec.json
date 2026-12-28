@@ -4675,6 +4675,25 @@
           "selectionOnly": false,
           "subSelectionOnly": false,
           "icons": []
+        },
+        {
+          "kind": "sep"
+        },
+        {
+          "kind": "control",
+          "n": 7,
+          "label": "Crop to Selection",
+          "type": "btn",
+          "count": 1,
+          "zone": "C",
+          "values": null,
+          "default": null,
+          "notes": "`tool-square-crop`; Arrange ▸ Crop to Selection, enabled while there are marching ants (JAN-1076)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "tool-square-crop"
+          ]
         }
       ]
     },
@@ -7988,7 +8007,7 @@
       "id": "square-crop",
       "iconPrefix": "crop",
       "extendsPrevious": false,
-      "intro": "`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection).",
+      "intro": "`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection). Chosen with no picture selected, the hint line says to click one; a control on this bar or §9.19's that cannot act on what is selected says why there instead of doing nothing (JAN-1076).",
       "controls": [
         {
           "kind": "control",
@@ -8044,7 +8063,7 @@
           "zone": "B2",
           "values": null,
           "default": "0",
-          "notes": "sel",
+          "notes": "sel, in Crop Frame moves that edge of the frame and keeps the pixels put, in Crop Content slides the picture — one that cannot change says why on the hint line (JAN-1076)",
           "selectionOnly": true,
           "subSelectionOnly": false,
           "icons": []
@@ -8113,6 +8132,22 @@
         {
           "kind": "control",
           "n": 9,
+          "label": "Crop to Selection",
+          "type": "btn",
+          "count": 1,
+          "zone": "C",
+          "values": null,
+          "default": null,
+          "notes": "`tool-square-crop`; Arrange ▸ Crop to Selection, enabled while there are marching ants — Select ▸ Reselect brings them back with this tool chosen (JAN-1076)",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "tool-square-crop"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 10,
           "label": "Remove Crop",
           "type": "btn",
           "count": 1,
@@ -8128,7 +8163,7 @@
         },
         {
           "kind": "control",
-          "n": 10,
+          "n": 11,
           "label": "Edit Wrap Outline",
           "type": "btn",
           "count": 1,
@@ -13901,7 +13936,7 @@
   "counts": {
     "menuItems": 315,
     "contextToolbars": 38,
-    "contextControls": 455,
+    "contextControls": 457,
     "toolsRailSlots": 19,
     "iconsNamed": 420
   }

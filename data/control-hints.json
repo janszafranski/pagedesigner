@@ -145,6 +145,7 @@
     "Crop Mode": "Whether dragging moves the window or the picture behind it",
     "Crop Right": "How much is hidden from the right",
     "Crop to Shape": "Cut the picture to the outline of a shape",
+    "Crop to Selection": "Crop the picture to the marching ants, without deleting any pixels",
     "Crop Top": "How much is hidden from the top",
     "Cross": "Draw a cross shape",
     "Cross Layers": "Let one selection pick up objects from more than one layer",

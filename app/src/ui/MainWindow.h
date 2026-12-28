@@ -347,6 +347,12 @@ private:
     bool wirePictureControl(const QString &rowId, const QString &label, QWidget *widget);
     /** The selected picture, or empty. What every picture command acts on. */
     QString pictureTarget() const;
+    /** Run one of the crop commands on the selected picture, and if it could
+     *  not act, say why on the hint line rather than doing nothing (JAN-1076).
+     *  `done` is the command; it returns false when there was nothing to do. */
+    void cropCommand(const std::function<bool()> &done, const QString &whyNot);
+    /** Remove Crop, from the Crop menu and all three bars that carry it. */
+    void removeCropCommand();
 
     // --- structured content (section F, `P7`; MainWindowContent.cpp) ------
     /** The whole Table menu, the Insert and Tools items that make a chart, a
