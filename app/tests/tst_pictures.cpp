@@ -94,6 +94,7 @@ private Q_SLOTS:
     void panIsClampedSoAFillingPictureCannotLeaveAGap();
     void cropAmountsAreWhatFallsOutsideTheFrame();
     void typingACropMovesThePicture();
+    void aNarrowerFrameCanKeepItsContent();
     void effectiveResolutionFollowsThePlacedSize();
 
     // --- filters and masks ---
@@ -1053,6 +1054,36 @@ void TestPictures::typingACropMovesThePicture()
     const QPointF before = settings.pan;
     settings.pan = panForCrop(frame, natural, settings, Qt::TopEdge, 80);
     QCOMPARE(settings.pan, before);
+}
+
+void TestPictures::aNarrowerFrameCanKeepItsContent()
+{
+    // Square Crop's Crop Frame (JAN-1049): a 400×200 picture filling a
+    // 200×100 frame, and the right edge brought in to 100. Left to the fit,
+    // the narrower frame re-fits and re-centres the picture; keepContent()
+    // pins it where it was.
+    const QSizeF natural(400, 200);
+    const QRectF before(0, 0, 200, 100);
+    const QRectF after(0, 0, 100, 100);
+    for (const Fit fit : {Fit::ScaleToMinimum, Fit::ScaleToMaximum, Fit::NoScale}) {
+        Settings settings;
+        settings.fit = fit;
+        settings.alignment = Qt::AlignCenter;
+        const QRectF content = contentRect(before, natural, settings);
+        const Settings kept = keepContent(after, natural, settings, content);
+        const QRectF now = contentRect(after, natural, kept);
+        QVERIFY2(qAbs(now.left() - content.left()) < 1e-6 && qAbs(now.top() - content.top()) < 1e-6
+                     && qAbs(now.width() - content.width()) < 1e-6
+                     && qAbs(now.height() - content.height()) < 1e-6,
+                 qPrintable(fitToken(fit)));
+    }
+
+    // The same for a frame that moved: the left edge brought in by 50, with
+    // the content given in the new frame's coordinates.
+    Settings settings;
+    const QRectF content = contentRect(before, natural, settings).translated(-50, 0);
+    const Settings kept = keepContent(QRectF(0, 0, 150, 100), natural, settings, content);
+    QCOMPARE(contentRect(QRectF(0, 0, 150, 100), natural, kept), content);
 }
 
 void TestPictures::effectiveResolutionFollowsThePlacedSize()

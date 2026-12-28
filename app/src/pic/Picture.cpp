@@ -339,4 +339,27 @@ QPointF clampPan(const QRectF &frame, const QSizeF &natural, const Settings &set
     return pan;
 }
 
+Settings keepContent(const QRectF &frame, const QSizeF &natural, const Settings &settings,
+                     const QRectF &content)
+{
+    Settings kept = settings;
+    if (natural.isEmpty() || frame.isEmpty() || content.isEmpty())
+        return kept;
+    // The fit works the size out from the frame, so a frame that changes size
+    // changes the content's size with it unless the zoom makes up the
+    // difference. Worked out at zoom 1 and then scaled, because the zoom
+    // multiplies whatever the fit gave.
+    kept.zoom = 1.0;
+    kept.pan = QPointF();
+    const QRectF unzoomed = placed(frame, natural, kept);
+    if (unzoomed.isEmpty())
+        return settings;
+    // The two ratios are the same for every fit but Stretch to Fit, whose
+    // aspect follows the frame and so cannot be kept by one zoom; the larger
+    // keeps the content covering what it covered.
+    kept.zoom = qMax(content.width() / unzoomed.width(), content.height() / unzoomed.height());
+    kept.pan = content.topLeft() - placed(frame, natural, kept).topLeft();
+    return kept;
+}
+
 } // namespace Pic
