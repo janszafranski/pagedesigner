@@ -361,6 +361,7 @@
   {"name": "act-substitutions", "category": "act", "label": "Substitutions", "hint": "The fonts this publication names that are not installed."},
   {"name": "act-swap-all", "category": "act", "label": "Swap All Instances", "hint": "Replace one typeface with another everywhere it is used."},
   {"name": "act-contiguous", "category": "act", "label": "Contiguous", "hint": "Fill only the region the click is in, not every matching colour."},
+  {"name": "act-anti-alias", "category": "act", "label": "Anti-alias", "hint": "Soften the edge of a fill, so it does not leave a stair-stepped ring."},
   {"name": "act-include-page", "category": "act", "label": "Include Page", "hint": "Align and distribute against the page edges, not the end objects."},
   {"name": "act-embed", "category": "act", "label": "Embed", "hint": "Store the picture inside the publication."},
   {"name": "act-extract", "category": "act", "label": "Extract", "hint": "Write the embedded picture back out to a file."},

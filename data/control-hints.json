@@ -37,6 +37,7 @@
     "Alignment ▸ Outside": "Draw the whole stroke outside the shape's outline",
     "Ambient": "How much light reaches the whole surface regardless of the lamps",
     "Angle": "Turn the selection by this many degrees",
+    "Anti-alias": "Blend the edge of a picture fill into what is beside it, so it is smooth, not stair-stepped",
     "Apply": "Attach the link you have described to the selection",
     "Apply To": "Whether the style sets paragraph formatting, character formatting, or both",
     "Apply to Fill": "Paint the selection's inside with this colour",

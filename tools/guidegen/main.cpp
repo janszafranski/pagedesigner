@@ -400,7 +400,11 @@ void theWindow(Guide &g)
         "a shape you clicked, the patch of a picture whose colour matches within the "
         "<b>Tolerance</b>, or on the empty page the page's background. With "
         "<b>Contiguous</b> off it takes every matching colour in what you clicked. "
-        "The colours, Tolerance and Contiguous are on the Fill bar. The <b>Menu</b> "
+        "With <b>Anti-alias</b> on, the edge of a picture fill blends into what is "
+        "beside it instead of leaving a stair-stepped ring. A click on a "
+        "transparent part of a selected picture fills all the transparency it "
+        "touches, whatever colour it hides. The colours, Tolerance, Contiguous and Anti-alias are on the Fill "
+        "bar. The <b>Menu</b> "
         "key still opens the menu."));
     g.prose(QStringLiteral(
         "The <b>Lasso</b> and <b>Rectangle Select</b>, on the Pointer's flyout, select "

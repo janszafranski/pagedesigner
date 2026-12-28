@@ -9021,7 +9021,7 @@
       "id": "fill",
       "iconPrefix": "fill",
       "extendsPrevious": false,
-      "intro": "`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click recolours what is under the pointer with the foreground colour, a right-click with the background colour (JAN-1029): the part of an object it is on — its fill, its line or the letter of text — a flood fill of a picture's pixels within the Tolerance, or, on bare page, the page's background (JAN-1046). A drag across an object sets a gradient.",
+      "intro": "`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click recolours what is under the pointer with the foreground colour, a right-click with the background colour (JAN-1029): the part of an object it is on — its fill, its line or the letter of text — a flood fill of a picture's pixels within the Tolerance, or, on bare page, the page's background (JAN-1046). A transparent pixel of a selected picture, or one with marching ants, is that picture's, and the fill takes every transparent pixel it touches whatever colour they hide; an unselected picture's transparency is the page under it (JAN-1058). A drag across an object sets a gradient.",
       "controls": [
         {
           "kind": "control",
@@ -9098,11 +9098,27 @@
           ]
         },
         {
+          "kind": "control",
+          "n": 6,
+          "label": "Anti-alias",
+          "type": "tgl",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "on",
+          "notes": "`act-anti-alias`; on blends the pixels just outside a picture fill partly, so its edge is smooth rather than stair-stepped (JAN-1058)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "act-anti-alias"
+          ]
+        },
+        {
           "kind": "sep"
         },
         {
           "kind": "control",
-          "n": 6,
+          "n": 7,
           "label": "Fill Type",
           "type": "drop",
           "count": 1,
@@ -9116,7 +9132,7 @@
         },
         {
           "kind": "control",
-          "n": 7,
+          "n": 8,
           "label": "Start Colour",
           "type": "swatch",
           "count": 1,
@@ -9130,7 +9146,7 @@
         },
         {
           "kind": "control",
-          "n": 8,
+          "n": 9,
           "label": "End Colour",
           "type": "swatch",
           "count": 1,
@@ -9144,7 +9160,7 @@
         },
         {
           "kind": "control",
-          "n": 9,
+          "n": 10,
           "label": "Key Colour",
           "type": "swatch",
           "count": 1,
@@ -9158,7 +9174,7 @@
         },
         {
           "kind": "control",
-          "n": 10,
+          "n": 11,
           "label": "Tint",
           "type": "slide",
           "count": 1,
@@ -9175,7 +9191,7 @@
         },
         {
           "kind": "control",
-          "n": 11,
+          "n": 12,
           "label": "Bitmap",
           "type": "gallery",
           "count": 1,
@@ -9189,7 +9205,7 @@
         },
         {
           "kind": "control",
-          "n": 12,
+          "n": 13,
           "label": "Scale",
           "type": "slide",
           "count": 1,
@@ -9203,7 +9219,7 @@
         },
         {
           "kind": "control",
-          "n": 13,
+          "n": 14,
           "label": "Rotation",
           "type": "spin",
           "count": 1,
@@ -9217,7 +9233,7 @@
         },
         {
           "kind": "control",
-          "n": 14,
+          "n": 15,
           "label": "Repeat",
           "type": "drop",
           "count": 1,
@@ -9234,7 +9250,7 @@
         },
         {
           "kind": "control",
-          "n": 15,
+          "n": 16,
           "label": "Add Stop",
           "type": "btn",
           "count": 1,
@@ -9250,7 +9266,7 @@
         },
         {
           "kind": "control",
-          "n": 16,
+          "n": 17,
           "label": "Delete Stop",
           "type": "btn",
           "count": 1,
@@ -9266,7 +9282,7 @@
         },
         {
           "kind": "control",
-          "n": 17,
+          "n": 18,
           "label": "Reverse Gradient",
           "type": "btn",
           "count": 1,
@@ -9282,7 +9298,7 @@
         },
         {
           "kind": "control",
-          "n": 18,
+          "n": 19,
           "label": "Reset Fill Path",
           "type": "btn",
           "count": 1,
@@ -9301,7 +9317,7 @@
         },
         {
           "kind": "control",
-          "n": 19,
+          "n": 20,
           "label": "Edit Fill",
           "type": "btn",
           "count": 1,
@@ -9317,7 +9333,7 @@
         },
         {
           "kind": "control",
-          "n": 20,
+          "n": 21,
           "label": "Swatches",
           "type": "btn",
           "count": 1,
@@ -13500,8 +13516,8 @@
   "counts": {
     "menuItems": 305,
     "contextToolbars": 35,
-    "contextControls": 438,
+    "contextControls": 439,
     "toolsRailSlots": 19,
-    "iconsNamed": 414
+    "iconsNamed": 415
   }
 }

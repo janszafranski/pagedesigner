@@ -362,6 +362,7 @@
   <file>act-substitutions.svg</file>
   <file>act-swap-all.svg</file>
   <file>act-contiguous.svg</file>
+  <file>act-anti-alias.svg</file>
   <file>act-include-page.svg</file>
   <file>act-embed.svg</file>
   <file>act-extract.svg</file>

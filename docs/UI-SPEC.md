@@ -1211,7 +1211,7 @@ appears under the Pointer when a curve node is selected, and to the right of
 
 ### 9.26 Fill
 
-`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click recolours what is under the pointer with the foreground colour, a right-click with the background colour (JAN-1029): the part of an object it is on — its fill, its line or the letter of text — a flood fill of a picture's pixels within the Tolerance, or, on bare page, the page's background (JAN-1046). A drag across an object sets a gradient.
+`Icons: fill`. On-canvas gradient handles plus the bar (x9. 103). A click recolours what is under the pointer with the foreground colour, a right-click with the background colour (JAN-1029): the part of an object it is on — its fill, its line or the letter of text — a flood fill of a picture's pixels within the Tolerance, or, on bare page, the page's background (JAN-1046). A transparent pixel of a selected picture, or one with marching ants, is that picture's, and the fill takes every transparent pixel it touches whatever colour they hide; an unselected picture's transparency is the page under it (JAN-1058). A drag across an object sets a gradient.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1220,25 +1220,26 @@ appears under the Pointer when a curve node is selected, and to the right of
 | 3 | Swap Colours | `btn` | A | | | `act-swap-all`, swaps the foreground and background colours |
 | 4 | Tolerance | `slide` | A | 0 … 100% | 25% | how far a click spreads into neighbouring colours, on a picture's pixels and on matching colours (JAN-1046) |
 | 5 | Contiguous | `tgl` | A | | on | `act-contiguous`; on fills only the connected region under the pointer, off every matching colour in what was clicked (JAN-1046) |
+| 6 | Anti-alias | `tgl` | A | | on | `act-anti-alias`; on blends the pixels just outside a picture fill partly, so its edge is smooth rather than stair-stepped (JAN-1058) |
 | | `sep` | `sep` | | | | |
-| 6 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
-| 7 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
-| 8 | End Colour | `swatch` | B | | — | sel, gradient types only |
-| 9 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
-| 10 | Tint | `slide` | B | −100 … 100% | 0 | sel |
+| 7 | Fill Type | `drop` | A | None, Solid, Linear, Radial, Conical, Ellipse, Square, Three Colour, Four Colour, Plasma, Bitmap | Solid | |
+| 8 | Start Colour | `swatch` | B | | — | sel; the popup ends in More Colours… (x9. 104) |
+| 9 | End Colour | `swatch` | B | | — | sel, gradient types only |
+| 10 | Key Colour | `swatch` | B | | — | sub, the selected gradient stop |
+| 11 | Tint | `slide` | B | −100 … 100% | 0 | sel |
 | | `sep` | `sep` | | | | |
-| 11 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
-| 12 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
-| 13 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
-| 14 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
+| 12 | Bitmap | `gallery` | B2 | the installed bitmap fills plus the user's pictures | — | Bitmap type only |
+| 13 | Scale | `slide` | B2 | 10 … 1000% | 100% | Bitmap type only |
+| 14 | Rotation | `spin` | B2 | −360 … 360 | 0 | sel |
+| 15 | Repeat | `drop` | B2 | None, Tile, Mirror, Pad | Tile | Bitmap type only |
 | | `sep` | `sep` | | | | |
-| 15 | Add Stop | `btn` | C | | | sub |
-| 16 | Delete Stop | `btn` | C | | | sub |
-| 17 | Reverse Gradient | `btn` | C | | | sel |
-| 18 | Reset Fill Path | `btn` | C | | | sel |
+| 16 | Add Stop | `btn` | C | | | sub |
+| 17 | Delete Stop | `btn` | C | | | sub |
+| 18 | Reverse Gradient | `btn` | C | | | sel |
+| 19 | Reset Fill Path | `btn` | C | | | sel |
 | | `sep` | `sep` | | | | |
-| 19 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
-| 20 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
+| 20 | Edit Fill | `btn` | D | | | sel, opens the gradient editor |
+| 21 | Swatches | `btn` | D | | | `panel-swatches`, shows the Swatches panel |
 
 ### 9.27 Transparency
 

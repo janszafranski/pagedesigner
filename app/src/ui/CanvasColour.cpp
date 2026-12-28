@@ -446,6 +446,23 @@ CanvasView::FillTarget CanvasView::fillTargetAt(const QPointF &page) const
             if (!inked(o)) {
                 if (inside())
                     return target;
+                // A transparent pixel of the picture being worked on is still
+                // that picture's, as an empty pixel of PhotoCraft's active
+                // layer takes its paint bucket (JAN-1058): selected, or with
+                // ants on it. Any other picture's transparency is a window
+                // onto what is under it, and the click goes through.
+                if (exact && o.type == Doc::ObjectType::Picture && !o.source.isEmpty()
+                    && (m_selection.contains(o.id) || m_pixelPicture == o.id)) {
+                    const PicturePixels pixels = picturePixels(o);
+                    const QPointF at = pixels.pageToPixel.map(page);
+                    if (!pixels.image.isNull() && pixels.visible.contains(page)
+                        && pixels.image.rect().contains(
+                            QPoint(int(std::floor(at.x())), int(std::floor(at.y()))))) {
+                        target.objectId = o.id;
+                        target.part = FillTarget::Part::Picture;
+                        return target;
+                    }
+                }
                 continue;
             }
 
@@ -676,7 +693,7 @@ bool CanvasView::fillPicture(const PageObject &object, const QPointF &page,
 
     const QColor paint = Ink::display(colour, m_publication->inkContext());
     if (Pic::floodFill(pixels.image, seed, paint, m_fillTolerance, m_fillContiguous,
-                       mask.isNull() ? nullptr : &mask)
+                       mask.isNull() ? nullptr : &mask, m_fillAntiAlias)
         == 0)
         return true;
     return replacePicture(object, pixels.image, QStringLiteral("Fill Picture"));

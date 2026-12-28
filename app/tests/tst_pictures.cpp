@@ -71,6 +71,8 @@ private Q_SLOTS:
     // --- the formats parity G names ---
     void everyNamedFormatIsInTheTable();
     void aFloodFillKeepsToItsRegionAndItsTolerance();
+    void aFloodFillOnTransparencyIgnoresTheColourItHides();
+    void anAntiAliasedFloodFillBlendsItsEdge();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -307,6 +309,114 @@ void TestPictures::aFloodFillKeepsToItsRegionAndItsTolerance()
     QVERIFY(Pic::coloursMatch(Qt::black, Qt::white, 100));
     QVERIFY(!Pic::coloursMatch(Qt::black, Qt::white, 90));
     QVERIFY(Pic::coloursMatch(QColor(10, 10, 10), QColor(10, 10, 10), 0));
+}
+
+void TestPictures::aFloodFillOnTransparencyIgnoresTheColourItHides()
+{
+    // JAN-1058, PhotoCraft's MatchRule::Bucket: a transparent pixel is
+    // nothing, whatever colour it keeps under alpha 0. A 30×10 picture,
+    // transparent throughout: columns 0-9 hide black, 10-19 hide red, then
+    // an opaque black wall at column 20 and transparency hiding blue past it.
+    QImage image(30, 10, QImage::Format_ARGB32);
+    for (int y = 0; y < 10; ++y)
+        for (int x = 0; x < 30; ++x)
+            image.setPixel(x, y, x < 10 ? qRgba(0, 0, 0, 0)
+                                 : x < 20 ? qRgba(255, 0, 0, 0)
+                                 : x == 20 ? qRgba(0, 0, 0, 255)
+                                           : qRgba(0, 0, 255, 0));
+    const QColor green(0, 200, 0);
+
+    // Tolerance 0, contiguous: every transparent pixel up to the wall, both
+    // hidden colours, and not the wall or what is behind it.
+    QImage a = image;
+    QCOMPARE(Pic::floodFill(a, QPoint(2, 5), green, 0, true), 20 * 10);
+    QCOMPARE(a.pixelColor(9, 5), green);
+    QCOMPARE(a.pixelColor(19, 5), green);
+    QCOMPARE(a.pixel(20, 5), qRgba(0, 0, 0, 255));
+    QCOMPARE(a.pixel(25, 5), qRgba(0, 0, 255, 0));
+
+    // Contiguous off: the transparency past the wall too.
+    QImage b = image;
+    QCOMPARE(Pic::floodFill(b, QPoint(2, 5), green, 0, false), 29 * 10);
+    QCOMPARE(b.pixelColor(25, 5), green);
+
+    // A visible seed still does not take transparency: the wall alone.
+    QImage c = image;
+    QCOMPARE(Pic::floodFill(c, QPoint(20, 5), green, 0, true), 10);
+    QCOMPARE(c.pixel(19, 5), qRgba(255, 0, 0, 0));
+
+    // And the rule a vector object's colours are matched by agrees.
+    QVERIFY(Pic::coloursMatch(QColor(255, 0, 0, 0), QColor(0, 0, 255, 0), 0));
+    QVERIFY(!Pic::coloursMatch(QColor(255, 0, 0, 0), QColor(255, 0, 0, 1), 0));
+}
+
+void TestPictures::anAntiAliasedFloodFillBlendsItsEdge()
+{
+    // JAN-1058, PhotoCraft's fringe_coverage: the region fills in full, and a
+    // pixel just outside it takes the paint at 1 − over/216, `over` being how
+    // many levels its largest channel is past the tolerance.
+    // One row: white, white, the 128 grey of an anti-aliased edge, black.
+    QImage row(4, 1, QImage::Format_ARGB32);
+    row.setPixel(0, 0, qRgb(255, 255, 255));
+    row.setPixel(1, 0, qRgb(255, 255, 255));
+    row.setPixel(2, 0, qRgb(128, 128, 128));
+    row.setPixel(3, 0, qRgb(0, 0, 0));
+    const QColor red(255, 0, 0);
+
+    QImage hard = row;
+    QCOMPARE(Pic::floodFill(hard, QPoint(0, 0), red, 0, true, nullptr, false), 2);
+    QCOMPARE(hard.pixel(2, 0), qRgb(128, 128, 128)); // the stair-step
+
+    QImage soft = row;
+    QCOMPARE(Pic::floodFill(soft, QPoint(0, 0), red, 0, true, nullptr, true), 3);
+    QCOMPARE(soft.pixel(1, 0), qRgb(255, 0, 0));
+    // k = 1 − 127/216 = 0.412: red over the grey at that coverage.
+    QCOMPARE(soft.pixel(2, 0), qRgb(180, 75, 75));
+    QCOMPARE(soft.pixel(3, 0), qRgb(0, 0, 0)); // past the fringe
+
+    // A black outline next to the fill is too far past the tolerance to
+    // take any, so a hard drawing keeps its line.
+    QImage line(3, 1, QImage::Format_ARGB32);
+    line.setPixel(0, 0, qRgb(255, 255, 255));
+    line.setPixel(1, 0, qRgb(0, 0, 0));
+    line.setPixel(2, 0, qRgb(255, 255, 255));
+    QCOMPARE(Pic::floodFill(line, QPoint(0, 0), red, 0, true, nullptr, true), 1);
+    QCOMPARE(line.pixel(1, 0), qRgb(0, 0, 0));
+
+    // A diagonal counts: the fringe is 8-connected though the flood is not.
+    QImage corner(2, 2, QImage::Format_ARGB32);
+    corner.fill(qRgb(0, 0, 0));
+    corner.setPixel(0, 0, qRgb(255, 255, 255));
+    corner.setPixel(1, 1, qRgb(200, 200, 200));
+    Pic::floodFill(corner, QPoint(0, 0), red, 0, true, nullptr, true);
+    QVERIFY(corner.pixel(1, 1) != qRgb(200, 200, 200));
+
+    // Clicked on transparency: each pixel touching the flood takes the paint
+    // at 1 − α, its own transparency (PhotoCraft's rim_ring). PhotoCraft's
+    // measured case: black at alpha 40 filled green is (0, 248, 0, 221).
+    // Opaque art beside the hole stays exactly as it was.
+    QImage hole(3, 1, QImage::Format_ARGB32);
+    hole.setPixel(0, 0, qRgba(0, 0, 0, 0));
+    hole.setPixel(1, 0, qRgba(0, 0, 0, 40));
+    hole.setPixel(2, 0, qRgba(0, 0, 0, 0));
+    QImage opaque = hole;
+    opaque.setPixel(1, 0, qRgb(0, 0, 255));
+    const QColor green(0, 255, 0);
+    Pic::floodFill(hole, QPoint(0, 0), green, 0, true, nullptr, true);
+    QCOMPARE(hole.pixel(0, 0), qRgb(0, 255, 0));
+    QCOMPARE(hole.pixel(1, 0), qRgba(0, 248, 0, 221));
+    QCOMPARE(Pic::floodFill(opaque, QPoint(0, 0), green, 0, true, nullptr, true), 1);
+    QCOMPARE(opaque.pixel(1, 0), qRgb(0, 0, 255));
+
+    // Inside marching ants the fringe keeps to them too: a fringe pixel the
+    // selection does not cover is not touched.
+    QImage masked = row;
+    QImage ants(4, 1, QImage::Format_Grayscale8);
+    ants.fill(0);
+    ants.scanLine(0)[0] = 255;
+    ants.scanLine(0)[1] = 255;
+    QCOMPARE(Pic::floodFill(masked, QPoint(0, 0), red, 0, true, &ants, true), 2);
+    QCOMPARE(masked.pixel(2, 0), qRgb(128, 128, 128));
 }
 
 void TestPictures::everyNamedFormatIsInTheTable()
