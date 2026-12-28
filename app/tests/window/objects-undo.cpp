@@ -132,6 +132,9 @@ void UndoCensusRow::theUndoCensusCoversEveryObjectOperation()
         "edit.select.within-group",     //      "
         "edit.select.next-object",      //      "
         "edit.select.previous-object",  //      "
+        "edit.select.grow",             // changes the pixel selection (JAN-1063)
+        "edit.select.similar",          //      "
+        "edit.select.reselect",         //      "
         "edit.copy",                   // puts the selection on the clipboard
     };
     // The commands this loop cannot drive, because it triggers an action and

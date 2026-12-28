@@ -12,6 +12,7 @@
 #include "pic/Picture.h"
 #include "pic/PictureLibrary.h"
 #include "pic/QrCode.h"
+#include "pic/SelectionMask.h"
 
 #include <tuple>
 
@@ -78,6 +79,13 @@ private Q_SLOTS:
     void anAntiAliasedFloodFillBlendsItsEdge();
     void theMagicWandSelectsAColourAsPhotoCraftsDoes();
     void theBrushPaintsPixelsAsPhotoCraftsDoes();
+    void selectionMasksCombineAsPhotoCraftsDo();
+    void expandGrowsTheSelectionByAnOctagon();
+    void contractShrinksItAndKeepsThePicturesEdge();
+    void featherBlursTheEdgeSymmetrically();
+    void borderIsABandEachSideOfTheEdge();
+    void smoothRemovesSpecksAndRoundsCorners();
+    void growAndSimilarTakeInMatchingColours();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -729,6 +737,218 @@ void TestPictures::everyNamedFormatIsInTheTable()
         QVERIFY2(jxr->how.contains(QStringLiteral("jxrlib")),
                  "a machine without it has to be told what to install");
     }
+}
+
+// --- the selection as a coverage mask (JAN-1063) --------------------------
+//
+// PhotoCraft's Select menu, ported in pic/SelectionMask.cpp. Each case is a
+// small mask whose answer can be worked out by hand.
+
+namespace {
+
+QImage maskOf(int w, int h, const QRect &selected = QRect(), uchar value = 255)
+{
+    QImage m(w, h, QImage::Format_Grayscale8);
+    m.fill(0);
+    for (int y = selected.top(); y <= selected.bottom(); ++y)
+        for (int x = selected.left(); x <= selected.right(); ++x)
+            m.scanLine(y)[x] = value;
+    return m;
+}
+
+int at(const QImage &m, int x, int y)
+{
+    return m.constScanLine(y)[x];
+}
+
+int countAbove(const QImage &m, int level = 0)
+{
+    int n = 0;
+    for (int y = 0; y < m.height(); ++y)
+        for (int x = 0; x < m.width(); ++x)
+            n += at(m, x, y) > level;
+    return n;
+}
+
+} // namespace
+
+void TestPictures::selectionMasksCombineAsPhotoCraftsDo()
+{
+    // `select.rect`: Add the larger, Subtract a·(1 − b), Intersect the smaller.
+    QImage old = maskOf(3, 1);
+    old.scanLine(0)[0] = 200;
+    old.scanLine(0)[1] = 255;
+    old.scanLine(0)[2] = 0;
+    QImage shape = maskOf(3, 1);
+    shape.scanLine(0)[0] = 128;
+    shape.scanLine(0)[1] = 64;
+    shape.scanLine(0)[2] = 90;
+    const QImage add = Pic::combineMasks(old, shape, Pic::MaskMode::Add);
+    QCOMPARE(at(add, 0, 0), 200);
+    QCOMPARE(at(add, 1, 0), 255);
+    QCOMPARE(at(add, 2, 0), 90);
+    const QImage sub = Pic::combineMasks(old, shape, Pic::MaskMode::Subtract);
+    QCOMPARE(at(sub, 0, 0), 100);  // 200 · 127/255 = 99.6
+    QCOMPARE(at(sub, 1, 0), 191);  // 255 · 191/255
+    QCOMPARE(at(sub, 2, 0), 0);
+    const QImage meet = Pic::combineMasks(old, shape, Pic::MaskMode::Intersect);
+    QCOMPARE(at(meet, 0, 0), 128);
+    QCOMPARE(at(meet, 1, 0), 64);
+    QCOMPARE(at(meet, 2, 0), 0);
+    // Nothing selected: Add is the shape, Subtract and Intersect nothing.
+    QCOMPARE(Pic::combineMasks(QImage(), shape, Pic::MaskMode::Add), shape);
+    QCOMPARE(countAbove(Pic::combineMasks(QImage(), shape, Pic::MaskMode::Subtract)), 0);
+    QCOMPARE(countAbove(Pic::combineMasks(QImage(), shape, Pic::MaskMode::Intersect)), 0);
+}
+
+void TestPictures::expandGrowsTheSelectionByAnOctagon()
+{
+    // `expand_octagon`: |dx| ≤ r, |dy| ≤ r, |dx| + |dy| ≤ r + ⌊r/2⌋ round
+    // each selected pixel. From one pixel, r = 2 is a 5 × 5 square without
+    // its corners, 21 pixels; r = 4 is 69: columns of 9, 9, 9, 7 and 5.
+    const QImage dot = maskOf(21, 21, QRect(10, 10, 1, 1));
+    const QImage two = Pic::expandMask(dot, 2);
+    QCOMPARE(countAbove(two), 21);
+    QCOMPARE(at(two, 8, 8), 0);
+    QCOMPARE(at(two, 8, 9), 255);
+    QCOMPARE(at(two, 10, 12), 255);
+    QCOMPARE(at(two, 10, 13), 0);
+    QCOMPARE(countAbove(Pic::expandMask(dot, 4)), 69);
+    // A soft pixel moves out as soft as it was.
+    const QImage soft = Pic::expandMask(maskOf(21, 21, QRect(10, 10, 1, 1), 100), 1);
+    QCOMPARE(countAbove(soft), 9);
+    QCOMPARE(at(soft, 9, 9), 100);
+    // At the picture's edge the octagon is cut off, not wrapped.
+    const QImage corner = Pic::expandMask(maskOf(10, 10, QRect(0, 0, 1, 1)), 2);
+    QCOMPARE(countAbove(corner), 8);  // the quarter of the octagon inside: 3 + 3 + 2
+}
+
+void TestPictures::contractShrinksItAndKeepsThePicturesEdge()
+{
+    // A 10 × 10 square, 5 … 14, in a 24 × 24 picture.
+    const QImage square = maskOf(24, 24, QRect(5, 5, 10, 10));
+    const QImage one = Pic::contractMask(square, 1);
+    QCOMPARE(Pic::maskBounds(one), QRect(6, 6, 8, 8));
+    QCOMPARE(countAbove(one), 64);
+    QCOMPARE(Pic::maskBounds(Pic::contractMask(square, 2)), QRect(7, 7, 6, 6));
+    QCOMPARE(countAbove(Pic::contractMask(square, 2)), 36);
+    // Too far and nothing is left.
+    QCOMPARE(countAbove(Pic::contractMask(square, 5)), 0);
+    // Pixels beyond the picture do not count: a band along the left edge
+    // shrinks from its other three sides only.
+    const QImage edge = Pic::contractMask(maskOf(24, 24, QRect(0, 5, 10, 10)), 1);
+    QCOMPARE(Pic::maskBounds(edge), QRect(0, 6, 9, 8));
+}
+
+void TestPictures::featherBlursTheEdgeSymmetrically()
+{
+    // A band, columns 20 … 39 of a 60-wide picture, the whole height. The
+    // middle row is far from the top and the bottom, so it sees only the
+    // band's two edges.
+    const QImage band = maskOf(60, 60, QRect(20, 0, 20, 60));
+    const QImage f = Pic::featherMask(band, 2.0);
+    const int y = 30;
+    // Either side of the edge the Gaussian is symmetric: the pixel inside
+    // and the one outside add to full.
+    QVERIFY2(qAbs(at(f, 19, y) + at(f, 20, y) - 255) <= 1,
+             qPrintable(QStringLiteral("%1 + %2").arg(at(f, 19, y)).arg(at(f, 20, y))));
+    QVERIFY(at(f, 20, y) > 128 && at(f, 19, y) < 128);
+    // Falling away from the edge, and cut at 3σ = 6 pixels.
+    QVERIFY(at(f, 18, y) < at(f, 19, y) && at(f, 17, y) < at(f, 18, y));
+    QCOMPARE(at(f, 30, y), 255);
+    QCOMPARE(at(f, 13, y), 0);
+    QCOMPARE(at(f, 46, y), 0);
+    // Nothing selected beyond the picture: the top row fades too.
+    QVERIFY(at(f, 30, 0) < 255);
+    // A wide feather (three box blurs past σ = 12) is still symmetric.
+    const QImage wide = Pic::featherMask(maskOf(200, 200, QRect(100, 0, 100, 200)), 15.0);
+    QVERIFY(qAbs(at(wide, 99, 100) + at(wide, 100, 100) - 255) <= 3);
+    QVERIFY(at(wide, 85, 100) > 0 && at(wide, 85, 100) < at(wide, 95, 100));
+    // Under 1 px it still softens, by PhotoCraft's fitted σ.
+    const QImage fine = Pic::featherMask(band, 0.5);
+    QVERIFY(at(fine, 20, y) < 255 && at(fine, 19, y) > 0);
+    QCOMPARE(at(fine, 22, y), 255);
+}
+
+void TestPictures::borderIsABandEachSideOfTheEdge()
+{
+    // `modify` with `Kind::Border`: a pixel D from the other side of the edge
+    // is selected 1 − (D − 1)/r. The square is 20 … 39; r = 4.
+    const QImage b = Pic::borderMask(maskOf(60, 60, QRect(20, 20, 20, 20)), 4);
+    const int y = 30;
+    QCOMPARE(at(b, 20, y), 255);  // the first pixel in
+    QCOMPARE(at(b, 19, y), 255);  // the first pixel out
+    QCOMPARE(at(b, 21, y), 191);  // 1 − 1/4
+    QCOMPARE(at(b, 23, y), 64);   // 1 − 3/4
+    QCOMPARE(at(b, 24, y), 0);
+    QCOMPARE(at(b, 16, y), 64);
+    QCOMPARE(at(b, 15, y), 0);
+    QCOMPARE(at(b, 30, y), 0);    // the middle is left out
+    // Everything selected: the picture's edge is the edge.
+    const QImage all = Pic::borderMask(maskOf(60, 60, QRect(0, 0, 60, 60)), 4);
+    QCOMPARE(at(all, 0, y), 255);
+    QCOMPARE(at(all, 3, y), 64);
+    QCOMPARE(at(all, 30, y), 0);
+    QCOMPARE(countAbove(Pic::borderMask(maskOf(10, 10), 4)), 0);
+}
+
+void TestPictures::smoothRemovesSpecksAndRoundsCorners()
+{
+    // A square, 20 … 39, with a one-pixel hole, and a speck away from it.
+    QImage m = maskOf(60, 60, QRect(20, 20, 20, 20));
+    m.scanLine(30)[30] = 0;
+    m.scanLine(5)[5] = 255;
+    const QImage s = Pic::smoothMask(m, 2);
+    QCOMPARE(at(s, 5, 5), 0);       // the speck has gone
+    QCOMPARE(at(s, 30, 30), 255);   // the hole has filled
+    QCOMPARE(at(s, 20, 30), 255);   // a straight edge stays where it was
+    QCOMPARE(at(s, 19, 30), 0);
+    QCOMPARE(at(s, 20, 20), 0);     // the corner is rounded: 9 of 25 selected
+    QCOMPARE(at(s, 21, 21), 255);   // 16 of 25
+    // A soft mask takes the median, so its levels stay as they were.
+    QImage soft = maskOf(30, 30, QRect(5, 5, 20, 20), 200);
+    soft.scanLine(15)[15] = 40;
+    const QImage ss = Pic::smoothMask(soft, 1);
+    QCOMPARE(at(ss, 15, 15), 200);
+    QCOMPARE(at(ss, 10, 10), 200);
+    QCOMPARE(at(ss, 5, 15), 200);   // 6 of 9 at 200
+    QCOMPARE(at(ss, 4, 15), 0);
+}
+
+void TestPictures::growAndSimilarTakeInMatchingColours()
+{
+    // Red on the left, blue on the right, a red island in the blue and a
+    // near-red stripe (within 32 levels) against the red.
+    QImage picture(40, 10, QImage::Format_ARGB32);
+    picture.fill(QColor(0, 0, 200));
+    for (int y = 0; y < 10; ++y) {
+        for (int x = 0; x < 20; ++x)
+            picture.setPixel(x, y, qRgb(200, 0, 0));
+        picture.setPixel(20, y, qRgb(220, 20, 0));  // near red
+        picture.setPixel(21, y, qRgb(150, 0, 0));   // 50 levels off: a wall
+        for (int x = 30; x < 34; ++x)
+            picture.setPixel(x, y, qRgb(200, 0, 0));
+    }
+    const QImage seed = maskOf(40, 10, QRect(2, 2, 3, 3));
+    const QImage grow = Pic::growMask(picture, seed, 32, true);
+    QCOMPARE(Pic::maskBounds(grow), QRect(0, 0, 21, 10));
+    QCOMPARE(countAbove(grow), 210);
+    QCOMPARE(at(grow, 31, 5), 0);  // the island is not joined to it
+    const QImage similar = Pic::growMask(picture, seed, 32, false);
+    QCOMPARE(at(similar, 31, 5), 255);
+    QCOMPARE(at(similar, 21, 5), 0);
+    QCOMPARE(at(similar, 25, 5), 0);
+    QCOMPARE(countAbove(similar), 210 + 40);
+    // Tolerance 0 takes only the very colour.
+    QCOMPARE(countAbove(Pic::growMask(picture, seed, 0, true)), 200);
+    // A transparent pixel selected takes the transparent pixels, whatever
+    // colour they hide; a partly selected one is not a colour to grow from.
+    QImage cut = picture;
+    cut.setPixel(35, 5, qRgba(9, 9, 9, 0));
+    cut.setPixel(36, 5, qRgba(90, 0, 0, 0));
+    const QImage clear = Pic::growMask(cut, maskOf(40, 10, QRect(35, 5, 1, 1)), 0, false);
+    QCOMPARE(countAbove(clear), 2);
+    QVERIFY(Pic::growMask(picture, maskOf(40, 10, QRect(2, 2, 3, 3), 100), 32, true).isNull());
 }
 
 void TestPictures::theFileFilterOnlyOffersWhatCanBeRead()

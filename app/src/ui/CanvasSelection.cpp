@@ -35,6 +35,7 @@
 #include "../doc/UndoStack.h"
 #include "../pic/ImageStore.h"
 #include "../pic/Picture.h"
+#include "../pic/SelectionMask.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -150,6 +151,48 @@ QPainterPath visibleInFrame(const Doc::Publication *publication, const PageObjec
     return path;
 }
 
+/** @a mask, a coverage mask, as an alpha mask QPainter composes with. */
+QImage alphaOf(const QImage &mask)
+{
+    QImage alpha = mask.copy();
+    alpha.reinterpretAsFormat(QImage::Format_Alpha8);
+    return alpha;
+}
+
+/** The pixels of @a image inside @a mask, transparent elsewhere. */
+QImage maskedPixels(const QImage &image, const QImage &mask)
+{
+    QImage piece = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter p(&piece);
+    p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    p.drawImage(0, 0, mask);
+    return piece;
+}
+
+/** @a mask moved by @a inPixels, a transform in its own pixels, resampled
+ *  unless @a exact. */
+QImage movedMask(const QImage &mask, const QTransform &inPixels, bool exact)
+{
+    QImage out(mask.size(), QImage::Format_Alpha8);
+    out.fill(0);
+    {
+        QPainter p(&out);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, !exact);
+        p.setTransform(inPixels);
+        p.drawImage(0, 0, alphaOf(mask));
+    }
+    out.reinterpretAsFormat(QImage::Format_Grayscale8);
+    return out;
+}
+
+/** Whether @a inPixels lands each pixel on one pixel: a whole-pixel move, a
+ *  flip, a quarter turn. */
+bool onTheGrid(const QTransform &inPixels)
+{
+    return inPixels.type() <= QTransform::TxRotate
+        && qFuzzyCompare(qAbs(inPixels.m11()) + qAbs(inPixels.m12()), 1.0);
+}
+
 } // namespace
 
 const char *CanvasView::pixelsMime()
@@ -242,13 +285,51 @@ QImage CanvasView::pixelMask(const PageObject &object, const PicturePixels &pixe
 {
     if (object.id != m_pixelPicture || pixels.image.isNull())
         return {};
+    // A coverage mask is the selection; one made for pixels the picture no
+    // longer has falls back to its outline.
+    if (m_pixelCoverage.size() == pixels.image.size())
+        return m_pixelCoverage;
+    return rasterise(pixelSelection(), pixels, m_pixelSmooth);
+}
+
+QImage CanvasView::rasterise(const QPainterPath &pageArea, const PicturePixels &pixels,
+                             bool smooth)
+{
     QImage mask(pixels.image.size(), QImage::Format_Grayscale8);
     mask.fill(0);
     QPainter p(&mask);
-    p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
+    p.setRenderHint(QPainter::Antialiasing, smooth);
     p.setTransform(pixels.pageToPixel);
-    p.fillPath(pixelSelection(), Qt::white);
+    p.fillPath(pageArea, Qt::white);
     return mask;
+}
+
+QImage CanvasView::pixelSelectionMask() const
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    return object ? pixelMask(*object, picturePixels(*object)) : QImage();
+}
+
+void CanvasView::eraseByMask(QImage &image, const QImage &mask)
+{
+    // Each pixel loses as much of its opacity as it is selected.
+    QPainter p(&image);
+    p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+    p.drawImage(0, 0, alphaOf(mask));
+}
+
+void CanvasView::setPixelCoverage(const PageObject &object, const PicturePixels &pixels,
+                                  const QImage &mask)
+{
+    const QTransform pixelToFrame =
+        pixels.pageToPixel.inverted() * frameToPage(object).inverted();
+    setPixelArea(object.id, pixelToFrame.map(Pic::maskOutline(mask)), false, mask);
+    // PhotoCraft's warning (`no_pixels_above_half`): a selection the ants
+    // cannot show is still there.
+    if (hasPixelSelection() && m_pixelArea.isEmpty())
+        Q_EMIT hint(QStringLiteral("No pixels are more than 50% selected, so the marching ants "
+                                   "do not show. Fill, Delete and Cut still work partly."));
 }
 
 // ----------------------------------------------------------------- state ---
@@ -261,11 +342,28 @@ QPainterPath CanvasView::pixelSelection() const
 }
 
 void CanvasView::selectPixels(const QString &pictureId, const QPainterPath &pageArea,
-                              SelectionMode mode, bool smooth)
+                              SelectionMode mode, bool smooth, double feather)
 {
     const PageObject *object = m_publication ? m_publication->object(pictureId) : nullptr;
     if (!object)
         return;
+    // A feathered area, or one combined with a soft selection, is combined
+    // as coverage (JAN-1063): PhotoCraft feathers the new shape on its own
+    // and then combines it (`select.rect`, `combine_band`).
+    const bool soft = pictureId == m_pixelPicture && !m_pixelCoverage.isNull();
+    if (feather > 0 || (soft && mode != SelectionMode::Replace)) {
+        const PicturePixels pixels = picturePixels(*object);
+        if (!pixels.image.isNull()) {
+            const QImage shape = Pic::combineMasks(
+                rasterise(pixels.visible, pixels, false),
+                Pic::featherMask(rasterise(pageArea, pixels, smooth), feather),
+                Pic::MaskMode::Intersect);
+            const QImage had = pictureId == m_pixelPicture ? pixelMask(*object, pixels) : QImage();
+            setPixelCoverage(*object, pixels,
+                             Pic::combineMasks(had, shape, Pic::MaskMode(int(mode))));
+            return;
+        }
+    }
     const QPainterPath local = frameToPage(*object).inverted().map(pageArea);
     // A different picture starts again whatever the mode: a selection is of
     // one picture's pixels.
@@ -293,15 +391,16 @@ void CanvasView::selectPixels(const QString &pictureId, const QPainterPath &page
 }
 
 void CanvasView::setPixelArea(const QString &pictureId, const QPainterPath &frameArea,
-                              bool smooth)
+                              bool smooth, const QImage &coverage)
 {
-    if (frameArea.isEmpty()) {
+    if (frameArea.isEmpty() && Pic::maskBounds(coverage).isEmpty()) {
         clearPixelSelection();
         return;
     }
     m_pixelSmooth = smooth;
     m_pixelPicture = pictureId;
     m_pixelArea = frameArea;
+    m_pixelCoverage = coverage;
     if (!m_antsTimer) {
         m_antsTimer = new QTimer(this);
         m_antsTimer->setInterval(150);
@@ -320,8 +419,12 @@ void CanvasView::clearPixelSelection()
 {
     if (!hasPixelSelection())
         return;
+    // Kept for Select ▸ Reselect, as PhotoCraft finds the last selection in
+    // its history (`select.reselect`).
+    m_lastPixels = {m_pixelPicture, m_pixelArea, m_pixelSmooth, m_pixelCoverage};
     m_pixelPicture.clear();
     m_pixelArea = QPainterPath();
+    m_pixelCoverage = QImage();
     m_pixelSmooth = false;
     if (m_antsTimer)
         m_antsTimer->stop();
@@ -345,6 +448,17 @@ void CanvasView::invertSelection()
         return;
     if (const PageObject *object =
             hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr) {
+        if (!m_pixelCoverage.isNull()) {
+            // Each pixel as unselected as it was selected.
+            const PicturePixels pixels = picturePixels(*object);
+            if (!pixels.image.isNull()) {
+                setPixelCoverage(*object, pixels,
+                                 Pic::combineMasks(rasterise(pixels.visible, pixels, false),
+                                                   pixelMask(*object, pixels),
+                                                   Pic::MaskMode::Subtract));
+                return;
+            }
+        }
         const QTransform toPage = frameToPage(*object);
         const QPainterPath rest =
             visibleInFrame(m_publication, *object).subtracted(m_pixelArea);
@@ -374,15 +488,19 @@ bool CanvasView::fillPixelSelection(const Ink::Colour &colour)
     PicturePixels pixels = picturePixels(*object);
     if (pixels.image.isNull())
         return false;
+    // Each pixel takes the colour by how much of it is selected — an
+    // anti-aliased or feathered edge blends (JAN-1063), as PhotoCraft's Fill
+    // does through its selection mask.
+    QImage paint(pixels.image.size(), QImage::Format_ARGB32_Premultiplied);
+    paint.fill(Ink::display(colour, m_publication->inkContext()));
+    {
+        QPainter p(&paint);
+        p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        p.drawImage(0, 0, alphaOf(pixelMask(*object, pixels)));
+    }
     {
         QPainter p(&pixels.image);
-        // An ellipse's edge is anti-aliased, as PhotoCraft's Elliptical
-        // Marquee is (algo `selection/marquee.rs`, `ellipse_surface`): the
-        // edge pixels take the colour by how much of them is inside.
-        p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
-        p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.setTransform(pixels.pageToPixel);
-        p.fillPath(pixelSelection(), Ink::display(colour, m_publication->inkContext()));
+        p.drawImage(0, 0, paint);
     }
     return replacePicture(*object, pixels.image, QStringLiteral("Fill Selection"));
 }
@@ -396,22 +514,16 @@ bool CanvasView::copyPixels(bool cut)
     PicturePixels pixels = picturePixels(*object);
     if (pixels.image.isNull())
         return false;
-    const QPainterPath inPixels = pixels.pageToPixel.map(pixelSelection());
-    const QRect crop = inPixels.boundingRect().toAlignedRect().intersected(pixels.image.rect());
+    const QImage mask = pixelMask(*object, pixels);
+    const QRect crop = Pic::maskBounds(mask);
     if (crop.isEmpty())
         return false;
 
-    // Only what is inside the ants; the rest of the box is transparent, so a
-    // lasso's loop pastes as the loop and not as its bounding rectangle.
-    QImage out(crop.size(), QImage::Format_ARGB32);
-    out.fill(Qt::transparent);
-    {
-        QPainter p(&out);
-        p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
-        p.translate(-crop.topLeft());
-        p.setClipPath(inPixels);
-        p.drawImage(0, 0, pixels.image);
-    }
+    // Only what is inside the ants, as much as it is selected; the rest of
+    // the box is transparent, so a lasso's loop pastes as the loop and not as
+    // its bounding rectangle.
+    const QImage out =
+        maskedPixels(pixels.image, alphaOf(mask)).copy(crop).convertToFormat(QImage::Format_ARGB32);
     // Where it came from on the page, so Paste puts it back in place, as a
     // paint program pastes onto the spot the pixels were copied from.
     const QRectF where = pixels.pageToPixel.inverted().mapRect(QRectF(crop));
@@ -427,14 +539,13 @@ bool CanvasView::copyPixels(bool cut)
                                    "page as a picture of their own."));
         return true;
     }
-    {
-        QPainter p(&pixels.image);
-        p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
-        p.setCompositionMode(QPainter::CompositionMode_Clear);
-        p.setTransform(pixels.pageToPixel);
-        p.fillPath(pixelSelection(), Qt::transparent);
-    }
-    return replacePicture(*object, pixels.image, QStringLiteral("Cut Pixels"));
+    eraseByMask(pixels.image, mask);
+    if (!replacePicture(*object, pixels.image, QStringLiteral("Cut Pixels")))
+        return false;
+    // Cut deselects, as PhotoCraft's does (`edit.cut`: `doc.selection =
+    // None`); Reselect brings the ants back.
+    clearPixelSelection();
+    return true;
 }
 
 // ------------------------------------------- moving and turning the ants ---
@@ -456,27 +567,6 @@ bool unit(double &v)
         return false;
     v = r;
     return true;
-}
-
-/** The selection @a pixelArea as an alpha mask of an image @a size big. */
-QImage alphaMask(const QSize &size, const QPainterPath &pixelArea, bool smooth)
-{
-    QImage mask(size, QImage::Format_ARGB32_Premultiplied);
-    mask.fill(Qt::transparent);
-    QPainter p(&mask);
-    p.setRenderHint(QPainter::Antialiasing, smooth);
-    p.fillPath(pixelArea, Qt::black);
-    return mask;
-}
-
-/** The pixels of @a image inside @a mask, transparent elsewhere. */
-QImage maskedPixels(const QImage &image, const QImage &mask)
-{
-    QImage piece = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    QPainter p(&piece);
-    p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-    p.drawImage(0, 0, mask);
-    return piece;
 }
 
 } // namespace
@@ -513,8 +603,7 @@ bool CanvasView::transformSelectedPixels(const QTransform &pageT, bool copy,
     if (exact.isIdentity())
         return false;
     const QTransform inPixels = pixels.pageToPixel.inverted() * exact * pixels.pageToPixel;
-    const QImage mask = alphaMask(pixels.image.size(), pixels.pageToPixel.map(pixelSelection()),
-                                  m_pixelSmooth);
+    const QImage mask = alphaOf(pixelMask(*object, pixels));
     const QImage piece = maskedPixels(pixels.image, mask);
     QImage out = pixels.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     {
@@ -526,19 +615,36 @@ bool CanvasView::transformSelectedPixels(const QTransform &pageT, bool copy,
             p.drawImage(0, 0, mask);
         }
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-        const bool square = inPixels.type() <= QTransform::TxRotate
-            && qFuzzyCompare(qAbs(inPixels.m11()) + qAbs(inPixels.m12()), 1.0);
-        p.setRenderHint(QPainter::SmoothPixmapTransform, !square);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, !onTheGrid(inPixels));
         p.setTransform(inPixels);
         p.drawImage(0, 0, piece);
     }
-    const QString id = object->id;
-    const QPainterPath ants = exact.map(pixelSelection());
-    const bool smooth = m_pixelSmooth;
     if (!replacePicture(*object, out.convertToFormat(QImage::Format_ARGB32), undoName))
         return false;
-    selectPixels(id, ants, SelectionMode::Replace, smooth);
+    moveAnts(exact);
     return true;
+}
+
+void CanvasView::moveAnts(const QTransform &pageT)
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    if (!object)
+        return;
+    if (!m_pixelCoverage.isNull()) {
+        // A soft selection moves as its coverage, so its edge stays as soft.
+        const PicturePixels pixels = picturePixels(*object);
+        if (pixels.image.size() == m_pixelCoverage.size()) {
+            const QTransform inPixels = pixels.pageToPixel.inverted() * pageT * pixels.pageToPixel;
+            setPixelCoverage(*object, pixels,
+                             Pic::combineMasks(rasterise(pixels.visible, pixels, false),
+                                               movedMask(m_pixelCoverage, inPixels,
+                                                         onTheGrid(inPixels)),
+                                               Pic::MaskMode::Intersect));
+            return;
+        }
+    }
+    selectPixels(object->id, pageT.map(pixelSelection()), SelectionMode::Replace, m_pixelSmooth);
 }
 
 QPointF CanvasView::pixelSelectionMiddle() const
@@ -603,11 +709,8 @@ bool CanvasView::antsPress(Qt::KeyboardModifiers mods, const QPointF &page)
         pixels.image.isNull() ? QTransform(0, 0, 0, 0, 0, 0) : pixels.pageToPixel;
     m_antsDragCopy = cut && (mods & Qt::AltModifier);
     m_antsDragMods = mods;
-    m_antsDragPiece = cut ? maskedPixels(pixels.image,
-                                         alphaMask(pixels.image.size(),
-                                                   pixels.pageToPixel.map(pixelSelection()),
-                                                   m_pixelSmooth))
-                          : QImage();
+    m_antsDragPiece =
+        cut ? maskedPixels(pixels.image, alphaOf(pixelMask(*object, pixels))) : QImage();
     m_dragMoved = false;
     setViewportCursor(QStringLiteral("move"));
     return true;
@@ -631,6 +734,90 @@ bool CanvasView::cancelAntsDrag()
     viewport()->update();
     applyCursor();
     return true;
+}
+
+// --------------------------------------- Modify, Grow, Similar, Reselect ---
+//
+// JAN-1063. Edit ▸ Modify Selection and Edit ▸ Select ▸ Grow, Similar and
+// Reselect, PhotoCraft's Select menu (MIT; docs/THIRD-PARTY.md). The work is
+// Pic::SelectionMask's; here it is applied to the picture's own pixels and
+// kept to what of the picture its frame shows.
+
+// Ported from PhotoCraft, `crates/engine-core/src/cmd/selection_cmds.rs`,
+// `modify` (MIT).
+bool CanvasView::modifyPixelSelection(SelectionModify op, double radius)
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    const PicturePixels pixels = object ? picturePixels(*object) : PicturePixels();
+    if (pixels.image.isNull())
+        return false;
+    const QImage mask = pixelMask(*object, pixels);
+    const int whole = qMax(1, qRound(radius));
+    QImage out;
+    switch (op) {
+    case SelectionModify::Expand:
+        out = Pic::expandMask(mask, whole);
+        break;
+    case SelectionModify::Contract:
+        out = Pic::contractMask(mask, whole);
+        break;
+    case SelectionModify::Feather:
+        out = Pic::featherMask(mask, radius);
+        break;
+    case SelectionModify::Border:
+        out = Pic::borderMask(mask, whole);
+        break;
+    case SelectionModify::Smooth:
+        out = Pic::smoothMask(mask, whole);
+        break;
+    }
+    setPixelCoverage(*object, pixels,
+                     Pic::combineMasks(rasterise(pixels.visible, pixels, false), out,
+                                       Pic::MaskMode::Intersect));
+    if (!hasPixelSelection())
+        Q_EMIT hint(QStringLiteral("No pixels are selected."));
+    return true;
+}
+
+// Ported from PhotoCraft, `crates/engine-core/src/cmd/selection_cmds.rs`,
+// `grow_similar` (MIT). The tolerance is the Magic Wand's, 32 unless changed.
+bool CanvasView::growPixelSelection(bool contiguous)
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    const PicturePixels pixels = object ? picturePixels(*object) : PicturePixels();
+    if (pixels.image.isNull())
+        return false;
+    const QImage grown =
+        Pic::growMask(pixels.image, pixelMask(*object, pixels), m_wandTolerance, contiguous);
+    if (grown.isNull()) {
+        Q_EMIT hint(QStringLiteral("No pixel is at least half selected, so there is no colour "
+                                   "to grow from."));
+        return false;
+    }
+    setPixelCoverage(*object, pixels,
+                     Pic::combineMasks(rasterise(pixels.visible, pixels, false), grown,
+                                       Pic::MaskMode::Intersect));
+    return true;
+}
+
+bool CanvasView::canReselectPixels() const
+{
+    return !hasPixelSelection() && m_publication && !m_lastPixels.picture.isEmpty()
+        && m_publication->object(m_lastPixels.picture);
+}
+
+// Ported from PhotoCraft, `crates/engine-core/src/cmd/extra_cmds.rs`,
+// `select.reselect` and `reselect_target` (MIT): only with nothing selected,
+// and only while the picture is there.
+bool CanvasView::reselectPixels()
+{
+    if (!canReselectPixels())
+        return false;
+    const LastPixels last = m_lastPixels;
+    setPixelArea(last.picture, last.area, last.smooth, last.coverage);
+    return hasPixelSelection();
 }
 
 // ---------------------------------------------------------- the gestures ---
@@ -833,8 +1020,7 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
                                     m_antsDragCopy ? QStringLiteral("Duplicate Pixels")
                                                    : QStringLiteral("Move Pixels"));
         } else {
-            selectPixels(m_pixelPicture, move.map(pixelSelection()), SelectionMode::Replace,
-                         m_pixelSmooth);
+            moveAnts(move);
         }
         return true;
     }
@@ -895,7 +1081,11 @@ void CanvasView::commitSelectionArea(const QPainterPath &area, QString picture,
         // `crates/ui-egui/src/canvas/tools/selection.rs`, `run_commit` (MIT).
         if (box && mode == SelectionMode::Subtract && picture != m_pixelPicture)
             mode = SelectionMode::Replace;
-        selectPixels(picture, area, mode, ellipse);
+        // Anti-alias smooths a loop's and an ellipse's edge; a box's edges
+        // are straight (PhotoCraft's `select.rect` anti-aliases only the
+        // ellipse). Feather softens the new area before it combines.
+        selectPixels(picture, area, mode, m_selectAntiAlias && (ellipse || !box),
+                     m_selectFeather);
         if (hasPixelSelection())
             Q_EMIT hint(QStringLiteral("Selected. Fill, Delete, Cut, Copy and the colour panels "
                                        "now work inside the marching ants. Esc deselects."));

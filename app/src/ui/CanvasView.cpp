@@ -116,6 +116,7 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
     m_selection.clear();
     m_guideSelection.clear();
     clearPixelSelection();
+    m_lastPixels = {};
     m_polygon.clear();
     invalidateLayout();
     endTextEdit();
@@ -1118,14 +1119,9 @@ void CanvasView::deleteSelection()
         PicturePixels pixels = picturePixels(*object);
         if (pixels.image.isNull())
             return;
-        {
-            QPainter p(&pixels.image);
-            // An ellipse's edge clears by how much of each pixel is inside.
-            p.setRenderHint(QPainter::Antialiasing, pixelSelectionIsSmooth());
-            p.setCompositionMode(QPainter::CompositionMode_Clear);
-            p.setTransform(pixels.pageToPixel);
-            p.fillPath(pixelSelection(), Qt::transparent);
-        }
+        // Each pixel clears by how much of it is selected: an anti-aliased
+        // or feathered edge fades (JAN-1063).
+        eraseByMask(pixels.image, pixelMask(*object, pixels));
         replacePicture(*object, pixels.image, QStringLiteral("Delete Pixels"));
         return;
     }
