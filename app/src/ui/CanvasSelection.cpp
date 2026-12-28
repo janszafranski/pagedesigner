@@ -174,7 +174,17 @@ CanvasView::PicturePixels CanvasView::picturePixels(const PageObject &object) co
     const Pic::Bits bits = Doc::pictureBits(m_publication, object);
     if (bits.image.isNull())
         return out;
-    const QImage &image = bits.image;
+    if (!pictureToPixel(object, bits.image.size(), &out.pageToPixel))
+        return out;
+    out.image = bits.image.convertToFormat(QImage::Format_ARGB32);
+    out.visible = frameToPage(object).map(visibleInFrame(m_publication, object));
+    return out;
+}
+
+bool CanvasView::pictureToPixel(const PageObject &object, const QSize &imageSize,
+                                QTransform *pageToPixel) const
+{
+    const QSizeF image = imageSize;
 
     // Page → frame → where the picture is drawn in the frame → its pixels,
     // the renderer's own chain (Render.cpp, the Picture case) run backwards.
@@ -183,25 +193,23 @@ CanvasView::PicturePixels CanvasView::picturePixels(const PageObject &object) co
     const QRectF content =
         Pic::contentRect(QRectF(QPointF(0, 0), box.size()), natural, object.picture);
     if (content.isEmpty())
-        return out;
+        return false;
     // Straightening turns the picture inside a bigger, turned image
     // (Pic::Store::processed); the point is turned back the other way.
-    QSizeF drawn = image.size();
+    QSizeF drawn = image;
     QTransform turn;
     if (!qFuzzyIsNull(object.picture.straighten)) {
         turn.rotate(object.picture.straighten);
         drawn = turn.mapRect(QRectF(QPointF(0, 0), drawn)).size();
     }
-    out.pageToPixel = frameToPage(object).inverted()
+    *pageToPixel = frameToPage(object).inverted()
         * QTransform::fromTranslate(-content.left(), -content.top())
         * QTransform::fromScale(drawn.width() / content.width(),
                                 drawn.height() / content.height())
         * QTransform::fromTranslate(-drawn.width() / 2.0, -drawn.height() / 2.0)
         * turn.inverted()
         * QTransform::fromTranslate(image.width() / 2.0, image.height() / 2.0);
-    out.image = image.convertToFormat(QImage::Format_ARGB32);
-    out.visible = frameToPage(object).map(visibleInFrame(m_publication, object));
-    return out;
+    return true;
 }
 
 bool CanvasView::replacePicture(const PageObject &object, const QImage &image,

@@ -777,7 +777,11 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
     const bool transparencyBar = rowId == QLatin1String("transparency");
     const bool shadowBar = rowId == QLatin1String("shadow");
     const bool instantBar = rowId == QLatin1String("instant-3d");
-    if (!fillBar && !transparencyBar && !shadowBar && !instantBar)
+    // §9.37: the Brush paints in the Fill tool's foreground colour, and its
+    // bar shows the same swatch (JAN-1064). Its other controls are its own.
+    const bool brushBar = rowId == QLatin1String("brush")
+        && label == QLatin1String("Foreground Colour");
+    if (!fillBar && !transparencyBar && !shadowBar && !instantBar && !brushBar)
         return false;
 
     auto *button = qobject_cast<QToolButton *>(widget);
@@ -844,7 +848,7 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
     };
 
     // --- §9.26 Fill ---
-    if (fillBar) {
+    if (fillBar || brushBar) {
         // The Fill tool's two colours (JAN-1029): what a click and a
         // right-click fill with. They need no selection — they are the tool's,
         // and are chosen before the click that uses them.

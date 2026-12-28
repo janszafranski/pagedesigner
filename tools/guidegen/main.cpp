@@ -437,6 +437,18 @@ void theWindow(Guide &g)
         "pixel. Shift adds, Alt or Ctrl takes away, and both together keep the overlap. "
         "A click on a transparent part selects the transparency."));
     g.prose(QStringLiteral(
+        "The <b>Brush</b>, on the Pencil's flyout, paints a picture's own pixels in the "
+        "Fill tool's foreground colour: drag on a picture and the paint goes on, and one "
+        "Undo takes the whole stroke back. <b>Brush Size</b> is in the picture's pixels, "
+        "<b>Hardness</b> is how much of the tip is solid before its edge fades, and "
+        "<b>Brush Opacity</b> is the most one stroke covers. <b>Pixel</b> paints hard "
+        "whole pixels, as a pencil does. The ring round the pointer is the tip; "
+        "<b>[</b> and <b>]</b> make it smaller and bigger, and with Shift softer and "
+        "harder. Shift-click draws a straight line on from where the last stroke ended, "
+        "and Shift-drag keeps the stroke level or upright. With marching ants on the "
+        "picture the paint stays inside them. The Pencil itself still draws lines on "
+        "the page."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

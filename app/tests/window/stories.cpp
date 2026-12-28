@@ -1,6 +1,7 @@
 #include "WindowTest.h"
 
 #include <QClipboard>
+#include <cmath>
 #include <QLineEdit>
 #include <QPointer>
 #include <QSharedPointer>
@@ -377,9 +378,10 @@ private Q_SLOTS:
     void fillOnAPictureHasASmoothEdgeAndFillsTransparency();
     void marqueeKeysSquareCentreMoveAndEllipse();
     void magicWandSelectsAColourInAPicture();
+    void brushPaintsAPicturesPixels();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 41);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 42);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -2073,4 +2075,195 @@ void JanStoriesRow::marqueeKeysSquareCentreMoveAndEllipse()
     drag(QPointF(60, 60), QPointF(240, 220), Qt::NoModifier);
     QVERIFY(!canvas->hasPixelSelection());
     QCOMPARE(canvas->selection(), QStringList{box});
+}
+
+void JanStoriesRow::brushPaintsAPicturesPixels()
+{
+    // Story (JAN-1064): "I pick the Brush from the Pencil's flyout and paint
+    // on a photograph. The ring round the pointer is the size of the brush;
+    // [ and ] make it smaller and bigger. A drag paints in my colour, and one
+    // Undo takes the whole stroke back. Shift-click draws a straight line on
+    // from where I stopped and Shift-drag keeps it level. With marching ants
+    // the paint stays inside them. Pixel paints hard whole pixels. On the bare
+    // page it tells me to pick a picture." PhotoCraft's Brush and Pencil
+    // (paint_tool.rs begin, stroke_constraint.rs constrain, brush_cursor.rs
+    // build, brush_key_cmds.rs size_step, crates/paint).
+    StoryWindow s(QStringLiteral("brush"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // 200 × 100 white pixels at one point each, at (50, 50) on the page.
+    QImage drawn(200, 100, QImage::Format_ARGB32);
+    drawn.fill(Qt::white);
+    const QString path = m_dir.filePath(QStringLiteral("brush.png"));
+    QVERIFY(drawn.save(path));
+    const QString id = scene.picture(path, QRectF(50, 50, 200, 100));
+    QVERIFY(!id.isEmpty());
+    s.settle();
+    CanvasView *canvas = s.canvas();
+    QWidget *vp = canvas->viewport();
+    const auto pixelAt = [&](const QPointF &page) {
+        const PageObject *o = s.pub()->object(id);
+        const QPointF local = page - o->box.topLeft();
+        return Doc::pictureBits(s.pub(), *o).image.pixelColor(
+            QPoint(int(std::floor(local.x())), int(std::floor(local.y()))));
+    };
+    const QColor white(Qt::white);
+    const auto spin = [&](const char *label) {
+        return s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:") + QLatin1String(label));
+    };
+
+    // On the Pencil's flyout, with PhotoCraft's defaults on its bar: 20 px,
+    // hardness and opacity 100%, Pixel off, and the Fill tool's colour.
+    chooseTool(&s.w, QStringLiteral("brush"));
+    QCOMPARE(s.w.activeTool(), QStringLiteral("brush"));
+    auto *pixel = s.w.findChild<QToolButton *>(QStringLiteral("context:Pixel"));
+    QVERIFY(spin("Brush Size") && spin("Hardness") && spin("Brush Opacity") && pixel);
+    auto *swatch = s.w.findChild<QToolButton *>(QStringLiteral("context:Foreground Colour"));
+    QVERIFY(swatch && swatch->isEnabled() && !swatch->icon().isNull());
+    QCOMPARE(spin("Brush Size")->value(), 20.0);
+    QCOMPARE(spin("Hardness")->value(), 100.0);
+    QCOMPARE(spin("Brush Opacity")->value(), 100.0);
+    QVERIFY(!pixel->isChecked());
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(220, 30, 30)));
+    const QColor paint = Ink::display(canvas->fillForeground(), s.pub()->inkContext());
+
+    // The ring: the pointer over the picture with no button down carries a
+    // circle the size of the tip (`brush_cursor.rs`: a hard 20 px tip's ring
+    // is at 0.98 of its radius).
+    const QPointF hover(150, 120);
+    QTest::mouseMove(vp, s.at(hover));
+    s.settle();
+    {
+        const QImage screen = vp->grab().toImage();
+        const double r = 9.8 * canvas->scale();
+        const QPoint c = s.at(hover);
+        int darkest = 255;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                darkest = qMin(darkest, qGray(screen.pixel(c.x() + qRound(r) + dx, c.y() + dy)));
+        QVERIFY2(darkest < 160, qPrintable(QString::number(darkest)));
+        QCOMPARE(qGray(screen.pixel(c)), 255);
+        QCOMPARE(qGray(screen.pixel(c.x() + qRound(r * 2), c.y())), 255);
+    }
+    s.shot(QStringLiteral("ring"));
+
+    // A drag paints, and one Undo takes the whole stroke back.
+    const int before = s.w.undoStack()->count();
+    s.drag(QPointF(70.5, 80.5), QPointF(200.5, 80.5), 12);
+    s.shot(QStringLiteral("stroke"));
+    QCOMPARE(s.w.undoStack()->count(), before + 1);
+    QCOMPARE(pixelAt(QPointF(70.5, 80.5)), paint);
+    QCOMPARE(pixelAt(QPointF(135.5, 80.5)), paint);
+    QCOMPARE(pixelAt(QPointF(200.5, 80.5)), paint);
+    QCOMPARE(pixelAt(QPointF(135.5, 88.5)), paint);
+    QCOMPARE(pixelAt(QPointF(135.5, 96.5)), white);
+    s.undo();
+    QCOMPARE(pixelAt(QPointF(70.5, 80.5)), white);
+    QCOMPARE(pixelAt(QPointF(200.5, 80.5)), white);
+    s.redo();
+    QCOMPARE(pixelAt(QPointF(135.5, 80.5)), paint);
+
+    // Shift-click: a straight line on from where that stroke ended.
+    s.click(QPointF(200.5, 135.5), Qt::ShiftModifier);
+    s.shot(QStringLiteral("shift-click"));
+    QCOMPARE(pixelAt(QPointF(200.5, 108.5)), paint);
+    QCOMPARE(pixelAt(QPointF(220.5, 108.5)), white);
+    s.undo();
+    QCOMPARE(pixelAt(QPointF(200.5, 108.5)), white);
+
+    // Shift-drag: once the pointer has gone 3 screen pixels the stroke holds
+    // the axis it went along, level here, however the hand wanders.
+    {
+        const auto move = [&](const QPointF &page, Qt::KeyboardModifiers mods) {
+            const QPointF v = s.at(page);
+            QMouseEvent e(QEvent::MouseMove, v, vp->mapToGlobal(v), Qt::NoButton, Qt::LeftButton,
+                          mods);
+            QApplication::sendEvent(vp, &e);
+        };
+        QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, s.at(QPointF(70.5, 120.5)));
+        move(QPointF(110.5, 128.5), Qt::ShiftModifier);
+        move(QPointF(190.5, 140.5), Qt::ShiftModifier);
+        QTest::mouseRelease(vp, Qt::LeftButton, Qt::ShiftModifier, s.at(QPointF(190.5, 140.5)));
+        s.settle();
+    }
+    s.shot(QStringLiteral("shift-drag"));
+    QCOMPARE(pixelAt(QPointF(190.5, 120.5)), paint);
+    QCOMPARE(pixelAt(QPointF(190.5, 140.5)), white);
+    s.undo();
+
+    // [ and ] step the size, the bar following; with Shift, the hardness.
+    s.keys(QKeySequence(Qt::Key_BracketRight));
+    QCOMPARE(canvas->brushSize(), 25.0);
+    s.settle();
+    QCOMPARE(spin("Brush Size")->value(), 25.0);
+    s.keys(QKeySequence(Qt::Key_BracketLeft));
+    s.keys(QKeySequence(Qt::Key_BracketLeft));
+    QCOMPARE(canvas->brushSize(), 15.0);
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_BracketLeft));
+    QCOMPARE(canvas->brushHardness(), 0.75);
+    s.settle();
+    QCOMPARE(spin("Hardness")->value(), 75.0);
+    spin("Hardness")->setValue(100);
+    spin("Brush Size")->setValue(20);
+    QCOMPARE(canvas->brushHardness(), 1.0);
+    QCOMPARE(canvas->brushSize(), 20.0);
+
+    // With marching ants on the left half the paint stays inside them, and a
+    // stroke wholly outside them paints nothing and says so.
+    QPainterPath left;
+    left.addRect(QRectF(50, 50, 100, 100));
+    canvas->selectPixels(id, left, CanvasView::SelectionMode::Replace);
+    QVERIFY(canvas->hasPixelSelection());
+    s.drag(QPointF(70.5, 125.5), QPointF(200.5, 125.5), 12);
+    s.shot(QStringLiteral("ants"));
+    QCOMPARE(pixelAt(QPointF(120.5, 125.5)), paint);
+    QCOMPARE(pixelAt(QPointF(149.5, 125.5)), paint);
+    QCOMPARE(pixelAt(QPointF(150.5, 125.5)), white);
+    QCOMPARE(pixelAt(QPointF(190.5, 125.5)), white);
+    QVERIFY(canvas->hasPixelSelection());
+    s.undo();
+    {
+        QSignalSpy hints(canvas, &CanvasView::hint);
+        const int was = s.w.undoStack()->count();
+        s.drag(QPointF(175.5, 130.5), QPointF(230.5, 130.5), 6);
+        QCOMPARE(s.w.undoStack()->count(), was);
+        QCOMPARE(pixelAt(QPointF(200.5, 130.5)), white);
+        QVERIFY(!hints.isEmpty());
+        QVERIFY(hints.last().at(0).toString().startsWith(QStringLiteral("That is outside the selection")));
+    }
+    canvas->clearPixelSelection();
+
+    // Pixel: whole, hard pixels on the grid. A 1 px click is the one pixel
+    // under the pointer, in full, and none of its neighbours.
+    pixel->click();
+    QVERIFY(canvas->brushPixel());
+    spin("Brush Size")->setValue(1);
+    s.click(QPointF(60.3, 60.7));
+    s.shot(QStringLiteral("pixel"));
+    QCOMPARE(pixelAt(QPointF(60.5, 60.5)), paint);
+    QCOMPARE(pixelAt(QPointF(61.5, 60.5)), white);
+    QCOMPARE(pixelAt(QPointF(60.5, 61.5)), white);
+    QCOMPARE(pixelAt(QPointF(59.5, 59.5)), white);
+    s.undo();
+    pixel->click();
+    QVERIFY(!canvas->brushPixel());
+
+    // On bare page it paints nothing, adds nothing and says to pick a picture.
+    {
+        QSignalSpy hints(canvas, &CanvasView::hint);
+        const int objects = s.pub()->objects().size();
+        const int was = s.w.undoStack()->count();
+        s.drag(QPointF(300.5, 300.5), QPointF(350.5, 320.5), 6);
+        QCOMPARE(s.pub()->objects().size(), objects);
+        QCOMPARE(s.w.undoStack()->count(), was);
+        QVERIFY(!hints.isEmpty());
+        QVERIFY(hints.last().at(0).toString().startsWith(QStringLiteral("Pick a picture")));
+    }
+
+    // The Pencil still draws a vector line object, not pixels.
+    chooseTool(&s.w, QStringLiteral("pencil"));
+    const int objects = s.pub()->objects().size();
+    s.stroke({QPointF(300, 300), QPointF(330, 310), QPointF(360, 330), QPointF(390, 360)});
+    QCOMPARE(s.pub()->objects().size(), objects + 1);
+    QCOMPARE(pixelAt(QPointF(70.5, 80.5)), paint);
 }

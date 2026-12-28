@@ -883,6 +883,8 @@ void CanvasView::setTool(const QString &id)
     finishCurve(true);
     m_tool = id;
     m_drag = Drag::None;
+    m_brushStroke.reset();
+    m_brushBefore = QImage();
     m_stroke.clear();
     m_lasso.clear();
     m_polygon.clear();
@@ -2877,6 +2879,11 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     }
+    // [ and ] size the Brush, with Shift its hardness (JAN-1064).
+    if (brushKey(event)) {
+        event->accept();
+        return;
+    }
 
     // With a caret in a story, the keyboard belongs to the text — except for
     // Escape, which leaves it, and for the chords the editor declines so that
@@ -3066,6 +3073,11 @@ void CanvasView::keyReleaseEvent(QKeyEvent *event)
 
 void CanvasView::leaveEvent(QEvent *event)
 {
+    // The Brush's ring goes with the pointer.
+    if (m_brushHover && m_drag != Drag::Brush) {
+        m_brushHover.reset();
+        viewport()->update();
+    }
     Q_EMIT pointerLeft();
     QAbstractScrollArea::leaveEvent(event);
 }
@@ -3359,6 +3371,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     paintSelection(p);
     paintWrapOutline(p);
     paintTools(p);
+    paintBrush(p);
     paintPixelSelection(p);
     paintPictureTools(p);
     paintColourTools(p);

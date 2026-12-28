@@ -3456,6 +3456,11 @@
           "label": "Straight Line",
           "id": "straight-line",
           "icon": "tool-straight-line"
+        },
+        {
+          "label": "Brush",
+          "id": "brush",
+          "icon": "tool-brush"
         }
       ],
       "key": "N"
@@ -10905,7 +10910,7 @@
       "id": "magic-wand",
       "iconPrefix": "sel",
       "extendsPrevious": false,
-      "intro": "`Icons: sel`. A click on a picture selects the pixels of a colour like the one clicked, PhotoCraft's Magic Wand (JAN-1061), and leaves the same marching ants as §9.4, which Fill, Delete, Cut, Copy and the colour panels then keep inside. Held at the click, Shift adds, Alt or Ctrl subtracts and Shift with Alt intersects; Subtract and Intersect grow only through the ants there are, and with no ants on that picture make a new selection. A transparent pixel selects only transparent pixels, whatever colour they hide. A click that leaves nothing selected says *No pixels are selected.*; one off every picture deselects. A selection here has a hard edge, so Anti-alias's fringe cannot stay partly selected: the fringe pixels at least half the clicked colour join the area and the rest stay out. ---",
+      "intro": "`Icons: sel`. A click on a picture selects the pixels of a colour like the one clicked, PhotoCraft's Magic Wand (JAN-1061), and leaves the same marching ants as §9.4, which Fill, Delete, Cut, Copy and the colour panels then keep inside. Held at the click, Shift adds, Alt or Ctrl subtracts and Shift with Alt intersects; Subtract and Intersect grow only through the ants there are, and with no ants on that picture make a new selection. A transparent pixel selects only transparent pixels, whatever colour they hide. A click that leaves nothing selected says *No pixels are selected.*; one off every picture deselects. A selection here has a hard edge, so Anti-alias's fringe cannot stay partly selected: the fringe pixels at least half the clicked colour join the area and the rest stay out.",
       "controls": [
         {
           "kind": "control",
@@ -10985,6 +10990,88 @@
           "selectionOnly": false,
           "subSelectionOnly": false,
           "icons": []
+        }
+      ]
+    },
+    {
+      "section": "9.37",
+      "title": "Brush",
+      "id": "brush",
+      "iconPrefix": "fill",
+      "extendsPrevious": false,
+      "intro": "`Icons: fill`. Paints a picture's pixels in the foreground colour, PhotoCraft's Brush (JAN-1064): a press on a picture starts a stroke, the drag paints it, and the release puts it on the picture as one undo step. Dabs go down every tenth of the tip's diameter along the pointer's path, and a stroke that crosses itself does not darken. With marching ants on the picture the stroke keeps inside them; otherwise it keeps to what of the picture its frame shows. A ring the size of the tip follows the pointer — with Pixel on, the square of pixels a dab there paints. Shift-click draws a straight line from where the last stroke on that picture ended; Shift-drag holds the stroke level or upright once the pointer has moved 3 screen pixels. `[` and `]` step the size through 1, 2 … 10, 15 … 50, 60 … 100, 125 … 200, 250, 300 and then every 100 px; Shift-`[` and Shift-`]` step the hardness by quarters. On bare page it paints nothing and says to pick a picture. The vector line the Pencil draws is the Pencil's (§9.21). ---",
+      "controls": [
+        {
+          "kind": "control",
+          "n": 1,
+          "label": "Foreground Colour",
+          "type": "swatch",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "black",
+          "notes": "the colour it paints; the Fill tool's own (§9.26)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 2,
+          "label": "Brush Size",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "1 … 5000 px",
+          "default": "20 px",
+          "notes": "the tip's diameter, in the picture's pixels",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 3,
+          "label": "Hardness",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "0 … 100%",
+          "default": "100%",
+          "notes": "how much of the tip is solid before its edge fades",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 4,
+          "label": "Brush Opacity",
+          "type": "slide",
+          "count": 1,
+          "zone": "A",
+          "values": "0 … 100%",
+          "default": "100%",
+          "notes": "the most one stroke covers what is under it",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 5,
+          "label": "Pixel",
+          "type": "tgl",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "off",
+          "notes": "`tool-pencil`; the Pencil's tip — every pixel it touches in full, none partly, on the pixel grid, the opacity in steps of 1/255",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": [
+            "tool-pencil"
+          ]
         }
       ]
     }
@@ -13291,6 +13378,11 @@
       "hint": "Drag to draw a line. Shift constrains the angle."
     },
     {
+      "tool": "Brush",
+      "id": "brush",
+      "hint": "Drag on a picture to paint its pixels. [ and ] change the size."
+    },
+    {
       "tool": "Smart Shapes",
       "id": "smart-shapes",
       "hint": "Drag to draw. Drag the diamond handles to change the shape."
@@ -13634,9 +13726,9 @@
   ],
   "counts": {
     "menuItems": 305,
-    "contextToolbars": 36,
-    "contextControls": 444,
+    "contextToolbars": 37,
+    "contextControls": 449,
     "toolsRailSlots": 19,
-    "iconsNamed": 418
+    "iconsNamed": 419
   }
 }

@@ -1826,6 +1826,51 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
         // Selection Mode is the Lasso's own, and falls through to it.
     }
 
+    // --- §9.37: the Brush (JAN-1064) -------------------------------------
+    // The tool's own tip, like the Magic Wand's settings: no selection needed
+    // and no undo entry. The Foreground Colour is the Fill tool's, wired with
+    // it (MainWindowColour.cpp). [ and ] change the size and the hardness on
+    // the canvas, and the bar is rebuilt to show them (brushTipChanged).
+    if (rowId == QLatin1String("brush")) {
+        const auto percent = [&](double value, void (CanvasView::*set)(double)) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(0, 100);
+            s->setDecimals(0);
+            s->setSuffix(QStringLiteral("%"));
+            s->setValue(value * 100.0);
+            connect(s, &QDoubleSpinBox::valueChanged, this,
+                    [this, set](double v) { (m_canvas->*set)(v / 100.0); });
+            return true;
+        };
+        if (label == QLatin1String("Brush Size")) {
+            QDoubleSpinBox *s = asSpin();
+            if (!s)
+                return false;
+            s->setRange(1, 5000);
+            s->setDecimals(0);
+            s->setSuffix(QStringLiteral(" px"));
+            s->setValue(m_canvas->brushSize());
+            connect(s, &QDoubleSpinBox::valueChanged, m_canvas, &CanvasView::setBrushSize);
+            return true;
+        }
+        if (label == QLatin1String("Hardness"))
+            return percent(m_canvas->brushHardness(), &CanvasView::setBrushHardness);
+        if (label == QLatin1String("Brush Opacity"))
+            return percent(m_canvas->brushOpacity(), &CanvasView::setBrushOpacity);
+        if (label == QLatin1String("Pixel")) {
+            QToolButton *b = asButton();
+            if (!b)
+                return false;
+            b->setCheckable(true);
+            b->setChecked(m_canvas->brushPixel());
+            connect(b, &QToolButton::toggled, m_canvas, &CanvasView::setBrushPixel);
+            return true;
+        }
+        // The Foreground Colour falls through, to the Fill tool's swatch.
+    }
+
     // --- §9.4: the Lasso -------------------------------------------------
     if (rowId == QLatin1String("lasso") || rowId == QLatin1String("magic-wand")) {
         if (label == QLatin1String("Selection Mode")) {

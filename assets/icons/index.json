@@ -25,6 +25,7 @@
   {"name": "tool-pencil", "category": "tool", "label": "Pencil", "hint": "Drag to draw freehand. Smoothness controls the curve fit."},
   {"name": "tool-pen", "category": "tool", "label": "Pen", "hint": "Click for corners, drag for curves. Press 1, 2 or 3 to change segment type."},
   {"name": "tool-straight-line", "category": "tool", "label": "Straight Line", "hint": "Drag to draw a line. Shift constrains the angle."},
+  {"name": "tool-brush", "category": "tool", "label": "Brush", "hint": "Drag on a picture to paint its pixels. [ and ] change the size."},
   {"name": "tool-smart-shapes", "category": "tool", "label": "Smart Shapes", "hint": "Drag to draw. Drag the diamond handles to change the shape."},
   {"name": "tool-fill", "category": "tool", "label": "Fill", "hint": "Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient."},
   {"name": "tool-transparency", "category": "tool", "label": "Transparency", "hint": "Drag across the object to fade it."},

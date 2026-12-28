@@ -847,6 +847,9 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
     // The Magic Wand (CanvasWand.cpp).
     if (wandPress(event, page))
         return true;
+    // The Brush (CanvasBrush.cpp).
+    if (brushPress(event, page))
+        return true;
 
     if (m_tool == QLatin1String("pencil") || m_tool == QLatin1String("straight-line")) {
         m_drag = Drag::Freehand;
@@ -995,6 +998,8 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
     const bool shift = event->modifiers() & Qt::ShiftModifier;
 
     if (selectionMove(event, page))
+        return true;
+    if (brushMove(event, page))
         return true;
 
     switch (m_drag) {
@@ -1199,6 +1204,8 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
 bool CanvasView::toolRelease(QMouseEvent *event, const QPointF &page)
 {
     if (selectionRelease(event, page))
+        return true;
+    if (brushRelease(event, page))
         return true;
     const Drag was = m_drag;
 

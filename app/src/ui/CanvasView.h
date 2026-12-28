@@ -6,6 +6,7 @@
 #include "../doc/UndoStack.h"
 #include "../text/SpellChecker.h"
 #include "TextEditor.h"
+#include "../pic/Brush.h"
 
 #include <QAbstractScrollArea>
 #include <QHash>
@@ -403,6 +404,17 @@ public:
     void setWandAntiAlias(bool on) { m_wandAntiAlias = on; }
     int wandSampleSize() const { return m_wandSampleSize; }
     void setWandSampleSize(int side) { m_wandSampleSize = qBound(1, side, 101); }
+    /** The Brush's tip (§9.37, JAN-1064): its diameter in the picture's
+     *  pixels, 1 … 5000; its hardness and opacity, 0 … 1; and Pixel, the
+     *  Pencil's hard, pixel-snapped tip. It paints in fillForeground(). */
+    double brushSize() const { return m_brushTip.size; }
+    void setBrushSize(double px);
+    double brushHardness() const { return m_brushTip.hardness; }
+    void setBrushHardness(double hardness);
+    double brushOpacity() const { return m_brushTip.opacity; }
+    void setBrushOpacity(double opacity);
+    bool brushPixel() const { return m_brushTip.pixel; }
+    void setBrushPixel(bool on);
 
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
@@ -694,6 +706,9 @@ Q_SIGNALS:
     void hint(const QString &text);
     /** The marching ants appeared, changed or went (JAN-1047). */
     void pixelSelectionChanged();
+    /** The Brush's size or hardness changed from the keyboard ([ and ]), so
+     *  the bar that shows them is out of date. */
+    void brushTipChanged();
     /** The live readout changed to @a text, or to empty when the gesture that
      *  was reporting it ended. The window puts it on the Hintline for the
      *  length of the drag, which is where Serif puts tool feedback — see
@@ -777,6 +792,8 @@ private:
          *  its own, or with Ctrl the pixels inside it (JAN-1062). */
         MoveAnts,
         MovePixels,
+        /** A stroke of the Brush on a picture's pixels (JAN-1064). */
+        Brush,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
         CropHandle,
@@ -1230,6 +1247,10 @@ private:
         QPainterPath visible;
     };
     PicturePixels picturePixels(const Doc::PageObject &object) const;
+    /** PicturePixels::pageToPixel alone, for a picture of @a imageSize
+     *  pixels, without the copy of its pixels; false if it is not drawn. */
+    bool pictureToPixel(const Doc::PageObject &object, const QSize &imageSize,
+                        QTransform *pageToPixel) const;
     /** Store @a image as @a object's picture, embedded, as one undo entry. */
     bool replacePicture(const Doc::PageObject &object, const QImage &image,
                         const QString &undoName);
@@ -1245,6 +1266,17 @@ private:
     bool selectionRelease(QMouseEvent *event, const QPointF &page);
     /** The Magic Wand's click (CanvasWand.cpp). */
     bool wandPress(QMouseEvent *event, const QPointF &page);
+    /** The Brush's stroke (CanvasBrush.cpp): a press starts it on the
+     *  picture under the pointer, a drag paints, the release puts it on the
+     *  picture as one undo step. The move also carries the ring that shows
+     *  the tip while no button is down. */
+    bool brushPress(QMouseEvent *event, const QPointF &page);
+    bool brushMove(QMouseEvent *event, const QPointF &page);
+    bool brushRelease(QMouseEvent *event, const QPointF &page);
+    /** [ and ] for the size, Shift for the hardness, with the Brush. */
+    bool brushKey(QKeyEvent *event);
+    /** The stroke being painted, and the ring round the pointer. */
+    void paintBrush(QPainter &p);
     /** Make @a frameArea, in the picture's frame and already clipped to what
      *  of it is drawn, the pixel selection on @a pictureId as it stands —
      *  selectPixels() without the path arithmetic, which on a wand area of
@@ -1381,6 +1413,24 @@ private:
     bool m_wandContiguous = true;
     bool m_wandAntiAlias = true;
     int m_wandSampleSize = 1;
+    Pic::BrushTip m_brushTip;
+    /** The stroke in progress, on m_brushPicture, from m_brushBefore. */
+    std::unique_ptr<Pic::BrushStroke> m_brushStroke;
+    QString m_brushPicture;
+    QImage m_brushBefore;
+    QTransform m_brushPageToPixel;
+    QPainterPath m_brushVisible;
+    /** Where the last stroke ended, on which picture, in its pixels: a
+     *  Shift-click draws a straight line from there. */
+    QString m_brushLastPicture;
+    QPointF m_brushLastEnd;
+    /** The Shift-drag's lock (PhotoCraft `stroke_constraint.rs`, `Axis`):
+     *  where it started on the page and, once decided, along which axis. */
+    QPointF m_brushAxisOrigin;
+    QPointF m_brushAxisDir;
+    bool m_brushAxisOn = false;
+    /** The pointer, for the ring, while it is over the canvas. */
+    std::optional<QPointF> m_brushHover;
 
     // --- structured content (parity F) -----------------------------------
     /** The cell selection: the anchor and the far corner, or -1 for none. */

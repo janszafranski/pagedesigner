@@ -2587,6 +2587,8 @@ void MainWindow::buildToolsRail()
         QStringLiteral("rectangle-select"), QStringLiteral("ellipse-select"),
         QStringLiteral("magic-wand"),
         QStringLiteral("rotate"),
+        // JAN-1064: the Brush, which paints a picture's pixels.
+        QStringLiteral("brush"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),
         QStringLiteral("irregular-crop"), QStringLiteral("qr-code"),
@@ -3312,6 +3314,9 @@ void MainWindow::buildCanvasArea()
     });
     connect(m_canvas, &CanvasView::viewChanged, this, [this] { refreshStatusBar(); });
     connect(m_canvas, &CanvasView::hint, this, &MainWindow::showHint);
+    // [ and ] changed the Brush's tip: its bar shows the new size (JAN-1064).
+    connect(m_canvas, &CanvasView::brushTipChanged, this, &MainWindow::refreshContextToolbar,
+            Qt::QueuedConnection);
     connect(m_canvas, &CanvasView::feedbackChanged, this, &MainWindow::showDragFeedback);
     connect(m_canvas, &CanvasView::toolFinished, this,
             [this] { setTool(QStringLiteral("pointer")); });
