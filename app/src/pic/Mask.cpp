@@ -131,7 +131,9 @@ QImage Mask::rasterise(const QSize &size) const
     if (!start.isNull()) {
         // The ants a filter was added under, at the size being drawn:
         // premultiplied white at each pixel's coverage, so a subtractive
-        // stroke rubs it out as it rubs out brushwork.
+        // stroke rubs it out as it rubs out brushwork. Follows PhotoCraft
+        // (MIT; docs/THIRD-PARTY.md) adjust_preview.rs `base_document`,
+        // where the selection is the adjustment layer's mask (JAN-1068).
         if (start.size() != size)
             start = start.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         for (int y = 0; y < size.height(); ++y) {
@@ -233,6 +235,8 @@ QJsonObject Mask::toJson() const
     return o;
 }
 
+// The selection as a filter's mask (JAN-1068). Follows PhotoCraft (MIT)
+// adjust_preview.rs `base_document` (`LayerMask { surface: sel.clone() }`).
 void Mask::setCoverage(const QImage &map)
 {
     coverage.clear();
