@@ -674,6 +674,7 @@ private Q_SLOTS:
     void aLassoStaysAndTheModifiersCombine();
     void deleteCutCopyPasteAndColourStayInsideTheAnts();
     void aMarqueeSelectsObjectsAndTheEditMenuMatches();
+    void aLoopFromBesideThePictureStillSelectsItsPixels();
 
 private:
     /** A 300 × 100 picture of flat red at (60, 60), one point a pixel. */
@@ -709,7 +710,7 @@ private:
     }
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 4);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PixelSelectionRow, "selection/PixelSelectionRow", 550, 5);
 
 void PixelSelectionRow::aRectangleOverAPictureLeavesAntsThatLimitTheFill()
 {
@@ -969,6 +970,48 @@ void PixelSelectionRow::aMarqueeSelectsObjectsAndTheEditMenuMatches()
     w.action(QStringLiteral("edit.duplicate"))->trigger();
     QVERIFY(!canvas->hasPixelSelection());
     QCOMPARE(pub->objects().size(), objects);
+}
+
+// JAN-1054: Jan started the loop beside the banner, and it picked objects.
+void PixelSelectionRow::aLoopFromBesideThePictureStillSelectsItsPixels()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = w.canvas();
+    // A page-sized shape under the picture, as the "6" is on Jan's cover.
+    PageObject back;
+    back.type = ObjectType::Rectangle;
+    back.box = QRectF(0, 0, 500, 400);
+    w.publication()->addObject(back);
+    const QString id = redPicture(scene);
+    QVERIFY(!id.isEmpty());
+
+    // A loop from above the picture, round part of it: the ants are the loop,
+    // cut to the picture, and no object is picked.
+    chooseTool(&w, QStringLiteral("lasso"));
+    loop(canvas, {QPointF(100, 20), QPointF(200, 20), QPointF(150, 120), QPointF(100, 20)});
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionPicture(), id);
+    QCOMPARE(canvas->selection(), QStringList{id});
+    QVERIFY(canvas->pixelSelection().contains(QPointF(150, 100)));
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(150, 40)));   // off the picture
+    QVERIFY(!canvas->pixelSelection().contains(QPointF(110, 100)));  // outside the loop
+
+    // Shift from beside it adds to the same ants.
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(250, 20), QPointF(300, 100), Qt::ShiftModifier);
+    QVERIFY(canvas->pixelSelection().contains(QPointF(150, 100)));
+    QVERIFY(canvas->pixelSelection().contains(QPointF(275, 80)));
+
+    // A loop that reaches no picture still selects objects.
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    const QString shape = scene.shape(QStringLiteral("rectangle"), QRectF(400, 250, 40, 40));
+    chooseTool(&w, QStringLiteral("lasso"));
+    loop(canvas, {QPointF(380, 230), QPointF(460, 230), QPointF(460, 310), QPointF(380, 310)});
+    QVERIFY(!canvas->hasPixelSelection());
+    QCOMPARE(canvas->selection(), QStringList{shape});
 }
 
 #include "selection.moc"

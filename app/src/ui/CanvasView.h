@@ -1192,6 +1192,10 @@ private:
     /** The picture a selection drag starting at @a page is on, or empty: the
      *  topmost picture there. */
     QString pictureAt(const QPointF &page) const;
+    /** The picture a selection drag that started off every picture reaches
+     *  with @a area: the one with ants when @a mode combines, else the
+     *  topmost. Empty when it reaches none (JAN-1054). */
+    QString pictureReached(const QPainterPath &area, SelectionMode mode) const;
     QString m_pixelPicture;
     /** The picture under the press of the selection drag in progress. */
     QString m_dragPicture;
