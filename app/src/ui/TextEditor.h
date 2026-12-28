@@ -159,8 +159,9 @@ public:
     void applyParaFormat(const Text::ParaFormat &format, const QString &what);
     void setParagraphStyle(const QString &style);
     void setCharacterStyle(const QString &style);
-    /** Format ▸ Clear Formatting: drop the local formatting and keep the
-     *  styles, over the selection or the whole paragraph if there is none. */
+    /** Format ▸ Clear Formatting: drop the local formatting and the character
+     *  style and keep the paragraph style, over the selection or the whole
+     *  paragraph if there is none. See `TextStyles.h` for why. */
     void clearFormatting();
     /** Format ▸ Reapply Style: drop the local formatting *and* put the
      *  paragraph's own style back on it. */
