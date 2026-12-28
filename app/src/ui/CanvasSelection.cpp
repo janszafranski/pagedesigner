@@ -1,5 +1,5 @@
-// The Lasso and the Rectangle Select tool, and the pixel selection they leave
-// on a picture (JAN-1047). The same class as CanvasView.cpp, split where the
+// The Lasso, the Rectangle Select and Ellipse Select tools, and the pixel
+// selection they leave on a picture (JAN-1047, JAN-1059). The same class as CanvasView.cpp, split where the
 // subject changes, as CanvasTools.cpp and CanvasColour.cpp are.
 //
 // One gesture, two meanings, decided by what the drag reaches:
@@ -19,6 +19,12 @@
 //     rubberband (`src/ui/tools/select-tool.cpp`, touch vs. enclose) — so
 //     several can be moved or coloured together.
 //
+// The keys are PhotoCraft's marquee (JAN-1059): the mode is latched when the
+// button goes down — Shift adds, Alt subtracts, both intersect — and with no
+// ants on show, or once pressed again after the press, Shift squares the box
+// and Alt draws it from the centre; Space held moves it. Ported under MIT,
+// see docs/THIRD-PARTY.md section 3 and the functions that name their source.
+//
 // The selection is kept in the picture's own frame, not in page points, so it
 // travels with the picture when the picture is moved, and it is clipped to the
 // part of the frame the picture is drawn in.
@@ -34,6 +40,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -50,7 +57,54 @@ QColor token(const char *name, const QColor &fallback)
 
 bool isSelectionTool(const QString &tool)
 {
-    return tool == QLatin1String("lasso") || tool == QLatin1String("rectangle-select");
+    return tool == QLatin1String("lasso") || tool == QLatin1String("rectangle-select")
+        || tool == QLatin1String("ellipse-select");
+}
+
+using Mode = CanvasView::SelectionMode;
+
+/** The mode a selection drag pressed with @a mods uses over the bar's @a bar.
+ *  Shift adds, Alt (or Ctrl, which this tool has always taken for Alt, because
+ *  Alt-drag moves the window on many Linux desktops) subtracts, both
+ *  intersect. With nothing selected Alt has nothing to take from, so over
+ *  Replace it starts a new selection.
+ *  Ported from PhotoCraft, craft-libs `crates/behavior/src/geometry/
+ *  selection_op.rs`, `SelectionOperation::resolve` (MIT). */
+Mode resolveMode(Mode bar, Qt::KeyboardModifiers mods, bool hasSelection)
+{
+    const bool shift = mods & Qt::ShiftModifier;
+    const bool alt = mods & (Qt::AltModifier | Qt::ControlModifier);
+    Mode mode = bar;
+    if (shift && alt)
+        mode = Mode::Intersect;
+    else if (shift)
+        mode = Mode::Add;
+    else if (alt)
+        mode = Mode::Subtract;
+    if (alt && !hasSelection && bar == Mode::Replace
+        && (mode == Mode::Subtract || mode == Mode::Intersect))
+        return Mode::Replace;
+    return mode;
+}
+
+/** The box dragged from @a start to @a end: @a square makes it a square of the
+ *  drag's shorter side, @a centre draws it out from @a start.
+ *  Ported from PhotoCraft, craft-libs `crates/behavior/src/geometry/
+ *  marquee.rs`, `Constraint::marquee_corners` (the Free style) (MIT). Page
+ *  points, not pixels, so there is no `square_pixels` rounding to follow. */
+QRectF marqueeBox(const QPointF &start, const QPointF &end, bool square, bool centre)
+{
+    QPointF e = end;
+    if (square) {
+        const double dx = end.x() - start.x();
+        const double dy = end.y() - start.y();
+        const double m = qMin(qAbs(dx), qAbs(dy));
+        e = QPointF(start.x() + (dx < 0 ? -m : m), start.y() + (dy < 0 ? -m : m));
+    }
+    if (!centre)
+        return QRectF(start, e).normalized();
+    const QPointF d = e - start;
+    return QRectF(start - d, start + d).normalized();
 }
 
 /** The part of @a object's frame its picture is drawn in, in frame points. */
@@ -154,7 +208,7 @@ QImage CanvasView::pixelMask(const PageObject &object, const PicturePixels &pixe
     QImage mask(pixels.image.size(), QImage::Format_Grayscale8);
     mask.fill(0);
     QPainter p(&mask);
-    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
     p.setTransform(pixels.pageToPixel);
     p.fillPath(pixelSelection(), Qt::white);
     return mask;
@@ -170,7 +224,7 @@ QPainterPath CanvasView::pixelSelection() const
 }
 
 void CanvasView::selectPixels(const QString &pictureId, const QPainterPath &pageArea,
-                              SelectionMode mode)
+                              SelectionMode mode, bool smooth)
 {
     const PageObject *object = m_publication ? m_publication->object(pictureId) : nullptr;
     if (!object)
@@ -199,6 +253,9 @@ void CanvasView::selectPixels(const QString &pictureId, const QPainterPath &page
         clearPixelSelection();
         return;
     }
+    // Curved once an ellipse went in, until a Replace or another picture.
+    m_pixelSmooth = smooth
+        || (m_pixelSmooth && mode != SelectionMode::Replace && pictureId == m_pixelPicture);
     m_pixelPicture = pictureId;
     m_pixelArea = area;
     if (!m_antsTimer) {
@@ -221,6 +278,7 @@ void CanvasView::clearPixelSelection()
         return;
     m_pixelPicture.clear();
     m_pixelArea = QPainterPath();
+    m_pixelSmooth = false;
     if (m_antsTimer)
         m_antsTimer->stop();
     viewport()->update();
@@ -246,7 +304,7 @@ void CanvasView::invertSelection()
         const QTransform toPage = frameToPage(*object);
         const QPainterPath rest =
             visibleInFrame(m_publication, *object).subtracted(m_pixelArea);
-        selectPixels(object->id, toPage.map(rest), SelectionMode::Replace);
+        selectPixels(object->id, toPage.map(rest), SelectionMode::Replace, m_pixelSmooth);
         return;
     }
     QStringList ids;
@@ -274,7 +332,10 @@ bool CanvasView::fillPixelSelection(const Ink::Colour &colour)
         return false;
     {
         QPainter p(&pixels.image);
-        p.setRenderHint(QPainter::Antialiasing, false);
+        // An ellipse's edge is anti-aliased, as PhotoCraft's Elliptical
+        // Marquee is (algo `selection/marquee.rs`, `ellipse_surface`): the
+        // edge pixels take the colour by how much of them is inside.
+        p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
         p.setCompositionMode(QPainter::CompositionMode_Source);
         p.setTransform(pixels.pageToPixel);
         p.fillPath(pixelSelection(), Ink::display(colour, m_publication->inkContext()));
@@ -302,6 +363,7 @@ bool CanvasView::copyPixels(bool cut)
     out.fill(Qt::transparent);
     {
         QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
         p.translate(-crop.topLeft());
         p.setClipPath(inPixels);
         p.drawImage(0, 0, pixels.image);
@@ -323,7 +385,7 @@ bool CanvasView::copyPixels(bool cut)
     }
     {
         QPainter p(&pixels.image);
-        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setRenderHint(QPainter::Antialiasing, m_pixelSmooth);
         p.setCompositionMode(QPainter::CompositionMode_Clear);
         p.setTransform(pixels.pageToPixel);
         p.fillPath(pixelSelection(), Qt::transparent);
@@ -375,9 +437,12 @@ QString CanvasView::pictureReached(const QPainterPath &area, SelectionMode mode)
     return {};
 }
 
+// Ported from PhotoCraft, craft-libs `crates/imaging/src/ui/select/
+// marquee.rs`, `MarqueeTool::press` (MIT): the mode is latched here, and the
+// keys held count as the mode, not as square or centre, only while there is a
+// selection to combine with.
 bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
 {
-    Q_UNUSED(event);
     if (!isSelectionTool(m_tool))
         return false;
     m_drag = m_tool == QLatin1String("lasso") ? Drag::Lasso : Drag::RectSelect;
@@ -385,16 +450,70 @@ bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
     m_lasso << page;
     m_marquee = QRectF(page, page);
     m_dragPicture = pictureAt(page);
+    const Qt::KeyboardModifiers mods = event->modifiers();
+    m_dragMode = resolveMode(m_selectionMode, mods, hasPixelSelection() || !m_selection.isEmpty());
+    m_marqueeStart = page;
+    m_marqueeEnd = page;
+    // "Ants on show", and not an object selected: a picture's own frame is
+    // selected whenever it was clicked, and Shift must still square then.
+    m_marqueeHeld = hasPixelSelection() ? mods : Qt::NoModifier;
+    m_marqueeShiftUp = false;
+    m_marqueeAltUp = false;
+    return true;
+}
+
+// Ported from PhotoCraft, craft-libs `crates/behavior/src/geometry/
+// marquee.rs`, `MarqueeGesture::follow`, `square_and_centre` and `size_to`
+// (MIT).
+void CanvasView::followMarquee(const QPointF &page, Qt::KeyboardModifiers mods)
+{
+    const bool shift = mods & Qt::ShiftModifier;
+    const bool alt = mods & (Qt::AltModifier | Qt::ControlModifier);
+    m_marqueeShiftUp |= !shift;
+    m_marqueeAltUp |= !alt;
+    // Space held moves the whole box by the pointer's step.
+    if (m_spacePanning)
+        m_marqueeStart += page - m_marqueeEnd;
+    m_marqueeEnd = page;
+    const bool square = shift && (!(m_marqueeHeld & Qt::ShiftModifier) || m_marqueeShiftUp);
+    const bool centre = alt
+        && (!(m_marqueeHeld & (Qt::AltModifier | Qt::ControlModifier)) || m_marqueeAltUp);
+    m_marquee = marqueeBox(m_marqueeStart, m_marqueeEnd, square, centre);
+}
+
+bool CanvasView::selectionKey(QKeyEvent *event, bool down)
+{
+    if (m_drag != Drag::RectSelect)
+        return false;
+    Qt::KeyboardModifier key;
+    switch (event->key()) {
+    case Qt::Key_Shift:
+        key = Qt::ShiftModifier;
+        break;
+    case Qt::Key_Alt:
+        key = Qt::AltModifier;
+        break;
+    case Qt::Key_Control:
+        key = Qt::ControlModifier;
+        break;
+    default:
+        return false;
+    }
+    // From the event, with the key itself set by hand: on X11 a modifier's
+    // own press does not carry the modifier yet.
+    Qt::KeyboardModifiers mods = event->modifiers();
+    mods.setFlag(key, down);
+    followMarquee(m_marqueeEnd, mods);
+    viewport()->update();
     return true;
 }
 
 bool CanvasView::selectionMove(QMouseEvent *event, const QPointF &page)
 {
-    Q_UNUSED(event);
     if (m_drag == Drag::Lasso) {
         m_lasso << page;
     } else if (m_drag == Drag::RectSelect) {
-        m_marquee = QRectF(m_dragStartPage, page).normalized();
+        followMarquee(page, event->modifiers());
     } else {
         return false;
     }
@@ -405,10 +524,12 @@ bool CanvasView::selectionMove(QMouseEvent *event, const QPointF &page)
 
 bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
 {
+    Q_UNUSED(event);
     Q_UNUSED(page);
     if (m_drag != Drag::Lasso && m_drag != Drag::RectSelect)
         return false;
     const bool lasso = m_drag == Drag::Lasso;
+    const bool ellipse = m_tool == QLatin1String("ellipse-select");
     m_drag = Drag::None;
 
     QPainterPath area;
@@ -416,7 +537,10 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
         area.addPolygon(m_lasso);
         area.closeSubpath();
     } else if (!lasso && m_marquee.width() > 0 && m_marquee.height() > 0) {
-        area.addRect(m_marquee);
+        if (ellipse)
+            area.addEllipse(m_marquee);
+        else
+            area.addRect(m_marquee);
     }
     m_lasso.clear();
     m_marquee = QRectF();
@@ -434,19 +558,9 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
         return true;
     }
 
-    // Shift adds and Alt subtracts — Krita's keys, and the card's — and both
-    // together intersect. Ctrl subtracts too, as this tool's Ctrl always has,
-    // because on many Linux desktops Alt-drag moves the window instead.
-    const Qt::KeyboardModifiers mods = event->modifiers();
-    SelectionMode mode = m_selectionMode;
-    const bool shift = mods & Qt::ShiftModifier;
-    const bool alt = mods & (Qt::AltModifier | Qt::ControlModifier);
-    if (shift && alt)
-        mode = SelectionMode::Intersect;
-    else if (shift)
-        mode = SelectionMode::Add;
-    else if (alt)
-        mode = SelectionMode::Subtract;
+    // The mode the press latched (resolveMode): Shift adds, Alt or Ctrl
+    // subtracts, both intersect.
+    SelectionMode mode = m_dragMode;
 
     // JAN-1054: a loop that *starts* beside the picture — on the page, or on
     // the "6" — and goes round part of it still means the picture's pixels.
@@ -457,7 +571,12 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
     if (picture.isEmpty())
         picture = pictureReached(area, mode);
     if (!picture.isEmpty()) {
-        selectPixels(picture, area, mode);
+        // A box with Alt and no ants on this picture is Alt's centre, not a
+        // subtraction from nothing: it starts a new selection. PhotoCraft,
+        // `crates/ui-egui/src/canvas/tools/selection.rs`, `run_commit` (MIT).
+        if (!lasso && mode == SelectionMode::Subtract && picture != m_pixelPicture)
+            mode = SelectionMode::Replace;
+        selectPixels(picture, area, mode, ellipse);
         if (hasPixelSelection())
             Q_EMIT hint(QStringLiteral("Selected. Fill, Delete, Cut, Copy and the colour panels "
                                        "now work inside the marching ants. Esc deselects."));
@@ -520,14 +639,18 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
 
 void CanvasView::paintPixelSelection(QPainter &p)
 {
-    // The rectangle being dragged out.
+    // The box, or the ellipse, being dragged out.
     if (m_drag == Drag::RectSelect && !m_marquee.isNull()) {
         QPen pen(token("selection", QColor("#2f6fd0")));
         pen.setStyle(Qt::DashLine);
         pen.setWidth(1);
         p.setPen(pen);
         p.setBrush(QColor(47, 111, 208, 28));
-        p.drawRect(QRectF(toViewport(m_marquee.topLeft()), toViewport(m_marquee.bottomRight())));
+        const QRectF onScreen(toViewport(m_marquee.topLeft()), toViewport(m_marquee.bottomRight()));
+        if (m_tool == QLatin1String("ellipse-select"))
+            p.drawEllipse(onScreen);
+        else
+            p.drawRect(onScreen);
     }
 
     const QPainterPath area = pixelSelection();

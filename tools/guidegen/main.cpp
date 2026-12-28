@@ -407,13 +407,17 @@ void theWindow(Guide &g)
         "bar. The <b>Menu</b> "
         "key still opens the menu."));
     g.prose(QStringLiteral(
-        "The <b>Lasso</b> and <b>Rectangle Select</b>, on the Pointer's flyout, select "
+        "The <b>Lasso</b>, <b>Rectangle Select</b> and <b>Ellipse Select</b>, on the "
+        "Pointer's flyout, select "
         "part of a picture when the drag starts on one: marching ants stay round it "
         "until you press <b>Esc</b>, choose Edit ▸ Deselect All or click away. Fill, "
         "Delete, Cut, Copy and a colour from the Colour or Swatches panel then change "
         "only what is inside them, and Paste puts copied pixels back where they came "
-        "from as a picture of their own. <b>Shift</b> adds to the selection, <b>Alt</b> "
-        "or <b>Ctrl</b> takes away, and both together keep only the overlap. Edit ▸ "
+        "from as a picture of their own. Held as you press, <b>Shift</b> adds to the "
+        "selection, <b>Alt</b> or <b>Ctrl</b> takes away, and both together keep only "
+        "the overlap. With no ants on show, Shift makes the box a square (the ellipse a "
+        "circle) and Alt or Ctrl draws it out from where you pressed; hold <b>Space</b> "
+        "while dragging to move the box. Edit ▸ "
         "Select All and Invert Selection work on the ants while they are there. A drag "
         "that starts anywhere else selects the objects inside it."));
     g.prose(QStringLiteral(

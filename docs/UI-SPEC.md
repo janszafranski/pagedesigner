@@ -450,7 +450,7 @@ member becomes what a plain click activates (x5. 202).
 
 | # | Tool | Flyout members | Key |
 | --- | --- | --- | --- |
-| 1 | **Pointer** ▸ | Pointer · Lasso · Rectangle Select · Rotate | `P` |
+| 1 | **Pointer** ▸ | Pointer · Lasso · Rectangle Select · Ellipse Select · Rotate | `P` |
 | 2 | Pan | — | `H` |
 | 3 | Zoom | — | `Z` |
 | 4 | Guide | — | `G` |
@@ -700,7 +700,7 @@ bounding box and the **mixed** state per field (tokens §6).
 
 ### 9.4 Lasso
 
-`Icons: sel`. Freehand marquee selection (x5. 65). Also the bar of the Rectangle Select tool, which is the same tool with a box instead of a loop (JAN-1047). A drag that starts on a picture leaves marching ants on its pixels, which Fill, Delete, Cut, Copy and the colour panels then keep inside; a drag that starts anywhere else selects objects. Shift adds, Alt or Ctrl subtracts, Shift with Alt intersects; Esc, Deselect All or a click away clears the ants.
+`Icons: sel`. Freehand marquee selection (x5. 65). Also the bar of the Rectangle Select and Ellipse Select tools, which are the same tool with a box or an ellipse instead of a loop (JAN-1047, JAN-1059). A drag that starts on a picture leaves marching ants on its pixels, which Fill, Delete, Cut, Copy and the colour panels then keep inside; a drag that starts anywhere else selects objects. The keys held when the button goes down decide the mode: Shift adds, Alt or Ctrl subtracts, Shift with Alt intersects. With no ants on show — or pressed again after the press — Shift makes the box a square (the ellipse a circle) and Alt or Ctrl draws it out from the press point; Space held while dragging moves the box. An ellipse's edge is anti-aliased. Esc, Deselect All or a click away clears the ants.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2330,6 +2330,7 @@ Per-tool idle hints:
 | Pointer | Click to select. Drag a handle to resize; Shift keeps proportions. |
 | Lasso | Drag a loop over a picture to select part of it, or round objects to select them. |
 | Rectangle Select | Drag a box over a picture to select part of it, or across objects to select them. |
+| Ellipse Select | Drag an ellipse over a picture to select part of it, or across objects to select them. |
 | Rotate | Drag to rotate. Drag the centre crosshair to move the pivot. |
 | Pan | Drag to scroll the page. |
 | Zoom | Click to zoom in, Shift-click out, or drag a region. |

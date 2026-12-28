@@ -565,9 +565,14 @@ public:
      *  there is none. */
     QPainterPath pixelSelection() const;
     /** Combine @a pageArea with the pixel selection on @a pictureId by
-     *  @a mode, as a drag with the two tools does. Selects the picture. */
+     *  @a mode, as a drag with the selection tools does. Selects the picture.
+     *  @a smooth: the area has curved edges (an ellipse) that Fill, Delete,
+     *  Cut and Copy then anti-alias (JAN-1059). */
     void selectPixels(const QString &pictureId, const QPainterPath &pageArea,
-                      SelectionMode mode);
+                      SelectionMode mode, bool smooth = false);
+    /** Whether the pixel selection's edge is anti-aliased: an Ellipse Select
+     *  went into it. */
+    bool pixelSelectionIsSmooth() const { return m_pixelSmooth; }
     void clearPixelSelection();
     /** The whole visible picture, for Select All with ants on show. */
     void selectAllPixels();
@@ -742,7 +747,8 @@ private:
         Pivot,
         /** The Lasso's freehand marquee. */
         Lasso,
-        /** The Rectangle Select tool's box (JAN-1047). */
+        /** The Rectangle Select tool's box (JAN-1047), and the Ellipse
+         *  Select tool's, which selects the ellipse inside it (JAN-1059). */
         RectSelect,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
@@ -1218,7 +1224,25 @@ private:
      *  with @a area: the one with ants when @a mode combines, else the
      *  topmost. Empty when it reaches none (JAN-1054). */
     QString pictureReached(const QPainterPath &area, SelectionMode mode) const;
+    /** Sizes the box of a Rectangle or Ellipse Select drag to @a page with the
+     *  keys held now (@a mods, Space from m_spacePanning). */
+    void followMarquee(const QPointF &page, Qt::KeyboardModifiers mods);
+    /** A Shift, Alt or Ctrl press or release during a box drag: the box
+     *  follows it without waiting for the pointer to move. */
+    bool selectionKey(QKeyEvent *event, bool down);
     QString m_pixelPicture;
+    /** The ants' edge is anti-aliased (an ellipse went into it). */
+    bool m_pixelSmooth = false;
+    /** PhotoCraft's MarqueeGesture (JAN-1059), for the box drag in progress:
+     *  where it started and where the pointer is, in page points; the
+     *  Shift and Alt that count only once pressed again; the mode latched at
+     *  the press. */
+    QPointF m_marqueeStart;
+    QPointF m_marqueeEnd;
+    Qt::KeyboardModifiers m_marqueeHeld;
+    bool m_marqueeShiftUp = false;
+    bool m_marqueeAltUp = false;
+    SelectionMode m_dragMode = SelectionMode::Replace;
     /** The picture under the press of the selection drag in progress. */
     QString m_dragPicture;
     /** In the picture's frame (frameToPage()), so it moves with the picture. */

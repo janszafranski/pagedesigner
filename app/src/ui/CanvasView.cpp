@@ -1097,7 +1097,8 @@ void CanvasView::deleteSelection()
             return;
         {
             QPainter p(&pixels.image);
-            p.setRenderHint(QPainter::Antialiasing, false);
+            // An ellipse's edge clears by how much of each pixel is inside.
+            p.setRenderHint(QPainter::Antialiasing, pixelSelectionIsSmooth());
             p.setCompositionMode(QPainter::CompositionMode_Clear);
             p.setTransform(pixels.pageToPixel);
             p.fillPath(pixelSelection(), Qt::transparent);
@@ -2822,6 +2823,13 @@ bool CanvasView::event(QEvent *event)
 
 void CanvasView::keyPressEvent(QKeyEvent *event)
 {
+    // Shift, Alt and Ctrl during a Rectangle or Ellipse Select drag square
+    // and centre the box at once (JAN-1059).
+    if (selectionKey(event, true)) {
+        event->accept();
+        return;
+    }
+
     // With a caret in a story, the keyboard belongs to the text — except for
     // Escape, which leaves it, and for the chords the editor declines so that
     // the menus' shortcuts still work while typing.
@@ -2961,6 +2969,10 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
 
 void CanvasView::keyReleaseEvent(QKeyEvent *event)
 {
+    if (selectionKey(event, false)) {
+        event->accept();
+        return;
+    }
     if (event->key() == Qt::Key_Shift)
         applyCursor(event->modifiers() & ~Qt::ShiftModifier);
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat() && m_spacePanning) {
