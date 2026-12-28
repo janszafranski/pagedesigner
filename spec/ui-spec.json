@@ -8063,7 +8063,7 @@
           "zone": "B2",
           "values": null,
           "default": "0",
-          "notes": "sel",
+          "notes": "sel, in Crop Frame moves that edge of the frame and keeps the pixels put, in Crop Content slides the picture — one that cannot change says why on the hint line (JAN-1076)",
           "selectionOnly": true,
           "subSelectionOnly": false,
           "icons": []
