@@ -1529,9 +1529,10 @@ private Q_SLOTS:
     void aPressInALettersHoleTakesTheText();
     void theFrameTextToolDrawsAFrameThatWraps();
     void convertAFrameToArtisticTextAndBack();
+    void anArtisticTextLeftEmptyIsNotLeftOnThePage();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 7);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 8);
 
 void JanTextBoxRow::shiftArrowsSelectTheLettersBeforeTheCaret()
 {
@@ -1995,6 +1996,95 @@ void JanTextBoxRow::convertAFrameToArtisticTextAndBack()
         QCOMPARE(pub->story(back.storyId)->plainText(), text);
         QCOMPARE(pub->layoutFor(back.storyId).frame(back.id)->lines.size(), lines);
     });
+}
+
+void JanTextBoxRow::anArtisticTextLeftEmptyIsNotLeftOnThePage()
+{
+    // Story (JAN-1071): "I pick Artistic Text, click on the page, change my
+    // mind and press Escape. Nothing is left behind -- no invisible box to
+    // hit later, and Ctrl+Z does not bring one back." Jan's cover had one,
+    // ba6657f5, at (264, 703). PhotoCraft drops an empty point-text layer the
+    // same way when its edit ends.
+    StoryWindow s(QStringLiteral("jan1071-empty-artistic"));
+    Doc::UndoStack *undo = s.w.undoStack();
+    QVERIFY(undo);
+    const int entries = undo->count();
+
+    // Click, Escape: gone, and not as a Delete that Ctrl+Z undoes.
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 150));
+    QVERIFY(s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 1);
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QVERIFY(!s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 0);
+    QVERIFY(s.canvas()->selection().isEmpty());
+    QCOMPARE(undo->count(), entries);
+    QVERIFY(!undo->canRedo());
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.redo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+
+    // Something done before it stays done: a shape, then an empty text.
+    // Ctrl+Z after the Escape undoes the shape, not a text nobody typed.
+    s.w.setTool(QStringLiteral("rectangle"));
+    s.drag(QPointF(300, 300), QPointF(400, 380));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    const QString shape = s.pub()->objects().first().id;
+    const int withShape = undo->count();
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 150));
+    QCOMPARE(s.pub()->objects().size(), 2);
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QCOMPARE(s.pub()->objects().first().id, shape);
+    QCOMPARE(undo->count(), withShape);
+    s.undo();
+    QCOMPARE(s.pub()->objects().size(), 0);
+    s.redo();
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QCOMPARE(s.pub()->objects().first().id, shape);
+
+    // A click away with the tool still in hand finishes the edit (JAN-1055)
+    // and takes the empty text with it.
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 150));
+    QCOMPARE(s.pub()->objects().size(), 2);
+    s.click(QPointF(150, 500));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QCOMPARE(undo->count(), withShape);
+
+    // Typed into, it stays -- and typed into and rubbed out again, it goes,
+    // with its typing: the Draw, the letters and the Backspaces came to
+    // nothing, so none of them is left for Ctrl+Z to walk back through.
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 150));
+    s.type(QStringLiteral("Hi"));
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QCOMPARE(s.pub()->objects().size(), 2);
+    const int withHi = undo->count();
+    s.w.setTool(QStringLiteral("artistic-text"));
+    s.click(QPointF(120, 600));
+    s.type(QStringLiteral("No"));
+    s.keys(QKeySequence(Qt::Key_Backspace));
+    s.keys(QKeySequence(Qt::Key_Backspace));
+    QCOMPARE(s.pub()->objects().size(), 3);
+    s.keys(QKeySequence(Qt::Key_Escape));
+    QCOMPARE(s.pub()->objects().size(), 2);
+    QCOMPARE(undo->count(), withHi);
+    QVERIFY(!undo->canRedo());
+    s.undo();
+    s.redo();
+    QCOMPARE(s.pub()->objects().size(), 2);
+    for (const PageObject &o : s.pub()->objects())
+        QVERIFY(o.id == shape || s.pub()->story(o.storyId)->plainText() == QStringLiteral("Hi"));
+    // No story is left behind in the file for the box that went.
+    QCOMPARE(s.pub()->storyIds().size(), 1);
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1071-empty.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, { QCOMPARE(pub->objects().size(), 2); });
 }
 
 void JanStoriesRow::magicWandSelectsAColourInAPicture()

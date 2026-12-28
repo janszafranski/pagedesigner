@@ -52,6 +52,7 @@ public:
     /** Stop this entry absorbing any more changes. */
     void seal() { m_mergeable = false; }
     QString key() const { return m_key; }
+    const QJsonObject &before() const { return m_before; }
 
 private:
     UndoStack *m_owner;
@@ -137,6 +138,25 @@ void UndoStack::redo()
 {
     breakMerge();
     m_stack.redo();
+}
+
+bool UndoStack::collapseFrom(int index)
+{
+    if (m_applying || m_depth > 0 || index < 0 || index >= m_stack.index()
+        || m_stack.index() != m_stack.count())
+        return false;
+    const auto *first = dynamic_cast<const SnapshotCommand *>(m_stack.command(index));
+    if (!first || first->before() != m_publication->toJson())
+        return false;
+    m_openKey.clear();
+    // The publication is already where undoing all of them would put it, so
+    // nothing is reloaded: each command is marked obsolete, which makes
+    // QUndoStack delete it rather than undo it.
+    while (m_stack.count() > index) {
+        const_cast<QUndoCommand *>(m_stack.command(m_stack.count() - 1))->setObsolete(true);
+        m_stack.undo();
+    }
+    return true;
 }
 
 void UndoStack::clear()
