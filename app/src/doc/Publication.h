@@ -1170,6 +1170,22 @@ public:
      *  or a dialog can show — "it did nothing" is the failure UI spec §9.9's
      *  row is a census of. */
     bool convertTextToCurves(const QString &id, QString *reason = nullptr);
+    /** Tools ▸ Convert to ▸ Text Frame and ▸ Artistic Text (JAN-1070): text
+     *  object @a id becomes the other kind, holding the same story, with its
+     *  lines where they were on the page.
+     *
+     *  Artistic text → frame grows the box by the frame's inset on every side,
+     *  because artistic text's box is exactly its text (hugArtisticText()) and
+     *  a frame that took the inset out of that would wrap the longest line.
+     *
+     *  Frame → artistic is PhotoCraft's Convert to Point Text
+     *  (`type_extra_cmds.rs` `to_point`): artistic text does not wrap, so every
+     *  place the frame wrapped a paragraph becomes a soft return — replacing
+     *  the space it broke at — and text the frame could not show is dropped,
+     *  its character count going to @a dropped. One frame of a linked chain is
+     *  refused, for convertTextToCurves()'s reason. */
+    bool convertTextObject(const QString &id, ObjectType to, QString *reason = nullptr,
+                           int *dropped = nullptr);
     /** Make @a ids into one curve of several subpaths, even-odd filled — so
      *  two overlapping discs become a ring. Returns the surviving object's
      *  id. */

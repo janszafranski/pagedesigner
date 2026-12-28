@@ -1263,8 +1263,9 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             // command the window already has. `Publication::convertToCurves`
             // refuses every textual type on purpose — "Text has a story, not
             // an outline — converting it to curves would throw the words
-            // away" (Arrange.cpp) — and §9.2's own Convert To says as much to
-            // the person: "a picture, a table or a text frame is P5 or P7".
+            // away" (Arrange.cpp). §9.2's Convert To, appended to this row,
+            // drops down Tools ▸ Convert to, whose Text Frame is the conversion
+            // artistic text has (JAN-1070).
             // Turning artistic text into curves means outlining the glyphs,
             // which this build cannot do. Pointing the button at the Arrange
             // command would make it live and silently useless, which is the

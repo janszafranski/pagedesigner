@@ -97,6 +97,8 @@ const Recipe kTopics[] = {
       "and colour for all of it; a colour from Swatches colours its letters too.",
       "The path text tools in the same flyout run text along a line, a curve or "
       "a freehand path.",
+      "Tools ▸ Convert to ▸ Text Frame lets it wrap in a frame; ▸ Artistic Text "
+      "turns a frame back, each line where it was.",
       nullptr},
      "1 tool:artistic-text;2 panel:character;2 panel:fonts;3 tool:artistic-text/curved-path-text"},
     {"text-styles", "Text", "Use a paragraph style everywhere",

@@ -1546,36 +1546,53 @@ void MainWindow::connectAppActions()
         if (QAction *a = m_actions.value(QStringLiteral("arrange.convert-to-curves")))
             a->trigger();
     });
-    wire(QStringLiteral("tools.convert-to.text-frame"), [this] {
-        // An artistic-text object holds a story like any other text object, so
-        // becoming a frame is a change of type and nothing else — the words,
-        // the formatting and the chain all stay where they are.
+    // Both ways between the two kinds of text object, keeping the story
+    // (JAN-1070). One undo step for the whole selection.
+    const auto convertText = [this](ObjectType from, ObjectType to) {
         if (!m_publication || !m_undo || !m_canvas)
             return;
+        const bool toFrame = to == ObjectType::TextFrame;
         int converted = 0;
+        int dropped = 0;
+        QString refused;
         m_undo->begin();
         for (const QString &id : m_canvas->selection()) {
             const PageObject *existing = m_publication->object(id);
-            if (!existing || existing->type != ObjectType::ArtisticText)
+            if (!existing || existing->type != from)
                 continue;
-            PageObject o = *existing;
-            o.type = ObjectType::TextFrame;
-            // A frame needs air between its edge and its text; artistic text
-            // has none because it is set as artwork.
-            if (qFuzzyIsNull(o.style.inset))
-                o.style.inset = 2.0;
-            m_publication->updateObject(o);
-            ++converted;
+            int lost = 0;
+            if (m_publication->convertTextObject(id, to, &refused, &lost)) {
+                ++converted;
+                dropped += lost;
+            }
         }
         if (converted == 0) {
             m_undo->abandon();
-            showHint(QStringLiteral("Select some artistic text to convert."));
+            showHint(!refused.isEmpty() ? refused
+                     : toFrame ? QStringLiteral("Select some artistic text to convert.")
+                               : QStringLiteral("Select a text frame to convert."));
             return;
         }
-        m_undo->commit(QStringLiteral("Convert to Text Frame"));
+        m_undo->commit(toFrame ? QStringLiteral("Convert to Text Frame")
+                               : QStringLiteral("Convert to Artistic Text"));
         m_undo->breakMerge();
-        showHint(QStringLiteral("Converted. It flows and links like any other text "
-                                "frame now."));
+        refreshContextToolbar();
+        if (toFrame)
+            showHint(QStringLiteral("Converted. It flows and links like any other text "
+                                    "frame now."));
+        else if (dropped > 0)
+            showHint(QStringLiteral("Converted. Each line keeps its place; the %1 characters "
+                                    "the frame could not show were left out — Ctrl+Z "
+                                    "brings them back.").arg(dropped));
+        else
+            showHint(QStringLiteral("Converted. Each line keeps its place, and the box "
+                                    "is the size of the text now."));
+    };
+    wire(QStringLiteral("tools.convert-to.text-frame"), [convertText] {
+        convertText(ObjectType::ArtisticText, ObjectType::TextFrame);
+    });
+    wire(QStringLiteral("tools.convert-to.artistic-text"), [convertText] {
+        convertText(ObjectType::TextFrame, ObjectType::ArtisticText);
     });
     wire(QStringLiteral("tools.resource-manager"),
          [this] { AppDialogs::resourceManager(this, m_publication, m_undo); });

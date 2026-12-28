@@ -1515,9 +1515,10 @@ private Q_SLOTS:
     void theCharacterPanelSizeResizesTheText();
     void dragMovesArtisticTextWithThePointer();
     void theFrameTextToolDrawsAFrameThatWraps();
+    void convertAFrameToArtisticTextAndBack();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 5);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBoxRow, "stories/JanTextBoxRow", 2510, 6);
 
 void JanTextBoxRow::shiftArrowsSelectTheLettersBeforeTheCaret()
 {
@@ -1810,6 +1811,102 @@ void JanTextBoxRow::theFrameTextToolDrawsAFrameThatWraps()
         QCOMPARE(pub->objects().first().type, ObjectType::TextFrame);
         QCOMPARE(pub->story(pub->objects().first().storyId)->plainText(), words);
         QCOMPARE(pub->objects().first().box, wider);
+    });
+}
+
+void JanTextBoxRow::convertAFrameToArtisticTextAndBack()
+{
+    // Story (JAN-1070): "I have a frame of text and want it as artistic text,
+    // so I pick Convert To on the bar and choose Artistic Text. The lines stay
+    // where they were. Then Tools > Convert to > Text Frame turns it back, and
+    // nothing wraps that did not wrap before."
+    StoryWindow s(QStringLiteral("jan1070-convert"));
+    s.w.setTool(QStringLiteral("frame-text"));
+    s.drag(QPointF(100, 100), QPointF(260, 300));
+    const QString words = QStringLiteral(
+        "The quick brown fox jumps over the lazy dog and keeps on running");
+    s.type(words);
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    QCOMPARE(o->type, ObjectType::TextFrame);
+    const QString id = o->id;
+    const QString storyId = o->storyId;
+    const int lines = s.pub()->layoutFor(storyId).frame(id)->lines.size();
+    QVERIFY2(lines >= 3, qPrintable(QString::number(lines)));
+    const double firstBaseline = s.pub()->layoutFor(storyId).frame(id)->lines.first().baseline;
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.w.setTool(QStringLiteral("pointer"));
+    s.canvas()->setSelection({id});
+    s.settle();
+    s.shot(QStringLiteral("frame"));
+
+    // §9.2's Convert To on the bar, which drops down Tools > Convert to.
+    QToolButton *convert =
+        s.w.findChild<QToolButton *>(QStringLiteral("context:Convert To"));
+    QVERIFY2(convert && convert->isVisible() && convert->isEnabled(),
+             "Convert To is not on the bar for a selected frame");
+    QAction *toArtistic = s.w.action(QStringLiteral("tools.convert-to.artistic-text"));
+    QVERIFY(toArtistic);
+    QVERIFY(convert->menu() && convert->menu()->actions().contains(toArtistic));
+    bool picked = false;
+    QTimer pick;
+    pick.setInterval(20);
+    QObject::connect(&pick, &QTimer::timeout, [&] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        pick.stop();
+        picked = true;
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                          menu->actionGeometry(toArtistic).center());
+    });
+    pick.start();
+    QTest::mouseClick(convert, Qt::LeftButton);
+    QTRY_VERIFY(picked);
+    s.settle();
+    s.shot(QStringLiteral("artistic"));
+
+    o = s.pub()->object(id);
+    QCOMPARE(o->type, ObjectType::ArtisticText);
+    QCOMPARE(o->storyId, storyId);
+    QString text = s.pub()->story(storyId)->plainText();
+    QCOMPARE(text.count(Text::lineBreak()), lines - 1);
+    QCOMPARE(QString(text).replace(Text::lineBreak(), QLatin1Char(' ')), words);
+    QCOMPARE(s.pub()->layoutFor(storyId).frame(id)->lines.size(), lines);
+    QVERIFY(near(s.pub()->layoutFor(storyId).frame(id)->lines.first().baseline, firstBaseline, 0.6));
+    const QRectF artistic = o->box;
+
+    s.undo();
+    QCOMPARE(s.pub()->object(id)->type, ObjectType::TextFrame);
+    QCOMPARE(s.pub()->story(storyId)->plainText(), words);
+    s.redo();
+    QCOMPARE(s.pub()->object(id)->type, ObjectType::ArtisticText);
+    QCOMPARE(s.pub()->story(storyId)->plainText(), text);
+
+    // And back, from the Tools menu.
+    QVERIFY2(s.clickMenu(QStringLiteral("tools.convert-to.text-frame")),
+             "Tools > Convert to > Text Frame is not reachable from the menu bar");
+    s.shot(QStringLiteral("frame-again"));
+    o = s.pub()->object(id);
+    QCOMPARE(o->type, ObjectType::TextFrame);
+    QCOMPARE(o->storyId, storyId);
+    QVERIFY(near(o->box.width(), artistic.width() + 2 * o->style.inset, 0.01));
+    QCOMPARE(s.pub()->layoutFor(storyId).frame(id)->lines.size(), lines);
+    QVERIFY(!s.pub()->storyOverflows(storyId));
+    const QRectF frame = o->box;
+    s.undo();
+    QCOMPARE(s.pub()->object(id)->type, ObjectType::ArtisticText);
+    s.redo();
+    QCOMPARE(s.pub()->object(id)->box, frame);
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1070-convert.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const PageObject &back = pub->objects().first();
+        QCOMPARE(back.type, ObjectType::TextFrame);
+        QCOMPARE(back.box, frame);
+        QCOMPARE(pub->story(back.storyId)->plainText(), text);
+        QCOMPARE(pub->layoutFor(back.storyId).frame(back.id)->lines.size(), lines);
     });
 }
 
