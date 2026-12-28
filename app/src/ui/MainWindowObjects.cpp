@@ -237,7 +237,13 @@ void MainWindow::connectObjectActions()
     });
 
     // --- rotate and flip ---
+    // With marching ants on show they turn the pixels inside them, as a
+    // paint program's do, and the picture stays where it is (JAN-1062).
     const auto turn = [this, operation](const QString &name, double degrees) {
+        if (m_canvas->hasPixelSelection()) {
+            m_canvas->rotatePixelSelection(degrees);
+            return;
+        }
         operation(name, [this, degrees] {
             return m_publication->rotateObjects(objectTargets(), degrees) > 0;
         });
@@ -249,11 +255,19 @@ void MainWindow::connectObjectActions()
     wire(QStringLiteral("arrange.rotate-180"),
          [turn] { turn(QStringLiteral("Rotate 180°"), 180); });
     wire(QStringLiteral("arrange.flip-horizontal"), [this, operation] {
+        if (m_canvas->hasPixelSelection()) {
+            m_canvas->flipPixelSelection(Qt::Horizontal);
+            return;
+        }
         operation(QStringLiteral("Flip Horizontal"), [this] {
             return m_publication->flipObjects(objectTargets(), Qt::Horizontal) > 0;
         });
     });
     wire(QStringLiteral("arrange.flip-vertical"), [this, operation] {
+        if (m_canvas->hasPixelSelection()) {
+            m_canvas->flipPixelSelection(Qt::Vertical);
+            return;
+        }
         operation(QStringLiteral("Flip Vertical"), [this] {
             return m_publication->flipObjects(objectTargets(), Qt::Vertical) > 0;
         });

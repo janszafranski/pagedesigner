@@ -429,6 +429,202 @@ bool CanvasView::copyPixels(bool cut)
     return replacePicture(*object, pixels.image, QStringLiteral("Cut Pixels"));
 }
 
+// ------------------------------------------- moving and turning the ants ---
+//
+// JAN-1062. Ported from PhotoCraft (MIT; docs/THIRD-PARTY.md): a drag inside
+// the ants with a selection tool moves the outline; Ctrl-drag cuts the pixels
+// out and moves them, Ctrl+Alt a copy; Flip and Rotate then act on those
+// pixels. PhotoCraft floats the pixels as a piece until it is dropped; here
+// the piece is put down when the button goes up, so each drag and each turn
+// is one undo entry on the picture.
+
+namespace {
+
+/** @a v rounded to -1, 0 or 1 when it is that within rounding error. */
+bool unit(double &v)
+{
+    const double r = std::round(v);
+    if (qAbs(v - r) > 1e-6 || qAbs(r) > 1)
+        return false;
+    v = r;
+    return true;
+}
+
+/** The selection @a pixelArea as an alpha mask of an image @a size big. */
+QImage alphaMask(const QSize &size, const QPainterPath &pixelArea, bool smooth)
+{
+    QImage mask(size, QImage::Format_ARGB32_Premultiplied);
+    mask.fill(Qt::transparent);
+    QPainter p(&mask);
+    p.setRenderHint(QPainter::Antialiasing, smooth);
+    p.fillPath(pixelArea, Qt::black);
+    return mask;
+}
+
+/** The pixels of @a image inside @a mask, transparent elsewhere. */
+QImage maskedPixels(const QImage &image, const QImage &mask)
+{
+    QImage piece = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter p(&piece);
+    p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    p.drawImage(0, 0, mask);
+    return piece;
+}
+
+} // namespace
+
+QTransform CanvasView::pixelExact(const QTransform &pageToPixel, const QTransform &pageT)
+{
+    // In the picture's pixels, the same move: page ← pixel, the move, page →
+    // pixel. A move by whole pixels and a flip or quarter turn landing on
+    // pixel corners copy pixels exactly, where 0.4 of a pixel would blur
+    // every one of them.
+    QTransform t = pageToPixel.inverted() * pageT * pageToPixel;
+    double m11 = t.m11(), m12 = t.m12(), m21 = t.m21(), m22 = t.m22();
+    if (unit(m11) && unit(m12) && unit(m21) && unit(m22) && t.type() <= QTransform::TxRotate)
+        t = QTransform(m11, m12, m21, m22, std::round(t.dx()), std::round(t.dy()));
+    return pageToPixel * t * pageToPixel.inverted();
+}
+
+// Ported from PhotoCraft, `crates/engine-core/src/cmd/select_extra_cmds.rs`,
+// `transform_selection` (the outline) and `crates/engine-core/src/cmd/
+// transform_cmds.rs`, `edit.transform` on a selection (the pixels it
+// holds), and `crates/ui-egui/src/canvas/tools/selection.rs`, `begin_drag`
+// with `finish_drag` for the cut, the copy and putting the piece down (MIT).
+bool CanvasView::transformSelectedPixels(const QTransform &pageT, bool copy,
+                                         const QString &undoName)
+{
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    if (!object)
+        return false;
+    PicturePixels pixels = picturePixels(*object);
+    if (pixels.image.isNull())
+        return false;
+    const QTransform exact = pixelExact(pixels.pageToPixel, pageT);
+    if (exact.isIdentity())
+        return false;
+    const QTransform inPixels = pixels.pageToPixel.inverted() * exact * pixels.pageToPixel;
+    const QImage mask = alphaMask(pixels.image.size(), pixels.pageToPixel.map(pixelSelection()),
+                                  m_pixelSmooth);
+    const QImage piece = maskedPixels(pixels.image, mask);
+    QImage out = pixels.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    {
+        QPainter p(&out);
+        if (!copy) {
+            // A cut leaves transparency where the pixels were, as
+            // PhotoCraft's does on a layer without a background.
+            p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            p.drawImage(0, 0, mask);
+        }
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        const bool square = inPixels.type() <= QTransform::TxRotate
+            && qFuzzyCompare(qAbs(inPixels.m11()) + qAbs(inPixels.m12()), 1.0);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, !square);
+        p.setTransform(inPixels);
+        p.drawImage(0, 0, piece);
+    }
+    const QString id = object->id;
+    const QPainterPath ants = exact.map(pixelSelection());
+    const bool smooth = m_pixelSmooth;
+    if (!replacePicture(*object, out.convertToFormat(QImage::Format_ARGB32), undoName))
+        return false;
+    selectPixels(id, ants, SelectionMode::Replace, smooth);
+    return true;
+}
+
+QPointF CanvasView::pixelSelectionMiddle() const
+{
+    // The middle of the whole pixels the ants take in, so that a flip lands
+    // on the pixel grid even when the ants' edge does not.
+    const PageObject *object =
+        m_publication && hasPixelSelection() ? m_publication->object(m_pixelPicture) : nullptr;
+    const PicturePixels pixels = object ? picturePixels(*object) : PicturePixels();
+    if (pixels.image.isNull())
+        return pixelSelection().boundingRect().center();
+    const QRectF whole =
+        pixels.pageToPixel.map(pixelSelection()).boundingRect().toAlignedRect();
+    return pixels.pageToPixel.inverted().map(whole.center());
+}
+
+bool CanvasView::flipPixelSelection(Qt::Orientation orientation)
+{
+    const QPointF c = pixelSelectionMiddle();
+    QTransform t = QTransform::fromTranslate(-c.x(), -c.y());
+    t *= orientation == Qt::Horizontal ? QTransform::fromScale(-1, 1)
+                                       : QTransform::fromScale(1, -1);
+    t *= QTransform::fromTranslate(c.x(), c.y());
+    return transformSelectedPixels(t, false,
+                                   orientation == Qt::Horizontal
+                                       ? QStringLiteral("Flip Horizontal")
+                                       : QStringLiteral("Flip Vertical"));
+}
+
+bool CanvasView::rotatePixelSelection(double degrees)
+{
+    const QPointF c = pixelSelectionMiddle();
+    QTransform t = QTransform::fromTranslate(-c.x(), -c.y());
+    t *= QTransform().rotate(degrees);
+    t *= QTransform::fromTranslate(c.x(), c.y());
+    const QString name = degrees == 180 ? QStringLiteral("Rotate 180°")
+        : degrees < 0                   ? QStringLiteral("Rotate Left")
+                                        : QStringLiteral("Rotate Right");
+    return transformSelectedPixels(t, false, name);
+}
+
+// Ported from PhotoCraft, craft-libs `crates/imaging/src/ui/select/drag.rs`,
+// `drag_kind` (MIT): inside the ants, Ctrl without Shift drags the pixels
+// (Ctrl+Alt a copy of them), and a press whose mode resolves to a new
+// selection drags the outline. Shift or Alt alone still add or take away.
+bool CanvasView::antsPress(Qt::KeyboardModifiers mods, const QPointF &page)
+{
+    if (!hasPixelSelection() || !pixelSelection().contains(page))
+        return false;
+    const bool cut = (mods & Qt::ControlModifier) && !(mods & Qt::ShiftModifier);
+    const bool outline = !(mods & Qt::ControlModifier)
+        && resolveMode(m_selectionMode, mods, true) == SelectionMode::Replace;
+    if (!cut && !outline)
+        return false;
+    const PageObject *object = m_publication->object(m_pixelPicture);
+    PicturePixels pixels = object ? picturePixels(*object) : PicturePixels();
+    if (cut && pixels.image.isNull())
+        return false;
+    m_drag = cut ? Drag::MovePixels : Drag::MoveAnts;
+    m_antsDragStart = m_antsDragEnd = page;
+    m_antsDragToPixel =
+        pixels.image.isNull() ? QTransform(0, 0, 0, 0, 0, 0) : pixels.pageToPixel;
+    m_antsDragCopy = cut && (mods & Qt::AltModifier);
+    m_antsDragMods = mods;
+    m_antsDragPiece = cut ? maskedPixels(pixels.image,
+                                         alphaMask(pixels.image.size(),
+                                                   pixels.pageToPixel.map(pixelSelection()),
+                                                   m_pixelSmooth))
+                          : QImage();
+    m_dragMoved = false;
+    setViewportCursor(QStringLiteral("move"));
+    return true;
+}
+
+QTransform CanvasView::antsDragTransform() const
+{
+    const QPointF d = m_antsDragEnd - m_antsDragStart;
+    const QTransform move = QTransform::fromTranslate(d.x(), d.y());
+    // A picture with no pixels to read (a link that has gone) moves its ants
+    // in points.
+    return m_antsDragToPixel.isInvertible() ? pixelExact(m_antsDragToPixel, move) : move;
+}
+
+bool CanvasView::cancelAntsDrag()
+{
+    if (m_drag != Drag::MoveAnts && m_drag != Drag::MovePixels)
+        return false;
+    m_drag = Drag::None;
+    m_antsDragPiece = QImage();
+    viewport()->update();
+    applyCursor();
+    return true;
+}
+
 // ---------------------------------------------------------- the gestures ---
 
 QString CanvasView::pictureAt(const QPointF &page) const
@@ -479,6 +675,13 @@ QString CanvasView::pictureReached(const QPainterPath &area, SelectionMode mode)
 // selection to combine with.
 bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
 {
+    // Inside the ants, a drag moves them or their pixels (JAN-1062) — for the
+    // Polygonal Lasso only before its outline has a corner. The Magic Wand
+    // drags them too, and a press of it that never moves is its click.
+    if ((isSelectionTool(m_tool) || m_tool == QLatin1String("magic-wand")
+         || (m_tool == QLatin1String("polygonal-lasso") && m_polygon.isEmpty()))
+        && antsPress(event->modifiers(), page))
+        return true;
     if (m_tool == QLatin1String("polygonal-lasso"))
         return polygonPress(event, page);
     if (!isSelectionTool(m_tool))
@@ -568,7 +771,9 @@ bool CanvasView::selectionMove(QMouseEvent *event, const QPointF &page)
         }
         return false;
     }
-    if (m_drag == Drag::Lasso) {
+    if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
+        m_antsDragEnd = page;
+    } else if (m_drag == Drag::Lasso) {
         m_lasso << page;
     } else if (m_drag == Drag::RectSelect) {
         followMarquee(page, event->modifiers());
@@ -590,6 +795,39 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
         polygonMods(event->modifiers());
         m_drag = Drag::None;
         viewport()->update();
+        return true;
+    }
+    if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
+        // Ported from PhotoCraft, `crates/ui-egui/src/canvas/tools/
+        // selection.rs`, `finish_drag` (MIT): the outline moves, or the
+        // pixels do. A click on the outline deselects; one with Ctrl on the
+        // pixels changes nothing.
+        const bool pixels = m_drag == Drag::MovePixels;
+        const QTransform move = antsDragTransform();
+        m_drag = Drag::None;
+        m_antsDragPiece = QImage();
+        viewport()->update();
+        applyCursor();
+        if (!m_dragMoved || move.isIdentity()) {
+            if (m_tool == QLatin1String("magic-wand")) {
+                QMouseEvent click(QEvent::MouseButtonPress, toViewport(m_antsDragStart),
+                                  viewport()->mapToGlobal(toViewport(m_antsDragStart)),
+                                  Qt::LeftButton, Qt::LeftButton, m_antsDragMods);
+                wandPress(&click, m_antsDragStart);
+            } else if (!pixels) {
+                clearPixelSelection();
+                clearSelection();
+            }
+            return true;
+        }
+        if (pixels) {
+            transformSelectedPixels(move, m_antsDragCopy,
+                                    m_antsDragCopy ? QStringLiteral("Duplicate Pixels")
+                                                   : QStringLiteral("Move Pixels"));
+        } else {
+            selectPixels(m_pixelPicture, move.map(pixelSelection()), SelectionMode::Replace,
+                         m_pixelSmooth);
+        }
         return true;
     }
     if (m_drag != Drag::Lasso && m_drag != Drag::RectSelect)
@@ -910,16 +1148,37 @@ void CanvasView::paintPixelSelection(QPainter &p)
         p.restore();
     }
 
-    const QPainterPath area = pixelSelection();
+    QPainterPath area = pixelSelection();
     if (area.isEmpty())
         return;
-    // Marching ants: black dashes over white, the dashes walking round the
-    // outline so the edge reads against any picture, light or dark.
     const double s = scale();
     const QPointF origin = toViewport(QPointF(0, 0));
-    const QPainterPath onScreen =
-        (QTransform::fromScale(s, s) * QTransform::fromTranslate(origin.x(), origin.y()))
-            .map(area);
+    const QTransform pageToView =
+        QTransform::fromScale(s, s) * QTransform::fromTranslate(origin.x(), origin.y());
+    if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
+        const QTransform move = antsDragTransform();
+        if (m_drag == Drag::MovePixels && !m_antsDragPiece.isNull()) {
+            // The pixels as they will be put down: for a cut, where they were
+            // shows what the transparency will — the frame's own fill when it
+            // has a solid one, else the paper — and they ride on top at the
+            // pointer.
+            p.save();
+            if (!m_antsDragCopy) {
+                const PageObject *object = m_publication->object(m_pixelPicture);
+                const bool solid = object && object->fill.type == Ink::FillType::Solid;
+                p.fillPath(pageToView.map(area),
+                           solid ? Ink::display(object->fill.colour(), m_publication->inkContext())
+                                 : QColor(Qt::white));
+            }
+            p.setTransform(m_antsDragToPixel.inverted() * move * pageToView, true);
+            p.drawImage(0, 0, m_antsDragPiece);
+            p.restore();
+        }
+        area = move.map(area);
+    }
+    // Marching ants: black dashes over white, the dashes walking round the
+    // outline so the edge reads against any picture, light or dark.
+    const QPainterPath onScreen = pageToView.map(area);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setBrush(Qt::NoBrush);

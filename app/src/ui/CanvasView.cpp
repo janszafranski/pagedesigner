@@ -1012,6 +1012,17 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
         if ((ctrl && m_polygon.size() >= 2) || polygonNearStart(page))
             return QStringLiteral("polygonal-lasso-close");
     }
+    // Inside the ants a selection tool's drag moves them, or with Ctrl their
+    // pixels (JAN-1062; PhotoCraft drag.rs `cursor_over`).
+    const bool selecting = m_tool == QLatin1String("lasso")
+        || m_tool == QLatin1String("rectangle-select") || m_tool == QLatin1String("ellipse-select")
+        || m_tool == QLatin1String("magic-wand")
+        || (m_tool == QLatin1String("polygonal-lasso") && m_polygon.isEmpty());
+    if (selecting && hasPixelSelection() && pixelSelection().contains(page)
+        && ((modifiers & Qt::ControlModifier) ? !(modifiers & Qt::ShiftModifier)
+                                              : !(modifiers & (Qt::ShiftModifier | Qt::AltModifier))
+                                                  && m_selectionMode == SelectionMode::Replace))
+        return QStringLiteral("move");
     if (m_tool == QLatin1String("guide")) {
         const QString over = guideAt(page);
         if (!over.isEmpty()) {
@@ -2933,7 +2944,9 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         }
         break;
     case Qt::Key_Escape:
-        if (m_penActive)
+        if (cancelAntsDrag()) {
+            // The ants drag is dropped and nothing has changed.
+        } else if (m_penActive)
             finishCurve(false);
         else if (!m_wrapOutlineId.isEmpty())
             endWrapOutlineEdit();

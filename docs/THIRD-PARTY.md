@@ -148,6 +148,7 @@ Apache-2.0; taken here under MIT).
 | `app/src/ui/CanvasSelection.cpp` — what the Polygonal Lasso's closed outline selects in `closePolygon` (a two-corner line selects nothing) | `crates/ui-egui/src/canvas/tools/selection.rs`: `run_commit` (`SelectionShape::Polygon`) | JAN-1060 |
 | `app/src/pic/FloodFill.cpp` — `wandMask`, `wandDistance`, `wandReference`, `touchesRegion` and the span walk in `findRegion` | `crates/algo/src/selection.rs`: `wand_region_on`, `region_levels_by_rule` (`MatchRule::WandAnyOpacity`), `wand_max_diff`, `ColorDistance::rgb_levels` (`HalvedPairsVisible`), `fringe_coverage`, `fringe_alpha`, `touches_region`; `crates/engine-core/src/cmd/selection_cmds.rs`: `magic_wand`, `wand_distance`, `wand_average`; `crates/engine-core/src/cmd/sample_cmds.rs`: `sample_rect`, `SAMPLE_SIZES` | JAN-1061 |
 | `app/src/ui/CanvasWand.cpp` — `wandPress` | `crates/ui-egui/src/canvas/tools/selection.rs`: `wand_click` | JAN-1061 |
+| `app/src/ui/CanvasSelection.cpp` — moving the ants and the pixels inside them: `transformSelectedPixels` (the cut, the Ctrl+Alt copy, putting the pixels down, the ants following), the release in `selectionRelease`; Arrange ▸ Flip and Rotate on the ants' pixels in `flipPixelSelection` and `rotatePixelSelection` | `crates/ui-egui/src/canvas/tools/selection.rs`: `begin_drag`, `finish_drag` (`select.float`, `select.transformSelection` with `Move Selection`); `crates/engine-core/src/cmd/select_extra_cmds.rs`: `transform_selection`; `crates/engine-core/src/cmd/transform_cmds.rs`: `edit.transform` | JAN-1062 |
 
 PhotoCraft's gesture code lives in its companion repository, **craft-libs**,
 Copyright (c) 2026 ArtCraft Team and the craft-libs contributors, MIT.
@@ -158,6 +159,7 @@ copyright line.
 | Here | From craft-libs | Card |
 | --- | --- | --- |
 | `app/src/ui/CanvasSelection.cpp` — the Polygonal Lasso: `polygonPress`, `polygonMods`, `polygonCorner`, `polygonNearStart`, `closePolygon`, `cancelPolygon`, `retractPolygonCorner`, `polygonStep`; its keys and double-click in `app/src/ui/CanvasView.cpp`; the close cursor in `app/src/ui/ToolCursors.cpp` | `crates/imaging/src/ui/select/polygon.rs`: `PolygonLassoTool` (`press`, `key`, `cursor`); `crates/behavior/src/geometry/draft.rs`: `OutlineDraft` (`press`, `held`, `shift_step`, `follow`, `close`, `close_at`, `cancel`, `retract`, `near_start`, `close_reach`); `crates/behavior/src/geometry/lock.rs`: `polygon_step` | JAN-1060 |
+| `app/src/ui/CanvasSelection.cpp` — which drag a press inside the ants starts, in `antsPress`; the move cursor there in `hoverCursorName` (`app/src/ui/CanvasView.cpp`) | `crates/imaging/src/ui/select/drag.rs`: `drag_kind`, `cursor_over` | JAN-1062 |
 
 ```text
 MIT License
