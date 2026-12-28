@@ -2,10 +2,10 @@
 // on a picture (JAN-1047). The same class as CanvasView.cpp, split where the
 // subject changes, as CanvasTools.cpp and CanvasColour.cpp are.
 //
-// One gesture, two meanings, decided by where the drag starts — which is the
-// only thing a person has already said by the time the button goes down:
+// One gesture, two meanings, decided by what the drag reaches:
 //
-//   - **On a picture**, the area dragged out becomes a selection of that
+//   - **On a picture** — started on it, or reaching it from beside it
+//     (JAN-1054) — the area dragged out becomes a selection of that
 //     picture's pixels: marching ants that stay after the release, until Esc,
 //     Deselect All or a click away. Fill, Delete, Cut, Copy and a colour from
 //     the Colour or Swatches panel then change only what is inside them. That
@@ -15,7 +15,7 @@
 //     (`libs/ui/tool/kis_selection_tool_helper.cpp`, the four actions
 //     Replace / Add / Subtract / Intersect). Read, not copied: this tree has no
 //     licence file, so it is reimplemented.
-//   - **Anywhere else**, it selects the objects it reaches — Inkscape's
+//   - **When it reaches no picture**, it selects the objects it reaches — Inkscape's
 //     rubberband (`src/ui/tools/select-tool.cpp`, touch vs. enclose) — so
 //     several can be moved or coloured together.
 //
@@ -352,6 +352,29 @@ QString CanvasView::pictureAt(const QPointF &page) const
     return {};
 }
 
+QString CanvasView::pictureReached(const QPainterPath &area, SelectionMode mode) const
+{
+    if (!m_publication)
+        return {};
+    const auto reaches = [&](const PageObject &o) {
+        return !o.hidden && !o.locked && m_publication->isSelectable(o)
+            && o.type == Doc::ObjectType::Picture && !o.isEmptyPictureFrame()
+            && frameToPage(o).map(visibleInFrame(m_publication, o)).intersects(area);
+    };
+    // Shift, Alt and both together carry on with the picture that already
+    // has ants, so a second loop that starts off it still adds to them.
+    if (mode != SelectionMode::Replace && hasPixelSelection()) {
+        if (const PageObject *o = m_publication->object(m_pixelPicture); o && reaches(*o))
+            return o->id;
+    }
+    const QVector<PageObject> &objs = m_publication->objects();
+    for (int i = objs.size() - 1; i >= 0; --i) {
+        if (reaches(objs.at(i)))
+            return objs.at(i).id;
+    }
+    return {};
+}
+
 bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
 {
     Q_UNUSED(event);
@@ -397,7 +420,7 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
     }
     m_lasso.clear();
     m_marquee = QRectF();
-    const QString picture = m_dragPicture;
+    QString picture = m_dragPicture;
     m_dragPicture.clear();
     viewport()->update();
     if (!m_publication)
@@ -425,6 +448,14 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
     else if (alt)
         mode = SelectionMode::Subtract;
 
+    // JAN-1054: a loop that *starts* beside the picture — on the page, or on
+    // the "6" — and goes round part of it still means the picture's pixels.
+    // PhotoCraft's Lasso selects the outline wherever the drag began and keeps
+    // only the part on the canvas (`engine-core/src/cmd/selection_cmds.rs`,
+    // `lasso()` → `polygon_selection()` with `clipToCanvas`); here the canvas
+    // is the picture the area reaches, and selectPixels() clips to it.
+    if (picture.isEmpty())
+        picture = pictureReached(area, mode);
     if (!picture.isEmpty()) {
         selectPixels(picture, area, mode);
         if (hasPixelSelection())

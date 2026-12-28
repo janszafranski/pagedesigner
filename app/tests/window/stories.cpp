@@ -370,9 +370,10 @@ private Q_SLOTS:
     void connectorJoinsTwoShapesAndFollowsThem();
     void qrCodeToolPlacesACode();
     void insertPictureFromFileMenu();
+    void lassoOverThePictureLeavesAFreehandArea();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 36);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 37);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -1152,6 +1153,68 @@ void JanStoriesRow::insertPictureFromFileMenu()
         QCOMPARE(pub->objects().size(), 1);
         QCOMPARE(pub->objects().first().type, ObjectType::Picture);
     });
+}
+
+void JanStoriesRow::lassoOverThePictureLeavesAFreehandArea()
+{
+    // Story (JAN-1054): "I pick the Lasso and draw a loop round part of the
+    // banner, starting above it on the big 6. The ants follow my loop and stay
+    // when I let go. Fill changes only inside it. Esc clears it." PhotoCraft's
+    // Lasso selects the outline wherever the drag starts and keeps the part on
+    // the canvas (engine-core selection_cmds.rs, lasso() -> polygon_selection()).
+    StoryWindow s(QStringLiteral("lasso-pixels"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    // Jan's cover: a "6" whose box is far bigger than the page, and the banner
+    // picture across the page. One point is one pixel of the banner: red top
+    // left, blue bottom left.
+    const QString six = scene.artisticText(QRectF(-300, -350, 1200, 1700), QStringLiteral("6"));
+    QVERIFY(!six.isEmpty());
+    const QString path = testPicture(QStringLiteral("banner.png"), 600, 200);
+    const QString banner = scene.picture(path, QRectF(0, 500, 600, 200));
+    s.settle();
+    chooseTool(&s.w, QStringLiteral("lasso"));
+    s.shot(QStringLiteral("before"));
+    // An irregular loop that starts on the 6, above the banner.
+    s.stroke({QPointF(100, 450), QPointF(175, 505), QPointF(250, 560), QPointF(215, 600),
+              QPointF(180, 640), QPointF(120, 620), QPointF(60, 600), QPointF(80, 525),
+              QPointF(100, 452)});
+    s.shot(QStringLiteral("after"));
+
+    CanvasView *canvas = s.canvas();
+    QVERIFY2(canvas->hasPixelSelection(), qPrintable(canvas->selection().join(u',')));
+    QCOMPARE(canvas->pixelSelectionPicture(), banner);
+    QCOMPARE(canvas->selection(), QStringList{banner});
+    const QPainterPath ants = canvas->pixelSelection();
+    QVERIFY(ants.contains(QPointF(150, 580)));    // inside the loop
+    QVERIFY(!ants.contains(QPointF(240, 630)));   // in its box, outside the loop
+    QVERIFY(!ants.contains(QPointF(200, 520)));   // likewise
+    QVERIFY(!ants.contains(QPointF(120, 480)));   // inside the loop, off the banner
+
+    // Fill: green, only inside the loop.
+    chooseTool(&s.w, QStringLiteral("fill"));
+    QVERIFY(canvas->hasPixelSelection());
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(0, 200, 0)));
+    s.w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Tolerance"))->setValue(0);
+    s.click(QPointF(150, 560));
+    s.shot(QStringLiteral("filled"));
+    const auto bannerPixel = [&](const QPointF &page) {
+        const PageObject *o = s.pub()->object(banner);
+        return Doc::pictureBits(s.pub(), *o).image.pixelColor((page - o->box.topLeft()).toPoint());
+    };
+    QCOMPARE(bannerPixel(QPointF(150, 560)), QColor(0, 200, 0));
+    QCOMPARE(bannerPixel(QPointF(120, 520)), QColor(0, 200, 0));
+    QCOMPARE(bannerPixel(QPointF(200, 520)), QColor(255, 0, 0));   // in the box, not the loop
+    QCOMPARE(bannerPixel(QPointF(40, 560)), QColor(255, 0, 0));    // left of the loop
+    QVERIFY2(!isReddish(s.pixel(QPointF(150, 560))), qPrintable(describe(s.pixel(QPointF(150, 560)))));
+    QVERIFY2(isReddish(s.pixel(QPointF(200, 520))), qPrintable(describe(s.pixel(QPointF(200, 520)))));
+    s.undo();
+    QCOMPARE(bannerPixel(QPointF(150, 560)), QColor(255, 0, 0));
+
+    // Esc clears the ants.
+    s.keys(QKeySequence(Qt::Key_Escape));
+    s.shot(QStringLiteral("cleared"));
+    QVERIFY(!canvas->hasPixelSelection());
 }
 
 #include "stories.moc"
