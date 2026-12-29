@@ -9,16 +9,11 @@
 # **This file is deliberately empty of flags, and that is the content.** An
 # absent file and a file saying "no flags" are the same instruction to
 # `land.sh`, but they are not the same thing to read: absent means nobody has
-# looked, and this means somebody has. Measured on Jan's live menu at
-# 01:35 on 22 December 2026 (JAN-932), with `./install.sh --check`, which names
-# the mode it measured in rather than assuming one:
-#
-#     just a... PAGEdesigner (rebuild) 2.612-03 matches this checkout
-#     Fix it with:  bash …/install.sh
-#
-# "(rebuild)" is the label of the default mode. `--replace` is the other one —
-# the plain name here, and the Python build's `pagecreator` entry hidden rather
-# than deleted. So a plain `./install.sh` is right on this machine, today.
+# looked, and this means somebody has. Both modes write the same entry,
+# `just a... PAGEdesigner`, since JAN-1114; `--replace` additionally hides the
+# Python build's `pagecreator` entry, and a plain install leaves that entry
+# exactly as it is. On Jan's machine it is already hidden (29 December 2026), so
+# a plain `./install.sh` keeps it that way and is right here, today.
 #
 # Why it is worth a file at all: the sibling repository has the opposite
 # answer. GRAPHICartist has carried `--replace-draw` since JAN-164, so a bare

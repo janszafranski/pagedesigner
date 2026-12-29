@@ -54,11 +54,12 @@ set -e
 [ "$VERSION_STATUS" = 0 ] \
     || fail "--version exited $VERSION_STATUS with no display (134 is the SIGABRT this test is for); stderr: $(cat "$WORK/version.err")"
 [ -n "$VERSION_OUT" ] || fail "--version printed nothing"
-# The marker, not just a number: a version only tells the two builds apart if
-# you already know which series is which, and the Python app has no --version
-# to compare against (app/src/app/Build.h).
-printf '%s\n' "$VERSION_OUT" | grep -q 'rebuild' \
-    || fail "--version does not say which build this is: $VERSION_OUT"
+# The application and its number, and no "rebuild" after them: that marker
+# came off everywhere when this became the only PAGEdesigner (JAN-1114).
+printf '%s\n' "$VERSION_OUT" | grep -qF "PAGEdesigner $(cat "$(dirname "$0")/../VERSION")" \
+    || fail "--version does not name the application and its version: $VERSION_OUT"
+printf '%s\n' "$VERSION_OUT" | grep -qi 'rebuild' \
+    && fail "--version still says \"rebuild\": $VERSION_OUT"
 ok "--version answers without a display, and names the build"
 
 # ------------------------------------------------------------------------ --help

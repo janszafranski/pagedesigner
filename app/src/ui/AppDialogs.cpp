@@ -922,7 +922,7 @@ void about(QWidget *parent, const std::function<bool(const QString &)> &openUrl)
             "<p>Program: <code>%7</code><br>Preferences: <code>%8</code></p>"
             "<p><a href=\"%9\">The collection's page for this application</a> · "
             "<a href=\"%10\">Buy Me a Coffee ☕</a></p>")
-            .arg(App::Build::displayName(), App::Update::installedVersion(),
+            .arg(App::Build::plainName(), App::Update::installedVersion(),
                  App::Build::variant())
             .arg(App::Fonts::bundledFamilies().size())
             .arg(Text::SpellChecker::isSupported() ? QStringLiteral("available")
@@ -934,7 +934,7 @@ void about(QWidget *parent, const std::function<bool(const QString &)> &openUrl)
 
     QMessageBox box(parent);
     box.setObjectName(QStringLiteral("aboutDialog"));
-    box.setWindowTitle(QStringLiteral("About %1").arg(App::Build::displayName()));
+    box.setWindowTitle(QStringLiteral("About %1").arg(App::Build::plainName()));
     box.setTextFormat(Qt::RichText);
     box.setText(text);
     box.setIconPixmap(QIcon(QStringLiteral(":/assets/brand/icon.svg")).pixmap(64, 64));
@@ -1568,7 +1568,7 @@ bool problem(QWidget *parent, const QString &text)
     // Named with the display name, not the bare one: an error dialog titled
     // "just a... PAGEdesigner" on this machine could have come from either of
     // the two applications of that name, which is the whole of JAN-474.
-    QMessageBox::warning(parent, App::Build::displayName(), text);
+    QMessageBox::warning(parent, App::Build::plainName(), text);
     return true;
 }
 

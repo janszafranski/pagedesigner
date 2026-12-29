@@ -2,9 +2,8 @@
 # install.sh — just a... PAGEdesigner into the directories your session reads.
 # No root.
 #
-#   ./install.sh              install or upgrade, as "just a... PAGEdesigner (rebuild)"
-#   ./install.sh --replace     install under the plain name and take the menu
-#                              entry over from the Python build
+#   ./install.sh              install or upgrade, as "just a... PAGEdesigner"
+#   ./install.sh --replace     the same, and hide the Python build's menu entry
 #   ./install.sh --restore     put the Python build's menu entry back
 #   ./install.sh --where      print the destinations, and where each came from
 #   ./install.sh --check      report whether the install matches this checkout
@@ -20,15 +19,13 @@
 # environment, defaulting to `<source>/build`. Out-of-tree builds are the normal
 # thing when two branches of this repository are being built at once (JAN-298).
 #
-# The name. "just a... PAGEdesigner" is already in Jan's menu, pointing at the
-# Python build in just-a-collection-of-apps. **Two entries with one name is
-# worse than no entry at all**, so by default this one is labelled "(rebuild)"
-# and the Python one is left exactly as it is. `--replace` is the other answer:
-# the plain name here, and the Python entry *hidden* rather than deleted — it is
-# another repository's file — so `--restore` can put it back and `pagecreator`
-# still runs from a terminal either way. `--check` measures it rather than
-# trusting it: whatever else is true, your menu must not offer two entries
-# reading the same thing.
+# The name. "just a... PAGEdesigner", the same name the Python build's entry in
+# just-a-collection-of-apps carries (JAN-1114). A plain install never touches
+# the Python entry. `--replace` is what hides it — *hidden* rather than
+# deleted, because it is another repository's file — so `--restore` can put it
+# back and `pagecreator` still runs from a terminal either way. **Two entries
+# with one name is worse than no entry at all**, so the install warns when the
+# Python one is still showing, and `--check` counts it as a problem.
 #
 # Build first — this installs `build/app/pagedesigner`, it does not compile it:
 #
@@ -125,16 +122,8 @@ fi
 # running window to the file by that name, and a mismatch is a window with the
 # wrong icon in its own taskbar group.
 ID=pagedesigner
-# Pre-release beside a Python build that is the one opening Jan's publications
-# today. The parenthesis is the whole distinction, so it goes in the Name rather
-# than only in the Comment, where a menu would never show it.
-LABEL_PLAIN="just a... PAGEdesigner"
-LABEL_REBUILD="$LABEL_PLAIN (rebuild)"
-if [ "$REPLACE" = 1 ]; then
-    LABEL="$LABEL_PLAIN"
-else
-    LABEL="$LABEL_REBUILD"
-fi
+# The same string as App::Build::plainName(), so the menu and the window agree.
+LABEL="just a... PAGEdesigner"
 BIN="$XDGS_BIN_DIR"
 DATA="$XDGS_DATA_HOME/$ID"
 APPS="$XDGS_DATA_HOME/applications"
@@ -213,18 +202,14 @@ build_stale_inputs() {
     return 0
 }
 
-# The mode is part of what is installed, not only of the command line. It is the
-# one thing that changes a file --check compares — the entry's `Name` — so a
-# --check that always built its reference without `--replace` reported exactly
-# one problem against a --replace install, every time, and offered a "fix" that
-# would rename the entry back and un-take the name (JAN-314). So when --check is
-# not told the mode, it reads it off the entry that is there. Only the two names
-# this script writes are recognised: a third one is a stale entry and is still
-# reported as one, below.
-if [ "$CHECK" = 1 ] && [ "$REPLACE" = 0 ] && [ -f "$DESKTOP" ] && \
-   [ "$(sed -n 's/^Name=//p' "$DESKTOP" | head -1)" = "$LABEL_PLAIN" ]; then
+# The mode is part of what is installed, not only of the command line, and the
+# "Fix it with" line --check prints must be in that mode, or it offers a fix
+# that undoes the install's own choice (JAN-314). Both modes write the same
+# entry now (JAN-1114), so the mode is read off the Python entry: hidden by this
+# script means --replace.
+if [ "$CHECK" = 1 ] && [ "$REPLACE" = 0 ] && [ -f "$PYTHON_DESKTOP" ] && \
+   grep -q "^$HIDDEN_BY$" "$PYTHON_DESKTOP"; then
     REPLACE=1
-    LABEL="$LABEL_PLAIN"
 fi
 
 # Ask the installed binary where it keeps its files, under the roots the
@@ -255,7 +240,7 @@ if [ "$RESTORE" = 1 ]; then
     chmod 644 "$PYTHON_DESKTOP"
     command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" 2>/dev/null || true
     log "The Python PAGEdesigner is back in your menu."
-    log "Run ./install.sh to put this one back under its own name."
+    log "Both entries now read \"$LABEL\"; ./install.sh --replace hides it again."
     exit 0
 fi
 
@@ -346,9 +331,9 @@ if [ "$CHECK" = 1 ]; then
     WORK="$(mktemp -d "${TMPDIR:-/tmp}/pagedesigner-check.XXXXXX")"
     trap 'rm -rf "$WORK"' EXIT
 
-    # The reference install is made in the same mode as the one being checked,
-    # or its menu entry carries the other `Name` and every --replace install
-    # looks stale (JAN-314).
+    # The reference install is made in the same mode as the one being checked
+    # (JAN-314). Both modes write the same entry since JAN-1114, so today this
+    # only keeps the two runs honest about each other.
     MODE=()
     [ "$REPLACE" = 1 ] && MODE=(--replace)
 
@@ -434,7 +419,7 @@ if [ "$CHECK" = 1 ]; then
         mine="$(sed -n 's/^Name=//p' "$DESKTOP" | head -1)"
         theirs="$(sed -n 's/^Name=//p' "$PYTHON_DESKTOP" | head -1)"
         if [ "$mine" = "$theirs" ] && ! grep -q '^NoDisplay=true$' "$PYTHON_DESKTOP"; then
-            STALE+=("your menu has two entries called \"$mine\" ($DESKTOP and $PYTHON_DESKTOP) — run ./install.sh, or ./install.sh --replace to take the name over")
+            STALE+=("your menu has two entries called \"$mine\" ($DESKTOP and $PYTHON_DESKTOP) — run ./install.sh --replace to hide the Python one")
         fi
     fi
 
@@ -486,9 +471,7 @@ if [ "$CHECK" = 1 ]; then
     xdg_session_paths_report >&2
     install_source_report "$DATA" >&2
     echo >&2
-    # In the mode that is installed. Plain `install.sh` against a --replace
-    # install would rename the entry to "(rebuild)" and give the name back to
-    # the Python build, which is not a fix for anything (JAN-314).
+    # In the mode that is installed (JAN-314).
     printf 'Fix it with:  bash %s/install.sh%s\n' "$SRC" "${MODE[*]:+ ${MODE[*]}}" >&2
     exit 1
 fi
@@ -712,6 +695,11 @@ if [ "$REPLACE" = 1 ] && [ -z "$REFERENCE" ] && [ -f "$PYTHON_DESKTOP" ]; then
         log "Hiding the Python PAGEdesigner's menu entry (./install.sh --restore undoes it)"
         printf 'NoDisplay=true\n%s\n' "$HIDDEN_BY" >> "$PYTHON_DESKTOP"
     fi
+elif [ -z "$REFERENCE" ] && [ -f "$PYTHON_DESKTOP" ] && \
+     [ "$(sed -n 's/^Name=//p' "$PYTHON_DESKTOP" | head -1)" = "$LABEL" ] && \
+     ! grep -q '^NoDisplay=true$' "$PYTHON_DESKTOP"; then
+    warn "the Python PAGEdesigner's menu entry is showing under the same name;"
+    warn "  ./install.sh --replace hides it (./install.sh --restore undoes that)"
 fi
 install -Dm644 "$SRC/packaging/$ID-mime.xml" "$MIME/packages/$ID.xml"
 if [ -z "$REFERENCE" ]; then

@@ -6606,13 +6606,10 @@ QString MainWindow::documentLabel() const
 
 void MainWindow::refreshTitle()
 {
-    // The name carries the variant marker, because the Python app's title bar
-    // reads the bare name and the two were otherwise identical — its only
-    // difference was putting the modified marker in front rather than behind,
-    // which is not something anyone can report from (JAN-474,
-    // app/src/app/Build.h).
+    // The plain product name: the "rebuild" marker it once carried (JAN-474)
+    // came off when this became the only PAGEdesigner (JAN-1114).
     setWindowTitle(QStringLiteral("%1 — %2").arg(documentLabel(),
-                                                 App::Build::displayName()));
+                                                 App::Build::plainName()));
 }
 
 void MainWindow::openDialog()

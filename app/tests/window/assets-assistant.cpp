@@ -61,7 +61,7 @@ void AssistantWordmarkRow::theStartupAssistantWearsTheWordmark()
     // the same image in both, so what it says has to include the marker that
     // tells them apart. A screen-reader user cannot fall back on reading the
     // title bar (JAN-474).
-    QCOMPARE(art->accessibleName(), App::Build::displayName());
+    QCOMPARE(art->accessibleName(), App::Build::plainName());
 
     // And it is not said twice: the text heading it replaces is a fallback for
     // a build with no brand resource, not a second title.

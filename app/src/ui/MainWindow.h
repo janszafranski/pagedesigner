@@ -603,8 +603,8 @@ private:
      *
      *  Shared by the title bar, which adds the application name after it, and
      *  by the Publications toolbar's chooser, which must not — a switcher
-     *  between two open publications that repeats "just a... PAGEdesigner
-     *  (rebuild)" on every row says nothing on the rows and buries the part
+     *  between two open publications that repeats "just a... PAGEdesigner"
+     *  on every row says nothing on the rows and buries the part
      *  that differs (JAN-474). */
     QString documentLabel() const;
     void refreshTitle();
