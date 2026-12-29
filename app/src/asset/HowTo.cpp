@@ -239,7 +239,10 @@ const Recipe kTopics[] = {
       "Fill, Line and Text at the top say where it goes; with text selected it "
       "goes to the letters, and Fill colours the box behind them. Swatches "
       "opens on Standard RGB until the publication has colours of its own; "
-      "Palette at the top switches.",
+      "Palette at the top switches. A selected shape has Fill and Line Colour "
+      "on its bar, and Format ▸ Fill has the colours, No Fill and Choose… at the "
+      "top. With nothing selected, the colour you pick is what the next shape is "
+      "drawn with.",
       "The Line panel sets the outline's width and style.",
       "With the Fill tool, click a letter, an outline, the inside of a shape or a "
       "patch of a picture to recolour just that with the foreground colour, or "

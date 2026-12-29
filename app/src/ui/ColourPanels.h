@@ -70,7 +70,9 @@ public:
      *  as one undo entry — what applyColour() does, for a caller that has
      *  no panel: the Eyedropper (JAN-1067), whose Colour panel may not have
      *  been built yet. With @a pixels false, marching ants are not filled and
-     *  the picture they are on is left as it is. */
+     *  the picture they are on is left as it is. With nothing selected the
+     *  fill or line target sets what the next shape is drawn with instead,
+     *  and returns true without an undo entry (JAN-1107). */
     static bool applyToTarget(Doc::Publication *publication, Doc::UndoStack *undo,
                               CanvasView *canvas, const Ink::Colour &colour, bool pixels);
 

@@ -7,6 +7,8 @@
 #include "text/TextOutline.h" // the letters a Fill click is aimed at
 #include "ui/ColourPanels.h" // SpectrumBlock, whose mapping is asserted below
 
+#include <QScopeGuard>
+
 // §7: the colour tools on the rail
 class ColourToolRow : public WindowTest
 {
@@ -1675,6 +1677,321 @@ void ColourDialogRow::theColourDialogsAreOneUndoEntryEach()
         QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Colour Management"));
         w.undoStack()->undo();
         QVERIFY(w.publication()->toJson() == before);
+    }
+}
+
+// JAN-1107: a box's fill — what it starts as, and every way to change it
+class ShapeFillRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aNewShapeIsTheSameColourOnADarkDesktop();
+    void aColourPickedWithNothingSelectedIsTheNextShapes();
+    void aSelectedShapeHasItsFillOnTheBar();
+    void theFillDialogHasAColourPicker();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(ShapeFillRow, "colour/ShapeFillRow", 1455, 4);
+
+namespace {
+
+/** Answers the Colour Selector the next time one opens anywhere under
+ *  @a root, choosing @a colour through its Hex field the way a person types
+ *  one, and records that it did. */
+void answerColourSelector(QWidget *root, const QColor &colour, bool *answered)
+{
+    QTimer::singleShot(0, root, [root, colour, answered] {
+        auto *dialog = root->findChild<QDialog *>(QStringLiteral("colourSelectorDialog"));
+        QVERIFY(dialog);
+        auto *model = dialog->findChild<QComboBox *>(QStringLiteral("colourModel"));
+        auto *hex = dialog->findChild<QLineEdit *>(QStringLiteral("colourHex"));
+        QVERIFY(model && hex);
+        // The eyedropper is on it too (Pick from Screen).
+        QVERIFY(dialog->findChild<QPushButton *>(QStringLiteral("colourPickFromScreen")));
+        model->setCurrentIndex(model->findData(int(Ink::Space::Rgb)));
+        QVERIFY(hex->isEnabled());
+        hex->setText(colour.name());
+        Q_EMIT hex->editingFinished();
+        *answered = true;
+        dialog->accept();
+    });
+}
+
+} // namespace
+
+void ShapeFillRow::aNewShapeIsTheSameColourOnADarkDesktop()
+{
+    // Jan, 29 December: "when I select the box icon and draw a box, it fills
+    // with black". The default fill was the window theme's `accent-wash`, and
+    // on his MaterialYouDark desktop that is near-black. These are what that
+    // scheme makes of the two tokens the defaults used to be read from.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    Tokens::setOverrides({{QStringLiteral("accent-wash"), QColor(0x1d, 0x1b, 0x20)},
+                          {QStringLiteral("fill-path"), QColor(0xe6, 0xe0, 0xe9)}});
+    const auto restore = qScopeGuard([] { Tokens::clearOverrides(); });
+    QCOMPARE(Tokens::colour(QStringLiteral("accent-wash")), QColor(0x1d, 0x1b, 0x20));
+
+    // The box, and the other Smart Shapes the same check was asked of.
+    int row = 0;
+    for (const QString &shape : {QStringLiteral("rectangle"), QStringLiteral("ellipse"),
+                                 QStringLiteral("star-5"), QStringLiteral("hexagon")}) {
+        chooseTool(&w, shape);
+        w.canvas()->setSelection({});
+        QApplication::processEvents();
+        const double y = 80 + 140 * row++;
+        dragOnCanvas(w.canvas(), QPointF(100, y), QPointF(240, y + 100));
+        const PageObject o = w.publication()->objects().last();
+        QCOMPARE(o.type, ObjectType::SmartShape);
+        QCOMPARE(o.shapeId, shape);
+        QVERIFY2(o.fill == Ink::Fill::solidRgb(CanvasView::defaultShapeFill()),
+                 qPrintable(QStringLiteral("%1 filled %2").arg(
+                     shape, o.fill.colour().rgbApproximation().name())));
+        QVERIFY2(o.line.fill == Ink::Fill::solidRgb(CanvasView::defaultShapeLine()),
+                 qPrintable(shape));
+        // Drawing hands back to the Pointer and selects what it drew.
+        QCOMPARE(w.canvas()->selection(), QStringList{o.id});
+    }
+}
+
+void ShapeFillRow::aColourPickedWithNothingSelectedIsTheNextShapes()
+{
+    // "the current fill/foreground swatch Jan has picked": a colour chosen on
+    // the Colour panel with nothing selected is what the next shape is filled
+    // with — not a document change, so not an undo entry.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    auto *panel = qobject_cast<ColourPanelBase *>(
+        w.findChild<QWidget *>(QStringLiteral("panel:colour")));
+    QVERIFY(panel);
+    panel->setTarget(ColourPanelBase::Target::Fill);
+    const auto restore = qScopeGuard([panel] { panel->setTarget(ColourPanelBase::Target::Fill); });
+
+    w.canvas()->setSelection({});
+    w.undoStack()->clear();
+    const Ink::Colour red = Ink::Colour::rgb8(220, 30, 30);
+    QVERIFY(ColourPanelBase::applyToTarget(w.publication(), w.undoStack(), w.canvas(), red,
+                                           true));
+    QCOMPARE(w.undoStack()->count(), 0);
+    chooseTool(&w, QStringLiteral("rectangle"));
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(260, 200));
+    PageObject drawn = w.publication()->objects().last();
+    QCOMPARE(drawn.type, ObjectType::SmartShape);
+    QVERIFY(drawn.fill == Ink::Fill::solid(red));
+
+    // The line target does the same for the outline.
+    panel->setTarget(ColourPanelBase::Target::Line);
+    w.canvas()->setSelection({});
+    const Ink::Colour blue = Ink::Colour::rgb8(20, 40, 200);
+    QVERIFY(ColourPanelBase::applyToTarget(w.publication(), w.undoStack(), w.canvas(), blue,
+                                           true));
+    chooseTool(&w, QStringLiteral("ellipse"));
+    dragOnCanvas(w.canvas(), QPointF(100, 300), QPointF(260, 400));
+    drawn = w.publication()->objects().last();
+    QVERIFY(drawn.line.colour() == blue);
+    QVERIFY(drawn.fill == Ink::Fill::solid(red));
+
+    // And No Colour on the fill target is an unfilled next shape, with its
+    // outline still there to see it by.
+    panel->setTarget(ColourPanelBase::Target::Fill);
+    w.canvas()->setSelection({});
+    QVERIFY(ColourPanelBase::applyToTarget(w.publication(), w.undoStack(), w.canvas(),
+                                           Ink::Colour::none(), true));
+    chooseTool(&w, QStringLiteral("rectangle"));
+    dragOnCanvas(w.canvas(), QPointF(300, 100), QPointF(460, 200));
+    drawn = w.publication()->objects().last();
+    QVERIFY(drawn.fill.isNone());
+    QVERIFY(drawn.line.isSet());
+}
+
+void ShapeFillRow::aSelectedShapeHasItsFillOnTheBar()
+{
+    // With a box selected, its fill is one click away: the Smart Shapes bar's
+    // Fill swatch, whose face is the box's colour, and one undo entry.
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    w.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    chooseTool(&w, QStringLiteral("rectangle"));
+    dragOnCanvas(w.canvas(), QPointF(100, 100), QPointF(260, 200));
+    QApplication::processEvents();
+    QCOMPARE(w.activeTool(), QStringLiteral("pointer"));
+    const QString id = w.publication()->objects().last().id;
+    QCOMPARE(w.canvas()->selection(), QStringList{id});
+
+    auto *bar = w.findChild<QToolBar *>(QStringLiteral("contextToolbar"));
+    QVERIFY(bar);
+    auto *fill = bar->findChild<QToolButton *>(QStringLiteral("context:Fill"));
+    auto *line = bar->findChild<QToolButton *>(QStringLiteral("context:Line Colour"));
+    QVERIFY2(fill && line, "a selected shape's bar has no Fill or Line Colour");
+    QVERIFY(fill->isEnabled() && line->isEnabled());
+    // The position and size are still on it, appended.
+    QVERIFY(bar->findChild<QDoubleSpinBox *>(QStringLiteral("context:Width")));
+    // The swatch shows the colour, not a blank square.
+    const QImage face = fill->icon().pixmap(fill->iconSize()).toImage();
+    QVERIFY(!face.isNull());
+    const QColor centre = face.pixelColor(face.width() / 2, face.height() / 2);
+    QCOMPARE(centre.rgb(), CanvasView::defaultShapeFill().rgb());
+
+    w.undoStack()->clear();
+    bool answered = false;
+    answerColourSelector(&w, QColor(255, 0, 0), &answered);
+    fill->click();
+    QApplication::processEvents();
+    QVERIFY(answered);
+    const PageObject *o = w.publication()->object(id);
+    QVERIFY(o);
+    QCOMPARE(o->fill.type, Ink::FillType::Solid);
+    QCOMPARE(o->fill.colour().rgbApproximation(), QColor(255, 0, 0));
+    QCOMPARE(w.undoStack()->count(), 1);
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->object(id)->fill
+            == Ink::Fill::solidRgb(CanvasView::defaultShapeFill()));
+
+    // The same on the Attributes toolbar, whose Fill menu now leads with it.
+    auto *attributes = w.findChild<QToolButton *>(QStringLiteral("attributesToolbar:Fill"));
+    QVERIFY(attributes && attributes->menu());
+    QAction *first = attributes->menu()->actions().value(0);
+    QVERIFY(first);
+    QCOMPARE(first->text(), QStringLiteral("Fill Colour…"));
+    w.undoStack()->clear();
+    answered = false;
+    answerColourSelector(&w, QColor(0, 160, 0), &answered);
+    first->trigger();
+    QApplication::processEvents();
+    QVERIFY(answered);
+    QCOMPARE(w.publication()->object(id)->fill.colour().rgbApproximation(), QColor(0, 160, 0));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Colour"));
+}
+
+void ShapeFillRow::theFillDialogHasAColourPicker()
+{
+    // "I right clicked and chose properties, and then fill... but there was no
+    // colour picker option in the following dialog."
+    const QString file = m_dir.filePath(QStringLiteral("jan1107-fill.pagc"));
+    QString id;
+    {
+        MainWindow w;
+        Scene scene(&w);
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        id = scene.shape(QStringLiteral("rectangle"), QRectF(80, 80, 180, 120));
+        w.canvas()->setSelection({id});
+        QApplication::processEvents();
+
+        // One pass per thing the Colour row does, each its own Fill dialog.
+        const auto viaDialog = [&](const std::function<void(QDialog *)> &use) {
+            w.undoStack()->clear();
+            bool opened = false;
+            QTimer::singleShot(0, &w, [&] {
+                auto *dialog = w.findChild<QDialog *>(QStringLiteral("fillDialog"));
+                QVERIFY(dialog);
+                use(dialog);
+                opened = true;
+                dialog->accept();
+            });
+            w.action(QStringLiteral("format.fill"))->trigger();
+            QApplication::processEvents();
+            QVERIFY(opened);
+            QCOMPARE(w.undoStack()->count(), 1);
+            QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill"));
+        };
+
+        // A swatch: the palette is there in one click, No Fill first.
+        viaDialog([](QDialog *d) {
+            auto *swatches = d->findChild<QListWidget *>(QStringLiteral("fillSwatches"));
+            QVERIFY(swatches);
+            QVERIFY(swatches->count() > 8);
+            QCOMPARE(swatches->item(0)->toolTip(), QStringLiteral("No Fill"));
+            Q_EMIT swatches->itemClicked(swatches->item(0));
+            auto *type = d->findChild<QComboBox *>(QStringLiteral("fillType"));
+            QCOMPARE(type->currentData().toInt(), int(Ink::FillType::None));
+        });
+        QVERIFY(w.publication()->object(id)->fill.isNone());
+
+        viaDialog([](QDialog *d) {
+            auto *swatches = d->findChild<QListWidget *>(QStringLiteral("fillSwatches"));
+            Q_EMIT swatches->itemClicked(swatches->item(1));
+            auto *type = d->findChild<QComboBox *>(QStringLiteral("fillType"));
+            QCOMPARE(type->currentData().toInt(), int(Ink::FillType::Solid));
+        });
+        QCOMPARE(w.publication()->object(id)->fill.type, Ink::FillType::Solid);
+
+        // Choose…: any colour, through the Colour Selector (which carries
+        // Pick from Screen, the eyedropper).
+        viaDialog([&w](QDialog *d) {
+            auto *choose = d->findChild<QPushButton *>(QStringLiteral("fillColour"));
+            QVERIFY(choose);
+            bool answered = false;
+            answerColourSelector(&w, QColor(200, 0, 0), &answered);
+            choose->click();
+            QVERIFY(answered);
+        });
+        QCOMPARE(w.publication()->object(id)->fill.colour().rgbApproximation(),
+                 QColor(200, 0, 0));
+
+        // On a gradient it colours the selected key colour, not the whole fill.
+        viaDialog([&w](QDialog *d) {
+            auto *type = d->findChild<QComboBox *>(QStringLiteral("fillType"));
+            type->setCurrentIndex(type->findData(int(Ink::FillType::Linear)));
+            auto *stops = d->findChild<QListWidget *>(QStringLiteral("fillStops"));
+            QVERIFY(stops && stops->count() >= 2);
+            stops->setCurrentRow(1);
+            bool answered = false;
+            answerColourSelector(&w, QColor(0, 0, 255), &answered);
+            d->findChild<QPushButton *>(QStringLiteral("fillColour"))->click();
+            QVERIFY(answered);
+        });
+        const Ink::Fill gradient = w.publication()->object(id)->fill;
+        QCOMPARE(gradient.type, Ink::FillType::Linear);
+        QCOMPARE(gradient.stops.value(1).colour.rgbApproximation(), QColor(0, 0, 255));
+
+        // The red goes back on for the save.
+        viaDialog([&w](QDialog *d) {
+            auto *type = d->findChild<QComboBox *>(QStringLiteral("fillType"));
+            type->setCurrentIndex(type->findData(int(Ink::FillType::Solid)));
+            bool answered = false;
+            answerColourSelector(&w, QColor(200, 0, 0), &answered);
+            d->findChild<QPushButton *>(QStringLiteral("fillColour"))->click();
+            QVERIFY(answered);
+        });
+
+        // The outline's own Fill dialog (Line Fill) has the same row.
+        w.undoStack()->clear();
+        bool lined = false;
+        QTimer::singleShot(0, &w, [&] {
+            auto *dialog = w.findChild<QDialog *>(QStringLiteral("fillDialog"));
+            QVERIFY(dialog);
+            QCOMPARE(dialog->windowTitle(), QStringLiteral("Line Fill"));
+            auto *swatches = dialog->findChild<QListWidget *>(QStringLiteral("fillSwatches"));
+            QVERIFY(swatches && swatches->count() > 1);
+            Q_EMIT swatches->itemClicked(swatches->item(1));
+            lined = true;
+            dialog->accept();
+        });
+        QVERIFY(ColourDialogs::fill(&w, w.publication(), w.undoStack(), {id}, true));
+        QVERIFY(lined);
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.publication()->object(id)->line.fill.type, Ink::FillType::Solid);
+
+        w.publication()->setFilePath(file);
+        QVERIFY(w.save());
+    }
+    {
+        // And it saved.
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+        const PageObject *o = w.publication()->object(id);
+        QVERIFY(o);
+        QCOMPARE(o->fill.type, Ink::FillType::Solid);
+        QCOMPARE(o->fill.colour().rgbApproximation(), QColor(200, 0, 0));
     }
 }
 

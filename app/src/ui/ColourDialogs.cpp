@@ -36,19 +36,8 @@ using Doc::PageObject;
 using Doc::Publication;
 
 namespace ColourDialogs {
-namespace {
 
-QDialogButtonBox *okCancel(QDialog *dialog)
-{
-    auto *buttons =
-        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-    return buttons;
-}
-
-/** A swatch of a colour, for a button in a dialog. */
-QIcon swatchIcon(const Ink::Colour &colour, const Ink::Context &ink, int size = 20)
+QIcon swatchIcon(const Ink::Colour &colour, const Ink::Context &ink, int size)
 {
     QPixmap pixmap(size, size);
     pixmap.fill(Qt::transparent);
@@ -63,6 +52,37 @@ QIcon swatchIcon(const Ink::Colour &colour, const Ink::Context &ink, int size = 
     }
     p.end();
     return QIcon(pixmap);
+}
+
+namespace {
+
+QDialogButtonBox *okCancel(QDialog *dialog)
+{
+    auto *buttons =
+        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    return buttons;
+}
+
+/** The colours a picker offers in one click: the publication's palette, its
+ *  scheme's five, then the standard CMYK palette. */
+QVector<Ink::Colour> offeredColours(const Publication *publication)
+{
+    QVector<Ink::Colour> offered;
+    if (publication) {
+        for (const Ink::Swatch &s : publication->palette().swatches())
+            offered.append(s.colour);
+        if (!publication->scheme().isEmpty())
+            for (int slot = 1; slot <= Ink::Scheme::Slots; ++slot)
+                offered.append(Ink::Colour::schemeSlot(slot));
+    }
+    // Kept alive while it is walked: the temporary's swatches would otherwise
+    // be a dangling reference.
+    const Ink::Palette standard = Ink::Palette::standardCmyk();
+    for (const Ink::Swatch &s : standard.swatches())
+        offered.append(s.colour);
+    return offered;
 }
 
 // inSpace() used to live here. It moved to Ink::inSpace() (colour/Colour.h)
@@ -240,19 +260,7 @@ Ink::Colour selectColour(QWidget *parent, const Ink::Colour &initial,
     swatches->setWrapping(true);
     swatches->setIconSize(QSize(20, 20));
     swatches->setFixedHeight(80);
-    QVector<Ink::Colour> offered;
-    if (publication) {
-        for (const Ink::Swatch &s : publication->palette().swatches())
-            offered.append(s.colour);
-        if (!publication->scheme().isEmpty())
-            for (int slot = 1; slot <= Ink::Scheme::Slots; ++slot)
-                offered.append(Ink::Colour::schemeSlot(slot));
-    }
-    // The standard CMYK palette, kept alive while it is walked: the
-    // temporary's swatches would otherwise be a dangling reference.
-    const Ink::Palette standard = Ink::Palette::standardCmyk();
-    for (const Ink::Swatch &s : standard.swatches())
-        offered.append(s.colour);
+    const QVector<Ink::Colour> offered = offeredColours(publication);
     for (const Ink::Colour &c : offered)
         new QListWidgetItem(swatchIcon(c, ink), QString(), swatches);
     layout->addWidget(swatches);
@@ -496,6 +504,42 @@ bool fill(QWidget *parent, Publication *publication, Doc::UndoStack *undo,
         type->addItem(Ink::fillTypeName(t), int(t));
     form->addRow(QStringLiteral("Fill Type"), type);
 
+    // The colour, in one click (JAN-1107). Before this the only way to a colour
+    // here was double-clicking a Key Colours row, which nothing on the dialog
+    // said, so a black box opened a Fill dialog with no way to make it red. No
+    // Fill first, then the palette; Choose… is the Colour Selector, with every
+    // model and Pick from Screen. On a gradient it colours the key colour
+    // selected below, on anything else it makes the fill that solid colour.
+    const QVector<Ink::Colour> offered = offeredColours(publication);
+    auto *swatches = new QListWidget(&dialog);
+    swatches->setObjectName(QStringLiteral("fillSwatches"));
+    swatches->setViewMode(QListView::IconMode);
+    swatches->setFlow(QListView::LeftToRight);
+    swatches->setWrapping(true);
+    swatches->setMovement(QListView::Static);
+    swatches->setIconSize(QSize(18, 18));
+    swatches->setGridSize(QSize(23, 23));
+    swatches->setFixedHeight(2 * 23 + 2 * swatches->frameWidth() + 2);
+    {
+        const Ink::Context ink = publication->inkContext();
+        auto *none = new QListWidgetItem(swatchIcon(Ink::Colour::none(), ink, 18), QString(),
+                                         swatches);
+        none->setToolTip(QStringLiteral("No Fill"));
+        for (const Ink::Colour &c : offered) {
+            auto *item = new QListWidgetItem(swatchIcon(c, ink, 18), QString(), swatches);
+            item->setToolTip(Ink::display(c, ink).name(QColor::HexRgb).toUpper());
+        }
+    }
+    auto *choose = new QPushButton(QStringLiteral("Choose…"), &dialog);
+    choose->setObjectName(QStringLiteral("fillColour"));
+    choose->setToolTip(QStringLiteral("Any colour: every model, a hex value, or Pick from "
+                                      "Screen."));
+    auto *colourRow = new QVBoxLayout;
+    colourRow->setContentsMargins(0, 0, 0, 0);
+    colourRow->addWidget(swatches);
+    colourRow->addWidget(choose, 0, Qt::AlignLeft);
+    form->addRow(QStringLiteral("Colour"), colourRow);
+
     // The key colours: a row per stop, each with its position and its colour,
     // which is what "add or subtract key colours from the gradient, apply
     // different key colours to individual handles" needs (`X9` p. 104).
@@ -594,6 +638,11 @@ bool fill(QWidget *parent, Publication *publication, Doc::UndoStack *undo,
         deleteStop->setEnabled(gradient && work.stops.size() > Ink::keyColourCount(work.type));
         reverse->setEnabled(gradient);
         resetPath->setEnabled(!work.path.isEmpty());
+        choose->setIcon(swatchIcon(
+            gradient ? work.stops.value(qMax(0, stops->currentRow())).colour
+                     : work.type == Ink::FillType::Solid ? work.colour()
+                                                         : Ink::Colour::none(),
+            ink));
 
         if (line)
             sample.line.fill = work;
@@ -698,6 +747,41 @@ bool fill(QWidget *parent, Publication *publication, Doc::UndoStack *undo,
     QObject::connect(resetPath, &QPushButton::clicked, &dialog, [&] {
         work.path.clear();
         show();
+    });
+    /** No colour is No Fill; a colour goes onto the selected key colour of a
+     *  gradient, and makes anything else that solid colour. */
+    const auto putColour = [&](const Ink::Colour &colour) {
+        if (!colour.isSet()) {
+            work.type = Ink::FillType::None;
+            work.normalise();
+        } else if (Ink::isGradient(work.type) && !work.stops.isEmpty()) {
+            work.stops[qBound(0, stops->currentRow(), int(work.stops.size()) - 1)].colour =
+                colour;
+        } else {
+            work = Ink::Fill::solid(colour);
+        }
+        show();
+    };
+    QObject::connect(swatches, &QListWidget::itemClicked, &dialog,
+                     [&](QListWidgetItem *item) {
+                         const int at = swatches->row(item);
+                         if (at == 0)
+                             putColour(Ink::Colour::none());
+                         else if (at > 0 && at <= offered.size())
+                             putColour(offered.at(at - 1));
+                     });
+    QObject::connect(choose, &QPushButton::clicked, &dialog, [&] {
+        const bool gradient = Ink::isGradient(work.type) && !work.stops.isEmpty();
+        const Ink::Colour current = gradient
+            ? work.stops.at(qBound(0, stops->currentRow(), int(work.stops.size()) - 1)).colour
+            : work.colour();
+        bool ok = false;
+        const Ink::Colour chosen = selectColour(&dialog, current, publication,
+                                                line ? QStringLiteral("Line Colour")
+                                                     : QStringLiteral("Fill Colour"),
+                                                &ok);
+        if (ok)
+            putColour(chosen);
     });
 
     layout->addWidget(okCancel(&dialog));
