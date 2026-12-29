@@ -89,6 +89,7 @@ private Q_SLOTS:
     void theHyphenationZoneDecidesWhetherABreakIsWorthTaking();
     void aNoBreakRunMovesToTheNextLineWhole();
     void aNoBreakRunTooWideForAnyLineIsBrokenNotLost();
+    void aLetterOutlineSurvivesTheFileAndResolves();
     void lockToBaselinePutsEveryBaselineOnTheGrid();
     void spaceBeforeIsSuppressedAtTheTopOfAFrame();
     void sameStyleSpacingCanBeSuppressed();
@@ -1233,6 +1234,30 @@ void TestText::aNoBreakRunMovesToTheNextLineWhole()
     QCOMPARE(CharFormat::fromJson(off.toJson()).noBreak, std::optional<bool>(false));
     QVERIFY(!CharFormat::fromJson(CharFormat().toJson()).noBreak.has_value());
     QVERIFY(!CharFormat::common(on, off).noBreak.has_value());
+}
+
+void TestText::aLetterOutlineSurvivesTheFileAndResolves()
+{
+    // JAN-1106: Text Properties' outline round the letters is a character
+    // property like the colour: it goes through the file, and a run that says
+    // nothing about it inherits no outline.
+    CharFormat outlined;
+    outlined.outline = Ink::Colour::fromQColor(QColor(200, 0, 0));
+    outlined.outlineWidth = 2.5;
+    const CharFormat back = CharFormat::fromJson(outlined.toJson());
+    QCOMPARE(back, outlined);
+    QVERIFY(!CharFormat::fromJson(CharFormat().toJson()).outline.has_value());
+
+    ResolvedChar resolved;
+    QVERIFY(!resolved.hasOutline());
+    resolved.apply(back);
+    QVERIFY(resolved.hasOutline());
+    QCOMPARE(resolved.outlineWidth, 2.5);
+    // A colour with no width is no outline.
+    CharFormat thin;
+    thin.outlineWidth = 0.0;
+    resolved.apply(thin);
+    QVERIFY(!resolved.hasOutline());
 }
 
 void TestText::aNoBreakRunTooWideForAnyLineIsBrokenNotLost()

@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QCursor>
+#include <QFontMetricsF>
 #include <QHash>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -2177,6 +2178,28 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
     viewport()->update();
 }
 
+QRectF CanvasView::artisticBoxToFill(const Text::ResolvedChar &format, const QRectF &drawn,
+                                     double *size)
+{
+    // The letters are what fills the box: a capital's top at the drawn top
+    // and the baseline at the drawn bottom, descenders below it as in any
+    // line. A line of text is the font's ascent and descent tall
+    // (Text::layout) and starts at the frame's top, so the frame goes up by
+    // the room the font keeps above its capitals. All of it is in proportion
+    // to the size, measured at sixteen units a point as the layout measures,
+    // so hinting does not round a small face.
+    const double at = qMax(1.0, format.effectiveSize());
+    const QFontMetricsF metrics(format.font(16.0));
+    const double cap = metrics.capHeight() / 16.0 / at;
+    const double ascent = metrics.ascent() / 16.0 / at;
+    const double descent = metrics.descent() / 16.0 / at;
+    const double effective = cap > 0 ? qMax(4.0, drawn.height() / cap) : qMax(4.0, drawn.height());
+    *size = effective * (format.size / at);
+    // A point more than the line, which is the slack `hugArtisticText` keeps.
+    return QRectF(drawn.left(), drawn.top() - (ascent - cap) * effective, drawn.width(),
+                  (ascent + descent) * effective + 1.0);
+}
+
 PageObject CanvasView::newObjectFor(const QRectF &pageRectIn) const
 {
     PageObject o;
@@ -2499,7 +2522,8 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         if (!m_publication || !m_undo)
             break;
         QRectF box = m_marquee;
-        if (!m_dragMoved || box.width() < 2 || box.height() < 2) {
+        const bool clicked = !m_dragMoved || box.width() < 2 || box.height() < 2;
+        if (clicked) {
             // A click rather than a drag gets a default-sized object there,
             // which is how PagePlus's text and shape tools behave.
             QSizeF fallback = m_tool == QLatin1String("artistic-text")
@@ -2548,6 +2572,16 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
             frame.style = o.style;
             frame.fill = o.fill;
             frame.line = o.line;
+            // JAN-1106: a drawn box is the height of the letters, not a frame
+            // with ordinary type in it. Their size comes from the box, and the
+            // frame is the line those letters need; the width follows the text
+            // once it is typed (Publication::hugArtisticText). A click draws
+            // no box and gets the tool's ordinary size.
+            if (o.type == ObjectType::ArtisticText && !clicked) {
+                frame.box = artisticBoxToFill(m_publication->storyCharFormat(frame.storyId),
+                                              o.box, &frame.style.size);
+                o.style.size = frame.style.size;
+            }
             m_publication->updateObject(frame);
         } else {
             id = m_publication->addObject(o);
@@ -2580,10 +2614,9 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
                 Text::CharFormat size;
                 size.size = o.style.size;
                 m_text->applyCharFormat(size, QStringLiteral("Font Size"));
-            }
-            if (o.type == ObjectType::ArtisticText && m_text && m_text->isActive()) {
                 m_newArtisticId = id;
                 m_newArtisticIndex = m_undo->stack()->index();
+                m_newArtisticByClick = clicked;
             }
         } else {
             Q_EMIT toolFinished();
@@ -3855,6 +3888,12 @@ void CanvasView::paintSelection(QPainter &p)
         || m_tool == QLatin1String("rectangle-select")
         || m_tool == QLatin1String("ellipse-select") || m_tool == QLatin1String("magic-wand");
     if (selecting && hasPixelSelection() && m_selection == QStringList{m_pixelPicture})
+        return;
+    // JAN-1106: text started with a click is a caret and the letters, with no
+    // box round them while they are typed. The box comes when the typing is
+    // finished, which is when `m_newArtisticId` is let go.
+    if (m_newArtisticByClick && !m_newArtisticId.isEmpty() && isEditingText()
+        && m_text->frameId() == m_newArtisticId)
         return;
     const QRectF bounds = selectionBounds();
     if (bounds.isNull())

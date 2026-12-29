@@ -516,6 +516,12 @@ private:
      *  above skip an empty one, and a claim that the handler then refuses is
      *  the thing JAN-662 settled this window does not do. */
     bool canFormatText() const;
+    /** JAN-1106: the right-click menu's Properties… on text — its font, size,
+     *  fill and outline, bold and italic, alignment and line spacing, each
+     *  applied as it is changed and each one Undo. Over the whole of the
+     *  selected text objects, or the letters selected in the one being
+     *  edited. The dialog is `textPropertiesDialog`. */
+    void openTextProperties();
     /** What those bars *show*, read from the same place they write to: the
      *  caret's resolved formatting, or the first paragraph of the selected
      *  object's story, which is what the Character panel shows for it. */

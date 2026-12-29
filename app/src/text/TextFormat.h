@@ -201,6 +201,11 @@ struct CharFormat
     std::optional<Ink::Colour> colour;
     /** The highlight behind the text — the Character panel's second swatch. */
     std::optional<Ink::Colour> highlight;
+    /** The letters' own outline: its colour and its width in points
+     *  (JAN-1106, Text Properties' "Outline"). No colour, or no width, is no
+     *  outline, which is the common case. */
+    std::optional<Ink::Colour> outline;
+    std::optional<double> outlineWidth;
     /** Tracking: thousandths of an em added between every character. */
     std::optional<double> tracking;
     /** Manual kerning for this run, thousandths of an em. Independent of
@@ -288,6 +293,10 @@ struct ResolvedChar
     Ink::Colour colour = Ink::Colour::defaultInk();
     /** No colour means no highlight, which is the common case. */
     Ink::Colour highlight;
+    /** No colour or no width means no outline round the letters. */
+    Ink::Colour outline;
+    double outlineWidth = 0;
+    bool hasOutline() const { return outline.isSet() && outlineWidth > 0; }
     double tracking = 0;
     double kerning = 0;
     bool gposKerning = true;

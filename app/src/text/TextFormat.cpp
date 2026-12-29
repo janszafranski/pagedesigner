@@ -14,7 +14,8 @@ namespace Text {
 // section, and no operation can be forgotten.
 #define CHAR_FIELDS(F)                                                                            \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
-    F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
+    F(colour) F(highlight) F(outline) F(outlineWidth) F(tracking) F(kerning) F(gposKerning)       \
+    F(baselineShift)                                                                              \
     F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(noBreak)           \
     F(charStyle) F(anchoredObject) F(indexEntry) F(noteId) F(features)
 
@@ -22,7 +23,8 @@ namespace Text {
 // reference to a style rather than a property of the text.
 #define CHAR_VALUE_FIELDS(F)                                                                      \
     F(family) F(size) F(bold) F(italic) F(underline) F(underlineStyle) F(strikethrough)           \
-    F(colour) F(highlight) F(tracking) F(kerning) F(gposKerning) F(baselineShift)                 \
+    F(colour) F(highlight) F(outline) F(outlineWidth) F(tracking) F(kerning) F(gposKerning)       \
+    F(baselineShift)                                                                              \
     F(horizontalScale) F(verticalScale) F(textCase) F(position) F(language) F(noBreak)           \
     F(anchoredObject) F(noteId) F(features)
 
@@ -619,6 +621,8 @@ QJsonObject CharFormat::toJson() const
     put(o, "strikethrough", strikethrough);
     put(o, "colour", colour);
     put(o, "highlight", highlight);
+    put(o, "outline", outline);
+    put(o, "outlineWidth", outlineWidth);
     put(o, "tracking", tracking);
     put(o, "kerning", kerning);
     put(o, "gposKerning", gposKerning);
@@ -649,6 +653,8 @@ CharFormat CharFormat::fromJson(const QJsonObject &o)
     take(o, "strikethrough", f.strikethrough);
     take(o, "colour", f.colour);
     take(o, "highlight", f.highlight);
+    take(o, "outline", f.outline);
+    take(o, "outlineWidth", f.outlineWidth);
     take(o, "tracking", f.tracking);
     take(o, "kerning", f.kerning);
     take(o, "gposKerning", f.gposKerning);
