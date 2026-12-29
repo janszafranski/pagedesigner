@@ -126,7 +126,7 @@ class-styled element that carries either: `stroke-dasharray="2 1.6"` and
 `style="stroke-width:2.6"` alike. Qt 6.12 draws them, so nothing looked wrong
 on Linux while 55 elements in 42 icons were blank on Windows, and Rectangle
 Select and Ellipse Select drew as the same square (JAN-1074). The lint in §6
-refuses one, and `tst_theme`'s `everyElementOfEveryIconDrawsSomething`
+refuses one, and `tst_assets`'s `everyElementOfEveryIconDrawsSomething`
 renders each element on its own under whatever Qt the build has.
 
 The literal fallbacks are the light-theme values, so a standalone `.svg` opened

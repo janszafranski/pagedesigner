@@ -45,8 +45,6 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QPainter>
-#include <QSvgRenderer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -267,7 +265,6 @@ private slots:
     void aPreferenceCannotInventAMetric();
     void anIconsOnePixelLineIsOnePixelAtEveryIconSize_data();
     void anIconsOnePixelLineIsOnePixelAtEveryIconSize();
-    void everyElementOfEveryIconDrawsSomething();
 
     // --- the real window, under Jan's own style
     void theStyleIsDarklyInThisTest();
@@ -2449,69 +2446,6 @@ void TestTheme::anIconsOnePixelLineIsOnePixelAtEveryIconSize()
              qPrintable(QStringLiteral("ink inside the edge (alpha %1): the line is wider "
                                        "than its grid — the icon was scaled off it")
                             .arg(alphaAt(inset + 3 * k))));
-}
-
-void TestTheme::everyElementOfEveryIconDrawsSomething()
-{
-    // JAN-1074. The Qt the Windows build ships, 6.9.3, drew no stroke at all
-    // for a class-styled element carrying `stroke-dasharray="…"` or
-    // `style="stroke-width:…"` -- 55 elements in 42 icons, every guide and
-    // hidden edge and every thick sample, while Jan's 6.12 drew them all. Two
-    // select tools came out as the same square, which is how CI saw it.
-    //
-    // So: each element on its own, under the icon's own <style>, has to put
-    // ink down. This runs under whatever Qt the build has, which in CI is the
-    // Windows one; the icongen lint says why it failed, this says that it did.
-    static const QRegularExpression tone(QStringLiteral("var\\(--icon-[a-z]+,(#[0-9a-f]+)\\)"));
-    static const QRegularExpression element(QStringLiteral(
-        "<(?:path|rect|circle|ellipse|line|polyline|polygon)\\b[^>]*/>"));
-    const auto ink = [](const QString &svg) {
-        QSvgRenderer renderer(svg.toUtf8());
-        QImage img(32, 32, QImage::Format_ARGB32);
-        img.fill(Qt::transparent);
-        QPainter p(&img);
-        renderer.render(&p, QRectF(0, 0, 32, 32));
-        p.end();
-        int n = 0;
-        for (int y = 0; y < img.height(); ++y)
-            for (int x = 0; x < img.width(); ++x)
-                n += qAlpha(img.pixel(x, y)) > 0;
-        return n;
-    };
-
-    // The negative control: a fill on an open subpath draws nothing anywhere,
-    // so the harness has to see that, or a pass below proves nothing.
-    const QString control = QStringLiteral(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><style>"
-        ".bf{fill:#000;stroke:none}</style><path class=\"bf\" d=\"M2 2L14 14\"/></svg>");
-    QCOMPARE(ink(control), 0);
-
-    QStringList dead;
-    int icons = 0;
-    const QDir dir(QStringLiteral(":/assets/icons"));
-    for (const QString &file : dir.entryList({QStringLiteral("*.svg")}, QDir::Files)) {
-        if (file == QStringLiteral("sprite.svg"))
-            continue;
-        QFile f(dir.filePath(file));
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        const QString svg = QString::fromUtf8(f.readAll()).replace(tone, QStringLiteral("\\1"));
-        QList<QRegularExpressionMatch> els;
-        for (auto it = element.globalMatch(svg); it.hasNext();)
-            els << it.next();
-        QVERIFY2(!els.isEmpty(), qPrintable(file + QStringLiteral(" has no elements")));
-        ++icons;
-        const qsizetype from = els.first().capturedStart();
-        const qsizetype to = els.last().capturedEnd();
-        for (const auto &m : els)
-            if (ink(svg.left(from) + m.captured() + svg.mid(to)) == 0)
-                dead << file + QStringLiteral(": ") + m.captured();
-    }
-    QVERIFY2(icons > 400, qPrintable(QStringLiteral("only %1 icons in :/assets/icons").arg(icons)));
-    QVERIFY2(dead.isEmpty(),
-             qPrintable(QStringLiteral("%1 element(s) draw nothing under Qt %2:\n  %3")
-                            .arg(dead.size())
-                            .arg(QString::fromLatin1(qVersion()))
-                            .arg(dead.join(QStringLiteral("\n  ")))));
 }
 
 // ----------------------------------------------- the real window, under darkly
