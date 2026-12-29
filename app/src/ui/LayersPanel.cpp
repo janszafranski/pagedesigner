@@ -625,6 +625,13 @@ void LayersPanel::refresh()
         }
         item->setExpanded(!m_collapsed.contains(l.id));
     }
+    // An object or group row has no toggles, so its label takes the whole
+    // width rather than stopping short of three empty columns (JAN-1104).
+    // After the loop: a row has to be in the tree before it can span.
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (kindOf(*it) != LayerRow)
+            (*it)->setFirstColumnSpanned(true);
+    }
     // A master is edited as a page but has no layers of its own, so the panel
     // says so rather than showing an empty tree with live buttons.
     m_tree->setEnabled(!m_publication->isEditingMaster());
