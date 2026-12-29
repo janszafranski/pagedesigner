@@ -2863,7 +2863,7 @@ void JanStoriesRow::photoFiltersUnderTheAntsChangeOnlyTheSelection()
             seen->note = d->findChild<QLabel *>(QStringLiteral("filterSelectionNote"));
             d->findChild<QListWidget *>(QStringLiteral("filterCatalogue"))->setCurrentRow(0);
             d->findChild<QPushButton *>(QStringLiteral("filterAdd"))->click();
-            d->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"))->setValue(1.0);
+            d->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"))->setValue(100);
             seen->brushOn = d->findChild<QCheckBox *>(QStringLiteral("filterBrushOn"))->isChecked();
             seen->row = d->findChild<QListWidget *>(QStringLiteral("filterStack"))->item(0)->text();
             QWidget *preview = d->findChild<QWidget *>(QStringLiteral("brushPreview"));
@@ -3250,11 +3250,14 @@ void JanStoriesRow::hueSaturationTurnsAndColourisesAPicture()
         QTest::mouseClick(colourise, Qt::LeftButton, Qt::NoModifier,
                           QPoint(8, colourise->height() / 2));
         QVERIFY(colourise->isChecked());
-        QCOMPARE(saturation->value(), 0.25);
+        // Shown as the percentage it is, not the 0.25 it is stored as (JAN-1079).
+        QCOMPARE(saturation->value(), 25.0);
+        QCOMPARE(saturation->text(), QStringLiteral("25 %"));
         QVERIFY2(!hue->isEnabled(), "the turn is not used while Colourise is on");
         QVERIFY(colourHue->isEnabled());
         typeInto(colourHue, QStringLiteral("240"));
-        typeInto(saturation, QStringLiteral("0.6"));
+        typeInto(saturation, QStringLiteral("60"));
+        QCOMPARE(saturation->text(), QStringLiteral("60 %"));
         colourised = true;
         clickOk(dialog);
     });
