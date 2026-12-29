@@ -939,6 +939,11 @@ QString CanvasView::toolCursorName(Qt::KeyboardModifiers modifiers) const
     }
     if (m_tool == QLatin1String("guide"))
         return QStringLiteral("cross");
+    // Alt with the Fill tool or the Brush picks a colour (JAN-1067), and the
+    // pointer says so before the click, as PhotoCraft's does.
+    if ((modifiers & Qt::AltModifier)
+        && (isFillTool() || m_tool == QLatin1String("brush")))
+        return QStringLiteral("eyedropper");
     // Every other tool wears its own: the crosshair or I-beam that says where
     // the click lands, and the tool's rail icon beside it (JAN-1035).
     return m_tool;
@@ -1641,6 +1646,12 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // The Eyedropper, and Alt with the Fill tool or the Brush
+    // (CanvasEyedropper.cpp). First, because with Alt held the press is a
+    // pick and not the tool's own.
+    if (eyedropperPress(event, page))
+        return;
+
     // The `P5` picture tools: the two crop tools, and panning a picture
     // inside its frame (CanvasPictures.cpp). They come before the `P4` tools
     // because a crop tool's press on a resize handle is a crop and not a
@@ -1826,6 +1837,9 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         verticalScrollBar()->setValue(m_rightPanBars.y() - moved.y());
         return;
     }
+
+    if (eyedropperMove(event, page))
+        return;
 
     if (contentMove(event, page))
         return;
@@ -2341,6 +2355,9 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
                      viewport()->mapToGlobal(m_rightPressViewport));
         return;
     }
+
+    if (eyedropperRelease(event, toPage(event->position())))
+        return;
 
     if (contentRelease(event, toPage(event->position()))) {
         applyCursor();

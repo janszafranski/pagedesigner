@@ -479,6 +479,16 @@ void theWindow(Guide &g)
         "ants are showing, and on the Arrange menu. If a crop control cannot act on what "
         "is selected, the hint line at the bottom of the window says why."));
     g.prose(QStringLiteral(
+        "The <b>Eyedropper</b>, beside the Fill tool, picks a colour from the page. "
+        "Over a picture it reads the picture's own pixels, whatever the zoom, so a "
+        "photograph gives the colour of its pixel and not a blend of what the screen "
+        "shows; <b>Sample Size</b> averages a square of them. Over a shape it gives the "
+        "shape's own colour. A click makes it the foreground colour and gives it to "
+        "what is selected, as the Colour panel's Fill, Line or Text switch says; "
+        "Alt-click makes it the background colour. Drag to keep picking. With the Fill "
+        "tool or the Brush, hold Alt and click to pick without changing tools. "
+        "<b>Pick from Screen</b> on the Colour panel is still there for other windows."));
+    g.prose(QStringLiteral(
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));

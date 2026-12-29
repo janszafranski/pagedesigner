@@ -12,6 +12,7 @@
 #include "pic/Picture.h"
 #include "pic/PictureLibrary.h"
 #include "pic/QrCode.h"
+#include "pic/Sample.h"
 #include "pic/SelectionMask.h"
 
 #include <tuple>
@@ -88,6 +89,7 @@ private Q_SLOTS:
     void smoothRemovesSpecksAndRoundsCorners();
     void growAndSimilarTakeInMatchingColours();
     void theEraserRubsPixelsOutAsPhotoCraftsDoes();
+    void theEyedropperSamplesAsPhotoCraftsDoes();
     void theFileFilterOnlyOffersWhatCanBeRead();
     void aMissingFormatSaysHowToGetIt();
 
@@ -435,6 +437,70 @@ void TestPictures::anAntiAliasedFloodFillBlendsItsEdge()
     ants.scanLine(0)[1] = 255;
     QCOMPARE(Pic::floodFill(masked, QPoint(0, 0), red, 0, true, &ants, true), 2);
     QCOMPARE(masked.pixel(2, 0), qRgb(128, 128, 128));
+}
+
+void TestPictures::theEyedropperSamplesAsPhotoCraftsDoes()
+{
+    // JAN-1067: PhotoCraft's `sample_cmds.rs` tests
+    // `sample_rect_centres_the_square_and_clips_to_the_canvas`,
+    // `average_weights_by_alpha_and_ignores_garbage`,
+    // `integer_average_rounds_native_half_levels_to_even` and
+    // `integer_average_rounds_only_the_mean_and_weights_by_alpha`, at 8 bits.
+    const QRect canvas(0, 0, 20, 10);
+    QCOMPARE(Pic::sampleRect(QPoint(5, 5), 1, canvas), QRect(5, 5, 1, 1));
+    QCOMPARE(Pic::sampleRect(QPoint(5, 5), 3, canvas), QRect(4, 4, 3, 3));
+    QCOMPARE(Pic::sampleRect(QPoint(10, 5), 5, canvas), QRect(8, 3, 5, 5));
+    // Corners and edges: the square is clipped.
+    QCOMPARE(Pic::sampleRect(QPoint(0, 0), 5, canvas), QRect(0, 0, 3, 3));
+    QCOMPARE(Pic::sampleRect(QPoint(19, 9), 11, canvas), QRect(14, 4, 6, 6));
+    QCOMPARE(Pic::sampleRect(QPoint(10, 5), 101, canvas), canvas);
+    // Off the picture, or not one of the sizes: nothing.
+    QVERIFY(Pic::sampleRect(QPoint(-1, 3), 3, canvas).isEmpty());
+    QVERIFY(Pic::sampleRect(QPoint(20, 3), 3, canvas).isEmpty());
+    QVERIFY(Pic::sampleRect(QPoint(3, 3), 4, canvas).isEmpty());
+    QVERIFY(Pic::sampleRect(QPoint(3, 3), 0, canvas).isEmpty());
+    QVERIFY(!Pic::sampleColour(QImage(4, 4, QImage::Format_ARGB32), QPoint(4, 0), 1).isValid());
+
+    // Opaque red beside opaque blue in a clear 3 by 3: the clear pixels do
+    // not darken the average, and its alpha is the mean coverage, 2/9.
+    QImage image(3, 3, QImage::Format_ARGB32);
+    image.fill(qRgba(0, 255, 0, 0));
+    image.setPixel(0, 0, qRgba(255, 0, 0, 255));
+    image.setPixel(1, 0, qRgba(0, 0, 255, 255));
+    // 127.5 rounds half to even.
+    QCOMPARE(Pic::sampleColour(image, QPoint(1, 1), 3), QColor(128, 0, 128, 57));
+    // A Point Sample is the pixel itself, alpha and all.
+    QCOMPARE(Pic::sampleColour(image, QPoint(1, 0), 1), QColor(0, 0, 255, 255));
+    QCOMPARE(Pic::sampleColour(image, QPoint(2, 2), 1), QColor(0, 255, 0, 0));
+    // Nothing visible in the square: transparent black.
+    QImage clear(5, 5, QImage::Format_ARGB32);
+    clear.fill(qRgba(77, 77, 77, 0));
+    QCOMPARE(Pic::sampleColour(clear, QPoint(2, 2), 5), QColor(0, 0, 0, 0));
+
+    // Half levels round to even: 1 and 2 give 2, 128 and 129 give 128,
+    // 129 and 130 give 130.
+    for (const auto &[lo, want] : {std::pair{1, 2}, std::pair{128, 128}, std::pair{129, 130}}) {
+        image.fill(qRgba(0, 0, 0, 0));
+        image.setPixel(0, 0, qRgba(lo, lo, lo, 255));
+        image.setPixel(1, 0, qRgba(lo + 1, lo + 1, lo + 1, 255));
+        const QColor c = Pic::sampleColour(image, QPoint(1, 1), 3);
+        QVERIFY2(c.red() == want && c.green() == want && c.blue() == want,
+                 qPrintable(QStringLiteral("%1: %2").arg(lo).arg(c.name())));
+    }
+    // A half-opaque pixel counts half: 100 beside 107 at half alpha is 102.
+    image.fill(qRgba(0, 0, 0, 0));
+    image.setPixel(0, 0, qRgba(100, 100, 100, 255));
+    image.setPixel(1, 0, qRgba(107, 107, 108, 128));
+    const QColor half = Pic::sampleColour(image, QPoint(1, 1), 3);
+    QCOMPARE(half.red(), 102);
+    QCOMPARE(half.blue(), 103);
+    // A premultiplied picture is read by its colour, not its colour darkened
+    // (that would be 85). Premultiplied, 107 at alpha 128 is stored as 54,
+    // which is 107.6 again, so the average is 103 rather than 102.
+    QCOMPARE(Pic::sampleColour(image.convertToFormat(QImage::Format_ARGB32_Premultiplied),
+                               QPoint(1, 1), 3)
+                 .red(),
+             103);
 }
 
 void TestPictures::theEraserRubsPixelsOutAsPhotoCraftsDoes()

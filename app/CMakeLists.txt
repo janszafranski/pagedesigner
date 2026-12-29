@@ -198,6 +198,8 @@ set(APP_SOURCES
     src/pic/PictureLibrary.cpp
     src/pic/PictureLibrary.h
     src/pic/QrCode.cpp
+    src/pic/Sample.cpp
+    src/pic/Sample.h
     src/pic/QrCode.h
     src/pic/SelectionMask.cpp
     src/pic/SelectionMask.h
@@ -235,6 +237,7 @@ set(APP_SOURCES
     src/ui/CanvasSelection.cpp
     src/ui/CanvasWand.cpp
     src/ui/CanvasBrush.cpp
+    src/ui/CanvasEyedropper.cpp
     src/ui/CanvasTools.cpp
     src/ui/CanvasView.cpp
     src/ui/CanvasView.h

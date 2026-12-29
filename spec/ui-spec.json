@@ -3678,8 +3678,19 @@
       "label": "Fill",
       "id": "fill",
       "icon": "tool-fill",
-      "flyout": false,
-      "members": [],
+      "flyout": true,
+      "members": [
+        {
+          "label": "Fill",
+          "id": "fill",
+          "icon": "tool-fill"
+        },
+        {
+          "label": "Eyedropper",
+          "id": "eyedropper",
+          "icon": "tool-eyedropper"
+        }
+      ],
       "key": "L"
     },
     {
@@ -11219,7 +11230,7 @@
       "id": "eraser",
       "iconPrefix": "fill",
       "extendsPrevious": false,
-      "intro": "`Icons: fill`. Rubs a picture's pixels out to transparent, PhotoCraft's Eraser (JAN-1065): the Brush's stroke (§9.37), but where the Brush would put paint on, the Eraser takes the pixel's opacity down by as much — a pixel the tip covers fully at 100% Brush Opacity is gone, one it covers half is half as opaque, and its colour is kept. A press on a picture starts a stroke, the drag erases, and the release puts it on the picture as one undo step. While the stroke is being made, what it has taken away shows the frame's solid fill, or else the paper. With marching ants on the picture it erases only inside them; otherwise only what the frame shows. Shift-click, Shift-drag and the ring are the Brush's; `[` and `]` step the Eraser's own size and Shift-`[` and Shift-`]` its hardness, which the Brush does not share. In Block mode the Eraser is a hard square of 16 screen pixels, so how much it takes depends on the zoom; Brush Size, Hardness and Brush Opacity do not apply to it and `[` and `]` leave them alone. On bare page it erases nothing and says to pick a picture. To remove a whole object, select it and press Delete. ---",
+      "intro": "`Icons: fill`. Rubs a picture's pixels out to transparent, PhotoCraft's Eraser (JAN-1065): the Brush's stroke (§9.37), but where the Brush would put paint on, the Eraser takes the pixel's opacity down by as much — a pixel the tip covers fully at 100% Brush Opacity is gone, one it covers half is half as opaque, and its colour is kept. A press on a picture starts a stroke, the drag erases, and the release puts it on the picture as one undo step. While the stroke is being made, what it has taken away shows the frame's solid fill, or else the paper. With marching ants on the picture it erases only inside them; otherwise only what the frame shows. Shift-click, Shift-drag and the ring are the Brush's; `[` and `]` step the Eraser's own size and Shift-`[` and Shift-`]` its hardness, which the Brush does not share. In Block mode the Eraser is a hard square of 16 screen pixels, so how much it takes depends on the zoom; Brush Size, Hardness and Brush Opacity do not apply to it and `[` and `]` leave them alone. On bare page it erases nothing and says to pick a picture. To remove a whole object, select it and press Delete.",
       "controls": [
         {
           "kind": "control",
@@ -11273,6 +11284,58 @@
           "values": "0 … 100%",
           "default": "100%",
           "notes": "the most one stroke takes away; not in Block mode",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        }
+      ]
+    },
+    {
+      "section": "9.39",
+      "title": "Eyedropper",
+      "id": "eyedropper",
+      "iconPrefix": "fill",
+      "extendsPrevious": false,
+      "intro": "`Icons: fill`. Picks a colour from the page, PhotoCraft's Eyedropper (JAN-1067), on the Fill tool's flyout. It reads the document, not the screen: over a picture it takes the picture's own pixels at the picture's own resolution, as its filters and cutout show them, whatever the zoom and however the frame scales it, averaged over the Sample Size with each pixel weighted by its opacity; over a shape, a line or letters it takes the colour they are painted in — a CMYK, spot or scheme colour as itself when that is what shows; on bare page the paper. No handle, guide or marching ant is ever picked. A click makes the colour the foreground colour (§9.26), shows it on the Colour panel and gives it to the selection as the Colour panel's Fill / Line / Text target says, as one undo step; marching ants are left alone. Alt-click makes it the background colour and changes nothing else. A drag keeps sampling, and the release is the one change. Where a picture is fully clear it picks nothing and keeps the colour picked so far. With the Fill tool or the Brush, Alt-click picks the foreground colour in the same way without leaving the tool. Pick from Screen (§11.3) stays for other windows. ---",
+      "controls": [
+        {
+          "kind": "control",
+          "n": 1,
+          "label": "Sample Size",
+          "type": "drop",
+          "count": 1,
+          "zone": "A",
+          "values": "Point Sample, 3 by 3 Average, 5 by 5 Average, 11 by 11 Average, 31 by 31 Average, 51 by 51 Average, 101 by 101 Average",
+          "default": "Point Sample",
+          "notes": "the square of the picture's own pixels averaged round the one under the pointer (PhotoCraft `SAMPLE_SIZES`)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 2,
+          "label": "Foreground Colour",
+          "type": "swatch",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "black",
+          "notes": "what a click picks into; the Fill tool's own (§9.26)",
+          "selectionOnly": false,
+          "subSelectionOnly": false,
+          "icons": []
+        },
+        {
+          "kind": "control",
+          "n": 3,
+          "label": "Background Colour",
+          "type": "swatch",
+          "count": 1,
+          "zone": "A",
+          "values": null,
+          "default": "white",
+          "notes": "what an Alt-click picks into; the Fill tool's own (§9.26)",
           "selectionOnly": false,
           "subSelectionOnly": false,
           "icons": []
@@ -13602,6 +13665,11 @@
       "hint": "Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient."
     },
     {
+      "tool": "Eyedropper",
+      "id": "eyedropper",
+      "hint": "Click to pick a colour from the page. Alt-click picks the background colour."
+    },
+    {
       "tool": "Transparency",
       "id": "transparency",
       "hint": "Drag across the object to fade it."
@@ -13935,9 +14003,9 @@
   ],
   "counts": {
     "menuItems": 315,
-    "contextToolbars": 38,
-    "contextControls": 457,
+    "contextToolbars": 39,
+    "contextControls": 460,
     "toolsRailSlots": 19,
-    "iconsNamed": 420
+    "iconsNamed": 421
   }
 }

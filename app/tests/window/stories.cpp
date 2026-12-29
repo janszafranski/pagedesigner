@@ -1,6 +1,7 @@
 #include "WindowTest.h"
 #include "pic/SelectionMask.h"
 #include "text/TextOutline.h"
+#include "ui/ColourPanels.h"
 
 #include <QClipboard>
 #include <QCheckBox>
@@ -398,9 +399,10 @@ private Q_SLOTS:
     void photoFiltersUnderTheAntsChangeOnlyTheSelection();
     void everyCropControlCropsOrSaysWhy();
     void hueSaturationTurnsAndColourisesAPicture();
+    void eyedropperPicksThePicturesOwnPixels();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 48);
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanStoriesRow, "stories/JanStoriesRow", 2500, 49);
 
 void JanStoriesRow::drawARectangleThenUndoRedoAndReopen()
 {
@@ -3820,4 +3822,210 @@ void JanStoriesRow::eraserRubsOutAPicturesPixels()
         QCOMPARE(qAlpha(image.pixel(85, 46)), 255);
         QCOMPARE(qRed(image.pixel(85, 46)), 200);
     });
+}
+
+void JanStoriesRow::eyedropperPicksThePicturesOwnPixels()
+{
+    // Story (JAN-1067): "I pick the Eyedropper from the Fill tool's flyout
+    // and click on a photograph. I get the colour of its pixel, not the blend
+    // the screen shows at this zoom, and the same colour at any zoom. The
+    // rectangle I had selected takes it as its fill, in one Undo, or as its
+    // line when the Colour panel says Line. 3 by 3 Average averages the
+    // pixels round it. Over a shape I get the shape's own colour, CMYK and
+    // all. Alt-click picks the background colour and changes nothing. A drag
+    // keeps picking. With marching ants on the photograph nothing is
+    // painted. With the Fill tool, Alt-click picks without leaving it."
+    // PhotoCraft's Eyedropper (eyedropper_tool.rs press, drag, apply,
+    // set_color, with_press_alt, stand_in_tool; sampling.rs eyedropper_pick;
+    // sample_cmds.rs sample_rect, average, SAMPLE_SIZES).
+    StoryWindow s(QStringLiteral("eyedropper"));
+    Scene scene(&s.w);
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    CanvasView *canvas = s.canvas();
+    const QColor red(220, 20, 20), blue(20, 40, 220);
+    // 400 × 200 pixels in a 200 × 100 pt frame at (50, 50): two pixels to a
+    // point. The left half is red; the right half is one-pixel columns of
+    // red and blue, which no screen at fit-page zoom can show as they are.
+    QImage drawn(400, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < drawn.height(); ++y)
+        for (int x = 0; x < drawn.width(); ++x)
+            drawn.setPixelColor(x, y, x < 200 || x % 2 == 0 ? red : blue);
+    // A clear corner, to pick nothing from.
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x)
+            drawn.setPixel(x, y, qRgba(0, 0, 0, 0));
+    const QString path = m_dir.filePath(QStringLiteral("eyedropper.png"));
+    QVERIFY(drawn.save(path));
+    const QString picture = scene.picture(path, QRectF(50, 50, 200, 100));
+    QVERIFY(!picture.isEmpty());
+    const QString target = scene.shape(QStringLiteral("rectangle"), QRectF(300, 50, 100, 80));
+    const QString cmyk = scene.shape(QStringLiteral("rectangle"), QRectF(300, 200, 100, 80));
+    const Ink::Colour process = Ink::Colour::cmykPercent(10, 70, 0, 5);
+    {
+        Doc::PageObject o = *s.pub()->object(cmyk);
+        o.fill = Ink::Fill::solid(process);
+        s.pub()->updateObject(o);
+    }
+    s.settle();
+    // Column c of the picture, in the middle of its row band, in page points.
+    const auto column = [](int c) { return QPointF(50 + (c + 0.5) / 2.0, 100.25); };
+    const auto rgb = [](const QColor &c) { return Ink::Colour::fromQColor(c); };
+
+    // The Colour panel on show, with its target on Fill.
+    {
+        QWidget *panel = s.w.findChild<QWidget *>(QStringLiteral("panel:colour"));
+        QVERIFY(panel);
+        for (QTabWidget *tabs : s.w.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->widget(i) == panel || tabs->widget(i)->isAncestorOf(panel))
+                    tabs->setCurrentIndex(i);
+        s.settle();
+    }
+    auto *fillTarget = s.w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Fill"));
+    auto *lineTarget = s.w.findChild<QToolButton *>(QStringLiteral("panel:colour:Target:Line"));
+    QVERIFY(fillTarget && lineTarget);
+
+    // On the Fill tool's flyout, with PhotoCraft's default Sample Size and
+    // the two colours it picks into on its bar.
+    canvas->setSelection({target});
+    s.settle();
+    fillTarget->click();
+    chooseTool(&s.w, QStringLiteral("eyedropper"));
+    QCOMPARE(canvas->selection(), QStringList{target});
+    QCOMPARE(canvas->cursorName(), QStringLiteral("eyedropper"));
+    auto *size = s.w.findChild<QComboBox *>(QStringLiteral("context:Sample Size"));
+    QVERIFY(size);
+    QCOMPARE(size->currentText(), QStringLiteral("Point Sample"));
+    QCOMPARE(size->count(), 7);
+    QCOMPARE(size->itemText(6), QStringLiteral("101 by 101 Average"));
+    QVERIFY(s.w.findChild<QToolButton *>(QStringLiteral("context:Foreground Colour")));
+    QVERIFY(s.w.findChild<QToolButton *>(QStringLiteral("context:Background Colour")));
+
+    // A click on the red half: the foreground, the panel and the selected
+    // rectangle's fill are that red, in one undo step.
+    const int before = s.w.undoStack()->count();
+    s.click(QPointF(100, 100));
+    s.shot(QStringLiteral("picked"));
+    QCOMPARE(canvas->fillForeground(), rgb(red));
+    QCOMPARE(s.pub()->object(target)->fill.colour(), rgb(red));
+    QCOMPARE(s.w.undoStack()->count(), before + 1);
+    QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Fill Colour"));
+    QCOMPARE(s.w.findChild<InkColourPanel *>()->colour(), rgb(red));
+    // The eyedropper does not change what is selected.
+    QCOMPARE(canvas->selection(), QStringList{target});
+    s.undo();
+    QVERIFY(s.pub()->object(target)->fill.colour() != rgb(red));
+
+    // The stripes: on screen a blend, picked as a pixel. Every column the
+    // pointer can land on is pure red or pure blue, never what the screen
+    // shows, and at 400% it is the same pixel's colour.
+    const QColor shown = s.pixel(QPointF(200, 100));
+    qInfo("the screen shows the stripes at %s", qPrintable(shown.name()));
+    s.click(QPointF(200, 100));
+    QVERIFY(canvas->fillForeground() == rgb(red) || canvas->fillForeground() == rgb(blue));
+    s.undo();
+    QCOMPARE(canvas->sampleColourAt(column(250)), rgb(red));
+    QCOMPARE(canvas->sampleColourAt(column(251)), rgb(blue));
+    canvas->setZoom(4.0);
+    s.settle();
+    QCOMPARE(canvas->sampleColourAt(column(250)), rgb(red));
+    QCOMPARE(canvas->sampleColourAt(column(251)), rgb(blue));
+    canvas->zoomToFitPage();
+    s.settle();
+
+    // 3 by 3 Average: the column and the two beside it, rounded half to even.
+    size->setCurrentIndex(size->findData(3));
+    QCOMPARE(canvas->eyedropperSampleSize(), 3);
+    QCOMPARE(canvas->sampleColourAt(column(250)), rgb(QColor(87, 33, 153)));
+    QCOMPARE(canvas->sampleColourAt(column(251)), rgb(QColor(153, 27, 87)));
+    // On the red half, red is red at any size.
+    size->setCurrentIndex(size->findData(101));
+    QCOMPARE(canvas->sampleColourAt(column(100)), rgb(red));
+    size->setCurrentIndex(0);
+    QCOMPARE(canvas->eyedropperSampleSize(), 1);
+
+    // A clear pixel picks nothing and keeps the colour picked so far.
+    s.click(QPointF(100, 100));
+    s.undo();
+    {
+        const int was = s.w.undoStack()->count();
+        QSignalSpy hints(canvas, &CanvasView::hint);
+        canvas->setSelection({picture});
+        s.click(QPointF(52, 52));
+        QCOMPARE(canvas->fillForeground(), rgb(red));
+        QCOMPARE(s.w.undoStack()->count(), was);
+        QVERIFY(!hints.isEmpty());
+        QVERIFY(hints.last().at(0).toString().startsWith(QStringLiteral("Nothing to pick")));
+        canvas->setSelection({target});
+    }
+
+    // Over a shape, the shape's own colour: CMYK stays CMYK.
+    s.click(QPointF(350, 240));
+    QCOMPARE(canvas->fillForeground(), process);
+    QCOMPARE(s.pub()->object(target)->fill.colour(), process);
+    s.undo();
+
+    // With the panel on Line, the pick goes to the rectangle's line.
+    lineTarget->click();
+    s.settle();
+    s.click(QPointF(100, 100));
+    QCOMPARE(s.pub()->object(target)->line.colour(), rgb(red));
+    QVERIFY(s.pub()->object(target)->fill.colour() != rgb(red));
+    s.undo();
+    fillTarget->click();
+    s.settle();
+
+    // Alt-click: the background colour, and nothing else changes.
+    {
+        const int was = s.w.undoStack()->count();
+        const Ink::Colour foreground = canvas->fillForeground();
+        s.click(QPointF(350, 240), Qt::AltModifier);
+        QCOMPARE(canvas->fillBackground(), process);
+        QCOMPARE(canvas->fillForeground(), foreground);
+        QCOMPARE(s.w.undoStack()->count(), was);
+    }
+
+    // A drag keeps picking, and is one change: from the CMYK rectangle onto
+    // the red half, the rectangle ends red.
+    {
+        // One Undo puts the fill from before the drag back. (Not count():
+        // the Line pick above was undone, and this change takes its place.)
+        const Ink::Colour was = s.pub()->object(target)->fill.colour();
+        QVERIFY(was != rgb(red) && was != process);
+        s.drag(QPointF(350, 240), QPointF(100, 100), 8);
+        QCOMPARE(canvas->fillForeground(), rgb(red));
+        QCOMPARE(s.pub()->object(target)->fill.colour(), rgb(red));
+        QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Fill Colour"));
+        s.undo();
+        QCOMPARE(s.pub()->object(target)->fill.colour(), was);
+    }
+
+    // Marching ants on the photograph: a pick from inside them paints
+    // nothing, the pixels or the rectangle.
+    {
+        QPainterPath area;
+        area.addRect(QRectF(60, 60, 80, 80));
+        canvas->selectPixels(picture, area, CanvasView::SelectionMode::Replace);
+        QVERIFY(canvas->hasPixelSelection());
+        const QImage pixels = Doc::pictureBits(s.pub(), *s.pub()->object(picture)).image;
+        const int was = s.w.undoStack()->count();
+        s.click(QPointF(350, 240));
+        QCOMPARE(canvas->fillForeground(), process);
+        QCOMPARE(s.w.undoStack()->count(), was);
+        QCOMPARE(Doc::pictureBits(s.pub(), *s.pub()->object(picture)).image, pixels);
+        canvas->clearPixelSelection();
+    }
+
+    // The Fill tool: Alt-click picks the foreground without leaving the
+    // tool or filling anything; the next plain click fills with it.
+    chooseTool(&s.w, QStringLiteral("fill"));
+    {
+        const int was = s.w.undoStack()->count();
+        s.click(QPointF(350, 240), Qt::AltModifier);
+        QCOMPARE(s.w.activeTool(), QStringLiteral("fill"));
+        QCOMPARE(canvas->fillForeground(), process);
+        QCOMPARE(s.w.undoStack()->count(), was);
+        s.click(QPointF(350, 100));
+        QCOMPARE(s.pub()->object(target)->fill.colour(), process);
+    }
 }

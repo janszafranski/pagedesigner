@@ -782,8 +782,11 @@ bool MainWindow::wireColourControl(const QString &rowId, const QString &label,
     const bool instantBar = rowId == QLatin1String("instant-3d");
     // §9.37: the Brush paints in the Fill tool's foreground colour, and its
     // bar shows the same swatch (JAN-1064). Its other controls are its own.
-    const bool brushBar = rowId == QLatin1String("brush")
-        && label == QLatin1String("Foreground Colour");
+    const bool brushBar = (rowId == QLatin1String("brush")
+                           && label == QLatin1String("Foreground Colour"))
+        // §9.39: the Eyedropper picks into the same two colours and shows
+        // them (JAN-1067). Its Sample Size is its own.
+        || (rowId == QLatin1String("eyedropper") && label != QLatin1String("Sample Size"));
     if (!fillBar && !transparencyBar && !shadowBar && !instantBar && !brushBar)
         return false;
 
