@@ -1077,11 +1077,13 @@ void CanvasCursorRow::thePointerShowsMoveAndResizeOverTheSelection()
     QCOMPARE(canvas->cursorName(), QStringLiteral("move"));
     QCOMPARE(canvas->viewport()->cursor().shape(), Qt::SizeAllCursor);
 
-    // All eight handles, at the corners and the middles of the sides.
+    // All eight handles, at the corners and the middles of the sides. The
+    // bottom-right one turns the selection (JAN-1103) and wears the turn
+    // cursor; with Ctrl it is the resize it was.
     const QRectF on = canvas->toViewport(canvas->selectionBounds());
     const QList<QPair<QPointF, QString>> handles = {
         {on.topLeft(), QStringLiteral("resize-fdiag")},
-        {on.bottomRight(), QStringLiteral("resize-fdiag")},
+        {on.bottomRight(), QStringLiteral("rotate-handle")},
         {on.topRight(), QStringLiteral("resize-bdiag")},
         {on.bottomLeft(), QStringLiteral("resize-bdiag")},
         {QPointF(on.center().x(), on.top()), QStringLiteral("resize-ver")},
@@ -1095,6 +1097,13 @@ void CanvasCursorRow::thePointerShowsMoveAndResizeOverTheSelection()
         QVERIFY2(canvas->cursorName() == cursor,
                  qPrintable(QStringLiteral("the handle at %1,%2 shows %3, not %4")
                                 .arg(at.x()).arg(at.y()).arg(canvas->cursorName(), cursor)));
+    }
+    {
+        const QPointF at = on.bottomRight();
+        QMouseEvent move(QEvent::MouseMove, at, canvas->viewport()->mapToGlobal(at), Qt::NoButton,
+                         Qt::NoButton, Qt::ControlModifier);
+        QApplication::sendEvent(canvas->viewport(), &move);
+        QCOMPARE(canvas->cursorName(), QStringLiteral("resize-fdiag"));
     }
 }
 

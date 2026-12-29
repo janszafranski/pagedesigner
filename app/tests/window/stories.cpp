@@ -3148,7 +3148,10 @@ void JanStoriesRow::hueSaturationTurnsAndColourisesAPicture()
     const QString id = scene.picture(path, placed);
     QVERIFY(!id.isEmpty());
     s.settle();
-    QVERIFY2(s.pixel(placed.center()).red() > 150, qPrintable(describe(s.pixel(placed.center()))));
+    // The colour is read a quarter of the way in, not in the middle: a
+    // selected picture has its centre-of-rotation marker there (JAN-1103).
+    const QPointF look = placed.topLeft() + QPointF(placed.width() / 4, placed.height() / 4);
+    QVERIFY2(s.pixel(look).red() > 150, qPrintable(describe(s.pixel(look))));
 
     chooseTool(&s.w, QStringLiteral("pointer"));
     s.click(placed.center());
@@ -3231,7 +3234,7 @@ void JanStoriesRow::hueSaturationTurnsAndColourisesAPicture()
     const auto isBlue = [](const QColor &c) {
         return c.blue() > 150 && c.red() < 110 && c.green() < 110;
     };
-    QVERIFY2(isGreen(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+    QVERIFY2(isGreen(s.pixel(look)), qPrintable(describe(s.pixel(look))));
 
     // Colourise: click the picture again, open the dialog again, pick the
     // filter in the stack, tick it.
@@ -3272,13 +3275,13 @@ void JanStoriesRow::hueSaturationTurnsAndColourisesAPicture()
     QCOMPARE(filters(s.pub()).first().value(1), 0.6);
     // The turn is kept for when Colourise goes off again.
     QCOMPARE(filters(s.pub()).first().value(0), 120.0);
-    QVERIFY2(isBlue(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+    QVERIFY2(isBlue(s.pixel(look)), qPrintable(describe(s.pixel(look))));
 
     s.undo();
     QCOMPARE(filters(s.pub()).first().value(3), 0.0);
-    QVERIFY2(isGreen(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+    QVERIFY2(isGreen(s.pixel(look)), qPrintable(describe(s.pixel(look))));
     s.redo();
-    QVERIFY2(isBlue(s.pixel(placed.center())), qPrintable(describe(s.pixel(placed.center()))));
+    QVERIFY2(isBlue(s.pixel(look)), qPrintable(describe(s.pixel(look))));
 
     // Saved and opened again, it is the same filter with the same values --
     // Colourise on, and the +120 turn kept underneath -- and still blue.

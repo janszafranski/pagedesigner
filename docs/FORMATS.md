@@ -123,6 +123,13 @@ object sits, its size and its angle, and leaves everything else editable. It is
 separate from `locked`, which fixes everything. A file without the key reads as
 not position-locked, so every file written before it opens as it was.
 
+`pivot` is a centre of rotation that has been dragged off the middle of the
+object (JAN-1103): `{ "x": 12.5, "y": -4 }`, in points from the box centre, in
+the object's own frame before its rotation, shear and flip — so it stays on the
+same spot of the object when the object is moved, turned or resized. Without
+the key the object turns about its box centre. It is kept for an object
+selected on its own; a centre moved for several objects at once is not saved.
+
 `path` is text on a path: `{ "kind": "top-circle" }`, with `fit` and `points`
 when they are set. Its `kind` is `straight`, `top-circle`, `bottom-circle`,
 `freehand`, `curved` or `arc`. `arc` is §9.9's Curve slider, and only `arc`

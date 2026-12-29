@@ -508,8 +508,9 @@ void ToolFeedbackRow::theToolFeedbackReportsLiveValues()
     QVERIFY(canvas->toolFeedback().isEmpty());
 
     // Resizing reports the size as it changes (X9's tool feedback, §13.4).
+    // Ctrl, because a plain drag on the bottom-right handle turns (JAN-1103).
     const QPoint handle = canvas->toViewport(QPointF(300, 200)).toPoint();
-    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, handle);
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::ControlModifier, handle);
     QTest::mouseMove(canvas->viewport(), canvas->toViewport(QPointF(360, 240)).toPoint());
     QApplication::processEvents();
     const QString sizing = canvas->toolFeedback();
@@ -862,6 +863,231 @@ void LockPositionRow::lockPositionLeavesTheObjectSelectableAndEditable()
     // And through all of it, it has not moved, and it is still pinned.
     QVERIFY(p->object(id)->positionLocked);
     QCOMPARE(p->object(id)->box.topLeft(), pinnedBox.topLeft());
+}
+
+
+// JAN-1103: the Pointer's bottom-right handle turns the selection about a
+// centre marker that can be dragged somewhere else.
+class TurnHandleRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theBottomRightHandleTurnsAboutTheCentre();
+    void aMovedCentreIsWhatItTurnsAboutAndIsSaved();
+    void aLockedObjectSaysWhyItWillNotTurn();
+
+private:
+    /** @a from dragged round @a pivot by @a degrees, in four steps on the
+     *  circle, so the drag never passes over the pivot itself. */
+    void turnOnCanvas(CanvasView *canvas, const QPointF &pivot, const QPointF &from,
+                      double degrees, Qt::KeyboardModifiers modifiers = Qt::NoModifier) const
+    {
+        const QPointF arm = from - pivot;
+        const auto at = [&](double turn) {
+            const QTransform r = QTransform().rotate(turn);
+            return canvas->toViewport(pivot + r.map(arm)).toPoint();
+        };
+        QTest::mousePress(canvas->viewport(), Qt::LeftButton, modifiers, at(0));
+        for (int step = 1; step <= 4; ++step) {
+            const QPoint to = at(degrees * step / 4.0);
+            QMouseEvent move(QEvent::MouseMove, QPointF(to),
+                             canvas->viewport()->mapToGlobal(QPointF(to)), Qt::NoButton,
+                             Qt::LeftButton, modifiers);
+            QApplication::sendEvent(canvas->viewport(), &move);
+            QApplication::processEvents();
+        }
+        QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, modifiers, at(degrees));
+        QApplication::processEvents();
+    }
+    QString hoverAt(CanvasView *canvas, const QPointF &page,
+                    Qt::KeyboardModifiers modifiers = Qt::NoModifier) const
+    {
+        const QPoint at = canvas->toViewport(page).toPoint();
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), canvas->viewport()->mapToGlobal(QPointF(at)),
+                         Qt::NoButton, Qt::NoButton, modifiers);
+        QApplication::sendEvent(canvas->viewport(), &move);
+        return canvas->cursorName();
+    }
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(TurnHandleRow, "objects-transform/TurnHandleRow", 915, 3);
+
+void TurnHandleRow::theBottomRightHandleTurnsAboutTheCentre()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    const QRectF box(200, 200, 200, 100);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    canvas->setSelection({id});
+    QApplication::processEvents();
+    QCOMPARE(canvas->tool(), QStringLiteral("pointer"));
+    QVERIFY(canvas->showsTurnHandle());
+    w.undoStack()->clear();
+
+    // The corner wears the turn cursor and the middle is still a move; with
+    // Ctrl the corner is the resize it was and the middle the centre
+    // marker's crosshair.
+    QCOMPARE(hoverAt(canvas, box.bottomRight()), QStringLiteral("rotate-handle"));
+    QCOMPARE(hoverAt(canvas, box.center()), QStringLiteral("move"));
+    QCOMPARE(hoverAt(canvas, box.center(), Qt::ControlModifier), QStringLiteral("cross"));
+    QCOMPARE(hoverAt(canvas, box.bottomRight(), Qt::ControlModifier),
+             QStringLiteral("resize-fdiag"));
+    QCOMPARE(hoverAt(canvas, box.topLeft()), QStringLiteral("resize-fdiag"));
+
+    // A quarter turn from the corner, about the middle: the box turns on the
+    // spot and does not travel.
+    turnOnCanvas(canvas, box.center(), box.bottomRight(), 90);
+    const PageObject *o = w.publication()->object(id);
+    QVERIFY2(qAbs(o->rotation - 90) < 2, qPrintable(QStringLiteral("turned %1°").arg(o->rotation)));
+    QVERIFY(QLineF(o->box.center(), box.center()).length() < 0.5);
+    QCOMPARE(o->box.size(), box.size());
+    // The Transform panel says the angle the drag left.
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
+    QVERIFY(panel);
+    QDoubleSpinBox *rotation = nullptr;
+    for (QDoubleSpinBox *s : panel->findChildren<QDoubleSpinBox *>()) {
+        if (s->objectName().endsWith(QStringLiteral(":Rotation")))
+            rotation = s;
+    }
+    QVERIFY(rotation);
+    QCOMPARE(qRound(rotation->value()), qRound(o->rotation));
+    // One drag, one undo.
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rotate Object"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->object(id)->rotation, 0.0);
+
+    // Shift snaps to 15°: 40° of drag is 45°.
+    canvas->setSelection({id});
+    turnOnCanvas(canvas, box.center(), box.bottomRight(), 40, Qt::ShiftModifier);
+    QCOMPARE(w.publication()->object(id)->rotation, 45.0);
+    w.action(QStringLiteral("edit.undo"))->trigger();
+
+    // Ctrl on the corner resizes, and does not turn.
+    canvas->setSelection({id});
+    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(40, 20),
+                 Qt::ControlModifier);
+    o = w.publication()->object(id);
+    QCOMPARE(o->rotation, 0.0);
+    QVERIFY2(o->box.width() > box.width() + 30,
+             qPrintable(QStringLiteral("width %1").arg(o->box.width())));
+}
+
+void TurnHandleRow::aMovedCentreIsWhatItTurnsAboutAndIsSaved()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    const QRectF box(200, 200, 200, 100);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    canvas->setSelection({id});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+    QCOMPARE(canvas->rotationCentre(), box.center());
+    QVERIFY(!canvas->isRotationCentreMoved());
+
+    // A plain drag from the middle moves the object, as it always has.
+    dragOnCanvas(canvas, box.center(), box.center() + QPointF(30, 0));
+    // Within a screen pixel of where it was aimed, which at this zoom is
+    // more than a point.
+    QVERIFY(QLineF(w.publication()->object(id)->box.center(), box.center() + QPointF(30, 0))
+                .length()
+            < 2);
+    QVERIFY(!w.publication()->object(id)->pivot.has_value());
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QCOMPARE(w.publication()->object(id)->box, box);
+    canvas->setSelection({id});
+    w.undoStack()->clear();
+
+    // Ctrl-drag the marker from the middle to (220, 210).
+    const QPointF pivot(220, 210);
+    dragOnCanvas(canvas, box.center(), pivot, Qt::ControlModifier);
+    const PageObject *o = w.publication()->object(id);
+    QCOMPARE(o->box, box); // the marker moved, the object did not
+    QVERIFY(o->pivot.has_value());
+    QVERIFY(canvas->isRotationCentreMoved());
+    QVERIFY2(QLineF(canvas->rotationCentre(), pivot).length() < 2,
+             qPrintable(QStringLiteral("centre at %1, %2")
+                            .arg(canvas->rotationCentre().x())
+                            .arg(canvas->rotationCentre().y())));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Move Rotation Centre"));
+    const QPointF at = canvas->rotationCentre();
+
+    // A quarter turn now swings the box's middle round the marker: it was
+    // (300, 250), so it lands at the marker plus (80, 40) turned clockwise.
+    turnOnCanvas(canvas, at, box.bottomRight(), 90);
+    o = w.publication()->object(id);
+    QVERIFY2(qAbs(o->rotation - 90) < 2, qPrintable(QStringLiteral("turned %1°").arg(o->rotation)));
+    const QPointF arm = box.center() - at;
+    const QPointF want = at + QTransform().rotate(o->rotation).map(arm);
+    QVERIFY2(QLineF(o->box.center(), want).length() < 0.5,
+             qPrintable(QStringLiteral("centre went to %1, %2, not %3, %4")
+                            .arg(o->box.center().x())
+                            .arg(o->box.center().y())
+                            .arg(want.x())
+                            .arg(want.y())));
+    // The marker stayed where it was put: it is what everything turned about.
+    QVERIFY(QLineF(canvas->rotationCentre(), at).length() < 0.01);
+    QVERIFY(QLineF(o->pivotOnPage(), at).length() < 0.01);
+
+    // It is saved with the object, and read back.
+    const PageObject reread = PageObject::fromJson(o->toJson());
+    QVERIFY(reread.pivot.has_value());
+    QVERIFY(QLineF(*reread.pivot, *o->pivot).length() < 1e-9);
+    QVERIFY(QLineF(reread.pivotOnPage(), at).length() < 0.01);
+
+    // And it survives the selection going and coming back.
+    canvas->setSelection({});
+    canvas->setSelection({id});
+    QVERIFY(QLineF(canvas->rotationCentre(), at).length() < 0.01);
+
+    // A double-click on the marker puts it back in the middle, as one step.
+    const int before = w.undoStack()->count();
+    QTest::mouseDClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       canvas->toViewport(at).toPoint());
+    QApplication::processEvents();
+    o = w.publication()->object(id);
+    QVERIFY(!o->pivot.has_value());
+    QVERIFY(!canvas->isRotationCentreMoved());
+    QVERIFY(QLineF(canvas->rotationCentre(), o->box.center()).length() < 0.01);
+    QCOMPARE(w.undoStack()->count(), before + 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Reset Rotation Centre"));
+}
+
+void TurnHandleRow::aLockedObjectSaysWhyItWillNotTurn()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    const QRectF box(200, 200, 200, 100);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    canvas->setSelection({id});
+    w.action(QStringLiteral("arrange.lock-object"))->trigger();
+    QVERIFY(w.publication()->object(id)->locked);
+    QVERIFY(!canvas->showsTurnHandle());
+
+    // No turn cursor, and the press says why instead of doing nothing.
+    QVERIFY(hoverAt(canvas, box.bottomRight()) != QStringLiteral("rotate-handle"));
+    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(-40, 60));
+    QCOMPARE(w.publication()->object(id)->rotation, 0.0);
+    QVERIFY2(w.hintText().contains(QStringLiteral("locked")), qPrintable(w.hintText()));
+
+    // Lock Position says its own reason.
+    w.action(QStringLiteral("arrange.lock-object"))->trigger();
+    w.action(QStringLiteral("arrange.lock-position"))->trigger();
+    QVERIFY(w.publication()->object(id)->positionLocked);
+    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(-40, 60));
+    QCOMPARE(w.publication()->object(id)->rotation, 0.0);
+    QVERIFY2(w.hintText().contains(QStringLiteral("position is locked")),
+             qPrintable(w.hintText()));
 }
 
 #include "objects-transform.moc"
