@@ -62,8 +62,8 @@ Non-negotiable, and enforced by the lint in §6.
    `mode-cap-*`, `mode-join-*`, `mode-stroke-*`, `tbl-cell-border`,
    `act-apply-to-line` and `panel-line` families, where the *stroke itself* is
    the subject and a 1px sample would show nothing. They use the `STROKE()`
-   helper, which emits an inline `style` — a `stroke-width` attribute would be
-   overridden by the class rule, which is a silent failure.
+   helper, which adds a modifier class (`w2-6` for 2.6) — see §3 for why it is
+   a class and never an attribute or an inline `style`.
 4. **Exactly two tones.** See §3.
 5. **Round caps and joins.** Set once in the emitted `<style>`, never per path,
    except in the three `mode-cap-*` icons whose subject is the cap.
@@ -108,6 +108,26 @@ Colour comes from CSS custom properties, so icons restyle with the theme:
 .bf{ fill:   var(--icon-base,   #5a646f); stroke: none }
 .af{ fill:   var(--icon-accent, #3d7ad6); stroke: none }
 ```
+
+Anything else about a stroke is a **modifier class** after the tone class —
+`class="b dash"`, `class="a w2-6"`, `class="b w2-8 cap-butt"` — and icongen
+adds a rule for each one the file uses, after the five above so it wins:
+
+| class | rule | helper |
+|---|---|---|
+| `dash` | `stroke-dasharray:2 1.6` | `DASH` — a guide, a hidden edge, a marquee |
+| `w2-6` | `stroke-width:2.6` | `STROKE(2.6)` |
+| `cap-butt` / `-round` / `-square` | `stroke-linecap:…` | the `mode-cap-*` samples |
+| `join-miter` / `-round` / `-bevel` | `stroke-linejoin:…` | the `mode-join-*` samples |
+
+**Never a stroke attribute or an inline `style` on an element.** Qt 6.9's SVG
+renderer — the one the Windows build ships — draws *no stroke at all* for a
+class-styled element that carries either: `stroke-dasharray="2 1.6"` and
+`style="stroke-width:2.6"` alike. Qt 6.12 draws them, so nothing looked wrong
+on Linux while 55 elements in 42 icons were blank on Windows, and Rectangle
+Select and Ellipse Select drew as the same square (JAN-1074). The lint in §6
+refuses one, and `tst_assets`'s `everyElementOfEveryIconDrawsSomething`
+renders each element on its own under whatever Qt the build has.
 
 The literal fallbacks are the light-theme values, so a standalone `.svg` opened
 on its own still looks right. Inside the application the tokens from
@@ -219,7 +239,10 @@ columns and the whole set read as bold — JAN-991. `tst_theme`'s
 
 `icongen --check` runs over the table and exits non-zero on any of:
 
-- an element with no tone class, or a class that is not `b` / `a` / `bf` / `af`;
+- an element with no tone class, or a class that is not `b` / `a` / `bf` / `af`,
+  or a modifier after it that is not one of §3's;
+- a `style`, `stroke-*` or `fill-*` attribute on an element: paint goes through
+  classes only, because Qt 6.9 drops the whole stroke otherwise (§3);
 - a fill class on an **open** subpath — a `fill` class carries `stroke: none`,
   so an unclosed path renders *nothing*. Silent, and the single most common
   mistake while drawing a set this size;

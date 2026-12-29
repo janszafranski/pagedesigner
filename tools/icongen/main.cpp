@@ -67,13 +67,48 @@ std::string body(const icons::Icon& i)
     return s;
 }
 
+// The class names on one element: the tone first, then its modifiers.
+std::vector<std::string> classesOf(const std::string& e)
+{
+    static const std::regex cls(R"RX(class="([^"]*)")RX");
+    std::smatch m;
+    if (!std::regex_search(e, m, cls)) return {};
+    std::vector<std::string> out;
+    std::istringstream words(m[1].str());
+    for (std::string w; words >> w;) out.push_back(w);
+    return out;
+}
+
+std::string toneOf(const std::string& e)
+{
+    const auto c = classesOf(e);
+    return c.empty() ? std::string() : c.front();
+}
+
+// The tone rules, then a rule for each modifier class `svg` uses, so a file
+// carries only the rules it needs and a modifier always comes after the tone
+// it overrides.
+std::string styleFor(const std::string& svg)
+{
+    std::set<std::string> mods;
+    static const std::regex cls(R"RX(class="[^" ]+((?: [^" ]+)+)")RX");
+    for (auto it = std::sregex_iterator(svg.begin(), svg.end(), cls);
+         it != std::sregex_iterator(); ++it) {
+        std::istringstream words((*it)[1].str());
+        for (std::string w; words >> w;) mods.insert(w);
+    }
+    std::string s = STYLE;
+    for (const auto& m : mods) s += "\n." + m + "{" + icons::modifierRule(m) + "}";
+    return s;
+}
+
 std::string standalone(const icons::Icon& i)
 {
     return std::string(
                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" "
                "width=\"16\" height=\"16\" role=\"img\" aria-label=\"")
          + esc(i.label) + "\" shape-rendering=\"geometricPrecision\"><title>"
-         + esc(i.label) + "</title><style>" + STYLE + "</style>" + body(i) + "</svg>\n";
+         + esc(i.label) + "</title><style>" + styleFor(body(i)) + "</style>" + body(i) + "</svg>\n";
 }
 
 // ---------------------------------------------------------------------- lint ---
@@ -104,19 +139,36 @@ std::vector<std::string> elementsOf(const icons::Icon& i)
     return out;
 }
 
-// Every drawn element must carry exactly one tone class.
+// Every drawn element must carry exactly one tone class, first, and nothing
+// after it but modifiers icons::modifierRule() knows.
 void lintTones(const icons::Icon& i, std::vector<Problem>& out)
 {
-    static const std::regex cls(R"RX(class="([a-z]+)")RX");
     for (const auto& e : elementsOf(i)) {
-        std::smatch m;
-        if (!std::regex_search(e, m, cls)) {
+        const auto c = classesOf(e);
+        if (c.empty()) {
             out.push_back({i.name, "element with no tone class: " + e});
             continue;
         }
-        const std::string k = m[1];
+        const std::string& k = c.front();
         if (k != "b" && k != "a" && k != "bf" && k != "af")
             out.push_back({i.name, "tone class \"" + k + "\" is not b/a/bf/af"});
+        for (std::size_t n = 1; n < c.size(); ++n)
+            if (icons::modifierRule(c[n]).empty())
+                out.push_back({i.name, "\"" + c[n] + "\" is not a modifier class"});
+    }
+}
+
+// Paint goes through classes only. Qt 6.9 draws no stroke at all for a
+// class-styled element with a stroke attribute or an inline style on it, so
+// one of those is an outline that vanishes on Windows and nowhere else
+// (JAN-1074). Use a modifier class.
+void lintNoInlinePaint(const icons::Icon& i, std::vector<Problem>& out)
+{
+    static const std::regex paint(R"RX(\s(style|stroke[-a-z]*|fill[-a-z]*)=)RX");
+    for (const auto& e : elementsOf(i)) {
+        std::smatch m;
+        if (std::regex_search(e, m, paint))
+            out.push_back({i.name, "a " + m[1].str() + " attribute, not a class: " + e});
     }
 }
 
@@ -125,8 +177,8 @@ void lintTones(const icons::Icon& i, std::vector<Problem>& out)
 void lintOpenFills(const icons::Icon& i, std::vector<Problem>& out)
 {
     for (const auto& e : elementsOf(i)) {
-        const bool isFill = e.find("class=\"bf\"") != std::string::npos
-                         || e.find("class=\"af\"") != std::string::npos;
+        const std::string tone = toneOf(e);
+        const bool isFill = tone == "bf" || tone == "af";
         if (!isFill) continue;
         if (e.rfind("<path", 0) != 0) continue; // rect, circle and polygon close themselves
         const auto d = e.find(" d=\"");
@@ -143,9 +195,7 @@ void lintHighContrast(const icons::Icon& i, std::vector<Problem>& out)
 {
     bool hasBase = false;
     for (const auto& e : elementsOf(i))
-        if (e.find("class=\"b\"") != std::string::npos
-            || e.find("class=\"bf\"") != std::string::npos)
-            hasBase = true;
+        if (toneOf(e) == "b" || toneOf(e) == "bf") hasBase = true;
     if (!hasBase)
         out.push_back({i.name, "no base-toned element: blank in high-contrast mode"});
 }
@@ -200,6 +250,7 @@ int main(int argc, char** argv)
         if (i.name.rfind(i.category + "-", 0) != 0)
             problems.push_back({i.name, "name does not start with its category"});
         lintTones(i, problems);
+        lintNoInlinePaint(i, problems);
         lintOpenFills(i, problems);
         lintHighContrast(i, problems);
         lintNumbers(i, problems);
@@ -265,7 +316,7 @@ int main(int argc, char** argv)
     {
         std::ofstream f(out / "sprite.svg");
         f << "<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"display:none\"><style>"
-          << STYLE << "</style>\n" << symbols << "</svg>\n";
+          << styleFor(symbols) << "</style>\n" << symbols << "</svg>\n";
     }
     { std::ofstream f(out / "index.json"); f << index; }
     { std::ofstream f(out / "icons.qrc"); f << qrc; }
@@ -294,7 +345,7 @@ int main(int argc, char** argv)
             ".n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}\n"
             "</style>\n";
         html += "<svg style=\"display:none\"><style>";
-        html += STYLE;
+        html += styleFor(symbols);
         html += "</style>\n" + symbols + "</svg>\n";
         html += "<p>" + std::to_string(table.size())
               + " icons, 16px grid, two tones. Generated by tools/icongen; follow your "

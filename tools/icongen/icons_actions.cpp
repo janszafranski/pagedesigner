@@ -21,10 +21,9 @@ void M(Table& t, const char* name, const char* label, const char* hint, E els)
     t.push_back({name, "mode", label, hint, std::move(els)});
 }
 // A short stroked stroke-sample for the cap, join and alignment families.
-std::string stub(const std::string& cls, const std::string& extra = {})
+std::string stub(const std::string& cls, const std::string& mod)
 {
-    return p(cls, "M3.5 11 8 4.5l4.5 6.5",
-             "style=\"stroke-width:2.8;" + extra + "\"");
+    return p(cls, "M3.5 11 8 4.5l4.5 6.5", STROKE(2.8) + " " + mod);
 }
 std::string rowItem(const std::string& cls, double y) { return r(cls, 4.5, y, 9, 2.2); }
 } // namespace
@@ -433,20 +432,20 @@ void addActions(Table& t)
 
     // ---------------------------------------------------------- line caps ---
     M(t, "mode-cap-butt", "Butt Cap", "The line stops square at its end point.",
-      {stub("b", "stroke-linecap:butt"), c("af", 3.5, 11, 1.1), c("af", 12.5, 11, 1.1)});
+      {stub("b", "cap-butt"), c("af", 3.5, 11, 1.1), c("af", 12.5, 11, 1.1)});
     M(t, "mode-cap-round", "Round Cap", "The line ends in a half circle.",
-      {stub("b", "stroke-linecap:round"), c("af", 3.5, 11, 1.1), c("af", 12.5, 11, 1.1)});
+      {stub("b", "cap-round"), c("af", 3.5, 11, 1.1), c("af", 12.5, 11, 1.1)});
     M(t, "mode-cap-square", "Square Cap", "The line ends in a square past its end point.",
-      {stub("b", "stroke-linecap:square"), c("af", 3.5, 11, 1.1),
+      {stub("b", "cap-square"), c("af", 3.5, 11, 1.1),
        c("af", 12.5, 11, 1.1)});
 
     // --------------------------------------------------------- line joins ---
     M(t, "mode-join-mitre", "Mitre Join", "The corner comes to a point.",
-      {stub("b", "stroke-linejoin:miter"), c("af", 8, 4.5, 1.2)});
+      {stub("b", "join-miter"), c("af", 8, 4.5, 1.2)});
     M(t, "mode-join-round", "Round Join", "The corner is rounded off.",
-      {stub("b", "stroke-linejoin:round"), c("af", 8, 4.5, 1.2)});
+      {stub("b", "join-round"), c("af", 8, 4.5, 1.2)});
     M(t, "mode-join-bevel", "Bevel Join", "The corner is flattened.",
-      {stub("b", "stroke-linejoin:bevel"), c("af", 8, 4.5, 1.2)});
+      {stub("b", "join-bevel"), c("af", 8, 4.5, 1.2)});
 
     // ---------------------------------------------------- stroke alignment ---
     M(t, "mode-stroke-inside", "Inside", "Draw the line inside the shape's edge.",

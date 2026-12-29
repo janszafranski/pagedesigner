@@ -2,4 +2,6 @@
 .b{stroke:var(--icon-base,#5a646f)}
 .a{stroke:var(--icon-accent,#3d7ad6)}
 .bf{fill:var(--icon-base,#5a646f);stroke:none}
-.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M3.5 11 8 4.5l4.5 6.5" style="stroke-width:2.8;stroke-linecap:round"/><circle class="af" cx="3.5" cy="11" r="1.1"/><circle class="af" cx="12.5" cy="11" r="1.1"/></svg>
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}
+.cap-round{stroke-linecap:round}
+.w2-8{stroke-width:2.8}</style><path class="b w2-8 cap-round" d="M3.5 11 8 4.5l4.5 6.5"/><circle class="af" cx="3.5" cy="11" r="1.1"/><circle class="af" cx="12.5" cy="11" r="1.1"/></svg>

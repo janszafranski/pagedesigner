@@ -40,23 +40,29 @@ using Table = std::vector<Icon>;
 
 std::string num(double v);
 
-std::string p(const std::string& cls, const std::string& d, const std::string& extra = {});
+std::string p(const std::string& cls, const std::string& d, const std::string& mods = {});
 std::string r(const std::string& cls, double x, double y, double w, double h,
-              double rx = 0, const std::string& extra = {});
+              double rx = 0, const std::string& mods = {});
 std::string c(const std::string& cls, double cx, double cy, double rad,
-              const std::string& extra = {});
+              const std::string& mods = {});
 std::string l(const std::string& cls, double x1, double y1, double x2, double y2,
-              const std::string& extra = {});
+              const std::string& mods = {});
 std::string pg(const std::string& cls, const std::vector<double>& pts,
-               const std::string& extra = {});
+               const std::string& mods = {});
 
-extern const char* const DASH; // stroke-dasharray for a guide or a hidden edge
+// `mods` is a space-separated list of modifier classes after the tone class:
+// DASH, STROKE(w), "cap-butt|round|square", "join-miter|round|bevel". Each one
+// becomes a rule in the icon's <style>, after the tone rules so it wins.
+//
+// Never a stroke attribute or an inline style on the element. Qt 6.9's SVG
+// renderer drops the *whole* stroke of a class-styled element that carries
+// one -- `stroke-dasharray="…"` or `style="stroke-width:…"` alike -- and Qt
+// 6.12 does not, so it only shows on Windows and in CI (JAN-1074).
+extern const char* const DASH; // a guide or a hidden edge
+std::string STROKE(double w);  // a thicker stroke for one element: "w2-6"
 
-// A thicker stroke for one element. It has to be an inline style, not a
-// stroke-width attribute: the emitted <style> block sets stroke-width on the
-// tone classes, and CSS beats a presentation attribute. The same goes for the
-// cap and join samples in icons_actions.cpp.
-std::string STROKE(double w);
+// The CSS declaration a modifier class stands for, or "" if it is not one.
+std::string modifierRule(const std::string& mod);
 
 // Reusable fragments, so families stay identical where they should be.
 std::string frame(const std::string& cls = "b");          // the 11x11 object box

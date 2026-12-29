@@ -1,13 +1,39 @@
 #include "Icons.h"
 
 #include <cmath>
+#include <regex>
+#include <set>
 #include <sstream>
 
 namespace icons {
 
-const char* const DASH = "stroke-dasharray=\"2 1.6\"";
+const char* const DASH = "dash";
 
-std::string STROKE(double w) { return "style=\"stroke-width:" + num(w) + "\""; }
+// "w2-6" for 2.6: a class name may not hold a dot, and the hyphen keeps 2.6
+// and 26 apart. modifierRule() reads it back.
+std::string STROKE(double w)
+{
+    std::string n = num(w);
+    for (char& ch : n)
+        if (ch == '.') ch = '-';
+    return "w" + n;
+}
+
+std::string modifierRule(const std::string& m)
+{
+    static const std::set<std::string> caps = {"butt", "round", "square"};
+    static const std::set<std::string> joins = {"miter", "round", "bevel"};
+    if (m == DASH) return "stroke-dasharray:2 1.6";
+    if (m.rfind("cap-", 0) == 0 && caps.count(m.substr(4)))
+        return "stroke-linecap:" + m.substr(4);
+    if (m.rfind("join-", 0) == 0 && joins.count(m.substr(5)))
+        return "stroke-linejoin:" + m.substr(5);
+    static const std::regex width(R"RX(w([0-9]+)(?:-([0-9]+))?)RX");
+    std::smatch k;
+    if (std::regex_match(m, k, width))
+        return "stroke-width:" + k[1].str() + (k[2].matched ? "." + k[2].str() : "");
+    return {};
+}
 
 // Shortest representation that round-trips: no trailing zeros, no "-0".
 std::string num(double v)
@@ -26,44 +52,47 @@ std::string num(double v)
     return s;
 }
 
-static std::string sp(const std::string& e) { return e.empty() ? std::string() : " " + e; }
-
-std::string p(const std::string& cls, const std::string& d, const std::string& extra)
+static std::string cl(const std::string& cls, const std::string& mods)
 {
-    return "<path class=\"" + cls + "\" d=\"" + d + "\"" + sp(extra) + "/>";
+    return "class=\"" + cls + (mods.empty() ? "" : " " + mods) + "\"";
+}
+
+std::string p(const std::string& cls, const std::string& d, const std::string& mods)
+{
+    return "<path " + cl(cls, mods) + " d=\"" + d + "\"/>";
 }
 
 std::string r(const std::string& cls, double x, double y, double w, double h,
-              double rx, const std::string& extra)
+              double rx, const std::string& mods)
 {
-    std::string s = "<rect class=\"" + cls + "\" x=\"" + num(x) + "\" y=\"" + num(y)
+    std::string s = "<rect " + cl(cls, mods) + " x=\"" + num(x) + "\" y=\"" + num(y)
                   + "\" width=\"" + num(w) + "\" height=\"" + num(h) + "\"";
     if (rx != 0) s += " rx=\"" + num(rx) + "\"";
-    return s + sp(extra) + "/>";
+    return s + "/>";
 }
 
 std::string c(const std::string& cls, double cx, double cy, double rad,
-              const std::string& extra)
+              const std::string& mods)
 {
-    return "<circle class=\"" + cls + "\" cx=\"" + num(cx) + "\" cy=\"" + num(cy)
-         + "\" r=\"" + num(rad) + "\"" + sp(extra) + "/>";
+    return "<circle " + cl(cls, mods) + " cx=\"" + num(cx) + "\" cy=\"" + num(cy)
+         + "\" r=\"" + num(rad) + "\"/>";
 }
 
 std::string l(const std::string& cls, double x1, double y1, double x2, double y2,
-              const std::string& extra)
+              const std::string& mods)
 {
-    return p(cls, "M" + num(x1) + " " + num(y1) + "L" + num(x2) + " " + num(y2), extra);
+    return p(cls, "M" + num(x1) + " " + num(y1) + "L" + num(x2) + " " + num(y2), mods);
 }
 
 std::string pg(const std::string& cls, const std::vector<double>& pts,
-               const std::string& extra)
+               const std::string& mods)
 {
     std::string s;
     for (std::size_t i = 0; i + 1 < pts.size(); i += 2) {
         if (i) s += " ";
         s += num(pts[i]) + "," + num(pts[i + 1]);
     }
-    return "<polygon class=\"" + cls + "\" points=\"" + s + "\"" + sp(extra) + "/>";
+    return "<polygon " + cl(cls, mods) + " points=\"" + s + "\"/>";
 }
 
 // ----------------------------------------------------------------- fragments ---
